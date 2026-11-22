@@ -68,11 +68,23 @@ the record shows it under yours.
 4. **A gate that goes red on your fix** means the fix was not yours to make. Take it back, so
    that the branch stands where it stood, and treat the entry as one beyond your bar: a card
    request where the problem is likely, a `note --left` where it is not — either says that the
-   gate went red, and on what. **One red does not take a fix back:** a red on a test the
-   close-out already records as flaky, outside every file the fix touched, and green when its
-   spec runs alone. The fix stays, and its strike names that test, the entry that records it
-   and the run alone. This exception is the wrap-up's only: it does not change the code-writer's
-   rule that a test passing on its own is no proof of a flake.
+   gate went red, and on what. **Two reds take no fix back**, each on a test outside every
+   file the fixes on that gate touched:
+   - **A test the close-out already records as flaky**, green when its spec runs alone. The fix
+     stays, and its strike names that test, the entry that records it and the run alone.
+   - **A test no close-out records yet**, whose spec file goes green when you run it again with
+     the gate's own worker count. The fixes stay. Record the test as a flake event
+     (`append --kind event`): the test, the gate's red, the rerun's green. Label it as what it
+     is, a fault that corrects itself, met on an ordinary condition, that a red gate announces,
+     with its fix open (`ordinary-condition`, `degraded`, `loud`, `design`, `sensitive`), which
+     closes it into the record. Each strike names that event. A later red on the same test is
+     then the first kind.
+
+   **A red that persists is gated per entry**, not charged to the whole stack: reset the stack
+   to where the branch stood, put the fixes back one at a time with the gate after each, and
+   take back only the fix whose gate goes red. The others stay, struck as step 3 says. These
+   exceptions are the wrap-up's only: they do not change the code-writer's rule that a test
+   passing on its own is no proof of a flake.
 
 **In the spec tree**, stage by name (`${CLAUDE_PLUGIN_ROOT}/docs/spec-tree.md`); another
 writer's uncommitted hunk in a file you commit rides your commit, which is accepted.
@@ -199,7 +211,10 @@ what you meet making it.
   into a wire contract, stored data or a deploy to prove it. Restate the entry as a card request
   (above): what the ruling asked, what you tried, and what went red or where it reached. Then
   give it the line Agree files it on (`propose --card`). That is its mark; the continuation files
-  the card, and no second document asks the operator again.
+  the card, and no second document asks the operator again. A red step 4 lets the fixes keep
+  over a test no close-out records yet is named in your report — the test, the red, the
+  rerun's green — and appended nowhere: the report is rendered, and this pass writes only card
+  requests to it.
 - **Nothing else of the report is yours in this pass**: no labelling, no vetting, no other entry.
 
 ## Hand-back

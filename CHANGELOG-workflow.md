@@ -4,6 +4,33 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-11-22 — A first-time flake at the wrap-up's stacked gate keeps the fixes, recorded as a flake event (v0.10.95)
+
+AIWF-240, from three Fieldnotes reports from PilotApp and AIWorkflow (2026-11-14). The ruling:
+"wrap-up.md step 4's exception also covers a red no close-out records yet: a red on a test
+outside every file the stacked fixes touched, whose spec file goes green when re-run under the
+gate's workers, keeps the fixes, and the wrap-up records that test as a flake event in the
+close-out; a red that persists is gated per entry, so only the fix it follows is taken back." In
+the wrap-ups of PilotApp slices 042 and 043, ten correct fixes were reset over four tests that
+none of them touched. Each test was green when run alone, and eight entries went back to the
+operator unfixed.
+
+- **A red on a test no close-out records yet takes no fix back**, when the test is outside every
+  file the fixes on that gate touched and its spec file goes green when run again with the
+  gate's own worker count. The wrap-up records the test as a flake event
+  (`append --kind event`), labelled `ordinary-condition`, `degraded`, `loud`, `design`,
+  `sensitive`, which the table closes into the record. Each strike names that event, and a
+  later red on the same test is then the recorded-flake exception that 0.10.59 added
+  (`agents/wrap-up.md` § A fix, step 4, and the row in `docs/close-out.md` § The wrap-up).
+- **A red that persists is gated per entry.** The wrap-up resets the stack, puts the fixes back
+  one at a time with the gate after each, and takes back only the fix whose gate goes red.
+  Until now a red on the stacked gate was charged to every fix on it.
+- **The fixes pass names such a flake in its report and appends nothing.** By then the report
+  is rendered, and that pass writes only card requests to it. The exceptions are still the
+  wrap-up's only, and the code-writer's rule that a test passing on its own is no proof of a
+  flake is unchanged. So is the driver's own gate after the wrap-up: a red there on two runs
+  still leaves every wrap-up commit out.
+
 ## 2026-11-22 — A card its author asks for keeps its card mark (v0.10.94)
 
 AIWF-239, from one Fieldnotes report from PilotApp: slice 045's wrap-up, on dev 0.10.56.
