@@ -320,6 +320,15 @@ whole plan is a feature of the review, not a cost. Then:
   executor round read: for each red command, how many of its two runs on the tree went red, how it
   fared on the base, and whose red that makes it.
 
+  **A red gate run keeps what its failing tests left.** Every later run empties a component's
+  `test-results/`: the measurement's re-gate, then the test-fixer's own runs. So right after a
+  gate run's `kc project test` goes red, the re-gate's included, the driver copies what that run
+  wrote there into `phases/P<id>/gate_r<N>_<component>_test-results/`, a bare `kc project test`
+  every component's. The copy works as the sweep's does (§ After the last phase, the loop-tail
+  gate sweep): a failed test's folder first, under the same cap, in a folder that ignores itself.
+  A copy that fails is logged and changes no outcome. The run on the merge base keeps no copy. The
+  measurement's `copied` lists the copies, and both gate-fix dispatches name them.
+
   **A red the re-gate passes that is red on the base too is older than the phase.** The round ends
   there: no fixer runs, the re-gate's green is the phase's gate, and the close-out report gets an
   entry per suite, labelled as the sweep's unsettled flake is (*A `flake` is a `complete`*, below),

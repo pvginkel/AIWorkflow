@@ -147,7 +147,8 @@ or waived — the Target first, then every other component the phase's diff touc
 phase's from 0.10.52 on — each with its `project`, `cmd` and `outcome`, `green` | `red` |
 `nothing_ran` | `waived` | `covered` (a touched component's verb that root's bare second step
 already ran, not run again), its `test_counts` where its test's own output counted any (as
-a sweep row's), and its `lint` beside it, `cmd` and `outcome` — `green` | `red` |
+a sweep row's), its `artifacts` where its test went red and left files in a component's
+`test-results/` (the copies' folders, from 0.10.93), and its `lint` beside it, `cmd` and `outcome` — `green` | `red` |
 `nothing_ran` | `waived` | `covered` | `accepted`; on a
 spec-repo phase the spec check's entry first, `project` `spec_check`, with no `lint`, then the
 repo's own `kc project test` where it has a manifest; where the phase owes the migration
@@ -173,7 +174,8 @@ phase's next code-writer prompt, and cleared once that session returns; one a te
 `null` for a round that gave none or one off that shape — what the test-fixer reads), `measurements`
 (one per gate-fix round the driver measured: its `round`, the `red` commands, each one's outcome on
 the `regate` and on the `base`, `base_sha`, the three `logs`, whether the red is `older` than the
-phase, the `text` the fixer and the executor round read, and the round's `fixer`, if one ran — its
+phase, the `text` the fixer and the executor round read, the `test-results/` copies of the red
+gate and the re-gate as `copied` (from 0.10.93), and the round's `fixer`, if one ran — its
 `verdict` file, its `outcome` as answered and `as` the driver took it, `summary`, `head_before` and
 how many commits it had `taken_back`), `gate_fix_open` (a banked gate-fix round whose measurement or
 fixer has not finished, so that a resume redoes it without banking another), `gate_tree` (the
@@ -250,7 +252,9 @@ gone — whole up to 1.25 MiB; past that its first 256 KiB and its last 1 MiB, w
 them saying how many bytes were cut (slice 030's backend gate logs ran to 35 MB each, committed
 to the spec repo). A red gate's measurement leaves `measure_r<N>_base.log` beside it (`N` the
 gate-fix round), each red `kc project` command's run on the merge base, and the test-fixer on that
-red its verdict, `gate_fixer_result_r<N>.json` ([run-loop.md](run-loop.md) § The per-phase round). A
+red its verdict, `gate_fixer_result_r<N>.json`. A gate run's red `kc project test` leaves what its
+suite wrote in a component's `test-results/` as `gate_r<N>_<component>_test-results/`, a folder
+that ignores itself ([run-loop.md](run-loop.md) § The per-phase round). A
 review round whose range changes Secret data leaves `review_r<N>.diff` beside its review, the range
 redacted the same way, and so does a test-fixer whose phase's diff does, as `gate_fixer_r<N>.diff`.
 What a dead round left uncommitted, set aside by the resume before it resets the tree, is under

@@ -4,6 +4,24 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-11-22 — A red phase gate keeps what its failing tests left in `test-results/` (v0.10.93)
+
+AIWF-238, from three Fieldnotes reports from PilotApp between 2026-10-30 and 2026-11-14.
+
+- **A gate run's red `kc project test` has its `test-results/` copied into the phase's outputs**,
+  as `phases/P<id>/gate_r<N>_<component>_test-results/`, right after it ran and before anything
+  runs the suite again. A bare `kc project test` copies every component's. Until now the phase gate
+  kept only the reporter's text, `gate_r<N>.log`. The measurement's re-gate and the test-fixer's
+  first targeted run then emptied the folder: at PilotApp slice 043 P2's gate, a `--repeat-each`
+  run cleared `tests/shell/beat.spec.ts`'s trace and `backend.log` before anyone read them.
+  The copy uses the sweep's helper (AIWF-94, AIWF-170): a failed test's folder first, under the
+  50 MB cap, in a folder that ignores itself. A copy that fails is logged and changes no outcome.
+  The measurement's run on the merge base keeps none.
+- **The copies are on the record and in both gate-fix dispatches.** Each one is listed as the
+  `gate_projects` entry's `artifacts`, and the measurement's `copied` holds the red gate's and
+  the re-gate's. The test-fixer's dispatch and the executor's gate-fix round name them, and say
+  that later runs empty `test-results/` while the copies stay.
+
 ## 2026-11-20 — The code-writer and the code-reviewer are back on Opus at `xhigh` for good (v0.10.92)
 
 The operator's Fable run is over: the last limit reset is spent and no more are expected.

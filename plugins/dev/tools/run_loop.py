@@ -3684,6 +3684,8 @@ green.
 # `{measurement}` is the driver's measurement of the red (GATE_MEASUREMENT_LINE)
 # and `{fixer}` the test-fixer's hand-back (GATE_FIXER_LINE), empty where no
 # fixer ran: a round reattached over a phase begun on an older plugin.
+# `{copied}` is GATE_COPIED_LINE over the measurement's `copied`, empty where
+# nothing was copied or the round has no measurement recording it.
 EXECUTOR_GATE_FIX_PROMPT = """\
 The gate for phase P{phase_id} of slice {slice_name} is red (branch
 {branch}, fix round {round}). The plan: {plan_path}, digested below.
@@ -3692,7 +3694,7 @@ The gate went red on {red_cmds}; its output is in {gate_log}. Each command is
 fail-fast and terse, so its output ends at its FIRST failing statement — there
 may be more behind it. The phase's work so far is git diff
 {merge_base}..HEAD{where}.
-{measurement}{fixer}
+{measurement}{fixer}{copied}
 Make the gate green without weakening what it checks. Run the failing tests
 and the tests your fix touches; the driver gates again after you hand
 back{gate_hint}. Commit your fixes, update the phase's done-record if what
@@ -3708,6 +3710,14 @@ GATE_MEASUREMENT_LINE = "The driver's measurement: {text}\n"
 GATE_FIXER_LINE = ("The test-fixer took this red first and handed it back as "
                    "issues: {summary}. Its verdict is {verdict}.\n")
 
+# The gate-fix prompts' line naming what the red gate's suites left in their
+# `test-results/` (AIWF-238), copied by the driver before anything ran them
+# again: every later run — the measurement's re-gate, the test-fixer's own —
+# empties that folder. `{paths}` is the measurement's `copied`, comma-joined.
+GATE_COPIED_LINE = ("What the red suites left in their test-results/ folders "
+                    "was copied before anything ran them again: {paths}. "
+                    "Every later run empties test-results/; the copies stay.")
+
 # The test-fixer's dispatch on a red phase gate, before any executor round:
 # it takes the red the driver measured (`_measure_red`), the phase's own
 # section and the code-writer's handovers (`handover_text`), so that a test
@@ -3717,14 +3727,15 @@ GATE_FIXER_LINE = ("The test-fixer took this red first and handed it back as "
 # and `{secrets}` the reviewer's Secret and never-print paragraphs where the
 # phase's diff calls for them (`_review_secrets`), indented the same way.
 # `{services}` is the executor round's services hint (`_unrun_services_hint`)
-# as a bullet of its own, empty where the tree declares none the pod lacks. The
-# rules it cites are the test-fixer's own.
+# as a bullet of its own, empty where the tree declares none the pod lacks, and
+# `{copied}` GATE_COPIED_LINE over the measurement's `copied` the same way,
+# empty where nothing was copied. The rules it cites are the test-fixer's own.
 GATE_FIXER_PROMPT = """\
 The gate for phase P{phase_id} of slice {slice_name} is red, and you take
 it first (branch {branch}{where}). The plan: {plan_path}.
 
 - The gate went red on {red_cmds}; its output is in {gate_log}. Each command
-  is fail-fast and terse, so its output ends at its first failing statement.{services}
+  is fail-fast and terse, so its output ends at its first failing statement.{services}{copied}
 - The driver's measurement: {measurement}
 - The phase's section of the plan:
 {phase_text}
@@ -5700,8 +5711,13 @@ class RunLoop:
         self._records: RunRecords | None = None
         self._plugin_version = plugin_version()
         # The phase gate running now: each `kc project test` it ran → what
-        # its own output counted (`_gate_cmd_outcome`, D7).
+        # its own output counted (`_gate_cmd_outcome`, D7); each red one →
+        # the folders its suites' `test-results/` were copied into
+        # (AIWF-238); and the components' directories those are read from,
+        # listed at its first `kc project test` (`_gate_test_dirs`).
         self._gate_counts: dict[str, list[dict]] = {}
+        self._gate_kept: dict[str, list[str]] = {}
+        self._gate_dirs: dict[str, Path] | None = None
 
     def reroot(self, root: Path) -> None:
         """Point the loop at another code repo — the dry run's, started from
@@ -8130,7 +8146,9 @@ class RunLoop:
         and not where an accept ruling kept the bare lint from running.
         `gate_projects` records each project's command and outcome, the
         Target first — and its `test_counts`, what that test's own output
-        counted, where it counted any (D7) — and the gate's outcome is
+        counted, where it counted any (D7), and its `artifacts`, the
+        folders a red test's `test-results/` were copied into, where it
+        copied any (AIWF-238, `_gate_cmd_outcome`) — and the gate's outcome is
         theirs together: red on any
         red, else green on any green, else nothing ran. A whole-repo Target
         — a repo path, a GitHub clone — records its one entry.
@@ -8235,6 +8253,8 @@ class RunLoop:
         projects: list[dict] = []
         runs: list[tuple[str, str]] = []   # (outcome, tail), command by command
         self._gate_counts = {}
+        self._gate_kept = {}
+        self._gate_dirs = None
         with open(log_path, "w") as log_file:
             if check is not None:
                 log_file.write(f"=== the spec check: `{' '.join(check)}` "
@@ -8274,9 +8294,12 @@ class RunLoop:
                     runs))
         duration_s = int(time.monotonic() - t0)
         for p in projects:
-            if p["project"] not in (SPEC_CHECK_NAME, MIGRATION_CHECK_NAME) \
-                    and (counts := self._gate_counts.get(p["cmd"])):
+            if p["project"] in (SPEC_CHECK_NAME, MIGRATION_CHECK_NAME):
+                continue
+            if counts := self._gate_counts.get(p["cmd"]):
                 p["test_counts"] = counts
+            if kept := self._gate_kept.get(p["cmd"]):
+                p["artifacts"] = kept
         gate_cmd = " ".join(argv or check)
         ps["gate_cmd"] = gate_cmd
         ps["gate_projects"] = projects
@@ -8684,6 +8707,14 @@ class RunLoop:
 
         A `kc project test`'s counts, read from its own output before the
         inline (`_test_counts`, D7), go into `_gate_counts` by its command.
+        A red one's suites leave their evidence — a failed test's
+        error-context.md, its screenshot and logs — under each component's
+        `test-results/`, which the measurement's re-gate and the
+        test-fixer's own runs empty: so what it wrote there is copied into
+        the phase's outputs as soon as it is red, before the missing-tool
+        and kill checks, so a bail leaves the copies too
+        (`_keep_gate_results`, AIWF-238), and the copies go into
+        `_gate_kept` by its command.
 
         `kc` False is a command that is not kc's — the spec check, which
         exits 0 clean, 1 on a problem and 2 on a usage error, read as kc's
@@ -8691,6 +8722,9 @@ class RunLoop:
         calls no tool and uses no service."""
         log_file.flush()
         start = _file_size(log_path)
+        key = gate_cmd_key(argv) if kc else None
+        snapshot = (self._gate_results_snapshot(phase_id, key[0], target)
+                    if key is not None and key[1] == "test" else None)
         began = datetime.now(UTC)
         try:
             returncode = (replay(argv, log_file) if replay is not None else
@@ -8703,7 +8737,6 @@ class RunLoop:
             ) from None
         log_file.flush()
         tail = _last_line(log_path)
-        key = gate_cmd_key(argv) if kc else None
         if key is not None and key[1] == "test" and (counts := _test_counts(
                 log_path, start, _file_size(log_path), key[0],
                 target.git_root.name)):
@@ -8716,6 +8749,8 @@ class RunLoop:
                             f"(output in {log_path})",
                 )
             outcome = kc_outcome(returncode)
+            if outcome == "red" and snapshot:
+                self._keep_gate_results(phase_id, argv, snapshot, log_path)
             if outcome == "red" and kc:
                 tool = unavailable_tool(log_path, start)
                 if tool is not None:
@@ -8728,6 +8763,70 @@ class RunLoop:
         finally:
             _inline_kc_full_output(log_file, log_path, start)
         return outcome, tail
+
+    def _gate_test_dirs(self, phase_id: str,
+                        target: ResolvedTarget) -> dict[str, Path]:
+        """The components' directories a phase gate's `kc project test`
+        writes its `test-results/` under (AIWF-238): kc's list from the
+        gate's tree, asked at the gate's first test and kept for the rest of
+        it. A list kc cannot give is a warning and none: the copies are
+        evidence, and never bail a gate nor change its outcome."""
+        if self._gate_dirs is None:
+            try:
+                self._gate_dirs = load_project_dirs(target.gate_cwd)
+            except (Bailout, OSError) as e:
+                why = " ".join((e.details if isinstance(e, Bailout)
+                                else str(e)).split())[:300]
+                self.log(f"warning: [P{phase_id}] the components not listed, "
+                         "so a red test's test-results/ are not copied — "
+                         f"{why}")
+                self._gate_dirs = {}
+        return self._gate_dirs
+
+    def _gate_results_snapshot(self, phase_id: str, component: str | None,
+                               target: ResolvedTarget) -> dict | None:
+        """Taken just before a phase-gate `kc project test`, so that only
+        what it writes is its own (`_keep_gate_results`): each covered
+        component's `test-results/` with its `tree_sigs` — `component`'s
+        for `--project <c>`, every component's for the bare command, the
+        first in kc's order where two share a directory — and the command's
+        start as the earliest mtime a file it wrote may carry
+        (MTIME_SLACK_S). None where kc lists no component it covers."""
+        trees: dict[str, tuple[Path, dict]] = {}
+        seen: set[Path] = set()
+        for name, cwd in self._gate_test_dirs(phase_id, target).items():
+            src = Path(cwd) / TEST_RESULTS_DIR
+            if (component is None or name == component) and src not in seen:
+                seen.add(src)
+                trees[name] = (src, tree_sigs(src))
+        if not trees:
+            return None
+        return {"trees": trees,
+                "since_ns": time.time_ns() - int(MTIME_SLACK_S * 1_000_000_000)}
+
+    def _keep_gate_results(self, phase_id: str, argv: list[str],
+                           snapshot: dict, log_path: Path) -> None:
+        """Copy what a red phase-gate `kc project test` wrote under each
+        component's `test-results/` it covers (`snapshot`) beside the
+        gate's log, as `gate_r<N>_<component>_test-results/` — the files
+        within TEST_RESULTS_DIR_CAP, a failed test's first, in a folder that
+        ignores itself (`_copy_test_results`) — before anything runs the
+        suite again (AIWF-238). The folders that got a file go into
+        `_gate_kept` by the command. Nothing to copy is not an error, and a
+        copy that fails is logged: the gate stands on its log."""
+        cmd = " ".join(argv)
+        label = f"[P{phase_id}] `{cmd}`"
+        kept: list[str] = []
+        for component, (src, before) in snapshot["trees"].items():
+            dest = log_path.with_name(
+                f"{log_path.stem}_{component}_{TEST_RESULTS_DIR}")
+            if self._copy_test_results(label, src, dest, before,
+                                       snapshot["since_ns"]):
+                kept.append(str(dest))
+        if kept:
+            self._gate_kept[cmd] = kept
+            self.log(f"{label}: copied "
+                     + ", ".join(Path(p).name for p in kept))
 
     def _oom_check(self, phase_id: str, since: datetime, ran: str,
                    log_path: Path) -> None:
@@ -10450,18 +10549,20 @@ class RunLoop:
             measurement = (GATE_MEASUREMENT_LINE.format(text=m["text"])
                            if m and m.get("text") else "")
             fixer_line = self._fixer_line(m)
+            copied = self._copied_line(m)
+            copied_line = copied + "\n" if copied else ""
             hint = (self._gate_hint(target, merge_base)
                     + self._unrun_services_hint(target))
             spawn_executor(lambda vp, _r=r, _log=red_log, _red=red_cmds,
                            _mb=merge_base, _hint=hint, _m=measurement,
-                           _f=fixer_line:
+                           _f=fixer_line, _c=copied_line:
                            EXECUTOR_GATE_FIX_PROMPT.format(
                                phase_id=phase.id, slice_name=self.slice_name,
                                branch=branch, round=_r,
                                plan_path=self.plan_path, red_cmds=_red,
                                gate_log=_log, merge_base=_mb,
                                where=where, measurement=_m, fixer=_f,
-                               gate_hint=_hint, verdict_path=vp,
+                               copied=_c, gate_hint=_hint, verdict_path=vp,
                                pointers=self._pointers(target, phase.id)),
                            "gate-fix")
             self._after_session_plan_check()
@@ -10501,11 +10602,14 @@ class RunLoop:
         alone (`_run_gate`'s `rerun`), then each red `kc project` command
         once on the merge base (`_base_run`). Recorded in the phase's
         `measurements` — `round`, `red`, `regate` and `base` (each red
-        command's outcome), `base_sha`, `logs`, whether the red is `older`
-        than the phase, and its `text`, the sentences the fixer and the
-        executor round read (`measurement_text`) — a round measured again
-        replacing its record. The base run is kept in the run records with
-        its log, its outcomes and when it ran (`_keep_gate`).
+        command's outcome), `base_sha`, `logs`, `copied` (the folders the
+        red gate's red tests, then the re-gate's, had their `test-results/`
+        copied into, `_keep_gate_results`; the base run copies none),
+        whether the red is `older` than the phase, and its `text`, the
+        sentences the fixer and the executor round read
+        (`measurement_text`) — a round measured again replacing its record.
+        The base run is kept in the run records with its log, its outcomes
+        and when it ran (`_keep_gate`).
 
         Older is the re-gate green and every red command red on the base
         too. A re-gate green where the base was green is still the phase's
@@ -10521,6 +10625,9 @@ class RunLoop:
         passed, regate_log = self._phase_gate(phase_id, ps, outputs, target,
                                               merge_base, rerun=rerun)
         regate = self._cmd_outcomes(ps, red, passed)
+        copied = list(dict.fromkeys(
+            path for p in (*rerun["projects"], *self._gate_projects(ps))
+            for path in p.get("artifacts") or ()))
         base_log = outputs / f"measure_r{r}_base.log"
         started, t0 = _now_iso(), time.monotonic()
         with self._gate_clock(phase_id):
@@ -10537,7 +10644,7 @@ class RunLoop:
                 "regate": str(regate_log) if regate_log else None,
                 "base": str(base_log) if base else None}
         m = {"round": r, "red": red, "regate": regate, "base": base,
-             "base_sha": merge_base, "logs": logs,
+             "base_sha": merge_base, "logs": logs, "copied": copied,
              "older": passed and all(base.get(c) == "red" for c in red),
              "text": measurement_text(red, regate, base, merge_base, logs)}
         kept = ps.setdefault("measurements", [])
@@ -10704,9 +10811,10 @@ class RunLoop:
         services = self._unrun_services_hint(target)
         services = ("\n- " + services.removeprefix(". ") + "."
                     if services else "")
+        copied = self._copied_line(m)
         prompt = GATE_FIXER_PROMPT.format(
             phase_id=phase_id, slice_name=self.slice_name, branch=branch,
-            services=services,
+            services=services, copied="\n- " + copied if copied else "",
             where=where, plan_path=self.plan_path,
             red_cmds=_ticked(m["red"]),
             gate_log=m["logs"].get("gate") or "(no log)",
@@ -10842,6 +10950,15 @@ class RunLoop:
             or "(no summary)"
         return GATE_FIXER_LINE.format(summary=summary,
                                       verdict=fixer.get("verdict") or "?")
+
+    @staticmethod
+    def _copied_line(m: dict | None) -> str:
+        """GATE_COPIED_LINE over a measurement's `copied`, empty where it
+        copied nothing — or records none, measured by an older plugin."""
+        copied = (m or {}).get("copied")
+        if not isinstance(copied, list) or not copied:
+            return ""
+        return GATE_COPIED_LINE.format(paths=", ".join(map(str, copied)))
 
     def _keep_handover(self, phase_id: str, ps: dict, r: int,
                        verdict: dict) -> None:
@@ -11505,26 +11622,34 @@ class RunLoop:
             except OSError as e:
                 self.log(f"[sweep] {name}: {src} not copied ({e})")
         if red and component_dir is not None:
-            src_dir = Path(component_dir) / TEST_RESULTS_DIR
             dest = out_dir / f"{base}_{TEST_RESULTS_DIR}{suffix}"
-            copied, over, over_bytes, failed = copy_fresh_tree(
-                src_dir, dest, snapshot["tree_before"], since_ns,
-                TEST_RESULTS_DIR_CAP)
-            if copied:
+            if self._copy_test_results(
+                    f"[sweep] {name}", Path(component_dir) / TEST_RESULTS_DIR,
+                    dest, snapshot["tree_before"], since_ns):
                 kept.append(str(dest))
-            if over:
-                self.log(f"[sweep] {name}: {src_dir} is over the "
-                         f"{TEST_RESULTS_DIR_CAP / 2**20:g} MB cap — "
-                         f"{copied} file(s) copied, a failed test's first, "
-                         f"smallest first; {over} "
-                         f"({over_bytes / 2**20:.1f} MB) left out")
-            if failed:
-                self.log(f"[sweep] {name}: {failed} file(s) under {src_dir} "
-                         "could not be copied")
         if kept:
             self.log(f"[sweep] {name}: copied "
                      + ", ".join(Path(p).name for p in kept))
         return kept
+
+    def _copy_test_results(self, label: str, src: Path, dest: Path,
+                           before: dict, since_ns: int) -> bool:
+        """A `test-results/` folder's fresh files copied into `dest` within
+        TEST_RESULTS_DIR_CAP (`copy_fresh_tree`) — a sweep `test` row's and
+        a red phase-gate test's alike — with what the cap left out and what
+        could not be copied logged under `label`: whether it copied any."""
+        copied, over, over_bytes, failed = copy_fresh_tree(
+            src, dest, before, since_ns, TEST_RESULTS_DIR_CAP)
+        if over:
+            self.log(f"{label}: {src} is over the "
+                     f"{TEST_RESULTS_DIR_CAP / 2**20:g} MB cap — "
+                     f"{copied} file(s) copied, a failed test's first, "
+                     f"smallest first; {over} "
+                     f"({over_bytes / 2**20:.1f} MB) left out")
+        if failed:
+            self.log(f"{label}: {failed} file(s) under {src} could not be "
+                     "copied")
+        return copied > 0
 
     def _ruled_rows(self, results: list[dict],
                     commits: dict | None = None
