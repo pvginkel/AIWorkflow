@@ -4,6 +4,21 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-11-22 — A card its author asks for keeps its card mark (v0.10.94)
+
+AIWF-239, from one Fieldnotes report from PilotApp: slice 045's wrap-up, on dev 0.10.56.
+
+- **The wrap-up marks a vetted entry whose author proposed `card:` with `propose --card`,
+  written last, never with `note --left`.** That is what `wrap-up.md`'s `vet` row now says. Until
+  now the row said to mark every vetted entry `note --left`, and the card-request passage had
+  `propose --card` write the line Agree acts on. An entry holds one wrap-up mark, so the
+  `note --left` written after replaced the card mark. The wrap-up's line ("Card it in …") does
+  not open `card:`, so the author's card request stopped counting, and the entry closed as "it
+  needs a fault" with no warning. The `propose --card` mark needs the entry restated first, as
+  before, so the vet row now always restates it as the card.
+- **`close_out.py note --left` refuses an entry whose wrap-up mark is `card`**, and its message
+  says `propose --card` is that entry's mark. A `propose --word` mark is not covered.
+
 ## 2026-11-22 — A red phase gate keeps what its failing tests left in `test-results/` (v0.10.93)
 
 AIWF-238, from three Fieldnotes reports from PilotApp between 2026-10-30 and 2026-11-14.

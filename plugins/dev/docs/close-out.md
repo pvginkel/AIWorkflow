@@ -322,11 +322,14 @@ An improvement takes the first of these that fits:
 **A card request** is an entry that comes to the operator with a card asked for: by the table
 where the fix lives elsewhere (row 5), by the wrap-up where a likely problem is more than it
 can fix responsibly (row 8, `propose --card`), by its author where it would otherwise be closed
-(a `card:` proposal, which the wrap-up vets). Its section is the card — the heading what the
-card would say, the body the card's text, at most 200 words with its `Consequence:` and
-`Provenance:` lines (`CARD_WORDS_MAX`, the tracker's limit for a card an agent writes, which
-`propose --card` and a restatement of a card request hold it to, `restate` printing the count;
-the detail is the record's) — and its proposal the line Agree files it on;
+(a `card:` proposal, which the wrap-up vets and marks with `propose --card`). `note --left`
+refuses an entry the wrap-up marked a card request: it would replace the mark, and the
+entry, its proposal no longer opening `card:`, would close. Its section is the card — the
+heading what the card would say, the body the card's text, at most 200 words with its
+`Consequence:` and `Provenance:` lines (`CARD_WORDS_MAX`, the tracker's limit for a card an
+agent writes, which `propose --card` and a restatement of a card request hold it to,
+`restate` printing the count; the detail is the record's) — and its proposal the line Agree
+files it on;
 the continuation files the section. Nothing is filed before the operator's word: their Agree,
 or their `fix now` on an entry the fixes pass could not land. **A request for the
 operator's word** is the wrap-up's for an edit it would make but a rule of the project reserves

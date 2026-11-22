@@ -1869,16 +1869,25 @@ def test_a_card_request_and_leave_mark_the_entry_and_the_card_is_its_proposal():
         assert route_of(slice_dir, "B2") == ("closed:left",
                                              "closed — the wrap-up looked and left it")
         assert places(slice_dir) == {"Card requests": ["B1"], "Closed": ["B2"]}
+        # a card request's mark is `propose --card`: a left mark would replace it and
+        # close the entry, so it is refused and the store is unchanged
+        code, _, err = run_cli("note", slice_dir, "B1", "--by", "wrap-up", "--left",
+                               "--text", "not likely")
+        assert code == 2 and "B1 is a card request" in err and "`propose --card`" in err
+        assert entry_of(slice_dir, "B1")["wrap_up"] == b1["wrap_up"]
+        assert entry_of(slice_dir, "B1")["notes"] == b1["notes"]
         # a second mark replaces the first, which stays as a history note
-        close_out.leave_entry(slice_dir, "B1", "wrap-up", "not likely", date="2026-10-01")
-        b1 = entry_of(slice_dir, "B1")
-        assert b1["wrap_up"]["outcome"] == "left"
-        assert b1["notes"][-1] == {"by": "wrap-up", "date": "2026-09-30",
-                                   "text": ["asks for a card: reached on every restart;",
-                                            "needs a design"], "history": "wrap-up"}
+        restated(slice_dir, "B2")
+        close_out.propose_entry(slice_dir, "B2", "wrap-up", "the path is live after all",
+                                date="2026-10-01", mark="card")
+        b2 = entry_of(slice_dir, "B2")
+        assert b2["wrap_up"]["outcome"] == "card"
+        assert b2["notes"][-1] == {"by": "wrap-up", "date": "2026-09-30",
+                                   "text": ["looked and left it: the path is dead code"],
+                                   "history": "wrap-up"}
         # the marks are among the notes of the full view
         shown = close_out.show_view(slice_dir, ["B1", "B2"])
-        assert "wrap-up, 2026-10-01 — looked and left it: not likely" in shown
+        assert "wrap-up, 2026-10-01 — asks for a card: the path is live after all" in shown
         assert "wrap-up, 2026-09-30 — looked and left it: the path is dead code" in shown
         # a struck entry takes no mark
         close_out.strike_entry(slice_dir, "B2", "gone")

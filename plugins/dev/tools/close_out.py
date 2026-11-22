@@ -30,7 +30,8 @@ the agents and the skills:
                headlines and Consequence lines, struck entries marked.
   note         add a dated paragraph `<who>, <date> — <text>` to one entry;
                `--left` is the wrap-up's mark that it looked and changed
-               nothing.
+               nothing — refused on an entry marked a card request, whose
+               mark is `propose --card`.
   strike       strike one entry, with the reason and the commit; a second
                strike replaces the first, kept as a note.
   amend        correct a live entry: each field given replaces the entry's,
@@ -1293,7 +1294,8 @@ def _mark_text(mark: dict) -> str:
 def leave_entry(slice_dir: Path | str, eid: str, by: str, text: str,
                 date: str | None = None) -> str:
     """The wrap-up looked at an entry and changed nothing (`note --left`):
-    what waited for it is closed; every other route stands. Returns the
+    what waited for it is closed; every other route stands. Refused on an
+    entry marked a card request, whose mark is `propose --card`. Returns the
     mark as the record shows it."""
     lines = _lines(text.strip())
     if not lines:
@@ -1306,6 +1308,12 @@ def leave_entry(slice_dir: Path | str, eid: str, by: str, text: str,
         entry = _find(store, eid)
         if entry.get("strike"):
             raise ReportError(f"{eid} is struck — a struck entry is settled")
+        if (entry.get("wrap_up") or {}).get("outcome") == "card":
+            raise ReportError(
+                f"{entry['id']} is a card request — the wrap-up asked for a card, and "
+                f"`propose --card` is its mark: a `note --left` would replace it and close "
+                f"the entry. Write the card request again with `propose --card` where it "
+                f"changed")
         _mark(entry, "left", who, day, lines)
         return _mark_text(entry["wrap_up"])
 
