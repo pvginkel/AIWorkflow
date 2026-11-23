@@ -147,6 +147,11 @@ class ScriptedLoop(PlanLoop):
             return "sha123"
         return ""
 
+    def git_raw(self, *args):
+        # The scripted git answers both, so a subclass's scripted porcelain
+        # reaches the real parse.
+        return self.git(*args)
+
     def _spawn(self, role, prompt, verdict_path, round_, kind=None):
         # The real _spawn's preamble, kept in step: the spec tree is shared,
         # and a dispatch onto someone else's branch commits the plan there.
@@ -1070,6 +1075,7 @@ def test_dispatch_passes_model_and_effort_explicitly():
                                   else "/specs"
                                   if args == ("rev-parse", "--show-toplevel")
                                   else "sha123")
+        loop.git_raw = loop.git
 
         def fake_session(prompt, cwd, timeout, agent=None, model=None,
                          effort=None, resume_session=None, extra_env=None,
@@ -1604,6 +1610,7 @@ def install_mid_writer(writes_verdict):
             "" if args[0] == "status"
             else "/specs" if args == ("rev-parse", "--show-toplevel")
             else "sha123")
+        loop.git_raw = loop.git
         with installed(tmp, OURS) as inst:
 
             def fake_session(prompt, cwd, timeout, agent=None, model=None,
@@ -2311,6 +2318,10 @@ class RealGitLoop(ScriptedLoop):
         self.git_calls.append(args)
         return PlanLoop.git(self, *args)
 
+    def git_raw(self, *args):
+        self.git_calls.append(args)
+        return PlanLoop.git_raw(self, *args)
+
 
 def test_the_folds_commit_holds_the_file_and_the_plan_alone():
     """The spec tree is shared: what another session staged there stays
@@ -2343,6 +2354,32 @@ def test_the_folds_commit_holds_the_file_and_the_plan_alone():
         assert sh(specs, "diff", "--cached", "--name-only") == "theirs.md"
         assert load_state(slice_dir)["folded_rulings"][0]["commit"] == \
             sh(specs, "rev-parse", "HEAD")
+
+
+def test_an_uncommitted_change_is_named_by_its_whole_path():
+    """Real git's porcelain opens on the status column, blank for a change
+    in the work tree alone: the first entry's path keeps its first
+    character, in the dirty paths and in the start's refusal."""
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        specs = Path(tmp) / "specs"
+        slice_dir = make_slice(specs)
+        asks = slice_dir / "asks"
+        asks.mkdir()
+        (asks / "1-scope.md").write_text("# Scope\n")
+        sh(specs, "init", "-q", "-b", "main")
+        sh(specs, "add", "-A")
+        sh(specs, "commit", "-qm", "init")
+        (asks / "1-scope.md").write_text("# Scope\n\nAnswer: yes\n")
+        loop = RealGitLoop(slice_dir, [])
+        assert loop._slice_dirty_paths() == [
+            "099_test_slice/asks/1-scope.md"]
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            assert run_to_exit(loop) == 2
+        assert "  099_test_slice/asks/1-scope.md\n" in err.getvalue()
+        assert not loop.spawned
 
 
 # -- the other slices' push holds, the reviewer's alone ------------------------
@@ -3288,6 +3325,7 @@ def spawning_loop(slice_dir, sessions, events):
                               else "main" if args[:2] == ("rev-parse",
                                                           "--abbrev-ref")
                               else "sha123")
+    loop.git_raw = loop.git
     loop._push_spec = lambda: events.append(
         ("push", (slice_dir / "plan_bailout.json").exists()))
 

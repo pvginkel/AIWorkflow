@@ -4,6 +4,24 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-11-23 — plan_loop.py's uncommitted-changes refusal prints each path whole (v0.10.96)
+
+AIWF-241, from one Fieldnotes report from IoTSupport (slice 001's planning continuation,
+2026-11-15). The ruling: "plan_loop.py's uncommitted-changes refusal prints each path whole
+(today it drops the first character)." The card's other half, the continuation committing the
+answered asks document, shipped as 0.10.81 (AIWF-206).
+
+- **The slice folder's dirty paths are read from git's porcelain as git wrote it.** `PlanLoop.git`
+  strips its output, and the strip took the leading space of the first `--porcelain -z` entry
+  whenever its index column was blank (a change in the work tree alone), so that entry's path
+  lost its first character: `lices/backlog/…` for `slices/backlog/…`. `_slice_dirty_paths` now
+  goes through `git_raw`, a `git` that does not strip, and every refusal over an uncommitted file
+  of the slice folder names it whole. Which files counted as dirty never changed: the check
+  reads a path's name, which the cut never reached.
+- **A real-git test** commits a slice folder, edits a tracked file in it, and holds both the
+  dirty paths and the start's refusal to the whole path. The scripted fakes returned porcelain
+  unstripped, which is why the suite never saw the cut.
+
 ## 2026-11-22 — A first-time flake at the wrap-up's stacked gate keeps the fixes, recorded as a flake event (v0.10.95)
 
 AIWF-240, from three Fieldnotes reports from PilotApp and AIWorkflow (2026-11-14). The ruling:

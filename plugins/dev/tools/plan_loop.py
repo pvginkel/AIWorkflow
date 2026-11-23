@@ -894,6 +894,22 @@ class PlanLoop:
             )
         return result.stdout.strip()
 
+    def git_raw(self, *args: str) -> str:
+        """`git` with its stdout as git wrote it, for porcelain status: its
+        first entry opens on the status column, blank for a change only in
+        the work tree, and `git`'s strip would cut that entry's path by its
+        first character. A failure bails as `git`'s does."""
+        result = subprocess.run(
+            ["git", "-C", str(self.slice_dir), *args],
+            capture_output=True, text=True,
+        )
+        if result.returncode != 0:
+            raise Bailout(
+                "protocol_failure",
+                details=f"git {' '.join(args)} failed:\n{result.stderr.strip()}",
+            )
+        return result.stdout
+
     def _slice_dirty(self) -> bool:
         return bool(self._slice_dirty_paths())
 
@@ -907,7 +923,8 @@ class PlanLoop:
         copy entry is followed by its origin path, which is consumed and
         ignored (the destination alone decides dirtiness).
         """
-        raw = self.git("status", "--porcelain", "-z", "--", str(self.slice_dir))
+        raw = self.git_raw("status", "--porcelain", "-z", "--",
+                           str(self.slice_dir))
         entries = [e for e in raw.split("\0") if e]
         dirty: list[str] = []
         i = 0
