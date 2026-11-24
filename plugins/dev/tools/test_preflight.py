@@ -330,6 +330,118 @@ def test_run_checks_the_migration_globs_and_plan_and_triage_do_not():
     assert "migrations" not in preflight.PROFILES["triage"]
 
 
+# -- component paths (AIWF-243) ------------------------------------------------
+
+class kc_lists:
+    """Stands in for the `subprocess` module: `kc project list
+    --output=json` answers these {name: cwd} components, every other
+    command — git — runs for real."""
+
+    def __init__(self, components):
+        self.stdout = json.dumps([{"name": name, "cwd": str(cwd),
+                                   "description": ""}
+                                  for name, cwd in components.items()])
+        self.calls = []
+
+    def run(self, argv, **kwargs):
+        self.calls.append(list(argv))
+        if argv[:3] == ["kc", "project", "list"]:
+            return subprocess.CompletedProcess(argv, 0, self.stdout, "")
+        return subprocess.run(argv, **kwargs)
+
+
+def a_component_paths_repo(tmp):
+    """A git repo tracking `git-sync/architecture.yaml` and
+    `backup-server/architecture.yaml`, `untracked.yaml` beside them; and
+    kc's list for it, `architecture` at the repo root."""
+    root = Path(tmp).resolve()
+    for name in ("git-sync", "backup-server"):
+        (root / name).mkdir()
+        (root / name / "architecture.yaml").write_text("")
+    (root / "untracked.yaml").write_text("")
+    for args in (["init", "-q"], ["add", "git-sync", "backup-server"]):
+        subprocess.run(["git", "-C", str(root), *args], check=True)
+    return root, {"architecture": root, "git-sync": root / "git-sync",
+                  "backup-server": root / "backup-server"}
+
+
+def component_paths(*entries):
+    return a_config(component_paths=tuple(
+        (name, tuple(globs)) for name, globs in entries))
+
+
+def test_no_component_paths_are_checked_for_nothing():
+    """kc is not even asked: a cwd that does not exist would fail it."""
+    preflight.check_component_paths(Path("/nonexistent"), a_config())
+
+
+def test_each_component_paths_entry_names_a_component_at_the_repo_root_whose_globs_match():
+    """The gate honours an entry only for a component kc lists at the repo
+    root, and a typo'd glob is a gate that never fires."""
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        root, listed = a_component_paths_repo(tmp)
+        with patched(preflight, subprocess=kc_lists(listed)):
+            preflight.check_component_paths(root, component_paths(
+                ("architecture", ["*/architecture.yaml",
+                                  "git-sync/architecture.yaml"])))
+            code, message = refused(
+                preflight.check_component_paths, root,
+                component_paths(("arch", ["*/architecture.yaml"])))
+            assert code == 1
+            assert "names `arch`, which `kc project list` does not list" \
+                in message
+            code, message = refused(
+                preflight.check_component_paths, root,
+                component_paths(("git-sync", ["*/architecture.yaml"])))
+            assert code == 1
+            assert (f"names `git-sync`, whose cwd is {root / 'git-sync'}, "
+                    f"not the repo root {root}") in message
+            for glob in ("*.yaml", "untracked.yaml", "**/arch.yaml"):
+                code, message = refused(
+                    preflight.check_component_paths, root,
+                    component_paths(("architecture",
+                                     ["*/architecture.yaml", glob])))
+                assert code == 1, glob
+                assert (f"`{glob}` in the `paths` of `architecture` in "
+                        "`[[component_paths]]`") in message, message
+                assert "matches no file" in message
+                assert str(preflight.CONTRACT_DOC) in message
+
+
+def test_a_failed_component_paths_check_names_its_check():
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        root, listed = a_component_paths_repo(tmp)
+        with patched(preflight, subprocess=kc_lists(listed)), \
+                contextlib.redirect_stderr(io.StringIO()):
+            try:
+                preflight.check_component_paths(
+                    root, component_paths(("arch", ["*/architecture.yaml"])))
+            except preflight.Failure as failure:
+                assert failure.check == "component_paths"
+            else:
+                raise AssertionError("an unlisted component passed")
+
+
+def test_run_checks_the_component_paths_after_the_migrations_and_plan_and_triage_do_not():
+    run = preflight.PROFILES["run"]
+    assert run.index("component_paths") == run.index("migrations") + 1
+    assert "component_paths" not in preflight.PROFILES["plan"]
+    assert "component_paths" not in preflight.PROFILES["triage"]
+    cfg = component_paths(("architecture", ["*/architecture.yaml"]))
+    seen = []
+    for profile in ("triage", "plan", "run"):
+        seen.clear()
+        with patched(preflight, check_component_paths=lambda root, c:
+                     seen.append(c)):
+            code, _ = cloning_main(profile, APP, cfg, None, declared())
+        assert code is None, profile
+        assert seen == ([cfg] if profile == "run" else []), profile
+
+
 # -- synced with origin ------------------------------------------------------
 
 APP = Path("/work/App")

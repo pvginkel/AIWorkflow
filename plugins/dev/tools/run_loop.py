@@ -2531,12 +2531,13 @@ def spec_check_argv(base: str, work_root: Path) -> list[str]:
             str(work_root)]
 
 
-def migration_pathspecs(globs) -> list[str]:
-    """`.aiworkflowrc`'s `migrations.paths` as the pathspecs git matches
-    them by (AIWF-140): globs from the top of the tree, where `*` stays
-    within a directory and `**/` crosses any number of them. Preflight
-    lists what each matches; the phase gate asks which of them a phase's
-    diff adds."""
+def glob_pathspecs(globs) -> list[str]:
+    """`.aiworkflowrc`'s glob paths — `migrations.paths` (AIWF-140), a
+    `[[component_paths]]` entry's `paths` (AIWF-243) — as the pathspecs git
+    matches them by: globs from the top of the tree, where `*` stays within
+    a directory and `**/` crosses any number of them. Preflight lists what
+    each matches; the phase gate asks which of them a phase's diff adds or
+    touches."""
     return [f":(top,glob){g}" for g in globs]
 
 
@@ -2556,34 +2557,55 @@ def migration_check_why(added: list[str], owed: list[str]) -> str:
             f"migrations {', '.join(owed)}")
 
 
+def _diff_name(line: str) -> str:
+    """One name of a `git diff --name-only` listing: a name git C-quoted
+    (core.quotePath) keeps its directories."""
+    return line.strip().strip('"')
+
+
 def touched_components(components: dict[str, Path], work_root: Path,
-                       changed_names: str,
-                       target_name: str) -> tuple[list[str], bool]:
+                       changed_names: str, target_name: str, *,
+                       owned: dict[str, set[str]] | None = None
+                       ) -> tuple[list[str], bool]:
     """The components other than `target_name` that a `git diff
-    --name-only` listing (`changed_names`, paths relative to `work_root`)
-    touches, in manifest order — and whether it touches a file no gate
-    holds. A file is the component's whose cwd is the deepest directory
-    holding it, `root` aside (components sharing that cwd all have it); a
-    file outside every other component is root's, and where `components`
-    lists no root, no gate holds it."""
+    --name-only` listing (`changed_names`, paths relative to `work_root`,
+    the repo root) touches, in manifest order — and whether some file of it
+    goes to no component at all. A file a component deeper than the repo
+    root holds is the deepest such component's (several, where they share
+    that cwd). One none of them holds is root's, where `components` lists
+    it, and every component's whose cwd is the repo root — but for one that
+    names its paths (`owned`: such a component → the files of the listing
+    its `[[component_paths]]` globs match), which has exactly the files
+    those match, wherever they sit, beside any deeper component holding
+    them (AIWF-243)."""
     work = Path(work_root).resolve()
+    owned = {component: {_diff_name(n) for n in names}
+             for component, names in (owned or {}).items()
+             if component in components}
     dirs = {name: Path(cwd).resolve() for name, cwd in components.items()
             if name != ROOT_COMPONENT}
+    deeper = {c: d for c, d in dirs.items()
+              if d != work and d.is_relative_to(work)}
+    catch_all = [c for c, d in dirs.items() if d == work and c not in owned]
+    if ROOT_COMPONENT in components:
+        catch_all.append(ROOT_COMPONENT)
     touched: set[str] = set()
-    for name in changed_names.splitlines():
-        # a name git C-quoted (core.quotePath) keeps its directories
-        name = name.strip().strip('"')
+    uncovered = False
+    for line in changed_names.splitlines():
+        name = _diff_name(line)
         if not name:
             continue
         path = work / name
-        owners = [(len(d.parts), c) for c, d in dirs.items()
-                  if path.is_relative_to(d)]
-        if not owners:
-            touched.add(ROOT_COMPONENT)
-            continue
-        deepest = max(depth for depth, _ in owners)
-        touched.update(c for depth, c in owners if depth == deepest)
-    uncovered = ROOT_COMPONENT in touched and ROOT_COMPONENT not in components
+        holders = [(len(d.parts), c) for c, d in deeper.items()
+                   if path.is_relative_to(d)]
+        if holders:
+            deepest = max(depth for depth, _ in holders)
+            gone_to = {c for depth, c in holders if depth == deepest}
+        else:
+            gone_to = set(catch_all)
+        gone_to.update(c for c, names in owned.items() if name in names)
+        uncovered = uncovered or not gone_to
+        touched |= gone_to
     return ([name for name in components
              if name in touched and name != target_name], uncovered)
 
@@ -6440,7 +6462,7 @@ class RunLoop:
             for name in self.git(
                     "diff", "--name-only", "--no-renames", "--diff-filter=A",
                     f"{landed['base']}..{landed['head']}", "--",
-                    *migration_pathspecs(self.cfg.migration_paths),
+                    *glob_pathspecs(self.cfg.migration_paths),
                     root=root, check=False).splitlines():
                 if name.strip() and name.strip() not in found:
                     found.append(name.strip())
@@ -8508,7 +8530,7 @@ class RunLoop:
             return None
         added = [name.strip() for name in self.git(
             "diff", "--name-only", "--no-renames", "--diff-filter=A",
-            f"{merge_base}..HEAD", "--", *migration_pathspecs(globs),
+            f"{merge_base}..HEAD", "--", *glob_pathspecs(globs),
             root=target.work_root).splitlines() if name.strip()]
         if not added and not owed:
             return None
@@ -8588,20 +8610,59 @@ class RunLoop:
         `<merge_base>..HEAD` in the phase's tree — the range its reviewer
         reads, from the merge base the caller just re-took (AIWF-104) — and
         the components are kc's list there, so one the
-        phase registered is seen. Where kc lists no root, no gate holds a
-        file outside every component, and the log says so. `--no-renames`
-        names both ends of a rename, so a file moved out of a component
-        touches it."""
+        phase registered is seen, and the `[[component_paths]]` of the
+        `.aiworkflowrc` there (`_component_paths_owned`). Where a file goes
+        to no component — none holds it, kc lists no root and no component
+        at the repo root takes it — no gate covers it, and the log says so.
+        `--no-renames` names both ends of a rename, so a file moved out of a
+        component touches it."""
         components = load_project_dirs(target.gate_cwd)
         changed = self.git("diff", "--name-only", "--no-renames",
                            f"{merge_base}..HEAD", root=target.work_root)
+        owned = self._component_paths_owned(phase_id, target, components,
+                                            merge_base)
         touched, uncovered = touched_components(
-            components, target.work_root, changed, target.name)
+            components, target.work_root, changed, target.name, owned=owned)
         if uncovered:
-            self.log(f"[P{phase_id}] the phase's diff touches files outside "
-                     "every component and kc lists no root — no gate "
+            self.log(f"[P{phase_id}] the phase's diff touches files no "
+                     "component takes and kc lists no root — no gate "
                      "covers them")
         return touched
+
+    def _component_paths_owned(self, phase_id: str, target: ResolvedTarget,
+                               components: dict[str, Path], merge_base: str
+                               ) -> dict[str, set[str]]:
+        """Each component that names its paths in the `.aiworkflowrc` of the
+        phase's tree → the files of the phase's diff, `<merge_base>..HEAD`,
+        those paths match (AIWF-243): read from the tree the phase wrote, as
+        kc's list is. An entry counts only for a component `components`
+        lists at the repo root; preflight refuses any other. Where the tree
+        has no `.aiworkflowrc`, no component names its paths; where its file
+        does not load, none does either, and one log line says why — the
+        gate goes on without them, never bails."""
+        work = Path(target.work_root)
+        if not project_config.config_path(work).is_file():
+            return {}
+        try:
+            entries = project_config.load(work).component_paths
+        except project_config.ConfigError as e:
+            first = next((line.strip() for line in str(e).splitlines()
+                          if line.strip()), type(e).__name__)
+            self.log(f"[P{phase_id}] the .aiworkflowrc in the phase's tree "
+                     "does not load, so its gate takes no "
+                     f"`[[component_paths]]`: {first}")
+            return {}
+        owned: dict[str, set[str]] = {}
+        for component, globs in entries:
+            cwd = components.get(component)
+            if cwd is None or Path(cwd).resolve() != work.resolve():
+                continue
+            owned[component] = {
+                name.strip() for name in self.git(
+                    "diff", "--name-only", "--no-renames",
+                    f"{merge_base}..HEAD", "--", *glob_pathspecs(globs),
+                    root=target.work_root).splitlines() if name.strip()}
+        return owned
 
     def _gate_touched_component(self, phase_id: str, component: str,
                                 target: ResolvedTarget, gates: list,

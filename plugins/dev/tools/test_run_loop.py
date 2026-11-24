@@ -148,6 +148,10 @@ class FakeGit:
         self.branch = "main"     # the branch every root is checked out on
         self.branch_at = {}      # str(root) → its branch, overriding `branch`
         self.diff_files = ""     # what `diff --name-only` reports
+        # pathspec → what a `diff --name-only … -- <pathspecs>` naming it
+        # reports instead of `diff_files` (the answers of every pathspec it
+        # names, joined) — a `[[component_paths]]` glob's matches
+        self.pathspec_files = {}
         self.stat = ""           # what `diff --stat` reports
         self.stats = {}          # "<base>..<head>" → its stat, over `stat`
         self.diff = ""           # what a plain `diff <range>` reports
@@ -238,6 +242,10 @@ class FakeGit:
         if args[:2] == ("ls-files", "--others"):
             return "".join(f"{p}\0" for p in self.untracked.get(str(root), ()))
         if args[0] == "diff" and "--name-only" in args:
+            specs = args[args.index("--") + 1:] if "--" in args else ()
+            if any(spec in self.pathspec_files for spec in specs):
+                return "\n".join(self.pathspec_files[spec] for spec in specs
+                                 if spec in self.pathspec_files)
             return self.diff_files
         if args[0] == "diff" and any(a.startswith("--stat") for a in args):
             rng = next((a for a in args if ".." in a), None)
@@ -2425,10 +2433,13 @@ def gate_entry(name, outcome, lint=None):
 
 
 def touched_gate_run(tmp, script, gate_rcs, touched, target="frontend",
-                     rulings=(), components=split_components, setup=None):
+                     rulings=(), components=split_components, setup=None,
+                     config=None):
     """One phase on `target` whose diff touches the files `touched`, gated
-    by the driver's own gate over scripted kc exit codes."""
-    slice_dir, repo = make_slice(tmp, phases=[("1", "First phase", target)])
+    by the driver's own gate over scripted kc exit codes; `config` is the
+    repo's `.aiworkflowrc`, `rc()`'s where None."""
+    slice_dir, repo = make_slice(tmp, phases=[("1", "First phase", target)],
+                                 config=config)
     if rulings:
         ruled_plan(slice_dir, *rulings,
                    body=phase_section("1", "First phase", target))
@@ -2613,8 +2624,143 @@ def test_a_file_outside_every_component_is_roots():
         assert code == 0
         assert [argv for argv, _, _ in r.phase_gate_runs] == [
             component_argv("frontend")]
-        assert ("the phase's diff touches files outside every component and "
+        assert ("the phase's diff touches files no component takes and kc "
+                "lists no root — no gate covers them") \
+            in (slice_dir / "log.txt").read_text()
+
+
+# -- a file no deeper component holds is root's and every component's at the
+# repo root, but for one that names its paths (AIWF-243) ----------------------
+#
+# KubeCoder lists `manual` (an MkDocs build) at the repo root beside root: a
+# diff to controller/tests/ gated `manual` alone, root's 5133 tests never ran
+# and the gate said GREEN. DockerImages lists `architecture` at the repo root
+# and no root: `git-sync/architecture.yaml` was git-sync's alone, so
+# arch-validate never gated it.
+
+def kubecoder_components(cwd):
+    cwd = Path(cwd)
+    return {"root": cwd, "worker": cwd / "worker",
+            "vscode-extension": cwd / "vscode-extension",
+            "vscode-desktop": cwd / "vscode-desktop", "manual": cwd}
+
+
+def dockerimages_components(cwd):
+    cwd = Path(cwd)
+    return {"backup-server": cwd / "backup-server" / "src",
+            "architecture": cwd, "git-sync": cwd / "git-sync",
+            "webhook-relay": cwd / "webhook-relay" / "src"}
+
+
+ARCH_YAML = "git-sync/architecture.yaml"
+ARCH_SPEC = ":(top,glob)*/architecture.yaml"
+ARCH_RC = rc() + ('\n[[component_paths]]\ncomponent = "architecture"\n'
+                  'paths = ["*/architecture.yaml"]\n')
+
+
+def test_a_file_no_deeper_component_holds_is_roots_and_every_root_cwd_components():
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp)
+        components = kubecoder_components(repo)
+        assert run_loop.touched_components(
+            components, repo, "controller/tests/test_podcomposer.py\n",
+            "worker") == (["root", "manual"], False)
+        # a deeper component's file is that component's alone
+        assert run_loop.touched_components(
+            components, repo, "worker/main.go\n", "root") == (["worker"], False)
+        assert run_loop.touched_components(
+            components, repo, "bot/x.py\n", "manual") == (["root"], False)
+
+
+def test_a_component_that_names_its_paths_owns_exactly_the_files_they_match():
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp)
+        components = dockerimages_components(repo)
+        owned = {"architecture": {ARCH_YAML}}
+        # beside the deeper component that holds the file, in manifest order
+        assert run_loop.touched_components(
+            components, repo, ARCH_YAML, "git-sync",
+            owned=owned) == (["architecture"], False)
+        assert run_loop.touched_components(
+            components, repo, ARCH_YAML, "backup-server",
+            owned=owned) == (["architecture", "git-sync"], False)
+        # naming its paths, it leaves the catch-all: with no root listed, a
+        # root-level file goes to no component
+        assert run_loop.touched_components(
+            components, repo, "README.md\n", "git-sync",
+            owned={"architecture": set()}) == ([], True)
+        # naming none, it shares the catch-all
+        assert run_loop.touched_components(
+            components, repo, "README.md\n", "git-sync") \
+            == (["architecture"], False)
+
+
+def test_the_gate_runs_a_component_for_the_files_its_component_paths_match():
+    """Read from the `.aiworkflowrc` in the phase's tree; each honoured
+    entry's globs asked of the phase's diff as pathspecs."""
+    def matches(answer):
+        def setup(r):
+            r.fake_git.pathspec_files[ARCH_SPEC] = answer
+        return setup
+
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo, r, code = touched_gate_run(
+            tmp, [V["exec_done"], V["review_signoff"], *TAIL], [0, 0],
+            [ARCH_YAML, "git-sync/main.go"], target="git-sync",
+            components=dockerimages_components, setup=matches(ARCH_YAML),
+            config=ARCH_RC)
+        assert code == 0 and not r.script
+        assert [(argv, cwd) for argv, cwd, _ in r.phase_gate_runs] == [
+            (component_argv("git-sync"), repo),
+            (component_argv("architecture"), repo)]
+        assert (repo, ("diff", "--name-only", "--no-renames", "base123..HEAD",
+                       "--", ARCH_SPEC)) in r.fake_git.calls
+        assert load_state(slice_dir)["phases"]["1"]["gate_projects"] == [
+            gate_entry("git-sync", "green"),
+            gate_entry("architecture", "green")]
+    # a root-level file its paths do not match is no longer architecture's:
+    # with no root listed, no gate covers it, and the log says so
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo, r, code = touched_gate_run(
+            tmp, [V["exec_done"], V["review_signoff"], *TAIL], [0],
+            ["README.md", "git-sync/main.go"], target="git-sync",
+            components=dockerimages_components, setup=matches(""),
+            config=ARCH_RC)
+        assert code == 0 and not r.script
+        assert [argv for argv, _, _ in r.phase_gate_runs] == [
+            component_argv("git-sync")]
+        assert ("[P1] the phase's diff touches files no component takes and "
                 "kc lists no root — no gate covers them") \
+            in (slice_dir / "log.txt").read_text()
+
+
+def test_a_phase_aiworkflowrc_that_does_not_load_gives_its_gate_no_component_paths():
+    """Never a bail: the gate goes on as though the file named none, and
+    the log says why, with the error's first line."""
+    broken = ARCH_RC + ('\n[[component_paths]]\ncomponent = "root"\n'
+                        'paths = ["*.md"]\n')
+
+    def breaks(loop):
+        (loop.repo_root / ".aiworkflowrc").write_text(broken)
+
+    def mends(loop):
+        (loop.repo_root / ".aiworkflowrc").write_text(ARCH_RC)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo, r, code = touched_gate_run(
+            tmp, [(*V["exec_done"], breaks), (*V["review_signoff"], mends),
+                  *TAIL], [0], [ARCH_YAML], target="git-sync",
+            components=dockerimages_components, config=ARCH_RC)
+        assert code == 0 and not r.script
+        # git-sync holds the file, and architecture, naming no paths now, is
+        # not gated for a file a deeper component holds
+        assert [argv for argv, _, _ in r.phase_gate_runs] == [
+            component_argv("git-sync")]
+        assert not any("--" in args and ARCH_SPEC in args
+                       for _, args in r.fake_git.calls)
+        assert ("[P1] the .aiworkflowrc in the phase's tree does not load, so "
+                "its gate takes no `[[component_paths]]`: `[[component_paths]]` "
+                f"2 in {repo / '.aiworkflowrc'} names `root`") \
             in (slice_dir / "log.txt").read_text()
 
 

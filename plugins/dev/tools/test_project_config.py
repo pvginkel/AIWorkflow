@@ -262,6 +262,46 @@ def test_a_file_class_rule_names_a_known_class_and_one_or_more_paths():
                 "array of tables")
 
 
+# -- component paths (AIWF-243) ------------------------------------------------
+
+def test_component_paths_load_in_the_files_order_and_none_is_empty():
+    with tempfile.TemporaryDirectory() as tmp:
+        cfg = load(tmp, 'spec_repo = "../s"\n'
+                        '[[component_paths]]\ncomponent = "architecture"\n'
+                        'paths = ["*/architecture.yaml", " docs/**/*.md "]\n'
+                        '[[component_paths]]\ncomponent = " manual "\n'
+                        'paths = ["manual/**"]\n')
+        assert cfg.component_paths == (
+            ("architecture", ("*/architecture.yaml", "docs/**/*.md")),
+            ("manual", ("manual/**",)))
+        assert load(tmp, 'spec_repo = "../s"\n').component_paths == ()
+
+
+def test_a_component_paths_entry_names_one_component_once_and_its_globs():
+    entry = '[[component_paths]]\ncomponent = "architecture"\n'
+    with tempfile.TemporaryDirectory() as tmp:
+        refuses(tmp, entry + 'paths = ["a"]\npath = ["b"]\n',
+                "`[[component_paths]]` 1", "unknown key", "`path`")
+        refuses(tmp, entry, "`component_paths.paths` of `architecture`",
+                "one or more non-empty strings")
+        refuses(tmp, entry + 'paths = []\n',
+                "`component_paths.paths` of `architecture`")
+        refuses(tmp, entry + 'paths = ["*.yaml", " "]\n',
+                "one or more non-empty strings")
+        refuses(tmp, entry + 'paths = ["/abs/architecture.yaml"]\n',
+                "`/abs/architecture.yaml`", "relative to the repo root")
+        refuses(tmp, '[[component_paths]]\npaths = ["a"]\n',
+                "`[[component_paths]]` 1", "needs `component`")
+        refuses(tmp, '[[component_paths]]\ncomponent = ""\npaths = ["a"]\n',
+                "needs `component`")
+        refuses(tmp, '[[component_paths]]\ncomponent = "root"\npaths = ["a"]\n',
+                "names `root`", "every file no other component holds")
+        refuses(tmp, entry + 'paths = ["a"]\n' + entry + 'paths = ["b"]\n',
+                "`[[component_paths]]` 2", "names `architecture` again")
+        refuses(tmp, '[component_paths]\ncomponent = "a"\npaths = ["a"]\n',
+                "array of tables")
+
+
 if __name__ == "__main__":
     _tests = [v for k, v in sorted(globals().items())
               if k.startswith("test_") and callable(v)]

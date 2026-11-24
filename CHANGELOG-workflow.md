@@ -4,6 +4,35 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-11-24 — The phase gate gives a root file to root and to each component that runs from the root, and a root component can name its paths (v0.10.97)
+
+AIWF-243, from four Fieldnotes reports from KubeCoder and DockerImages (2026-11-12 to
+2026-11-17). The ruling: "run_loop.py's touched_components gives a file outside every deeper
+component to root and to each component that shares root's cwd, as its docstring says, so a
+diff in KubeCoder's controller/ gates root beside manual; and a component whose cwd is the repo
+root can name the paths it owns, so a diff to DockerImages' git-sync/architecture.yaml gates
+architecture beside git-sync."
+
+- **A file outside every deeper component gates root and every component that runs from the
+  repo root.** The deepest directory used to win outright, and a component whose cwd is the
+  repo root counted as the deepest for every file outside the deeper ones. KubeCoder's `manual`
+  runs from the root beside `root`, so slice 256 P1's change to `controller/tests/` gated the
+  MkDocs build and never root's 5133 tests, and the gate said GREEN. That phase now runs both.
+- **`[[component_paths]]` in `.aiworkflowrc`** names the files a component that runs from the
+  repo root owns, as git glob pathspecs. Such a component takes exactly the files of the diff
+  those paths match, wherever they sit, beside the component whose directory holds them, and
+  leaves the root catch-all. With `component = "architecture"` and
+  `paths = ["*/architecture.yaml"]`, a change to DockerImages' `git-sync/architecture.yaml`
+  gates `architecture` beside `git-sync`. Slice 070's plan had to name that component by hand
+  for P3. The run loop reads the entries from the phase's tree. A file that does not load
+  leaves the gate without component paths and a line in the log, never a bail. `root` names
+  none, and each component is named once. Preflight's run profile checks that each component
+  is listed, runs from the repo root, and that each glob matches a tracked file.
+- **A file no component takes** is logged as one no gate covers. Before, only a file outside
+  every component of a manifest without root was logged.
+- **Tests** cover KubeCoder's and DockerImages' manifests as fakes, the gate reading the entries
+  from the phase's tree, the schema and the preflight check.
+
 ## 2026-11-23 — plan_loop.py's uncommitted-changes refusal prints each path whole (v0.10.96)
 
 AIWF-241, from one Fieldnotes report from IoTSupport (slice 001's planning continuation,

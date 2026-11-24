@@ -9,24 +9,25 @@ Contract, expressed over `kc` primitives plus the repo's `.aiworkflowrc` (see
 ${CLAUDE_PLUGIN_ROOT}/docs/project-contract.md and `project_config.py` for the
 schema):
 
-| Check                                                | triage | plan | run |
-|------------------------------------------------------|:------:|:----:|:---:|
-| kc on PATH                                           |   x    |  x   |  x  |
-| Control plane healthy (kc status)                    |        |  x   |  x  |
-| Manifest valid (kc project list >=1 component)       |        |  x   |  x  |
-| `.aiworkflowrc` present and valid                    |   x    |  x   |  x  |
-| `spec_repo` set, directory exists                    |   x    |  x   |  x  |
-| Retired spec-tree guard removed (spec repo)          |   x    |  x   |  x  |
-| `design_philosophy` set, file exists                 |        |      |  x  |
-| `test_phase.strategy` set + exists, when on          |        |      |  x  |
-| `doc_phase.plan` set + exists, when on               |        |      |  x  |
-| `devlock.lease` resolvable, when set                 |        |      |  x  |
-| Each `migrations.paths` glob matches, when set       |        |      |  x  |
-| Declared Target repos cloned (`--slice` only)        |        |  x   |  x  |
-| Clean working tree                                   |        |      |  x  |
-| Synced with origin (ff / rebase; refuse dirty)       |        |  x*  |  x  |
-| Every `needs:` slice completed (`--slice` only)      |        |  x   |     |
-| Baseline `kc project setup`, then `kc project build` |        |      |  x  |
+| Check                                                                    | triage | plan | run |
+|--------------------------------------------------------------------------|:------:|:----:|:---:|
+| kc on PATH                                                               |   x    |  x   |  x  |
+| Control plane healthy (kc status)                                        |        |  x   |  x  |
+| Manifest valid (kc project list >=1 component)                           |        |  x   |  x  |
+| `.aiworkflowrc` present and valid                                        |   x    |  x   |  x  |
+| `spec_repo` set, directory exists                                        |   x    |  x   |  x  |
+| Retired spec-tree guard removed (spec repo)                              |   x    |  x   |  x  |
+| `design_philosophy` set, file exists                                     |        |      |  x  |
+| `test_phase.strategy` set + exists, when on                              |        |      |  x  |
+| `doc_phase.plan` set + exists, when on                                   |        |      |  x  |
+| `devlock.lease` resolvable, when set                                     |        |      |  x  |
+| Each `migrations.paths` glob matches, when set                           |        |      |  x  |
+| Each `[[component_paths]]` listed at the root, its globs match, when set |        |      |  x  |
+| Declared Target repos cloned (`--slice` only)                            |        |  x   |  x  |
+| Clean working tree                                                       |        |      |  x  |
+| Synced with origin (ff / rebase; refuse dirty)                           |        |  x*  |  x  |
+| Every `needs:` slice completed (`--slice` only)                          |        |  x   |     |
+| Baseline `kc project setup`, then `kc project build`                     |        |      |  x  |
 
 A phase the project switched off is not checked: its pointer is absent by
 contract, and checking it would make an optional phase mandatory again.
@@ -313,7 +314,7 @@ def check_migrations(root: Path, cfg: project_config.ProjectConfig) -> None:
     if not cfg.migration_paths:
         return
     for glob, spec in zip(cfg.migration_paths,
-                          run_loop.migration_pathspecs(cfg.migration_paths),
+                          run_loop.glob_pathspecs(cfg.migration_paths),
                           strict=True):
         listed = _git(["-C", str(root), "ls-files", "--", spec])
         if listed.returncode != 0:
@@ -330,6 +331,55 @@ def check_migrations(root: Path, cfg: project_config.ProjectConfig) -> None:
                  "Correct the glob — relative to the repo root, `*` within a "
                  "directory and `**/` across them — or delete `[migrations]` "
                  f"(the project contract: {CONTRACT_DOC}).")
+
+
+def check_component_paths(root: Path,
+                          cfg: project_config.ProjectConfig) -> None:
+    """Each `[[component_paths]]` entry must name a component kc lists
+    whose cwd is the repo root — the run loop's phase gate honours no other
+    and passes over it silently — and each of its globs must match a file
+    the repo tracks: a typo'd glob is a gate that never fires (AIWF-243)."""
+    if not cfg.component_paths:
+        return
+    listed = {entry["name"]: entry.get("cwd")
+              for entry in list_components(root, "component_paths")}
+    for component, globs in cfg.component_paths:
+        if component not in listed:
+            fail(1, "component_paths",
+                 f"`[[component_paths]]` in {cfg.path} names `{component}`, "
+                 "which `kc project list` does not list, so no phase gate "
+                 "would ever run it for the files it names.",
+                 "Name a component the manifest lists, or delete the entry "
+                 f"(the project contract: {CONTRACT_DOC}).")
+        cwd = listed[component]
+        if not cwd or Path(cwd).resolve() != root.resolve():
+            fail(1, "component_paths",
+                 f"`[[component_paths]]` in {cfg.path} names `{component}`, "
+                 f"whose cwd is {cwd}, not the repo root {root}: a component "
+                 "deeper in the repo already takes the files under its cwd, "
+                 "and only one at the repo root names its paths.",
+                 "Delete the entry, or name a component whose cwd is the "
+                 f"repo root (the project contract: {CONTRACT_DOC}).")
+        for glob, spec in zip(globs, run_loop.glob_pathspecs(globs),
+                              strict=True):
+            matched = _git(["-C", str(root), "ls-files", "--", spec])
+            if matched.returncode != 0:
+                fail(1, "component_paths",
+                     f"`git ls-files` refused `{glob}` from the `paths` of "
+                     f"`{component}` in `[[component_paths]]` in {cfg.path} "
+                     "as a pathspec.",
+                     f"Correct the glob (the project contract: "
+                     f"{CONTRACT_DOC}).",
+                     (matched.stderr or matched.stdout).strip())
+            if not matched.stdout.strip():
+                fail(1, "component_paths",
+                     f"`{glob}` in the `paths` of `{component}` in "
+                     f"`[[component_paths]]` in {cfg.path} matches no file "
+                     f"{root} tracks, so no phase would ever gate "
+                     f"`{component}` for it.",
+                     "Correct the glob — relative to the repo root, `*` "
+                     "within a directory and `**/` across them — or delete "
+                     f"it (the project contract: {CONTRACT_DOC}).")
 
 
 # ---------------------------------------------------------------------------
@@ -384,24 +434,31 @@ def remove_spec_tree_guard(cfg: project_config.ProjectConfig | None) -> None:
          f"refuse its commits there", warning=False)
 
 
-def check_manifest(root: Path) -> None:
+def list_components(root: Path, check: str) -> list[dict]:
+    """`kc project list --output=json` in `root`: kc's components, each
+    {name, cwd, description}, in manifest order. A list kc cannot give, or
+    gives as no JSON, fails `check`."""
     result = subprocess.run(
         ["kc", "project", "list", "--output=json"],
         cwd=str(root), capture_output=True, text=True)
     if result.returncode != 0:
-        fail(1, "manifest",
+        fail(1, check,
              "No valid `.kubecoder/project.yaml` manifest: `kc project list "
              f"--output=json` failed (rc={result.returncode}).",
              f"Author a manifest so `kc project list` returns the components "
              f"(the project contract: {CONTRACT_DOC}).",
              (result.stderr or result.stdout).strip())
     try:
-        components = json.loads(result.stdout)
+        return json.loads(result.stdout)
     except (json.JSONDecodeError, ValueError):
-        fail(1, "manifest",
+        fail(1, check,
              "`kc project list --output=json` did not emit valid JSON.",
              f"Correct the manifest, `.kubecoder/project.yaml` (the project "
              f"contract: {CONTRACT_DOC}).")
+
+
+def check_manifest(root: Path) -> None:
+    components = list_components(root, "manifest")
     if not components:
         fail(1, "manifest", "`.kubecoder/project.yaml` declares no components.",
              f"Add at least one (the project contract: {CONTRACT_DOC}).")
@@ -1042,8 +1099,8 @@ PROFILES = {
              "spec_tree_guard", "targets_cloned", "synced", "ready_to_plan"],
     "run": ["kc", "kc_status", "manifest", "config", "spec_repo",
             "spec_tree_guard", "design_philosophy", "phase_pointers",
-            "devlock", "migrations", "targets_cloned", "clean_tree", "synced",
-            "baseline_build"],
+            "devlock", "migrations", "component_paths", "targets_cloned",
+            "clean_tree", "synced", "baseline_build"],
 }
 
 
@@ -1115,6 +1172,8 @@ def run_profile(args) -> project_config.ProjectConfig | None:
         check_devlock(cfg)
     if "migrations" in checks:
         check_migrations(root, cfg)
+    if "component_paths" in checks:
+        check_component_paths(root, cfg)
     if "targets_cloned" in checks:
         check_targets_cloned(root, cfg, args.slice)
     if "clean_tree" in checks:

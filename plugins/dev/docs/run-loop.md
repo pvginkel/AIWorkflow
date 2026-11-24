@@ -269,8 +269,13 @@ whole plan is a feature of the review, not a cost. Then:
   each, into the same `gate_r<N>.log`, every one run so that every red is known. The diff is the
   one the reviewer reads, `git diff --name-only <merge-base>..HEAD` from the same merge-base, so
   what the gate covers and what the review reads are one set. A file belongs to the component
-  whose directory holds it most deeply, and a file no other component holds to `root` where kc
-  lists one. Any red
+  whose directory holds it most deeply. A file no component deeper than the repo root holds
+  belongs to `root`, where kc lists one, and to every other component that runs from the repo
+  root, except one that names its files in `.aiworkflowrc`'s `[[component_paths]]`
+  ([project-contract.md](project-contract.md)). That component takes exactly the files its paths
+  match, wherever they sit, beside the component whose directory holds them, and the phase's
+  tree's `.aiworkflowrc` says which they are. A file no component takes is logged as one no gate
+  covers. Any red
   is the gate's red, and the fix round's prompt names the red commands; a touched component
   that ran nothing (exit 3, a `root` with no `test:` among them) is not red, nor is one a `gate`
   ruling covers, which is not run. The reviewer's gate paragraph names the projects the green
@@ -283,7 +288,11 @@ whole plan is a feature of the review, not a cost. Then:
   and its tests; the reviewer was told GREEN about the frontend suite alone and ran the
   backend's itself only because it noticed (AIWF-91). A root phase in KubeCoder (2026-11-03)
   changed Go code under `worker/` and gated green on root's own suite, though its plan said the
-  worker would be gated (AIWF-154).
+  worker would be gated (AIWF-154). Until 0.10.97 the deepest directory won outright, so in
+  KubeCoder, whose `manual` runs from the repo root beside `root`, a worker phase's change to
+  `controller/tests/` gated `manual` and never root's 5133 tests; in DockerImages, `architecture`
+  validates every `*/architecture.yaml` from the root and lost `git-sync/architecture.yaml` to
+  `git-sync` (AIWF-243).
 - **The gate lints what it tests** — beside each `kc project test` the gate runs, it runs the
   same project's `kc project lint`, into the same log: `--project <c>` for the Target and every
   touched component; root's two steps, `--project root` and then bare where that ran nothing,

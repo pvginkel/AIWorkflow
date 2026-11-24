@@ -52,6 +52,10 @@ gate_mark_minutes = 40
 paths = ["backend/app/migrations/versions/*.py"]
 check = "cd backend && test \"$(uv run alembic heads | wc -l)\" -eq 1"
 
+[[component_paths]]
+component = "architecture"
+paths = ["*/architecture.yaml"]
+
 [[file_classes]]
 class = "generated"
 paths = ["backend/openapi-cache/**"]
@@ -128,6 +132,27 @@ every phase and nobody loses one by omission. Each switch is an opt-*out*:
 
 A phase that is off is not checked for anything: preflight requires a procedure doc only for a
 phase that runs, or an optional phase would be mandatory again.
+
+### Component paths
+
+**`[[component_paths]]`** (default none) names the files a component that runs from the repo root
+owns. The phase gate runs a component for the files of the phase's diff it holds
+([run-loop.md](run-loop.md) § The per-phase round). A component whose cwd is a directory holds
+what is in that directory. A file outside every such directory goes to `root` and to every other
+component that runs from the repo root. That is right for a component that checks the whole tree,
+and wrong for one that checks a set of files scattered through it, such as an `architecture`
+component that validates each app's `*/architecture.yaml`. Each entry is a `component`, as
+`kc project list` names it, and its `paths`, git glob pathspecs relative to the repo root, as
+`migrations.paths` are. A component with an entry takes exactly the files its paths match,
+wherever they sit, beside the component whose directory holds them, and leaves the root
+catch-all.
+
+- `root` names no paths: it is the catch-all.
+- A component is named once.
+- The run profile checks that each component is listed, runs from the repo root, and that each
+  glob matches a tracked file. A glob that matches nothing names a gate that never runs.
+- The run loop reads the entries from the phase's own tree, so a phase that edits them is gated
+  by what it wrote.
 
 ### File classes
 

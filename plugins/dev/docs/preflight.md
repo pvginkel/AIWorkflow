@@ -66,6 +66,7 @@ documents). The exit code is the same either way.
 | `doc_phase.plan` set + exists — only when the phase runs | `doc_phase.plan` | – | – | ✓ |
 | `devlock.lease` resolvable — only when one is named | `devlock` | – | – | ✓ |
 | Each `migrations.paths` glob matches a file the repo tracks — only when `[migrations]` is set | `migrations` | – | – | ✓ |
+| Each `[[component_paths]]` component is listed and runs from the repo root, and each of its globs matches a file the repo tracks — only when one is set | `component_paths` | – | – | ✓ |
 | `--slice` names a slice folder — only with `--slice` | `slice` | – | ✓ | ✓ |
 | Declared Target repos cloned: no pending phase of the `--slice` plan targets a repo path `.kubecoder/config.yaml` declares and the pod has not cloned — only with `--slice` | `targets_cloned` | – | ✓ | ✓ |
 | Clean working tree | `clean_tree` | – | – | ✓ |

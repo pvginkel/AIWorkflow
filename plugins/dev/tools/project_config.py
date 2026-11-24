@@ -39,11 +39,16 @@ TOML, parsed with `tomllib` (read-only, stdlib). Nothing writes this file —
     class = "generated"
     paths = ["backend/openapi-cache/**"]
 
+    [[component_paths]]
+    component = "architecture"
+    paths = ["*/architecture.yaml"]
+
 Paths are absolute or relative to the repo root, except `devlock.lease`, which
 is relative to the **spec repo** — the lease is the one key whose subject is
 that repo, and it is shared by every code repo contending for the one dev
-instance — and `migrations.paths`, git glob pathspecs relative to the repo root
-(`*` stays within a directory, `**/` crosses any number of them).
+instance — and `migrations.paths` and `component_paths.paths`, git glob
+pathspecs relative to the repo root (`*` stays within a directory, `**/`
+crosses any number of them).
 
 `[migrations]` is the project's migration check, for the phases whose Target is
 this repo: when a phase's diff adds a file under one of `paths`, or its start
@@ -60,6 +65,14 @@ positive whole number of minutes, GATE_MARK_MINUTES where unstated.
 copy into the run records for the labeller (`project-contract.md` § File
 classes has the grammar); this module checks their shape alone, `class` one
 of FILE_CLASSES and `paths` one or more non-empty strings.
+
+`[[component_paths]]` names the files a `kc project list` component whose cwd
+is the repo root owns, for the run loop's phase gate. Unnamed, such a component
+is gated, beside root, for every file of a phase's diff that no deeper
+component holds; named, for exactly the files its `paths` match, wherever they
+sit, and for no other. `root` names none — it takes every file no other
+component holds — and a component is named once. Preflight checks that each is
+listed at the repo root and that each glob matches a tracked file.
 
 Defaults are the pipeline's full behaviour, so a repo that names only its
 pointers runs every phase: `test_phase.enabled`, `doc_phase.enabled` and
@@ -90,7 +103,8 @@ CONFIG_NAME = ".aiworkflowrc"
 # a newer plugin — either way the project hears about it.
 _ROOT_KEYS = {"spec_repo", "design_philosophy"}
 # The arrays of tables, each table's key set.
-_ARRAYS = {"file_classes": {"class", "paths"}}
+_ARRAYS = {"file_classes": {"class", "paths"},
+           "component_paths": {"component", "paths"}}
 # The classes a `[[file_classes]]` rule may give a file, the labeller's.
 FILE_CLASSES = ("code", "test", "docs", "spec", "generated", "record")
 _TABLES = {
@@ -137,6 +151,10 @@ class ProjectConfig:
     # `[[file_classes]]`: the project's file-class rules in the file's order,
     # each `{"class": ..., "paths": [...]}` — () where it states none
     file_classes: tuple[dict, ...] = ()
+    # `[[component_paths]]`: each component that names the files it owns, in
+    # the file's order, with its glob pathspecs relative to the repo root —
+    # () where it names none
+    component_paths: tuple[tuple[str, tuple[str, ...]], ...] = ()
     # `[progress] gate_mark_minutes`: the minutes of a code round's own gate
     # runs past which Pilot shows its step marked
     gate_mark_minutes: int = GATE_MARK_MINUTES
@@ -253,6 +271,47 @@ def _file_classes(data: dict, path: Path) -> tuple[dict, ...]:
     return tuple(rules)
 
 
+def _component_paths(data: dict, path: Path
+                     ) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """`[[component_paths]]`, checked: an array of tables, each a
+    `component`, a non-empty string, and `paths`, its globs (`_globs`), no
+    other key; no component twice, and never `root`."""
+    value = data.get("component_paths", [])
+    if not isinstance(value, list) or not all(isinstance(t, dict) for t in value):
+        raise ConfigError(
+            f"`component_paths` in {path} must be an array of tables — write "
+            f"each entry as `[[component_paths]]` with its `component` and "
+            f"`paths` beneath.")
+    entries: list[tuple[str, tuple[str, ...]]] = []
+    for n, table in enumerate(value, 1):
+        where = f"`[[component_paths]]` {n} in {path}"
+        unknown = sorted(set(table) - _ARRAYS["component_paths"])
+        if unknown:
+            raise ConfigError(
+                f"{where} has unknown key(s): "
+                + ", ".join(f"`{k}`" for k in unknown)
+                + ". Known keys: `component`, `paths`.")
+        component = table.get("component")
+        if not isinstance(component, str) or not component.strip():
+            raise ConfigError(
+                f"{where} needs `component`, the non-empty name of a `kc "
+                f"project list` component (got {component!r}).")
+        component = component.strip()
+        if component == "root":
+            raise ConfigError(
+                f"{where} names `root`, which names no paths: root takes "
+                f"every file no other component holds. Delete the entry.")
+        if any(name == component for name, _ in entries):
+            raise ConfigError(
+                f"{where} names `{component}` again. Give each component one "
+                f"entry, with all of its globs in its `paths`.")
+        # `_globs` backticks `where`: its message names "`component_paths.
+        # paths` of `<component>`", the entry it is about
+        entries.append((component, _globs(
+            table, "paths", f"component_paths.paths` of `{component}", path)))
+    return tuple(entries)
+
+
 def load(root: Path) -> ProjectConfig:
     """Parse and validate the repo's `.aiworkflowrc`. Raises ConfigError with
     an operator-facing message; never returns a partially-valid config."""
@@ -341,6 +400,7 @@ def load(root: Path) -> ProjectConfig:
                                   path)
 
     file_classes = _file_classes(data, path)
+    component_paths = _component_paths(data, path)
     gate_mark = _minutes(progress_tbl, "gate_mark_minutes",
                          "progress.gate_mark_minutes", path, GATE_MARK_MINUTES)
 
@@ -370,5 +430,6 @@ def load(root: Path) -> ProjectConfig:
         migration_paths=migration_paths,
         migration_check=migration_check,
         file_classes=file_classes,
+        component_paths=component_paths,
         gate_mark_minutes=gate_mark,
     )
