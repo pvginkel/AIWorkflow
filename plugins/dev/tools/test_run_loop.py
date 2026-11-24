@@ -8008,6 +8008,90 @@ def test_completion_consult_goes_on_when_the_report_cannot_be_read_for_the_test_
                 in (slice_dir / "log.txt").read_text())
 
 
+# SonosController slice 002: an action due before the test phase — "Put the
+# Garage at the first or last track of its queue, stopped" — rode the consult
+# as a criterion worded wrong and sent it hunting for a reword. An action is
+# the operator's precondition for the phase: it rides as one, its check named.
+
+A1_HEADLINE = "Put the Garage at the first or last track of its queue, stopped"
+A2_HEADLINE = "Pair the test speaker with the dev instance"
+
+
+def files_actions(loop):
+    for headline, check in ((A1_HEADLINE, "manual"), (A2_HEADLINE, None)):
+        run_loop.append_entry(
+            loop.slice_dir, "action", headline, "b", consequence="the test fails",
+            labels={"trigger": "normal-use", "impact": "degraded",
+                    "signal": "loud"},
+            proposal="set it up before the test phase", check=check, due="test")
+
+
+def test_completion_consult_carries_the_actions_as_preconditions_of_the_test_phase():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        with_criteria(slice_dir)
+        script = [(*V["exec_done"], files_actions), V["review_signoff"], *TAIL]
+        r = ScriptedLoop(slice_dir, script, repo_root=repo)
+        assert run_to_exit(r) == 0
+        consult = next(p for role, p in r.prompts
+                       if role == "consult" and "stamped done" in p)
+        assert "Fix before the test phase" not in consult
+        assert ("about it.\n\nOperator preconditions for the test phase. The test "
+                "phase that follows") in consult
+        assert (f"- A1 — {A1_HEADLINE} (check: manual)\n"
+                f"- A2 — {A2_HEADLINE}\n\nFor each") in consult
+        assert "the action is the operator's.\n\n" + GEN_BAR_OPENING in consult
+        log = (slice_dir / "log.txt").read_text()
+        assert ("completion consult: 2 close-out actions as preconditions of the "
+                "test phase: A1, A2") in log
+        assert "to fix before the test phase" not in log
+
+    # Beside a criterion worded wrong: that block first, one blank line
+    # between them; the actions are not its rows.
+    def files_both(loop):
+        files_p1(loop)
+        run_loop.append_entry(
+            loop.slice_dir, "action", A1_HEADLINE, "b", consequence="the test fails",
+            labels={"trigger": "normal-use", "impact": "degraded",
+                    "signal": "loud"},
+            proposal="set it up before the test phase", due="test")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        with_criteria(slice_dir)
+        script = [(*V["exec_done"], files_both), V["review_signoff"], *TAIL]
+        r = ScriptedLoop(slice_dir, script, repo_root=repo)
+        assert run_to_exit(r) == 0
+        consult = next(p for role, p in r.prompts
+                       if role == "consult" and "stamped done" in p)
+        assert "about it.\n\nFix before the test phase. The test phase that" in consult
+        assert (f"- P1 — {V15_HEADLINE} (V15)\n\nFor each, judge the "
+                "criterion") in consult
+        assert ("on the entry and leave it.\n\nOperator preconditions for the "
+                "test phase.") in consult
+        assert f"- A1 — {A1_HEADLINE}\n\nFor each, read whether" in consult
+        assert "the action is the operator's.\n\n" + GEN_BAR_OPENING in consult
+        log = (slice_dir / "log.txt").read_text()
+        assert ("completion consult: 1 close-out entry to fix before the test "
+                "phase: P1") in log
+        assert ("completion consult: 1 close-out action as a precondition of the "
+                "test phase: A1") in log
+
+
+def test_completion_consult_with_no_test_phase_carries_no_precondition():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp, config=rc(test=False))
+        with_criteria(slice_dir)
+        script = [(*V["exec_done"], files_actions), V["review_signoff"],
+                  V["consult_complete"], V["doc_done"]]
+        r = ScriptedLoop(slice_dir, script, repo_root=repo)
+        assert run_to_exit(r) == 0
+        consult = next(p for role, p in r.prompts if role == "consult")
+        assert "Operator preconditions" not in consult
+        assert "about it.\n\n" + GEN_BAR_OPENING in consult
+        assert "precondition" not in (slice_dir / "log.txt").read_text()
+
+
 def test_test_phase_findings_loop_with_rising_bar_then_third_generation_bails():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
@@ -11646,6 +11730,37 @@ def test_a_green_wrap_up_lands_with_the_doc_phase():
             in g.specs_commits
         assert "doc phase done · wrap-up landed" in " ".join(report.split())
         assert state["doc_phase"]["stage"] == "done"
+
+
+def test_the_wrap_up_is_told_of_verification_json_where_a_test_phase_ran():
+    """AIWF-244: a criterion the test phase records met is what strikes an
+    action whose purpose it was, so the wrap-up's dispatch names the file
+    where the project runs a test phase, and only there."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        plant_waiting(slice_dir)
+        r = ScriptedLoop(slice_dir, wrap_script(repo), repo_root=repo,
+                         wrap_ups=[(WRAP_DONE, wrap_up_fixes(repo))])
+        assert run_to_exit(r) == 0
+        [session] = r.wrap_up_sessions
+        line = run_loop.WRAP_UP_VERIFICATION_LINE.format(
+            verification_path=slice_dir / "verification.json")
+        assert (f"the slice folder is {slice_dir}.\n" + line
+                + "- Never push") in session["prompt"]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp, config=rc(test=False))
+        plant_waiting(slice_dir)
+        script = [V["exec_done"], V["review_signoff"], V["consult_complete"],
+                  ("doc-writer", {"outcome": "done", "summary": "docs"},
+                   lambda loop: model_repos(loop, repo))]
+        r = ScriptedLoop(slice_dir, script, repo_root=repo,
+                         wrap_ups=[(WRAP_DONE, wrap_up_fixes(repo))])
+        assert run_to_exit(r) == 0
+        [session] = r.wrap_up_sessions
+        assert "verification.json" not in session["prompt"]
+        assert (f"the slice folder is {slice_dir}.\n- Never push"
+                in session["prompt"])
 
 
 def left_out_run(tmp, step, reason, outcome, **kw):

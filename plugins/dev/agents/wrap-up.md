@@ -41,7 +41,7 @@ second one replaces the first, which the store keeps as history.
 | `check` | The table closed the entry on the word of one label, and the entry breaks a flow. Check that label in the code — can it be reached the way the label says, does it announce itself the way the label says. Where the code says otherwise, correct the label (`relabel`); where it holds, `note --left`, saying what you read |
 | `recheck` | The table closed the entry, and someone noted it since. Read the note (`show`). Where it shows a label wrong, correct it (`relabel`) and go on as the table routes the entry; where that routes it away from you, the relabel is its mark. Where the labels hold, `note --left`, saying what you read |
 | `note` | The entry comes to the operator as a risk, and stays theirs. Say in its section what the code shows — how it is reached, what a fix would take (`restate`); where its author gave no proposal, or the code contradicts the one it gave, give one (`propose`); mark it `note --left`, saying what you read — and change nothing else about it |
-| `vet` | The entry comes to the operator, and stays theirs. Vet it as [below](#vetting-what-comes-to-the-operator), restating it where what you found changes its story, then mark it: `note --left`, saying what you checked. A card its author asks for (a `card:` proposal) is a card request, marked as one: restate it as the card, within 200 words, as a card request is restated (above), and write the line Agree files it on (`propose --card`) last, and no `note --left` after it: that would replace the card mark and close the entry, and the tool refuses it |
+| `vet` | The entry comes to the operator, and stays theirs. Vet it as [below](#vetting-what-comes-to-the-operator), restating it where what you found changes its story, then mark it: `note --left`, saying what you checked — but an action a criterion records met, which you strike (below). A card its author asks for (a `card:` proposal) is a card request, marked as one: restate it as the card, within 200 words, as a card request is restated (above), and write the line Agree files it on (`propose --card`) last, and no `note --left` after it: that would replace the card mark and close the entry, and the tool refuses it |
 
 **What the operator reads of an entry is its section**: its heading, its body, its
 `Consequence:` and its `Provenance:`, and the block with its proposal. No note is on it — every
@@ -125,6 +125,15 @@ they would otherwise have to:
   holds: an entry fixed since is said as that, with the commit; it stays theirs to close. Mark
   it with what you ran (`note --left`). That is the whole of the check: whether the claim holds
   today, never whether it was right.
+- **An action the test phase met** is struck, not brought to them: the precondition a live
+  suite needed, which the run's own suite then ran on. Strike an open action only where a
+  criterion in the `verification.json` your dispatch names carries a `pass` whose recorded
+  evidence shows the action's purpose met, and name that criterion and quote its evidence in
+  the strike's reason. SonosController slice 002's A1, "Put the Garage at the first or last
+  track of its queue, stopped", reached the operator open after V16 had recorded "Live suite 79
+  passed in 90s on the Garage". An action whose purpose reaches past what a criterion records —
+  a step after the push, a state to keep — stays theirs, however the suite went, and so does
+  one no criterion's evidence speaks to; vet it as any other.
 - **A claim that rests on a build or a card's text** is checked against the quote its body
   carries (`${CLAUDE_PLUGIN_ROOT}/docs/close-out.md` § Writing an entry): the quoted line and
   error against the code as it stands, the entry's claim against the card's words as quoted.
@@ -177,13 +186,14 @@ strike.
 1. **Decide what comes to the operator.** An entry the table brings them is theirs. What the
    `note` and `vet` rows above add — what the code shows, a proposal — is all you add to it. The
    one entry you bring them is an edit a rule of the project reserves for their word
-   (`propose --word`).
+   (`propose --word`); the one you take from them is an action a criterion records met (above).
 2. **Move an entry by choosing its label.** You correct a label to what the code shows, and the
    table routes. A label you would like because of where it sends the entry is a wrong label.
 3. **Widen a fix beyond its entry**, fix what no entry names, or fold two entries into one
    commit.
-4. **Strike what you did not resolve**, edit anybody's text, or touch what the table closed
-   other than to check it. What stays closed stays in the report until the operator closes it.
+4. **Strike what you did not resolve** — but for an action a criterion records met — edit
+   anybody's text, or touch what the table closed other than to check it. What stays closed
+   stays in the report until the operator closes it.
 5. **File a card or push** — any repository, any branch. You work on the branch your dispatch
    names, in the repositories it names.
 6. **Work around an environmental problem.** A gate that cannot run, a repository that is not

@@ -4256,6 +4256,27 @@ answer `bail` with the question. Where neither holds, say why in a `note`
 on the entry and leave it.\
 """
 
+# The actions among those entries, as their own block beside TEST_OWED_BLOCK:
+# an action due before the test phase is a precondition the operator sets up
+# for it, not a criterion worded wrong (SonosController slice 002's A1, "Put
+# the Garage at the first or last track of its queue, stopped", sent the
+# consult hunting for a reword). The consult reads whether each holds and
+# strikes none: the wrap-up strikes one a criterion records met (AIWF-244).
+TEST_PRECONDITION_BLOCK = """\
+Operator preconditions for the test phase. The test phase that follows
+this consult runs on what these live actions ask the operator to set up,
+and nothing reads the close-out report before it:
+
+{rows}
+
+For each, read whether it holds now — through its check where the row
+names one, otherwise as its body says — reading only: what the action asks
+is the operator's to do, never yours. Where it holds, say what you read in
+a `note` on the entry and leave it; strike none, since the wrap-up strikes
+it once a criterion records it met. Where it does not hold, answer `bail`
+with the question: the action is the operator's.\
+"""
+
 # The loop-tail sweep's report, as it rides the completion-consult and
 # test-phase dispatches. Same contract as _gate_line's green claim: stated
 # only about the exact commits it ran on (the driver re-sweeps whenever a
@@ -4558,11 +4579,19 @@ Deterministic facts from the driver:
   a fold into another slice{spec_prose} — goes on the branch that is checked
   out, staged by name: other sessions share that tree.
 {hold_block}- The plan is {plan_path}; the slice folder is {slice_dir}.
-- Never push — any repo, any branch. After your hand-back the driver gates
+{verification_line}- Never push — any repo, any branch. After your hand-back the driver gates
   what you committed and lands it with the doc phase, or leaves all of it
   out.
 
 Write your verdict to {verdict_path}.
+"""
+
+# Where the project runs a test phase, the wrap-up's dispatch names what it
+# recorded: the evidence that strikes an action whose purpose a criterion
+# records met (wrap-up.md § Vetting what comes to the operator; AIWF-244).
+WRAP_UP_VERIFICATION_LINE = """\
+- The test phase recorded a verdict and its evidence for each acceptance
+  criterion in {verification_path}.
 """
 
 # The held repos as the wrap-up's dispatch names them — the rows HOLD_BLOCK
@@ -11922,11 +11951,13 @@ class RunLoop:
         return PUSH_OWED_BLOCK.format(rows=rows) + "\n\n"
 
     def _test_owed_block(self) -> str:
-        """The close-out entries that say a criterion of this slice is worded
-        wrong, as TEST_OWED_BLOCK with its trailing blank line — empty when
-        there are none, and where the project runs no test phase, which
-        leaves them to the wrap-up. A report that cannot be read is logged
-        and carries no block, as with _push_owed_block."""
+        """The close-out entries due before the test phase, each block with
+        its trailing blank line: those that say a criterion of this slice is
+        worded wrong as TEST_OWED_BLOCK, then the actions among them — the
+        operator's preconditions for the phase — as TEST_PRECONDITION_BLOCK.
+        Empty when there are none, and where the project runs no test phase,
+        which leaves them to the wrap-up. A report that cannot be read is
+        logged and carries no block, as with _push_owed_block."""
         if not self.cfg.test_phase:
             return ""
         try:
@@ -11934,16 +11965,31 @@ class RunLoop:
         except ReportError as e:
             self.log(f"close-out not read for what to fix before the test phase ({e})")
             return ""
-        if not owed:
-            return ""
-        ids = [entry["id"] for entry, _ in owed]
-        noun = "entry" if len(ids) == 1 else "entries"
-        self.log(f"completion consult: {len(ids)} close-out {noun} to fix before "
-                 f"the test phase: {', '.join(ids)}")
-        rows = "\n".join(f"- {entry['id']} — {entry.get('headline', '')} "
-                         f"({', '.join(criteria)})" for entry, criteria in owed)
-        return TEST_OWED_BLOCK.format(verification_path=self.verification_path,
-                                      rows=rows) + "\n\n"
+        actions = [entry for entry, _ in owed if entry.get("kind") == "action"]
+        wording = [(entry, criteria) for entry, criteria in owed
+                   if entry.get("kind") != "action"]
+        out = ""
+        if wording:
+            ids = [entry["id"] for entry, _ in wording]
+            noun = "entry" if len(ids) == 1 else "entries"
+            self.log(f"completion consult: {len(ids)} close-out {noun} to fix before "
+                     f"the test phase: {', '.join(ids)}")
+            rows = "\n".join(f"- {entry['id']} — {entry.get('headline', '')} "
+                             f"({', '.join(criteria)})" for entry, criteria in wording)
+            out += TEST_OWED_BLOCK.format(verification_path=self.verification_path,
+                                          rows=rows) + "\n\n"
+        if actions:
+            ids = [entry["id"] for entry in actions]
+            what = ("action as a precondition" if len(ids) == 1
+                    else "actions as preconditions")
+            self.log(f"completion consult: {len(ids)} close-out {what} of the test "
+                     f"phase: {', '.join(ids)}")
+            rows = "\n".join(
+                f"- {entry['id']} — {entry.get('headline', '')}"
+                + (f" (check: {entry['check']})" if entry.get("check") else "")
+                for entry in actions)
+            out += TEST_PRECONDITION_BLOCK.format(rows=rows) + "\n\n"
+        return out
 
     def _completion_consult(self) -> bool:
         """After all phases are done: one fresh consult — 'does the plan
@@ -13816,6 +13862,9 @@ class RunLoop:
             spec_root=self.spec_root, spec_prose=spec_prose,
             hold_block=self._hold_block(WRAP_UP_HOLD_BLOCK),
             plan_path=self.plan_path, slice_dir=self.slice_dir,
+            verification_line=(WRAP_UP_VERIFICATION_LINE.format(
+                verification_path=self.verification_path)
+                if self.cfg.test_phase else ""),
             verdict_path=verdict_path)
 
     def _dispatch_wrap_up(self, prompt: str, verdict_path: Path,

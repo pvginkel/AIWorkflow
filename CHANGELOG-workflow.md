@@ -4,6 +4,31 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-11-24 — An operator action due before the test phase is a precondition the completion consult asks about, and the wrap-up strikes it once a criterion records it met (v0.10.98)
+
+AIWF-244, from two Fieldnotes reports from SonosController and PilotProjects (2026-11-16). The
+ruling: "the completion consult lists close-out actions due before the test phase under their
+own heading (operator preconditions for the test phase) and asks whether each holds now; after
+the test phase the wrap-up strikes an open action whose purpose a criterion records as met,
+citing that criterion."
+
+- **The consult reads a due-before-test action as a precondition.** It used to list every entry
+  due before the test phase as one that says a criterion is worded wrong, and offer a reword, a
+  phase or a note. In SonosController slice 002 the one entry was A1, "Put the Garage at the
+  first or last track of its queue, stopped": the live suite's precondition on a real speaker,
+  with no criterion to reword. Actions now ride under "Operator preconditions for the test
+  phase", each with its check where it has one. The consult reads whether each holds now,
+  changing nothing. Where it holds, it notes that on the entry and strikes nothing. Where it
+  does not, it answers `bail` with the question, since the action is the operator's. Every
+  other kind keeps the old block.
+- **The wrap-up strikes an action the test phase met.** A1 reached Pilot still open after
+  verification.json V16 had recorded "Live suite 79 passed in 90s on the Garage", asking for a
+  trip to the Sonos app that no longer mattered. The wrap-up now strikes an open action only
+  where a criterion's `pass` carries evidence that shows the action's purpose met. The strike
+  names that criterion and quotes its evidence. An action whose purpose reaches past what a
+  criterion records stays the operator's. Where the project runs a test phase, the wrap-up's
+  dispatch names verification.json.
+
 ## 2026-11-24 — The phase gate gives a root file to root and to each component that runs from the root, and a root component can name its paths (v0.10.97)
 
 AIWF-243, from four Fieldnotes reports from KubeCoder and DockerImages (2026-11-12 to

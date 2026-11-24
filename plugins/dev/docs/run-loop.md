@@ -484,8 +484,13 @@ whole plan is a feature of the review, not a cost. Then:
   report is worked after it. Where the plan and its
   rulings show the wording wrong, the consult rewords the criterion to what they require, no
   further, commits and strikes the entry; where the wording is right and the slice falls short,
-  that is outstanding work; otherwise it notes why. Without a test phase the entry stays with
-  the wrap-up. **A `complete` is final on the plan it judged.** The driver records it in
+  that is outstanding work; otherwise it notes why. An action among them is no criterion worded
+  wrong but a precondition the operator sets up for the test phase, and rides under its own
+  heading, with its check where it has one: the consult reads, changing nothing, whether it
+  holds now — a note on the entry where it does, which leaves it for the wrap-up to strike once
+  a criterion records it met ([the wrap-up's definition](../agents/wrap-up.md)), and `bail`
+  with the question where it does not, since the action is the operator's. Without a test phase
+  the entry stays with the wrap-up. **A `complete` is final on the plan it judged.** The driver records it in
   `state.json` before anything else runs, and a resume that finds it, with the plan's phase ids
   unchanged, dispatches no consult (PilotApp slice 008: a driver killed in the re-sweep after a
   `complete` resumed into a full sweep and a third consult that answered the same). Where the

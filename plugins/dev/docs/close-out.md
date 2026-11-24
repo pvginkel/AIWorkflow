@@ -221,7 +221,9 @@ comes to the operator as a card request ([below](#the-routes)).
 **What must land first.** An entry whose fix must not wait for the run's end says what it must
 land before (`--due`): the phase's merge, the test phase, the push, or the report's close. The
 run loop hands the completion consult every live entry due before the push or the test phase
-([run-loop.md](run-loop.md) § After the last phase). An action whose being done shows in the
+([run-loop.md](run-loop.md) § After the last phase) — an action due before the test phase as a
+precondition of it, which the consult reads and notes and the wrap-up strikes once a criterion
+records its purpose met ([below](#the-wrap-up)). An action whose being done shows in the
 tree or the pod says so as a fact (`--check`, repeated for each): `env <NAME>` set in the pod
 that runs the slice, `file <repo>:<path>` present, `origin <repo> <branch>:<path> contains
 <text>` after a fetch, `slice <NNN> completed` — never a commit, which a push can rebase, nor an
@@ -431,8 +433,9 @@ invariants).
   written by `render` from `state.json` (run window, phases planned/appended, bail-outs, test
   rounds, doc phase outcome); `/dev:run-slice` renders again once `slice_cost.py --write-state`
   has added the `cost` block, with the brief's `step` (`render --step`).
-- **the wrap-up** — strikes for what it fixed, corrected labels, card requests, the proposal
-  of a risk that has none, and what it left ([below](#the-wrap-up)).
+- **the wrap-up** — strikes for what it fixed and for an action a criterion records met,
+  corrected labels, card requests, the proposal of a risk that has none, and what it left
+  ([below](#the-wrap-up)).
 - **the run's continuation** — what Pilot's answers say (`absorb`), what the fixes pass makes
   (`fix-now`), what it did on them (`rule`), and the close ([below](#the-continuation)).
 
@@ -473,6 +476,7 @@ that ruling.
 | a close that rests on one label, on an entry that breaks a flow | that label checked in the code — its trigger, or its signal — and corrected where the code says otherwise |
 | a closed entry that someone other than the wrap-up noted after the table closed it | its labels checked against the note, and corrected where the note shows them wrong (`relabel`), else that it left it, and why (`note --left`) |
 | a risk that comes to the operator | a proposal, where its author gave none or the code says otherwise (`propose`); what the code shows — how it is reached, what a fix takes — in its section (`restate`); what it checked as its mark (`note --left`); the entry stays theirs |
+| an open action whose purpose a criterion's recorded evidence shows met — a precondition the test phase ran on | a strike naming that criterion, its evidence quoted; an action whose purpose reaches past what a criterion records stays the operator's |
 | an entry that comes to the operator, and what it found changes its story — a claim fixed since, a reach wider than its author saw | the entry restated as it now stands (`restate`), and what it ran as its mark (`note --left`) |
 | a gate that goes red on its fix | the fix taken back, and a card request or a note that says so — except a red on a test outside every file the fixes on that gate touched, where the report already records the test as flaky and its spec is green run alone, or where no report records it yet and its spec goes green run again with the gate's own worker count: the fixes stay, and each strike names the test and the entry that records it, for the second a flake event the wrap-up appends (`append --kind event`). A red that persists is gated per entry, so that only the fix it follows is taken back |
 | anything else it looked at and does not change | that it left it, and why (`note --left`) |
