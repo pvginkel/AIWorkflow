@@ -3025,6 +3025,112 @@ def test_settle_replaces_the_rationale_adds_the_evidence_and_needs_no_store():
                       "kubectl rollout status: timed out"])
         assert not (slice_dir / "close-out.json").exists()
         assert not (slice_dir / "close-out.md").exists()
+        # --help says --rationale replaces the whole, and what goes in without it
+        code, out, _ = run_cli("settle", "--help")
+        assert code == 0
+        assert ("--rationale RATIONALE replaces the criterion's whole rationale; when "
+                "omitted, `Settled <verdict> after <owed_after>, <date>.` goes after the "
+                "rationale it holds") in " ".join(out.split())
+
+
+# What the test phase proves offline of a criterion owed after an action: the
+# rationale a settle without --rationale must keep (AIWF-245's V04).
+OFFLINE_HALF = ("Offline: present() calls draw_bitmap then waits on "
+                "on_frame_buf_complete semaphore (cleared after the swap), so it returns "
+                "only after the refill took the buffer. On the display: no stale or torn "
+                "areas in a changing view or scrolling list.")
+
+
+def _settle_held(tmp, name, held, verdict="pass", evidence="the operator: seen on the display"):
+    """V04, owed after DEPLOY with `held` as its rationale, settled through
+    the CLI without --rationale; its rationale after the settle."""
+    slice_dir = _owed_slice(Path(tmp) / name, [
+        dict(_criterion("V04", DEPLOY, "owed", ["suite green"]), rationale=held)])
+    code, _, err = run_cli("settle", slice_dir, "V04", "--verdict", verdict,
+                           "--evidence", evidence)
+    assert code == 0, err
+    return _verification(slice_dir)["V04"]["rationale"]
+
+
+def test_settle_without_a_rationale_puts_its_sentence_after_the_one_held():
+    today = close_out._today()
+    settled = f"Settled pass after {DEPLOY}, {today}."
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, held, expected in (
+                ("offline", OFFLINE_HALF, f"{OFFLINE_HALF} {settled}"),
+                # no sentence punctuation at its end: a `.` closes it first
+                ("open", "  Earned what the run can prove  ",
+                 f"Earned what the run can prove. {settled}"),
+                ("bang", "Proven offline!", f"Proven offline! {settled}")):
+            assert _settle_held(tmp, name, held) == expected, name
+
+
+def test_settle_replaces_a_needs_placeholder_and_keeps_any_other_rationale():
+    today = close_out._today()
+    settled = f"Settled pass after {DEPLOY}, {today}."
+    with tempfile.TemporaryDirectory() as tmp:
+        assert _settle_held(tmp, "needs", "Needs the display.") == settled
+        assert _settle_held(tmp, "other", "Only a display shows it.") == \
+            f"Only a display shows it. {settled}"
+    # the rule, case by case: replaced where the held one is nothing or the
+    # one-sentence placeholder, followed by the sentence everywhere else
+    for held in (None, "", "  ", 7, "Needs the display.", "Needs the garage display",
+                 "Needs a memory line from the display.", "  Needs the display?  "):
+        assert close_out._settled_rationale(held, "pass", DEPLOY, today) == settled, held
+    for held in ("Only a display shows it.",
+                 "Earned what the run can prove; remaining needs the display.",
+                 "Needs the display; the offline half is proven.",
+                 "Needs the display. Offline: proven.",
+                 "Needs: the display.", "Needsless to say, proven.", OFFLINE_HALF):
+        assert close_out._settled_rationale(held, "pass", DEPLOY, today) == \
+            f"{held} {settled}", held
+
+
+def test_settling_again_replaces_the_sentence_an_earlier_settle_wrote():
+    today = close_out._today()
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = _owed_slice(tmp, [
+            dict(_criterion("V04", DEPLOY, "owed", ["suite green"]), rationale=OFFLINE_HALF)])
+        _seed_owed(slice_dir, "V04", DEPLOY)                                     # A1
+        assert run_cli("settle", slice_dir, "V04", "--verdict", "fail",
+                       "--evidence", "the operator: torn rows on the display")[0] == 0
+        assert _verification(slice_dir)["V04"]["rationale"] == \
+            f"{OFFLINE_HALF} Settled fail after {DEPLOY}, {today}."
+        code, out, err = run_cli("settle", slice_dir, "V04", "--verdict", "pass",
+                                 "--evidence", "the operator: redrawn, no tearing")
+        assert code == 0, err
+        assert out.splitlines()[0] == "V04 settled pass in verification.json, replacing fail"
+        # the fail sentence is gone, not stacked; the offline half stays
+        v04 = _verification(slice_dir)["V04"]
+        assert v04["rationale"] == f"{OFFLINE_HALF} Settled pass after {DEPLOY}, {today}."
+        assert v04["evidence"] == ["suite green", "the operator: torn rows on the display",
+                                   "the operator: redrawn, no tearing"]
+        # the history note keeps the whole rationale it replaced
+        assert entry_of(slice_dir, "A1")["notes"][-1]["text"][2] == (
+            f"Its rationale was: {OFFLINE_HALF} Settled fail after {DEPLOY}, {today}.")
+        # the same settle repeated changes nothing, and writes nothing
+        verification = (slice_dir / "verification.json").read_bytes()
+        files = _files(slice_dir)
+        code, out, err = run_cli("settle", slice_dir, "V04", "--verdict", "pass",
+                                 "--evidence", "the operator: redrawn, no tearing")
+        assert code == 2 and not out and "settle changes nothing on V04" in err, err
+        assert (slice_dir / "verification.json").read_bytes() == verification
+        assert _files(slice_dir) == files
+    # only a Settled sentence on the criterion's own owed_after, at the very end,
+    # is taken off; text before it is kept, and a first settle takes nothing off
+    earlier = f"Settled pass after {DEPLOY}, 2026-11-01."
+    for held, again, expected in (
+            (earlier, True, f"Settled fail after {DEPLOY}, {today}."),
+            (f"Proven offline. {earlier}", True,
+             f"Proven offline. Settled fail after {DEPLOY}, {today}."),
+            (f"{earlier} Then redeployed.", True,
+             f"{earlier} Then redeployed. Settled fail after {DEPLOY}, {today}."),
+            ("Settled pass after another action, 2026-11-01.", True,
+             "Settled pass after another action, 2026-11-01. "
+             f"Settled fail after {DEPLOY}, {today}."),
+            (earlier, False, f"{earlier} Settled fail after {DEPLOY}, {today}.")):
+        assert close_out._settled_rationale(held, "fail", DEPLOY, today,
+                                            again=again) == expected, held
 
 
 def test_settle_refuses_what_is_not_owed_and_writes_nothing():

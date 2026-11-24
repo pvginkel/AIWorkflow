@@ -83,13 +83,17 @@ the agents and the skills:
                strikes it; a second rule replaces what the first recorded,
                kept as a note.
   settle       settle a criterion owed after an operator's action, once it
-               has happened: its verdict, rationale and evidence written
-               into verification.json in the file's own escaping, and the
-               action that waited on it struck — a push hold's action that
-               lists more criteria takes a note until the last is settled.
-               A criterion settled already is settled again, on a closed
-               report too: its earlier verdict kept as a note on the
-               actions that answered it.
+               has happened: its verdict and evidence written into
+               verification.json in the file's own escaping, a `Settled …`
+               sentence put after the rationale the test phase wrote (in
+               place of an empty one or a `Needs …` placeholder;
+               `--rationale` replaces it whole), and the action that waited
+               on it struck — a push hold's action that lists more criteria
+               takes a note until the last is settled. A criterion settled
+               already is settled again, on a closed report too: the
+               `Settled …` sentence an earlier settle wrote replaced, and
+               its earlier verdict kept as a note on the actions that
+               answered it.
   close        close the report once its answers are carried out: every
                live entry struck, but one whose ruling nobody carried out;
                a report closed puts its entries by fate in the slice's
@@ -2049,6 +2053,11 @@ SETTLE_VERDICTS = ("pass", "fail")
 # after the push under this paragraph, one `- V01 — <description>` row each.
 _HOLD_CRITERIA = "Criteria owed after that push"
 _HOLD_ROW_RE = re.compile(r"^- (?P<vid>V\d+)\b")
+# A rationale a settle replaces instead of following: the test phase's
+# one-sentence placeholder for what only the action proves, opening `Needs`
+# ("Needs the display."). An inner sentence break, `;` or `:` makes it more
+# than the placeholder, and it is kept.
+_NEEDS_PLACEHOLDER_RE = re.compile(r"Needs\b[^.;:!?]*[.!?]?")
 
 
 def _verification_doc(slice_dir: Path | str) -> tuple[Path, str, dict]:
@@ -2123,6 +2132,31 @@ def _settled_reason(vid: str, listed: list[str] | None, verdicts: dict) -> str:
     criterion a push hold's lists, with its verdict, for that one."""
     settled = ", ".join(f"{v} {verdicts.get(v)}" for v in (listed or [vid]))
     return f"settled {settled} in {VERIFICATION_NAME}"
+
+
+def _settled_rationale(held, verdict: str, after: str, day: str,
+                       again: bool = False) -> str:
+    """The rationale a settle without `--rationale` leaves: `Settled
+    <verdict> after <owed_after>, <date>.` after the rationale `held`, one
+    space between, a `.` closing a held one that ends in no `.`, `!` or `?`;
+    the sentence alone where `held` is empty, not a string, or a `Needs …`
+    placeholder (`_NEEDS_PLACEHOLDER_RE`). `again`, a settle of a criterion
+    settled already, first takes off the Settled sentence an earlier settle
+    left at the end of `held`, so a reversal replaces it and a second is
+    never stacked."""
+    collapsed = _collapse(after)
+    sentence = f"Settled {verdict} after {collapsed}, {day}."
+    text = held.strip() if isinstance(held, str) else ""
+    if again:
+        earlier = re.search(rf"(?:^|\s)Settled (?:{'|'.join(SETTLE_VERDICTS)}) after "
+                            rf"{re.escape(collapsed)}, \d{{4}}-\d{{2}}-\d{{2}}\.\Z", text)
+        if earlier:
+            text = text[:earlier.start()].rstrip()
+    if not text or _NEEDS_PLACEHOLDER_RE.fullmatch(text):
+        return sentence
+    if not text.endswith((".", "!", "?")):
+        text += "."
+    return f"{text} {sentence}"
 
 
 def _by_settle(strike: dict) -> bool:
@@ -2200,9 +2234,11 @@ def settle_criterion(slice_dir: Path | str, vid: str, verdict: str,
     """Settle a criterion owed after an operator's action, once it has
     happened: its verdict, rationale and evidence into verification.json —
     `owed_after` kept, the record that it was proven after the run, the
-    evidence added after the test phase's, the rationale naming the action
-    and the date unless one is given — and the actions that waited on it
-    struck or noted (`_settle_entries`). Refused, nothing written, on a
+    evidence added after the test phase's, a sentence naming the action and
+    the date put after the rationale the test phase wrote, in place of an
+    empty one or a `Needs …` placeholder (`_settled_rationale`), a
+    `rationale` given replacing the whole — and the actions that waited on
+    it struck or noted (`_settle_entries`). Refused, nothing written, on a
     criterion without `owed_after` or with a verdict other than `owed`,
     none, or one a settle writes (`pass`, `fail`). verification.json is
     written after the store, so a store write refused leaves both as they
@@ -2211,10 +2247,11 @@ def settle_criterion(slice_dir: Path | str, vid: str, verdict: str,
     stays as it is.
 
     A criterion settled already is settled again — a ruling reversed, on a
-    closed report too: the verdict and the rationale replaced, the evidence
-    not held yet added after what it holds, and every action that answers
-    it, struck or live, given the earlier verdict as a history note, the
-    strike a settle wrote written again (`_settle_entries`). A settle again
+    closed report too: the verdict replaced, the Settled sentence an
+    earlier settle wrote replaced rather than a second added after it, the
+    evidence not held yet added after what it holds, and every action that
+    answers it, struck or live, given the earlier verdict as a history note,
+    the strike a settle wrote written again (`_settle_entries`). A settle again
     whose verdict, rationale and evidence the criterion holds already
     changes nothing, and is refused. Returns one line per thing done."""
     vid = vid.strip()
@@ -2249,7 +2286,8 @@ def settle_criterion(slice_dir: Path | str, vid: str, verdict: str,
         elif not isinstance(kept, list):
             kept = [kept] if kept else []
         new_rationale = (rationale.strip() if rationale is not None
-                         else f"Settled {verdict} after {_collapse(after)}, {day}.")
+                         else _settled_rationale(item.get("rationale"), verdict, after, day,
+                                                 again=again))
         added = [e for e in dict.fromkeys(evidence) if e not in kept] if again else evidence
         prior = {"verdict": held, "rationale": item.get("rationale")} if again else None
         if again and verdict == held and new_rationale == item.get("rationale") \
@@ -4410,8 +4448,10 @@ def build_parser() -> tuple[argparse.ArgumentParser,
                         "happened, or - for stdin; repeatable, each added after the "
                         "evidence the criterion holds")
     p.add_argument("--rationale",
-                   help="replaces the criterion's rationale; `Settled <verdict> after "
-                        "<owed_after>, <date>.` when omitted")
+                   help="replaces the criterion's whole rationale; when omitted, "
+                        "`Settled <verdict> after <owed_after>, <date>.` goes after the "
+                        "rationale it holds, replacing it only where it is empty or a "
+                        "one-sentence `Needs …` placeholder")
     p.add_argument("--by", help="who settles — signs the strike, and the note on a push "
                                 "hold's action that still waits on another criterion")
 

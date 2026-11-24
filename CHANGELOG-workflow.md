@@ -4,6 +4,25 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-11-24 — `close_out.py settle` keeps the rationale the test phase wrote and puts its Settled sentence after it (v0.10.99)
+
+AIWF-245, from one Fieldnotes report from SonosDisplaySpecs (2026-11-17). The ruling: "close_out.py
+settle without --rationale appends its Settled sentence to the criterion's rationale (an owed
+placeholder such as 'Needs the display.' is replaced); --rationale stays the full replacement,
+and its help says so."
+
+- **A settle without `--rationale` no longer wipes the rationale.** It replaced the whole of it
+  with `Settled <verdict> after <owed_after>, <date>.` On slice 005's V04 that erased the offline
+  half the test phase had already proven ("Offline: present() calls draw_bitmap then waits on
+  on_frame_buf_complete …"), and putting it back took a hand edit of verification.json. The
+  sentence now goes after the rationale the criterion holds. It replaces the rationale only where
+  that is empty or a one-sentence placeholder beginning "Needs …", the narrow rule the operator
+  confirmed: "Needs the display." gives way, "Only a display shows it." keeps its place.
+- **A settle again replaces its own sentence.** A reversed ruling takes out the Settled sentence
+  the earlier settle wrote before it adds its own, so the sentences do not stack, and the same
+  settle repeated is still refused as changing nothing.
+- **`--rationale` is the full replacement,** as before, and its help now says so.
+
 ## 2026-11-24 — An operator action due before the test phase is a precondition the completion consult asks about, and the wrap-up strikes it once a criterion records it met (v0.10.98)
 
 AIWF-244, from two Fieldnotes reports from SonosController and PilotProjects (2026-11-16). The
