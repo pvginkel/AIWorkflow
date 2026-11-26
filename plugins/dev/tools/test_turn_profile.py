@@ -6,9 +6,7 @@ times, tool results arriving in the next user message). The classification
 tests build turn dicts directly — `_t(i, *calls)` — because what a class
 depends on is the tool calls and their results, not how they were logged.
 
-No agent is spawned, nothing is priced: `analyse` takes the pricing function,
-and these tests hand it one that charges a flat rate per token — except the
-one that checks a turn reaches slice_cost.py's long-prompt tier.
+No agent is spawned.
 """
 
 import importlib.util
@@ -21,18 +19,15 @@ _spec = importlib.util.spec_from_file_location(
 )
 tp = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(tp)
-_sc_spec = importlib.util.spec_from_file_location(
-    "slice_cost", Path(__file__).resolve().parent / "slice_cost.py"
-)
-slice_cost = importlib.util.module_from_spec(_sc_spec)
-_sc_spec.loader.exec_module(slice_cost)
 
 OPUS = "claude-opus-5"
 
 
-def flat_cost(_model, tok, prompt_tokens=None):
-    """A pricing function with one rate, so a cost is a token count / 1e6."""
-    return sum(tok.values()) / 1_000_000
+def _classify(rep, **flags):
+    """A replayed session's turn records, its first edit found with the same
+    flags, as a caller of classify_turns does."""
+    turns = rep["turns"]
+    return tp.classify_turns(turns, tp.first_edit_turn(turns, **flags), **flags)
 
 
 # -- transcript fixtures ----------------------------------------------------
@@ -195,7 +190,6 @@ def test_a_synthetic_message_is_no_turn():
         _assistant("m3", [], cache_read_input_tokens=30_000),
     ])
     assert [t["i"] for t in rep["turns"]] == [1, 2]
-    assert tp.analyse(rep, flat_cost)["breaks"] == []
 
 
 def test_only_the_operators_texts_are_prompts():
@@ -669,25 +663,22 @@ def test_a_notification_after_a_tool_less_turn_makes_it_a_wait():
         _assistant("m5", [{"type": "text", "text": "done"}]),
     ])
     assert [t["notified"] for t in rep["turns"]] == [False, True, False, False, False]
-    classes = [r["cls"] for r in tp.analyse(rep, flat_cost)["classes"]]
+    classes = [r["cls"] for r in _classify(rep)]
     assert classes == ["gate", "wait", "orient-read", "think", "record"]
 
 
 def test_a_reviewers_reads_are_its_work():
     """reads_are_work: no orientation — every read turn, a git-inspect one
-    too, is a work-read, and the orientation figures are 0."""
+    too, is a work-read, and the first turn is where orientation ends."""
     rep = _replay(_session_records())
-    a = tp.analyse(rep, flat_cost, reads_are_work=True)
-    classes = [r["cls"] for r in a["classes"]]
+    classes = [r["cls"] for r in _classify(rep, reads_are_work=True)]
     assert classes[:3] == ["work-read"] * 3
-    m = a["metrics"]
-    assert m["first_edit_turn"] == 1 and m["orient_turns_edit"] == 0
-    assert m["orient_turns"] == 0 and m["orient_cost"] == 0 and m["orient_cost_share"] == 0
+    assert tp.first_edit_turn(rep["turns"], reads_are_work=True) == 1
     assert _classes(_t(1, _call("Bash", cmd="git diff a..b")), _t(2),
                     first_edit=1, reads_are_work=True)[0] == "work-read"
     assert tp.first_edit_turn([_t(5, _call("Read", key="a")), _t(6)], reads_are_work=True) == 5
     # off by default: the same session orients
-    assert [r["cls"] for r in tp.analyse(rep, flat_cost)["classes"]][:3] == ["orient-read"] * 3
+    assert [r["cls"] for r in _classify(rep)][:3] == ["orient-read"] * 3
 
 
 def test_a_plan_authors_plan_is_its_work():
@@ -828,7 +819,7 @@ def test_batchable_whys_is_a_closed_ordered_list_with_descriptions():
 
 
 def test_the_why_alone_tells_both_verdicts_and_leaves_them_unchanged():
-    """Over the batching fixtures above and the analysed session: every
+    """Over the batching fixtures above and the whole session: every
     read-class turn has one code from the list, the verdicts are the ones
     those tests pin, and the code determines both of them."""
     read = {"orient-read", "work-read", "git-inspect"}
@@ -863,7 +854,7 @@ def test_the_why_alone_tells_both_verdicts_and_leaves_them_unchanged():
         assert [r.get("batchable", False) for r in out] == loose
         assert [r.get("batchable_strict", False) for r in out] == strict
         outs += out
-    outs += tp.analyse(_replay(_session_records()), flat_cost)["classes"]
+    outs += _classify(_replay(_session_records()))
     for r in outs:
         if r["cls"] in read:
             assert r["batchable_why"] in tp.BATCHABLE_WHY_CODES
@@ -930,7 +921,7 @@ def _invented_sessions(n, seed):
 
 
 def _suite_sessions():
-    """The suite's own sessions: the analysed one and the batching fixtures."""
+    """The suite's own sessions: the whole one and the batching fixtures."""
     return [_replay(_session_records())["turns"],
             [_t(1, _call("Bash", cmd="cat a.py"), res_paths=["b.py"]),
              _t(2, _call("Bash", cmd="cat b.py")), _t(3, _call("Bash", cmd="cat a.py")),
@@ -986,7 +977,7 @@ def test_replay_is_its_reader_fed_a_record_at_a_time():
     assert r.result() == _replay(_session_records() + [_text_user("go on")])
 
 
-# -- analyse ----------------------------------------------------------------
+# -- a whole session, and a role's flags ------------------------------------
 
 def _session_records():
     """Nine turns: three orientation reads, an edit, a gate, a fumble, its
@@ -1021,80 +1012,54 @@ def _session_records():
     ]
 
 
-def test_analyse_reports_what_the_session_did():
-    m = tp.analyse(_replay(_session_records()), flat_cost)["metrics"]
-    assert m["turns"] == 9
-    assert m["turn_class_turns"] == {
+def test_a_whole_session_classes_as_it_did():
+    rep = _replay(_session_records())
+    out = _classify(rep)
+    assert len(out) == 9
+    counts = {}
+    for r in out:
+        counts[r["cls"]] = counts.get(r["cls"], 0) + 1
+    assert counts == {
         "orient-read": 3, "edit": 1, "gate": 1, "fumble": 1, "retry": 1,
         "commit": 1, "record": 1}          # the closing tool-less turn: a hand-back
-    assert m["first_edit_turn"] == 4 and m["orient_turns_edit"] == 3
+    assert tp.first_edit_turn(rep["turns"]) == 4
     # 8 calls over 9 turns; 5 read ops — the three `cat`s and both
     # `close_out.py list`, which reads the report
-    assert m["tools_per_turn"] == 0.89 and m["reads_per_turn"] == 0.56
-    assert m["avoidable_turns"] == 3          # fumble + retry + one strict batch
-    assert m["retry_turns"] == 1 and m["fumble_turns"] == 1
-    assert m["batchable_turns"] == 2 and m["batchable_strict_turns"] == 1
+    assert sum(len(t["tools"]) for t in rep["turns"]) == 8
+    assert sum(r["reads"] for r in out) == 5
+    assert sum(1 for r in out if r.get("batchable")) == 2
+    assert sum(1 for r in out if r.get("batchable_strict")) == 1
 
 
-def test_analyse_prices_every_turn_with_the_function_it_is_given():
-    a = tp.analyse(_replay(_session_records()), flat_cost)
-    m = a["metrics"]
-    tokens = sum(m["tok"][k] for k in ("input", "cache_read", "cache_write", "output"))
-    assert m["cost"] == round(tokens / 1_000_000, 4)
-    assert abs(sum(a["turn_cost"]) - m["cost"]) < 1e-9
-    assert abs(sum(m["turn_class_cost"].values()) - m["cost"]) < 1e-3
-    assert m["ctx_first"] == 1_000 and m["ctx_max"] == 30_000
-
-
-def test_a_prompt_that_did_not_come_back_from_cache_is_a_break():
-    """Turn 2 was read from cache; turn 3's prompt was written again."""
-    rep = _replay([
-        _assistant("m1", cache_creation_input_tokens=30_000),
-        _assistant("m2", cache_read_input_tokens=30_000,
-                   cache_creation_input_tokens=500),
-        _assistant("m3", ts="2026-08-23T10:20:00Z",
-                   cache_creation_input_tokens=30_500),
-    ])
-    a = tp.analyse(rep, flat_cost)
-    (brk,) = a["breaks"]
-    assert brk["turn"] == 3 and brk["shortfall"] == 30_500
-    assert brk["gap_s"] == 1_200                     # over the 5-minute TTL
-    assert a["metrics"]["breaks"] == 1
-    assert a["metrics"]["breaks_after_gap"] == 1
-    assert a["metrics"]["gaps_over_ttl"] == 1
-    assert brk["extra_cost"] == 0.0                  # flat_cost charges no tier
-
-
-def test_a_long_prompt_turn_is_priced_at_the_long_tier():
-    """Every price is handed the turn's prompt size: a Haiku 5.5 turn over
-    100K of prompt bills at $0.50/$2.50, one under it at $0.10/$0.50."""
-    t = {"model": "claude-haiku-5-5", "input": 1_000, "cr": 150_000, "cw": 0,
-         "out": 1_000_000}
-    c = tp.turn_tier_cost(t, slice_cost.cost_for)
-    assert abs(c["output"] - 2.50) < 1e-9
-    assert abs(c["input"] - 1_000 / 1e6 * 0.50) < 1e-9
-    assert abs(c["cache_read"] - 150_000 / 1e6 * 0.50 * slice_cost.CACHE_READ_MULT) < 1e-9
-    short = tp.turn_tier_cost({**t, "cr": 90_000}, slice_cost.cost_for)
-    assert abs(short["output"] - 0.50) < 1e-9
-
-
-def test_a_turns_cache_writes_are_priced_by_their_recorded_ttl():
-    """The replay keeps the 1-hour part of a turn's cache writes, and the
-    write tier prices it at 2× base input, the rest at 1.25×."""
+def test_a_turns_cache_writes_keep_their_one_hour_part():
+    """The replay keeps a turn's cache writes whole and their 1-hour part."""
     rep = _replay([_assistant(
         "m1", model="claude-opus-5-5", cache_creation_input_tokens=1_000_000,
         cache_creation={"ephemeral_5m_input_tokens": 400_000,
                         "ephemeral_1h_input_tokens": 600_000})])
     (t,) = rep["turns"]
-    c = tp.turn_tier_cost(t, slice_cost.cost_for)
-    assert abs(c["cache_write"] - (0.4 * 5.0 + 0.6 * 8.0)) < 1e-9
-    no_breakdown = tp.turn_tier_cost({**t, "cw1h": 0}, slice_cost.cost_for)
-    assert abs(no_breakdown["cache_write"] - 5.0) < 1e-9
+    assert t["cw"] == 1_000_000 and t["cw1h"] == 600_000
+    (t,) = _replay([_assistant("m1", cache_creation_input_tokens=5_000)])["turns"]
+    assert t["cw"] == 5_000 and t["cw1h"] == 0
 
 
-def test_an_empty_transcript_analyses_to_nothing():
-    assert tp.analyse({"turns": [], "user_prompts": 0, "injected_chars": 0},
-                      flat_cost) == {}
+def test_an_empty_transcript_classes_to_nothing():
+    assert _classify({"turns": [], "user_prompts": 0, "injected_chars": 0}) == []
+    assert tp.first_edit_turn([]) is None
+    assert tp.first_edit_turn([], reads_are_work=True) is None
+
+
+def test_a_roles_flags():
+    """A reviewer's reads are its work; a plan author's plan.md is its work;
+    a sub-agent of either counts; every other role takes neither flag."""
+    for role in ("code-reviewer", "plan-reviewer", "dev:code-reviewer",
+                 "subagent:plan-reviewer", "subagent:dev:code-reviewer"):
+        assert tp.turn_flags(role) == {"reads_are_work": True, "plan_is_edit": False}, role
+    for role in ("plan-writer", "plan-preparer", "orchestrator:plan",
+                 "subagent:dev:plan-writer"):
+        assert tp.turn_flags(role) == {"reads_are_work": False, "plan_is_edit": True}, role
+    for role in ("code-writer", "test-agent", "orchestrator:run", "", "dev:subagent:plan-writer"):
+        assert tp.turn_flags(role) == {"reads_are_work": False, "plan_is_edit": False}, role
 
 
 if __name__ == "__main__":

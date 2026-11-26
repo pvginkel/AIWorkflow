@@ -90,7 +90,7 @@ UNIT_OUTCOMES = frozenset(row[0] for row in _UNIT_OUTCOME)
 _REWORK_KIND = (
     ("rework", "Rework", "Work done again: a second round, an appended phase, a consult "
                          "other than the completion consult."),
-    ("consult", "Completion consult", "The completion consult, priced apart from rework."),
+    ("consult", "Completion consult", "The completion consult, counted apart from rework."),
 )
 
 _UNIT_MEASURE = (

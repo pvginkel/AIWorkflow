@@ -692,7 +692,7 @@ def test_a_calls_class_is_classify_turns_for_the_file():
 
 
 def test_the_role_sets_the_classifier_flags():
-    """A reviewer's reads are its work (slice_cost.turn_flags)."""
+    """A reviewer's reads are its work (turn_profile.turn_flags)."""
     assert _col(_whole(s_work()))[:2] == ["orient-read", "orient-read"]
     assert _col(_whole(s_work(), tie=Tie(rule="dispatch", role="code-reviewer")))[:2] == [
         "work-read", "work-read"]

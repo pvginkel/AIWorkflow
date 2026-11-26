@@ -146,7 +146,7 @@ def test_the_closure_holds_every_labeller_module_and_what_they_import():
     closure = code_closure(_HERE)
     labeller = {p.name for p in _HERE.glob("labeller*.py")}
     assert labeller <= set(closure)
-    assert {"labeller_version.py", "turn_profile.py", "slice_cost.py"} <= set(closure)
+    assert {"labeller_version.py", "turn_profile.py"} <= set(closure)
     assert not any(name.startswith("test_") for name in closure)
     assert "run_loop.py" not in closure
 

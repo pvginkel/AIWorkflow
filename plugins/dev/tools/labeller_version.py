@@ -11,7 +11,7 @@ Read it at call time as `labeller_version.VERSION`, never imported by name, so
 that a test can patch it.
 """
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 
 def major(version: str) -> str:

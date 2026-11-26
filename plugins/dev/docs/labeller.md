@@ -524,7 +524,7 @@ D5, "fold where alike"); § Work Units, `outcome`, folds the others.
 | Code | Name | Description |
 |---|---|---|
 | `rework` | Rework | Work done again: a second round, an appended phase, a consult other than the completion consult. |
-| `consult` | Completion consult | The completion consult, priced apart from rework. |
+| `consult` | Completion consult | The completion consult, counted apart from rework. |
 
 **`unit_measure`** (extra fact: `unit`):
 
@@ -687,7 +687,7 @@ transcript served (§ Work Units, *The groups*), and none otherwise.
 
 - **`call_class`** is `turn_profile.classify_turns`' class for the Call's turn. The turn is one
   billed assistant message, by `message.id`, as `replay` reads it. The flags come from the
-  transcript's role (`slice_cost.turn_flags`):
+  transcript's role (`turn_profile.turn_flags`):
   - a loop dispatch's main thread takes its history row's role;
   - a stage's own session takes `orchestrator:<stage>`, whether Pilot ran it or not;
   - a sub-agent takes `subagent:<agent_type>`;
@@ -908,7 +908,7 @@ since its conversation is the orchestrator's.
   A word that means one of the record's six takes it, and every other word the driver writes is
   a value of its own (t17-labeller-2.md D5; § The vocabularies).
 
-- **`rework_kind`**, on dispatches, from `slice_cost.derive`'s rule:
+- **`rework_kind`**, on dispatches:
   - The run's completion consults take `consult`. These are the consult rows whose `site` is
     `completion`, and on a row with no `site`, the first consult row of the run with no phase.
   - Every other consult, every dispatch of an appended phase, and every dispatch of round 2 or
@@ -1182,8 +1182,8 @@ check as its reproduction.
 ## Where it departs from the prototype
 
 - **One engine, and labels the collector can join.** The prototype replayed each transcript whole
-  through `turn_profile.analyse` with a variant per flag set. The labeller classes each transcript
-  once, under its role's flags, and labels by the collector's Call ids.
+  through `turn_profile` once per flag set. The labeller classes each transcript once, under its
+  role's flags, and labels by the collector's Call ids.
 - **Loop commands as `turn_profile` reads them.** The prototype's `LOOP_RE`
   (`run|wait|stop|status|resume`, with no quotes and no `long_run`) is not used. R2 reads the
   loops with `turn_profile`'s `WORKFLOW_RE` and `_workflow_op`, which know `fixes`, `progress` and

@@ -1,15 +1,11 @@
 #!/usr/bin/env python3
-"""Replay one session transcript into per-turn facts: what each turn cost and did.
+"""Replay one session transcript into per-turn facts: what each turn did.
 
-The bill is charged per turn — one model invocation, and because every role
-sits at 50–145 k of context and re-reads it at the cache rate, at nearly the
-same price whatever the role. So what a run costs is mostly what its turns
-*did*, and this module is what says so: it parses a Claude Code stream-json
-transcript into ordered turns (usage, tool calls, the results they got), puts
-every turn in exactly one class by what its calls did, counts the read ops
-chained inside one Bash command, and marks the read turns a perfect batcher
-would have folded into the one before them, with the condition that decided
-each (`batchable_why`, one code of BATCHABLE_WHYS).
+It parses a Claude Code stream-json transcript into ordered turns (usage, tool
+calls, the results they got), puts every turn in exactly one class by what its
+calls did, counts the read ops chained inside one Bash command, and marks the
+read turns a perfect batcher would have folded into the one before them, with
+the condition that decided each (`batchable_why`, one code of BATCHABLE_WHYS).
 
 The classes, first match in this order when a turn mixes calls:
 
@@ -40,35 +36,28 @@ loop wait's exit code and an operator's refusal are no failures. A turn with no
 tool call is `think`, except the session's last, its hand-back (`record`), and
 one that waits on work it left running in the background (`wait`).
 
-`analyse(replay(path), cost_for)` is the whole interface: it returns the turns,
-their classes, their per-turn cost and one `metrics` dict — the per-session
-figures [slice_cost.py](slice_cost.py) aggregates per role into a run's turn
-table. Nothing here reads a slice directory or knows what a role is; the caller
-supplies the transcript and the pricing function, so this module prices nothing
-itself and duplicates no price, and says what the session's role makes of its
-turns through two flags, both off by default: `reads_are_work` (no
-orientation — every read is the work, as a reviewer's are) and `plan_is_edit`
-(plan.md is the work, not a record, as a plan author's is).
+`classify_turns(turns, first_edit_turn(turns))` over `replay(path)["turns"]`
+is the interface: one record per turn, its class and read count. Nothing here
+reads a slice directory; the caller says what the session's role makes of its
+turns through two flags, both off by default, which `turn_flags(role)` gives
+for a role: `reads_are_work` (no orientation — every read is the work, as a
+reviewer's are) and `plan_is_edit` (plan.md is the work, not a record, as a
+plan author's is).
 
-Read by `slice_cost.py` (the `turns` table and the `turns` block it writes into
-state.json) and by `docs/research/tools/context_profile.py`, which builds the
-research-only analyses on top of the same replay. The labeller's engine
-(labeller_engine.py) reads a transcript from a byte on, and so takes the two
-halves resumable: `Replay`, the reading a record at a time, and
-`TurnClassifier`, `classify_turns` a turn at a time with its state as JSON. Stdlib-only, and not a
-command: it has no `main()`.
+The labeller's engine (labeller_engine.py) reads a transcript from a byte on,
+and so takes the two halves resumable: `Replay`, the reading a record at a
+time, and `TurnClassifier`, `classify_turns` a turn at a time with its state
+as JSON. The research tools under `docs/research/tools/` build their analyses
+on the same replay. Stdlib-only, and not a command: it has no `main()`.
 """
 
 import json
 import re
-from collections import Counter, defaultdict
 from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
-TTL_S = 300           # the loop forces the 5-minute cache TTL
-BREAK_SLACK = 2_000   # tokens of cache_read shortfall tolerated before we call a break
 WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 TURN_CLASSES = ("dispatch", "edit", "gate", "commit", "record", "retry",
                 "fumble", "wait", "git-inspect", "orient-read", "work-read",
@@ -1631,23 +1620,31 @@ def replay(path: Path) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Per-session metrics — what a caller aggregates.
+# What a role makes of its turns, and where its orientation ends.
 # ---------------------------------------------------------------------------
 
+# A reviewer's reads are its work, not an orientation before it; a plan
+# author's plan.md is its work, not a record. A sub-agent of either type counts.
+READS_ARE_WORK_ROLES = {"code-reviewer", "plan-reviewer"}
+PLAN_IS_EDIT_ROLES = {"plan-writer", "plan-preparer", "orchestrator:plan"}
 
-def first_write_turn(turns: list[dict]) -> int | None:
-    """The turn of the session's first write *tool* call."""
-    for t in turns:
-        if any(rec["name"] in WRITE_TOOLS for rec in t["tools"]):
-            return t["i"]
-    return None
+
+def turn_flags(role: str) -> dict[str, bool]:
+    """The flags classify_turns and TurnClassifier take for a session of
+    `role`: `reads_are_work`, whether its reads are its work rather than an
+    orientation before it, and `plan_is_edit`, whether a write to plan.md is
+    an edit rather than a record. A `subagent:` or `dev:` prefix is dropped
+    first, so a sub-agent of the role counts as the role."""
+    r = role.removeprefix("subagent:").removeprefix("dev:")
+    return {"reads_are_work": r in READS_ARE_WORK_ROLES,
+            "plan_is_edit": r in PLAN_IS_EDIT_ROLES}
 
 
 def first_edit_turn(turns: list[dict], *, reads_are_work: bool = False,
                     plan_is_edit: bool = False) -> int | None:
-    """The turn of the session's first edit — where orientation ends. Wider
-    than first_write_turn: it also sees the edits done through the shell, which
-    for some roles is most of them, and it ignores a call that only wrote a
+    """The turn of the session's first edit — where orientation ends. It sees
+    the edits done through the shell as well as the write tools, which for
+    some roles is most of them, and it ignores a call that only wrote a
     record (a done-record, a verdict, a close-out entry; with `plan_is_edit`
     plan.md is an edit). With `reads_are_work` there is no orientation: the
     first turn is where it ends."""
@@ -1657,140 +1654,3 @@ def first_edit_turn(turns: list[dict], *, reads_are_work: bool = False,
         if "edit" in turn_ops(t, plan_is_edit=plan_is_edit)[0]:
             return t["i"]
     return None
-
-
-def turn_tier_cost(t: dict, cost_for) -> dict[str, float]:
-    """One turn's cost, split by the tier each token was billed at. `cost_for`
-    is slice_cost.cost_for — prices live there, and only there; it is handed
-    the turn's prompt size, which picks a model's long-prompt tier, and its
-    cache writes split by TTL: the 1-hour ones as `cache_write_1h`, the rest
-    as `cache_write`."""
-    prompt = t["input"] + t["cr"] + t["cw"]
-    hour = min(t.get("cw1h", 0), t["cw"])
-    return {
-        "input": cost_for(t["model"], {"input": t["input"]}, prompt_tokens=prompt),
-        "cache_read": cost_for(t["model"], {"cache_read": t["cr"]}, prompt_tokens=prompt),
-        "cache_write": cost_for(t["model"], {"cache_write": t["cw"] - hour,
-                                             "cache_write_1h": hour}, prompt_tokens=prompt),
-        "output": cost_for(t["model"], {"output": t["out"]}, prompt_tokens=prompt),
-    }
-
-
-def prefix_breaks(turns: list[dict], cost_for) -> tuple[list[dict], int]:
-    """(breaks, gaps over the cache TTL). A break is a turn whose cache_read
-    fell short of what the turn before it left cached: the prompt did not come
-    back from cache, it was written again at the write rate instead of read at
-    the read rate, and `extra_cost` is that difference."""
-    breaks = []
-    gaps_over_ttl = 0
-    for i in range(1, len(turns)):
-        prev, cur = turns[i - 1], turns[i]
-        shortfall = prev["cr"] + prev["cw"] - cur["cr"]
-        gap = (cur["ts"] - prev["ts"]).total_seconds() if cur["ts"] and prev["ts"] else 0.0
-        if gap > TTL_S:
-            gaps_over_ttl += 1
-        if shortfall > BREAK_SLACK:
-            prompt = cur["input"] + cur["cr"] + cur["cw"]
-            breaks.append({
-                "turn": cur["i"], "shortfall": shortfall, "gap_s": round(gap),
-                "extra_cost": (cost_for(cur["model"], {"cache_write": shortfall},
-                                        prompt_tokens=prompt)
-                               - cost_for(cur["model"], {"cache_read": shortfall},
-                                          prompt_tokens=prompt)),
-            })
-    return breaks, gaps_over_ttl
-
-
-def analyse(rep: dict, cost_for, *, reads_are_work: bool = False,
-            plan_is_edit: bool = False) -> dict:
-    """One replayed transcript -> {turns, classes, turn_cost, breaks, metrics}.
-
-    `classes` and `turn_cost` are per turn and index-aligned with `turns`;
-    `metrics` is the per-session block a caller aggregates (and the research
-    profiler extends). An empty transcript returns {}.
-
-    The caller says what the session's role makes of its turns. With
-    `reads_are_work` there is no orientation: every read turn is a
-    `work-read` (a git-inspect one too), the first turn counts as the first
-    edit and the orientation figures are 0. With `plan_is_edit` a write to
-    plan.md is an `edit`, not a `record` — unless what it wrote is a
-    done-record.
-    """
-    turns = rep["turns"]
-    n = len(turns)
-    if n == 0:
-        return {}
-
-    tier: Counter = Counter()
-    turn_cost: list[float] = []
-    for t in turns:
-        c = turn_tier_cost(t, cost_for)
-        tier.update(c)
-        turn_cost.append(sum(c.values()))
-    total = sum(turn_cost)
-
-    ctx = [t["ctx"] for t in turns]
-    breaks, gaps_over_ttl = prefix_breaks(turns, cost_for)
-    break_extra = sum(b["extra_cost"] for b in breaks)
-
-    fw = first_write_turn(turns)
-    fe = first_edit_turn(turns, reads_are_work=reads_are_work, plan_is_edit=plan_is_edit)
-    classes = classify_turns(turns, fe, reads_are_work=reads_are_work,
-                             plan_is_edit=plan_is_edit)
-    cls_turns: Counter = Counter(r["cls"] for r in classes)
-    cls_cost: dict[str, float] = defaultdict(float)
-    for r, c in zip(classes, turn_cost, strict=True):
-        cls_cost[r["cls"]] += c
-    reads = [r["reads"] for r in classes]
-    batchable = sum(1 for r in classes if r.get("batchable"))
-    batchable_strict = sum(1 for r in classes if r.get("batchable_strict"))
-    avoidable = cls_turns["retry"] + cls_turns["fumble"] + batchable_strict
-
-    orient_turns = 0 if reads_are_work else (fw - 1) if fw else n
-    orient_cost = sum(turn_cost[:orient_turns])
-
-    metrics = {
-        "turns": n,
-        "model": Counter(t["model"] for t in turns).most_common(1)[0][0],
-        "effort": next((t["effort"] for t in turns if t.get("effort")), None),
-        "user_prompts": rep["user_prompts"],
-        "tok": {"input": sum(t["input"] for t in turns),
-                "cache_read": sum(t["cr"] for t in turns),
-                "cache_write": sum(t["cw"] for t in turns),
-                "cache_write_1h": sum(t["cw1h"] for t in turns),
-                "output": sum(t["out"] for t in turns),
-                "thinking": sum(t["think"] for t in turns)},
-        "cost": round(total, 4),
-        "cost_tier": {k: round(v, 4) for k, v in tier.items()},
-        "ctx_first": ctx[0], "ctx_max": max(ctx), "ctx_last": ctx[-1],
-        "ctx_mean": round(sum(ctx) / n),
-        # tools/turn is what the transcript shows; reads/turn counts the read
-        # ops chained inside one Bash command, which is the honest batching
-        # metric — a `sed -n … && sed -n …` is one tool call and two reads.
-        "tool_calls": sum(len(t["tools"]) for t in turns),
-        "tools_per_turn": round(sum(len(t["tools"]) for t in turns) / n, 2),
-        "read_ops": sum(reads),
-        "reads_per_turn": round(sum(reads) / n, 2),
-        "reads_per_read_turn": (round(sum(r for r in reads if r)
-                                      / sum(1 for r in reads if r), 2)
-                                if any(reads) else 0),
-        "first_write_turn": fw, "first_edit_turn": fe,
-        "orient_turns": orient_turns,
-        "orient_turns_edit": (fe - 1) if fe else n,
-        "orient_cost": round(orient_cost, 4),
-        "orient_cost_share": round(orient_cost / total, 3) if total else 0,
-        "orient_ctx": ctx[orient_turns - 1] if orient_turns >= 1 else ctx[0],
-        "turn_class_turns": dict(cls_turns),
-        "turn_class_cost": {k: round(v, 4) for k, v in cls_cost.items()},
-        "retry_turns": cls_turns["retry"], "fumble_turns": cls_turns["fumble"],
-        "batchable_turns": batchable, "batchable_strict_turns": batchable_strict,
-        "avoidable_turns": avoidable,
-        "breaks": len(breaks),
-        "breaks_after_gap": sum(1 for b in breaks if b["gap_s"] > TTL_S),
-        "break_tokens": sum(b["shortfall"] for b in breaks),
-        "break_extra_cost": round(break_extra, 4),
-        "break_extra_share": round(break_extra / total, 3) if total else 0,
-        "gaps_over_ttl": gaps_over_ttl,
-    }
-    return {"turns": turns, "classes": classes, "turn_cost": turn_cost,
-            "breaks": breaks, "metrics": metrics}

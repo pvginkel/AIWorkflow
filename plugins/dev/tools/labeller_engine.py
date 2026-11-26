@@ -159,11 +159,7 @@ class _Job:
         conv = item.get("conversation") or {}
         self.conv = conv
         role = getattr(tie, "role", None)
-        if role:
-            import slice_cost
-            self.flags = slice_cost.turn_flags(role)
-        else:
-            self.flags = {}
+        self.flags = tp.turn_flags(role) if role else {}
         calls = [c for c in item.get("calls") or [] if isinstance(c, dict)]
         self.calls = sorted(calls, key=lambda c: c.get("position") or 0)
         self.launch_of = {c.get("id"): c.get("launch") for c in self.calls}
