@@ -117,7 +117,7 @@ The report changed the economics of the loop's one other outlet for leftover wor
 phase. Under carding, the completion consult's first-generation bar read "absorbed beats carded",
 written when the alternative to a phase was a tracker card the operator had to open and relate to
 nine others. The first slice run end to end on 0.5.0 (KubeCoder 146) showed the bar was now
-mispriced: consult 1 appended a phase for a test-durability nit — $4.02 with the consult it
+mispriced: consult 1 appended a phase for a test-durability nit — with the consult it
 forced, 8.7 % of the slice — reasoning "cheaper to fix than to card", a comparison 0.5.0 had
 deleted (`../research/status.md` C7, 2026-08-15 log line; **measured**).
 
@@ -249,11 +249,10 @@ the slices follow as one line each, with the slices each `needs:` first. The pha
 ## A report, read
 
 Slice 190 (`/work/KubeCoderSpecs/slices/completed/190_fleet_state_under_faults/close-out.md`,
-run on plugin 0.9.12, 2026-09-01) is a median-sized report. The driver's header:
+run on plugin 0.9.12, 2026-09-01) is a median-sized report. The driver's header, its costs left out:
 
 ```
-Run: 2026-09-01 11:11 → 13:39 · 5 phases · 0 bail-outs · 1 test round · doc phase done · $71.56
-(planner 22 %, research 3 %, rework 9 %)
+Run: 2026-09-01 11:11 → 13:39 · 5 phases · 0 bail-outs · 1 test round · doc phase done
 ```
 
 The doc-writer's Summary is four paragraphs: one line of shape ("Four independent fault-handling
@@ -289,11 +288,11 @@ Every `Disposition:` line begins "Please apply your suggestions — suggested <c
 now>": the session proposed a disposition per entry and the operator accepted the set in one
 sentence, with the session's suggestion and its execution recorded after the operator's words.
 
-Two contrasts. Slice 181 (14 phases, $293.03) is the largest report so far: 67 entries (43 of
+Two contrasts. Slice 181 (14 phases) is the largest report so far: 67 entries (43 of
 them Suggestions), 33 closed in one blanket ruling on 2026-08-30 ("Apply your suggestions for the
 rest"), the eight live entries every one carded (#746–#749 among them, two cards covering two
 entries each), one struck as `superseded` by its own author during planning after a miscount.
-Slice 195 (6 phases, $65.79, run finished 2026-09-01 22:38) is a report before the operator's
+Slice 195 (6 phases, run finished 2026-09-01 22:38) is a report before the operator's
 pass: thirteen live entries, nothing struck, every `Disposition:` blank — three Outstanding
 actions that are the operator's sequence for bringing OIDC live on prd, nine Bugs of which eight
 are nits, and one Suggestion that the plan contract and the project's doc plan disagree about
@@ -417,7 +416,7 @@ entries go to a wrap-up — the loop has no end, and fix rounds on advisory find
 settled no. Its assurance is the bar, the gate, and one commit per entry.
 
 **What it costs and what nobody has measured** (plan § 8): a session per slice that re-orients
-on the repositories, which the doc-phase measurement of 2026-09-05 priced at about twice the
+on the repositories, which the doc-phase measurement of 2026-09-05 put at about twice the
 work; more inline fixes than the operator asked for, in code no reviewer reads; six labels
 more per entry. Every number above rests on labels a reader gave — an author knows more than
 its entry says, and has a stake a reader has not — and the wrap-up was never simulated. The

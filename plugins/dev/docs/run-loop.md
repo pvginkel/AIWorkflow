@@ -313,7 +313,7 @@ whole plan is a feature of the review, not a cost. Then:
   a verdict with none, or one off its shape, is logged and never refused. Until the gate moved, the
   writer ran it itself, through a wrapper of the driver's whose green the driver took in place of
   its own, and its session sat out the gate's 3 to 12 minutes: in PilotApp's week of 2026-11-01 to
-  11-08 those waits were 108 prompt-cache misses and $115, which the chunked wait had already cut.
+  11-08 those waits were 108 prompt-cache misses, which the chunked wait had already cut.
   What the move adds is a green detected with no model call, and a red measured before anyone edits
   it.
 
@@ -501,7 +501,7 @@ whole plan is a feature of the review, not a cost. Then:
   **A `flake` is a `complete` whose red rows are flaky.** It is offered only where every red row
   is a `test` row, and the consult's summary, which names the failing tests and the race, is the
   brief: PilotApp slice 027's consult found "a test race, not a product bug" and appended a phase
-  for it, two writer and review rounds and a second sweep, $8.98 and 72 minutes. **A red that
+  for it, two writer and review rounds and a second sweep, 72 minutes. **A red that
   begins at a phase of the slice is that phase's bug until a measurement shows otherwise**:
   the failing tests' red rate before that phase against after it, or a cause the failed run's
   own files show. A re-run that passed, a pass on its own, or an entry or done-record that met
@@ -708,13 +708,12 @@ whole plan is a feature of the review, not a cost. Then:
   anything is dispatched. A gate that goes red or times out with its commits, in the primary repo
   or a sibling, is run once more on the same tree before the landing is left out, and green there
   keeps it: PilotApp slice 031's doc gate went red on one test of 497, a timeout, and one sample
-  dropped five fixes the continuation then redid, about $10 and 55 minutes. Red twice, the
+  dropped five fixes the continuation then redid, about 55 minutes. Red twice, the
   primary repo's gate is run once more without the commits: red there too, it is the doc phase's red and goes to the doc-writer as
   before — and in a project that runs no doc phase, which would have completed over that red
   without a wrap-up, the run completes. An account session limit is waited out and the session
   redispatched, as for every role; an interrupt is an interrupt, and the resume starts the
-  stage again from a clean slate. The session leaves its `history` row whatever its outcome,
-  which is what `slice_cost.py` prices the role from.
+  stage again from a clean slate. The session leaves its `history` row whatever its outcome.
 
 **The generation bar** terminates the append loop: the first follow-up generation appends only
 work the plan *owes* and no phase delivered — a requirement, ruling or acceptance criterion left
@@ -740,7 +739,7 @@ merges and every stop of the run (written by the resume that follows the stop, f
 `state.json`'s `bailouts`, at that resume's first dispatch), dispatches the wrap-up, and renders the report — before the doc
 phase, after the wrap-up and after the fixes pass, whenever the run stops, and when it completes,
 the run header from `state.json` with it; the launching session
-renders once more when the cost block has landed and registers the report with Pilot
+registers the report with Pilot
 ([pilot.md](pilot.md) § The documents).
 
 ## The fixes pass
@@ -823,7 +822,7 @@ the list and calls nothing. A step is a `code`, a `label` short enough for a pho
 `pending`, `active` or `done`, with no failed and no skipped state. The code is
 `[<phase>.]<name>[-<round>]`, its name from a fixed set, and a round past the first is a step of
 its own, never a reused one, so the tile shows the work growing. Each step also carries its
-`kind`, the name Pilot's estimate prices it by, from the one map in `pilot_progress.py` (the
+`kind`, the name Pilot estimates its length by, from the one map in `pilot_progress.py` (the
 operator, 2026-11-20); codes never change, since the debrief and the labeller read them:
 
 | Name | Kind | Codes and labels | Active from, until the next step starts |
@@ -1114,7 +1113,7 @@ that merely declared one (PilotProjects' `pilot-sync`, PilotApp slice 030). The 
 and goes to the test-fixer, and its dispatch and the executor fix round's gate hint both name the
 services the phase's tree declares and the pod does not run, so that either, reading the log,
 hands back `blocked` naming one when it is the cause; where kc cannot say which services run, the
-hint names none. The price is the measurement, and at most a fixer and a fix round, before the
+hint names none. What it takes is the measurement, and at most a fixer and a fix round, before the
 `blocked`: Ansible slice 036's P14 targeted ElectronicsInventory from an environment
 without its `postgres` and `s3storage`, setup and tests failed on `localhost:5432` and `:9000`,
 and the run stopped on the writer's `blocked`.
@@ -1137,7 +1136,7 @@ language, and the call is one kc read. Where kc does not answer, a warning is lo
 takes its fix round as before. The sweep, the doc gate and the wrap-up's gate are not checked.
 PilotApp slice 036's postgres was killed at its 512Mi limit during 4 of P2's 5 gate runs. The
 writer spent 46 to 96 minutes treating the dropped connection as a regression, and P4's gate died
-4 times in 5 before it bailed after 77 minutes. Seven kills cost about $25 and 3 hours (AIWF-139).
+4 times in 5 before it bailed after 77 minutes. Seven kills cost about 3 hours (AIWF-139).
 
 **The loop sets up its Target repos before the first dispatch.** At startup, fresh or `--resume`,
 right after the tool and service checks, the run loop runs a bare `kc project setup` once from the

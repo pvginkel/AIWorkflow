@@ -88,8 +88,8 @@ author prose docs.
    not on `origin`.
 10. **If scope is genuinely unclear, return `question` — never resolve uncertainty by inventing.**
     The operator's answer lands in the plan's rulings section and a fresh session continues.
-11. **Batch independent tool calls into one message.** Every extra turn replays your whole context
-    (cache reads dominate session cost): read the files your phase cites together, in one message;
+11. **Batch independent tool calls into one message.** Every extra turn re-reads your whole context:
+    read the files your phase cites together, in one message;
     when files have no dependency on each other, issue all the Write/Edit calls in one message.
     Find the line a citation quotes and read around it (±40 lines), not the whole file; let your
     own research be targeted.

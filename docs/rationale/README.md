@@ -20,5 +20,5 @@ operator decision) or **untested** (built or proposed, not yet read).
 | [`plan-refinement.md`](plan-refinement.md) | What was wrong with the planning interview, what replaced it, and why are planning's asks now a document in Pilot? |
 
 Written 2026-09-02 at plugin 0.9.13; brought to the 0.10 line, where Pilot runs the stages, on
-2026-10-30. Slice ids are KubeCoderSpecs unless marked Ansible; runs are
-priced at API sticker prices from token counts, as [`measurement.md`](measurement.md) explains.
+2026-10-30. Slice ids are KubeCoderSpecs unless marked Ansible; a share of
+cost is an API-equivalent measure from token counts, as [`measurement.md`](measurement.md) explains.

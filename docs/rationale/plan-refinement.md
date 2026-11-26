@@ -58,9 +58,9 @@ Two earlier decisions shaped what the interview has to settle:
 - **Task shape and the research budget (v0.4.3, catalogue A1 + A2).** The plan-writer declares
   `pre-settled` / `localized` / `cross-cutting` before it investigates, justified in one line from
   `slice.md` facts; `pre-settled` forbids research sub-agents and repo sweeps, and any research
-  dispatch must name the open question it settles. The grounding was slice 153, which "spent $27.72
-  before any code existed on a slice whose slice.md said 'you are not designing anything'"
-  (v0.4.3). A well-run interview is what makes `pre-settled` true: slice 190's task-shape line reads
+  dispatch must name the open question it settles. The grounding was slice 153, which spent
+  34 % of the slice "before any code existed on a slice whose slice.md said 'you are not
+  designing anything'" (v0.4.3). A well-run interview is what makes `pre-settled` true: slice 190's task-shape line reads
   "pre-settled — the refinement rulings above fix the mechanism for each of the four requirements"
   (`slices/completed/190_fleet_state_under_faults/plan.md` § Task shape).
 - **Upfront difficulty grading stays rejected (catalogue A4, a decision record).** The first

@@ -63,14 +63,14 @@ itself.
 ## #175 and the task runner (2026-07-09 → 2026-07-12)
 
 The "Workflow improvements" card opened with a cost read of every KubeCoder slice run to
-date. The headline (`ANALYSIS.md` § 2, deduplicated by `message.id`): **≈ $5,223 total, of which the
-root orchestrator sessions were $2,763 — 53 % — and all manager sessions together 68 %**; the
+date. The headline (`ANALYSIS.md` § 2, deduplicated by `message.id`): **the root orchestrator
+sessions were 53 % of all spend, and all manager sessions together 68 %**; the
 sub-agents everyone had been looking at were 32 %. Three slices were deep-read as exhibits: 052
-($273, 57 conversations; 6 plan-writers, 6 plan-reviewers, 9 code-writers, 8 code-reviewers on one
-slice), 038 ($163, the root session 70 % of it, re-entered about twelve times), and 044 ($171, one
+(57 conversations; 6 plan-writers, 6 plan-reviewers, 9 code-writers, 8 code-reviewers on one
+slice), 038 (the root session 70 % of it, re-entered about twelve times), and 044 (one
 code-writer implementing a four-phase plan in 167 turns with its context grown from 4 k to 330 k
 and re-read on every turn). The companion
-[`ORCHESTRATOR-COST.md`](../../workflow-improvements/ORCHESTRATOR-COST.md) put inline live/E2E
+`ORCHESTRATOR-COST.md` put inline live/E2E
 verification at 30–53 % of an orchestrator session.
 
 The design that answered it is written down in
@@ -85,9 +85,9 @@ works around an environmental problem, it reports `blocked` and stops.
 
 It was built and validated in `../KubeCoder`, not here; the changelog entry of 2026-07-10 is titled
 "developed in KubeCoder, not yet synced here". The validation is in `PLAN.md` (**measured**):
-slice 072 ran all-in at ≈ $137 and ≈ 5 active hours against the old workflow's size-comparable
-majors at $150–283 and 15–42 hours, with the orchestrator share falling 53 % → ≈ 13 %; slices
-074–078 followed at ≈ $402 for the batch, 19 of 19 tasks merged, zero bail-outs, no round cap ever
+slice 072 ran all-in for less than the cheapest of the old workflow's size-comparable majors and
+in ≈ 5 active hours against their 15–42, with the orchestrator share falling 53 % → ≈ 13 %; slices
+074–078 followed, 19 of 19 tasks merged, zero bail-outs, no round cap ever
 hit, orchestrator share holding ≈ 15 %. The same review found the residual cost was "turn count ×
 context size (cache reads ~40× output tokens)" and that sessions rarely batched tool calls — the
 first appearance of the theme research run 2 would return to in August.
@@ -136,13 +136,14 @@ two new agents (`doc-writer`, `rebase-agent`). The plan loop stopped iterating �
 one reviewer pass, exit; findings to the operator. The grounding ledger and four agents
 (`plan-briefer`, `plan-scribe`, `slice-grounder`, `slice-verifier`) were retired outright, and the
 residual-sweep lane (`sweep_slice.py`) was added for card-described work that needs no planning.
-Four pilot slices — 114, 125 and the parallel pair 104/107 — ran it end to end at $56–164 each
+Four pilot slices — 114, 125 and the parallel pair 104/107 — ran it end to end
 (**measured**, changelog v0.4.0).
 
 The repo itself changed character here: `kc project test|lint` now ran the plugin's ~4,700-line
 suite (159 tests) from this repo — "before, nothing in AIWorkflow could run them, which was
 survivable only while KubeCoder held a copy" — and `slice_cost.py` shipped inside the plugin,
-pricing a run from its own state records rather than from regex over transcripts. v0.4.1 the same
+reading a run from its own state records rather than from regex over transcripts (pricing has
+since moved out of the plugin to Pilot). v0.4.1 the same
 day stripped tracker vocabulary (Trello, board and list names) out of the plugin's prose for the
 workflow's own roles and states (commit `ba49d3f`; its changelog entry was added on 2026-09-02).
 
@@ -158,11 +159,12 @@ Eighteen papers were fetched as Markdown (2026-08-14), read against the loop, an
 catalogue of 25 interventions ([`interventions.md`](../research/interventions.md)); six shipped the
 same day as v0.4.3 (findings telemetry, the anchoring taxonomy, demonstrate-failure-first fix
 rounds, the cost readout, the task-shape declaration with question-gated research), preceded by
-v0.4.2's fix-rounds-resolve-blocking-only (Ansible slice 013: "$45, 3h wall for a small slice",
+v0.4.2's fix-rounds-resolve-blocking-only (Ansible slice 013: "3h wall for a small slice",
 two of three phases spending round 2 on comment wording) and followed by v0.4.4's filtering triage
 and v0.4.5's comment rules (comments must state a witnessable condition; a prose finding must show
-the text is wrong, not merely different). The grounding case for A1/A2: slice 153 "spent $27.72
-before any code existed on a slice whose slice.md said 'you are not designing anything'". This is
+the text is wrong, not merely different). The grounding case for A1/A2: slice 153 spent 34 % of the
+slice "before any code existed on a slice whose slice.md said 'you are not
+designing anything'". This is
 also when the repo got its own `CLAUDE.md` (commit `cc488f1`) and the stdlib-only rule was relaxed
 for research tooling (`f11a980`). How the papers were read is in [`literature.md`](literature.md).
 
@@ -223,8 +225,9 @@ of our loop is context, not thinking"
 ([`research-2-prompt.md`](../research/research-2-prompt.md)). A profiler replayed 809 sessions
 across 32 slices and the second briefing was answered on 2026-08-22; the follow-through is
 [`turns-plan.md`](../research/turns-plan.md) and every entry of this era cites a read from it.
-v0.9.5 lifted the turn taxonomy into the plugin (`turn_profile.py`), so every run records what its
-turns did, not only what they cost. v0.9.6 switched the operator's auto-memory and Claude Code's
+v0.9.5 lifted the turn taxonomy into the plugin (`turn_profile.py`), so a run's turns could be
+read for what they did, not only what they cost; its replay and turn classifier are what the
+labeller runs today. v0.9.6 switched the operator's auto-memory and Claude Code's
 bundled skills off in every dispatched session — "in 809 corpus sessions no dispatched role read
 or wrote a memory file" — for a measured 3.3–4.0 k tokens off every turn's prefix; v0.9.8 finished
 the trim with `--disable-slash-commands` and `--strict-mcp-config` once `kc` passed the flags
@@ -261,7 +264,7 @@ below exist as local commits in another environment, known here only from sessio
 each against the changelog once they are pushed.
 
 - **0.9.14** — the doc phase in two stages (reverted in 0.9.29, § Reversals). **0.9.15** — the completion consult priced apart in
-  the cost readout. **0.9.16** — the shipped diff the doc-writer reads is the slice's own landed
+  the cost readout (since removed with the rest of the plugin's pricing; Pilot prices runs now). **0.9.16** — the shipped diff the doc-writer reads is the slice's own landed
   ranges; a second half ("yield boundary") was reversed the same evening (§ Reversals).
 - **0.9.17** — done-records in two parts: a `**Done (P<id>).**` summary paragraph plus a `Later
   phases:` list, then the record, so the phase digest carries the summary rather than the whole
@@ -351,10 +354,10 @@ with `plan.md` phases ("a plan phase is a heading, not a folder to author"). The
 pilots ran "with the pathologies the redesign targeted staying dead all four times" without naming
 them; the redesign's own execution plan named four, with per-pilot receipts
 (`KubeCoderSpecs/ai-workflow-redesign/execution-plan.md`, retired 2026-09-03 — in that repo's git
-history). **Orchestrator context growth**: slice 126's orchestrator cost $54–69 on its own, against
-$2.20 / $4.76 / $1.27 / $1.32 across the four pilots once the four-job charter bounded it. **The
-doc-truth cascade** ($52 on 126) and **the verifier fan-out** ($32) — the follow-up tail the
-generation bar replaced with $6.71 of absorbed touch-up phases plus cards. And **grading**, retired
+history). **Orchestrator context growth**: slice 126's orchestrator cost over ten times on its own what it
+cost in any of the four pilots once the four-job charter bounded it. **The
+doc-truth cascade** and **the verifier fan-out**, both on 126 — the follow-up tail the
+generation bar replaced with absorbed touch-up phases plus cards, at under a tenth of their cost. And **grading**, retired
 outright (the section below). What stays unwritten is the task-folder model's *own* failure mode:
 `ANALYSIS.md`'s exhibit for the template era, slice 052's 6+6+9+8 rounds, is the closest the record
 comes to what unbounded per-task loops looked like.
@@ -417,7 +420,7 @@ share of the slice's round-1 code-writer spend, a base that scales with the ship
 single-stage phase at 64 % of the writer on 5+-phase slices and the two-stage one at 128 %: about
 twice per phase of shipped work, ≈ 1.5x per file, with 22 % of its spend lost to waiting gone wrong
 (three rounds killed by the engine race with surveys in flight; one coordinator spinning 354 no-op
-`true` calls while writing "ending the turn", $21.49 of a $32.17 phase). The unit *was* the
+`true` calls while writing "ending the turn", two thirds of the phase). The unit *was* the
 hand-over-document design measured: a fresh session re-orients on its own account whatever the
 brief says, ≈ 4 turns a page against the single writer's 2.5. Reverted 2026-09-05 as 0.9.29 —
 "we should revert the changes" — keeping what the split taught: the reconcile as a named step, a
@@ -427,7 +430,7 @@ claim left unverified named in the verdict, a two-agent survey cap, and one line
 
 ### The MCP-schema-bloat claim (July 2026, research-side)
 
-Early drafts of the orchestrator deep-dives attributed ≈ $7.76 of a session's fixed context floor
+Early drafts of the orchestrator deep-dives attributed part of a session's fixed context floor
 to MCP server schemas. Retracted in `ORCHESTRATOR-COST.md` after verification: "These sessions load
 MCP tools **lazily** via `ToolSearch` … there is nothing to gain by trimming the MCP surface". The
 two deep-dive files behind the claim carry a correction banner; the ranked-actions table strikes
@@ -468,7 +471,10 @@ deleted; the run's continuation does its work ([`reporting.md`](reporting.md)).
   gate rework, and spelled out again in v0.6.0 ("the shape is mechanical, the content is judgment").
 - **Measure, then change.** The pipeline began with a cost read (`ANALYSIS.md`) and every era since
   has carried its own instrument: `slice_costs.py` → `slice_cost.py` (v0.4.0; its derived ratios v0.4.3) → `turn_profile.py`
-  (v0.9.5), with the research runs' readouts in [`docs/research/`](../research/).
+  (v0.9.5), with the research runs' readouts in [`docs/research/`](../research/). Pricing has
+  since left the plugin: Pilot computes every cost from the transcripts' token counts and
+  PilotApp's price file, and the plugin keeps `turn_profile.py`'s replay and turn classifier,
+  which its labeller imports.
 - **State every claim once.** The template-era writing guide's "what to duplicate (nothing)", the
   2026-07-10 docs diet ("state every fact exactly once"), and [`docs/AUTHORING.md`](../AUTHORING.md)
   now; applied to configuration in v0.9.0 and to the report's head comment in v0.9.3.

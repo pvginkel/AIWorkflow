@@ -181,21 +181,20 @@ The driver then rebase-merged the doc branch, pushed it, rendered the close-out 
 stamped its header. Five phases, one review round each except P1, no bail-outs, no appended
 phases, generation 0.
 
-**What it cost.** $71.56 all-in — planner 22 %, research 3 %, rework 9 % (the P1 fix round and
-its re-review). 30 sessions, 944 turns, $0.076 per turn; 154 turns (16 %) classified avoidable
-(retries, fumbles, batchable reads). By role, from `state.json`'s cost block:
+**What it took.** Planner 22 %, research 3 %, rework 9 % (the P1 fix round and its re-review).
+30 sessions, 944 turns; 154 turns (16 %) classified avoidable (retries, fumbles, batchable
+reads). By role:
 
-| Role | Sessions | Turns | Cost | Context at first turn (median) |
-|---|---:|---:|---:|---:|
-| code-writer | 6 | 255 | $18.79 | 36 k tokens |
-| code-reviewer | 6 | 167 | $15.39 | 26 k |
-| doc-writer | 1 | 75 | $8.30 | 37 k |
-| plan-writer | 2 | 91 | $7.35 | 26 k |
-| plan-slice session (interactive) | 1 | 54 | $4.26 | 36 k |
-| plan-reviewer | 1 | 29 | $4.01 | 25 k |
-| research sub-agents (general-purpose + Explore) | 10 | 188 | $7.17 | 5–16 k |
-| test-agent | 1 | 41 | $3.31 | — |
-| consult, run-slice session, others | — | — | remainder | — |
+| Role | Sessions | Turns | Context at first turn (median) |
+|---|---:|---:|---:|
+| code-writer | 6 | 255 | 36 k tokens |
+| code-reviewer | 6 | 167 | 26 k |
+| doc-writer | 1 | 75 | 37 k |
+| plan-writer | 2 | 91 | 26 k |
+| plan-slice session (interactive) | 1 | 54 | 36 k |
+| plan-reviewer | 1 | 29 | 25 k |
+| research sub-agents (general-purpose + Explore) | 10 | 188 | 5–16 k |
+| test-agent | 1 | 41 | — |
 
 **The close-out.** The report ended with 14 entries — three Bugs, one Open question, ten
 Suggestions — plus a Summary and a Focus line per section written by the doc-writer ("Focus: **B2
@@ -210,23 +209,20 @@ to the tracker, and S9 (the same fault-as-fact shape at another consumer), folde
 Two tracker cards exist for the whole run: `[190] close-out: …`, pointing at the report, and B2's.
 [`reporting.md`](reporting.md) reads the same report entry by entry.
 
-## What a slice costs
+## What a slice takes
 
-Over the 44 completed KubeCoder slices that carry a cost block (144–196, plugin 0.4.3 onward;
-computed 2026-09-02 from `state.json` — method and per-role table in
+Over the 44 completed KubeCoder slices 144–196 (plugin 0.4.3 onward; computed 2026-09-02 from `state.json` — method and per-role table in
 [`measurement.md`](measurement.md)):
 
 | | Median | p25 | p75 | Min | Max |
 |---|---:|---:|---:|---:|---:|
-| Cost per slice | $61.91 | $44.37 | $99.81 | $20.34 | $293.03 |
 | Phases per slice | 5 | 3 | 6 | 1 | 14 |
-| Cost per phase | $15.95 | $11.91 | $20.34 | $4.41 | $53.67 |
 | Wall time (hours) | 2.1 | 1.5 | 3.1 | 0.8 | 52.0 |
 | Rework share (fix rounds + re-reviews) | 8 % | 5 % | 14 % | 2 % | 28 % |
 | Planner share | 23 % | 15 % | 28 % | 0 % | 42 % |
 | Turns per slice (22 slices with turn data) | 830 | 545 | 1,204 | 311 | 2,860 |
 
-Total for the 44: $3,433. Ten of them bailed at least once (13 bail-outs in all); two had a phase
+Ten of them bailed at least once (13 bail-outs in all); two had a phase
 appended by the completion consult. The two 50-hour wall times are slices left paused on an
 operator question overnight, not compute. Code-writers are 31 % of spend, reviewers 20 %, the
 doc-writer 13 %; the interactive sessions the operator sits in are 7 %.

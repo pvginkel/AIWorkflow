@@ -54,7 +54,7 @@ answers out.
 
 - **`plugins/dev/`** — the plugin: 8 skills, 11 agents, the tools (`run_loop.py`,
   `plan_loop.py`, `asks.py`, `close_out.py`, `checks.py`, `github_target.py`, `close_slice.py`,
-  `slice_cards.py`, `slice_cost.py`, `turn_profile.py`, `preflight.py`, `project_config.py`,
+  `slice_cards.py`, `turn_profile.py`, `preflight.py`, `project_config.py`,
   `redact_secrets.py`, `spec_check.py`, `long_run.py`, `pilot_progress.py`, `debrief.py`,
   `seed_run_records.py`, `seed_timings.py`, `labeller.py` with its `labeller_*.py` modules,
   `allocate-next-slice.sh`, with their suites), and the contract docs
@@ -79,11 +79,10 @@ contract and tells a new repo exactly what is missing. See **[`docs/ADOPTING.md`
 
 ## The workshop
 
-- **`plugins/dev/tools/slice_cost.py`** — what a slice cost, priced from the run's own
-  `state.json` / `plan_state.json` records and the transcripts they name, and — through
-  `turn_profile.py`, which replays each transcript turn by turn — what its turns *did*, per role.
-  Both ship with the plugin rather than living here, because they read a state format the plugin
-  owns and every run writes its own numbers.
+- **`plugins/dev/tools/turn_profile.py`** — what a run's turns *did*: it replays a session
+  transcript turn by turn and classifies each turn, by role. It ships with the plugin rather than
+  living here because the labeller imports it; several readouts under `docs/research/tools/` build
+  on the same replay.
 - **`workflow-improvements/`** — the R&D / evidence trail behind the workflow's design: the July
   2026 cost investigation and the plan it produced, frozen as written. It describes the task
   runner that preceded the plugin, not the loops that run today; the story since is

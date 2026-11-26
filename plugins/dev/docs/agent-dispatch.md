@@ -167,8 +167,8 @@ way: a turn's end is its work item's, so it dispatches every sub-agent in the fo
 
 **Ending the turn is a reply with no tool call.** A no-op command — `true`, `echo waiting` — is
 a spin, not a wait: every tool call re-invokes the model, and each return re-reads the whole
-context at cache-read price. Slice 197's doc-writer wrote "ending the turn until they report"
-354 times, each beside a `true`, and never ended it — $21.49 of a $32.17 phase
+context from the cache. Slice 197's doc-writer wrote "ending the turn until they report"
+354 times, each beside a `true`, and never ended it
 (`docs/research/doc-phase-read-2026-09-04.md` § 5, finding 19). A role that has dispatched and
 has nothing else to do replies in prose and stops.
 
@@ -192,17 +192,17 @@ timeout killed prints nothing, so the line points the role at kc's log under `/t
 and a run that only waited, with no test run, is run again rather than fixed.
 
 **The chunks keep the 5-minute cache warm.** A call more than five minutes after the one before
-it re-writes the session's whole context at the cache-write rate, where it would have read it
-at a tenth of the input rate. Each return of a chunk is a cheap call, a cache read and a short
-result: about 5 cents at a gate's median context of 218,000 tokens, against $1.06 a miss. In
-PilotApp's week of 2026-11-01 to 11-08 the dispatched sessions missed 208 times, $173 of
-$1,680. 108 of the misses were code-writers waiting on their phase gate, 5 to 10 minutes there,
-in the foreground or backgrounded alike, and 51 were the roles' own test runs. A gate under
+it finds the cache expired and writes the session's whole context into it again, where a warm
+call reads it back. Each return of a chunk is a warm call with a short result, at a gate's
+median context of 218,000 tokens as at any other. In PilotApp's week of 2026-11-01 to 11-08 the
+dispatched sessions missed the cache 208 times. 108 of the misses were code-writers waiting on
+their phase gate, 5 to 10 minutes there, in the foreground or backgrounded alike, and 51 were
+the roles' own test runs. A gate under
 300 s never missed; from 300 s on, 108 of 118 did. The chunk is four minutes and not four and a
 half: the five minutes run between API calls, and the model's latency eats the margin
 (PilotAppSpecs `research/cache-misses/findings.md`). A session waiting on a sub-agent is not
-reached: no script stands between them. A 1-hour cache for the waiting roles would save about
-$65 a week where the chunks save about $150, and for every role it costs about $80 a week more.
+reached: no script stands between them. A 1-hour cache, the other way to keep it warm, is
+weighed against the chunks there and not used.
 
 The wait has one race, the harness's, not the role's. A completion that lands while the session
 is mid-turn is queued for its next turn, but the engine counts it delivered; a session that then

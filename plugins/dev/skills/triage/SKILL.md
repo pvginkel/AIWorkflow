@@ -148,12 +148,12 @@ Give every item one fate. Outside the slices:
 
 Group the rest **by subject, on the asks as written**. Favor larger groups — a slice plans into
 project-local, independently testable, PR-sized phases, and **about ten to twelve is the
-target**, measured on cost: every slice pays its planning session, its consult and its test and
-doc phases once, whatever its size. A two- or three-phase slice pays all of that on little work,
-and the cost per line shipped keeps falling as a slice grows, as far as fourteen phases. Aim
+target**: every slice carries its planning session, its consult and its test and doc phases
+once, whatever its size, so a larger slice spreads that overhead over more work. A two- or
+three-phase slice carries all of it on little work. Aim
 there where the subject allows it. A group well short of ten looks for a neighbouring subject
 before it is filed alone, and unrelated asks are never bundled to reach a number. Fourteen is the
-ceiling, the largest size the cost has been measured at: a group that would clearly blow past
+ceiling, the largest size measured: a group that would clearly blow past
 it is split with the operator now. Don't count API surfaces or applications touched: delivering a
 feature end-to-end beats limiting development complexity. Bundling mistakes are fine; the
 planner splits, merges, and kicks items back cheaply during planning. When in doubt, group

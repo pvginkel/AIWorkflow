@@ -195,8 +195,8 @@ skill: a skill that touches the tracker says to load the convention before its f
 
 ## Keeping `CLAUDE.md` disciplined
 
-Every dev session loads it, every turn, so its size is a running cost paid by every agent the
-pipeline spawns:
+Every dev session loads it, every turn, so its size is carried in the context of every agent the
+pipeline spawns, on every turn:
 
 - **State every fact once.** A rule that belongs in a `docs/` topic doc goes there, with a pointer —
   not inline *and* in the doc. Two copies drift, and agents reading different copies behave

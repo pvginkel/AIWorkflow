@@ -60,7 +60,7 @@ watches. The run-slice skill's "escalate, don't absorb" is the operator-side hal
 
 **Fix rounds resolve blocking findings only; an advisory finding is reported once and never
 relitigated.** Delta reviews verify the blocking fixes and stop re-deriving the world.
-*Origin:* Ansible slice 013 ($45, 3 h wall for a small slice) spent the second rounds of two of
+*Origin:* Ansible slice 013 (3 h wall for a small slice) spent the second rounds of two of
 its three phases on comment wording: the reviewer's advisory prose findings were pulled into the
 fix round, the comment fixes became the delta review's subject and bred new comment findings
 (v0.4.2; **measured**).
@@ -116,7 +116,7 @@ plan owes and no phase delivered; the second, blocking work only; a third pendin
 bails to the operator. A touch-up the slice ships without is a close-out entry — one operator
 word — not a phase.
 *Origin:* named in v0.4.0; re-priced in v0.5.1 after slice 146's consult appended a phase for a
-test nit — $4.02 with the consult it forced — reasoning "cheaper to fix than to card" against a
+test nit, with the consult it forced, reasoning "cheaper to fix than to card" against a
 card cost that no longer existed (**measured**).
 *Stated in:* `run-loop.md` § The generation bar.
 

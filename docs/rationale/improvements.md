@@ -66,13 +66,13 @@ the 149–153 grounding sample went past review round 2 (`interventions.md` § 1
 
 ### Fix rounds stop relitigating comments (v0.4.2)
 
-**Incident.** Ansible slice 013 — $45 and 3 h wall for a small slice — spent the second rounds of two
+**Incident.** Ansible slice 013 — 3 h wall for a small slice — spent the second rounds of two
 of its three phases on comment wording: the reviewer reported advisory prose findings with forensic
 evidence (Jenkins build-history archaeology to falsify one sentence, a git dig to date a dead doc
 anchor), the fix round's "resolve every finding" pulled every advisory in beside the one blocking
 finding, and the comment fixes became the delta review's subject and bred new comment findings.
 
-**Evidence.** The cost breakdown of slice 013 (Ansible) in the v0.4.2 entry; the pre-0.4.2 baseline
+**Evidence.** The breakdown of slice 013 (Ansible) in the v0.4.2 entry; the pre-0.4.2 baseline
 had comment and prose findings at ≈ 49 % of all findings (28 of 57 across slices 149–153,
 `interventions.md` § 1) — **measured**.
 
@@ -82,7 +82,7 @@ findings are advisory by default and earn one sentence, not research — "harm f
 words is what promotes one to blocking". Verdicts hinge on the impact tag: `signoff` means nothing
 blocking.
 
-**Readout.** $0 prose rework for 27 consecutive slices since 0.4.2 (143–170), every comment-prose
+**Readout.** No prose rework for 27 consecutive slices since 0.4.2 (143–170), every comment-prose
 finding advisory, one sentence, no relitigation (`status.md` § B2, 2026-08-22) — **measured**.
 
 ### Anchored blocking findings, and the fix round demonstrates failure first (v0.4.3, C1 + C2)
@@ -183,9 +183,9 @@ work, which is why plan review was ruled out as a risk-skip candidate.
 
 ### Task shape and the question-gated research budget (v0.4.3, A1 + A2)
 
-**Incident.** The planner deep-dived regardless of task size: slice 153 spent $27.72 — $16.17 on the
-planner core (the interactive session, plan-writer and plan-reviewer), $11.55 on research
-sub-agents, 34 % of the slice — before any code existed, on a slice
+**Incident.** The planner deep-dived regardless of task size: slice 153 spent 34 % of the slice — about
+three fifths of it on the planner core (the interactive session, plan-writer and plan-reviewer),
+the rest on research sub-agents — before any code existed, on a slice
 whose `slice.md` said "you are not designing anything" (`interventions.md` § 1; v0.4.3).
 
 **Evidence.** Planner share 18.6 % / 26.9 % on slices 144/145 (I2 in `a3-plan.md`); the earlier
@@ -199,10 +199,10 @@ sub-agents and repo sweeps; at any shape a research dispatch must name the open 
 [`plan-writer.md`](../../plugins/dev/agents/plan-writer.md)). The plan-reviewer checks the
 declaration.
 
-**Readout.** Plan-writer research $0 on every pre-settled slice in 155–170 and four question-named
-surveys ($6.76) on slice 170's honestly declared `cross-cutting` plan; planner absolute $14–27 across
-155–170, the share a floor effect on small slices (`status.md` § A1, § A2, 2026-08-22) — **measured**.
-The 3–13 % research shares still in the cost readout are the interactive refinement session's
+**Readout.** No plan-writer research on any pre-settled slice in 155–170 and four question-named
+surveys on slice 170's honestly declared `cross-cutting` plan; the planner's absolute spend within a
+factor of two across 155–170, the share a floor effect on small slices (`status.md` § A1, § A2, 2026-08-22) — **measured**.
+The 3–13 % research shares still left are the interactive refinement session's
 Explore agents, outside the gate — see [`plan-refinement.md`](plan-refinement.md).
 
 ### Planning dispatches carry the change-discipline pointer (v0.9.10)
@@ -233,8 +233,8 @@ the whole run. The plan faked every desktop phase onto an existing component wit
 `kc project test --project vscode-desktop` Gate paragraphs, and the driver's own gate never ran the
 new suite (#746, that run's close-out S1).
 
-**Evidence.** The plan and the gate logs of slice 181; the $293.03, 14-phase, 70-session run is the
-most expensive in the costed corpus (its `state.json` cost block).
+**Evidence.** The plan and the gate logs of slice 181; the 14-phase, 70-session run is the
+largest in the corpus.
 
 **Change.** The driver re-reads the component set at every plan load — after every merge — and the
 loop-tail sweep reads every root's manifest fresh. A phase that registers a component says so with
@@ -287,9 +287,9 @@ the operator, 7 tracker cards — against ten cards for one slice under carding 
 
 ### The generation bar is priced against one word (v0.5.1)
 
-**Incident.** Slice 146's completion consult appended a phase for a test nit — $4.02 with the consult
-it forced — reasoning "cheaper to fix than to card", a bar written when the alternative to a phase was
-a tracker card the operator had to open and relate to nine others.
+**Incident.** Slice 146's completion consult appended a phase for a test nit, with the consult
+the generation forced, reasoning "cheaper to fix than to card", a bar written when the alternative
+to a phase was a tracker card the operator had to open and relate to nine others.
 
 **Change.** The first generation appends only work the plan owes and no phase delivered, priced
 plainly: a phase costs an executor round, a review round and the consult the generation forces; a
@@ -297,7 +297,7 @@ close-out entry costs the operator one word (`GENERATION_BARS` in `run_loop.py`;
 § The generation bar). The second generation appends blocking work only; a third pending generation
 bails to the operator (`GENERATION_CAP = 2`).
 
-**Readout.** 0 appended phases on 155–170 (`interventions.md` § 12); across the 44 costed slices
+**Readout.** 0 appended phases on 155–170 (`interventions.md` § 12); across the 44 slices
 144–196, 2 slices appended a phase (their `state.json`) — **measured**.
 
 ### The tool is the only pen (v0.6.0)
@@ -348,30 +348,16 @@ detector and dropped: what was last written is the reference, whatever was commi
 run loop bails on it as an operator question. `rule --words` refuses an entry that holds other
 words, unless `--append` or `--replace` ([`close-out.md`](../../plugins/dev/docs/close-out.md)).
 
-## 5. Cost and context
+## 5. Context and turns
 
-### The cost readout (v0.4.3, I2)
-
-**Incident.** Cost trends were read by transcript archaeology; the template-era analysis had needed
-a regex over raw transcripts to guess which slice a session belonged to (`slice_costs.py`, retired
-in v0.4.0).
-
-**Change.** `slice_cost.py` (in the plugin since v0.4.0, superseding `slice_costs.py`) prices a slice
-from its own `state.json` history rows and the transcripts they name; v0.4.3's I2 added the derived
-ratios — planner share, research share and rework share (rounds ≥ 2 + consults) — and
-`--write-state`, which appends them as `cost`; `/dev:run-slice` runs it at close-out, so the close-out
-header carries the run's own numbers.
-
-**Readout.** The block is on every run from 155 on; a round whose session returns no verdict leaves
-no history row and is unpriced — slice 170's test r1 was ≈ $8.27 by hand (`status.md` § I2). Over the
-44 costed slices 144–196 the median slice is $61.91 (p25 $44.37, p75 $99.81) with a median of 5
-phases; see [`measurement.md`](measurement.md) for the table.
+What a run costs is Pilot's now, computed from the transcripts' token counts and PilotApp's price
+file; the plugin prices nothing.
 
 ### Every run says what its turns did (v0.9.5, T2)
 
-**Incident.** The bill is charged per model invocation, and every role sits at 50–145 k tokens of
-context re-read at the cache rate, so a turn costs nearly the same whatever the role — yet a run
-recorded what it cost, not what those turns did.
+**Incident.** Every model invocation re-reads the role's 50–145 k tokens of context at the cache
+rate, so a turn weighs nearly the same whatever the role — yet nothing recorded what those turns
+did.
 
 **Evidence.** The research profiler's replay of 809 sessions across 32 slices put `orient-read` —
 reading to find one's bearings — at 36.6 % of headless turns and 32.9 % of their cost
@@ -379,12 +365,12 @@ reading to find one's bearings — at 36.6 % of headless turns and 32.9 % of the
 
 **Change.** `turn_profile.py` ships in the plugin: it puts each turn in exactly one of thirteen
 classes by what its calls did, counts the reads chained inside one Bash command, and marks the read
-turns a perfect batcher would have folded; `slice_cost.py` prints the per-role turn table and
-`--write-state` stores it as `cost.turns`. Research's `context_profile.py` imports the plugin module
-and regenerates the 32-slice profile byte-identical.
+turns a perfect batcher would have folded. The labeller imports it, and research's
+`context_profile.py` imported the plugin module and regenerated the 32-slice profile
+byte-identical.
 
 **Readout.** Avoidable turns (`retry + fumble + batchable(strict)`) run 9–18 % of a slice's turns
-(median 12 %) on the 22 slices carrying the block (their `state.json`, 2026-09-02) — a floor, not a
+(median 12 %) on 22 slices read 2026-09-02 — a floor, not a
 target.
 
 ### Auto-memory and bundled skills leave the prefix (v0.9.6, T3a)
@@ -415,7 +401,7 @@ interface (v0.9.6) — **measured**.
 **Change.** Any `.md` positional resolves to its directory, and the dispatch line shows the whole
 invocation.
 
-**Readout.** Slice 190's `cost.turns` shows 28 retry/fumble turns in 944 (3 %) across all roles;
+**Readout.** Slice 190's turn table showed 28 retry/fumble turns in 944 (3 %) across all roles;
 the corpus's all-role figure was ≈ 4.9 % (1,393 of 28,176 turns; `context-profile-2026-08-23.md`
 § 13). Not isolated to this fix.
 
@@ -442,15 +428,15 @@ universal already, 296 of 296 done phases.
 **Readout (preliminary, still validating).** Over 296 plan phases the digest is 30 KB ≈ 7.7 k
 tokens at the median (p90 57 KB) against a 45 KB median plan; done-records run 31 lines against
 their ~25-line cap, 77 % over it. On the first four slices (173/174/175 on 0.9.8, 179 on 0.9.7):
-whole-plan reads before the first edit 0 of 16 writer sessions; writer $/phase $2.82 against $4.83
-in the corpus's 2–4-phase band, −40 % pooled — but the median round-1 writer session only −8 %
-($2.35 vs $2.56), the pooled gain being the absent long tail (max 50 turns vs 150); the digest
+whole-plan reads before the first edit 0 of 16 writer sessions; writer spend per phase −40 %
+pooled against the corpus's 2–4-phase band — but the median round-1 writer session only −8 %, the
+pooled gain being the absent long tail (max 50 turns vs 150); the digest
 measures ≈ 9–10 k tokens on the real dispatch (≈ 3 chars/token, not 3.9); quality instruments all
 inside baseline (refuted 0, gate-red 0, abstentions 0)
 ([`t4-read-2026-08-23.md`](../research/t4-read-2026-08-23.md); `status.md` § T4). Confound: Claude
-Code 2.1.241's writers made zero Read/Edit/Write tool calls in 16 of 16 sessions. On the 22 costed
+Code 2.1.241's writers made zero Read/Edit/Write tool calls in 16 of 16 sessions. On the 22
 slices since (0.9.7+), the per-slice median of code-writer turns before the first edit has a median
-of 10.5 (p25 7, p75 14; `cost.turns.by_role.code-writer.orient_turns`, computed 2026-09-02) against
+of 10.5 (p25 7, p75 14; the writer's orient turns, computed 2026-09-02) against
 the corpus's per-session median of 14 — a median of medians, so indicative rather than a
 like-for-like before/after ([`measurement.md`](measurement.md) § The corpus today).
 
@@ -494,8 +480,8 @@ the dispatches that name one, none on the rest.
 
 ### The doc-writer's dispatch: diff on disk, plan digested whole, then yield (v0.9.9)
 
-**Incident.** Three doc-writer sessions read turn by turn (186: 65 turns / $7.65; 184: 78 / $8.40;
-170: 192 / $33.28) showed three defects in the fixed stages. The survey sub-agents were a pure loss:
+**Incident.** Three doc-writer sessions read turn by turn (186: 65 turns; 184: 78;
+170: 192) showed three defects in the fixed stages. The survey sub-agents were a pure loss:
 every Explore report arrived 18–49 turns after dispatch, past the writer's first edit, because the
 writer never ended its turn to wait — it re-derived the survey by hand (46–66 % of the paths it read
 after dispatching were its sub-agent's) and then carried a report it no longer needed, 15–21 % of
@@ -658,7 +644,7 @@ carried by the base means the merge landed and the run died before the record ca
 resume stamps the phase; carried nowhere is the new `lost_work` bail
 ([`runner-state.md`](../../plugins/dev/docs/runner-state.md) § Resume and crash recovery).
 
-**Readout.** One `lost_work` bail in the 44 costed slices: slice 194's P9 (2026-09-01, its
+**Readout.** One `lost_work` bail in the 44 slices 144–196: slice 194's P9 (2026-09-01, its
 `state.json`) — the guard fired instead of rebuilding the branch from base; what lost the commits is
 not in the state file.
 
@@ -772,7 +758,7 @@ ask about this, and the loop could not survive it.
 rebases the doc branch onto the local base rather than an `origin/<base>` behind by everything the
 slice did.
 
-**Readout.** Not yet exercised on a slice in this corpus (every costed KubeCoder slice ran the test
+**Readout.** Not yet exercised on a slice in this corpus (every KubeCoder slice in it ran the test
 phase).
 
 ### The doc phase is auto docs; a doc task is a phase (v0.9.2)
@@ -848,8 +834,8 @@ context is the rest — so the saving was ≤ 1 % of a slice against one witness
 (158 P2) — **measured**. The recommendation was to drop "not on the kill rule, which has not fired".
 
 **Ruled.** "My preference is we revert, really … For me it's additional complexity, dead weight."
-v0.7.3 removed everything the three versions added except the round names in `slice_cost.py`'s
-session table; `medium` and a Sonnet writer were weighed and set
+v0.7.3 removed everything the three versions added except the round names in the session
+table; `medium` and a Sonnet writer were weighed and set
 aside in the same ruling. The lesson without a catalogue entry at the time: the spend is in what a
 role *reads* per turn, not how hard it thinks — context is 67–84 % of every Opus role's cost — which
 became the second research run ([`measurement.md`](measurement.md)).

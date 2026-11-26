@@ -87,8 +87,8 @@ does, by the same rules ([run-loop.md](run-loop.md) § The steps Pilot shows): t
 at every exit and up to `plan_log.txt`'s last write after a kill, so that a stop's wait is no
 step's time and a pass's done step carries its whole `duration`; the sessions on the active step
 from the pass's start; and the launch's list. The launcher and `wait` publish it ([pilot.md](pilot.md) §
-The progress). Its steps carry the plan's kinds, apart from the run's, so that a plan's review
-is never priced as a code review: `ground` is `plan-grounding`, `write` `plan-writer` and
+The progress). Its steps carry the plan's kinds, apart from the run's, so that Pilot never
+estimates a plan's review as a code review: `ground` is `plan-grounding`, `write` `plan-writer` and
 `review` `plan-review` (the operator, 2026-11-20). The first run seeds `ground`, "Plan ·
 ground", `done`, for the grounding the stage's session ran before the loop, then `write`, "Plan ·
 write", and `review`, "Plan · review", both `pending`; a reset re-plan, which enters at review,
