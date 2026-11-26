@@ -4,6 +4,52 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-11-26 — The plugin prices nothing: `slice_cost.py`, the debrief's and the close-out's cost and the cost reasons in the instructions removed, the labeller kept (v0.10.101)
+
+AIWF-242, from the operator in the PilotApp analysis dashboard project's chat (2026-11-21):
+"There's quite some stuff for price calculation in the ai workflow code. I get regular mentions
+of it. This needs to be removed completely." Narrowed on 2026-11-22: "The immediate goal is to
+stop the agent from bothering itself with it, and reporting on it. It's noise." Pilot computes
+every cost itself, from the transcripts' token counts and PilotApp's price file (P-432).
+
+- **`slice_cost.py` and its suite are gone**: the price table, the cost report, and the `cost`
+  block `--write-state` put into `state.json`. Nothing writes that block now. A run closed
+  before this release may still carry one, and nothing reads it (`runner-state.md`).
+- **`turn_profile.py` is the replay and the turn classifier, and no more.** `analyse`,
+  `prefix_breaks` and every metric only they computed went: cost, tokens, context, cache breaks,
+  and the orientation, retry, fumble and batchable counts. `Replay`, `replay`, `TurnClassifier`,
+  `classify_turns`, `first_edit_turn` and the shell reading stay as they were. `turn_flags(role)`
+  moved here from `slice_cost.py`; it says, per role, whether reads are the work and whether a
+  plan edit is an edit.
+- **A stage reads no cost.** The debrief has no `Cost:` line, so the loop's figures are phases,
+  rounds, consults, durations and stops. `STAGE_PROMPT`, the operator's words to the stage
+  session, loses "cost" from its list of figures. The close-out's `Run:` header keeps its
+  timings without the cost. `/dev:run-slice` no longer runs `slice_cost.py --write-state`, and
+  its steps renumber 1 to 6. Its re-render after `close_slice.py` stays, since it also sets
+  `--step` and renders at the folder's new path.
+- **No instruction gives cost as a reason.** The code-writer batches its calls because every
+  extra turn re-reads its whole context. Triage's slice size, ten to twelve phases the target
+  and fourteen the ceiling, rests on the fixed overhead every slice carries. The contract docs'
+  dollar figures, the cost attribution in `run_loop.py`'s comments, and `README.md`'s and
+  `docs/rationale/`'s accounts of the pricing went with them.
+- **The labeller labels as before, at its version 1.0.1**, a patch. 160 real transcripts gave the
+  same labels, rows, boundaries and stamps from 1.0.0 and 1.0.1, and their checkpoints differ
+  only by the version they carry. The consult's description in the vocabularies reads "counted
+  apart from rework" now, not "priced". The classifier still reads an old transcript's
+  `slice_cost.py` call as it did.
+- **The research tooling's price code is gone.** These went: `quota_readout.py`,
+  `writer_economics.py`, `doc_ratio_readout.py`, `doc_split_whatif.py`, and `context_profile.py`
+  and `t4_readout.py`, which rested on `analyse`. With them went the archive scripts that
+  imported `slice_cost`, the quota read and its data, the two context profiles, and
+  `workflow-improvements/`'s `digest.py`, `ORCHESTRATOR-COST.md` and orchestrator deep dives.
+  `triage_readout.py` lost its `cost` verb, and `turn_class_readout.py` counts turns without
+  dollars. The reads behind standing rulings stay as written, the phase-count read behind
+  triage's size rule among them. Git holds the rest (`fc33dc2`).
+- **`CLAUDE.md`'s rulings rule what they ruled.** Explore's pin is rejected for the quality risk,
+  without its saving, and the larger Fable build "was dropped", without "for its price". "No
+  rework lever on cost grounds" keeps its words, since dropping them would widen the ruling. It
+  is put to the operator.
+
 ## 2026-11-26 — The labeller has a version of its own, in semver, and only a new major of it relabels (v0.10.100)
 
 AIWF-246, from the operator in the PilotApp analysis dashboard project's chat (2026-11-24). The

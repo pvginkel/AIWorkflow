@@ -40,21 +40,14 @@ kc project lint        # cexec python uv run --with ruff ruff check .
 - Research corpus: `docs/research/tools/fetch_articles.sh` converts the arXiv papers cited in
   `docs/research/research-2.md` into `docs/research/articles/` (already-fetched papers are
   skipped; needs pandoc + latexpand on PATH and uv, see the script header) and `fetch_pages.sh`
-  mirrors the non-arXiv sources beside them. `docs/research/tools/context_profile.py <slice-dir>...`
-  replays a slice's session transcripts into per-turn context profiles (research tooling, not
-  plugin — but the replay and the turn classes it reads are the plugin's `turn_profile.py`, which
-  it imports; the aggregate analyses are its own); `t4_readout.py {writers,slices,plan-reads,all}`
-  beside it reads slices run on a new plugin version against that corpus (the turns-plan T3/T4
-  before/after); `risk_readout.py extract|report` scores every completed slice's review
+  mirrors the non-arXiv sources beside them. `docs/research/tools/risk_readout.py
+  extract|report` scores every completed slice's review
   findings, phase diffs and close-out dispositions against a path-risk map (the #715 research);
   `r1_blocking_readout.py` reads the round-1 blocking rate per phase before/after 0.9.6–0.9.8
   against phase size and the reviewer's and writer's transcripts (the #782 research);
-  `writer_economics.py bands|eras|subs` (imports `t4_readout.py`) gives the size-band,
-  token-class and sub-agent-attribution views; `plan_qa_readout.py table|stats|dump` reads the
+  `plan_qa_readout.py table|stats|dump` reads the
   operator interaction of every interactive `/dev:plan-slice` session — each dialog, its options
-  and what the operator answered (the plan-interview readout); `doc_ratio_readout.py
-  [--first-delivery]` gives the doc phase as a share of each slice's round-1 code-writer spend,
-  by era and phase band (the #716 re-read); `close_out_readout.py
+  and what the operator answered (the plan-interview readout); `close_out_readout.py
   extract|report|snapshots|sessions|score|order` reads every close-out report of the given spec
   repos against what the operator ruled — each entry's fate, the report as it was handed over,
   the close-out chats digested, a sort of the reports scored against the rulings, and where in
@@ -64,13 +57,10 @@ kc project lint        # cexec python uv run --with ruff ruff check .
   against them and `corpus-check` imports and renders every hand-over snapshot with the
   plugin's tool (`docs/research/close-out-triage-plan-2026-09-29.md`, built as 0.9.57–0.9.59;
   its § 12 is what the build decided and what to look at in the first live slices);
-  `triage_readout.py runs|rulings|sessions|cost <spec-repo>...` reads the `/dev:triage` runs
+  `triage_readout.py runs|rulings|sessions <spec-repo>...` reads the `/dev:triage` runs
   a spec repo's history holds — the status documents as presented and as ruled, every ruling
-  classified from committed data, the operator's side of each session, the price — (the
-  2026-09-29 triage read, `docs/research/triage-read-2026-09-29.md`);
-  `quota_readout.py scan|weeks|hits|compare` prices every transcript under `~/.claude/projects`
-  with `slice_cost`, sums it per subscription-quota week and holds it against the weekly limit
-  hits and free resets (the 2026-11-05 quota read, `docs/research/quota-read-2026-11-05.md`).
+  classified from committed data, the operator's side of each session — (the
+  2026-09-29 triage read, `docs/research/triage-read-2026-09-29.md`).
   `turn_class_readout.py scan|report` replays a corpus of transcripts (a paths file or the
   cost dashboard's `conversations.json`) through `turn_profile` and shows where its classes
   go: what is `other` and why, which edits were only a redirect, what a fumble's failure
@@ -82,12 +72,11 @@ kc project lint        # cexec python uv run --with ruff ruff check .
   `slice.md`, `verification.json` and the close-out report — `close-out.json`, the record, and
   the `close-out.md` rendered from it (Markdown only before 0.9.57; the document Pilot reads,
   with `close-out-record.md` beside it, from 0.10.2).
-  `plugins/dev/tools/slice_cost.py <slice_dir>` prices it per role/phase/session; `close_out.py
-  list|show|worklist <slice_dir|close-out.md>` reads the report; `state.json`'s
+  `close_out.py list|show|worklist <slice_dir|close-out.md>` reads the report; `state.json`'s
   `plugin_version` says which plugin ran it. A round whose session died
   without a verdict leaves no history row — `log.txt` shows `[result] Done` with no `→ verdict`
-  line — so it is absent from the report and from `slice_cost.py`; price it from the transcript
-  with `turn_profile.replay`.
+  line — so it is absent from the report; read it from the transcript with
+  `turn_profile.replay`.
 
 ## Architecture
 
@@ -117,9 +106,8 @@ kc project lint        # cexec python uv run --with ruff ruff check .
   runs for the workflow's labels of every transcript, from the run records: its verbs, and
   `check`, the replay check over the home's transcripts; with `labeller_version.py`, its own
   version, `labeller_vocab.py`, `labeller_files.py`, `labeller_records.py`, `labeller_tools.py`,
-  `labeller_engine.py` and `labeller_check.py`, `labeller.md`),
-  `slice_cost.py` (with
-  `turn_profile.py`, the transcript replay behind its turn table), `allocate-next-slice.sh`.
+  `labeller_engine.py` and `labeller_check.py`, `labeller.md`), `turn_profile.py` (the
+  transcript replay and turn classifier the labeller reads), `allocate-next-slice.sh`.
   Suites load their subject via `importlib.util.spec_from_file_location` (`tools/` is not a
   package) and fake sessions, git, `kc` and the gate — no agent is ever spawned by a test.
 - **`plugins/dev/agents/`** (11) and **`plugins/dev/skills/<name>/SKILL.md`** (8) — the dispatched
@@ -229,8 +217,8 @@ instead of reopening it.
   interest for me". A lower
   effort for the test-agent was rejected too (2026-09-09). Sub-agents and sub-sub-agents stay
   tunable (`docs/research/turns-plan.md` § T7) — except Explore: **no Sonnet or Haiku pin for Explore and
-  no plugin-owned Explore agent**; the ≈ 2–3 % saving does not weigh against the quality risk
-  (rejected 2026-09-09, `docs/research/platform-cost-read-2026-09-09.md` § 4).
+  no plugin-owned Explore agent**, for the quality risk (rejected 2026-09-09,
+  `docs/research/platform-cost-read-2026-09-09.md` § 4).
 - **No Fable for any role** while Fable has its own quota: "once that goes away, I will start to
   consider it" (2026-09-09, the same read's S8). The refinement-writer, the one Fable role, moved
   to Opus at `xhigh` in 0.9.141 (2026-10-26, AIWF-112), and went with the refinement page in
@@ -239,7 +227,7 @@ instead of reopening it.
   personal research"), switched off and on at the operator's word, the code-reviewer with it from
   0.10.89. With the last reset spent, both went back to Opus at `xhigh` for good on 2026-11-20
   (0.10.92). The larger build — a switch, Pilot's gold-bar line, the planning roles on Fable —
-  was dropped for its price (`PilotAppSpecs/design/proposals/fable-work-and-the-limit-resets.md`).
+  was dropped (`PilotAppSpecs/design/proposals/fable-work-and-the-limit-resets.md`).
 - **No context compression, auto-compact windows, turn or token caps, or history summarisation**
   for writers and reviewers (`docs/research/turns-plan.md` § Deliberately not in this plan). The
   turns plan itself is exhausted (`docs/research/readout-2026-09-01.md` § 7).
@@ -257,7 +245,7 @@ instead of reopening it.
   reading order or lens, plan pre-mortem, docs drafted in the plan loop — examined and closed
   (commit `dbd18a9`). The operator wants output quality, not defect-finding metrics.
 - **No rework lever on cost grounds, and no restoring the writer's whole-plan or
-  `verification.json` read**: rework is 9 % pooled with the consult priced apart (0.9.15, #720),
+  `verification.json` read**: rework is 9 % pooled with the consult counted apart (0.9.15, #720),
   and the round-1 blocking rise is phase size (`docs/research/r1-blocking-2026-09-01.md`). Fewer
   rounds come from phase sizing at plan time.
 - **No `kc` verb for repo sync** (`kc project <verb>`, `kc env sync`, `kc repos`): preflight's own
@@ -267,7 +255,7 @@ instead of reopening it.
   `docs/research/doc-phase-read-2026-09-04.md` § 5–6) — about 2x per phase of shipped work at
   matched size, ≈ 1.5x per file, 22 % of its spend lost to waiting; a fresh session working from
   a hand-over brief re-orients regardless (the unit was that measurement), and
-  `kubecoder:file-editor` nets ≈ 0 against a $0.12 edit turn. The doc phase is the 0.9.13 single
+  `kubecoder:file-editor` nets ≈ 0 against the edit turn it replaces. The doc phase is the 0.9.13 single
   writer plus the reconcile step, the no-tool-call wait line and the unverified-claims
   self-report; batched page reads are the one open A/B, the operator's option.
 - **The close-out report is triaged at the source** (0.9.57–0.9.59, ruled 2026-09-29;
