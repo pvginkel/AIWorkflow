@@ -123,7 +123,7 @@ ROLE_KINDS = {
 STAGE_PROMPT = (
     "The loop has ended. Below are the debriefs of every agent it dispatched, "
     "in order, and the loop's own figures: phases, rounds, consults, "
-    "durations, cost. Read them against the run as you watched it, then give, "
+    "durations. Read them against the run as you watched it, then give, "
     "in your own words, how you feel the loop went. What to dwell on is "
     "yours, and so is saying that nothing is worth saying."
 )
@@ -439,8 +439,7 @@ def _between(state: dict) -> str | None:
 def run_figures(state: dict) -> list[str]:
     """The run's figures off its state.json: its phases, each with its
     rounds and its time, its consults, the completion check, the test and
-    doc phases and the wrap-up with theirs, the run's time, its stops, and
-    its cost where slice_cost.py --write-state has put it there."""
+    doc phases and the wrap-up with theirs, the run's time and its stops."""
     history = [h for h in state.get("history") or [] if isinstance(h, dict)]
     labels = {s.get("code"): s.get("label") for s in state.get("progress") or []
               if isinstance(s, dict)}
@@ -490,39 +489,13 @@ def run_figures(state: dict) -> list[str]:
     if stops or halts:
         lines.append(f"Stops: {_n(len(stops), 'stop')} for the operator or a "
                      f"fix, {_n(len(halts), 'halt')} at Pilot's halt file")
-    cost = state.get("cost") or {}
-    if isinstance(cost.get("cost_usd"), (int, float)):
-        lines.append(f"Cost: ${cost['cost_usd']:,.2f} for the slice, the "
-                     f"planning's ${cost.get('planner_cost_usd') or 0:,.2f} "
-                     "of it" + _warned(cost.get("warnings")))
-    else:
-        lines.append("Cost: not priced, as slice_cost.py --write-state has "
-                     "not run")
     return lines
 
 
-def _warned(warnings) -> str:
-    return f", with {_n(len(warnings), 'pricing warning')}" if warnings else ""
-
-
-def plan_cost(slice_dir: Path) -> tuple[float, list[str]] | None:
-    """What slice_cost.py prices the plan loop's sessions of the folder at,
-    their sub-agents and the stage session's included, with its warnings;
-    None where the folder has no state file it reads."""
-    import slice_cost
-
-    try:
-        convs, warnings = slice_cost.collect(Path(slice_dir))
-    except FileNotFoundError:
-        return None
-    return sum(c.cost() for c in convs if c.loop == "plan"), warnings
-
-
-def plan_figures(state: dict, entries: list[dict],
-                 cost: tuple[float, list[str]] | None) -> list[str]:
+def plan_figures(state: dict, entries: list[dict]) -> list[str]:
     """The plan's figures off its plan_state.json and its debrief file: the
     preparer's time, the writer's passes and the review's rounds with
-    theirs, the loop's time and the cost slice_cost.py gives the folder."""
+    theirs, and the loop's time."""
     history = [h for h in state.get("history") or [] if isinstance(h, dict)]
     grounding = [e for e in entries if e.get("step") == GROUND]
     lines = []
@@ -538,8 +511,6 @@ def plan_figures(state: dict, entries: list[dict],
     between = _between(state)
     if between:
         lines.append(f"The loop: {between} from its start to its end")
-    lines.append(f"Cost: ${cost[0]:,.2f} for the folder" + _warned(cost[1])
-                 if cost is not None else "Cost: not priced")
     return lines
 
 
@@ -563,14 +534,13 @@ def _entry_lines(i: int, entry: dict) -> list[str]:
 def figures_text(slice_dir: Path, stage: str) -> str:
     """The loop's figures as the stage session reads them, a line each
     under a dash: the run's off its state.json (`run_figures`), the plan's
-    off its plan_state.json, its debrief file and its cost (`plan_figures`).
+    off its plan_state.json and its debrief file (`plan_figures`).
     The one text both printed (`render_input`) and kept (`keep_figures`)."""
     slice_dir = Path(slice_dir)
     state_name, file_name, _ = STAGES[stage]
     state = json.loads((slice_dir / state_name).read_text())
     figures = (run_figures(state) if stage == "run"
-               else plan_figures(state, read(slice_dir / file_name),
-                                 plan_cost(slice_dir)))
+               else plan_figures(state, read(slice_dir / file_name)))
     return "\n".join(f"- {f}" for f in figures)
 
 

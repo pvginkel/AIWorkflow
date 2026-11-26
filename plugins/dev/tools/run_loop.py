@@ -1667,8 +1667,8 @@ def _transcript_path(cwd: Path | str, session_id: str | None) -> str | None:
 
 def _orchestrator_record() -> dict | None:
     """The interactive session that launched this run (Claude Code exports
-    its id to Bash children), so cost attribution can count the orchestrator.
-    None when run by hand."""
+    its id to Bash children), so the run records and the labeller can tie
+    the orchestrator's session to the stage. None when run by hand."""
     sid = os.environ.get("CLAUDE_CODE_SESSION_ID")
     if not sid:
         return None
@@ -2950,9 +2950,10 @@ def _kc_send(name: str, prompt: str, cwd: Path, timeout: int,
 #
 # Every role runs on the 5-minute cache (SPAWN_ENV), and a wait past it
 # re-writes the session's whole context at its next call: in PilotApp's week
-# of 2026-11-01 to 11-08, 208 misses and $173, $115 of it code-writers
-# waiting on their phase gate, which takes 5 to 10 minutes there, foreground
-# or backgrounded alike (PilotAppSpecs research/cache-misses/findings.md).
+# of 2026-11-01 to 11-08, 208 misses, 108 of them code-writers waiting
+# on their phase gate, which takes 5 to 10 minutes
+# there, foreground or backgrounded alike (PilotAppSpecs
+# research/cache-misses/findings.md).
 # So a long command runs detached (long_run.py) and is waited on in chunks
 # under the cache's lifetime, each return a cache read: the run-slice skill's
 # `wait --for`, for a command.
@@ -4312,7 +4313,7 @@ no exception.\
 # Appended to the completion consult's sweep block, and `flake` offered, when
 # every RED row is a `test` row (AIWF-141): PilotApp slice 027's consult
 # diagnosed a test race and appended P9 for it — two writer and review rounds
-# and a second sweep, $9 and 72 minutes, for what the test-fixer is for.
+# and a second sweep, 72 minutes, for what the test-fixer is for.
 SWEEP_FLAKE_ROUTE = """\
 A RED test row whose red is a flake or a test race — the tests' own timing,
 order or shared state, not the product — owes no phase. Where every RED row
@@ -5585,7 +5586,7 @@ def services_check(roots: Sequence[Path],
 # 036's postgres was OOM-killed at its 512Mi limit during 4 of P2's 5 gate
 # runs, and the writer spent 46–96 minutes a round treating the dropped
 # connection as a code regression; P4's gate died 4 times of 5 and bailed
-# after 77 minutes — seven kills, about $25 and 3 hours. No change to the code
+# after 77 minutes — seven kills and about 3 hours. No change to the code
 # can fix it, only the service's memory limit, which is the operator's. So a
 # red gate while one was killed bails at once with the cause named
 # (`service_oom_killed`, an operator question) and funds no fix round
@@ -10881,8 +10882,8 @@ class RunLoop:
         what it committed (`_check_fixer`), on the round's measurement as
         its `fixer` — `outcome` as answered, `as` as the driver takes it,
         `summary`, `verdict`, `head_before`, `taken_back`. Its history row is
-        role `test-fixer`, the phase and the round, which `slice_cost.py`
-        prices, and carries `head_before`, and `as` and `taken_back` where
+        role `test-fixer`, the phase and the round, which the run records and
+        the labeller read, and carries `head_before`, and `as` and `taken_back` where
         they apply. Its commits are checked onto the branch's record as an
         executor round's are (`_assert_record_still_on`)."""
         phase_id = phase.id
@@ -12175,7 +12176,7 @@ class RunLoop:
     # PilotApp slice 027: the frontend sweep was red twice on a spec a phase
     # had already seen fail 2 times in 15, the completion consult found "a
     # test race, not a product bug" — and appended P9 for it: two writer and
-    # review rounds and a second full sweep, $8.98 and 72 minutes. A red the
+    # review rounds and a second full sweep, 72 minutes. A red the
     # consult judges a flake now goes to the test-fixer inside the consult's
     # step; one the fixer cannot settle becomes a card request in the
     # close-out report, its sweep row noted, and no phase is appended.
@@ -13876,8 +13877,8 @@ class RunLoop:
         mechanics (`run_kc_session`), the log lines, the in-flight record,
         the spec tree's base assertion, the account session-limit wait and
         redispatch, and one history row with
-        the session and its transcript whatever the outcome — the row
-        `slice_cost.py` prices the role from. Dropped: the verdict nudge, the
+        the session and its transcript whatever the outcome — the row the
+        run records and the labeller read the role from. Dropped: the verdict nudge, the
         lost-wait recovery, the commit nudge, every bail, the salvage of a
         verdict a timed-out session had written, and the reattach — a resume
         into the stage starts it over. Returns None for a verdict the
@@ -15657,7 +15658,7 @@ class RunLoop:
 
     def _stamp_report(self) -> None:
         """Render, then the run header from the completed state;
-        /dev:run-slice re-stamps once the cost block has landed. Never a
+        /dev:run-slice renders once more after it closes the slice. Never a
         failure — the run is done whatever the report's state."""
         self._render_report()
         try:

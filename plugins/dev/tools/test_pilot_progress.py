@@ -1091,7 +1091,7 @@ def test_a_pilot_that_does_not_list_them_stores_the_debrief_as_before():
         "debrief": "w", "entries": ENTRIES}
 
 
-FIGURES = "- Phases: 2\n- Cost: $104.29 for the slice"
+FIGURES = "- Phases: 2\n- Test phase: 1 round, 25m"
 
 
 def test_send_debrief_carries_figures_only_when_given():

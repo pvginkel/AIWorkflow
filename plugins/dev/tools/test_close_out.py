@@ -3353,11 +3353,11 @@ def test_render_header_with_and_without_state_and_stamp():
         assert "<not yet stamped>" not in text
         block = text[text.index("Run:"):]
         assert " ".join(block.split())[:len(header)] == header
+        # an old state file's cost block is ignored: the header carries no cost
         state = dict(STATE, cost={"cost_usd": 118.41, "planner_share": 0.18,
                                   "research_share": 0.04, "rework_share": 0.14})
         (slice_dir / "state.json").write_text(json.dumps(state))
-        header = close_out.stamp_header(slice_dir)
-        assert header.endswith("· $118.41 (planner 18 %, research 4 %, rework 14 %)")
+        assert close_out.stamp_header(slice_dir) == header
         record = (slice_dir / "close-out-record.md").read_text()
         assert record.count("Run:") == 1
         # wrapped at the report's width

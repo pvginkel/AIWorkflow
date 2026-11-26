@@ -219,7 +219,7 @@ def test_a_preparer_that_gave_no_words_has_an_entry_without_them():
 
 STAGE_ASK = ("The loop has ended. Below are the debriefs of every agent it "
              "dispatched, in order, and the loop's own figures: phases, "
-             "rounds, consults, durations, cost. Read them against the run as "
+             "rounds, consults, durations. Read them against the run as "
              "you watched it, then give, in your own words, how you feel the "
              "loop went. What to dwell on is yours, and so is saying that "
              "nothing is worth saying.")
@@ -253,6 +253,7 @@ RUN_STATE = {
         row("doc-gate", outcome="green", duration_s=630),
         row("wrap-up", duration_s=900)],
     "bailouts": [{"reason": "question"}],
+    # An old state file's cost block, which the figures ignore.
     "cost": {"cost_usd": 104.29, "planner_cost_usd": 10.63, "warnings": []},
 }
 
@@ -261,7 +262,7 @@ def test_the_stage_session_is_asked_in_the_operators_words():
     assert debrief.STAGE_PROMPT == STAGE_ASK
 
 
-def test_the_runs_figures_are_its_phases_rounds_consults_durations_and_cost():
+def test_the_runs_figures_are_its_phases_rounds_consults_and_durations():
     assert debrief.run_figures(RUN_STATE) == [
         "Phases: 2, 1 appended during the run: P1a",
         "P1 · First: 2 code rounds, 2 review rounds, 41m",
@@ -273,15 +274,12 @@ def test_the_runs_figures_are_its_phases_rounds_consults_durations_and_cost():
         "Wrap-up: 15m, its gates 0s",
         "The run: 2h55m in its agents and gates, 4h30m from its start to its "
         "end",
-        "Stops: 1 stop for the operator or a fix, 0 halts at Pilot's halt file",
-        "Cost: $104.29 for the slice, the planning's $10.63 of it"]
-    unpriced = debrief.run_figures({k: v for k, v in RUN_STATE.items()
-                                    if k != "cost"})
-    assert unpriced[-1] == ("Cost: not priced, as slice_cost.py --write-state "
-                            "has not run")
+        "Stops: 1 stop for the operator or a fix, 0 halts at Pilot's halt file"]
+    assert debrief.run_figures({k: v for k, v in RUN_STATE.items()
+                                if k != "cost"}) == debrief.run_figures(RUN_STATE)
 
 
-def test_the_plans_figures_are_its_rounds_durations_and_the_folders_cost():
+def test_the_plans_figures_are_its_rounds_and_durations():
     state = {"created_at": "2026-11-14T09:00:00+01:00",
              "updated_at": "2026-11-14T09:25:00+01:00",
              "writer_rounds": 2, "review_rounds": 1,
@@ -290,15 +288,10 @@ def test_the_plans_figures_are_its_rounds_durations_and_the_folders_cost():
                              duration_s=600),
                          row("plan-writer", round_=2, duration_s=140)]}
     entries = [{"step": "ground", "duration": 1020}]
-    assert debrief.plan_figures(state, entries, (21.333, ["a warning"])) == [
+    assert debrief.plan_figures(state, entries) == [
         "Plan preparer: 17m", "Plan writer: 2 passes, 14m",
         "Plan reviewer: 1 round, 10m",
-        "The loop: 25m from its start to its end",
-        "Cost: $21.33 for the folder, with 1 pricing warning"]
-    with tempfile.TemporaryDirectory() as tmp:
-        (Path(tmp) / "plan_state.json").write_text(json.dumps(state))
-        assert debrief.plan_cost(Path(tmp)) == (0, [])
-        assert debrief.plan_cost(Path(tmp) / "nothing") is None
+        "The loop: 25m from its start to its end"]
 
 
 def entries_file(tmp, name=debrief.RUN_FILE, **extra):
@@ -380,26 +373,20 @@ def test_the_figures_go_to_pilot_cut_to_its_limit_and_none_where_blank():
 
 def test_the_figures_text_is_what_the_input_prints_under_its_heading():
     plan_state = {"writer_rounds": 1, "review_rounds": 1, "history": []}
-    saved = debrief.plan_cost
-    debrief.plan_cost = lambda slice_dir: (12.5, [])
-    try:
-        with tempfile.TemporaryDirectory() as tmp:
-            (Path(tmp) / "state.json").write_text(json.dumps(RUN_STATE))
-            (Path(tmp) / "plan_state.json").write_text(json.dumps(plan_state))
-            entries_file(tmp)
-            for stage, lines in (
-                    ("run", debrief.run_figures(RUN_STATE)),
-                    ("plan", debrief.plan_figures(plan_state, [],
-                                                  (12.5, [])))):
-                text = debrief.figures_text(Path(tmp), stage)
-                assert text == "\n".join(f"- {f}" for f in lines), stage
-                printed = debrief.render_input(Path(tmp), stage)
-                assert printed.partition("\nThe loop's figures:\n")[2] == \
-                    text + "\n", stage
-                assert debrief.render_input(Path(tmp), stage, text) == \
-                    printed, stage
-    finally:
-        debrief.plan_cost = saved
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "state.json").write_text(json.dumps(RUN_STATE))
+        (Path(tmp) / "plan_state.json").write_text(json.dumps(plan_state))
+        entries_file(tmp)
+        for stage, lines in (
+                ("run", debrief.run_figures(RUN_STATE)),
+                ("plan", debrief.plan_figures(plan_state, []))):
+            text = debrief.figures_text(Path(tmp), stage)
+            assert text == "\n".join(f"- {f}" for f in lines), stage
+            printed = debrief.render_input(Path(tmp), stage)
+            assert printed.partition("\nThe loop's figures:\n")[2] == \
+                text + "\n", stage
+            assert debrief.render_input(Path(tmp), stage, text) == \
+                printed, stage
 
 
 class _Response:
@@ -718,11 +705,11 @@ def in_order(text, *parts):
     return True
 
 
-def test_the_run_gives_its_debrief_at_the_close_out_once_its_cost_is_in():
+def test_the_run_gives_its_debrief_at_the_close_out():
     text = flat(section((PLUGIN / "skills" / "run-slice" / "SKILL.md")
                         .read_text(), "## The close-out"))
-    assert in_order(text, "`slice_cost.py <slice> --write-state`",
-                    "`debrief.py input <slice> --stage run`",
+    assert "slice_cost" not in text
+    assert in_order(text, "`debrief.py input <slice> --stage run`",
                     "`debrief.py give <slice> --stage run`",
                     "`close_slice.py <slice>`", "`debrief.json`")
 

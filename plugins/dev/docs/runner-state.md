@@ -7,13 +7,8 @@ those files record is [run-loop.md](run-loop.md).
 
 ## state.json
 
-Written atomically by the driver and by nothing else while the run lives; the one post-run
-exception is the `cost` block `slice_cost.py --write-state` appends at close-out — the derived
-spend ratios (planner, research-subagent, completion-consult and rework shares, with any pricing
-warnings) and a `turns` sub-block (per role: sessions, turns, tools and reads per turn,
-orientation turns, context, retry/fumble and batchable turns, prefix breaks; slice-wide: cost per
-turn and the avoidable share), so the committed run record both prices itself and says what its
-turns did.
+Written atomically by the driver and by nothing else. A run closed before 0.10.101 may carry a
+`cost` block its close-out appended; nothing reads it now.
 Slice level:
 
 `slice`, `created_at`, `updated_at`, `plugin_version` (the plugin the run was created under, from
@@ -230,10 +225,9 @@ offset-aware, so they remain unambiguous to anything that parses them back.
 not the driver's: created by the loops, written by every agent through `close_out.py`, and
 rendered — with `close-out-record.md`, the record — by the loops at their stages and by
 `/dev:run-slice` once more at the run's end, never on a write. The run header in the record is read
-off this state (`created_at` → `updated_at`, `known_phases` against
-`appended_phases`, `bailouts`, `test_rounds`, `doc_phase.stage`, and `cost` once
-`slice_cost.py --write-state` has run), and so is which repositories the slice touched: the
-`root` of every landed phase and the `target_roots`. What goes in the report is
+off this state (`created_at` → `updated_at`, `known_phases` against `appended_phases`,
+`bailouts`, `test_rounds`, `doc_phase.stage`), and so is which repositories the slice touched:
+the `root` of every landed phase and the `target_roots`. What goes in the report is
 [close-out.md](close-out.md).
 
 Session outputs live under `<slice>/phases/P<id>/` (review docs, gate logs, verdict files) and at

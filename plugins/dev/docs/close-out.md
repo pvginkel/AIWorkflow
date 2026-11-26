@@ -431,8 +431,8 @@ invariants).
   completes**, and the driver once more before it dispatches the doc phase, so that a run that
   stalls there leaves a report that can be read, and once after the wrap-up. The run header is
   written by `render` from `state.json` (run window, phases planned/appended, bail-outs, test
-  rounds, doc phase outcome); `/dev:run-slice` renders again once `slice_cost.py --write-state`
-  has added the `cost` block, with the brief's `step` (`render --step`).
+  rounds, doc phase outcome); `/dev:run-slice` renders again once the slice is closed, with the
+  brief's `step` (`render --step`).
 - **the wrap-up** — strikes for what it fixed and for an action a criterion records met,
   corrected labels, card requests, the proposal of a risk that has none, and what it left
   ([below](#the-wrap-up)).
@@ -604,7 +604,7 @@ question back answered.
    the close-out a run registers always comes after it, and an entry it did not reach, its
    session left out, renders as that. The driver renders before the doc phase, after the
    wrap-up, at every stop — the record of a run not over, which nobody registers — and when the
-   run completes, and `/dev:run-slice` once more after the cost block lands. At the run's end
+   run completes, and `/dev:run-slice` once more after it closes the slice. At the run's end
    the driver removes a scratch clone it left for a `github:` Target when its tree is clean,
    it holds no stash and every commit on its branches is on a remote, and says so under the
    clone's event; otherwise it says what it found and leaves it.

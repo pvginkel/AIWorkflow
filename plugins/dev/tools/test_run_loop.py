@@ -4456,7 +4456,7 @@ def test_a_red_the_fixer_fixes_is_gated_again_and_spends_no_writer_round():
             "verdict": str(outputs / "gate_fixer_result_r1.json"),
             "outcome": "clean", "as": "clean", "summary": "fixed the race",
             "head_before": "abc123", "taken_back": 0}
-        # its own history row, the phase's, for slice_cost to price
+        # its own history row, the phase's, for the run records and the labeller
         [row] = fixer_rows(slice_dir)
         assert (row["phase"], row["round"], row["outcome"]) \
             == ("1", 1, "clean")
@@ -4598,7 +4598,7 @@ def test_a_fixers_missing_verdict_is_issues_never_a_bail():
 def test_a_fixers_clean_on_a_dirty_tree_takes_the_commit_nudge():
     """The real `_spawn`: the fixer's session, then the commit nudge of a
     `clean` it left uncommitted, in its own session; its history row names
-    the transcript `slice_cost.py` prices."""
+    the transcript the run records and the labeller read."""
     def edits(loop):
         loop.fake_git.dirty = " M tests/test_list.py"
 
@@ -5367,7 +5367,7 @@ def test_bail_outs_and_appended_phases_are_recorded_for_the_header():
         assert "1 bail-out" in header
         assert "1 test round" in header
         assert "doc phase done" in header
-        assert "$" not in header      # no cost block yet — omitted, not guessed
+        assert "$" not in header      # the header carries no cost
         log = (slice_dir / "log.txt").read_text()
         # the one event is that bail, written by the resume, in the record
         assert ("close-out report: to you 0 · card requests 0 · wrap-up 0 · "
@@ -8498,7 +8498,7 @@ def test_a_phase_appended_after_complete_drops_the_record():
 # PilotApp slice 027: the frontend sweep was red twice on a spec a phase had
 # already seen flake, the completion consult found "a test race, not a
 # product bug" and appended P9 for it — two writer and review rounds and a
-# second sweep, $8.98 and 72 minutes. The consult now answers `flake`: the
+# second sweep, 72 minutes. The consult now answers `flake`: the
 # test-fixer takes the row inside the consult's step, and a flake it cannot
 # settle is a card request in the close-out report, never a phase.
 
@@ -12714,7 +12714,7 @@ def test_a_swallowed_verdict_nudge_resumes_the_session_to_recover_its_wait():
         row = next(h for h in state["history"]
                    if (h["role"], h["outcome"]) == ("code-writer", "done"))
         assert isinstance(row["duration_s"], int), (
-            "the round is priced with its recovery resume folded in")
+            "the round is timed with its recovery resume folded in")
         log = (slice_dir / "log.txt").read_text()
         assert "cut mid-wait" in log
         assert "sending it once more" not in log, (
@@ -13522,7 +13522,7 @@ def test_resume_at_docs_skips_consult_and_test():
 
 
 def test_a_bail_leaves_run_phase_at_its_stage_and_resume_reenters_it():
-    """Slice 209's second cost: the doc phase bailed, and the resume replayed
+    """Slice 209's second waste: the doc phase bailed, and the resume replayed
     the whole phases → consult → test ladder (a second full test phase) before
     reaching the doc writer again. `run_phase` is left where the run stopped,
     so `--resume` re-enters that stage — what the contract always promised."""

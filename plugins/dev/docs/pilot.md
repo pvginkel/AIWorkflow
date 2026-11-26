@@ -58,7 +58,7 @@ outlives the session that launched it and a continuation is a work item of its o
 item's list starts empty, and its first publication carries the whole list.
 
 **What a step carries.** Beside its code, label and state, every step goes with its `kind`, the
-kind of work it is, which Pilot's estimate prices it by; its `conversations`, the Claude Code
+kind of work it is, which Pilot's estimate goes by; its `conversations`, the Claude Code
 sessions that did its work; and `marked`, whether the workflow holds it to be in trouble. A step
 the call leaves `done` also carries its `duration`, the seconds its work took by the run's own
 measure, which Pilot keeps once as the step's timing. Pilot's own stamps on a step are the
@@ -162,11 +162,10 @@ included.
 
 The session runs `debrief.py input <slice> --stage run|plan`. It prints the loop's ask of the
 session, in the operator's words, then every entry in order and the loop's figures: a run's
-phases, rounds, consults, durations and cost, the cost once `slice_cost.py --write-state` has
-run; the plan's rounds, its durations and the cost `slice_cost.py` computes for the folder. The
-session reads that itself, the one reading a stage does not hand to a sub-agent, and gives its
-own on the stdin of `debrief.py give <slice> --stage run|plan`. That keeps it as the file's
-`debrief` and hands the whole to Pilot. The turn's last message stays its one line.
+phases, rounds, consults and durations; the plan's rounds and its durations. The session reads
+that itself, the one reading a stage does not hand to a sub-agent, and gives its own on the
+stdin of `debrief.py give <slice> --stage run|plan`. That keeps it as the file's `debrief` and
+hands the whole to Pilot. The turn's last message stays its one line.
 
 The hand-off is one `tools/call` of `pilot-work`'s `register_debrief` (PilotApp's `docs/mcp.md`)
 with the session's words and every entry as the file has it, less its `step`. It goes only where

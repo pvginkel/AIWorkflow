@@ -4086,16 +4086,6 @@ def run_header(state: dict, slice_dir: Path | str | None = None) -> str:
         bits.append(f"run bailed in {run_phase}"
                     if bailed and run_phase != "bailed"
                     else f"run {run_phase}")
-    cost = state.get("cost")
-    if isinstance(cost, dict) and isinstance(cost.get("cost_usd"), int | float):
-        phrase = f"${cost['cost_usd']:,.2f}"
-        shares = [(k, cost.get(f"{k}_share"))
-                  for k in ("planner", "research", "rework")]
-        shares = [(k, v) for k, v in shares if isinstance(v, int | float)]
-        if shares:
-            phrase += " (" + ", ".join(f"{k} {round(v * 100)} %"
-                                       for k, v in shares) + ")"
-        bits.append(phrase)
     return "Run: " + (" · ".join(bits) if bits else "(no run record)")
 
 
