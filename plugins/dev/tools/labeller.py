@@ -6,7 +6,7 @@
 Every verb reads one JSON document on stdin and writes its answer to stdout:
 one JSON document, except `label`, which streams JSON Lines.
 
-  info          the contract, the plugin's version and the verbs
+  info          the contract, the labeller's version and the verbs
   vocabularies  every declared list, the nestings and the groups
   stamps        the stamp each transcript would get now, never reading one
   label         the labels of the transcripts it is handed, one line each
@@ -27,7 +27,6 @@ import sys
 
 sys.dont_write_bytecode = True
 
-import functools  # noqa: E402
 import gc  # noqa: E402
 import json  # noqa: E402
 import re  # noqa: E402
@@ -36,6 +35,8 @@ from pathlib import Path  # noqa: E402
 
 TOOLS_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS_DIR))
+
+import labeller_version  # noqa: E402
 
 CONTRACT = 1
 SPEAKS = (1,)
@@ -65,12 +66,6 @@ def _manifest() -> dict:
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
-
-
-@functools.cache
-def plugin_version() -> str:
-    """The plugin's version, Pilot's `labelled_under`."""
-    return str(_manifest().get("version") or "unknown")
 
 
 # ---------------------------------------------------------------------------
@@ -288,7 +283,7 @@ def declarations(records) -> str:
 
 def vocabularies(records) -> dict:
     import labeller_vocab
-    return labeller_vocab.vocabularies(CONTRACT, plugin_version(), records.groups())
+    return labeller_vocab.vocabularies(CONTRACT, labeller_version.VERSION, records.groups())
 
 
 def stamps(request: dict, records, index=None, convs=None) -> dict:
@@ -298,7 +293,7 @@ def stamps(request: dict, records, index=None, convs=None) -> dict:
     import labeller_files
     if convs is None:
         convs = _conversations(request, "stamps")
-    version = plugin_version()
+    version = labeller_version.VERSION
     pilot = _pilot(request)
     out = []
     memo: dict = {}
@@ -390,7 +385,7 @@ def label_batch(request: dict, records, write_line, index=None) -> int:
     convs = _conversations(request, "label")
     projects = Path(request["home"]["projects"])
     pilot = _pilot(request)
-    write_line({"contract": CONTRACT, "version": plugin_version()})
+    write_line({"contract": CONTRACT, "version": labeller_version.VERSION})
     count = 0
     for conv in convs:
         ordered = sorted(conv["transcripts"], key=lambda t: t.get("agent_id") is not None)
@@ -412,7 +407,7 @@ def classes(request: dict) -> dict:
             isinstance(f, list) and len(f) == 2 and all(isinstance(x, str) for x in f)
             for f in files):
         raise Refusal("request", "`classes` needs `files`, a list of [repo, path] pairs")
-    version = plugin_version()
+    version = labeller_version.VERSION
     rules = labeller_files.load_rules(data_dir(request["home"]), version)
     return {"contract": CONTRACT, "version": version, "file_rules": rules.digest,
             "classes": labeller_files.classify(files, rules)}
@@ -456,7 +451,7 @@ def main(argv=None, stdin=None, stdout=None) -> int:
             # Reads nothing: its request is taken and not read, so that a
             # collector of any contract learns the one spoken here.
             stdin.read()
-            answer({"contract": CONTRACT, "version": plugin_version(),
+            answer({"contract": CONTRACT, "version": labeller_version.VERSION,
                     "verbs": list(VERBS)})
             return 0
         if verb == "stamps" and gc.isenabled():

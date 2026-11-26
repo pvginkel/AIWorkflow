@@ -33,6 +33,7 @@ from pathlib import Path
 TOOLS_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS_DIR))
 
+import labeller_version  # noqa: E402
 import labeller_vocab  # noqa: E402
 
 _OWN_OUTCOMES = labeller_vocab.UNIT_OUTCOMES
@@ -102,14 +103,6 @@ R3_ROLES = (
                 r"Review the complete branch"), "run", "code-reviewer"),
     (re.compile(r"The phases of slice|\bconsult"), "run", "consult"),
 )
-
-
-def plugin_version() -> str:
-    try:
-        doc = json.loads((TOOLS_DIR.parent / ".claude-plugin" / "plugin.json").read_text())
-        return str(doc.get("version") or "")
-    except (OSError, ValueError):
-        return ""
 
 
 # ---------------------------------------------------------------- small readings
@@ -409,11 +402,12 @@ def _walk(data_dir: Path) -> dict[str, tuple[Path, list[int]]]:
 # ---------------------------------------------------------------- the blob
 
 def _blob_prefix(data_dir: Path) -> str:
-    return f"{INDEX_FORMAT}:{plugin_version()}:"
+    """The format and the labeller's major: a minor or a patch reads the last blob."""
+    return f"{INDEX_FORMAT}:{labeller_version.major(labeller_version.VERSION)}:"
 
 
 def _decode_blob(blob, data_dir: Path) -> tuple[dict, dict, dict]:
-    """(files, units, chunks) of a blob this version wrote for this data folder; else empty.
+    """(files, units, chunks) of a blob of this major written for this data folder; else empty.
     The blob is its head, then each slice's rows' chunk, in the head's `chunks` order, all
     joined by `.`; a chunk is decoded only when one of its rows is read."""
     if not isinstance(blob, str) or not blob.startswith(_blob_prefix(data_dir)):
@@ -1102,7 +1096,6 @@ class Records:
         slice's file whose contents its chunk holds has 0 for them, and `cached` maps such a
         slice to (its files' keys, its head, its chunk)."""
         self.data_dir = data_dir
-        self.version = plugin_version()
         self.slices: dict[str, _Slice] = {}
         self.group_files: dict[str, dict] = {}
         self.project_rules: dict[str, list] = {}

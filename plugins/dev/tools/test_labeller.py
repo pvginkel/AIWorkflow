@@ -15,6 +15,7 @@ import importlib.util
 import io
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -26,7 +27,12 @@ _spec = importlib.util.spec_from_file_location("labeller", _HERE / "labeller.py"
 labeller = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(labeller)
 
-VERSION = labeller.plugin_version()
+VERSION = labeller.labeller_version.VERSION
+
+_vspec = importlib.util.spec_from_file_location("test_labeller_version",
+                                                _HERE / "test_labeller_version.py")
+_version_check = importlib.util.module_from_spec(_vspec)
+_vspec.loader.exec_module(_version_check)
 
 
 # ---------------------------------------------------------------------------
@@ -163,9 +169,39 @@ def test_info_answers_the_contract_the_version_and_the_verbs_whatever_it_is_hand
                                   "check"]}
 
 
-def test_the_version_is_the_plugins():
-    manifest = json.loads((_HERE.parent / ".claude-plugin" / "plugin.json").read_text())
-    assert VERSION == manifest["version"]
+def test_the_version_is_the_labellers_own_semver():
+    assert re.fullmatch(r"\d+\.\d+\.\d+", VERSION)
+    assert not hasattr(labeller, "plugin_version")
+
+
+def test_the_labeller_answers_its_own_version_and_a_plugin_release_leaves_it_alone():
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        (base / "tools").mkdir()
+        (base / ".claude-plugin").mkdir()
+        for name in _version_check.code_closure(_HERE):
+            shutil.copy2(_HERE / name, base / "tools" / name)
+        for d in ("projects", "plugins", "data"):
+            (base / d).mkdir()
+        (base / "data" / "runs" / "FooSpecs").mkdir(parents=True)
+        h = {d: str(base / d) for d in ("projects", "plugins", "data")}
+        classes_req = json.dumps(request(h, files=[["Foo", "a.py"], ["FooSpecs", "x.md"]]))
+        answers = []
+        for plugin in ("0.10.100", "9.9.9"):
+            (base / ".claude-plugin" / "plugin.json").write_text(
+                json.dumps({"name": "dev", "version": plugin}))
+            got = []
+            for verb, raw in (("info", ""), ("classes", classes_req)):
+                done = subprocess.run(
+                    [sys.executable, "-B", str(base / "tools" / "labeller.py"), verb],
+                    input=raw, capture_output=True, text=True, timeout=60)
+                assert done.returncode == 0, done.stderr
+                line = json.loads(done.stdout)
+                assert line["version"] == labeller.labeller_version.VERSION, (plugin, verb)
+                got.append(line)
+            answers.append(got)
+        assert answers[0] == answers[1]
+        assert re.fullmatch(r"[A-Za-z0-9_-]{22}", answers[0][1]["file_rules"])
 
 
 def test_a_request_not_spoken_is_refused_with_exit_2_and_what_is_spoken():

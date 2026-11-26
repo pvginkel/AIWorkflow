@@ -4,6 +4,36 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-11-26 — The labeller has a version of its own, in semver, and only a new major of it relabels (v0.10.100)
+
+AIWF-246, from the operator in the PilotApp analysis dashboard project's chat (2026-11-24). The
+ruling: "Yes on giving the labeler its own version number, but: a breaking change is a change
+that is not backwards compatible. In this context that means that the old data is invalidated.
+So we say that a major change means a relabeling, and anything else means we can keep the old
+data, but 'something' is improved." It replaces the ruling of 2026-11-10 that a new plugin
+version relabels everything. Pilot's half is P-455.
+
+- **The labeller answers a version of its own, 1.0.0.** `labeller_version.py` holds it, and every
+  verb answers it as `version` in place of the plugin's. A plugin release that leaves the
+  labeller as it was moves nothing Pilot keys a relabel on. It starts at 1.0.0 for two reasons.
+  Semver lets anything change under major 0, which the major rule cannot work with. And every
+  label given so far carries the plugin's version, whose major is 0, so the rule relabels it once.
+- **Pilot relabels a conversation whole only when the labeller's major differs** from the one it
+  was labelled under, and keeps the labels under a new minor or patch (`labeller.md` § Running
+  it).
+- **The labeller's own state follows the major.** A checkpoint still names the version it was
+  made under, and any version of the same major reads it. The index is marked with the major,
+  and `file_rules` digests the major in place of the version. A checkpoint or an index made under
+  a plugin version is dropped once, at this release.
+- **The rule is in `CLAUDE.md` § Changing the plugin.** Every labelling change bumps the
+  labeller's version beside the plugin's: a major where the labels already given are no longer
+  right, else a minor or a patch. A change to what the checkpoint or the index holds bumps its
+  format too, since a minor keeps both.
+- **`test_labeller_version.py` is the check.** It finds the labeller's code by following
+  `labeller.py`'s imports among the tools, `turn_profile.py` and `slice_cost.py` among them. It
+  fails the suite while any of those files differs from where the tree left `origin/main` and the
+  version has not risen.
+
 ## 2026-11-24 — `close_out.py settle` keeps the rationale the test phase wrote and puts its Settled sentence after it (v0.10.99)
 
 AIWF-245, from one Fieldnotes report from SonosDisplaySpecs (2026-11-17). The ruling: "close_out.py

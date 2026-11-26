@@ -176,13 +176,14 @@ def test_the_classes_come_back_in_request_order():
         assert files.classify(req, rules) == ["docs", "code", "generated", "docs"]
 
 
-def test_file_rules_changes_with_the_version_the_rules_and_the_spec_repos_alone():
+def test_file_rules_changes_with_the_major_the_rules_and_the_spec_repos_alone():
     rule = [{"class": "generated", "paths": ["out/**"]}]
     with data_dir(projects={"Foo": rule}, runs=["FooSpecs"]) as data:
         a = files.load_rules(data, "0.1.0").digest
         assert re.fullmatch(r"[A-Za-z0-9_-]{22}", a)
         assert a == files.load_rules(data, "0.1.0").digest
-        assert a != files.load_rules(data, "0.1.1").digest
+        assert a == files.load_rules(data, "0.1.1").digest
+        assert a != files.load_rules(data, "1.0.0").digest
         (data / "runs" / "BarSpecs").mkdir()
         b = files.load_rules(data, "0.1.0").digest
         assert b != a
@@ -195,6 +196,18 @@ def test_file_rules_changes_with_the_version_the_rules_and_the_spec_repos_alone(
         (data / "projects" / "Foo.json").write_text(json.dumps(
             {"repo": "Foo", "file_classes": rule, "updated_at": "another time"}))
         assert files.load_rules(data, "0.1.0").digest == a
+
+
+def test_a_minor_or_a_patch_keeps_file_rules_and_a_major_changes_it():
+    version = files.labeller_version.VERSION
+    x, y, z = (int(n) for n in version.split("."))
+    patch, minor, major = f"{x}.{y}.{z + 1}", f"{x}.{y + 1}.0", f"{x + 1}.0.0"
+    with data_dir(projects={"Foo": [{"class": "test", "paths": ["t/**"]}]},
+                  runs=["FooSpecs"]) as data:
+        digest = files.load_rules(data, version).digest
+        assert files.load_rules(data, patch).digest == digest
+        assert files.load_rules(data, minor).digest == digest
+        assert files.load_rules(data, major).digest != digest
 
 
 def test_no_data_folder_is_no_rules_beyond_the_starting_list():

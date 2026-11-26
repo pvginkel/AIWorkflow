@@ -21,6 +21,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import labeller_version  # noqa: E402
+
 # The classes a file may take, as `file_class` declares them.
 CLASSES = ("code", "test", "docs", "spec", "generated", "record")
 
@@ -152,8 +154,9 @@ class FileRules:
         self.version = version
         self.projects = projects
         self.spec_repos = frozenset(specs)
-        self.digest = _digest({"version": version, "projects": projects,
-                               "spec_repos": sorted(specs)})
+        # The major alone: a minor or a patch of the labeller keeps every File's class.
+        self.digest = _digest({"major": labeller_version.major(version),
+                               "projects": projects, "spec_repos": sorted(specs)})
         self._compiled: dict[str, tuple] = {}
         self._starting: dict[tuple, re.Pattern] = {}
 

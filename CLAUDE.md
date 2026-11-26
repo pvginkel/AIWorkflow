@@ -115,9 +115,9 @@ kc project lint        # cexec python uv run --with ruff ruff check .
   past runs' step timings to Pilot's `seed_step_timings`, from its spec repo's completed
   slices, for the estimate's history; `pilot.md` § The progress), `labeller.py` (the command Pilot's analysis dashboard
   runs for the workflow's labels of every transcript, from the run records: its verbs, and
-  `check`, the replay check over the home's transcripts; with `labeller_vocab.py`,
-  `labeller_files.py`, `labeller_records.py`, `labeller_tools.py`, `labeller_engine.py` and
-  `labeller_check.py`, `labeller.md`),
+  `check`, the replay check over the home's transcripts; with `labeller_version.py`, its own
+  version, `labeller_vocab.py`, `labeller_files.py`, `labeller_records.py`, `labeller_tools.py`,
+  `labeller_engine.py` and `labeller_check.py`, `labeller.md`),
   `slice_cost.py` (with
   `turn_profile.py`, the transcript replay behind its turn table), `allocate-next-slice.sh`.
   Suites load their subject via `importlib.util.spec_from_file_location` (`tools/` is not a
@@ -184,6 +184,18 @@ never parse the manifest directly — only `kc` reads it.
   local commits make the local number stale and two changes claim it (0.7.4 was taken twice). On
   a collision, renumber the later change and add the one-line "X, not Y: <the other change> took
   that version while this sat unpushed" note to its changelog entry and commit message.
+- **The labeller has a version of its own,** `plugins/dev/tools/labeller_version.py`'s `VERSION`,
+  in semver. Pilot relabels every conversation when its major moves (`labeller.md` § Running it).
+  - **Every change to the labelling logic bumps it**, beside the plugin's version, and the
+    changelog entry names it. The labelling logic is what labels, vocabularies, stamps and file
+    classes the labeller gives for the same input.
+  - **Bump the major** where the labels already given are no longer right. Bump a minor or a
+    patch where they stay right and what comes next is better.
+  - **A minor keeps the checkpoint and the index too.** A change to what either holds, or to how
+    the index derives it, also bumps its format, `CHECKPOINT_FORMAT` or `INDEX_FORMAT`.
+  - **`test_labeller_version.py` fails the suite** while a file the labeller imports differs from
+    where the tree left `origin/main` and the version has not risen. So a change that labels
+    nothing differently still takes a patch.
 - **Check before stating push state.** The operator pushes from this pod between turns, so a stale
   `origin/main` lies — `git fetch` (or `git ls-remote`) before saying what is or is not pushed.
 - **Who writes what.** Prose — agents, skills, contract docs, the changelog — is written by the

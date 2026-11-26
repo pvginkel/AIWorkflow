@@ -984,6 +984,43 @@ def test_an_appended_request_that_cannot_go_on_is_answered_whole():
         {"id": "msg_9999", "position": 99, "launch": 1})) == whole("calls")
 
 
+def _bumped(version):
+    """(patch, minor, major) of `version`, each the next of its kind."""
+    x, y, z = (int(n) for n in version.split("."))
+    return f"{x}.{y}.{z + 1}", f"{x}.{y + 1}.0", f"{x + 1}.0.0"
+
+
+def test_a_minor_or_a_patch_goes_on_from_the_checkpoint_and_a_major_labels_whole():
+    s = s_work()
+    full = s.data()
+    cut = _call_starts(full)[-2]
+    lv = E.labeller_version
+    written = lv.VERSION
+    patch, minor, major = _bumped(written)
+    with tempfile.TemporaryDirectory() as d:
+        path = Path(d) / "t.jsonl"
+        first, _ = _label(path, full[:cut], s)
+        assert first["checkpoint"].startswith(f"1:{written}:")
+        path.write_bytes(full)
+        item = _item(path, full, s, mode="appended", prev=first)
+        payload = first["checkpoint"].split(":", 2)[2]
+        try:
+            for now in (written, patch, minor, major):
+                lv.VERSION = now
+                ans = E.label_one(copy.deepcopy(item), Tie(), Records())
+                if now == major:
+                    assert ans == {"session_id": "sess-1", "agent_id": None,
+                                   "answer": "whole", "why": "checkpoint"}
+                else:
+                    assert ans["answer"] == "labels", now
+                    assert ans["checkpoint"].startswith(f"1:{now}:")
+            lv.VERSION = written
+            era = dict(copy.deepcopy(item), checkpoint="1:0.10.99:" + payload)
+            assert E.label_one(era, Tie(), Records())["why"] == "checkpoint"
+        finally:
+            lv.VERSION = written
+
+
 def test_a_result_owed_at_the_boundary_is_behind():
     s = Script()
     s.prompt("Go.")

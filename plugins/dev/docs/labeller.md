@@ -6,7 +6,7 @@ label that interprets a transcript as the workflow's work is this plugin's, and 
 a label takes its value from: the slice a session served, the round it ran, what a call was
 doing, which build a wait was on, what class a file is. `tools/labeller.py` is the command the
 collector runs for them. It reads a batch of transcripts with the run records beside them and
-hands back their labels, marked with the plugin's version, and it declares its own
+hands back their labels, marked with the labeller's own version, and it declares its own
 vocabularies. Pilot's code names none of them.
 
 The binding record is PilotAppSpecs' design record. The collection is `design/features.md` F152, the
@@ -60,11 +60,25 @@ Every request carries the following keys:
   names a folder, the request is refused `home`.
 - **The contract** is an integer the labeller speaks. This page is contract 1, and every answer
   names it. It changes only when a request or an answer changes shape. A new rule within the same
-  shapes is a new plugin version, which relabels everything (F152.6). A request whose contract the
-  labeller does not speak is refused with `{"error": {"code": "contract", "detail", "speaks":
-  [1]}}` and exit 2, and the collector then labels nothing.
-- **The version** in every answer is the plugin's, from `.claude-plugin/plugin.json`. It is what
-  Pilot stores as a Transcript's `labelled_under`.
+  shapes is a new version of the labeller. A request whose contract the labeller does not speak
+  is refused with `{"error": {"code": "contract", "detail", "speaks": [1]}}` and exit 2, and the
+  collector then labels nothing.
+- **The version** in every answer is the labeller's own, `labeller_version.py`'s `VERSION`, in
+  semver. It moves with the labeller's code alone, never with a plugin release that leaves the
+  labeller as it was. It is what Pilot stores as a Transcript's `labelled_under`.
+  - **Pilot relabels a conversation whole when the major differs:** the major of the version the
+    conversation was labelled under against the labeller's major now. Under a new minor or a patch,
+    Pilot keeps the labels it holds and labels what comes next under the new version (the
+    operator, 2026-11-24, AIWF-246). This replaces the ruling of 2026-11-10 that every plugin
+    version relabels everything (F152.6).
+  - **A major means the labels already given are no longer right.** A minor or a patch keeps them
+    right and improves what comes next.
+  - **Labels given before the labeller had a version of its own** carry the plugin's version. Its
+    major is 0, so they are relabelled once.
+  - **The labeller's own state follows the same rule.** The checkpoint, the index and
+    `file_rules` made under one version hold under every version of its major and are dropped at
+    a new one. The checkpoint and the index also carry a format of their own, and one of another
+    format is dropped under any version.
 
 | Verb | Reads | Answers |
 |---|---|---|
@@ -236,7 +250,7 @@ alone (database.md, Transcript's `records_stamp`).
                                     {"agent_id": "…", "agent_type": "…", "held": null}]}]}
 ```
 ```json
-{"contract": 1, "version": "0.10.84",
+{"contract": 1, "version": "1.0.0",
  "declarations": "<digest>", "file_rules": "<digest>", "index": "<blob>",
  "stamps": [{"session_id", "agent_id", "stamp"}]}
 ```
@@ -258,8 +272,8 @@ changed.
 
 - A missing, stale or foreign index is rebuilt. It is never an error and never changes an answer,
   only the cost.
-- It is marked with the version and is at most 16 MiB. Past that the labeller hands back none
-  (`"index": null`).
+- It is marked with its format and the labeller's major, and is at most 16 MiB. Past that the
+  labeller hands back none (`"index": null`).
 
 **The cost.** These are targets, timed on the home before a release as the collector runs the
 command, the process's start and the JSON included, not promises:
@@ -300,9 +314,9 @@ the part starts at, the facts of the Calls from there on, and the checkpoint"):
 - `path` is relative to `home.projects`.
 - A sub-agent gives no `launches`, and its Calls no `launch` (assertion 543).
 - `from` and `checkpoint` are exactly what the last answer handed back. The collector hands them
-  back only where Pilot's inventory names exactly the size, time, versions and stamp they were
-  built on (F152.1). Whether the file still continues what Pilot holds is the collector's check
-  (F152.17), made before it asks.
+  back only where Pilot's inventory names exactly the size, time and stamp they were built on,
+  and the labeller's major they were built under (F152.1). Whether the file still continues
+  what Pilot holds is the collector's check (F152.17), made before it asks.
 
 **The answer is JSON Lines.** The first line is `{"contract", "version"}`. Then comes one line per
 transcript, in request order, main threads before their sub-agents. The last line is `{"done": true,
@@ -349,8 +363,8 @@ Transcript's own rows (database.md §7.1).
 **The answer `whole`.** Where an appended request cannot go on from its checkpoint, the line is
 `{"session_id", "agent_id", "answer": "whole", "why"}`. The collector then has the same transcript
 labelled whole in the same walk (AIWF-157). `why` is one of:
-- `checkpoint`: the checkpoint is from another version or contract, unreadable, or not this
-  transcript's;
+- `checkpoint`: the checkpoint is from another major of the labeller, another format or
+  contract, unreadable, or not this transcript's;
 - `stamp`: the stamp now differs from the one the checkpoint was built under;
 - `boundary`: the line at `from.byte` is not the boundary Call's first line;
 - `behind`: an appended line reaches behind the boundary: a tool result for a Call whose result
@@ -403,7 +417,9 @@ whole labelling. A transcript with no counted Call has a null boundary and no ch
 collector labels it whole when it grows.
 
 **The checkpoint** is the labeller's state at the boundary, opaque to the collector and to Pilot.
-It is the text `1:<version>:<base64 of zlib-compressed JSON>`. That JSON holds the following:
+It is the text `1:<version>:<base64 of zlib-compressed JSON>`: the format, the labeller's version
+it was made under and the state. Any version of the same major reads it. That JSON holds the
+following:
 
 - the transcript's ids and the contract;
 - the stamp it was built under;
@@ -1080,13 +1096,13 @@ no paths, is skipped. The starting list follows in this order, from
 - **AIWorkflow's rule** stands where the table has it, after the tests and before the docs, which
   keeps t17 D2's intent, so `plugins/dev/tools/test_*.py` stays `test` and the skills and agents
   are `code`.
-- **`file_rules`** is the digest of the effective rules: the version, every `projects/*.json`'s
-  rules (the rules alone, not the file's `updated_at`) and the set of spec repos. `stamps` answers
-  it too, at the cost of a stat and a few small reads. The record has every File classed again at
-  every walk, with no stamp on the File (decision 79.33). That is the same as reclassing every File
-  whenever `file_rules` differs from the one the collector last classed under, and classing a new
-  File as it appears. After a restart the collector does not know which `file_rules` Pilot's classes
-  were made under, so it reclasses every File once.
+- **`file_rules`** is the digest of the effective rules: the labeller's major, every
+  `projects/*.json`'s rules (the rules alone, not the file's `updated_at`) and the set of spec
+  repos. `stamps` answers it too, at the cost of a stat and a few small reads. The record has
+  every File classed again at every walk, with no stamp on the File (decision 79.33). That is the
+  same as reclassing every File whenever `file_rules` differs from the one the collector last
+  classed under, and classing a new File as it appears. After a restart the collector does not
+  know which `file_rules` Pilot's classes were made under, so it reclasses every File once.
 - **The cost.** Each repository's rules are compiled to one regular expression per rule, so a
   File costs one match per rule.
 
@@ -1200,6 +1216,7 @@ check as its reproduction.
 | Module | Holds |
 |---|---|
 | `labeller.py` | the verbs, the request and answer shapes, the contract check, the refusals, the stamp's text and its context inputs, the JSON Lines stream, the batch loop |
+| `labeller_version.py` | the labeller's version (§ Running it) and its major |
 | `labeller_vocab.py` | every declared list as data: § The vocabularies, the nestings, `declarations` |
 | `labeller_records.py` | the run records: the index and its blob, ties, Work Units and their keys, attributes, outcomes, measures and anchors, the driver's Test Runs, the groups and adoption, the stamp's record inputs |
 | `labeller_tools.py` | the rules of one Tool Call or prompt: command class, effects, rule breaches, the Test Run summaries, `track_build.py`'s summary, digest sections. Pure functions of the call, its result and a little context |

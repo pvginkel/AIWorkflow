@@ -176,6 +176,30 @@ def test_the_blob_reads_nothing_again_when_nothing_changed():
         assert records.unit_rows([K])[0]["title"] == "001 — The one"
 
 
+def test_a_minor_or_a_patch_reads_the_blob_and_a_major_rebuilds_it():
+    lv = lr.labeller_version
+    written = lv.VERSION
+    x, y, z = (int(n) for n in written.split("."))
+    patch, minor, major = f"{x}.{y}.{z + 1}", f"{x}.{y + 1}.0", f"{x + 1}.0.0"
+    with data_folder() as data:
+        _, blob = load(data)
+        try:
+            for now in (patch, minor):
+                lv.VERSION = now
+                assert lr._decode_blob(blob, data)[0], now
+                records, again = load(data, blob)
+                assert again is blob, now
+                assert records.unit_rows([K])[0]["title"] == "001 — The one"
+            lv.VERSION = major
+            assert lr._decode_blob(blob, data) == ({}, {}, {})
+            records, again = load(data, blob)
+            assert again != blob and again.startswith(f"{lr.INDEX_FORMAT}:{x + 1}:")
+            assert records.unit_rows([K])[0]["title"] == "001 — The one"
+        finally:
+            lv.VERSION = written
+    assert not hasattr(lr, "plugin_version")
+
+
 def test_a_changed_file_is_read_again_and_the_rest_kept():
     with data_folder() as data:
         _, blob = load(data)

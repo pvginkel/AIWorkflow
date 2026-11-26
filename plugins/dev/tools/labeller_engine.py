@@ -37,6 +37,7 @@ from pathlib import Path
 TOOLS_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS_DIR))
 
+import labeller_version  # noqa: E402
 import turn_profile as tp  # noqa: E402
 
 CONTRACT = 1
@@ -90,8 +91,8 @@ def _tools():
 
 
 def _version() -> str:
-    import labeller_records
-    return labeller_records.plugin_version()
+    """The labeller's version, read at call time."""
+    return labeller_version.VERSION
 
 
 # ---------------------------------------------------------------------------
@@ -747,7 +748,8 @@ CK_KEYS = ("contract", "session_id", "agent_id", "stamp", "boundary", "turns", "
 
 
 def encode_checkpoint(ck: dict, version: str) -> str | None:
-    """`1:<version>:<base64 of zlib-compressed JSON>`, or None past CHECKPOINT_CAP."""
+    """`1:<version>:<base64 of zlib-compressed JSON>`, the labeller's full version, or None
+    past CHECKPOINT_CAP."""
     body = {k: ck[k] for k in CK_KEYS}
     raw = json.dumps(body, separators=(",", ":"), sort_keys=True, ensure_ascii=False)
     text = (f"{CHECKPOINT_FORMAT}:{version}:"
@@ -756,12 +758,14 @@ def encode_checkpoint(ck: dict, version: str) -> str | None:
 
 
 def decode_checkpoint(text, version: str) -> dict | None:
-    """The checkpoint's state, or None for one of another format, version or contract, or
-    one that does not read."""
+    """The checkpoint's state, or None for one of another format, of another major than
+    `version`'s (a minor or a patch reads it, docs/labeller.md § Running it), of another
+    contract, or one that does not read."""
     if not isinstance(text, str):
         return None
     parts = text.split(":", 2)
-    if len(parts) != 3 or parts[0] != CHECKPOINT_FORMAT or parts[1] != version:
+    if (len(parts) != 3 or parts[0] != CHECKPOINT_FORMAT
+            or labeller_version.major(parts[1]) != labeller_version.major(version)):
         return None
     try:
         ck = json.loads(zlib.decompress(base64.b64decode(parts[2], validate=True)))
