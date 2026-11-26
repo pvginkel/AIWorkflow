@@ -6,15 +6,15 @@ turn_profile and show where its classes go wrong.
     turn_class_readout.py report <scan.json> [--section S] [--top N]
 
 `scan` replays every transcript (one per line in a paths file, or every
-`path` of a cost-dashboard conversations.json) with the plugin's
-`turn_profile` from this checkout, prices it with `slice_cost.cost_for`, and
-writes one JSON of aggregates: cost and turns per class, why each `other`
+`path` of a dashboard's conversations.json) with the plugin's
+`turn_profile` from this checkout and writes one JSON of aggregates: turns
+per class, why each `other`
 turn is other (its op set, the programs and tools behind it, examples), the
 targets a shell edit was read from, what a fumble's failure text was, the
 tools by class, the user-text kinds counted as prompts. `report` prints them.
 
-Research tooling (AIWF-156), not plugin: it imports turn_profile and
-slice_cost from plugins/dev/tools.
+Research tooling (AIWF-156), not plugin: it imports turn_profile from
+plugins/dev/tools.
 """
 
 import argparse
@@ -28,7 +28,6 @@ from pathlib import Path
 
 TOOLS = Path(__file__).resolve().parents[3] / "plugins" / "dev" / "tools"
 sys.path.insert(0, str(TOOLS))
-import slice_cost  # noqa: E402
 import turn_profile as tp  # noqa: E402
 
 EX = 4          # examples kept per key
@@ -73,29 +72,28 @@ def _user_kinds(path: Path) -> Counter:
 
 def scan_one(path: str) -> dict:
     p = Path(path)
-    agg = {"n": 0, "cls_turns": Counter(), "cls_cost": Counter(),
-           "other_sig": Counter(), "other_sig_cost": Counter(), "other_ex": {},
+    agg = {"n": 0, "cls_turns": Counter(),
+           "other_sig": Counter(), "other_ex": {},
            "seg_other_prog": Counter(), "seg_other_ex": {},
-           "tool_cls": Counter(), "tool_cost": Counter(),
-           "redir_only_edit": Counter(), "redir_ex": {}, "redir_edit_cost": 0.0,
+           "tool_cls": Counter(),
+           "redir_only_edit": Counter(), "redir_ex": {}, "redir_edit_turns": 0,
            "fail_match": Counter(), "fail_ex": {}, "fail_cls": Counter(),
            "models": Counter(), "user_kinds": Counter(), "err": None,
            "mixed_record_edit": 0, "think_stop": Counter(), "wait_ex": {},
            "gate_ex": {}, "gate_seg": Counter()}
     try:
-        rep = tp.replay(p)
-        an = tp.analyse(rep, slice_cost.cost_for)
+        turns = tp.replay(p)["turns"]
+        classes = tp.classify_turns(turns, tp.first_edit_turn(turns))
     except Exception as e:  # noqa: BLE001
         agg["err"] = f"{type(e).__name__}: {e}"[:200]
         return agg
-    if not an:
+    if not turns:
         return agg
     agg["n"] = 1
     agg["user_kinds"] = _user_kinds(p)
-    for t, c, cost in zip(an["turns"], an["classes"], an["turn_cost"], strict=True):
+    for t, c in zip(turns, classes, strict=True):
         cls = c["cls"]
         agg["cls_turns"][cls] += 1
-        agg["cls_cost"][cls] += cost
         agg["models"][t["model"]] += 1
         if cls == "think":
             agg["think_stop"][str(t.get("stop"))] += 1
@@ -109,8 +107,6 @@ def scan_one(path: str) -> dict:
             if nm.startswith("mcp__"):
                 key = "mcp__" + nm.split("__")[1] + "__" + nm.split("__")[-1]
             agg["tool_cls"][f"{key} -> {cls}"] += 1
-            if nm != "Bash":
-                agg["tool_cost"][key] += cost / max(1, len(t["tools"]))
             if tp._failed(r) and cls in ("fumble", "retry"):
                 m = tp.FAIL_RE.search(r.get("res_head", ""))
                 mk = (m.group(0).strip()[:40] if m else "is_error")
@@ -156,7 +152,7 @@ def scan_one(path: str) -> dict:
                     if any(rx.search(cmd) for rx in tp.BODY_EDIT_RES):
                         via.append("body")
             if via and set(via) == {"redirect"}:
-                agg["redir_edit_cost"] += cost
+                agg["redir_edit_turns"] += 1
         if cls != "other":
             continue
         parts = set()
@@ -189,7 +185,6 @@ def scan_one(path: str) -> dict:
                 parts.add(nm if nm not in tp.READ_TOOLS else "read")
         sig = " + ".join(sorted(parts)) or "(none)"
         agg["other_sig"][sig] += 1
-        agg["other_sig_cost"][sig] += cost
         _ex(agg["other_ex"], sig, " ;; ".join((r.get("cmd") or r["name"] + ":" + r["key"])[:120]
                                               for r in t["tools"]))
     return agg
@@ -245,15 +240,15 @@ def cmd_report(args):
     def sec(name):
         return not want or name in want
 
-    tot = sum(d["cls_cost"].values())
+    tot = sum(d["cls_turns"].values()) or 1
     if sec("classes"):
-        print(f"== classes ({d['n']} transcripts, ${tot:,.0f})")
-        for k, v in sorted(d["cls_cost"].items(), key=lambda x: -x[1]):
-            print(f"  {k:12} {d['cls_turns'][k]:7}  ${v:9,.0f}  {v / tot:6.1%}")
+        print(f"== classes ({d['n']} transcripts, {tot:,} turns)")
+        for k, v in sorted(d["cls_turns"].items(), key=lambda x: -x[1]):
+            print(f"  {k:12} {v:7}  {v / tot:6.1%}")
     if sec("other"):
-        print("\n== other: by signature (turns, $)")
-        for k, v in sorted(d["other_sig_cost"].items(), key=lambda x: -x[1])[:top]:
-            print(f"  ${v:8,.0f} {d['other_sig'][k]:6}  {k}")
+        print("\n== other: by signature (turns)")
+        for k, v in list(d["other_sig"].items())[:top]:
+            print(f"  {v:6}  {k}")
             for e in d["other_ex"].get(k, [])[:2]:
                 print(f"           e.g. {e}")
     if sec("progs"):
@@ -268,7 +263,7 @@ def cmd_report(args):
             if not k.startswith("Bash"):
                 print(f"  {v:7}  {k}")
     if sec("redirect"):
-        print(f"\n== edits read only from a redirection: ${d.get('redir_edit_cost', 0):,.0f}")
+        print(f"\n== edits read only from a redirection: {d.get('redir_edit_turns', 0):,} turns")
         for k, v in d["redir_only_edit"].items():
             print(f"  {v:7}  {k}")
             for e in d["redir_ex"].get(k, []):

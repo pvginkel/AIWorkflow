@@ -11,8 +11,6 @@ commit that added it. Each run's first committed version is compared with its la
     triage_readout.py rulings  <spec-repo>...           the classified rulings, cross-tabbed
     triage_readout.py sessions <spec-repo>... -o <dir>  one timeline file per run: the operator's
                                                         side of the session that made its commits
-    triage_readout.py cost     <spec-repo>...           per run: wall clock split into operator
-                                                        latency and machine time, priced tokens
 
     e.g. triage_readout.py rulings /work/scratch/KubeCoderSpecs /work/scratch/AnsibleSpecs
 
@@ -32,30 +30,24 @@ by project, document and added-commit prefix, and an item or run without an entr
 a Collides line; its category is its first version's (its last version's when it is new there);
 a relabel is an item in both versions whose category differs.
 
-``sessions`` and ``cost`` pick, among the project's interactive transcripts that mention a run's
-commit subjects, the one whose own Bash calls made the most of those commits. ``cost`` opens the
-window at that session's first /dev:triage invocation and closes it 90 s after the run's last
-commit; operator latency is the time from the session's last assistant event (or from an
-AskUserQuestion) to the operator's next message (or answer). Tokens are priced with the plugin's
-``slice_cost.py``: the main session's in the window, and its sub-agents' in the window.
+``sessions`` picks, among the project's interactive transcripts that mention a run's commit
+subjects, the one whose own Bash calls made the most of those commits.
 """
 
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import re
 import subprocess
 import sys
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from functools import cache
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-TOOLS = HERE.parents[2] / "plugins" / "dev" / "tools"
 DEFAULT_DATA = HERE.parent / "data" / "triage-rulings-2026-09-29.json"
 
 FIELDS = ("Source", "Ask", "Question", "Category", "Collides", "Note", "Research", "Ruling")
@@ -75,7 +67,6 @@ REMINDER_RE = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
 COMMAND_NAME_RE = re.compile(r"<command-name>([^<]*)</command-name>")
 COMMAND_ARGS_RE = re.compile(r"<command-args>([^<]*)</command-args>", re.S)
 NOT_OPERATOR = ("<local-command", "<task-notification", "<persisted", "Caveat:")
-END_GRACE = timedelta(seconds=90)  # the turn that makes the last commit ends after it
 
 
 # ---------------------------------------------------------------- runs, from git history
@@ -538,103 +529,6 @@ def cmd_sessions(args) -> int:
     return 0
 
 
-def load_slice_cost():
-    spec = importlib.util.spec_from_file_location("slice_cost", TOOLS / "slice_cost.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-def priced(sc, lines: list[dict], t0: datetime, t1: datetime) -> float:
-    """The priced tokens of the assistant messages in [t0, t1], each message once."""
-    seen, total = set(), 0.0
-    for d in lines:
-        if d.get("type") != "assistant":
-            continue
-        t = parse_ts(d.get("timestamp"))
-        if t is None or not t0 <= t <= t1:
-            continue
-        msg = d.get("message") or {}
-        if msg.get("id") is not None:
-            if msg["id"] in seen:
-                continue
-            seen.add(msg["id"])
-        usage = msg.get("usage") or {}
-        total += sc.cost_for(msg.get("model", ""),
-                             {k: int(usage.get(v, 0) or 0) for k, v in sc.USAGE_KEYS.items()})
-    return total
-
-
-def triage_start(main: list[dict]) -> datetime | None:
-    for d in main:
-        for b in blocks(d):
-            if d.get("type") == "user" and "<command-name>/dev:triage" in user_text(b):
-                return parse_ts(d.get("timestamp"))
-        if any(name == "Skill" and "triage" in str(inp.get("skill"))
-               for name, inp, _ in tool_uses(d)):
-            return parse_ts(d.get("timestamp"))
-    return None
-
-
-def operator_seconds(main: list[dict], t0: datetime, t1: datetime) -> float:
-    """Operator latency in [t0, t1]: from the last assistant event to the operator's next message,
-    and from an AskUserQuestion to its answer."""
-    last_assistant, asked, waits = None, {}, []
-    for d in main:
-        t = parse_ts(d.get("timestamp"))
-        if t is None or not t0 <= t <= t1:
-            continue
-        if d.get("type") == "assistant":
-            last_assistant = t
-            asked.update((use_id, t) for name, _, use_id in tool_uses(d)
-                         if name == "AskUserQuestion")
-        elif d.get("type") == "user":
-            for b in blocks(d):
-                if isinstance(b, dict) and b.get("type") == "tool_result":
-                    if b.get("tool_use_id") in asked:
-                        waits.append((t - asked.pop(b["tool_use_id"])).total_seconds())
-                    continue
-                text = user_text(b)
-                if (not text or text.startswith((*NOT_OPERATOR, "<command-name>"))
-                        or d.get("isMeta")):
-                    continue
-                if last_assistant and t > t0:
-                    waits.append((t - last_assistant).total_seconds())
-    return sum(w for w in waits if w > 0)
-
-
-def cmd_cost(args) -> int:
-    runs, roots = selected(args)
-    sc = load_slice_cost()
-    picks = sessions_of(runs, roots)
-    print(f"{'n':>3} {'project':10} {'document':32} {'items':>5} {'words':>6} {'wall':>5} "
-          f"{'oper':>5} {'mach':>5} {'$main':>7} {'$sub':>6}")
-    tot = Counter()
-    for r in runs:
-        head = f"{r.n:>3} {r.project:10} {r.document:32}"
-        p = picks[r.n]
-        lines = load_transcript(p) if p else []
-        main = main_line(lines)
-        t0 = triage_start(main)
-        if t0 is None:
-            print(f"{head} {'no session' if p is None else 'no /dev:triage in ' + p.name[:8]}")
-            continue
-        t1 = r.end.astimezone(UTC) + END_GRACE
-        wall = (t1 - t0).total_seconds() / 60
-        oper = operator_seconds(main, t0, t1) / 60
-        cost_main = priced(sc, lines, t0, t1)
-        cost_sub = sum(priced(sc, load_transcript(f), t0, t1)
-                       for f in sorted((p.with_suffix("") / "subagents").glob("*.jsonl")))
-        words = r.versions()[0].words
-        print(f"{head} {len(r.rows()):>5} {words:>6} {wall:>5.0f} {oper:>5.0f} "
-              f"{wall - oper:>5.0f} {cost_main:>7.2f} {cost_sub:>6.2f}")
-        tot.update(wall=wall, oper=oper, main=cost_main, sub=cost_sub)
-    print(f"\ntotal: wall {tot['wall']:.0f} min = operator {tot['oper']:.0f} + machine "
-          f"{tot['wall'] - tot['oper']:.0f}; cost ${tot['main'] + tot['sub']:.2f} "
-          f"(main ${tot['main']:.2f}, sub-agents ${tot['sub']:.2f})")
-    return 0
-
-
 def main(argv: list[str]) -> int:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("repos", nargs="+", metavar="spec-repo")
@@ -651,7 +545,6 @@ def main(argv: list[str]) -> int:
     p = sub.add_parser("sessions", parents=[common])
     p.add_argument("-o", "--out", required=True)
     p.set_defaults(fn=cmd_sessions)
-    sub.add_parser("cost", parents=[common]).set_defaults(fn=cmd_cost)
     args = ap.parse_args(argv[1:])
     try:
         return args.fn(args)
