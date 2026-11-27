@@ -33,7 +33,8 @@ tool takes, `<task>` the brief's plan task, and a tool is
   speaks your host convention (`${CLAUDE_PLUGIN_ROOT}/docs/project-contract.md` §3). Load it
   before the first tracker call, yours or a sub-agent's. The slice card's id is `slice.md`'s
   `issue:`.
-- **An ask is a document**: a store under `<slice>/asks/` through `asks.py`, `--step <task>`,
+- **An ask is a document**: a store under `<slice>/asks/` made with `asks.py init … --step
+  <task>`: the store records the step once, and `append` and `absorb` take no `--step`. It is
   rendered, registered and backed as pilot.md § The documents says. Commit every store, document
   and file of the folder you changed by name before the turn ends
   (`${CLAUDE_PLUGIN_ROOT}/docs/spec-tree.md`).

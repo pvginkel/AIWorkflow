@@ -4,6 +4,17 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-11-27 — `plan-slice` says `asks.py init` takes `--step` (v0.10.104)
+
+AIWF-248 comes from three Fieldnotes reports, from AIWorkflow and the Pebble rehearsal checkout,
+dated 2026-10-31 to 2026-11-21. The skill's line said a store is kept "through `asks.py`,
+`--step <task>`" and named no subcommand. So plan-slice sessions briefed their sub-agents to
+pass `--step` to every `asks.py` call, and `append` and `absorb` refused it with
+`unrecognized arguments: --step`. The operator ruled the fix on 2026-11-26.
+
+- **`plan-slice`'s ask line** now says the store is made with `asks.py init … --step <task>`,
+  that the store records the step once, and that `append` and `absorb` take no `--step`.
+
 ## 2026-11-27 — `plan-slice` says the close-out report is the loop's (v0.10.103)
 
 AIWF-231 comes from the debrief of SonosDisplay slice 007's plan stage (2026-11-18). The
