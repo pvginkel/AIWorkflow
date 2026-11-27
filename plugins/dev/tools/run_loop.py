@@ -160,6 +160,7 @@ driver holding run.lock.
 """
 
 import argparse
+import ast
 import contextlib
 import copy
 import fcntl
@@ -179,6 +180,7 @@ import textwrap
 import threading
 import time
 import traceback
+import warnings
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -2657,28 +2659,88 @@ def content_tree(root: Path) -> str:
                          f"{e}") from None
 
 
-# markdown_only's answers: a pair of trees never changes, so neither does it.
-_MARKDOWN_ONLY: dict[tuple[str, str, str], bool] = {}
+def _git_bytes(root: Path, *args: str) -> bytes:
+    """`git <args>` in `root`, its stdout as git wrote it: a blob's bytes,
+    from which `ast.parse` reads a coding cookie, and paths whatever their
+    encoding. ValueError carrying git's own message when it fails, as
+    `_git_in`'s."""
+    try:
+        result = subprocess.run(["git", *args], cwd=str(root),
+                                capture_output=True)
+    except OSError as e:   # no such directory, no git
+        raise ValueError(f"`git {' '.join(args)}` failed in {root}: "
+                         f"{e}") from None
+    if result.returncode != 0:
+        said = (result.stderr or result.stdout).decode(errors="replace")
+        raise ValueError(f"`git {' '.join(args)}` failed in {root}: "
+                         f"{said.strip()}")
+    return result.stdout
 
 
-def markdown_only(root: Path | str, old: str, new: str) -> bool:
-    """Whether every file that differs between the trees `old` and `new` of
-    the repo at `root` is a Markdown file (`.md`) — the one change across
-    which a gate takes an earlier green `test` (AIWF-142). A code comment is
-    a change to code: telling one from code would take a parser per
-    language. Both ends of a rename are named, so a file renamed to
-    Markdown is a change to code too. False where git cannot say."""
+def _python_tree(root: Path, blob: bytes) -> str | None:
+    """The parsed tree of the Python blob `blob` as `ast.dump` writes it:
+    no line numbers, no type comments. None where it does not parse. A
+    warning the parse raises (an invalid escape) is no concern of a gate's,
+    so none reaches the driver's output."""
+    source = _git_bytes(root, "cat-file", "blob", blob.decode())
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            return ast.dump(ast.parse(source))
+    except (SyntaxError, ValueError, RecursionError):
+        return None
+
+
+# behaviour_unchanged's answers: a pair of trees never changes, so neither
+# does it.
+_BEHAVIOUR_UNCHANGED: dict[tuple[str, str, str], bool] = {}
+
+
+def behaviour_unchanged(root: Path | str, old: str, new: str) -> bool:
+    """Whether nothing a suite runs differs between the trees `old` and
+    `new` of the repo at `root`: the change across which a gate takes an
+    earlier green `test` (AIWF-142, AIWF-223). A Markdown file (`.md`)
+    passes. So does a Python file (`.py`) on both sides, a regular file of
+    the same mode, whose parsed tree is the same: a comment, a blank line,
+    a line broken inside brackets. Anything else is a change. A docstring
+    is one: it is a string in the parsed tree, and it can be behaviour, as
+    an endpoint's is its OpenAPI description. So are a `.py` added,
+    deleted or not parsing on either side, a change of mode, and any other
+    file, a TypeScript comment too. Both ends of a rename are named, so a file
+    renamed to Markdown is a change. No change at all is none of these.
+    False where git cannot say."""
     key = (str(root), old, new)
-    if key not in _MARKDOWN_ONLY:
+    if key not in _BEHAVIOUR_UNCHANGED:
         try:
-            out = _git_in(Path(root), "diff-tree", "-r", "-z", "--no-renames",
-                          "--name-only", old, new)
+            _BEHAVIOUR_UNCHANGED[key] = _behaviour_unchanged(Path(root), old,
+                                                             new)
         except ValueError:
             return False
-        paths = [p for p in out.split("\0") if p.strip()]
-        _MARKDOWN_ONLY[key] = bool(paths) and all(p.endswith(".md")
-                                                   for p in paths)
-    return _MARKDOWN_ONLY[key]
+    return _BEHAVIOUR_UNCHANGED[key]
+
+
+def _behaviour_unchanged(root: Path, old: str, new: str) -> bool:
+    """`behaviour_unchanged`, uncached. Every path is judged on its modes
+    before any blob is read, and the first change ends it. ValueError where
+    git cannot say."""
+    # raw, NUL-separated: `:<mode> <mode> <blob> <blob> <status>`, the path
+    fields = _git_bytes(root, "diff-tree", "-r", "-z", "--no-renames",
+                        old, new).split(b"\0")
+    entries = list(zip(fields[0::2], fields[1::2], strict=False))
+    python = []
+    for meta, path in entries:
+        old_mode, new_mode, old_blob, new_blob, _ = meta.lstrip(b":").split()
+        if path.endswith(b".md"):
+            continue
+        if not (path.endswith(b".py") and old_mode == new_mode
+                and old_mode.startswith(b"100")):
+            return False
+        python.append((old_blob, new_blob))
+    for old_blob, new_blob in python:
+        before = _python_tree(root, old_blob)
+        if before is None or before != _python_tree(root, new_blob):
+            return False
+    return bool(entries)
 
 
 def sweep_row_outcome(row: dict) -> str:
@@ -8229,11 +8291,12 @@ class RunLoop:
         A command an earlier gate of this run — a phase gate, the sweep, the
         doc gate — ran green, or ran nothing, on this tree is not run
         (`_earlier_runner`, AIWF-142), nor a `test` across a change of
-        Markdown files alone; the history row's `reused` maps each such
-        command to its run. Every command that ran green or nothing is
-        recorded for a later gate (`_note_greens`). A flaky suite green once
-        on that tree is taken as green: an accepted risk. The tree the gate
-        began on is `gate_tree`, where it was the same when the gate ended.
+        Markdown, or Python comments and formatting, alone (AIWF-223); the
+        history row's `reused` maps each such command to its run. Every
+        command that ran green or nothing is recorded for a later gate
+        (`_note_greens`). A flaky suite green once on that tree is taken as
+        green: an accepted risk. The tree the gate began on is `gate_tree`,
+        where it was the same when the gate ended.
 
         `rerun` is the measurement's re-gate of a red (`_measure_red`): the
         red gate's `tree` and `projects`, and its `run` as the narration
@@ -9028,8 +9091,9 @@ class RunLoop:
                   tree: str) -> dict | None:
         """The latest record of `kc project <verb>` for `component` (None:
         the whole repo's command) at `root` that stands on `tree` — run on
-        it, or, for a `test`, on a tree from which only Markdown files have
-        changed (`markdown_only`) — with `why` it stands; else None."""
+        it, or, for a `test`, on a tree from which only Markdown, or Python
+        comments and formatting, have changed (`behaviour_unchanged`) —
+        with `why` it stands; else None."""
         repo = str(Path(root).resolve())
         rows = [g for g in reversed(self.state.get("gate_greens") or [])
                 if (g.get("repo"), g.get("component"), g.get("verb"))
@@ -9039,8 +9103,9 @@ class RunLoop:
                 return {**g, "why": "on the same tree"}
         if verb == "test":
             for g in rows:
-                if markdown_only(repo, g.get("tree") or "", tree):
-                    return {**g, "why": "only Markdown files changed since"}
+                if behaviour_unchanged(repo, g.get("tree") or "", tree):
+                    return {**g, "why": "only Markdown, or Python comments "
+                                        "and formatting, changed since"}
         return None
 
     def _earlier_green(self, root: Path, argv: list[str], tree: str | None,
@@ -9048,17 +9113,17 @@ class RunLoop:
         """What stands for the gate command `argv` at `root` on `tree`: a
         green — or a "nothing ran" — of the same command recorded earlier in
         this run, on the same tree; for a `test`, also on a tree from which
-        only Markdown files have changed. A `lint` or `build` reads those
-        files (a docs build, a Markdown lint), so it is taken on the same
-        tree alone. The whole repo's command (`kc project <verb>`, bare) is
-        every component's: it is taken from a run of it, or else from each
-        component's own, where every one stands. A red is never recorded,
-        so never taken. None where nothing stands, and without a tree. The
-        record: `outcome`, the `run` it came from, its `log` (None for each
-        component's own) and `why` it stands. `root` is the repo's own
-        checkout, which names it whatever tree the gate runs in;
-        `work_root`, where that tree is when it is elsewhere (a shared
-        repo's worktree), lists its components."""
+        only Markdown, or Python comments and formatting, have changed. A
+        `lint` or `build` reads those (a docs build, a Markdown lint, a
+        formatter's check), so it is taken on the same tree alone. The whole
+        repo's command (`kc project <verb>`, bare) is every component's: it
+        is taken from a run of it, or else from each component's own, where
+        every one stands. A red is never recorded, so never taken. None
+        where nothing stands, and without a tree. The record: `outcome`, the
+        `run` it came from, its `log` (None for each component's own) and
+        `why` it stands. `root` is the repo's own checkout, which names it
+        whatever tree the gate runs in; `work_root`, where that tree is when
+        it is elsewhere (a shared repo's worktree), lists its components."""
         key = gate_cmd_key(argv)
         if key is None or not tree:
             return None
@@ -9080,7 +9145,8 @@ class RunLoop:
                 "log": None,
                 "why": ("each component's own, "
                         + ("on the same tree" if same
-                           else "only Markdown files changed since"))}
+                           else "only Markdown, or Python comments and "
+                                "formatting, changed since"))}
 
     @staticmethod
     def _earlier_said(found: dict) -> str:
@@ -13218,11 +13284,11 @@ class RunLoop:
         A command an earlier green of this run stands for is not run
         (`_earlier_green`, AIWF-142 — slice 034's doc gate ran for 575 s
         what the sweep had run green minutes before, over a diff of docs
-        alone): on the same tree, or, for `test`, with only Markdown files
-        changed since. Its line in the log names that run, and the history
-        row's `reused` maps the command to it. The row's `test_counts` is
-        what each `test` that ran counted in its own output, where any
-        counted (D7).
+        alone): on the same tree, or, for `test`, with only Markdown, or
+        Python comments and formatting, changed since. Its line in the log
+        names that run, and the history row's `reused` maps the command to
+        it. The row's `test_counts` is what each `test` that ran counted in
+        its own output, where any counted (D7).
 
         The fixes pass runs it too, on its own branch: `stem`, `role` and
         `label` name its log files, its history rows and its log lines, and

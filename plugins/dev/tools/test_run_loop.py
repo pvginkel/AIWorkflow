@@ -3384,26 +3384,84 @@ def test_content_tree_is_the_tree_a_commit_of_the_working_tree_makes():
                 raise AssertionError(f"{where} hashed")
 
 
-def test_markdown_only_is_a_change_of_markdown_files_alone():
-    """The one change across which a gate takes an earlier green `test`
-    (AIWF-142): `.md` files, and nothing else — not a code comment."""
+def test_behaviour_unchanged_is_markdown_and_python_comments_and_formatting():
+    """The change across which a gate takes an earlier green `test`
+    (AIWF-142, AIWF-223): `.md` files, and `.py` files whose parsed tree
+    is the same — not a docstring, not a comment in any other language."""
+    tree_now = run_loop.content_tree
     with tempfile.TemporaryDirectory() as tmp, plain_git():
         repo, _ = split_repo(tmp)
+        api = repo / "backend" / "api.py"
+        code = ('def handler(x):\n'
+                '    """Return x, doubled."""\n'
+                '    return compute(x, 2)\n')
+        api.write_text(code)
+        sh(repo, "commit", "-qam", "real python")
         base = sh(repo, "rev-parse", "HEAD^{tree}")
+        unchanged = run_loop.behaviour_unchanged
+
+        def reset():
+            sh(repo, "reset", "-q", "--hard")
+            sh(repo, "clean", "-qfd")
+            assert tree_now(repo) == base
+
+        # Markdown alone
         (repo / "README.md").write_text("more\n")
         (repo / "docs").mkdir()
         (repo / "docs" / "page.md").write_text("page\n")
-        docs = run_loop.content_tree(repo)
-        assert run_loop.markdown_only(repo, base, docs)
-        (repo / "backend" / "api.py").write_text("# a comment\nbackend/api.py\n")
-        assert not run_loop.markdown_only(repo, base, run_loop.content_tree(repo))
-        # a file renamed to Markdown is a change to code: its old end counts
-        sh(repo, "checkout", "-q", "--", "backend/api.py")
+        docs = tree_now(repo)
+        assert unchanged(repo, base, docs)
+        reset()
+        # a comment, and a reformat that leaves the parsed tree as it was
+        api.write_text('# the handlers\n\n'
+                       'def handler(x):  # one of them\n'
+                       '    """Return x, doubled."""\n\n'
+                       '    return compute(\n'
+                       '        x,\n'
+                       '        2,\n'
+                       '    )\n')
+        assert unchanged(repo, base, tree_now(repo))
+        # Markdown and a comment together
+        (repo / "README.md").write_text("more\n")
+        assert unchanged(repo, base, tree_now(repo))
+        reset()
+        # a docstring re-wrapped is a change: a docstring can be behaviour
+        api.write_text(code.replace('"""Return x, doubled."""',
+                                    '"""Return x,\n    doubled."""'))
+        assert not unchanged(repo, base, tree_now(repo))
+        reset()
+        # a change to code
+        api.write_text(code.replace("2)", "3)"))
+        assert not unchanged(repo, base, tree_now(repo))
+        reset()
+        # a `.py` added, a `.py` deleted
+        (repo / "backend" / "new.py").write_text("# a comment\n")
+        assert not unchanged(repo, base, tree_now(repo))
+        reset()
+        api.unlink()
+        assert not unchanged(repo, base, tree_now(repo))
+        reset()
+        # a `.py` that no longer parses
+        api.write_text(code + "def broken(:\n")
+        assert not unchanged(repo, base, tree_now(repo))
+        reset()
+        # a change of mode alone
+        api.chmod(0o755)
+        moded = tree_now(repo)
+        assert moded != base and not unchanged(repo, base, moded)
+        reset()
+        # a comment in a language that is not Python
+        (repo / "frontend" / "App.tsx").write_text(
+            "// a comment\nfrontend/App.tsx\n")
+        assert not unchanged(repo, base, tree_now(repo))
+        reset()
+        # a file renamed to Markdown: its old end counts
         sh(repo, "mv", "backend/worker/job.py", "backend/worker/job.md")
-        assert not run_loop.markdown_only(repo, base, run_loop.content_tree(repo))
-        # no change at all is none of Markdown; git that cannot say is no
-        assert not run_loop.markdown_only(repo, base, base)
-        assert not run_loop.markdown_only(Path(tmp) / "gone", base, docs)
+        assert not unchanged(repo, base, tree_now(repo))
+        reset()
+        # no change at all is none of these; git that cannot say is no
+        assert not unchanged(repo, base, base)
+        assert not unchanged(Path(tmp) / "gone", base, docs)
 
 
 # -- the lint beside the test (AIWF-105) ---------------------------------------
@@ -9684,7 +9742,8 @@ def test_doc_gate_goes_on_past_a_verb_that_ran_nothing():
 # alone, minutes after the sweep had run them green; slice 033 re-ran the whole
 # sweep for 6.6 minutes after a consult's two small edits. Every gate records
 # what it ran green, with the content hash of the tree it ran on, and a later
-# gate takes it: on the same tree, and a `test` across Markdown files alone.
+# gate takes it: on the same tree, and a `test` across Markdown files, or Python
+# comments and formatting, alone (AIWF-223).
 
 def greens_repo(tmp):
     """A slice and its repo under real git, code and docs committed."""
@@ -9723,8 +9782,8 @@ def test_a_doc_gate_over_docs_alone_after_a_green_sweep_reruns_no_suite():
         assert (row["role"], row["outcome"]) == ("doc-gate", "green")
         assert row["reused"] == {"kc project test": "sweep r1"}
         assert ("$ kc project test → not run: GREEN in sweep r1, each "
-                "component's own, only Markdown files changed since\n") \
-            in log_path.read_text()
+                "component's own, only Markdown, or Python comments and "
+                "formatting, changed since\n") in log_path.read_text()
         assert ("— not run, an earlier green standing: `kc project test` "
                 "(sweep r1)") in (slice_dir / "log.txt").read_text()
         # the same tree once more — the wrap-up stage's re-run, the gate
@@ -9735,9 +9794,21 @@ def test_a_doc_gate_over_docs_alone_after_a_green_sweep_reruns_no_suite():
         assert r.state["history"][-1]["reused"] == {
             "kc project lint": "doc-gate r1", "kc project build": "doc-gate r1",
             "kc project test": "sweep r1"}
-        # a code comment is code: everything runs
+        # a Python comment leaves the parsed tree as it was: lint and build
+        # read it, the suites are still the sweep's
         (repo / "app.py").write_text("# the app\nprint('app')\n")
         sh(repo, "commit", "-qam", "a comment")
+        calls.clear()
+        green, log_path = RunLoop._run_doc_gate(r, ds)
+        assert green and calls == ["kc project lint", "kc project build"]
+        assert r.state["history"][-1]["reused"] == {
+            "kc project test": "sweep r1"}
+        assert ("$ kc project test → not run: GREEN in sweep r1, each "
+                "component's own, only Markdown, or Python comments and "
+                "formatting, changed since\n") in log_path.read_text()
+        # a change to code: everything runs
+        (repo / "app.py").write_text("# the app\nprint('the app')\n")
+        sh(repo, "commit", "-qam", "code")
         calls.clear()
         green, _ = RunLoop._run_doc_gate(r, ds)
         assert green and calls == ["kc project lint", "kc project build",
@@ -9776,6 +9847,31 @@ def test_a_sweep_takes_an_earlier_green_and_never_a_red():
         sweep, _ = run_sweep(r, repo)
         assert r.sweep_argvs == [lint, build]
         assert sweep_row(sweep, PROJECT)["reused"] == "sweep r1"
+        # the app gains a function with a docstring: code, so the suite runs
+        (repo / "app.py").write_text(
+            'def main():\n    """Print the app."""\n    print("app")\n')
+        sh(repo, "commit", "-qam", "a function")
+        r.sweep_argvs.clear()
+        run_sweep(r, repo)
+        assert r.sweep_argvs == [lint, build, test]
+        # a comment and a blank line after that green: the suite is taken
+        # across them, lint and build run (AIWF-223)
+        (repo / "app.py").write_text(
+            '# the app\n\ndef main():\n    """Print the app."""\n\n'
+            '    print("app")  # to stdout\n')
+        sh(repo, "commit", "-qam", "a comment")
+        r.sweep_argvs.clear()
+        sweep, _ = run_sweep(r, repo)
+        assert r.sweep_argvs == [lint, build]
+        assert sweep_row(sweep, PROJECT)["reused"] == "sweep r4"
+        # the docstring re-wrapped is a change: the suite runs
+        (repo / "app.py").write_text(
+            '# the app\n\ndef main():\n    """Print\n    the app."""\n\n'
+            '    print("app")  # to stdout\n')
+        sh(repo, "commit", "-qam", "a docstring")
+        r.sweep_argvs.clear()
+        run_sweep(r, repo)
+        assert r.sweep_argvs == [lint, build, test]
         # a suite that leaves a file in the tree ran on a tree that is gone:
         # nothing of that run is taken later
         (repo / "app.py").write_text("print('app 2')\n")
