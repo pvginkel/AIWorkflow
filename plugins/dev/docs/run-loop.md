@@ -365,15 +365,19 @@ whole plan is a feature of the review, not a cost. Then:
   command that went green or ran nothing with the content hash of the tree it ran on, in
   `state.json`'s `gate_greens`, and only where the tree is unchanged after the run. A later gate
   that finds a record of the same command on its tree takes it in place of running it, and a
-  `test` takes one across a change of Markdown files (`.md`) alone too; a `lint` or a `build`
-  reads those (a docs build, a Markdown lint), so it takes one on the same tree only. A red is
-  never recorded, so never taken; the spec check always runs. The row's `reused` maps each
-  command taken to the run it came from. Slice 034's doc gate ran lint, build and test for 575
-  s over a diff of docs alone, minutes after the sweep had run them green. Left out: a change
-  to a code comment is a change to code, since telling one apart needs a parser per language
-  (slice 033's consult edited a comment and the sweep ran 6.6 minutes again), and a suite that
-  reads Markdown files, a fixture or a docs test, is not run again after a change to them
-  alone.
+  `test` also takes one across a change that runs nothing differently: Markdown files (`.md`),
+  and Python files (`.py`) whose parsed tree (`ast.dump`) is the same on both sides, which is a
+  change of comments and formatting alone. A `lint` or a `build` reads both (a docs build, a
+  Markdown lint, a `# noqa`), so it takes one on the same tree only. A red is never recorded,
+  so never taken; the spec check always runs. The row's `reused` maps each command taken to the
+  run it came from. Slice 034's doc gate ran lint, build and test for 575 s over a diff of docs
+  alone, minutes after the sweep had run them green. Each of these is still a change: a
+  docstring, since it can be what a test reads (a PilotApp endpoint's docstring is its OpenAPI
+  text, which a test holds to a committed copy), so slice 060's second sweep over a consult's
+  docstring re-wrap still runs the suites; a Python file added, deleted, changed in mode or not parsed
+  by the driver's Python; and a comment in any other language, which would take a parser per
+  language. Left out: a suite that reads Markdown files or comments, a fixture or a docs test,
+  is not run again after a change to them alone.
 - **Review** — fresh **code-reviewer** per round against the phase's outcome, the acceptance
   criteria (`verification.json`) and repo conventions. Round 1 full branch diff; rounds 2+ are
   delta-scoped to the fix range, save after a merge base that moved since the last review (the

@@ -299,6 +299,7 @@ instead of reopening it.
   suite's result rests on more than the tree (a database not reset), and nobody can tell why a
   suite did not run. The ruling is kc's, not the plugin's (the operator, 2026-11-04): inside a
   run the driver takes any green an earlier gate of the run recorded on the same tree, a `test`
-  across a change of Markdown alone too (AIWF-142); the writer's own run of a phase gate, which
+  across a change of Markdown alone too (AIWF-142), or of Python comments and formatting
+  (AIWF-223); the writer's own run of a phase gate, which
   it took from AIWF-93 on, went with the gate's move out of the writer (AIWF-204). A flake that passes there is an accepted risk, not a cost to design for: a second
   run can pass it just the same, and CI catches it.

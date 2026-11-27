@@ -4,6 +4,27 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-11-27 — A gate's `test` takes an earlier green across Python comments and formatting (v0.10.102)
+
+AIWF-223, from the debrief of PilotApp slice 060's run stage (2026-11-16): the completion
+check's second sweep ran the whole suite for 15 minutes over a docstring re-wrap. The operator
+ruled on 2026-11-26 to reuse a green across comment and formatting edits only, not docstring
+edits, because a re-wrapped PilotApp endpoint docstring is its OpenAPI text. The done-when is
+"a comment-only edit".
+
+- **`markdown_only` is now `behaviour_unchanged`.** Besides Markdown, it passes a `.py` file
+  present on both sides, a regular file with the same mode, whose `ast.dump` is the same on
+  both. So a comment, a blank line or a line break inside brackets no longer re-runs a `test`
+  that an earlier gate of the run ran green. This holds at every gate that takes one: the phase
+  gate, the sweep, the doc gate and a wrap-up gate.
+- **Still a change:** a docstring edit, a Python file added, deleted, changed in mode or not
+  parsed by the driver's Python, and a comment in any other language. TypeScript and the rest
+  would take a parser each.
+- `lint` and `build` take an earlier green on the same tree only, as before, since a comment
+  can be a `# noqa`.
+- `run-loop.md` (§ The per-phase round, its Gate) and `CLAUDE.md`'s settled ruling on the
+  test-result cache say so.
+
 ## 2026-11-26 — The plugin prices nothing: `slice_cost.py`, the debrief's and the close-out's cost and the cost reasons in the instructions removed, the labeller kept (v0.10.101)
 
 AIWF-242, from the operator in the PilotApp analysis dashboard project's chat (2026-11-21):
