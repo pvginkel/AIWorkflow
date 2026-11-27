@@ -79,6 +79,10 @@ a review. Refused (exit 2) because another plan loop holds `plan.lock`, the loop
 it, `plan_loop.py wait <slice>`. Refused because the slice's run loop holds `run.lock`, re-planning
 would rewrite the queue it executes: that is an `action` document as in the start's step 2.
 
+**The close-out report is the loop's.** The loop creates the slice's `close-out.json` and commits
+it before its first dispatch, and at exit 0 it seeds the report's actions from the plan
+(plan-loop.md). A slice that has not run yet already holds it: leave it alone.
+
 **Wait**: run the `next:` line's `wait` in the foreground, the Bash call's `timeout` the one
 the `timeout:` line under it names, the tool's maximum; `wait` returns a minute inside that cap, or within nine
 minutes where the host sets none. Its exit code is a signal, and the lines it prints are all there is to read:

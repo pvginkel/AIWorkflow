@@ -4,6 +4,18 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-11-27 — `plan-slice` says the close-out report is the loop's (v0.10.103)
+
+AIWF-231 comes from the debrief of SonosDisplay slice 007's plan stage (2026-11-18). The
+coordinating session found `close-out.json` in a backlog folder and stopped to check it,
+because nothing it reads says the loop seeds that file. `plan_loop.py` and `plan-loop.md` both
+said so, but the skill did not.
+
+- **`plan-slice` § The loop** now says that the loop creates the slice's `close-out.json` and
+  commits it before its first dispatch, and that at exit 0 it seeds the report's actions from
+  the plan. A slice that has not run yet already holds the file, and the session leaves it
+  alone.
+
 ## 2026-11-27 — A gate's `test` takes an earlier green across Python comments and formatting (v0.10.102)
 
 AIWF-223, from the debrief of PilotApp slice 060's run stage (2026-11-16): the completion
