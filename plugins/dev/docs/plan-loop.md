@@ -226,7 +226,8 @@ heading levels, the `Target:` line, done-record shape, the `verification.json` s
 
 - **Header** (seeded by the plan-slice stage's plan-preparer): the one-liner; **requirements/rulings** — every
   requirement and operator ruling, in the operator's words; this section is authoritative on
-  intent, is preserved verbatim by the writer, and is where `/dev:run-slice` records mid-run
+  intent, keeps the operator's words verbatim (what else of the header the writer corrects is
+  [plan-writer.md](../agents/plan-writer.md)'s), and is where `/dev:run-slice` records mid-run
   operator answers.
 - **Task shape** — declared by the plan-writer *before* it investigates, checked by the review:
   `pre-settled` / `localized` / `cross-cutting`, with a one-line justification anchored in

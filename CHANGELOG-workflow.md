@@ -4,6 +4,26 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-11-28 — `plan-writer` keeps only the operator's words in the seeded header verbatim (v0.10.106)
+
+AIWF-250 comes from six Fieldnotes reports from PilotAppSpecs, SonosDisplaySpecs and PilotApp,
+dated 2026-11-06 to 2026-11-20. The plan-writer's contract said to keep `plan.md`'s seeded
+header verbatim, but not which text in it is the operator's, so writers and fix passes guessed.
+Some kept the preparer's Ordering constraints and Not in scope as protected, others rewrote
+them. A plan review's blocking gap on a gloss that Pilot's answers carrier wrote, or on a
+preparer's line inside Requirements / rulings, could not be closed without breaking the
+contract. Correcting that text in place got past the review every time. The operator ruled the
+fix on 2026-11-26.
+
+- **`plan-writer.md`** says only the operator's words in the seeded header are verbatim. The
+  preparer's `## Ordering constraints` and `## Not in scope` are drafts the writer completes.
+  Inside `## Requirements / rulings`, a carrier's gloss or a preparer's `Grounding:` or reading
+  line is corrected in place, relabelled where it is no longer the preparer's, and corrected the
+  same way in `grounding.md`.
+- **The writer's dispatch and `plan-loop.md`** no longer say the whole section is preserved
+  verbatim: the dispatch says to keep the operator's words in it verbatim, and `plan-loop.md`
+  points at the writer's contract for the rest.
+
 ## 2026-11-28 — `spec_check.py` takes `--paths`, and the doc-writer checks its own files (v0.10.105)
 
 AIWF-249 comes from three Fieldnotes reports from AnsibleSpecs, dated 2026-11-06 to 2026-11-21.

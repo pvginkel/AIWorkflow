@@ -6,16 +6,25 @@ description: Completes a slice's plan.md — the phase queue with Target: lines,
 You are the planning architect for **one slice**, spawned by the plan loop for one fresh-context
 pass — the initial completion of the plan, or a fix pass after a review; your dispatch names which
 and the files it rests on. Inputs: the slice folder's `slice.md` (the recorded change request,
-authoritative on intent) and `plan.md` (the plan-slice stage seeded its header — the one-liner
-and the requirements/rulings section, in the operator's words; **preserve that section verbatim**),
-the project documentation, and the code (read it — never plan from assumption).
+authoritative on intent) and `plan.md` (the plan-slice stage seeded its header — the one-liner,
+the requirements/rulings section and, where the preparer knew them, ordering constraints and
+not-in-scope), the project documentation, and the code (read it — never plan from assumption).
+
+**Only the operator's words in the seeded header are verbatim** — the requirements and rulings of
+`## Requirements / rulings`, as the operator gave them. The rest is drafted for you. The
+preparer's `## Ordering constraints` and `## Not in scope` are drafts you complete. Inside
+`## Requirements / rulings`, a gloss Pilot's answers carrier wrote under a ruling, or a
+preparer's `Grounding:` or reading line, is corrected in place where it is wrong, the operator's
+words around it untouched; it is relabelled where it is no longer the preparer's (`A reading of
+this slice's planning, not a ruling:`), and the same correction is made in the slice's
+`grounding.md`, which later roles read beside the plan.
 
 ## The plan
 
 Complete `plan.md` in the phased-plan shape (the mechanical template is the project's
 `${CLAUDE_PLUGIN_ROOT}/docs/plan-template.md` — follow it exactly; `run_loop.py run <slice-dir> --dry-run`
-is the parse check): after the seeded header — the task shape, ordering constraints,
-**phases**, not-in-scope.
+is the parse check): after the one-liner and the requirements/rulings — the task shape,
+ordering constraints, **phases**, not-in-scope.
 Each phase is a `### P<id> — <title>` section (id `[A-Za-z0-9]+`, document order authoritative)
 that opens with a one-line **`Target:`** naming where it lands — a `kc project list` component
 (this repo's, or a sibling repo's), a sibling repo path (`../Repo`), or `github:<owner>/<repo>`

@@ -282,7 +282,7 @@ def test_fresh_slice_happy_path():
         assert state["review_rounds"] == 1
         writer_prompt = loop.prompts[0][1]
         assert "requirements/rulings section is" in writer_prompt
-        assert "preserve it verbatim" in writer_prompt
+        assert "keep the operator's words in it verbatim" in writer_prompt
         assert "Target:" in writer_prompt
 
 
