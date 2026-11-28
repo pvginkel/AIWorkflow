@@ -111,9 +111,10 @@ closing ladder's record: its `stage` — `writer` | `wrap-up` | `gate` | `landin
 `done` — the writer's `session`, `gate_runs`, `nudges`; `writer: false` in a project that runs
 no doc phase, where the ladder starts at the wrap-up; `gate_last`, the doc gate's run the
 wrap-up stage made, which the gate stage takes instead of running the sweep again on the same
-commit; and `sibling_heads`, each other code repo's base sha as the ladder began, which tells the
+commit; `sibling_heads`, each other code repo's base sha as the ladder began, which tells the
 `siblings` stage whether a base that diverged from its origin carries only the run's own commits
-and may be rebased), `fixes` (the fixes pass's record, [run-loop.md](run-loop.md) § The fixes
+and may be rebased; and `spec_base`, the spec repo's HEAD at the writer's first dispatch, the
+base its spec check of its own edits there runs against), `fixes` (the fixes pass's record, [run-loop.md](run-loop.md) § The fixes
 pass: its `stage` — `cut` | `dispatch` | `gate` | `landing` | `record` | `done` — its `outcome`,
 `nothing` | `landed` | `partial` | `carded`, and the `reason` nothing landed where there is one;
 `started_at` and `ended_at`; `store`, the spec repo commit the store stood at as the pass found it;

@@ -4,6 +4,25 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-11-28 — `spec_check.py` takes `--paths`, and the doc-writer checks its own files (v0.10.105)
+
+AIWF-249 comes from three Fieldnotes reports from AnsibleSpecs, dated 2026-11-06 to 2026-11-21.
+`spec_check.py --base <rev> <repo>` checked every file that differed from the base, untracked
+ones included, and took no path filter. In the spec repo's tree during a run it never came back
+clean: other slices' uncommitted files made it red, and in slices 071 and 073's doc phases the
+running slice's own untracked logs did, with no other slice running. Every doc writer that ran
+it filtered its output by hand. The operator ruled the fix on 2026-11-26.
+
+- **`spec_check.py --base <rev> [<repo>] --paths <path>...`** checks only the change inside the
+  paths given: absolute, or relative to the repo's top, a directory covering the files under
+  it, and a path outside the repo a usage error. `--paths` goes after the repo. Without it the
+  check and its output are as before, and so the driver's phase gate, which runs in the phase's
+  own worktree, is unchanged.
+- **The doc phase's dispatch gives the writer the command** for a doc edit in the spec repo,
+  with `--paths <each file you changed there>`, against the spec repo's HEAD at the writer's
+  first dispatch, kept in `doc_phase.spec_base` so a resume checks against the same base. The
+  wrap-up's prompts are unchanged.
+
 ## 2026-11-27 — `plan-slice` says `asks.py init` takes `--step` (v0.10.104)
 
 AIWF-248 comes from three Fieldnotes reports, from AIWorkflow and the Pebble rehearsal checkout,

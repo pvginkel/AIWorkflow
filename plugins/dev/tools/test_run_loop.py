@@ -10968,6 +10968,50 @@ def test_doc_phase_prompt_states_diff_files_digest_verbs_and_doc():
         assert "Focus" not in prompt and "Summary" not in prompt
 
 
+def test_doc_phase_prompt_gives_the_spec_check_over_the_writers_own_files():
+    """AIWF-249: the doc-writer edits the spec repo on its base branch in the
+    shared tree, beside other runs' files and this run's own record. Its
+    dispatch names the spec check over the files it changed, against the
+    spec repo's HEAD as the writer found it — recorded in the ladder's state
+    at the first dispatch, and kept by a resume."""
+    tool = run_loop.TOOLS_DIR / "spec_check.py"
+
+    def command(specs, sha):
+        return (f"`python3 {tool} --base {sha} {specs} --paths "
+                "<each file you changed there>`")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        specs = (Path(tmp) / "specs").resolve()
+        r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
+                                     *TAIL], repo_root=repo)
+        r.fake_git.refs[str(specs)] = {"main": "spechead1"}
+        assert run_to_exit(r) == 0
+        prompt = next(p for role, p in r.prompts if role == "doc-writer")
+        assert command(specs, "spechead1") in prompt
+        assert f"A doc edit in the spec repo, {specs}, is checked" in prompt
+        assert load_state(slice_dir)["doc_phase"]["spec_base"] == "spechead1"
+
+    # A resume into the writer keeps the base the first dispatch recorded,
+    # though the spec repo's HEAD moved since.
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        specs = (Path(tmp) / "specs").resolve()
+        doc_phase_resume(slice_dir, repo,
+                         {"1": landed_in(repo, "base123", "abc123")})
+        state = load_state(slice_dir)
+        state["doc_phase"]["spec_base"] = "spechead1"
+        (slice_dir / "state.json").write_text(json.dumps(state))
+        r = ScriptedLoop(slice_dir, [V["doc_done"]], resume=True,
+                         repo_root=repo)
+        r.fake_git.refs[str(specs)] = {"main": "spechead2"}
+        assert run_to_exit(r) == 0
+        prompt = next(p for role, p in r.prompts if role == "doc-writer")
+        assert command(specs, "spechead1") in prompt
+        assert "spechead2" not in prompt
+        assert load_state(slice_dir)["doc_phase"]["spec_base"] == "spechead1"
+
+
 def test_doc_phase_diff_rows_name_unchanged_repos_without_a_file():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)

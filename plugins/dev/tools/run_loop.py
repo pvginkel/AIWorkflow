@@ -4589,6 +4589,10 @@ Deterministic facts from the driver:
   `kc project lint` + `build` + `test` (a red comes back to this session) —
   rebase-merges the branch onto {base_branch} and pushes; the dev roll that
   push triggers is left to land on its own.
+- A doc edit in the spec repo, {spec_root}, is checked with the plugin's
+  spec check over the files you changed there and no others: other runs'
+  files and this run's own record share that tree.
+  `python3 {spec_check} --base {spec_base} {spec_root} --paths <each file you changed there>`
 
 Run the doc gates the doc names yourself, commit, then write
 your verdict to {verdict_path}.
@@ -12859,6 +12863,14 @@ class RunLoop:
                 plan_text = self.plan_path.read_text()
             except OSError:
                 plan_text = ""
+            # AIWF-249: the writer edits the spec repo on its base branch in
+            # the shared tree, so its spec check runs over its own files
+            # against the tree as the writer found it — taken at the first
+            # dispatch, so a resume or a reattach keeps it.
+            if "spec_base" not in ds:
+                ds["spec_base"] = self.git("rev-parse", "HEAD",
+                                           root=self.spec_root)
+                self._save_state()
             # Rendered before the writer starts, so a run that stalls in the
             # doc phase leaves a report that can be read.
             self._render_report()
@@ -12872,7 +12884,9 @@ class RunLoop:
                     close_out_line=dispatch_line(self.report_path),
                     starts_line=self._starts_line(),
                     branch=branch, root=root, base_branch=base,
-                    verdict_path=verdict_path)
+                    spec_root=self.spec_root,
+                    spec_check=TOOLS_DIR / "spec_check.py",
+                    spec_base=ds["spec_base"], verdict_path=verdict_path)
                 + build_slice_digest(plan_text),
                 self.repo_root, verdict_path, None, 1, agent="doc-writer",
                 display="doc-phase",

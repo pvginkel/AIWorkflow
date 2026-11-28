@@ -38,8 +38,9 @@ conflict marker, ragged Markdown table, unclosed code fence and unparseable JSON
 `path:line: what` each; a table, a fence or a JSON file that was already broken at the base and
 that the phase did not touch is not its red. Either command red is the gate's red. Spec repos
 had no manifest, script or CI, so every doc writer wrote a throwaway check and the driver's
-re-run had nothing to run (AnsibleSpecs, 2026-10-10). The wrap-up's and the doc phase's commits
-in the spec repo stay ungated: neither cuts a branch there. **`Target: root` is
+re-run had nothing to run (AnsibleSpecs, 2026-10-10). The driver gates neither the wrap-up's
+nor the doc phase's commits in the spec repo: neither cuts a branch there. The doc-writer runs
+the check itself, over its own files (§ After the last phase). **`Target: root` is
 the repo as a whole**: its gate is `--project root` first, and when that ran nothing — kc's exit
 3, a root that declares no `test:` — bare `kc project test`, every component once. Root's own
 `test:` is what a manifest's author made the whole-repo gate (KubeCoder's `root` is the uv
@@ -645,7 +646,12 @@ whole plan is a feature of the review, not a cost. Then:
   persisted file; the plan **digested whole** — title, rulings sections, every phase's
   done-record — so the plan is opened only where a record points and slice.md not at all. The
   close-out verbs it writes with (`append`, `note`, `strike`) come in the dispatch line every
-  role gets ([close-out.md](close-out.md)). The driver then runs the
+  role gets ([close-out.md](close-out.md)). A doc edit in the spec repo, committed on its
+  checked-out base branch, is checked by the writer: the dispatch gives the spec check's
+  command, over the files the writer changed there (`--paths`, after the repo) against the
+  spec repo's HEAD at the writer's first dispatch (`doc_phase.spec_base`). That tree holds
+  other runs' files and the run's own record, and a check over all of it never came back
+  clean during a run (AIWF-249, AnsibleSpecs slices 066, 071 and 073). The driver then runs the
   full gate sweep — `kc project lint` + `build` + `test`, fail-fast (red is nudged back to the
   writer's session; a verb that ran nothing is not red; a verb a ruling touches in this repo runs
   per component, leaving out what the rulings cover) — checks local `<base>` against
