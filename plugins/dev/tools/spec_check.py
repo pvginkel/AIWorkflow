@@ -25,14 +25,23 @@ A file the base does not have (`git show <base>:<path>` finds none) is new,
 and every line of it is the change's; so is every line of an untracked
 file.
 
+With `--paths`, only the change inside those paths is checked: each is a
+file or a directory, absolute or relative to the repo's top level, as the
+output prints paths. A spec repo's tree is shared, and during a run it holds
+other runs' uncommitted files and the run's own record beside the edit a
+session checks, so that session names the files it changed. A given path
+the change did not touch adds nothing to it.
+
 It reads the tree and never writes to it, the index included.
 
 Usage:
-    spec_check.py --base <rev> [<repo>]
+    spec_check.py --base <rev> [<repo>] [--paths <path>...]
+
+`--paths` takes every argument after it, so the repo goes before it.
 
 Output is one `path:line: what` line per problem, then a summary line.
 Exit codes: 0 clean · 1 a problem found · 2 usage error (a `--base` that is
-no commit, a directory that is no git repo).
+no commit, a directory that is no git repo, a path outside the repo).
 """
 
 import argparse
@@ -40,7 +49,7 @@ import json
 import re
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 # A code fence's opening line: three or more backticks or tildes, at any
@@ -81,14 +90,32 @@ def _split_z(text: str) -> list[str]:
     return [name for name in text.split("\0") if name]
 
 
-def changed_files(repo: Path, base: str) -> tuple[list[str], list[str]]:
+def literal_pathspecs(top: Path, paths: list[str]) -> list[str]:
+    """Each of `paths` as a literal pathspec relative to the repo's top level
+    `top`: an absolute path must lie inside it, a relative one is taken from
+    it. UsageError for a path outside the repo."""
+    specs = []
+    for given in paths:
+        path = Path(given)
+        full = (path if path.is_absolute() else top / path).resolve()
+        try:
+            rel = full.relative_to(top.resolve())
+        except ValueError:
+            raise UsageError(f"--paths {given} is outside the repo "
+                             f"{top}") from None
+        specs.append(f":(literal){rel.as_posix()}")
+    return specs
+
+
+def changed_files(repo: Path, base: str, pathspecs: Sequence[str] = ()
+                  ) -> tuple[list[str], list[str]]:
     """(every path changed since `base`, the untracked ones among them),
-    repo-relative and sorted: a deleted file is listed, and has nothing to
-    check."""
+    repo-relative and sorted, inside `pathspecs` where it names any: a
+    deleted file is listed, and has nothing to check."""
     tracked = _split_z(_git(repo, "diff", "--name-only", "-z",
-                            "--no-renames", base, "--"))
+                            "--no-renames", base, "--", *pathspecs))
     untracked = _split_z(_git(repo, "ls-files", "-z", "--others",
-                              "--exclude-standard"))
+                              "--exclude-standard", "--", *pathspecs))
     return sorted(set(tracked) | set(untracked)), sorted(untracked)
 
 
@@ -101,13 +128,15 @@ def _check_lines(output: str) -> list[tuple[str, int, str]]:
     return problems
 
 
-def whitespace_problems(repo: Path, base: str,
-                        untracked: list[str]) -> list[tuple[str, int, str]]:
+def whitespace_problems(repo: Path, base: str, untracked: list[str],
+                        pathspecs: Sequence[str] = ()
+                        ) -> list[tuple[str, int, str]]:
     """`git diff --check` over the change: the tracked files against
-    `base`, each untracked file against nothing. Its exit code says only
-    that it found something, so its lines are read instead."""
+    `base`, inside `pathspecs` where it names any, each untracked file
+    against nothing. Its exit code says only that it found something, so
+    its lines are read instead."""
     output = _git(repo, "diff", "--check", "--no-color", base, "--",
-                  codes=(0, 2))
+                  *pathspecs, codes=(0, 2))
     problems = _check_lines(output)
     for name in untracked:
         if (repo / name).is_file():
@@ -292,11 +321,12 @@ def base_blob(repo: Path, base: str, name: str) -> bytes | None:
     return result.stdout if result.returncode == 0 else None
 
 
-def check(repo: Path, base: str) -> tuple[list[tuple[str, int, str]],
-                                         list[str], str]:
+def check(repo: Path, base: str, paths: list[str] | None = None
+          ) -> tuple[list[tuple[str, int, str]], list[str], str]:
     """(every problem as (path, line, what), sorted; the files changed; the
-    base's sha) for the repo holding `repo`, since `base`. UsageError for a
-    base or a repo it cannot check against."""
+    base's sha) for the repo holding `repo`, since `base` — inside `paths`
+    where it is given, the whole change where it is None. UsageError for a
+    base, a repo or a path it cannot check against."""
     try:
         top = Path(_git(Path(repo), "rev-parse", "--show-toplevel").strip())
     except UsageError:
@@ -305,8 +335,9 @@ def check(repo: Path, base: str) -> tuple[list[tuple[str, int, str]],
                codes=(0, 1)).strip()
     if not sha:
         raise UsageError(f"--base {base} is not a commit in {top}")
-    changed, untracked = changed_files(top, sha)
-    problems = whitespace_problems(top, sha, untracked)
+    specs = literal_pathspecs(top, paths or [])
+    changed, untracked = changed_files(top, sha, specs)
+    problems = whitespace_problems(top, sha, untracked, specs)
     for name in changed:
         path = top / name
         suffix = path.suffix.lower()
@@ -333,14 +364,21 @@ def main(argv: list[str] | None = None) -> int:
                         help="the commit the change is taken against")
     parser.add_argument("repo", nargs="?", default=".",
                         help="the repo to check (default: the current "
-                             "directory)")
+                             "directory); before --paths")
+    parser.add_argument("--paths", nargs="+", metavar="PATH",
+                        help="check only the change inside these files or "
+                             "directories, absolute or relative to the "
+                             "repo's top level; takes every argument after "
+                             "it, so the repo goes before it")
     args = parser.parse_args(argv)
     try:
-        problems, changed, sha = check(Path(args.repo), args.base)
+        problems, changed, sha = check(Path(args.repo), args.base, args.paths)
     except UsageError as e:
         print(f"spec_check: {e}", file=sys.stderr)
         return 2
     since = f"{_plural(len(changed), 'file')} changed since {sha[:12]}"
+    if args.paths:
+        since += f", of the {_plural(len(args.paths), 'path')} given"
     for name, n, what in problems:
         print(f"{name}:{n}: {what}")
     if not problems:

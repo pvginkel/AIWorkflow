@@ -87,9 +87,11 @@ def repo(files=None):
     return Repo(tmp.name, files), tmp
 
 
-def summary(repo_, problems, files, changed):
+def summary(repo_, problems, files, changed, paths=None):
     since = (f"{changed} file{'s' if changed != 1 else ''} changed since "
              f"{repo_.base[:12]}")
+    if paths is not None:
+        since += f", of the {paths} path{'s' if paths != 1 else ''} given"
     if not problems:
         return f"spec_check: clean — {since}"
     return (f"spec_check: {problems} problem{'s' if problems != 1 else ''} in "
@@ -355,6 +357,111 @@ def test_a_base_given_as_a_ref_is_checked_as_its_sha():
         r.commit("P1", {"a.md": "a\n"})
         code, out, _ = r.check(base="spec-base")
         assert (code, out) == (0, [summary(r, 0, 0, 1)])
+
+
+# -- --paths: only the change inside the given paths (AIWF-249) ----------------
+
+def test_only_the_change_inside_the_given_paths_is_checked():
+    """A spec repo's shared tree holds other runs' uncommitted files and the
+    run's own record beside the edit a doc phase checks: named paths keep
+    them out, and the same tree checked whole reds on all of them."""
+    r, tmp = repo({"README.md": "# specs\n", "other.md": "Other.\n"})
+    with tmp:
+        r.commit("P1", {"mine/page.md": "Mine.\n"})
+        r.write({"mine/page.md": "Mine.  \n",
+                 "mine/new.md": "| a | b |\n| 1 | 2 |\n",
+                 # another run's: an untracked draft, an unstaged edit
+                 "theirs/draft.md": "| a | b |\n|---|---|\n| 1 |\n",
+                 "other.md": "Other. \n",
+                 # this run's own record
+                 "slices/run/log.txt": "[gate] red \n"})
+        mine = ["mine/new.md:1: a table header row with no delimiter row "
+                "under it",
+                "mine/page.md:1: trailing whitespace."]
+        code, out, _ = r.check("--paths", "mine/page.md", "mine/new.md")
+        assert code == 1
+        assert out == [*mine, summary(r, 2, 2, 2, paths=2)]
+        code, out, _ = r.check()
+        assert code == 1
+        assert out == [*mine, "other.md:1: trailing whitespace.",
+                       "slices/run/log.txt:1: trailing whitespace.",
+                       "theirs/draft.md:3: a table row with 1 cell, its "
+                       "header 2",
+                       summary(r, 5, 5, 5)]
+
+
+def test_a_given_path_is_absolute_or_relative_to_the_repos_top_from_any_cwd():
+    r, tmp = repo({"README.md": "# specs\n", "docs/old.md": "Old.\n"})
+    with tmp, tempfile.TemporaryDirectory() as elsewhere:
+        r.commit("P1", {"docs/a.md": "a \n", "docs/b.md": "b \n"})
+        a = ["docs/a.md:1: trailing whitespace.", summary(r, 1, 1, 1, paths=1)]
+        assert r.check("--paths", str(r.root / "docs" / "a.md"))[:2] == (1, a)
+        # relative to the repo's top level, never to the cwd or to the
+        # directory named as the repo
+        assert r.check(str(r.root), "--paths", "docs/a.md",
+                       cwd=elsewhere)[:2] == (1, a)
+        assert r.check(str(r.root / "docs"), "--paths", "docs/a.md",
+                       cwd=r.root / "docs")[:2] == (1, a)
+        code, out, _ = r.check(str(r.root), "--paths", "docs/a.md",
+                               str(r.root / "docs" / "b.md"), cwd=elsewhere)
+        assert code == 1
+        assert out == [a[0], "docs/b.md:1: trailing whitespace.",
+                       summary(r, 2, 2, 2, paths=2)]
+        # a deleted file is a path all the same: changed, nothing to check
+        r.write({"docs/old.md": None})
+        assert r.check("--paths", str(r.root / "docs" / "old.md"))[:2] \
+            == (0, [summary(r, 0, 0, 1, paths=1)])
+
+
+def test_a_directory_path_covers_the_files_under_it():
+    r, tmp = repo()
+    with tmp:
+        r.commit("P1", {"docs/deep/a.md": "a \n", "docsx/c.md": "c \n"})
+        r.write({"docs/deep/new.md": "| a |\n| 1 |\n"})
+        docs = ["docs/deep/a.md:1: trailing whitespace.",
+                "docs/deep/new.md:1: a table header row with no delimiter "
+                "row under it"]
+        for path in ("docs", "docs/", str(r.root / "docs")):
+            assert r.check("--paths", path)[:2] \
+                == (1, [*docs, summary(r, 2, 2, 2, paths=1)]), path
+        # the repo's top level is the whole change
+        assert r.check("--paths", str(r.root))[1] == [
+            *docs, "docsx/c.md:1: trailing whitespace.",
+            summary(r, 3, 3, 3, paths=1)]
+
+
+def test_a_path_outside_the_repo_is_a_usage_error():
+    r, tmp = repo()
+    with tmp, tempfile.TemporaryDirectory() as outside:
+        r.write({"README.md": "x \n"})
+        top = r.git("rev-parse", "--show-toplevel")
+        code, out, err = r.check("--paths", "README.md", outside)
+        assert (code, out) == (2, [])
+        assert err == (f"spec_check: --paths {outside} is outside the repo "
+                       f"{top}\n")
+        # a relative path that climbs out of the top is outside it too
+        code, out, err = r.check("--paths", "../README.md")
+        assert (code, out) == (2, [])
+        assert "--paths ../README.md is outside the repo" in err
+
+
+def test_a_given_path_with_no_change_is_clean_and_counted_nowhere():
+    r, tmp = repo()
+    with tmp:
+        r.write({"other.md": "x \n"})
+        assert r.check("--paths", "README.md")[:2] \
+            == (0, [summary(r, 0, 0, 0, paths=1)])
+        assert r.check("--paths", "README.md", "other.md")[:2] \
+            == (1, ["other.md:1: trailing whitespace.",
+                    summary(r, 1, 1, 1, paths=2)])
+
+
+def test_paths_with_no_value_is_a_usage_error():
+    r, tmp = repo()
+    with tmp:
+        code, out, err = r.check(str(r.root), "--paths")
+        assert (code, out) == (2, [])
+        assert "--paths" in err
 
 
 # -- the Markdown rules --------------------------------------------------------
