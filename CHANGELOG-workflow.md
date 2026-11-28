@@ -4,6 +4,25 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-11-28 — the preparer cites an unchanged `slice.md` requirement by number (v0.10.107)
+
+AIWF-251 comes from six Fieldnotes reports from PilotAppSpecs, AnsibleSpecs, PilotProjects and
+Ansible, dated 2026-11-12 to 2026-11-21. Step 5 of the preparer quoted every `slice.md` requirement
+whole a second time in `plan.md`'s `## Requirements / rulings`, and the run loop's digest carries
+that section into every executor round. PilotApp slice 041's header ran to about 1400 of
+`plan.md`'s 1552 lines, so each of its 14 phases took about 120 KB before reaching its own
+section. Ansible slices 071 and 073 had headers of 700 to 890 lines, and the Read tool's
+25k-token cap cut them off before the phases. Each rulings block also opened with two lead-ins:
+the preparer's, then `slice.md`'s own, saying nearly the same thing. The operator ruled the fix
+on 2026-11-26.
+
+- **`plan-preparer.md` step 5** cites each `slice.md` requirement it leaves unchanged by its
+  number, a line each (`R7: slice.md requirement 7, verbatim`). It quotes whole only what adds
+  to `slice.md`: a card's requirement, a ruling, its groundings and its readings. A block opens
+  on one lead-in, never the preparer's and then the source's. A role that needs an unchanged
+  requirement's words opens `slice.md`.
+- **`plan-template.md`'s example** shows the requirement line in the cite form.
+
 ## 2026-11-28 — `plan-writer` keeps only the operator's words in the seeded header verbatim (v0.10.106)
 
 AIWF-250 comes from six Fieldnotes reports from PilotAppSpecs, SonosDisplaySpecs and PilotApp,

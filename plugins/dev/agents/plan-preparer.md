@@ -91,12 +91,17 @@ rendering, registering, the operator's answers, the plan loop — is the stage's
    comes to and the repos it touches. The evidence lives here and nowhere else in what
    the operator reads.
 5. **Seed `plan.md`'s header** in the shape of `${CLAUDE_PLUGIN_ROOT}/docs/plan-template.md`: the
-   one-liner; `## Requirements / rulings` with every requirement of `slice.md` and of the cards
-   absorbed, in the operator's words — no silent substitution — and, as your own facts with their
-   evidence, each a line opening `Grounding:` and cited by path and quoted line as in
-   `grounding.md`, the grounding that binds the plan: a premise correction with what it changes, a
-   verified fact a requirement rests on, what a passage of the record or the operator's own words
-   decide, each with a one-line cite of the passage or the words. A file of a repository this
+   one-liner; `## Requirements / rulings`, which quotes whole only what adds to `slice.md`. Each
+   requirement of `slice.md` you leave unchanged is cited by its number, a line each
+   (`R7: slice.md requirement 7, verbatim`), and never quoted a second time: the section rides
+   into every executor round, and a role that needs a requirement's words opens `slice.md`. What
+   adds to it is quoted whole: a requirement of a card absorbed and a ruling, in the operator's
+   words — no silent substitution — and, as your own facts with their evidence, each a line
+   opening `Grounding:` and cited by path and quoted line as in `grounding.md`, the grounding that
+   binds the plan: a premise correction with what it changes, a verified fact a requirement rests
+   on, what a passage of the record or the operator's own words decide, each with a one-line cite
+   of the passage or the words. A block opens on one lead-in, yours or its source's, never both
+   in a row. A file of a repository this
    environment does not check out under `/work` is cited as `github:<owner>/<Repo>` and its path in
    the repo, never by the path of a clone in `/work/scratch`: the run may start in an environment
    without that clone, and the plan loop refuses a plan that cites one. Your readings go there too,
