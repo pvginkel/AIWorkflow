@@ -51,7 +51,10 @@ outcomes, not implementations.
   it is still such a repo — the driver adopts a clean clone at `/work/scratch/<repo>`. Cite such
   a repo as `github:<owner>/<Repo>` everywhere in the plan, and a file in it as that and its path
   in the repo, never by the path of a clone: the run may start in an environment without that
-  clone, and the loop refuses a plan that cites `/work/scratch` or `../scratch/`.
+  clone, and the loop refuses a line holding `/work/scratch/` or `../scratch/` and a clone's name
+  after it, a path in the clone or not. The scratch root named alone, or a `<placeholder>` or `…`
+  where the name goes, is not refused: a quoted record line that names the directory stays as
+  written.
 - **No phase targets the slice tree.** A change under the spec repo's `slices/**` is put back at
   the merge (`plan-template.md`): a correction to `slice.md` is made now, in planning, or left to
   the wrap-up, never a phase or a criterion.

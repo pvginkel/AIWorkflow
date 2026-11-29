@@ -181,12 +181,16 @@ sections, and so does a plan without that section: each is a `protocol_failure` 
 that lands after the last fold is the promotion's to find (`/dev:plan-slice`).
 
 **A plan cites no scratch clone.** After every writer pass that completes the plan, and again at
-GO, the loop scans `plan.md` for `/work/scratch` and `../scratch/`. It skips the done phases,
-whose done-records record the run's own scratch work. A scratch clone belongs to the environment
-that planned the slice, and the run may start in another environment that does not have it. In
-AIWF-162, two AnsibleSpecs slices' digests cited `/work/scratch/Notifications`, and the
-environment that ran one of them had no such clone. Another repository is cited as
-`github:<owner>/<Repo>` instead ([plan-template.md](plan-template.md)). A hit after a writer
+GO, the loop scans `plan.md` for a clone's path: `/work/scratch/` or `../scratch/` and a clone's
+name, with or without a path in the clone after it. It skips the done phases, whose done-records
+record the run's own scratch work. A scratch clone belongs to the environment that planned the
+slice, and the run may start in another environment that does not have it. In AIWF-162, two
+AnsibleSpecs slices' digests cited `/work/scratch/Notifications`, and the environment that ran
+one of them had no such clone. Another repository is cited as `github:<owner>/<Repo>` instead
+([plan-template.md](plan-template.md)). The scratch root named alone, or a `<placeholder>` or an
+ellipsis where the clone's name goes, cites no clone, so a plan can quote a record line that
+names the directory. In AIWF-252, a slice about that directory and a project rule written with
+`/work/scratch/<Repo>` could not, while the scan was for the bare strings. A hit after a writer
 pass goes back once to that writer's session, with the lines. A hit that survives the nudge,
 and any hit at GO, bails `plan_doc` with the lines. The operator edits them in `plan.md` and
 reruns, and the loop resumes after the pass that wrote them.

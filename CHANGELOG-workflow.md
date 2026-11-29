@@ -4,6 +4,24 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-11-29 — the plan loop's scratch check refuses only a clone's path (v0.10.108)
+
+AIWF-252 comes from three Fieldnotes reports from PilotApp, AnsibleSpecs and AIWorkflow, dated
+2026-11-16 to 2026-11-21. The check AIWF-162 added (v0.10.63) was a plain substring match for
+`/work/scratch` and `../scratch/`, so it bailed `plan_doc` on any line holding them, including
+lines that cite no clone. PilotApp slice 050 could not quote its own subject ("`/work`,
+`/work/scratch`, `/tmp`"). AnsibleSpecs slice 073 could not quote Ansible's `CLAUDE.md` rule with
+its `/work/scratch/<Repo>` placeholder. In PilotAppSpecs slice 052, the preparer seeded such a
+line in the header the writer keeps. The operator ruled the fix on 2026-11-26.
+
+- **`plan_loop.py`'s `scratch_citations`** matches `/work/scratch/` or `../scratch/` followed by
+  a clone's real name, with or without a path in the clone after it. AIWF-162's
+  `/work/scratch/Notifications` is still refused. The scratch root named alone, prose about it,
+  and a `<placeholder>` or an ellipsis where the name goes pass. The nudge and the bail say what
+  is refused.
+- **`plan-preparer.md`, `plan-writer.md`, `plan-loop.md` and `plan-template.md`** say what the
+  check refuses and what it lets through.
+
 ## 2026-11-28 — the preparer cites an unchanged `slice.md` requirement by number (v0.10.107)
 
 AIWF-251 comes from six Fieldnotes reports from PilotAppSpecs, AnsibleSpecs, PilotProjects and

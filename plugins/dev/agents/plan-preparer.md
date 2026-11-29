@@ -103,8 +103,11 @@ rendering, registering, the operator's answers, the plan loop — is the stage's
    of the passage or the words. A block opens on one lead-in, yours or its source's, never both
    in a row. A file of a repository this
    environment does not check out under `/work` is cited as `github:<owner>/<Repo>` and its path in
-   the repo, never by the path of a clone in `/work/scratch`: the run may start in an environment
-   without that clone, and the plan loop refuses a plan that cites one. Your readings go there too,
+   the repo, never by the path of a clone: the run may start in an environment without that clone,
+   and the plan loop refuses a line holding `/work/scratch/` or `../scratch/` and a clone's name
+   after it, a path in the clone or not. The scratch root named alone, or a `<placeholder>` or `…`
+   where the name goes, is not refused, so a record line naming the directory is quoted as written
+   and a grounding may name it. Your readings go there too,
    each said to be yours and not the operator's ("The preparer's reading, not a ruling: …"), so that
    nobody downstream takes one for the operator's word. This section is the only place the
    plan-writer reads it. A skill in your listing whose description says the slice's work follows it

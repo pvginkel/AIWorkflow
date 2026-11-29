@@ -1914,6 +1914,26 @@ def test_scratch_citations_finds_both_marks_by_line():
     assert plan_loop.scratch_citations(PLAN_HEADER + PHASE_BLOCK) == []
 
 
+def test_scratch_citations_pass_a_line_naming_no_clone():
+    """AIWF-252: the scratch root named alone, a `<placeholder>` or an
+    ellipsis where the clone's name goes cites no clone, so the three record
+    lines that could not be quoted pass, while a real name after the root,
+    with a path in it or not, is still a citation."""
+    plan = "\n".join([
+        "# Slice 099 — plan",
+        "",
+        "- Anything else has none: `/work` itself, `/work/scratch`, `/tmp`.",
+        "- Reach a repo the environment lacks at `/work/scratch/<Repo>`.",
+        "- Grounding: a path under `/work/scratch` places on no Repository.",
+        "- A `/work/scratch/<Repo>/setup.py` or `../scratch/<Repo>` path names a clone.",
+        "- A `/work/scratch/…` or `../scratch/...` path names a clone.",
+        "- Not a clone: /work/scratchpad/x.",
+        "- A clone: `/work/scratch/Notifications`.",
+        ""])
+    assert plan_loop.scratch_citations(plan) == [
+        (9, "- A clone: `/work/scratch/Notifications`.")]
+
+
 def test_scratch_citations_skip_a_done_phase_alone():
     """A done phase's done-record cites the run's own work files; its
     section ends at the next heading at `###` or above, so a `## Push holds`

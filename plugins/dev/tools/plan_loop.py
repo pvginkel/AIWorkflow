@@ -253,8 +253,12 @@ FINDING_CLASSES = ("blocking", "operator")
 
 # What marks a plan line as citing a scratch clone (AIWF-162): those clones
 # are this environment's, and the run may start in another. A plan cites
-# another repository as `github:<owner>/<Repo>`.
-SCRATCH_MARKS = ("/work/scratch", "../scratch/")
+# another repository as `github:<owner>/<Repo>`. The citation is a clone's
+# path: `/work/scratch/` or `../scratch/` and a clone's real name, with or
+# without a path in the clone after it. The scratch root named alone, or a
+# `<placeholder>` or an ellipsis where the name goes, cites no clone
+# (AIWF-252), so a plan can quote a record line that names the directory.
+SCRATCH_CITATION_RE = re.compile(r"(?:/work|\.\.)/scratch/[A-Za-z0-9_]", re.ASCII)
 
 # A ruling another slice's planning sends this slice while its loop runs
 # (AIWF-169): the sender commits it here by name, never into plan.md, which
@@ -286,10 +290,10 @@ def _target_key(target: str) -> str:
 
 
 def scratch_citations(text: str) -> list[tuple[int, str]]:
-    """(1-based line number, the line stripped) of every plan line holding
-    a SCRATCH_MARKS mark, a done phase's section aside: its done-record
-    cites the run's own work files there. The section runs from the
-    phase's heading to the next heading at `###` or above, as
+    """(1-based line number, the line stripped) of every plan line citing
+    a scratch clone (SCRATCH_CITATION_RE), a done phase's section aside:
+    its done-record cites the run's own work files there. The section runs
+    from the phase's heading to the next heading at `###` or above, as
     run_loop.phase_scope bounds it — parse_plan's body runs on through a
     `##` after the last phase, which is the plan's again. A plan that does
     not parse is scanned for the phases it yields, whole if none."""
@@ -305,7 +309,7 @@ def scratch_citations(text: str) -> list[tuple[int, str]]:
             end += 1
         skip.update(range(phase.line_no, end))
     return [(n + 1, line.strip()) for n, line in enumerate(text.splitlines())
-            if n not in skip and any(mark in line for mark in SCRATCH_MARKS)]
+            if n not in skip and SCRATCH_CITATION_RE.search(line)]
 
 
 def _cited_lines(hits: list[tuple[int, str]]) -> str:
@@ -315,8 +319,8 @@ def _cited_lines(hits: list[tuple[int, str]]) -> str:
 def scratch_details(lead: str, hits: list[tuple[int, str]]) -> str:
     """A `plan_doc` bail's details for a plan citing a scratch clone."""
     return (f"{lead} — another repository is cited as "
-            "`github:<owner>/<Repo>`, never by a `/work/scratch` or "
-            "`../scratch/` path:\n" + _cited_lines(hits))
+            "`github:<owner>/<Repo>`, never by a clone's path in "
+            "`/work/scratch/` or `../scratch/`:\n" + _cited_lines(hits))
 
 
 def unfenced(lines: list[str]) -> list[bool]:
@@ -600,8 +604,9 @@ start new work.
 SCRATCH_NUDGE_PROMPT = """\
 plan.md cites a scratch clone on these lines:
 {lines}
-A plan never cites `/work/scratch` or a `../scratch/` path: those clones are
-this environment's, and the run may start in another. Cite another
+A plan never cites a clone by its path, `/work/scratch/` or `../scratch/` and
+the clone's name, with or without a path in it: those clones are this
+environment's, and the run may start in another. Cite another
 repository as `github:<owner>/<Repo>` — in a `Target:`, a push hold, a
 driver ruling and prose alike — and a file in it as that plus its path in
 the repo. Do not start new work: edit only those references in plan.md,

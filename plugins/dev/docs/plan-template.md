@@ -186,9 +186,10 @@ The mechanical rules the parser holds every author to:
   slice, and the run may start in another environment that has no such clone. So a repo the
   environment does not check out under `/work` is `github:<owner>/<Repo>` everywhere in the plan:
   in a `Target:`, a push hold, a driver ruling and the prose. A file in it is cited as that and
-  the file's path in the repo. The plan loop refuses a plan that cites either path outside its
-  done phases ([plan-loop.md](plan-loop.md)). A done-record is not held to the rule, because it
-  records the run's own scratch work.
+  the file's path in the repo. The plan loop refuses a plan that cites a clone by either path
+  outside its done phases; the scratch root named alone, or a `<placeholder>` where the clone's
+  name goes, cites no clone ([plan-loop.md](plan-loop.md)). A done-record is not held to the
+  rule, because it records the run's own scratch work.
 - **`✅ DONE <date>` on the heading is the driver's stamp.** Only the driver writes it, after
   review passes and the merge lands. No agent ever stamps, and a done phase is skipped on every
   re-parse.
