@@ -424,7 +424,10 @@ whole plan is a feature of the review, not a cost. Then:
   the findings against a **funding bar that rises per round** — blocking-only, then
   Blocker-only, then critical-only; a prose-only fix range applies the next step early — before
   an executor round is spent. Backstop cap 5. Findings that merge unresolved are never lost:
-  they stay in the review file, and the driver records the merge in the close-out report.
+  they stay in the review file, and the driver records the merge in the close-out report. The
+  merge is an event that describes no problem of its own when the consult's verdict names, in
+  its `entries`, the live entry that carries each finding; otherwise its trigger and impact are
+  `unknown`.
 - **Merge** — worktree clean; a base that moved under the branch has the branch rebased onto it
   first, the diff proven unchanged and the record's head repointed — an unclean rebase or a
   changed diff bails `blocked` with the branch left as it is and the rebase handed to the

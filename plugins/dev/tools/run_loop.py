@@ -212,6 +212,7 @@ from close_out import (  # noqa: E402
     fixes_worklist,
     init_report,
     live_entries,
+    live_ids,
     owed_before_push,
     owed_before_test,
     prerun_actions,
@@ -11394,11 +11395,22 @@ class RunLoop:
         """Judge whether review round r's findings fund another executor
         round or the phase merges with them recorded in the close-out
         report. Returns the consult's verdict, its outcome 'fix_round' or
-        'merge' ('bail' raises inside _consult)."""
+        'merge' ('bail' raises inside _consult).
+
+        A merge asks the consult for `entries`, the close-out entry that
+        carries each unresolved finding. Where every finding maps to a live
+        entry, the merge's event says `none` (`_merge_consequence`): each
+        finding is the wrap-up's to read as an entry of its own, and the
+        event would only send it to look at them twice."""
         review_path = outputs / f"code_review_r{r}.md"
-        merge_note = ("merge now; the unresolved findings stay in the review "
-                      "file and the merge is recorded in the close-out "
-                      "report for the operator")
+        merge_note = (
+            "merge now; the unresolved findings stay in the review file and "
+            "the merge is recorded in the close-out report for the operator. "
+            "With `merge`, give your verdict an `entries` map: for each "
+            "unresolved finding, the id of the close-out entry that carries "
+            'it, e.g. `{"F1": "T1", "F2": "I2"}`. The reviewer has entered '
+            "its advisory findings already; `append` any finding no entry "
+            "carries yet, and name that entry")
         if r >= REVIEW_ROUND_CAP:
             site = "review-budget"
             situation = REVIEW_BUDGET_SITUATION.format(
@@ -11441,12 +11453,45 @@ class RunLoop:
                  + (f"\n\nThe unresolved findings, as the reviewer tagged "
                     f"them:\n{listing}" if listing else "")
                  + f"\n\nThe full review is {review_path}."),
-                consequence="the findings listed above are in the merged "
-                            "tree as the reviewer left them; nothing later "
-                            "in the run acts on them.",
+                consequence=self._merge_consequence(
+                    phase_id, findings, choice.get("entries")),
                 provenance=f"witnessed — consult {self.state.get('consult_seq')} "
                            f"({site}, P{phase_id} r{r})")
         return choice
+
+    def _merge_consequence(self, phase_id: str, findings: list[dict],
+                           entries) -> str:
+        """The Consequence of a merge with unresolved findings. `none`, each
+        finding named with its entry, where the consult's `entries` maps
+        every one of the review's findings — at least one, each with an id —
+        to a live entry of the close-out report; else the stock line, which
+        the tool labels `unknown` for the wrap-up to look."""
+        stock = ("the findings listed above are in the merged tree as the "
+                 "reviewer left them; nothing later in the run acts on them.")
+        ids = [str(f.get("id") or "").strip() for f in findings]
+        if not ids or not all(ids):
+            return stock
+        named = entries if isinstance(entries, dict) else {}
+        try:
+            live = live_ids(self.slice_dir)
+        except ReportError as e:
+            self.log(f"[P{phase_id}] merge: the close-out store is not "
+                     f"readable ({e}) — the stock consequence stands")
+            return stock
+        pairs, unmapped = [], []
+        for fid in ids:
+            eid = named.get(fid)
+            eid = eid.strip() if isinstance(eid, str) else ""
+            if eid in live:
+                pairs.append(f"{fid} is {eid}")
+            else:
+                unmapped.append(fid)
+        if unmapped:
+            self.log(f"[P{phase_id}] merge: no live close-out entry named for "
+                     f"{', '.join(unmapped)} — the stock consequence stands")
+            return stock
+        return ("none — each finding is an entry of its own: "
+                + ", ".join(pairs) + ".")
 
     # -- the loop-tail gate sweep ---------------------------------------------
     # Slice 152 reached the completion consult with the manual known-red

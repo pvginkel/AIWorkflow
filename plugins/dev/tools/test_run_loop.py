@@ -4988,6 +4988,9 @@ def test_review_funding_consult_merges_and_reports():
         assert ("**Consequence:** the findings listed above are in the merged "
                 "tree as the reviewer left them") in report
         assert "**Disposition:**" not in report
+        # The consult named no `entries`: the wrap-up looks at the event.
+        assert merge_event(slice_dir)["labels"] == dict.fromkeys(
+            ("trigger", "impact", "signal"), "unknown")
         fund = next(p for role, p in r.prompts
                     if role == "consult" and "funding bar" in p)
         assert "Review round 2" in fund and "fix_round" in fund
@@ -5036,6 +5039,117 @@ def test_review_budget_cap_forces_merge_or_bail():
         assert f"at most {cap}" not in budget_prompt  # budget shape, not bar
         state = load_state(slice_dir)
         assert state["phases"]["1"]["review_rounds"] == cap
+
+
+def merge_event(slice_dir):
+    """The store's entry for P1's merge with unresolved review findings."""
+    return next(e for e in json.loads(
+        (slice_dir / "close-out.json").read_text())["entries"]
+        if e["headline"].startswith("P1 merged with unresolved review findings"))
+
+
+def run_merge_with_entries(tmp, entries, strike_advisory=False):
+    """P1 merged by the round-2 funding consult over REVIEW_FINDINGS: the
+    reviewer enters its advisory F2 (I1, struck where `strike_advisory`),
+    the consult enters F1 (T1) and answers with `entries` as given (left
+    out where None). Returns the loop and the merge's event entry."""
+    slice_dir, repo = make_slice(tmp)
+
+    def reviewer_enters(loop):
+        run_loop.append_entry(loop.slice_dir, "improvement", "stale comment",
+                              "the reviewer's F2", consequence="c")
+        if strike_advisory:
+            run_loop.strike_entry(loop.slice_dir, "I1", "a duplicate")
+
+    def consult_enters(loop):
+        run_loop.append_entry(loop.slice_dir, "test-gap",
+                              "no test pins the empty input",
+                              "the review's F1", consequence="c")
+
+    consult = {"outcome": "merge", "summary": "sub-bar"}
+    if entries is not None:
+        consult["entries"] = entries
+    script = [
+        V["exec_done"],
+        V["review_issues"], V["exec_done"],
+        ("code-reviewer", {"outcome": "issues", "summary": "gaps",
+                           "findings": REVIEW_FINDINGS}, reviewer_enters),
+        ("consult", consult, consult_enters),
+        *TAIL,
+    ]
+    r = ScriptedLoop(slice_dir, script, repo_root=repo)
+    assert run_to_exit(r) == 0
+    assert not r.script
+    assert load_state(slice_dir)["phases"]["1"]["status"] == "merged"
+    return r, merge_event(slice_dir)
+
+
+def test_a_merge_whose_findings_are_each_a_live_entry_says_none():
+    """PilotApp slice 063: each unresolved finding was already an entry of
+    its own, so the merge's `unknown` event only had the wrap-up look at
+    them twice. Mapped to live entries, the event describes no problem."""
+    with tempfile.TemporaryDirectory() as tmp:
+        r, event = run_merge_with_entries(tmp, {"F1": "T1", "F2": "I1"})
+        assert event["consequence"] == (
+            "none — each finding is an entry of its own: F1 is T1, F2 is I1.")
+        assert event["labels"] == dict.fromkeys(
+            ("trigger", "impact", "signal"), "none")
+        # body and provenance as before
+        shown = entries_in_full(r.slice_dir)
+        assert "F1 [Major/blocking]: wrong branch on empty input" in shown
+        assert "code_review_r2.md" in shown
+        assert ("**Provenance:** witnessed — consult 1 (review-funding, P1 r2)"
+                in shown)
+        assert "no live close-out entry named" not in (
+            r.slice_dir / "log.txt").read_text()
+
+
+def test_a_merge_with_a_finding_no_live_entry_carries_keeps_the_stock_line():
+    stock = ("the findings listed above are in the merged tree as the "
+             "reviewer left them; nothing later in the run acts on them.")
+    cases = [
+        ({"F1": "T1"}, False, "F2"),                       # F2 not named
+        ({"F1": "T1", "F2": "I9"}, False, "F2"),           # no such entry
+        ({"F1": "T1", "F2": "I1"}, True, "F2"),            # I1 struck
+        ({"F1": ["T1"], "F2": "I1"}, False, "F1"),         # not a string
+        ("F1 is T1, F2 is I1", False, "F1, F2"),           # not a map
+    ]
+    for entries, struck, unmapped in cases:
+        with tempfile.TemporaryDirectory() as tmp:
+            r, event = run_merge_with_entries(tmp, entries,
+                                              strike_advisory=struck)
+            assert event["consequence"] == stock, entries
+            assert event["labels"] == dict.fromkeys(
+                ("trigger", "impact", "signal"), "unknown"), entries
+            log = (r.slice_dir / "log.txt").read_text()
+            assert (f"[P1] merge: no live close-out entry named for {unmapped} "
+                    "— the stock consequence stands") in log, entries
+
+
+def test_both_review_consults_ask_a_merge_for_the_entries_of_its_findings():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        cap = run_loop.REVIEW_ROUND_CAP
+        script = [V["exec_done"], V["review_issues"], V["exec_done"]]
+        for _ in range(2, cap):
+            script += [V["review_issues"],
+                       ("consult", {"outcome": "fix_round", "summary": "f"}),
+                       V["exec_done"]]
+        script += [V["review_issues"],
+                   ("consult", {"outcome": "merge", "summary": "cap"}),
+                   *TAIL]
+        r = ScriptedLoop(slice_dir, script, repo_root=repo)
+        assert run_to_exit(r) == 0
+        fund = next(p for role, p in r.prompts
+                    if role == "consult" and "funding bar" in p)
+        budget = next(p for role, p in r.prompts
+                      if role == "consult" and "exhausted" in p)
+        for prompt in (fund, budget):
+            merge = next(line for line in prompt.splitlines()
+                         if line.startswith("- `merge` —"))
+            assert "`entries` map" in merge
+            assert '`{"F1": "T1", "F2": "I2"}`' in merge
+            assert "`append` any finding no entry carries yet" in merge
 
 
 def test_prose_only_fix_range_bumps_the_bar():

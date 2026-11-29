@@ -4,6 +4,25 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-11-29 — a merge event names the entry that carries each finding (v0.10.109)
+
+AIWF-254 comes from one Fieldnotes report from AIWorkflow, dated 2026-11-19. When the
+review-funding consult merged a phase with unresolved findings, it added the event "P<n> merged
+with unresolved review findings after r<k>" with trigger, impact and signal all `unknown`, so the
+wrap-up got it as a `look`. Each of those findings was already an entry of its own, and every
+label the wrap-up could give the event sent it somewhere wrong. In PilotApp slice 063, F1 was test
+gap T1 and F2 was improvement I2; the wrap-up spent several minutes on dry-runs, then gave the
+event F1's labels and struck it on T1's commit. The operator ruled the fix on 2026-11-26.
+
+- **`run_loop.py`'s `_review_funding_consult`**, at the funding and the budget site alike, asks
+  the consult that merges for `entries` in its verdict: the entry that carries each unresolved
+  finding, which the consult enters itself where none does yet. When every finding names a
+  live entry (`close_out.py`'s new reader), the event's Consequence reads "none — each finding
+  is an entry of its own: F1 is T1, F2 is I2.", and the tool labels it none/none/none. Where any
+  finding does not map, the Consequence stays as it was and the labels stay `unknown`.
+- **`close-out.md` § The labels** says an event whose findings are each entered elsewhere
+  describes no problem of its own. **`run-loop.md`** says when the merge event is such an event.
+
 ## 2026-11-29 — the plan loop's scratch check refuses only a clone's path (v0.10.108)
 
 AIWF-252 comes from three Fieldnotes reports from PilotApp, AnsibleSpecs and AIWorkflow, dated

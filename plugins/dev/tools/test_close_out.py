@@ -3617,6 +3617,18 @@ def test_find_by_headline_and_live_entries_on_a_new_store():
                 pass
 
 
+def test_live_ids_are_every_kind_s_unstruck_entries():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = make_slice(tmp)
+        close_out.init_report(slice_dir)
+        assert close_out.live_ids(slice_dir) == set()
+        close_out.append_entry(slice_dir, "test-gap", "no test pins it", "b", consequence="c")
+        close_out.append_entry(slice_dir, "improvement", "an idea", "b", consequence="c")
+        close_out.append_entry(slice_dir, "event", "resumed", "b", consequence="none")
+        close_out.strike_entry(slice_dir, "I1", "a duplicate")
+        assert close_out.live_ids(slice_dir) == {"T1", "E1"}
+
+
 # -- the lock ------------------------------------------------------------------------
 
 def test_two_writers_interleaved_lose_nothing():

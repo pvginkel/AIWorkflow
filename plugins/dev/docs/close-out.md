@@ -187,7 +187,9 @@ gets fixed.
 - **Input for a later slice is `for`, beside the kind**: a defect that a later slice should
   take is still a defect.
 - **An action, a decision or an event that describes a problem** carries that problem's
-  trigger, impact and signal; one that does not carries `none` for each.
+  trigger, impact and signal; one that does not carries `none` for each. An event whose findings
+  are each entered elsewhere describes no problem of its own: its Consequence opens `none` and
+  names the entry that carries each finding.
 - **A test gap** carries the trigger, impact and signal of what it would prevent — as a rule
   `future-change`, and the signal of the fault as it would be met in use: a gate that stays
   green is what every test gap is.

@@ -821,6 +821,12 @@ def live_entries(slice_dir: Path | str, section: str) -> list[tuple[str, str]]:
             if _home_kind(e) == kind and not e.get("strike")]
 
 
+def live_ids(slice_dir: Path | str) -> set[str]:
+    """The id of every live entry, of any kind — live as `live_entries`
+    takes it: no strike has closed it."""
+    return {e["id"] for e in _read_store(slice_dir)["entries"] if not e.get("strike")}
+
+
 def add_note(slice_dir: Path | str, eid: str, by: str, text: str,
              date: str | None = None, relabel: dict | None = None) -> str:
     """Add `{by, date, text}` to an entry's notes — struck or not. Returns
