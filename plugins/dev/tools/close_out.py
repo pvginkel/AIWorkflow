@@ -177,20 +177,23 @@ TEMPLATE_DOC = TOOL_PATH.parents[1] / "docs" / "close-out-template.md"
 LABELS_HEADING = "## The labels"
 
 # What every dispatch carries about the report: where it is, that this tool
-# is the only way to write to it, the labels, `append`'s arguments, and what
+# is the only way to write to it, the two verbs that read it (`list`, and
+# `show` for an entry in full), the labels, `append`'s arguments, and what
 # does not belong in it (close-out.md § What it is). Both loops use it
 # as-is; it is the one text a bare consult, which has no agent definition,
-# is sure to read.
+# is sure to read — so it names `show`, or the consult reads the store's
+# JSON by hand (AIWF-258).
 DISPATCH_LINE = """\
 The slice's close-out report is {report}, rendered from its store,
 {store}, once, at the run's end. Write to it only through `python3 {tool}
 <verb> {report} …` — `append`, `note`, `strike`, and `amend <id>`, which
 corrects an entry (any of `append`'s flags but --kind, each replacing its
 field);{relabel_line} `list` shows what is there (ids, headlines,
-Consequence lines) — never edit either file by hand, and commit the store
-with your own commit, staged by name. An entry carries labels that say what
-it is, and the tool routes it from them: you state what you know and what
-you would do (`--proposal`; a decision's `--option` lines and the one it
+Consequence lines) and `show <id>…` an entry in full, read-only (body,
+notes, proposal, options) — never edit either file by hand, and commit the
+store with your own commit, staged by name. An entry carries labels that say
+what it is, and the tool routes it from them: you state what you know and
+what you would do (`--proposal`; a decision's `--option` lines and the one it
 `--recommend`s) — never where the entry goes. `python3 {tool} labels` prints
 what each label means — read it before your first append. The labels each
 kind carries, every one of them, `unknown` where you cannot tell:

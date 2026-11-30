@@ -3704,6 +3704,10 @@ def test_dispatch_line_is_the_text_with_the_labels_and_the_verbs_usage_in_it():
     assert ("`append`, `note`, `strike`, and `amend <id>`, which\ncorrects an entry "
             "(any of `append`'s flags but --kind, each replacing its\nfield); `list` "
             "shows what is there") in line
+    # a consult reads an entry in full through the tool, never the store's JSON
+    assert ("`list` shows what is there (ids, headlines,\nConsequence lines) and "
+            "`show <id>…` an entry in full, read-only (body,\nnotes, proposal, options) "
+            "— never edit either file by hand") in line
     assert ("— never where the entry goes. "
             f"`python3 {tool} labels` prints\nwhat each label means —") in line
     assert ("The labels each\nkind carries, every one of them, `unknown` where you "

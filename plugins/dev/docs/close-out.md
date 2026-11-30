@@ -376,8 +376,9 @@ from one line; and the record — the run's events, then every entry struck, wit
 which keeps the route of an entry the table closed when the report's close struck it.
 
 `close_out.py show <id>` prints an entry in full — its restatement, its author's body, every
-note, its fields, labels, marks and ruling — and is how the wrap-up, the continuation and a
-clarification read one; `show <id> --card` prints the card an agreed card request files.
+note, its fields, labels, marks and ruling — and is how the wrap-up, the continuation, a consult
+and a clarification read one, which is why the dispatch line names it beside `list`;
+`show <id> --card` prints the card an agreed card request files.
 `close_out.py list` is the view an agent takes before it appends: ids, headlines and
 Consequence lines, without the bodies.
 

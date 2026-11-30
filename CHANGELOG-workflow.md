@@ -4,6 +4,21 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-11-30 — the dispatch line names `show` beside `list` (v0.10.112)
+
+AIWF-258 comes from one Fieldnotes report from AIWorkflow, dated 2026-11-23. A completion consult
+that strikes or merges entries needs their bodies, proposals and notes, and `list` prints only
+each entry's id, headline, severity and Consequence line. `show` prints all of it, read-only, but
+the dispatch line, the one text a bare consult is sure to read, named only `list` and forbade hand
+edits. So a consult read `close-out.json` with a python one-liner. The operator ruled the fix on
+2026-11-26.
+
+- **`tools/close_out.py`**, `DISPATCH_LINE`: `list` is followed by `show <id>…`, an entry in full,
+  read-only (body, notes, proposal, options), so every dispatch, a consult's among them, reads an
+  entry through the tool, not the store's JSON.
+- **`docs/close-out.md`**: the paragraph on `show` names a consult among its readers, and says
+  that this is why the dispatch line names it.
+
 ## 2026-11-30 — the wrap-up's first pass searches the suites before a fix (v0.10.111)
 
 AIWF-256 comes from one Fieldnotes report from AIWorkflow, dated 2026-11-20. In PilotApp slice
