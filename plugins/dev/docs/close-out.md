@@ -468,7 +468,7 @@ that ruling.
 | it finds | it writes |
 |---|---|
 | a dated note says the run fixed the entry, and the commit is there | a strike naming that commit |
-| the change is within its bar | the edit, the gate, one commit for the entry, a strike naming it |
+| the change is within its bar | every suite searched first for the tests that pin the behaviour the entry calls wrong; the edit, with a test whose only role is to inject the fault it removes changed in its commit to inject another of the same kind; the gate, one commit for the entry, a strike naming it — but where a test states the old behaviour as wanted, the fix is beyond its bar: a card request or a note naming the test, with no edit and no gate |
 | the label said one edit and the code says otherwise | the label corrected, with a note of what it found (`relabel`) |
 | a likely problem it cannot fix within its bar | a card request: the entry restated as the card — what it would say, how the problem is reached, what the fix takes (`restate`) — and the line Agree files it on (`propose --card`) |
 | an edit within its bar that a rule of the project makes only on the operator's word — a decision record, its `CLAUDE.md` | a request for their word: the entry restated as the exact edit and the rule (`restate`), and the line Agree makes it on (`propose --word`) — the entry comes to the operator; the edit is not made |

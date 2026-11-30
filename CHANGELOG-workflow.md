@@ -4,6 +4,25 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-11-30 — the wrap-up's first pass searches the suites before a fix (v0.10.111)
+
+AIWF-256 comes from one Fieldnotes report from AIWorkflow, dated 2026-11-20. In PilotApp slice
+050 the wrap-up's first pass dropped a safe fix (entry B3): a later phase's walk test made a read
+fail by putting a folder where the reader opens a file, which is the very case the fix took as a
+file gone. The backend gate went red, and the first pass had no rule but to take the fix back.
+That cost a backend run of about five minutes and a rebase of four later commits, and the fix
+then waited on a ruling. The fixes pass, by contrast, already changes the tests that state the
+old behaviour. The operator ruled the fix on 2026-11-26 and confirmed its two readings on
+2026-11-30.
+
+- **`agents/wrap-up.md`**, A fix, step 3: before the edit, search every suite, not only the one
+  the targeted test is in, for the tests that pin the behaviour the entry calls wrong. A test
+  whose only role is to inject the fault the fix removes changes in the fix's commit, with
+  another fault of the same kind as its injection. A test that states the old behaviour as wanted
+  puts the fix beyond the bar: a card request or a `note --left` naming the test, with no edit
+  and no gate run.
+- **`docs/close-out.md`**, the wrap-up's table: the "within its bar" row says the same.
+
 ## 2026-11-30 — plan-slice names `run_in_background: false` for its sub-agents (v0.10.110)
 
 AIWF-255 comes from one Fieldnotes report from AIWorkflow, dated 2026-11-19. Claude Code's Agent

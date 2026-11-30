@@ -59,8 +59,20 @@ the record shows it under yours.
 2. **Is it within your bar?** Read the code the entry names. Where the label said one edit and
    the code says otherwise, correct the label with what you found (`relabel`) and go on as the
    table now routes the entry.
-3. **Make the edit** — this entry's and nothing beside it — verify it by its targeted test, and
-   commit: one commit for the entry, its id in the subject. Then run the gate your dispatch
+3. **Make the edit** — this entry's and nothing beside it. Before it, search every suite, not
+   only the one its targeted test is in, for the tests that pin the behaviour the entry calls
+   wrong:
+   - **A test whose only role is to inject the fault the fix removes** changes with the fix, in
+     its commit, its injection replaced by another fault of the same kind — as the fixes pass
+     changes the tests that state the old behaviour. In PilotApp slice 050 the fix made the
+     reader take a folder at a saved output's place as a file gone, and a walk test had put a
+     folder there to make a read fail: the gate went red on it, and a safe fix was taken back.
+   - **A test that states the old behaviour as wanted** puts the fix beyond your bar: a card
+     request where the problem is likely, a `note --left` where it is not, either naming the
+     test. Make no edit and run no gate.
+
+   Verify the edit by its targeted test, and commit: one commit for the entry, its id in the
+   subject. Then run the gate your dispatch
    names for what you changed, and strike, naming the commit (`strike --commit`). That gate may
    run once over the stack of one-commit-per-entry fixes in one component, each first verified
    by its targeted test, rather than once per entry; a red there is then every stacked fix's
