@@ -4,6 +4,18 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-11-30 — plan-slice names `run_in_background: false` for its sub-agents (v0.10.110)
+
+AIWF-255 comes from one Fieldnotes report from AIWorkflow, dated 2026-11-19. Claude Code's Agent
+tool runs a sub-agent in the background by default. A stage session that ends its turn while its
+agent runs in the background has ended its run. run-slice's skill and `pilot.md` name the flag;
+plan-slice's skill did not, and slice 065's planning session dispatched its preparer in the
+background, catching it within seconds. The operator ruled the fix on 2026-11-26.
+
+- **`skills/plan-slice/SKILL.md`**: the sub-agent bullet names `run_in_background: false`, in
+  run-slice's wording, and step 3's dispatch of `dev:plan-preparer` says it again at the call.
+  The other sub-agent calls in the skill are left to the bullet.
+
 ## 2026-11-29 — a merge event names the entry that carries each finding (v0.10.109)
 
 AIWF-254 comes from one Fieldnotes report from AIWorkflow, dated 2026-11-19. When the

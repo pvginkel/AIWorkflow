@@ -25,10 +25,11 @@ Below, `<spec-repo>` is your `.aiworkflowrc`'s `spec_repo`, `<slice>` the path o
 tool takes, `<task>` the brief's plan task, and a tool is
 `python3 ${CLAUDE_PLUGIN_ROOT}/tools/<tool>`. Run from the target code repo.
 
-- **A sub-agent runs in the foreground** (pilot.md § A turn's end is the run's end). Brief it with
-  the slice folder, the paths it works on and the section of this skill it follows. It loads
-  `/dev:writing` before it writes an ask, and hands back a receipt: what it did, with the commits,
-  if it made any, and the path of any store of asks it wrote.
+- **A sub-agent runs in the foreground**, `run_in_background: false`, its report the Agent
+  tool's result (pilot.md § A turn's end is the run's end). Brief it with the slice folder, the
+  paths it works on and the section of this skill it follows. It loads `/dev:writing` before it
+  writes an ask, and hands back a receipt: what it did, with the commits, if it made any, and the
+  path of any store of asks it wrote.
 - **The tracker** — the slice card, the cards routed to the slice, the cards a ruling asks for —
   speaks your host convention (`${CLAUDE_PLUGIN_ROOT}/docs/project-contract.md` §3). Load it
   before the first tracker call, yours or a sub-agent's. The slice card's id is `slice.md`'s
@@ -59,7 +60,8 @@ tool takes, `<task>` the brief's plan task, and a tool is
 3. **Prepare**: `plan_loop.py progress <slice> --ground pending`, then `--ground active` in a
    call of its own, the work item's steps before the loop exists, listed before the grounding
    starts so that its time counts toward an estimate (pilot.md § The progress), and
-   `debrief.py ground <slice> --start`, the preparer's start, then dispatch `dev:plan-preparer` with `<slice>`, `<task>` and the ticket.
+   `debrief.py ground <slice> --start`, the preparer's start, then dispatch `dev:plan-preparer`,
+   `run_in_background: false`, with `<slice>`, `<task>` and the ticket.
    It leaves `grounding.md` and `plan.md`'s seeded header in the folder, gives its debrief into
    the folder, commits nothing (step 4 commits its files), and hands back the path of its store,
    `asks/<n>-requirements.json`, or `nothing to ask`. Once it is back,
