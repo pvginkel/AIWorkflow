@@ -14,8 +14,10 @@ a doc change a requirement named was a phase of the plan, already shipped and in
 ## Rules
 
 1. **The diff is your work list.** Your dispatch names the slice's shipped diff on disk, one file
-   per repo, a section per merged phase and one per commit a phase's ledger lists outside its
-   Target (`git diff --stat` on top, then that phase's or that commit's own diff);
+   per repo, a section per merged phase, one per commit a phase's ledger lists outside its
+   Target, and one per commit the completion consult, the test agent or a sweep flake's
+   test-fixer made on the base, its header naming which (`git diff --stat` on top, then that
+   phase's or that commit's own diff);
    walk what changed and find every doc surface that describes the changed behavior — the
    user-facing manual, the dev docs, doc-comment surfaces the project's doc model names. The
    plan's done-records, digested into your dispatch, tell you what settled; the code tells you

@@ -4,6 +4,32 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-01 — the doc phase's diff file gives a section to every commit the run made on the base outside a phase (v0.10.114)
+
+AIWF-260 comes from one Fieldnotes report from PilotApp, dated 2026-11-23. In PilotApp slice 066
+the completion consult committed on main: it reworded a schema, a docstring and the OpenAPI
+cache. The doc phase's diff file had a section per merged phase and per ledger commit, and none
+for that commit. The doc-writer found it only by running `git log` beside the file. The operator
+ruled the fix on 2026-11-26 and confirmed its readings on 2026-12-01: the sections cover this
+run's own dispatches only, and the test phase's commits are among them.
+
+- **`tools/run_loop.py`**:
+  - **The record.** The completion consult and each test-agent round record every `bases`
+    repo's HEAD before the spawn and after the round (`state["base_dispatches"]`). A reattached
+    test round keeps its record. A consult the driver died in has no `after`, so its range ends
+    where the next record's begins. The test-fixer on a sweep flake already had its range in
+    `state["flakes"]`.
+  - **The sections.** `_write_doc_diffs` gives every commit in those ranges a section of its
+    own, after its repo's landed and ledger sections. The section is headed by the commit and
+    the role that made it. A commit a section above already carries, a merge, and a commit
+    only to `slices/` get none. A commit made outside those rounds — another run's merge, a
+    hand commit — stays out of the file, as 0.9.16 intended. Another run's work
+    fast-forwarded onto the base during a round still reads as that round's: the range
+    cannot tell it apart.
+- **`docs/run-loop.md`**: the doc phase's dispatch covers the new sections.
+- **`docs/runner-state.md`**: covers `base_dispatches` and the flake record's `head_before`.
+- **`agents/doc-writer.md`**: rule 1 names the new sections.
+
 ## 2026-12-01 — the kill check covers the sweep, the doc gate, the wrap-up gate and tool containers (v0.10.113)
 
 AIWF-259 comes from two Fieldnotes reports from PilotApp, dated 2026-11-23. In PilotApp slice 066

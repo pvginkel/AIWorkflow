@@ -643,7 +643,16 @@ whole plan is a feature of the review, not a cost. Then:
   shipped work) and, after its repo's landings, one per commit a phase's `Review:` ledger gained
   outside its Target — the reviewer's set, over the commit's parent to it, a commit a landed
   range already carries left to that range's section (AIWF-67: slice 057's two runbook
-  corrections were on the doc branch and in no section); a repo no phase targets gets its file
+  corrections were on the doc branch and in no section), and after those one per commit the
+  run's own dispatches made on the base outside a phase — the completion consult, the test
+  agent's rounds and the test-fixer on a sweep flake, each round's range from the HEADs it
+  started and ended on (`base_dispatches`, `flakes`), headed by the commit and the role that
+  made it, a commit a section above already carries left to it (AIWF-260: PilotApp slice 066's
+  consult reworded a schema, a docstring and the OpenAPI cache, and the writer found it only by
+  `git log`); a commit made outside those rounds — another run's merge, a hand commit — stays
+  out, and a merge commit and the branch it brought in are left out inside one, though
+  another run's work fast-forwarded onto the base during a round reads as that round's; a
+  repo no phase targets gets its file
   and a row saying the driver pushes no doc edit there, so a doc it needs goes in the close-out
   report; a phase merged with no range on record, and a ledger line the driver cannot diff (no
   checkout, no such commit, a root commit, more than one commit on the line), is named in the

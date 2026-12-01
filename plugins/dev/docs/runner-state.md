@@ -57,10 +57,18 @@ and dispatches no consult while `phases` matches. Dropped when a phase is pendin
 re-sweep after the consult's commit is red; absent on a run older than 0.9.143, which dispatches
 the consult as before), `flakes` (one record per suite a `flake` gave the test-fixer: its
 `repo`, `component`, `consult`, `sweep`, `round` — none for a suite it already had — the
-verdict's `outcome` and `summary`, `settled`, the `head` its row was noted on, and the close-out
+verdict's `outcome` and `summary`, `settled`, the repo's HEAD before the round (`head_before`,
+where a round was dispatched) and the `head` its row was noted on, and the close-out
 `entry` that asks for its card when it was not settled; [run-loop.md](run-loop.md) § After the
 last phase), `test_fixer_rounds` (the test-fixer's rounds the run has dispatched on a sweep
-flake; a phase gate's fixer is numbered by its gate-fix round), `in_flight`, `exit` (how the run
+flake; a phase gate's fixer is numbered by its gate-fix round), `base_dispatches` (one record
+per completion consult and test-agent round, in dispatch order: its `role` — `consult` or
+`test-agent` — its `round`, the consult's number or the test round's, and every `bases` repo's
+HEAD `before` it, written before the spawn, and `after` it, written once the round is over; a
+reattached round keeps its record, and a consult the driver died in has no `after`, its range
+ending where the next record's begins. The doc phase's diff files give the commits in those
+ranges, and in a `flakes` record's, sections of their own (AIWF-260,
+[run-loop.md](run-loop.md) § After the last phase); absent on a run older than 0.10.114), `in_flight`, `exit` (how the run
 ended — its exit `code` and `ts`, the driver's last
 write, after `bailout.json`; cleared when a `--resume` starts, so a run that is not running and
 has none was killed from outside; the fixes pass clears it as it starts and writes its own,
