@@ -223,9 +223,14 @@ proposal they agreed to. The ruling settled what to change. What can still take 
 what you meet making it.
 
 - **A fix is the ruled change and everything that pins what it changes**: the tests and the doc
-  lines that state the old behaviour. Find them, and change them with it. One commit per entry,
-  its id in the subject, verified by its targeted test; then the gate your dispatch names, once
-  over the stack of fixes in a component, as step 3 above allows.
+  lines that state the old behaviour. Find them, and change them with it. A ruling that overrules
+  a passage of the project's design record lands the record's change in this pass too, in the
+  spec repo, as the project's own convention for its record says — the spec repo's `README` or
+  `CLAUDE.md` says where it keeps one and how; in PilotApp, a `decisions.md` row and the
+  passage's `(→ Dnnn)` mark. The doc phase has already run, so a record change left for later
+  leaves the record contradicting the code. One commit per entry, its id in the subject,
+  verified by its targeted test; then the gate your dispatch names, once over the stack of fixes
+  in a component, as step 3 above allows.
 - **Strike nothing.** The driver records each fix once it has landed, with its commit as the
   upstream holds it.
 - **A fix you cannot make as ruled, you take back**, so that the branch stands where it stood:

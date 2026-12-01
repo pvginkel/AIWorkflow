@@ -4,6 +4,21 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-01 — the wrap-up's fixes pass lands the design-record change a fix now ruling makes (v0.10.115)
+
+AIWF-261 comes from one Fieldnotes report from PilotApp, dated 2026-11-23. In PilotApp slice
+066's fixes pass, entry I2 was ruled `fix now` over a passage of the design record (F156.13). The
+wrap-up's fixes pass said a fix covers the tests and the doc lines that state the old behaviour,
+and nothing about the record. The agent found what to do — a `decisions.md` row (D277) and the
+passage's `(→ D277)` mark — only by searching git history for slice 059's precedent. The doc
+phase has run by the fixes pass, so a record change left for later leaves the record
+contradicting the code. The operator ruled the change on 2026-11-26 and confirmed on 2026-12-01
+that the wrap-up finds the record's convention through the spec repo's `README` or `CLAUDE.md`.
+
+- **`agents/wrap-up.md`** § The fixes pass: a ruling that overrules a passage of the project's
+  design record lands the record's change in the same pass, in the spec repo, as the project's
+  own convention for its record says.
+
 ## 2026-12-01 — the doc phase's diff file gives a section to every commit the run made on the base outside a phase (v0.10.114)
 
 AIWF-260 comes from one Fieldnotes report from PilotApp, dated 2026-11-23. In PilotApp slice 066
