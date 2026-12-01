@@ -1355,8 +1355,8 @@ QUESTION_DOCS = {
         "The run resumes in the environment once it runs them; it checks "
         "again before it dispatches anything."),
     "service_oom_killed": (
-        "service-oom-killed", "a service killed for memory",
-        "The run resumes in the environment once the service has the "
+        "service-oom-killed", "a container killed for memory",
+        "The run resumes in the environment once the container has the "
         "memory, and the gate it killed runs again."),
 }
 _QUESTION_DEFAULT = (
@@ -1544,7 +1544,7 @@ _REASON_WORDS = {
     "plan_doc": "a plan problem only you can fix",
     "missing_tools": "tool containers this environment does not run",
     "missing_services": "services this environment does not run",
-    "service_oom_killed": "a service killed for memory while the gate ran",
+    "service_oom_killed": "a container killed for memory while a gate ran",
 }
 
 
@@ -2790,7 +2790,8 @@ BASE_OUTCOME_LABELS = {"green": "GREEN", "red": "RED",
                        "not_run": "not run",
                        "unrunnable": "unrunnable (tool missing)",
                        "timeout": "timed out",
-                       "oom_killed": "cut short by a service killed for memory"}
+                       "oom_killed": ("cut short by a service killed for "
+                                      "memory or a tool container lost")}
 
 # How a measurement sentence says a red command fared on the merge base, by
 # its outcome there (`measurement_sentence`); `{sha}` is the base, shortened.
@@ -2802,7 +2803,7 @@ BASE_OUTCOME_PHRASES = {
     "unrunnable": "could not run on the merge base {sha}, a tool missing",
     "timeout": "timed out on the merge base {sha}",
     "oom_killed": ("was cut short on the merge base {sha} by a service "
-                   "killed for memory"),
+                   "killed for memory or a tool container lost"),
 }
 
 
@@ -4444,6 +4445,22 @@ the tool (a `.kubecoder/config.yaml` line and `kc env restart`, which ends
 every session here) is the operator's — never this session's.\
 """
 
+# Appended to the stance when a RED row names a container killed while it ran
+# (AIWF-259), so the consult and the test phase read it as the environment's —
+# no test result, so neither a phase's work nor a flake — and leave the memory
+# to the operator. PilotApp slice 066's frontend row read `RED (reproduced)`
+# when the modern-app tool container had died at its 8Gi limit.
+SWEEP_KILLED_NOTE = """\
+A RED row that names a container — `<name> OOMKilled at <limit>`, `<tool>
+tool container lost mid-run` — is no test failure: a service the suite used
+was killed for memory, or the tool container it ran in was lost while it
+ran, so that run has no test result. It is neither a phase's work nor a
+flake, and the driver did not re-run it: the same tree meets the same
+memory limit. More memory for the container (`resources.limits.memory` on
+its entry in `.kubecoder/config.yaml`, then `kc env restart`, which ends
+every session here) is the operator's — never this session's.\
+"""
+
 # Appended to the red stance when a RED row carries its re-run (AIWF-94), so
 # the consult and the test phase read the mark as information, never as a
 # reason to drop the row, and know where the failure cause was kept.
@@ -4940,6 +4957,12 @@ TOOL_USE_RE = re.compile(r"(?:-\s*)?use:\s*[\"']?([A-Za-z0-9][A-Za-z0-9_.-]*)")
 # What cexec prints when the sidecar it is asked for does not exist — the
 # line a gate log carries when a statement met a missing tool mid-run.
 CEXEC_MISSING_RE = re.compile(r'cexec: tool "([^"]+)" is not available')
+# What cexec prints when its connection to a tool container drops while the
+# command runs in it (KubeCoder's worker/internal/cexec/cexec.go) — the one
+# sign a gate log carries of a tool container that died mid-run, since `kc env
+# describe` keeps no last termination for a tool container (AIWF-259).
+CEXEC_LOST_RE = re.compile(r"cexec: the connection to the (\S+) tool container "
+                           r"was lost while the command was running")
 # The line `kc project <verb>` ends on: it prints a status line and the last
 # few lines per statement, and keeps the whole run in a file it names here.
 KC_FULL_OUTPUT_RE = re.compile(r"^full output: (/\S+)\s*$", re.M)
@@ -5248,17 +5271,30 @@ def tools_check(roots: Sequence[Path],
             if missing else None)
 
 
+def _log_from(log_path: Path, start: int = 0) -> str | None:
+    """A gate log's text from byte `start` on, None where it cannot be
+    read."""
+    try:
+        with open(log_path, "rb") as f:
+            f.seek(start)
+            return f.read().decode(errors="replace")
+    except OSError:
+        return None
+
+
 def unavailable_tool(log_path: Path, start: int = 0) -> str | None:
     """The tool a gate log says cexec could not find (CEXEC_MISSING_RE),
     reading from byte `start` on — a log shared by several commands is read
     from where this one began."""
-    try:
-        with open(log_path, "rb") as f:
-            f.seek(start)
-            text = f.read().decode(errors="replace")
-    except OSError:
-        return None
-    match = CEXEC_MISSING_RE.search(text)
+    match = CEXEC_MISSING_RE.search(_log_from(log_path, start) or "")
+    return match.group(1) if match else None
+
+
+def lost_tool(log_path: Path, start: int = 0) -> str | None:
+    """The tool container a gate log says cexec lost its connection to while
+    the command ran (CEXEC_LOST_RE, AIWF-259), reading from byte `start` on
+    as `unavailable_tool` does."""
+    match = CEXEC_LOST_RE.search(_log_from(log_path, start) or "")
     return match.group(1) if match else None
 
 
@@ -5658,6 +5694,15 @@ def services_check(roots: Sequence[Path],
 # red gate while one was killed bails at once with the cause named
 # (`service_oom_killed`, an operator question) and funds no fix round
 # (`RunLoop._oom_check`).
+#
+# A tool container is killed the same way (AIWF-259): PilotApp slice 066's
+# sweep row read `PilotApp/frontend test → RED (reproduced)` when the
+# modern-app tool container had died at its 8Gi limit, the test's output
+# ending on cexec's lost-connection line. kc keeps no termination for a tool
+# container, so that line is its one sign (`lost_tool`), and
+# `killed_containers` reads both. The loop-tail sweep's row names the kill and
+# skips its re-run; the doc gate and the wrap-up gate bail as the phase gate
+# does.
 # ---------------------------------------------------------------------------
 
 def oom_killed_services(since: datetime) -> list[dict]:
@@ -5697,24 +5742,88 @@ def oom_killed_services(since: datetime) -> list[dict]:
     return kills
 
 
+def killed_containers(since: datetime, log_path: Path, start: int = 0,
+                      warn: Callable[[str], None] | None = None) -> list[dict]:
+    """What killed a red command that began at `since`, its output in
+    `log_path` from byte `start` on (AIWF-259): the services kc says were
+    OOM-killed since (`oom_killed_services`), each `kind: "service"`, then
+    the tool container cexec lost its connection to in that output
+    (`lost_tool`), `kind: "tool"` — no memory limit nor time, since kc keeps
+    no termination for a tool container. kc not answering loses only the
+    services: `warn` is given the cause, and the tool is still read from
+    the log."""
+    try:
+        services = oom_killed_services(since)
+    except ValueError as e:
+        if warn is not None:
+            warn(str(e))
+        services = []
+    kills = [{**k, "kind": "service"} for k in services]
+    tool = lost_tool(log_path, start)
+    if tool is not None:
+        kills.append({"name": tool, "kind": "tool", "memoryLimit": None,
+                      "finishedAt": None})
+    return kills
+
+
+def _is_tool(kill: dict) -> bool:
+    """Whether a kill is a lost tool container's; one with no `kind` is a
+    service's, as every kill was before tool containers were read."""
+    return kill.get("kind") == "tool"
+
+
+def kill_text(kill: dict) -> str:
+    """One kill as a sweep row, a history summary and a log line name it:
+    `postgres OOMKilled at 512Mi` (`postgres OOMKilled` where kc names no
+    limit), `modern-app tool container lost mid-run`."""
+    if _is_tool(kill):
+        return f"{kill['name']} tool container lost mid-run"
+    limit = kill.get("memoryLimit")
+    return f"{kill['name']} OOMKilled" + (f" at {limit}" if limit else "")
+
+
+def killed_label(kills: Sequence[dict]) -> str:
+    """A killed sweep row's label: one `RED: `, then each kill's text, `; `
+    between them."""
+    return "RED: " + "; ".join(kill_text(k) for k in kills)
+
+
 def _kill_names(kills: Sequence[dict]) -> list[str]:
-    """The services `kills` name, each once, in order."""
+    """The containers `kills` name, each once, in order."""
     return list(dict.fromkeys(k["name"] for k in kills))
 
 
 def oom_killed_details(kills: Sequence[dict], ran: str, log_path: Path,
                        host_root: Path) -> str:
-    """The `service_oom_killed` bail's details: each kill, during what —
-    `ran`, a command in backticks — with where its output is, then what
-    fixes it, on the host's environment config (`host_root`'s: the pod's
-    config is the invoking repo's), and why the fix is the operator's."""
+    """The `service_oom_killed` bail's details: each kill — a service's
+    OOMKill, a tool container lost mid-run — during what — `ran`, a command
+    in backticks — with where its output is, then what fixes it, on the
+    host's environment config (`host_root`'s: the pod's config is the
+    invoking repo's), and why the fix is the operator's."""
     config = Path(host_root) / ENV_CONFIG_REL
     names = _kill_names(kills)
     one = len(names) == 1
-    lines = [f"the gate went red while {'a service' if one else 'services'} "
-             f"this environment runs {'was' if one else 'were'} killed for "
-             f"memory, during {ran} (output in {log_path}):"]
+    tools = any(_is_tool(k) for k in kills)
+    services = any(not _is_tool(k) for k in kills)
+    if not tools:
+        kind, what = ("a service" if one else "services"), "killed for memory"
+    elif not services:
+        kind, what = ("a tool container" if one else "tool containers",
+                      "lost mid-run")
+    else:
+        one, kind, what = False, "containers", "killed for memory or lost mid-run"
+    lines = [f"the gate went red while {kind} this environment runs "
+             f"{'was' if one else 'were'} {what}, during {ran} (output in "
+             f"{log_path}):"]
     for k in kills:
+        if _is_tool(k):
+            lines.append(
+                f"- {k['name']} — the `{k['name']}` tool container was lost "
+                "mid-run (cexec's connection to it dropped); kc reports no "
+                "termination for a tool container, so neither its limit nor "
+                "the time is named here, but `kc env describe` names a tool "
+                "container that restarted and why")
+            continue
         limit = (f"at its {k['memoryLimit']} memory limit"
                  if k.get("memoryLimit") else
                  "at a memory limit kc does not name")
@@ -5725,12 +5834,21 @@ def oom_killed_details(kills: Sequence[dict], ran: str, log_path: Path,
                   if k.get("memoryLimit")), None) if one else None
     more = f"<more than {limit}>" if limit else "<more>"
     whose, runs = ("its", "runs") if one else ("each one's", "run")
+    lead = " and ".join(
+        part for part, present in (
+            ("A service killed mid-run drops every connection the suite "
+             "holds", services),
+            (("a" if services else "A") + " tool container lost mid-run "
+             "ends every command running in it", tools)) if present)
+    under = ("under `services:`" if not tools else
+             "under `tools:`" if not services else
+             "under `services:` for a service and `tools:` for a tool "
+             "container")
     lines.append(
-        "A service killed mid-run drops every connection the suite holds, "
-        "which reads in the log like a regression, but no change to the "
-        "code can fix it, so the run spends no fix round on it. Give "
+        f"{lead}, which reads in the log like a regression, but no change to "
+        "the code can fix it, so the run spends no fix round on it. Give "
         f"{_join(names)} more memory: `resources: {{limits: {{memory: "
-        f"{more}}}}}` on {whose} `- use: {who}` entry under `services:` in "
+        f"{more}}}}}` on {whose} `- use: {who}` entry {under} in "
         f"{config} (a bare `- {who}` entry becomes `- use: {who}` with that "
         "block; `limits.memory` is required), then `kc env restart`. The "
         "restart ends every session in the environment, so this is the "
@@ -5740,20 +5858,22 @@ def oom_killed_details(kills: Sequence[dict], ran: str, log_path: Path,
 
 
 def oom_killed_ask(names: Sequence[str], details: str) -> dict:
-    """The `action` ask of a `service_oom_killed` bail: give the services
-    `names` more memory — the services killed for memory, where the bail
-    names none."""
+    """The `action` ask of a `service_oom_killed` bail: give the containers
+    `names` — services, tool containers — more memory; the services killed
+    for memory, where the bail names none."""
     who = _join(list(names)) if names else "the services killed for memory"
     return {"kind": "action", "headline": f"Give {who} more memory",
             "body": _prose((details or "").splitlines()) or "(no details)",
-            "check": "each service named runs under a memory limit above "
-                     "the one it was killed at (`kc env describe`)"}
+            "check": "each service or tool container named runs under a "
+                     "memory limit above the one it was killed at (`kc env "
+                     "describe`)"}
 
 
 def oom_killed_bailout(phase_id: str | None, kills: Sequence[dict], ran: str,
                        log_path: Path, host_root: Path) -> Bailout:
     """The `service_oom_killed` stop — an operator question, its details
-    `oom_killed_details`, its ask naming the services."""
+    `oom_killed_details`, its ask naming the containers. The doc gate and
+    the wrap-up's gates raise it with no phase (AIWF-259)."""
     details = oom_killed_details(kills, ran, log_path, host_root)
     return Bailout("service_oom_killed", phase=phase_id, question=True,
                    details=details,
@@ -8648,8 +8768,9 @@ class RunLoop:
         usage error — but a red whose output is cexec's missing-tool line
         bails `missing_tools`, as a kc command's does, since no fix round can
         add a tool container, and a red while a service the pod runs was
-        OOM-killed bails `service_oom_killed` (`_oom_check`, AIWF-139): a
-        migration check that upgrades a database runs on it. `replay` is
+        OOM-killed, or with a tool container lost under it, bails
+        `service_oom_killed` (`_oom_check`, AIWF-139, AIWF-259): a migration
+        check that upgrades a database runs on it. `replay` is
         `_gate_cmd_outcome`'s."""
         argv, added, owed = migration
         cmd = self.cfg.migration_check
@@ -8677,7 +8798,7 @@ class RunLoop:
                     "missing_tools", phase=phase_id, question=True,
                     details=self._missing_tool_details(
                         tool, target.git_root, argv, log_path))
-            self._oom_check(phase_id, began, f"`{cmd}`", log_path)
+            self._oom_check(phase_id, began, f"`{cmd}`", log_path, start)
         runs.append((outcome, _last_line(log_path)))
         return {"project": MIGRATION_CHECK_NAME, "cmd": cmd,
                 "outcome": outcome}
@@ -8846,7 +8967,8 @@ class RunLoop:
         either, but kc keeps its kill: such a red bails `service_oom_killed`
         (`_oom_check`, AIWF-139), an operator question that funds no fix
         round — `_gate_until_green` asks for its round only once this gate
-        has come back red.
+        has come back red. So does a red whose output is cexec's line for a
+        tool container lost mid-run (AIWF-259).
 
         kc prints only each statement's last lines and keeps the whole run
         in the file its closing `full output:` line names, under
@@ -8918,7 +9040,7 @@ class RunLoop:
                         details=self._missing_tool_details(
                             tool, target.git_root, argv, log_path))
                 self._oom_check(phase_id, began, f"`{' '.join(argv)}`",
-                                log_path)
+                                log_path, start)
         finally:
             _inline_kc_full_output(log_file, log_path, start)
         return outcome, tail
@@ -8988,21 +9110,22 @@ class RunLoop:
                      + ", ".join(Path(p).name for p in kept))
 
     def _oom_check(self, phase_id: str, since: datetime, ran: str,
-                   log_path: Path) -> None:
+                   log_path: Path, start: int = 0) -> None:
         """Bail `service_oom_killed` where a service the pod runs was
         OOM-killed since `since`, the start of `ran`, a red command of the
-        phase gate whose output is in `log_path` (AIWF-139): no change to
-        the code can fix that, so no fix round is spent on it. kc not
-        answering is a warning and no kill — the red takes its fix round, as
-        before this check."""
-        try:
-            kills = oom_killed_services(since)
-        except ValueError as e:
-            self.log(f"warning: [P{phase_id}] the red gate not checked for a "
-                     f"service killed for memory — {e}")
-            return
+        phase gate whose output is in `log_path` from byte `start` on
+        (AIWF-139), or where that output says cexec lost the tool container
+        the command ran in (AIWF-259) — `killed_containers`: no change to the
+        code can fix that, so no fix round is spent on it. kc not answering
+        is a warning and no service's kill — the red takes its fix round, as
+        before this check, unless the output names a lost tool."""
+        kills = killed_containers(
+            since, log_path, start,
+            warn=lambda why: self.log(
+                f"warning: [P{phase_id}] the red gate not checked for a "
+                f"service killed for memory — {why}"))
         if kills:
-            self.log(f"[P{phase_id}] {_join(_kill_names(kills))} OOMKilled "
+            self.log(f"[P{phase_id}] {_join([kill_text(k) for k in kills])} "
                      f"while {ran} ran — the environment's, not the code's: "
                      "no fix round")
             raise oom_killed_bailout(phase_id, kills, ran, log_path,
@@ -10860,9 +10983,10 @@ class RunLoop:
                   log_file, log_path: Path) -> str:
         """One red command's run on the merge base, into the base's log: its
         outcome. kc's usage error, a command that cannot start (a component
-        the base has not got) and a red that is a missing tool or a service
-        killed for memory are no measurement of the suite (`not_run`,
-        `unrunnable`, `oom_killed`); a timeout is `timeout`."""
+        the base has not got) and a red that is a missing tool, a service
+        killed for memory or a tool container lost (`killed_containers`,
+        AIWF-259) are no measurement of the suite (`not_run`, `unrunnable`,
+        `oom_killed`); a timeout is `timeout`."""
         log_file.write(f"=== `{cmd}` from {target.gate_cwd}, on the merge "
                        f"base {merge_base} ===\n")
         log_file.flush()
@@ -10880,12 +11004,9 @@ class RunLoop:
             outcome = "not_run" if rc_ == 2 else kc_outcome(rc_)
             if outcome == "red" and unavailable_tool(log_path, start):
                 outcome = "unrunnable"
-            elif outcome == "red":
-                try:
-                    if oom_killed_services(began):
-                        outcome = "oom_killed"
-                except ValueError:
-                    pass
+            elif outcome == "red" and killed_containers(began, log_path,
+                                                        start):
+                outcome = "oom_killed"
             _inline_kc_full_output(log_file, log_path, start)
         log_file.write(f"\n=== on the merge base: "
                        f"{BASE_OUTCOME_LABELS.get(outcome, outcome)} ===\n\n")
@@ -11688,12 +11809,19 @@ class RunLoop:
         do neither. A `test` row's `test_counts` is what its log counted
         (`_test_counts`, D7), where it counted any. `component_dir` is the
         component's directory as kc
-        lists it — where the suite's own files are looked for first."""
+        lists it — where the suite's own files are looked for first.
+
+        A red row whose command a container's kill cut short — a service kc
+        says was OOM-killed since the command began, a tool container its
+        output says cexec lost (`killed_containers`, AIWF-259) — stays red
+        and names the kills as `killed`, and re-runs nothing: the same tree
+        meets the same memory limit. Its files are kept as any red row's."""
         argv = ["kc", "project", verb, "--project", component]
         log_path = out_dir / f"{root.name}_{component}_{verb}.log"
         snapshot = (self._results_snapshot(root, component_dir)
                     if verb == "test" else None)
         t0 = time.monotonic()
+        began = datetime.now(UTC)
         try:
             outcome, tool = self._sweep_exec(argv, root, log_path)
         except subprocess.TimeoutExpired:
@@ -11703,8 +11831,13 @@ class RunLoop:
                         f"{GATE_TIMEOUT}s (output in {log_path})",
             ) from None
         duration_s = int(time.monotonic() - t0)
-        self.log(f"[sweep] {root.name}/{component} {verb} → "
-                 f"{GATE_OUTCOME_LABELS[outcome]} ({duration_s}s)"
+        name = f"{root.name}/{component} {verb}"
+        killed = (self._sweep_killed(name, began, log_path)
+                  if outcome == "red" else [])
+        self.log(f"[sweep] {name} → "
+                 + (f"{killed_label(killed)} ({duration_s}s) — no re-run: the "
+                    "same tree meets the same memory limit" if killed else
+                    f"{GATE_OUTCOME_LABELS[outcome]} ({duration_s}s)")
                  + (f" — cexec tool `{tool}` is not in this environment"
                     if tool else ""))
         row = {"repo": str(root), "component": component, "verb": verb,
@@ -11712,6 +11845,8 @@ class RunLoop:
                "log": str(log_path), "duration_s": duration_s}
         if tool is not None:
             row["tool"] = tool
+        if killed:
+            row["killed"] = killed
         if verb == "test" and (counts := _test_counts(
                 log_path, component=component, repo=root.name)):
             row["test_counts"] = counts
@@ -11720,10 +11855,24 @@ class RunLoop:
         row["artifacts"] = self._keep_test_artifacts(
             snapshot, root, component, component_dir, out_dir,
             red=outcome == "red")
-        if outcome == "red":
+        if outcome == "red" and not killed:
             row["rerun"] = self._rerun_sweep_test(argv, root, component,
                                                   component_dir, out_dir)
         return row
+
+    def _sweep_killed(self, name: str, since: datetime,
+                      log_path: Path) -> list[dict]:
+        """The containers whose kill cut short the red sweep command `name`,
+        begun at `since`, its output in `log_path` (`killed_containers`,
+        AIWF-259): `{name, kind, memoryLimit}` each, as its row keeps them.
+        kc not answering is a warning, and only the log is read."""
+        kills = killed_containers(
+            since, log_path,
+            warn=lambda why: self.log(
+                f"warning: [sweep] {name}'s red not checked for a service "
+                f"killed for memory — {why}"))
+        return [{"name": k["name"], "kind": k["kind"],
+                 "memoryLimit": k.get("memoryLimit")} for k in kills]
 
     def _sweep_exec(self, argv: list[str], root: Path,
                     log_path: Path) -> tuple[str, str | None]:
@@ -11915,10 +12064,15 @@ class RunLoop:
         """A row's label in the sweep block. A red row carries its re-run's
         mark — `RED (reproduced)`, `RED (flaky: passed on re-run)` — where
         it has one, under a ruling too; a row recorded before red rows
-        re-ran reads plain `RED`. A `flake` row names the close-out entry
-        its record (`flake`) asks for the card in."""
+        re-ran reads plain `RED`. A red row a container's kill cut short
+        reads the kill in place of a mark — `RED: postgres OOMKilled at
+        512Mi`, `RED: modern-app tool container lost mid-run` (`killed_label`,
+        AIWF-259). A `flake` row names the close-out entry its record
+        (`flake`) asks for the card in."""
         mark = rerun_mark(row)
-        red = GATE_OUTCOME_LABELS["red"] + (f" ({mark})" if mark else "")
+        killed = row.get("killed")
+        red = (killed_label(killed) if killed else
+               GATE_OUTCOME_LABELS["red"] + (f" ({mark})" if mark else ""))
         if outcome == "accepted":
             return f"{red}, accepted by ruling ({ruling.why})"
         if outcome == "flake":
@@ -11936,7 +12090,8 @@ class RunLoop:
         substitute = (ruling.substitute_text if ruling is not None
                       else row.get("substitute") or "no substitute")
         why = ruling.why if ruling is not None else row.get("why", "")
-        ran = ((f" (ran RED, {mark})" if mark else " (ran RED)")
+        ran = ((f" (ran {red})" if killed
+                else f" (ran RED, {mark})" if mark else " (ran RED)")
                if sweep_row_outcome(row) == "red" else "")
         return (f"WAIVED by ruling{ran} — substitute: {substitute}"
                 + (f" ({why})" if why else ""))
@@ -11945,8 +12100,11 @@ class RunLoop:
     def _red_name(row: dict) -> str:
         """A red sweep row as the sweep's history summary and announce line
         name it, its re-run's short mark beside it: `PilotApp/frontend test
-        (flaky)`."""
-        mark = rerun_mark(row, short=True)
+        (flaky)` — or, for a row a container's kill cut short, the kill:
+        `PilotApp/frontend test (modern-app tool container lost mid-run)`."""
+        killed = row.get("killed")
+        mark = ("; ".join(kill_text(k) for k in killed) if killed
+                else rerun_mark(row, short=True))
         return (f"{Path(row['repo']).name}/{row['component']} {row['verb']}"
                 + (f" ({mark})" if mark else ""))
 
@@ -12012,6 +12170,9 @@ class RunLoop:
                 stance += "\n\n" + SWEEP_FLAKE_NOTE
             if "unrunnable" in outcomes:
                 stance += "\n\n" + SWEEP_UNRUNNABLE_NOTE
+            if any(o == "red" and r.get("killed") for r, (o, _)
+                   in zip(sweep["results"], ruled, strict=True)):
+                stance += "\n\n" + SWEEP_KILLED_NOTE
             for o, ruling in ruled:
                 if ruling is not None and o in ("waived", "accepted"):
                     self._report_ruling(ruling, "sweep")
@@ -12299,12 +12460,15 @@ class RunLoop:
     def _flake_rows(self, sweep: dict) -> list[dict]:
         """The rows a `flake` answer hands the test-fixer: every red row of
         the sweep as the rulings and the noted flakes leave it — none unless
-        each is a `test` row, since a red lint or build is no flake."""
+        each is a `test` row, since a red lint or build is no flake, and
+        none while any names a container's kill (AIWF-259): the fixer is
+        never sent at a memory limit."""
         ruled = self._ruled_rows(sweep["results"], sweep.get("commits"))
         reds = [row for row, (outcome, _) in zip(sweep["results"], ruled,
                                                  strict=True)
                 if outcome == "red"]
-        if not reds or any(row["verb"] != "test" for row in reds):
+        if not reds or any(row["verb"] != "test" or row.get("killed")
+                           for row in reds):
             return []
         return reds
 
@@ -12948,8 +13112,9 @@ class RunLoop:
             # the rest of the ladder lands what it did. A resume into those
             # stages starts nothing.
             self._progress_start("wrap-up", 1, "Wrap-up")
-            # Never raises a Bailout: whatever goes wrong in it is left out
-            # of the landing, and the stage moves on.
+            # Raises no Bailout but a gate's `service_oom_killed` (AIWF-259):
+            # whatever else goes wrong in it is left out of the landing, and
+            # the stage moves on.
             self._wrap_up(ds, branch)
 
         if ds["stage"] == "gate":
@@ -13432,7 +13597,13 @@ class RunLoop:
         """One doc-gate command's outcome, the rulings applied: `waived`
         (not run) or `accepted` (ran red) where a ruling covers it. A red
         that is cexec's missing-tool line is `unrunnable` — logged, not red,
-        so the gate goes on: nothing a doc writer changed can fix it. One an
+        so the gate goes on: nothing a doc writer changed can fix it. A red
+        a container's kill cut short — a service kc says was OOM-killed since
+        the command began, a tool container its output says cexec lost
+        (`killed_containers`, AIWF-259) — and no accept ruling covers bails
+        `service_oom_killed`, as the phase gate's does: no nudge of the
+        writer can fix it, and the memory is the operator's. The bail leaves
+        the stage where it is, so the resume runs this gate again. One an
         earlier green of this run stands for on `tree` (`_earlier_green`)
         is not run either: its outcome is that run's, and `reused` maps the
         command to the run. A `test` that ran adds to `counts` what its own
@@ -13457,6 +13628,7 @@ class RunLoop:
         log_file.write(f"$ {' '.join(argv)}\n")
         log_file.flush()
         start = _file_size(log_path)
+        began = datetime.now(UTC)
         try:
             rc = self._doc_gate_exec(argv, log_file)
         except subprocess.TimeoutExpired:
@@ -13493,7 +13665,34 @@ class RunLoop:
                                f"rulings` ({accept.why})\n")
                 self._report_ruling(accept, "doc gate")
                 return "accepted"
+        if outcome == "red":
+            self._doc_gate_kill_check(argv, began, log_file, log_path, start)
         return outcome
+
+    def _doc_gate_kill_check(self, argv: list[str], since: datetime,
+                             log_file, log_path: Path, start: int) -> None:
+        """Bail `service_oom_killed`, with no phase, where a container's kill
+        cut the red doc-gate command `argv` short — begun at `since`, its
+        output in the shared gate log from byte `start` on
+        (`killed_containers`, AIWF-259). kc not answering is a warning, and
+        only the log is read."""
+        cmd = " ".join(argv)
+        log_file.flush()
+        kills = killed_containers(
+            since, log_path, start,
+            warn=lambda why: self.log(
+                f"warning: [doc-phase] the red `{cmd}` not checked for a "
+                f"service killed for memory — {why}"))
+        if not kills:
+            return
+        log_file.write(f"→ {killed_label(kills)} — the environment's, not "
+                       "the docs': the run stops for the operator\n")
+        log_file.flush()
+        self.log(f"[doc-phase] {_join([kill_text(k) for k in kills])} while "
+                 f"`{cmd}` ran — the environment's, not the docs': the run "
+                 "stops for the operator")
+        raise oom_killed_bailout(None, kills, f"`{cmd}`", log_path,
+                                 self.repo_root)
 
     def _doc_gate_exec(self, argv: list[str], log_file) -> int:
         """One doc-gate command, in the invoking repo — the seam the doc
@@ -13606,10 +13805,15 @@ class RunLoop:
         off its base, a report that cannot be read, a bug here) ends the stage one
         way (`_wrap_up_leave_out`): no commit of it reaches a base or the doc
         branch, in any repo; the store goes back to where it stood; one event
-        is entered; and the ladder goes on. No Bailout leaves this method and
-        the exit code never changes. Only an interrupt goes past it, as it
-        does anywhere — a resume into the stage starts it over from a clean
-        slate (`_wrap_up_clean_slate`).
+        is entered; and the ladder goes on. No Bailout leaves this method but
+        one, and the exit code never changes otherwise. An interrupt goes
+        past it, as it does anywhere, and so does a gate's
+        `service_oom_killed` (AIWF-259): a container killed for memory under
+        the wrap-up's gate is the operator's to give more, and leaving the
+        commits out over it would lose them, while the doc gate after would
+        meet the same limit. Either way the state is left as it stood — no
+        leave-out, no decision — and a resume into the stage starts it over
+        from a clean slate (`_wrap_up_clean_slate`).
 
         Whatever the outcome, the stage ends by moving `doc_phase.stage` on
         (`_wrap_up_decide`), and — when it did anything — by rendering the
@@ -13627,6 +13831,10 @@ class RunLoop:
         except KeyboardInterrupt:
             raise
         except Exception as e:
+            if isinstance(e, Bailout) and e.reason == "service_oom_killed":
+                self.log("[wrap-up] stopped for the operator, not left out: "
+                         "the resume starts the stage over")
+                raise
             if isinstance(e, WrapUpLeftOut):
                 reason, without = e.reason, e.without
             else:
@@ -14192,8 +14400,14 @@ class RunLoop:
         """The gate a phase whose Target is this whole repo gets, run by the
         driver on the wrap-up branch: (passed, where its output is). A repo
         with no manifest, or one a gate ruling waives, passes unrun, as such
-        a phase does. The run leaves a `wrap-up-gate` history row, and
-        nothing in it bails: a gate that times out is red. An earlier green
+        a phase does. The run leaves a `wrap-up-gate` history row, and one
+        thing in it bails: a red a container's kill cut short — a service kc
+        says was OOM-killed since the command began, a tool container its
+        output says cexec lost (`killed_containers`, AIWF-259) — bails
+        `service_oom_killed` with no phase, as the phase gate's does, and
+        leaves no row: the memory is the operator's, and its red says
+        nothing of the commits. The tree is back on `base` either way. A gate
+        that times out is red. An earlier green
         of this run that stands for the command on the branch's tree
         (`_earlier_green`, AIWF-142) is taken in place of running it, the
         row's `reused` naming its run; one that ran keeps what its log
@@ -14224,6 +14438,7 @@ class RunLoop:
         try:
             tree = self._tree_now(root)
             found = self._earlier_green(root, argv, tree)
+            began = datetime.now(UTC)
             with open(log_path, "w") as log_file:
                 if found is not None:
                     log_file.write(f"`{' '.join(argv)}` not run: "
@@ -14237,6 +14452,8 @@ class RunLoop:
                     except subprocess.TimeoutExpired:
                         log_file.write(f"→ timed out after {GATE_TIMEOUT}s\n")
                         returncode = None
+            if returncode is not None and kc_outcome(returncode) == "red":
+                self._wrap_up_kill_check(root, argv, began, log_path, label)
             key = gate_cmd_key(argv)
             counts = (_test_counts(log_path, component=key and key[0],
                                    repo=root.name)
@@ -14266,6 +14483,26 @@ class RunLoop:
         self.log(f"{label} gate #{n} → {GATE_OUTCOME_LABELS[outcome]} "
                  f"({duration_s}s) {tail[:120]}")
         return outcome != "red", str(log_path)
+
+    def _wrap_up_kill_check(self, root: Path, argv: list[str], since: datetime,
+                            log_path: Path, label: str) -> None:
+        """Bail `service_oom_killed`, with no phase, where a container's kill
+        cut the red wrap-up gate command `argv` in `root` short — begun at
+        `since`, its output in `log_path` (`killed_containers`, AIWF-259).
+        kc not answering is a warning, and only the log is read."""
+        cmd = " ".join(argv)
+        kills = killed_containers(
+            since, log_path,
+            warn=lambda why: self.log(
+                f"warning: {label} the red `{cmd}` in {root.name} not checked "
+                f"for a service killed for memory — {why}"))
+        if not kills:
+            return
+        self.log(f"{label} {_join([kill_text(k) for k in kills])} while "
+                 f"`{cmd}` ran in {root.name} — the environment's, not the "
+                 "commits': the run stops for the operator")
+        raise oom_killed_bailout(None, kills, f"`{cmd}` in {root}", log_path,
+                                 self.repo_root)
 
     def _wrap_up_gate_exec(self, argv: list[str], cwd: Path, log_file) -> int:
         """One wrap-up gate command — the seam the wrap-up's tests replace."""

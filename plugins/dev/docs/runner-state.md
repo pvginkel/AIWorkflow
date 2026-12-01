@@ -40,7 +40,9 @@ row that ran also lists the files it kept (`artifacts`) and the tests its log co
 runner's count, read with the labeller's `kc_test_counts`; absent where none did, and on a row
 kept before 0.10.84, when the driver began counting them, t17-labeller-2.md D7), and a red one its single re-run
 (`rerun`: `outcome` — `green`, `red`, `nothing_ran`, `unrunnable` or `timeout` — `log`,
-`duration_s`, `artifacts`), which marks it reproduced or flaky and never changes its outcome — the
+`duration_s`, `artifacts`), which marks it reproduced or flaky and never changes its outcome; a
+red one a container's death explains has `killed` instead of a re-run (`name`, `kind` — `service`
+or `tool` — and `memoryLimit`, null for a tool, AIWF-259) — the
 sweep's own `outcome` (red on any red row, else green on any green row, else `nothing_ran`) and
 `green`, and the exact `commits` it ran on — reused while every swept HEAD matches, re-run
 otherwise), `gate_greens` (each `kc project` command a driver gate ran green or with nothing
@@ -402,7 +404,7 @@ document; `wait` prints each as an `attach:` line.
 | `prerun_action` | ✓ | at startup, fresh or `--resume`, before the run's actions owed before it were all met: one whose check fails, struck or not, or one without a check the driver can run that nobody struck ([run-loop.md](run-loop.md) § Protocol invariants) |
 | `missing_tools` | ✓ | a Target repo's manifest calls a `cexec <tool>` this environment does not run — at startup, fresh or `--resume`, or at a phase gate that meets it mid-run; the details name the tools and the `- use:` lines ([run-loop.md](run-loop.md) § Protocol invariants) |
 | `missing_services` | ✓ | the host's own `.kubecoder/config.yaml` declares a service this environment does not run, at startup, fresh or `--resume` (another Target repo's are never read: a red gate there goes to its test-fixer and fix round, both told of them); the details name the services and the `services:` lines ([run-loop.md](run-loop.md) § Protocol invariants) |
-| `service_oom_killed` | ✓ | a phase-gate command went red while `kc env describe` says a service the pod runs was `OOMKilled` after the command or run began; no fix round is spent, and the details name the service, its memory limit and the `resources:` line ([run-loop.md](run-loop.md) § Protocol invariants) |
+| `service_oom_killed` | ✓ | a phase-gate, doc-gate or wrap-up-gate command went red while `kc env describe` says a service the pod runs was `OOMKilled` after the command began, or while cexec lost its tool container; no fix round is spent, and the details name each container, a service's memory limit and the `resources:` line ([run-loop.md](run-loop.md) § Protocol invariants) |
 | `target_not_cloned` | – | a pending phase's `Target:` is a repo path the environment's `.kubecoder/config.yaml` declares and the pod has not cloned — the plan is fine, so no session is nudged; the details name each such phase and the fix: `kc env restart`, or a clone plus `kc project setup` ([run-loop.md](run-loop.md) § The plan is the queue) |
 | `blocked` | – | an agent reported `blocked`, or a protocol failure after the nudge |
 | `gate_red` | – | the gate stayed red through the gate-fix cap (three rounds, each a measurement, the test-fixer and, on its `issues`, an executor round), or at merge |

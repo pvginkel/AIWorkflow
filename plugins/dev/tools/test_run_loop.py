@@ -16782,9 +16782,9 @@ def test_the_oom_bail_names_the_kill_the_command_and_the_fix():
     assert (ask["kind"], ask["headline"]) \
         == ("action", "Give postgres more memory")
     assert ask["body"] == bail.details
-    assert ask["check"] == ("each service named runs under a memory limit "
-                            "above the one it was killed at (`kc env "
-                            "describe`)")
+    assert ask["check"] == ("each service or tool container named runs "
+                            "under a memory limit above the one it was "
+                            "killed at (`kc env describe`)")
     # two services, one with no limit kc names
     two = run_loop.oom_killed_bailout(
         "2", [OOM_KILL, {"name": "s3storage", "memoryLimit": None,
@@ -16811,14 +16811,15 @@ def test_the_oom_question_document_renders():
             slice_dir / "phases" / "P2" / "gate_r1.log", Path(tmp))
         doc = run_loop.render_question_document(slice_dir, bail, None).read_text()
         assert (slice_dir / "asks" / "1-service-oom-killed.md").exists()
-        assert "Slice 036: a service killed for memory" in doc
-        assert ("The run of slice 036 stopped in P2 on a service killed for "
-                "memory while the gate ran. The run resumes in the "
-                "environment once the service has the memory, and the gate "
+        assert "Slice 036: a container killed for memory" in doc
+        assert ("The run of slice 036 stopped in P2 on a container killed "
+                "for memory while a gate ran. The run resumes in the "
+                "environment once the container has the memory, and the gate "
                 "it killed runs again.") in doc
         assert "## Give postgres more memory\n" in doc
-        assert ("```action id=A1\ncheck: each service named runs under a "
-                "memory limit above the one it was killed at") in doc
+        assert ("```action id=A1\ncheck: each service or tool container "
+                "named runs under a memory limit above the one it was killed "
+                "at") in doc
         # raised with no ask of its own, the reason puts one
         bare = run_loop.Bailout("service_oom_killed", phase="2",
                                 question=True, details="postgres OOMKilled")
@@ -16875,9 +16876,9 @@ def test_a_red_phase_gate_while_a_service_was_oom_killed_bails_without_a_fix_rou
             == ("gate", 0, 1)
         assert "## Give postgres more memory\n" \
             in Path(bail["document"]).read_text()
-        assert ("[P1] postgres OOMKilled while `kc project test --project "
-                "app` ran — the environment's, not the code's: no fix round"
-                ) in (slice_dir / "log.txt").read_text()
+        assert ("[P1] postgres OOMKilled at 1Gi while `kc project test "
+                "--project app` ran — the environment's, not the code's: no "
+                "fix round") in (slice_dir / "log.txt").read_text()
         assert "server closed the connection unexpectedly" in log.read_text()
 
         killed = (datetime.now(run_loop.UTC) - timedelta(minutes=5))
@@ -17009,6 +17010,592 @@ def test_the_drivers_gate_command_asks_for_an_oom_kill_only_on_a_kc_red():
         since, = asked
         assert since.tzinfo is not None
         assert before <= since <= datetime.now(run_loop.UTC)
+
+
+# -- a tool container lost, and the gates beyond the phase gate (AIWF-259) ------
+#
+# PilotApp slice 066's sweep row read `PilotApp/frontend test → RED
+# (reproduced)` when the modern-app tool container had died at its 8Gi limit:
+# the loop-tail sweep, the doc gate and the wrap-up gate never asked, and kc
+# keeps no termination for a tool container — cexec's lost-connection line at
+# the end of the command's output is its one sign. Every gate now reads both,
+# and a killed sweep row names the kill and is not re-run.
+
+LOST_LINE = ("cexec: the connection to the modern-app tool container was lost "
+             "while the command was running (EOF); the loss was abrupt and "
+             "the command's exit is not known\n")
+TOOL_KILL = {"name": "modern-app", "kind": "tool", "memoryLimit": None,
+             "finishedAt": None}
+
+
+def test_lost_tool_reads_cexecs_lost_connection_line_only():
+    with tempfile.TemporaryDirectory() as tmp:
+        log = Path(tmp) / "gate.log"
+        log.write_text("> vitest run\n 3 failed\n" + LOST_LINE)
+        assert run_loop.lost_tool(log) == "modern-app"
+        # read from where this command began: an earlier command's line is
+        # not this one's
+        start = log.stat().st_size
+        with open(log, "a") as f:
+            f.write("$ kc project build\nbuild failed\n")
+        assert run_loop.lost_tool(log, start) is None
+        # what else a test's output may say is no lost tool container
+        for text in ('cexec: tool "modern-app" is not available\n',
+                     "psycopg.OperationalError: server closed the connection "
+                     "unexpectedly\n",
+                     "Error: the connection to the database was lost while "
+                     "the command was running\n",
+                     "cexec: the connection to the modern-app sidecar was "
+                     "lost\n"):
+            log.write_text(text)
+            assert run_loop.lost_tool(log) is None, text
+        assert run_loop.lost_tool(Path(tmp) / "absent.log") is None
+
+
+def test_killed_containers_reads_the_services_and_the_lost_tool():
+    with tempfile.TemporaryDirectory() as tmp:
+        log = Path(tmp) / "gate.log"
+        log.write_text("npm test\n" + LOST_LINE)
+        since = datetime.now(run_loop.UTC) - timedelta(seconds=5)
+        services = [oom_entry(kc_time(datetime.now(run_loop.UTC)),
+                              limit="512Mi"),
+                    oom_entry(kc_time(since - timedelta(hours=1)),
+                              name="earlier")]
+        with describing(services):
+            kills = run_loop.killed_containers(since, log)
+        assert kills == [
+            {"name": "postgres", "kind": "service", "memoryLimit": "512Mi",
+             "finishedAt": services[0]["lastTermination"]["finishedAt"]},
+            TOOL_KILL]
+        # kc not answering loses the services alone, and says why
+        warned = []
+        with describing(KC_DOWN):
+            assert run_loop.killed_containers(since, log,
+                                              warn=warned.append) \
+                == [TOOL_KILL]
+            assert run_loop.killed_containers(since, log) == [TOOL_KILL]
+        assert warned == [str(KC_DOWN)]
+        # neither: no kill
+        log.write_text("1 failed\n")
+        with describing([]):
+            assert run_loop.killed_containers(since, log) == []
+
+
+def test_the_oom_bail_for_a_lost_tool_and_for_a_service_beside_it():
+    host = Path("/work/App")
+    log = Path("/work/AppSpecs/slices/066_x/sweeps/r1/App_frontend_test.log")
+    bail = run_loop.oom_killed_bailout(
+        None, [TOOL_KILL], "`kc project test`", log, host)
+    assert (bail.reason, bail.phase, bail.question) \
+        == ("service_oom_killed", None, True)
+    assert bail.details == (
+        "the gate went red while a tool container this environment runs was "
+        f"lost mid-run, during `kc project test` (output in {log}):\n"
+        "- modern-app — the `modern-app` tool container was lost mid-run "
+        "(cexec's connection to it dropped); kc reports no termination for a "
+        "tool container, so neither its limit nor the time is named here, but "
+        "`kc env describe` names a tool container that restarted and why\n"
+        "A tool container lost mid-run ends every command running in it, "
+        "which reads in the log like a regression, but no change to the code "
+        "can fix it, so the run spends no fix round on it. Give modern-app "
+        "more memory: `resources: {limits: {memory: <more>}}` on its `- use: "
+        "modern-app` entry under `tools:` in /work/App/.kubecoder/config.yaml "
+        "(a bare `- modern-app` entry becomes `- use: modern-app` with that "
+        "block; `limits.memory` is required), then `kc env restart`. The "
+        "restart ends every session in the environment, so this is the "
+        "operator's; relaunch with --resume once modern-app runs with the "
+        "memory, and the gate runs again.")
+    assert "a service" not in bail.details
+    ask, = bail.asks
+    assert ask["headline"] == "Give modern-app more memory"
+    assert ask["check"].startswith("each service or tool container named")
+    # a service beside it: containers, each under its own list
+    mix = run_loop.oom_killed_bailout(
+        "3", [{**OOM_KILL, "kind": "service"}, TOOL_KILL], "`kc project test`",
+        log, host)
+    assert mix.phase == "3"
+    assert mix.details.startswith(
+        "the gate went red while containers this environment runs were killed "
+        "for memory or lost mid-run, during `kc project test`")
+    assert "- postgres — OOMKilled at its 1Gi memory limit, at " in mix.details
+    assert "- modern-app — the `modern-app` tool container was lost" \
+        in mix.details
+    assert ("A service killed mid-run drops every connection the suite holds "
+            "and a tool container lost mid-run ends every command running in "
+            "it, which reads") in mix.details
+    assert ("Give postgres and modern-app more memory: `resources: {limits: "
+            "{memory: <more>}}` on each one's `- use: <name>` entry under "
+            "`services:` for a service and `tools:` for a tool container in "
+            "/work/App/.kubecoder/config.yaml") in mix.details
+    assert "once postgres and modern-app run with the memory" in mix.details
+    assert mix.asks[0]["headline"] == "Give postgres and modern-app more memory"
+    # two tool containers
+    two = run_loop.oom_killed_details(
+        [TOOL_KILL, {**TOOL_KILL, "name": "node"}], "`kc project test`", log,
+        host)
+    assert two.startswith("the gate went red while tool containers this "
+                          "environment runs were lost mid-run")
+    assert "entry under `tools:` in" in two
+
+
+class LostToolLoop(KcExitLoop):
+    """KcExitLoop whose red phase-gate commands end on cexec's line for the
+    modern-app tool container, lost while they ran."""
+
+    def _gate_exec(self, argv, cwd, log_file):
+        rc_ = super()._gate_exec(argv, cwd, log_file)
+        if rc_ == 1 and not self._sweeping:
+            log_file.write(LOST_LINE)
+        return rc_
+
+
+def test_a_red_phase_gate_whose_tool_container_was_lost_bails_without_a_fix_round():
+    for services in ([], KC_DOWN):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, repo = make_slice(tmp)
+            r = LostToolLoop(slice_dir, [V["exec_done"]], repo_root=repo,
+                             gate_rcs=[1])
+            with describing(services):
+                assert run_to_exit(r) == 4
+            assert not r.script and len(r.spawned) == 1, "no fix round"
+            bail = json.loads((slice_dir / "bailout.json").read_text())
+            assert (bail["reason"], bail["question"], bail["phase"]) \
+                == ("service_oom_killed", True, "1")
+            assert ("the gate went red while a tool container this "
+                    "environment runs was lost mid-run, during `kc project "
+                    "test --project app`") in bail["details"]
+            assert "under `tools:` in" in bail["details"]
+            ps = load_state(slice_dir)["phases"]["1"]
+            assert (ps["stage"], ps["gate_fix_rounds"]) == ("gate", 0)
+            narration = (slice_dir / "log.txt").read_text()
+            assert ("[P1] modern-app tool container lost mid-run while `kc "
+                    "project test --project app` ran — the environment's, not "
+                    "the code's: no fix round") in narration
+            # kc not answering loses only the services: the log still names
+            # the tool
+            assert (("warning: [P1] the red gate not checked for a service "
+                     "killed for memory") in narration) \
+                is isinstance(services, Exception)
+
+
+def test_a_lost_tool_on_the_merge_base_is_no_measurement():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r = ScriptedLoop(slice_dir, [], repo_root=repo)
+        target = types.SimpleNamespace(gate_cwd=repo, git_root=repo)
+        log_path = Path(tmp) / "base.log"
+
+        def lost(argv, cwd, log_file):
+            log_file.write(LOST_LINE)
+            return 1
+
+        r._base_exec = lost
+        with open(log_path, "w") as log_file:
+            assert r._base_cmd("kc project test", target, "abc123", log_file,
+                               log_path) == "oom_killed"
+        assert ("on the merge base: cut short by a service killed for memory "
+                "or a tool container lost") in log_path.read_text()
+        r._base_exec = lambda argv, cwd, log_file: 1
+        with open(log_path, "w") as log_file:
+            assert r._base_cmd("kc project test", target, "abc123", log_file,
+                               log_path) == "red"
+
+
+class SweepPrintsLoop(SweepRunLoop):
+    """SweepRunLoop whose sweep runs print `prints[(component, verb)]` after
+    their exit line, the phase gate's printing nothing more; `services` is
+    the describe's answer for `describing(lambda: loop.services)`."""
+
+    def __init__(self, slice_dir, script, prints=None, **kw):
+        super().__init__(slice_dir, script, **kw)
+        self.prints = dict(prints or {})
+        self.services = []
+
+    def _gate_exec(self, argv, cwd, log_file):
+        rc_ = super()._gate_exec(argv, cwd, log_file)
+        if self._sweeping and (text := self.prints.get((argv[4], argv[2]))):
+            log_file.write(text)
+        return rc_
+
+
+def kills_postgres(loop, limit="512Mi"):
+    """A sweep step: postgres is OOM-killed at `limit` while the suite runs,
+    and the suite goes red."""
+    def step():
+        loop.services = [oom_entry(kc_time(datetime.now(run_loop.UTC)),
+                                   limit=limit)]
+        return 1
+    return step
+
+
+def test_a_sweep_row_a_service_kill_cut_short_names_it_and_is_not_rerun():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r = SweepPrintsLoop(slice_dir, [], repo_root=repo)
+        r.sweep_steps[(PROJECT, "test")] = [kills_postgres(r), 1]
+        asked = []
+        with describing(lambda: r.services, asked):
+            sweep, out = run_sweep(r, repo)
+        test_argv = ["kc", "project", "test", "--project", PROJECT]
+        assert r.sweep_argvs.count(test_argv) == 1, "no re-run"
+        assert asked == ["services"], "only the red row asked"
+        row = sweep_row(sweep, PROJECT)
+        assert row["outcome"] == "red" and sweep["outcome"] == "red"
+        assert row["killed"] == [{"name": "postgres", "kind": "service",
+                                  "memoryLimit": "512Mi"}]
+        assert "rerun" not in row and row["artifacts"] == []
+        assert (f"gate sweep r1 → RED (repo/{PROJECT} test (postgres OOMKilled "
+                "at 512Mi))") in out
+        assert (f"[sweep] repo/{PROJECT} test → RED: postgres OOMKilled at "
+                "512Mi (") in (slice_dir / "log.txt").read_text()
+        block = r._sweep_block(sweep, "GREEN-STANCE", "RED-STANCE")
+        assert (f"  - {PROJECT} test → RED: postgres OOMKilled at 512Mi — "
+                f"{row['log']}\n") in block
+        assert run_loop.SWEEP_KILLED_NOTE in block
+        assert "A flaky row is still RED" not in block.replace("\n", " ")
+        assert r._flake_rows(sweep) == []
+        # where kc names no limit, the row names none
+        r.sweep_steps[(PROJECT, "test")] = [kills_postgres(r, limit=None)]
+        with describing(lambda: r.services):
+            sweep, _ = run_sweep(r, repo)
+        assert r._row_label(sweep_row(sweep, PROJECT), "red", None) \
+            == "RED: postgres OOMKilled"
+
+
+def test_a_sweep_row_whose_tool_container_was_lost_names_it_everywhere():
+    """In a run: the row, the announce and summary, the consult's and the
+    test phase's sweep block with the note — and no `flake` offered."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r = SweepPrintsLoop(slice_dir, [V["exec_done"], V["review_signoff"],
+                                        *TAIL], repo_root=repo,
+                            sweep_steps={(PROJECT, "test"): [1, 1]},
+                            prints={(PROJECT, "test"): LOST_LINE})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            assert run_to_exit(r) == 0
+        test_argv = ["kc", "project", "test", "--project", PROJECT]
+        assert r.sweep_argvs.count(test_argv) == 1, "no re-run"
+        state = load_state(slice_dir)
+        row = sweep_row(state["gate_sweep"], PROJECT)
+        assert row["outcome"] == "red" and "rerun" not in row
+        assert row["killed"] == [{"name": "modern-app", "kind": "tool",
+                                  "memoryLimit": None}]
+        summary = next(h for h in state["history"]
+                       if h["role"] == "sweep")["summary"]
+        assert summary == f"repo/{PROJECT} test (modern-app tool container " \
+                          "lost mid-run)"
+        assert (f"gate sweep r1 → RED (repo/{PROJECT} test (modern-app tool "
+                "container lost mid-run))") in out.getvalue()
+        for role in ("consult", "test-agent"):
+            prompt = next(p for rl, p in r.prompts if rl == role)
+            assert (f"  - {PROJECT} test → RED: modern-app tool container "
+                    f"lost mid-run — {row['log']}") in prompt
+            assert run_loop.SWEEP_KILLED_NOTE in prompt
+            assert "A flaky row is still RED" not in prompt.replace("\n", " ")
+        consult = next(p for rl, p in r.prompts if rl == "consult")
+        assert "- `flake` — " not in consult
+        assert "answer `flake`" not in consult.replace("\n", " ")
+
+
+def test_a_killed_sweep_row_under_a_ruling_reads_the_kill():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r = ScriptedLoop(slice_dir, [], repo_root=repo)
+        row = {"repo": str(repo), "component": PROJECT, "verb": "test",
+               "outcome": "red", "green": False, "log": "t.log",
+               "killed": [{"name": "postgres", "kind": "service",
+                           "memoryLimit": "512Mi"},
+                          {"name": "modern-app", "kind": "tool",
+                           "memoryLimit": None}]}
+        both = ("RED: postgres OOMKilled at 512Mi; modern-app tool container "
+                "lost mid-run")
+        assert r._row_label(row, "red", None) == both
+        ruling = types.SimpleNamespace(why="the operator's", substitute_text="x")
+        assert r._row_label(row, "accepted", ruling) \
+            == f"{both}, accepted by ruling (the operator's)"
+        assert r._row_label(row, "waived", ruling) \
+            == f"WAIVED by ruling (ran {both}) — substitute: x (the operator's)"
+        assert r._red_name(row) == (f"repo/{PROJECT} test (postgres OOMKilled "
+                                    "at 512Mi; modern-app tool container lost "
+                                    "mid-run)")
+        # the note goes with a row the rulings leave red, and only with one
+        ruled = {"commits": {str(repo): "abc123def456"}, "results": [row]}
+        assert run_loop.SWEEP_KILLED_NOTE in r._sweep_block(ruled, "G", "R")
+        r._ruled_rows = lambda results, commits=None: [("accepted", ruling)]
+        r._report_ruling = lambda ruling, where: None
+        assert run_loop.SWEEP_KILLED_NOTE not in r._sweep_block(ruled, "G", "R")
+
+
+def test_a_sweep_red_with_no_kill_since_it_began_still_reruns():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r = SweepPrintsLoop(slice_dir, [], repo_root=repo,
+                            sweep_steps={(PROJECT, "test"): [1, 1]})
+        # a kill from before the command began is an earlier run's
+        r.services = [oom_entry(kc_time(datetime.now(run_loop.UTC)
+                                        - timedelta(hours=1)))]
+        asked = []
+        with describing(lambda: r.services, asked):
+            sweep, out = run_sweep(r, repo)
+        assert asked == ["services"]
+        row = sweep_row(sweep, PROJECT)
+        assert "killed" not in row and row["rerun"]["outcome"] == "red"
+        assert f"gate sweep r1 → RED (repo/{PROJECT} test (reproduced))" in out
+        block = r._sweep_block(sweep, "GREEN-STANCE", "RED-STANCE")
+        assert f"  - {PROJECT} test → RED (reproduced) — " in block
+        assert run_loop.SWEEP_KILLED_NOTE not in block
+        assert r._flake_rows(sweep) == [row]
+    # kc not answering: a warning, and the row as before
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r = SweepPrintsLoop(slice_dir, [], repo_root=repo,
+                            sweep_steps={(PROJECT, "test"): [1, 0]})
+        with describing(KC_DOWN):
+            sweep, _ = run_sweep(r, repo)
+        row = sweep_row(sweep, PROJECT)
+        assert "killed" not in row and row["rerun"]["outcome"] == "green"
+        assert (f"warning: [sweep] repo/{PROJECT} test's red not checked for a "
+                "service killed for memory — `kc env describe --output=json` "
+                "failed (rc=1): no pod") in (slice_dir / "log.txt").read_text()
+
+
+def lost_on_test(argv, log_file):
+    """A doc-gate run whose `kc project test` loses the modern-app tool
+    container; lint and build green."""
+    if argv[2] != "test":
+        return 0
+    log_file.write("> vitest run\n" + LOST_LINE)
+    return 1
+
+
+def test_a_doc_gate_red_whose_container_was_killed_bails_for_the_operator():
+    for kill in ("tool", "service"):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, repo = make_slice(tmp)
+            loop = RunLoop(slice_dir, resume=False)
+            loop.repo_root = repo
+            loop.state = {"history": []}
+            services = []
+            if kill == "tool":
+                loop._doc_gate_exec = lost_on_test
+            else:
+                def kills(argv, log_file, _s=services):
+                    if argv[2] != "test":
+                        return 0
+                    _s.append(oom_entry(kc_time(datetime.now(run_loop.UTC))))
+                    return 1
+                loop._doc_gate_exec = kills
+            with describing(lambda _s=services: _s):
+                try:
+                    loop._run_doc_gate({"gate_runs": 0})
+                except Bailout as e:
+                    bail = e
+                else:
+                    raise AssertionError("a killed doc gate must bail")
+            assert (bail.reason, bail.phase, bail.question) \
+                == ("service_oom_killed", None, True)
+            log_path = slice_dir / "doc_gate_r1.log"
+            assert f"during `kc project test` (output in {log_path})" \
+                in bail.details
+            said = ("modern-app tool container lost mid-run" if kill == "tool"
+                    else "postgres OOMKilled at 1Gi")
+            assert (f"[doc-phase] {said} while `kc project test` ran — the "
+                    "environment's, not the docs': the run stops for the "
+                    "operator") in (slice_dir / "log.txt").read_text()
+            assert f"→ RED: {said} — " in log_path.read_text()
+    # an accept ruling over the red: accepted, and kc is never asked
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        loop = RunLoop(slice_dir, resume=False)
+        loop.repo_root = repo
+        loop.state = {"history": []}
+        accept = types.SimpleNamespace(why="the operator's")
+        loop._covering = lambda rulings, root, component: (
+            accept if rulings else None)
+        loop._report_ruling = lambda ruling, where: None
+        loop._doc_gate_exec = lost_on_test
+        asked = []
+        with open(slice_dir / "g.log", "w") as log_file, \
+                describing([], asked):
+            assert loop._doc_gate_cmd(
+                ["kc", "project", "test", "--project", PROJECT], "test",
+                PROJECT, [(types.SimpleNamespace(kind="accept", verb="test"),
+                           None)], log_file, slice_dir / "g.log") == "accepted"
+        assert asked == []
+
+
+class RealDocGateLoop(ScriptedLoop):
+    """ScriptedLoop running the driver's own doc gate, its kc runs scripted
+    by `doc_exec(argv, log_file) → rc` (all green when None); each command
+    run is in `doc_exec_calls`."""
+
+    _run_doc_gate = RunLoop._run_doc_gate
+
+    def __init__(self, slice_dir, script, doc_exec=None, **kw):
+        super().__init__(slice_dir, script, **kw)
+        self.doc_exec = doc_exec
+        self.doc_exec_calls = []
+
+    def _doc_gate_exec(self, argv, log_file):
+        self.doc_exec_calls.append(" ".join(argv))
+        return self.doc_exec(argv, log_file) if self.doc_exec else 0
+
+
+ALL_DOC_GATE = ["kc project lint", "kc project build", "kc project test"]
+
+
+def test_a_killed_doc_gate_bails_with_no_nudge_and_the_resume_runs_it_again():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r = RealDocGateLoop(slice_dir, [V["exec_done"], V["review_signoff"],
+                                        *TAIL], repo_root=repo,
+                            doc_exec=lost_on_test)
+        nudges = []
+        r._nudge = lambda *a, **kw: nudges.append(a)
+        assert run_to_exit(r) == 4
+        assert not r.script and nudges == [], "no nudge of the writer"
+        assert r.doc_exec_calls == ALL_DOC_GATE
+        bail = json.loads((slice_dir / "bailout.json").read_text())
+        assert (bail["reason"], bail["phase"]) == ("service_oom_killed", None)
+        assert "## Give modern-app more memory\n" \
+            in Path(bail["document"]).read_text()
+        ds = load_state(slice_dir)["doc_phase"]
+        assert (ds["stage"], ds["nudges"], ds["gate_runs"]) == ("gate", 0, 1)
+        assert not pushes(r)
+
+        # the operator gave it the memory: the resume runs the gate again
+        r2 = RealDocGateLoop(slice_dir, [], resume=True, repo_root=repo)
+        r2.fake_git.branches.add(DOCS)
+        assert run_to_exit(r2) == 0
+        assert r2.doc_exec_calls == ALL_DOC_GATE
+        ds = load_state(slice_dir)["doc_phase"]
+        assert (ds["stage"], ds["nudges"], ds["gate_runs"]) == ("done", 0, 2)
+        assert (str(repo), "main") in pushes(r2)
+
+
+class LostWrapGateLoop(ScriptedLoop):
+    """ScriptedLoop whose red wrap-up gate commands end on cexec's line for
+    the modern-app tool container, lost while they ran."""
+
+    def _wrap_up_gate_exec(self, argv, cwd, log_file):
+        rc_ = super()._wrap_up_gate_exec(argv, cwd, log_file)
+        if rc_:
+            log_file.write(LOST_LINE)
+        return rc_
+
+
+def resume_wrap_up(r, slice_dir, repo, *roots, loop=ScriptedLoop, **kw):
+    """The resume after a stop inside the wrap-up, on the ref model `r` left:
+    the wrap-up's session commits again."""
+    r2 = loop(slice_dir, [], resume=True, repo_root=repo,
+              wrap_ups=[(WRAP_DONE, wrap_up_fixes(repo, *roots))], **kw)
+    for name in ("refs", "parents", "branch_at", "dirty_roots",
+                 "spec_head", "specs_committed", "spec_snapshots"):
+        setattr(r2.fake_git, name, getattr(r.fake_git, name))
+    for sha in ("w1", "sw1"):
+        r2.fake_git.parents.pop(sha, None)
+    return r2
+
+
+def assert_stopped_in_the_wrap_up(slice_dir):
+    """The wrap-up stopped for the operator, neither left out nor decided."""
+    bail = json.loads((slice_dir / "bailout.json").read_text())
+    assert (bail["reason"], bail["phase"], bail["question"]) \
+        == ("service_oom_killed", None, True)
+    state = load_state(slice_dir)
+    assert state["doc_phase"]["stage"] == "wrap-up"
+    assert state["wrap_up"]["outcome"] is None, "not left out"
+    assert not left_out_event(slice_dir)
+    assert ("[wrap-up] stopped for the operator, not left out"
+            in (slice_dir / "log.txt").read_text())
+    return bail
+
+
+def test_a_killed_wrap_up_sibling_gate_bails_and_the_resume_starts_it_over():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo, sib = sibling_phase_slice(tmp)
+        plant_waiting(slice_dir)
+        r = LostWrapGateLoop(slice_dir, wrap_script(repo, sib), repo_root=repo,
+                             wrap_ups=[(WRAP_DONE, wrap_up_fixes(repo, sib))],
+                             wrap_gates=[False])
+        assert run_to_exit(r) == 4
+        bail = assert_stopped_in_the_wrap_up(slice_dir)
+        assert (f"lost mid-run, during `kc project test` in {sib} (output in "
+                f"{slice_dir / 'wrap_up_gate_r1.log'})") in bail["details"]
+        # one run, no second: the same tree meets the same limit; the
+        # sibling's tree back on its base, nothing landed
+        assert len(r.wrap_gate_calls) == 1 and r.doc_gate_calls == []
+        calls = [(str(root), c) for root, c in r.fake_git.calls]
+        gated = calls.index((str(sib), ("checkout", WRAP)))
+        assert (str(sib), ("checkout", "main")) in calls[gated:]
+        assert r.fake_git.refs[str(sib)]["main"] == "s0"
+        assert r.fake_git.refs[str(repo)]["main"] == "m0"
+        assert ("[wrap-up] modern-app tool container lost mid-run while `kc "
+                "project test` ran in Sibling — the environment's, not the "
+                "commits': the run stops for the operator") \
+            in (slice_dir / "log.txt").read_text()
+
+        r2 = resume_wrap_up(r, slice_dir, repo, sib)
+        assert run_to_exit(r2) == 0
+        assert len(r2.wrap_up_sessions) == 1
+        assert "the stage starts again from a clean slate" \
+            in (slice_dir / "log.txt").read_text()
+        assert load_state(slice_dir)["wrap_up"]["outcome"] == "landed"
+        assert r2.fake_git.refs[str(sib)]["main"] == "sw1"
+        assert r2.fake_git.refs[str(repo)]["main"] == "w1"
+
+
+def test_a_killed_wrap_up_doc_gate_bails_and_the_resume_starts_it_over():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        plant_waiting(slice_dir)
+        r = RealDocGateLoop(slice_dir, wrap_script(repo), repo_root=repo,
+                            wrap_ups=[(WRAP_DONE, wrap_up_fixes(repo))],
+                            doc_exec=lost_on_test)
+        assert run_to_exit(r) == 4
+        assert_stopped_in_the_wrap_up(slice_dir)
+        # one run of the doc gate, on the wrap-up branch, and the tree back
+        # on the doc branch
+        assert r.doc_exec_calls == ALL_DOC_GATE
+        calls = [c for root, c in r.fake_git.calls if str(root) == str(repo)]
+        gated = calls.index(("checkout", WRAP))
+        assert ("checkout", DOCS) in calls[gated:]
+        assert r.fake_git.refs[str(repo)]["main"] == "m0"
+
+        r2 = resume_wrap_up(r, slice_dir, repo, loop=RealDocGateLoop)
+        assert run_to_exit(r2) == 0
+        assert len(r2.wrap_up_sessions) == 1
+        assert r2.doc_exec_calls == ALL_DOC_GATE, "the gate stage took it"
+        assert load_state(slice_dir)["wrap_up"]["outcome"] == "landed"
+        assert r2.fake_git.refs[str(repo)]["main"] == "w1"
+
+
+def test_a_killed_fixes_pass_gate_leaves_the_fixes_out_with_the_kill():
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        w = fixes_world(tmp, plant=lambda w: ruled_fix(w.slice_dir, "a page"))
+        before = sh(w.repo, "rev-parse", "main")
+
+        class Loop(FixesLoop):
+            _run_doc_gate = RunLoop._run_doc_gate
+
+            def _doc_gate_exec(self, argv, log_file):
+                return lost_on_test(argv, log_file)
+
+        r = Loop(w.slice_dir, [], repo_root=w.repo,
+                 wrap_ups=[(FIXES_DONE, fix_in(w.repo, "B1"))])
+        assert fixes_to_exit(r) == 0
+        assert sh(w.repo, "rev-parse", "main") == before
+        assert sh(w.repo, "rev-parse", "origin/main") == before
+        fx = load_state(w.slice_dir)["fixes"]
+        reason = " ".join(fx["reason"].split())
+        assert reason.startswith("the gate went red while a tool container "
+                                 "this environment runs was lost mid-run, "
+                                 "during `kc project test`"), reason
+        assert "Give modern-app more memory" in reason
+        assert not (w.slice_dir / "bailout.json").exists()
 
 
 # -- the run-start setup -------------------------------------------------------

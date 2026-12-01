@@ -4,6 +4,41 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-01 — the kill check covers the sweep, the doc gate, the wrap-up gate and tool containers (v0.10.113)
+
+AIWF-259 comes from two Fieldnotes reports from PilotApp, dated 2026-11-23. In PilotApp slice 066
+the loop-tail sweep handed the completion consult `PilotApp/frontend test → RED (reproduced)` as a
+failing suite. No test had failed: the modern-app tool container had died at its 8Gi limit, and
+both runs ended on cexec's line `the connection to the modern-app tool container was lost while
+the command was running`. AIWF-139 (0.10.61) checked for a kill only in the phase gate, and only
+for services. The operator ruled the fix on 2026-11-26 and confirmed its readings on 2026-12-01.
+
+`kc env describe` reports no last termination for a tool container. So a tool's row says that the
+container was lost, not that memory killed it, nor at what limit.
+
+- **`tools/run_loop.py`**:
+  - **Reading a kill.** `lost_tool` reads cexec's lost-connection line from a command's output.
+    `killed_containers` returns the services kc says were OOM-killed since the command began,
+    plus the tool container that line names. Where kc does not answer, the tool is still read
+    from the log.
+  - **The gates.** The phase gate, the migration check, the doc gate (`_doc_gate_cmd`) and the
+    wrap-up's gates (`_wrap_up_sibling_gate`, and its primary run through the doc gate) bail
+    `service_oom_killed` on either kind of kill. The bail's details and ask name a tool
+    container's entry under `tools:`.
+  - **The wrap-up.** `_wrap_up` lets that one bail past, as it does an interrupt: no leave-out,
+    and the resume starts the stage over. The fixes pass leaves its fixes out, with the kill as
+    the reason.
+  - **The sweep.** A red row with a kill keeps `killed`, is not re-run, and reads
+    `RED: <name> OOMKilled at <limit>` or `RED: <tool> tool container lost mid-run`.
+    `SWEEP_KILLED_NOTE` tells the completion consult and the test phase that it is no test
+    failure and that the memory is the operator's. `flake` is not offered while such a row
+    stands.
+  - **The merge base.** In a red gate's measurement, a lost tool makes the run `oom_killed`.
+- **`docs/run-loop.md`**: § Protocol invariants covers both kinds of kill and every gate.
+  § After the last phase covers the sweep row and the wrap-up's pass-through.
+- **`docs/runner-state.md`**: covers the sweep row's `killed` and the wider
+  `service_oom_killed` row.
+
 ## 2026-11-30 — the dispatch line names `show` beside `list` (v0.10.112)
 
 AIWF-258 comes from one Fieldnotes report from AIWorkflow, dated 2026-11-23. A completion consult

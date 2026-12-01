@@ -259,8 +259,9 @@ whole plan is a feature of the review, not a cost. Then:
   recorded commit+log and stated in the reviewer's dispatch so the review never re-runs the
   suite; the claim covers a lint only where one ran. A red gate is measured, goes to the test-fixer,
   and only what that hands back spawns an executor fix round (*A red gate is measured first*, below;
-  cap 3 gate-fix rounds, then `gate_red` bails). A red while a service the pod runs was OOM-killed
-  takes no round: it bails `service_oom_killed` (§ Protocol invariants). A gate kc says **ran
+  cap 3 gate-fix rounds, then `gate_red` bails). A red while a service the pod runs was OOM-killed,
+  or a tool container was lost mid-command, takes no round: it bails `service_oom_killed`
+  (§ Protocol invariants). A gate kc says **ran
   nothing** (exit 3: the target defines no tests) is neither: the phase proceeds as with no
   gate, no green is recorded, and the reviewer is told the target defines no tests, so the
   state is unverified. A `gate` ruling in the plan waives the gate outright (§ After the last
@@ -324,8 +325,9 @@ whole plan is a feature of the review, not a cost. Then:
   the commit before the phase's work, checked out detached in the phase's tree, the branch checked
   back out after, its output in `phases/P<id>/measure_r<N>_base.log`. The spec check and the
   migration check have no run there: what they check is the phase's diff, so their red is the
-  phase's. A base that cannot be checked out, a component it has not got, a missing tool or a
-  service killed for memory is no measurement (`not_run`, `unrunnable`, `oom_killed`), never an
+  phase's. A base that cannot be checked out, a component it has not got, a missing tool, a
+  service killed for memory or a tool container lost is no measurement (`not_run`, `unrunnable`,
+  `oom_killed`), never an
   older red. The round's record is in `measurements`, with the sentences the test-fixer and the
   executor round read: for each red command, how many of its two runs on the tree went red, how it
   fared on the base, and whose red that makes it.
@@ -466,13 +468,16 @@ whole plan is a feature of the review, not a cost. Then:
   (reproduced)` or `RED (flaky: passed on re-run)` — a flaky row is reported, never dropped: one
   apparent flake was a real bug in a template's test setup. kc takes no extra arguments,
   so the rerun is the whole component, not `--lf` or `--last-failed`; a rerun that times out is
-  its outcome, not a bail. Lint, build and waived rows are not rerun. The completion consult and the test phase both receive
+  its outcome, not a bail. Lint, build and waived rows are not rerun, and neither is a red that a
+  container's death explains: its row names the container (§ Protocol invariants). The
+  completion consult and the test phase both receive
   it as deterministic fact — green suites are not re-run by agents — under one principle, stated
   in both dispatches with no special cases: **a branch whose gates are red is not pushed**. A
   red sweep is the consult's to act on — append a fixing phase, or bail with the question — and
   deliberately not driver-enforced. A red that is a flake or a test race — the tests' own
   timing, order or shared state, not the product — owes no phase: where every red row is a
-  `test` row the consult may answer `flake`, and the test-fixer takes it (below). The incident this front-loads: a known-red docs build
+  `test` row, none of them a container's death, the consult may answer `flake`, and the
+  test-fixer takes it (below). The incident this front-loads: a known-red docs build
   "owed to the doc phase" was answered `complete`, pushed by the test phase, and failed
   in CI — a spent test session and a failed build for a fact knowable at loop-tail entry. The
   sweep runs before the devlock is taken, so its minute never extends the hold.
@@ -726,7 +731,9 @@ whole plan is a feature of the review, not a cost. Then:
   before — and in a project that runs no doc phase, which would have completed over that red
   without a wrap-up, the run completes. An account session limit is waited out and the session
   redispatched, as for every role; an interrupt is an interrupt, and the resume starts the
-  stage again from a clean slate. The session leaves its `history` row whatever its outcome.
+  stage again from a clean slate. A gate's `service_oom_killed` (§ Protocol invariants) is the
+  one bail the stage lets past, the same way: the memory is the operator's, and the doc gate
+  after a leave-out would meet the same limit. The session leaves its `history` row whatever its outcome.
 
 **The generation bar** terminates the append loop: the first follow-up generation appends only
 work the plan *owes* and no phase delivered — a requirement, ruling or acceptance criterion left
@@ -1131,25 +1138,42 @@ hint names none. What it takes is the measurement, and at most a fixer and a fix
 without its `postgres` and `s3storage`, setup and tests failed on `localhost:5432` and `:9000`,
 and the run stopped on the writer's `blocked`.
 
-**A service killed for memory stops the gate, not the code.** A service the pod runs, killed
+**A container killed for memory stops the gate, not the code.** A service the pod runs, killed
 for memory mid-suite, drops every connection the suite holds, and the red it leaves reads like a
-regression. Unlike a service the pod lacks, it leaves a trace: `kc env describe` gives each
-service's last termination (`reason`, `exitCode`, `finishedAt`) and its memory limit. So when a
-phase-gate command goes red — a kc command or the migration check, never the spec check, which
-uses no service — the driver asks kc whether a service was `OOMKilled` at or after that command
-began. If one was, the run bails `service_oom_killed` (exit 4) before a fix round is banked. The
-details name the service, the limit it was killed at, when, and the command. They also give the
-fix, which is the operator's because of the restart: `resources: {limits: {memory: …}}` on the
-service's `- use: <name>` entry under `services:` in the host's `.kubecoder/config.yaml`, then
-`kc env restart`. On the merge base, in a red gate's measurement, a kill makes that run no
-measurement (`oom_killed`) rather than a bail. A kill older than the command counts for nothing:
-`lastTermination` outlives the restart that follows it. A red is checked
-whatever its log says, because a dropped connection reads differently in each driver and
-language, and the call is one kc read. Where kc does not answer, a warning is logged and the red
-takes its fix round as before. The sweep, the doc gate and the wrap-up's gate are not checked.
-PilotApp slice 036's postgres was killed at its 512Mi limit during 4 of P2's 5 gate runs. The
-writer spent 46 to 96 minutes treating the dropped connection as a regression, and P4's gate died
-4 times in 5 before it bailed after 77 minutes. Seven kills cost about 3 hours (AIWF-139).
+regression. A tool container killed mid-command ends the command with cexec's line `the
+connection to the <tool> tool container was lost while the command was running`. Unlike a
+service the pod lacks, both leave a trace. `kc env describe` gives each service's last
+termination (`reason`, `exitCode`, `finishedAt`) and its memory limit. It gives no last
+termination for a tool container, so for a tool the trace is cexec's line alone, and the driver
+can say the tool was lost but not that memory killed it, nor at what limit. So when a gate
+command goes red — a kc command or the migration check, never the spec check, which calls no tool
+and uses no service — the driver asks kc whether a service was `OOMKilled` at or after that
+command began, and reads the command's own output for cexec's line.
+
+- **In the phase gate, the doc gate and the wrap-up's gate**, either bails `service_oom_killed`
+  (exit 4) before a fix round, a nudge to the doc-writer or a leave-out. The details name each
+  container and the command, and for a service the limit it was killed at and when. They also
+  give the fix, which is the operator's because of the restart: `resources: {limits: {memory:
+  …}}` on the container's `- use: <name>` entry, under `services:` or `tools:`, in the host's
+  `.kubecoder/config.yaml`, then `kc env restart`. The wrap-up lets the bail past as it does an
+  interrupt (§ After the last phase). The fixes pass has no question to ask: it leaves its fixes
+  out, with the kill as the reason.
+- **In the loop-tail sweep** the row stays red, is not re-run — the same tree meets the same
+  limit — and reads `RED: <name> OOMKilled at <limit>` or `RED: <tool> tool container lost
+  mid-run`. The completion consult and the test phase are told that it is no test failure and
+  that the memory is the operator's. `flake` is not offered.
+- **On the merge base**, in a red gate's measurement, a kill makes that run no measurement
+  (`oom_killed`) rather than a bail.
+
+A kill older than the command counts for nothing: `lastTermination` outlives the restart that
+follows it. A red is checked whatever its log says, because a dropped connection reads
+differently in each driver and language, and the call is one kc read. Where kc does not answer,
+a warning is logged and only cexec's line counts. PilotApp slice 036's postgres was killed at its
+512Mi limit during 4 of P2's 5 gate runs. The writer spent 46 to 96 minutes treating the dropped
+connection as a regression, and P4's gate died 4 times in 5 before it bailed after 77 minutes.
+Seven kills cost about 3 hours (AIWF-139). PilotApp slice 066's sweep handed the completion
+consult `frontend test → RED (reproduced)` when the modern-app tool container had died at its
+8Gi limit and no test had failed (AIWF-259).
 
 **The loop sets up its Target repos before the first dispatch.** At startup, fresh or `--resume`,
 right after the tool and service checks, the run loop runs a bare `kc project setup` once from the
