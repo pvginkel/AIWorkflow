@@ -295,7 +295,11 @@ class _Job:
         anchors = tuple(getattr(tie, "anchors", ()) or ())
         for stage_key in anchors:
             if hasattr(self.records, "test_runs"):
-                test_runs += self.records.test_runs(stage_key)
+                driver = self.records.test_runs(stage_key)
+                test_runs += driver
+                for t in driver:
+                    suites.setdefault(t["suite"], {"code": t["suite"],
+                                                   "name": t["suite"].replace("/", " ")})
         launches = [{"n": x.get("n"), "work_unit": self.unit_of.get(x.get("n"))}
                     for x in self.launches] if self.main else []
         labels = {

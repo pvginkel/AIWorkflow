@@ -770,6 +770,25 @@ def test_the_tool_rules_reach_the_rows_with_their_times_and_calls():
     assert ev["call"] == "msg_0001" and ev["kind"] == "gate_red" and ev["at"]
 
 
+def test_a_driver_test_runs_suite_is_listed_once_named_as_a_tool_calls_is():
+    """An anchor carries its stage's driver Test Runs, and `test_suites` lists each suite they
+    name, `<repo>/<component>/test` named with spaces, beside the Tool Calls' own, once."""
+    class Driver(Records):
+        def test_runs(self, stage_key):
+            run = {"suite": "Repo/backend/test", "passed": True, "tests": 4,
+                   "retries_allowed": None, "started_at": None, "ended_at": None}
+            return [{"work_unit": f"{stage_key}|P1|gate|1", **run},
+                    {"work_unit": f"{stage_key}|sweep|1", **run},
+                    {"work_unit": f"{stage_key}|sweep|1", **run, "suite": "Repo/pytest"}]
+    tie = Tie(rule="stage", role="orchestrator:run", anchors=("Specs/001_a|run",))
+    ans = _whole(s_work(), tie=tie, records=Driver())
+    assert [r.get("work_unit") for r in ans["labels"]["test_runs"]] == [
+        None, "Specs/001_a|run|P1|gate|1", "Specs/001_a|run|sweep|1",
+        "Specs/001_a|run|sweep|1"]
+    assert ans["test_suites"] == [{"code": "Repo/pytest", "name": "Repo pytest"},
+                                  {"code": "Repo/backend/test", "name": "Repo backend test"}]
+
+
 def test_a_tail_of_a_running_background_tasks_file_breaches_its_rule():
     rows = _whole(s_tail())["labels"]["tool_calls"]
     assert [r["rules"] for r in rows] == [["no_tail_on_background_log"]]

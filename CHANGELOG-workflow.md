@@ -4,6 +4,23 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-02 — the labeller lists each driver Test Run's suite in `test_suites` (v0.10.117, labeller 1.0.2)
+
+AIWF-263 comes from entry B1 of PilotApp slice 052's close-out. A label answer's `test_suites`
+holds each suite a Test Run names, but the labeller listed only the suites of the Tool Calls' runs.
+A run stage's anchor also carries the driver's Test Runs, whose suite, `<repo>/<component>/test`,
+it never listed. Pilot refuses a labelling whose Test Run names a suite the call does not list. So
+production's collector, under the labeller 1.0.1, published every run stage's anchor transcript
+with its facts and no labels.
+
+- **`tools/labeller_engine.py`** adds each driver Test Run's suite to `test_suites`, named as a
+  Tool Call's run names it, `Repo backend test`. A suite a Tool Call's run already names is listed
+  once.
+- **The labeller is at 1.0.2**, a patch: the labels Pilot holds stay right. The collector keys a
+  refusal on the labeller's version, so the anchors Pilot refused are labelled again whole once
+  1.0.2 is installed.
+- **`docs/labeller.md`** § Test Runs and CI Builds gives a Work Unit's Test Run's suite its name.
+
 ## 2026-12-02 — the test agent pushes after a rebase only on a gate it ran itself (v0.10.116)
 
 AIWF-262 comes from one Fieldnotes report from PilotApp, dated 2026-11-23. In PilotApp slice

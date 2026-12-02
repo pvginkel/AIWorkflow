@@ -1021,7 +1021,8 @@ gate's record (`gates/P<id>_gate_<n>.json`), and on a doc, wrap-up or fixes gate
 
 - `suite` is `<repo>/<component>/test`, the count's own. The repo is the count's `repo`, else the
   result's, or for a phase gate the base name of `state.json`'s `phases[<id>].landed.root`, else
-  of its `target`.
+  of its `target`. Its name in `test_suites` is the same words with spaces, as a Tool Call's
+  is.
 - `passed` and `tests` are the count's: no failure in its summaries and kc's mark `OK`, and the
   summaries' count.
 - `started_at` and `ended_at` come from the record. A sweep's result ended at the sweep's
