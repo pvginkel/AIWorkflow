@@ -139,6 +139,8 @@ assistant line, in the order of its first line, a `<synthetic>` model line and a
 lists every Call with its `id`, `position` and `launch`, and an appended request lists those from
 the boundary on. The labeller reads the file and matches each handed Call to its assistant lines
 by `message.id`; Calls that differ are `calls_mismatch`. It labels every handed Call and no other.
+Pilot holds no Call for a `<synthetic>` line: its collector reads the line as an `api_error` Event,
+hands the line's `message.id` beside the Calls it holds, and publishes none of its labels.
 A *counted* Call is one `turn_profile.replay` counts as a turn. A Call it does not count, such as
 a `<synthetic>` one, takes the Segment of the Call before it (of the Call after it, where it is the
 first) and no other label, so the Segments still cover every Call (assertion 554).

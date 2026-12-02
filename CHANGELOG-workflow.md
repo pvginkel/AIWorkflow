@@ -4,6 +4,19 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-02 — `labeller.md` says Pilot holds no Call for a `<synthetic>` line (v0.10.118)
+
+AIWF-264 comes from entry P4 of PilotApp slice 052's close-out. § Names both sides compute counts
+a `<synthetic>` model line as a Call, and says the collector hands its Calls and the labeller
+labels exactly those. Pilot's collector holds no Call for that line: it reads it as an
+`api_error` Event. It hands the labeller the line's id beside its Calls, and publishes none of its
+labels. The page did not say so. A collector written from it that handed only the Calls Pilot
+holds would get `calls_mismatch`, and no labels, for every transcript holding a request that
+failed for good.
+
+- **`docs/labeller.md`** § Names both sides compute says so, in one sentence. The labeller's code
+  and its version, 1.0.2, are unchanged.
+
 ## 2026-12-02 — the labeller lists each driver Test Run's suite in `test_suites` (v0.10.117, labeller 1.0.2)
 
 AIWF-263 comes from entry B1 of PilotApp slice 052's close-out. A label answer's `test_suites`
