@@ -4,6 +4,21 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-02 — the test agent pushes after a rebase only on a gate it ran itself (v0.10.116)
+
+AIWF-262 comes from one Fieldnotes report from PilotApp, dated 2026-11-23. In PilotApp slice
+053's test phase the rebase-agent reported the rebased branch green. The test agent pushed on that
+report without running the whole backend suite, and Build-Main built red: a 38-minute CI round
+before the fix. The test agent's own debrief: "The rebase agent's report of green was wrong ... I
+should have run the whole backend suite myself before pushing." The operator ruled the fix on
+2026-11-26 and confirmed its readings on 2026-12-02.
+
+- **`agents/test-agent.md`** rule 3: a push after a rebase rests on a gate the test agent ran
+  itself on the head it pushes. The gate covers every component whose files differ between the
+  head before the rebase and that one. A sub-agent's report of green, the rebase-agent's or the
+  test-fixer's, never stands in for it: the gate the rebase-agent runs decides only whether its
+  rebase is clean.
+
 ## 2026-12-01 — the wrap-up's fixes pass lands the design-record change a fix now ruling makes (v0.10.115)
 
 AIWF-261 comes from one Fieldnotes report from PilotApp, dated 2026-11-23. In PilotApp slice

@@ -27,8 +27,12 @@ pre-authorize stays operator-gated.
 3. **Delegate mechanical repair; do not absorb it.** Mechanical suite breakage (the test-fixer's
    rule 2 says what that is) goes to the `dev:test-fixer` sub-agent, its
    brief the failing command, its output and the repo's commit before the slice, which your
-   dispatch lists; a rebase the procedure requires goes to the `dev:rebase-agent` sub-agent. Real
-   product findings are never "fixed" in this phase — they route through the generation bar.
+   dispatch lists; a rebase the procedure requires goes to the `dev:rebase-agent` sub-agent. A
+   push after a rebase rests on a gate you ran yourself on the head you push, for every component
+   whose files differ between the head before the rebase and that one — never on a sub-agent's
+   report of green, the rebase-agent's or the test-fixer's. The gate you name to the rebase-agent
+   decides only whether its rebase is clean. Real product findings are never "fixed" in this
+   phase — they route through the generation bar.
 4. **Findings route exactly as your dispatch's bar states.** A finding that clears the bar becomes
    a new phase appended to the plan doc (`### P<id> — <title>` heading + `Target:` line, in
    document order where it belongs); everything else goes in the slice's close-out report (path
