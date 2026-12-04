@@ -81,7 +81,6 @@ the answers back, and the stage carries on.
 
 | Stage | Who acts | Reads | Writes | Stops for the operator when |
 |---|---|---|---|---|
-| **Inbox** (`/dev:inbox`) | The interactive session as clerk over every project's inbox at once; the operator rules | Every project's new cards, the unattended pass's hand-backs, the operator's new actions | Dated ruling comments on the cards and the moves with them — left in the intake queue for the pass under the night-shift mark, the pre-filtered state for triage, the action queue, deferred, rejected — and hand-back marks on and off | Once, on one chat message — every card on a line under where it goes next, the one act or answer each held-back card waits on, the questions; tracker-only, no slice filed |
 | **Triage** (`/dev:triage`) | The interactive session as intake clerk; the operator rules | Tracker cards, findings docs, chat | A verbatim raw dump under `handovers/` (the archive `slice.md` quotes from); one `slice.md` per surviving subject under `slices/backlog/`, with `needs:` where it must follow other slices | Once, on one chat message — the numbered questions first, each with its recommendation, then a line per slice; no item is ever closed by machine judgment alone |
 | **Plan** (`/dev:plan-slice`, a Pilot work item) | The stage's session coordinates and never reads the slice; the `plan-preparer` grounds it and writes the requirements asks; `plan_loop.py` runs one plan-writer pass and one plan-reviewer pass | `slice.md` and the cards routed to it — read by the preparer, the last time anything reads them | `grounding.md`; `plan.md` (header with the rulings in the operator's words, then the writer's phases and task shape); `verification.json`; the close-out store (created here); the asks' documents | The requirements asks; writer questions; a review with blocking or operator-decidable findings (exit 4) — each a document in Pilot; never auto-starts the run |
 | **Run** (`/dev:run-slice`, a Pilot work item) | `run_loop.py` drives; fresh code-writer, code-reviewer, consult, test-agent, doc-writer and wrap-up sessions per job; the stage's session waits on the loop inside its turn and never drives | `plan.md` (re-parsed before every phase), `verification.json`, the target repo | Phase branches merged into the base, done-records in `plan.md`, `✅ DONE` stamps, `state.json` history, review files, close-out entries, pushes (test phase; the doc landing), `close-out.md` at the end | An executor's `question`, a generation-bar exhaustion, an action owed before the run, a broken plan nobody can fix (exit 4) — each a document in Pilot; an error (exit 3) goes to a diagnosis sub-agent first |
@@ -99,11 +98,6 @@ project deploys or documents; the project's own doc does, and the phase is optio
 
 The operator's touch points, in order, and nothing else:
 
-- **Rules at the inbox** — on one chat message over every project at once: where each new card
-  goes next (the nightly pass's night shift, a slice, their own queue, closed, deferred) and the
-  one act or answer each held-back card waits on; their new actions are in the same message, so
-  the time they give the inbox is time they can action them (2026-10-08). A card ruled for the
-  night shift is not put to them again while it waits (2026-10-09).
 - **Rules at triage** — on one chat message: the questions first, then the slices as their
   consequence. Their words ride into `slice.md` verbatim; the message replaced a labelled status
   document on 2026-09-30 and took its questions-first shape on 2026-10-30
@@ -239,5 +233,5 @@ doc-writer 13 %; the interactive sessions the operator sits in are 7 %.
 | The close-out report's contract and entry shape | [`close-out.md`](../../plugins/dev/docs/close-out.md), [`close-out-template.md`](../../plugins/dev/docs/close-out-template.md) |
 | What a repo must provide; preflight | [`project-contract.md`](../../plugins/dev/docs/project-contract.md), [`preflight.md`](../../plugins/dev/docs/preflight.md), [`docs/ADOPTING.md`](../ADOPTING.md) |
 | Each role's bounds and verdict shape | `plugins/dev/agents/*.md` (11 agents) |
-| Each stage's and each operator workflow's procedure | `plugins/dev/skills/*/SKILL.md` (8 skills) |
+| Each stage's and each operator workflow's procedure | `plugins/dev/skills/*/SKILL.md` (7 skills) |
 | Every change, newest first, with the incident behind it | [`CHANGELOG-workflow.md`](../../CHANGELOG-workflow.md) |

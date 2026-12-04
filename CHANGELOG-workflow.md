@@ -4,6 +4,25 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-04 — `/dev:inbox` goes (v0.10.124)
+
+The operator ruled on 2026-12-04 that the inbox skill goes entirely (ruling 4 of FieldnotesAppSpecs'
+`handovers/submit-starts-a-pilot-project_2026-12-04.md`). After a Fieldnotes submit, the actioner
+routes each card it files: a slice-sized one goes to the pre-filtered state, its repository's
+`/dev:triage` batch, and the rest go into an unattended Pilot project. The rest of the intake
+queue waits for the sweep-up projects. The skill stayed until FieldnotesApp's Inbox screen, which
+ran it, had left production.
+
+- **`skills/inbox/`** is removed.
+- **`/dev:triage`** step 1: the pre-filtered batch is what the actioner routes there and what the
+  operator moves there by hand; the rest of the intake queue waits for the sweep-up projects.
+- **`docs/project-contract.md`** § 3: a card reaches the pre-filtered state by the host's own
+  intake or by the operator's hand. The unattended pass, the hand-back mark and the night-shift
+  mark go: they came with the inbox in 0.9.81 and nothing else in the plugin reads them.
+- **The plan-preparer**, **`docs/pilot.md`**, `plugin.json`'s description, `README.md`,
+  `CLAUDE.md`, `docs/ADOPTING.md` and `docs/rationale/overview.md`: the skill is no longer named,
+  and the overview loses its Inbox row and the operator's inbox touch point.
+
 ## 2026-12-04 — Every dispatched session is started with `NO_ORCHESTRATION=1` (v0.10.123)
 
 The operator wants every top-level session to delegate its jobs to sub-agents by default. A

@@ -6,8 +6,8 @@ line is the stage's command. The skill does the stage's work, puts every ask it 
 document it registers with Pilot, and ends its turn. Pilot's pass pre-rules what it can, the
 operator answers the rest in the app, Pilot writes the answers back into the files, and the
 session is continued with a message naming them. Triage is no stage: in Pilot it is the project's
-definition chat, and `/dev:triage` stays the operator's own chat skill, as `/dev:arch-design`,
-`/dev:inbox` and `/dev:onboard` do.
+definition chat, and `/dev:triage` stays the operator's own chat skill, as `/dev:arch-design`
+and `/dev:onboard` do.
 
 This page is the one home of that contract. Every stage skill follows it and cites it rather than
 restating it. Pilot's side is PilotApp's `docs/round-trip.md` (the read at the turn's end, the

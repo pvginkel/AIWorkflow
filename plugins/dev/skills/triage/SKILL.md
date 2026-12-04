@@ -49,15 +49,15 @@ nothing to check → no research round.
 ### 1. Collect — everything on disk first
 
 Gather the inputs: the findings document if one was passed, the relevant chat discussion, and
-**this project's** cards: by default its **pre-filtered batch**, the cards the operator moved to
-the pre-filtered state — by hand, or with `/dev:inbox`, which sorts every project's inbox at once
-and moves what is slice-shaped there — with the dated inbox ruling a card carries shown on its
-line like any ruling (step 5). The whole intake queue is the batch only when the operator says
-so, and a selection they scope the run to (ids, a list) replaces either: the rest stay untouched,
-and the closing message says so. Other projects' cards stay: a card filed under another project
-whose substance is this project's is flagged by id — mine, misfiled? — never adopted; moving it is
-the operator's. Every card is read afresh — the tracker carries no verdict, and reading a card twice
-costs little.
+**this project's** cards: by default its **pre-filtered batch**, the cards in the pre-filtered
+state. The Fieldnotes actioner routes a slice-sized card it files there with a comment, and the
+operator moves one there by hand; a dated ruling a card carries shows on its line like any ruling
+(step 5). The rest of the intake queue waits for the host's sweep-up projects. The whole intake
+queue is the batch only when the operator says so, and a selection they scope the run to (ids, a
+list) replaces either: the rest stay untouched, and the closing message says so. Other projects'
+cards stay: a card filed under another project whose substance is this project's is flagged by
+id — mine, misfiled? — never adopted; moving it is the operator's. Every card is read afresh —
+the tracker carries no verdict, and reading a card twice costs little.
 
 Before anything else, the raw material lands verbatim in
 `<spec-repo>/handovers/triage_YYYY-MM-DD_raw.md` — full card contents, the chat passages being

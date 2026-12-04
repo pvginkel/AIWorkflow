@@ -21,8 +21,7 @@ rendering, registering, the operator's answers, the plan loop — is the stage's
    requirements are the authoritative statement of intent, and deliberately thin. Then the
    tracker, through the host convention (`${CLAUDE_PLUGIN_ROOT}/docs/project-contract.md` §3;
    load it before the first tracker call): the open cards that link to the slice's card
-   (`slice.md`'s `issue:`) or mention it, by its id or the slice's number. A card the inbox left
-   to be decided with this slice is one. Each is input as `slice.md` is, its ask in its card's
+   (`slice.md`'s `issue:`) or mention it, by its id or the slice's number. Each is input as `slice.md` is, its ask in its card's
    words with the card it came from.
 2. **Ground it.** Every claim and citation the slice and those cards carry is unverified input,
    a pinned requirement included: triage read no code, and what a card cites rots between filing

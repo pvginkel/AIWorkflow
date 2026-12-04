@@ -21,9 +21,8 @@ The slice pipeline: **`/dev:triage` → `/dev:plan-slice` → `/dev:run-slice`**
   ([`pilot.md`](plugins/dev/docs/pilot.md)). The close-out is the run's continuation, not a
   step of its own. Without Pilot, the skill prints each document's path and the operator answers
   in the file.
-- **Beside them,** `/dev:onboard` brings a repo onto the pipeline, `/dev:inbox` sorts every
-  project's tracker inbox with the operator ahead of triage, and `/dev:arch-design` writes a
-  design with its options.
+- **Beside them,** `/dev:onboard` brings a repo onto the pipeline, and `/dev:arch-design`
+  writes a design with its options.
 - **Two skills are no workflow.** `/dev:document-format` is the format of a document Pilot reads,
   and `/dev:writing` is how everything the operator reads is written.
 
@@ -52,7 +51,7 @@ run is carded per finding. The author of an entry labels what it is, a table in 
 it, the operator answers what comes to them in Pilot and the run's continuation carries the
 answers out.
 
-- **`plugins/dev/`** — the plugin: 8 skills, 11 agents, the tools (`run_loop.py`,
+- **`plugins/dev/`** — the plugin: 7 skills, 11 agents, the tools (`run_loop.py`,
   `plan_loop.py`, `asks.py`, `close_out.py`, `checks.py`, `github_target.py`, `close_slice.py`,
   `slice_cards.py`, `turn_profile.py`, `preflight.py`, `project_config.py`,
   `redact_secrets.py`, `spec_check.py`, `long_run.py`, `pilot_progress.py`, `debrief.py`,

@@ -173,21 +173,16 @@ The skills speak about the **issue tracker** and **notifications** in the workfl
 vocabulary, never a concrete tool's. A **card** is one tracker item, cited by its id as the
 tracker writes it. Each project owns its cards, and how the tracker tells one project's cards from
 another's is the host's. A project has an **intake queue**, and a **pre-filtered** state its
-triage takes its batch from, where the operator moves the cards they meant for a slice; the
-operator has an **action queue**.
+triage takes its batch from, where a card meant for a slice goes — routed there by the host's
+own intake as it files the card, or moved there by the operator; the operator has an **action
+queue**.
 A card is **closed** with one of three dispositions — **resolved** (the work happened),
 **absorbed** (folded into a slice, under whose card it then hangs) or **rejected** (ruled out,
 invalid, a duplicate) — or **deferred**, which parks it open. One **slice card** per slice advances
 **triaged → planned → in progress → delivered → done**: a run ends at *delivered*, merged, and
 its continuation moves it to *done* once it has carried out the close-out's answers, the
 operator's review of the slice ([pilot.md](pilot.md) § Cards).
-The tracker holds no triage verdict. A host may also run an **unattended pass** over the intake
-queues — a resolver that takes what is in its lane and leaves a **hand-back mark** on what is
-not, meaning *waits for the operator*; the convention names the marks, says where the pass's
-lane is written, and says who may set or clear a mark (`/dev:inbox` does, on the operator's
-ruling). It also names the **night-shift mark** `/dev:inbox` puts on a card it leaves in the intake
-queue for the pass: the inbox's own label, which keeps a card from being put to the operator twice
-while it waits and which the pass does not read. The concrete wiring — which tracker, what realises
+The tracker holds no triage verdict. The concrete wiring — which tracker, what realises
 each of those roles, states and dispositions, how a project is named there, the notification command
 — is environment-specific and lives in the host's own instructions: its `~/.claude/CLAUDE.md`, or a
 skill the host ships. The workflow neither ships nor duplicates it, and nothing in it loads a host

@@ -19,7 +19,7 @@ From any Claude Code session:
 ```
 
 Installed into `~/.claude`, the plugin's skills resolve as `/dev:triage`, `/dev:plan-slice`,
-`/dev:run-slice`, `/dev:inbox`, `/dev:onboard`, `/dev:arch-design`, `/dev:document-format` and
+`/dev:run-slice`, `/dev:onboard`, `/dev:arch-design`, `/dev:document-format` and
 `/dev:writing`, and its agents as `dev:code-writer`, `dev:code-reviewer`, … . The run loop spawns those agents by their namespaced name
 through `kc session create-headless --agent dev:<role>`, so the kc-spawned headless sessions must
 see the same `~/.claude` install (they do — same home).
