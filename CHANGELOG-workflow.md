@@ -4,6 +4,20 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-04 — `labeller.md` lets a collector ask appended once more on a `calls` answer (v0.10.119)
+
+AIWF-265 comes from entry I3 of PilotApp slice 052's close-out. The labeller reads a transcript
+as it stands, so a file that gained a Call between the collector's reading and the labelling
+answers `whole` with `why` `calls`, though its checkpoint is still good. The page said a `whole`
+answer is labelled whole in the same walk, so a collector built from it read, labelled and sent
+whole every transcript that grew mid-labelling, and PilotApp's planned retry (P-492) departed from
+the contract as written.
+
+- **`docs/labeller.md`** § The label request and answer, "The answer `whole`", says so in one
+  sentence: on `calls` the collector may read the file again and ask once more appended, from the
+  same `from` and checkpoint, and goes whole only if that is answered `whole` too. The labeller's
+  code and its version, 1.0.2, are unchanged.
+
 ## 2026-12-02 — `labeller.md` says Pilot holds no Call for a `<synthetic>` line (v0.10.118)
 
 AIWF-264 comes from entry P4 of PilotApp slice 052's close-out. § Names both sides compute counts

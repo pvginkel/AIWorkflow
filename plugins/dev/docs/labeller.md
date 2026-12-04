@@ -364,7 +364,10 @@ Transcript's own rows (database.md §7.1).
 
 **The answer `whole`.** Where an appended request cannot go on from its checkpoint, the line is
 `{"session_id", "agent_id", "answer": "whole", "why"}`. The collector then has the same transcript
-labelled whole in the same walk (AIWF-157). `why` is one of:
+labelled whole in the same walk (AIWF-157). On `calls` the collector may first read the file
+again and ask once more appended, from the same `from` and checkpoint: a file that gained a Call
+after the collector read it answers `calls` too, though its checkpoint is still good. It goes
+whole only if that answer is `whole` as well (AIWF-265). `why` is one of:
 - `checkpoint`: the checkpoint is from another major of the labeller, another format or
   contract, unreadable, or not this transcript's;
 - `stamp`: the stamp now differs from the one the checkpoint was built under;
