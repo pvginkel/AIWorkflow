@@ -41,7 +41,7 @@ second one replaces the first, which the store keeps as history.
 | `check` | The table closed the entry on the word of one label, and the entry breaks a flow. Check that label in the code — can it be reached the way the label says, does it announce itself the way the label says. Where the code says otherwise, correct the label (`relabel`); where it holds, `note --left`, saying what you read |
 | `recheck` | The table closed the entry, and someone noted it since. Read the note (`show`). Where it shows a label wrong, correct it (`relabel`) and go on as the table routes the entry; where that routes it away from you, the relabel is its mark. Where the labels hold, `note --left`, saying what you read |
 | `note` | The entry comes to the operator as a risk, and stays theirs. Say in its section what the code shows — how it is reached, what a fix would take (`restate`); where its author gave no proposal, or the code contradicts the one it gave, give one (`propose`); mark it `note --left`, saying what you read — and change nothing else about it |
-| `vet` | The entry comes to the operator, and stays theirs. Vet it as [below](#vetting-what-comes-to-the-operator), restating it where what you found changes its story, then mark it: `note --left`, saying what you checked — but an action a criterion records met, which you strike (below). A card its author asks for (a `card:` proposal) is a card request, marked as one: restate it as the card, within 200 words, as a card request is restated (above), and write the line Agree files it on (`propose --card`) last, and no `note --left` after it: that would replace the card mark and close the entry, and the tool refuses it |
+| `vet` | The entry comes to the operator, and stays theirs. Vet it as [below](#vetting-what-comes-to-the-operator), restating it where what you found changes its story, then mark it: `note --left`, saying what you checked — but an action a criterion records met, which you strike (below). A card its author asks for (a `card:` proposal) is a card request, marked as one: restate it as the card, as a card request is restated (above), and write the line Agree files it on (`propose --card`) last, and no `note --left` after it: that would replace the card mark and close the entry, and the tool refuses it |
 
 **What the operator reads of an entry is its section**: its heading, its body, its
 `Consequence:` and its `Provenance:`, and the block with its proposal. No note is on it — every
@@ -110,11 +110,9 @@ rebuild, replay or update one.
 would say, its body the card's text: how the problem is reached, what a person then meets, what
 the fix takes and why it is beyond your bar; where the fix is a choice between ways, the one you
 would pick and why, since whoever puts the card to the operator next has only its text to
-recommend from — in at most 200 words, the heading, the body and the `Consequence:` and
-`Provenance:` lines counted, the tracker's limit for a card an agent writes; what does not fit is the record's, where the
-author's text and every note already are. Then the line Agree files it on (`propose --card`,
-such as "Card it in `<repo>`, as this section says; the fix: both rules"), which refuses a
-longer section. The continuation files the section as it stands as the card. It is a request.
+recommend from. Then the line Agree files it on (`propose --card`, such as "Card it in
+`<repo>`, as this section says; the fix: both rules"). The continuation files the section as
+it stands as the card. It is a request.
 You file nothing.
 
 **A request for the operator's word** (`propose --word`) is for an edit within your bar that a

@@ -4,6 +4,23 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-04 — A card request's section has no word limit (v0.10.121)
+
+AIWF-269 comes from four Fieldnotes reports, from SonosDisplay, Ansible, PilotApp and
+IntercomServerSpecs. The tracker's 200-word limit no longer applies to a card filed verbatim
+from a close-out section (`kubecoder:youtrack-usage`, KC-238). The operator ruled that the
+models already keep a card short, so no hard limit is needed.
+
+- **`tools/close_out.py`**: `propose --card` and `restate` no longer refuse a card request's
+  section over 200 words. `restate` no longer prints the section's word count, and the
+  `card:author` worklist line no longer names a limit. The run loop's own card on an entry
+  the fixes pass did not land is still cut, as before (`fixes_card`). Its limit is now
+  `FIXES_CARD_WORDS_MAX`, renamed from `CARD_WORDS_MAX`.
+- **`agents/wrap-up.md`** and **`docs/close-out.md`**: the rule to cut a card request to 200
+  words is gone.
+- **`tools/test_close_out.py`**, **`tools/test_run_loop.py`**: the tests and asserts that held
+  a card request to the limit are gone. Those that pin the run loop's cut stay.
+
 ## 2026-12-04 — `close_out.py fold` prints the `rule` a ruled entry's fold is recorded with (v0.10.120)
 
 AIWF-268 comes from two Fieldnotes reports from PilotApp and PilotAppSpecs. In a run's

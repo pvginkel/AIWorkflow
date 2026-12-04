@@ -21629,7 +21629,7 @@ def test_a_gate_red_twice_lands_nothing_and_every_entry_gets_the_drivers_card():
                 f"pass: {reason}.", "", f"The body of {headline}."]
             card = close_out.card_view(w.slice_dir, [eid])
             assert card.startswith(f"{headline}\n\nThe fix this entry was ruled")
-            assert len(card.split()) <= close_out.CARD_WORDS_MAX
+            assert len(card.split()) <= close_out.FIXES_CARD_WORDS_MAX
         code, out, _ = wait(w.slice_dir)
         assert out.splitlines()[1] == f"carded: B1 — {reason}"
 
@@ -21788,13 +21788,12 @@ def test_a_left_out_wrap_ups_branches_land_and_what_it_wrote_comes_back():
         assert f"It had struck the entry — fixed (`{p2}`) — and the ruling " \
                "stands" in " ".join(b2["notes"][-1]["text"])
         # T1, ruled since: its restatement back, so the card filed from it is
-        # the wrap-up's text and within its words; its mark is not
+        # the wrap-up's text; its mark is not
         t1 = entry_in(w.slice_dir, "T1")
         assert t1["restated"]["headline"] == "pin the page"
         assert not t1.get("wrap_up")
         card = close_out.card_view(w.slice_dir, ["T1"])
         assert card.startswith("pin the page\n\nA test that reads the page's status.")
-        assert len(card.split()) <= close_out.CARD_WORDS_MAX
         # no section opens with "not landed" any more
         assert close_out._ask_lead(t1, "Comes to you", "operator:x", "") is None
         code, out, _ = wait(w.slice_dir)

@@ -536,8 +536,7 @@ CARD_FAULT = ("card:author",
               f"{CARD_REQUEST}; the table alone would close it: it needs a fault")
 CARD_LEFT = ("card:author", f"{CARD_REQUEST}; the wrap-up looked and left it")
 CARD_VET = ("vet — a card its author asks for: before the operator reads it, what a "
-            "command settles, and its section the card it files, at most 200 words "
-            "(`restate`)")
+            "command settles, and its section the card it files (`restate`)")
 
 
 def test_every_close_is_a_card_request_where_its_author_proposes_a_card():
@@ -2020,9 +2019,7 @@ def test_restate_gives_the_section_and_the_record_keeps_the_authors_text():
             "--provenance", "witnessed — wrap-up, on abc1234",
             stdin="How it is reached:\n\n- a restart\n- any reload\n")
         assert code == 0, err
-        assert out == ("## Card it: the status line is wrong after every restart\n"
-                       "the section is 33 words, its heading, body, Consequence and "
-                       "Provenance counted; a card request's is at most 200\n")
+        assert out == "## Card it: the status line is wrong after every restart\n"
         b1 = entry_of(slice_dir, "B1")
         assert b1["restated"] == {
             "by": WU, "date": "2026-10-31",
@@ -2107,104 +2104,6 @@ def test_restate_gives_the_section_and_the_record_keeps_the_authors_text():
         assert code == 2 and "B1 is struck" in err
 
 
-def test_a_card_requests_section_is_at_most_the_trackers_card_length():
-    """The card an agreed card request files is its section, so the section
-    is at most `CARD_WORDS_MAX` words, heading and body counted: `propose
-    --card` refuses a longer one, and so does a restatement of a card
-    request; the detail stays in the record."""
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir = make_slice(tmp)
-        close_out.init_report(slice_dir)
-        run_cli("append", slice_dir, *DEFECT)                                    # B1
-        long = " ".join(["word"] * close_out.CARD_WORDS_MAX)
-        restated(slice_dir, "B1", body=long)
-        code, _, err = run_cli("propose", slice_dir, "B1", "--by", WU, "--card",
-                               "--text", "Card it, as this section says.")
-        assert code == 2 and "B1's section is" in err and "at most 200" in err, err
-        assert "the detail stays in the record" in err
-        assert entry_of(slice_dir, "B1").get("wrap_up") is None
-        # a section within the bound is the card request…
-        restated(slice_dir, "B1", body="reached on every restart; the fix needs a design")
-        code, _, err = run_cli("propose", slice_dir, "B1", "--by", WU, "--card",
-                               "--text", "Card it, as this section says.")
-        assert code == 0, err
-        # …and a restatement of it is held to the same bound
-        code, _, err = run_cli("restate", slice_dir, "B1", "--by", WU, "--headline",
-                               "Card it", "--body", long)
-        assert code == 2 and "B1's section is" in err, err
-        assert entry_of(slice_dir, "B1")["restated"]["body"] == [
-            "reached on every restart; the fix needs a design"]
-        card = close_out.card_view(slice_dir, ["B1"])
-        assert len(card.split()) <= close_out.CARD_WORDS_MAX
-
-
-def _words(n):
-    return " ".join(["word"] * n)
-
-
-def test_restate_prints_the_count_and_refuses_a_card_request_over_the_limit():
-    """The count is the card's — heading, body, Consequence and Provenance
-    (`_card_text`) — and the refusal says so. `restate` prints it on every
-    call, and refuses a card request's section over `CARD_WORDS_MAX`, as
-    `propose --card` does, leaving the store as it was: a card request is
-    whatever the route makes one, the wrap-up's card or its author's `card:`
-    proposal. The count is of the section as it will stand, a consequence
-    kept from the restatement before included."""
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir = make_slice(tmp)
-        close_out.init_report(slice_dir)
-        run_cli("append", slice_dir, *DEFECT)                                    # B1
-        run_cli("append", slice_dir, *with_flags(
-            DEFECT, trigger="fault", proposal="card: file it for KubeCoder"))   # B2
-        assert route_of(slice_dir, "B1")[0] == "wrap-up:fix-or-card"
-        assert route_of(slice_dir, "B2")[0] == "card:author"
-
-        def restate(eid, *argv):
-            return run_cli("restate", slice_dir, eid, "--by", WU, "--headline", "Card it",
-                           "--date", "2026-11-15", *argv)
-
-        def counted(n):
-            return (f"the section is {n} words, its heading, body, Consequence and "
-                    f"Provenance counted; a card request's is at most 200")
-
-        # "Card it" 2, the author's Consequence 7 and Provenance 6: 15 beside the body
-        refused = ("section is 201 words, and a card request's is at most 200, its heading, "
-                   "body, Consequence and Provenance counted: the tracker's limit")
-        # not a card request yet: counted, and written
-        code, out, err = restate("B1", "--body", _words(186))
-        assert code == 0, err
-        assert out == f"## Card it\n{counted(201)}\n"
-        code, _, err = run_cli("propose", slice_dir, "B1", "--by", WU, "--card",
-                               "--text", "Card it, as this section says.")
-        assert code == 2 and f"B1's {refused}" in err, err
-        code, out, err = restate("B1", "--body", _words(185))
-        assert (code, out) == (0, f"## Card it\n{counted(200)}\n"), err
-        code, _, err = run_cli("propose", slice_dir, "B1", "--by", WU, "--card",
-                               "--text", "Card it, as this section says.")
-        assert code == 0, err
-        # a card request — the wrap-up's, its author's — is refused over the limit,
-        # with the count, and the store is as it was
-        for eid in ("B1", "B2"):
-            before = store(slice_dir)
-            code, out, err = restate(eid, "--body", _words(186))
-            assert (code, out) == (2, ""), err
-            assert f"{eid}'s {refused}" in err and "`restate` it shorter" in err, err
-            assert store(slice_dir) == before
-        # the count keeps what the restatement before gave and this call leaves out
-        code, out, err = restate("B2", "--body", "short", "--consequence", _words(100))
-        assert (code, out) == (0, f"## Card it\n{counted(110)}\n"), err
-        before = store(slice_dir)
-        code, out, err = restate("B2", "--body", _words(100))
-        assert code == 2 and "B2's section is 209 words" in err, err
-        assert err.rstrip("\n").endswith(
-            "\nthe count keeps the previous restatement's Consequence, which this call "
-            "leaves out; give --consequence to replace it")
-        assert store(slice_dir) == before
-        code, out, err = restate("B2", "--body", _words(100),
-                                 "--consequence", "a wrong status")
-        assert (code, out) == (0, f"## Card it\n{counted(112)}\n"), err
-
-
 def test_a_second_restate_keeps_the_first_ones_consequence_and_provenance():
     """KubeCoder slice 254's T1: a shorter second restate, forced by the
     word limit, brought back a Consequence and a Provenance the facts had
@@ -2224,7 +2123,7 @@ def test_a_second_restate_keeps_the_first_ones_consequence_and_provenance():
         code, out, err = restate("B1", "--body", "the first story",
                                  "--consequence", "nobody reads a wrong status: fixed since",
                                  "--provenance", "read — wrap-up, on abc1234")
-        assert code == 0 and len(out.splitlines()) == 2, err
+        assert (code, out) == (0, "## Card it\n"), err
         code, out, err = restate("B1", "--body", "shorter")
         assert code == 0, err
         assert out.splitlines()[:2] == [
@@ -4782,7 +4681,7 @@ def test_fixes_card_restates_the_entry_as_its_card_within_the_words():
         close_out.strike_entry(slice_dir, "B1", "fixed", by="wrap-up", commit="abc1234")
         words = close_out.fixes_card(slice_dir, "B1", "the gate went red (output in "
                                      "/s/fixes_doc_gate_r2.log)", date="2026-11-15")
-        assert words <= close_out.CARD_WORDS_MAX
+        assert words <= close_out.FIXES_CARD_WORDS_MAX
         e = entry_of(slice_dir, "B1")
         assert not e["strike"] and not e["ruling"].get("did")
         assert e["notes"][-1]["history"] == "strike" or any(
@@ -4801,7 +4700,7 @@ def test_fixes_card_restates_the_entry_as_its_card_within_the_words():
         assert any("proposal replaced — was: fix now: correct it" in n["text"][0]
                    for n in e["notes"])
         card = close_out.card_view(slice_dir, ["B1"])
-        assert len(card.split()) <= close_out.CARD_WORDS_MAX
+        assert len(card.split()) <= close_out.FIXES_CARD_WORDS_MAX
         assert "Paragraph 0:" in card and "Paragraph 3:" not in card
 
 

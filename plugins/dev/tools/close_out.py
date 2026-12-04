@@ -45,8 +45,7 @@ the agents and the skills:
                heading, the body, the consequence and the provenance, in
                place of its author's, which the record keeps; a second
                restatement replaces the first, kept as a note, and keeps
-               its consequence and provenance where it gives none. Prints
-               the section's word count, the card's.
+               its consequence and provenance where it gives none.
   propose      give an entry its proposal, or replace it, the old one kept as
                a note; `--card` and `--word` make it the wrap-up's request
                for a card, or for the operator's word on an edit, and take a
@@ -111,14 +110,13 @@ card requests, and the driver's record of what landed (`fixes_landed`,
 fenced block (`asks.citation_problems`; the rule is `docs/spec-tree.md`
 § Citing a line), and `restate` does too; `append`, `amend` and `propose`
 refuse a proposal longer than `asks.PROPOSAL_MAX` once its lines are
-joined (`asks.proposal_problems`); `propose --card`, and `restate` on a card
-request, refuse a section — the card it files — over `CARD_WORDS_MAX` words.
-`append`, `amend` and `propose` refuse a proposal that names a phase of the
-running slice — one with a state.json — that has not run yet (`pending`
-there, or not yet in it, and not stamped `✅ DONE` in plan.md), unless the
-entry is `for` another slice: a fix wanted from that phase goes into its
-section of plan.md. The functions the loops call check neither the first two
-nor this, since a driver's text quotes tool output.
+joined (`asks.proposal_problems`). `append`, `amend` and `propose` refuse a
+proposal that names a phase of the running slice — one with a state.json —
+that has not run yet (`pending` there, or not yet in it, and not stamped
+`✅ DONE` in plan.md), unless the entry is `for` another slice: a fix wanted
+from that phase goes into its section of plan.md. The functions the loops
+call check neither the first two nor this, since a driver's text quotes
+tool output.
 
 The route is computed at every render, never stored: `route()` reads an
 entry's kind and labels, the repositories the slice touched, and the stage
@@ -1109,14 +1107,6 @@ MARKS = {
 }
 
 
-# A card request's section — the card it files, as `show --card` prints it:
-# its heading, then its body, consequence and provenance — is at most this
-# many words: the tracker's limit for a card an agent writes ("descriptions are
-# pointers, not mirrors"). What does not fit stays in the record, where the
-# author's text and every note already are.
-CARD_WORDS_MAX = 200
-
-
 def _card_text(entry: dict, vmap: dict[str, dict]) -> str:
     """The card an entry files once its card request is agreed: the
     section's heading, then its paragraphs."""
@@ -1127,20 +1117,6 @@ def _card_words(entry: dict, vmap: dict[str, dict]) -> int:
     """The words of the card an entry files: its heading, body, Consequence
     and Provenance (`_card_text`)."""
     return len(_card_text(entry, vmap).split())
-
-
-def _card_problems(entry: dict, vmap: dict[str, dict]) -> list[str]:
-    """What keeps an entry's section from being the card it files: more
-    words than `CARD_WORDS_MAX`, its heading, body, Consequence and
-    Provenance counted."""
-    words = _card_words(entry, vmap)
-    if words <= CARD_WORDS_MAX:
-        return []
-    return [f"{entry['id']}'s section is {words} words, and a card request's is at most "
-            f"{CARD_WORDS_MAX}, its heading, body, Consequence and Provenance counted: the "
-            f"tracker's limit for a card an agent writes. `restate` it shorter, the card's "
-            f"text alone: the detail stays in the record, where the author's text and every "
-            f"note already are"]
 
 
 def _proposal_note(who: str, day: str, old: str) -> dict:
@@ -1196,10 +1172,6 @@ def propose_entry(slice_dir: Path | str, eid: str, by: str, text: str,
             raise ReportError(
                 f"{entry['id']} is not restated: the section is what Agree carries out, so "
                 f"`restate` it first — its heading {what} — and propose in one line")
-        if mark == "card":
-            problems = _card_problems(entry, _verification(slice_dir))
-            if problems:
-                raise ReportError(problems[0])
         _set_proposal(entry, who, day, proposal)
         if mark is not None:
             _mark(entry, mark, who, day, _lines(text.strip()))
@@ -1248,10 +1220,8 @@ def restate_entry(slice_dir: Path | str, eid: str, by: str, headline: str, body:
     in the entry, and the record shows it; a restatement already there,
     and that says something else, stays as a history note, and its
     consequence and provenance stay in the new one where this call gives
-    none (`_kept_fields`). A card request — an entry the route makes one —
-    is refused a section, as it will stand, over `CARD_WORDS_MAX` words,
-    as `propose --card` is. Returns the section's heading, a line naming
-    what was kept, where something was, and the section's word count."""
+    none (`_kept_fields`). Returns the section's heading and a line naming
+    what was kept, where something was."""
     who = _collapse(by)
     if not who:
         raise ReportError("a restatement needs --by")
@@ -1274,14 +1244,6 @@ def restate_entry(slice_dir: Path | str, eid: str, by: str, headline: str, body:
             raise ReportError(f"{entry['id']} is struck — a struck entry is settled")
         old = entry.get("restated")
         kept = _kept_fields(new, old)
-        told = {**entry, "restated": new}
-        vmap = _verification(slice_dir)
-        key, _ = route(entry, touched_repos(slice_dir), slice_stages(slice_dir))
-        if key.startswith("card:"):
-            problems = _card_problems(told, vmap)
-            if problems:
-                raise ReportError(problems[0] + (f"\nthe count keeps {_kept_text(kept)}"
-                                                 if kept else ""))
         said = {k: v for k, v in new.items() if k not in ("by", "date")}
         if old and {k: v for k, v in old.items() if k not in ("by", "date")} != said:
             entry["notes"].append(_restated_note(who, day, old))
@@ -1289,9 +1251,6 @@ def restate_entry(slice_dir: Path | str, eid: str, by: str, headline: str, body:
     out = [f"## {head}"]
     if kept:
         out.append(f"kept {_kept_text(kept)}")
-    out.append(f"the section is {_card_words(told, vmap)} words, its heading, body, "
-               f"Consequence and Provenance counted; a card request's is at most "
-               f"{CARD_WORDS_MAX}")
     return "\n".join(out)
 
 
@@ -1669,9 +1628,14 @@ LANDED = "wrap-up-landed"
 LANDING_ROUTE = ("operator:landing",
                  "to you — the wrap-up's branches, left out of the landing, land "
                  "on your word")
+# The length, in words, the run loop cuts its own card to — the card on an
+# entry the fixes pass did not land (`fixes_card`, `_fit_card`): its heading,
+# then its body, consequence and provenance, as `show --card` prints it. What
+# does not fit stays in the record, where the author's text is.
+FIXES_CARD_WORDS_MAX = 200
 # The driver's card request on an entry the pass did not land: the line its
 # section opens with, the proposal Agree files it on, and the line a section
-# cut to fit CARD_WORDS_MAX ends with.
+# cut to fit FIXES_CARD_WORDS_MAX ends with.
 FIXES_CARD_LINE = "The fix this entry was ruled for did not land in the fixes pass: {reason}"
 FIXES_CARD_PROPOSAL = ("Card it, as this section says: the fix you agreed to did not "
                        "land in the fixes pass.")
@@ -1810,7 +1774,7 @@ def fixes_landed(slice_dir: Path | str, eid: str, did: str, commit: str | None =
 
 def _fit_card(entry: dict, new: dict, vmap: dict[str, dict]) -> None:
     """`new`, the restatement of a card the driver writes, cut to the
-    card's CARD_WORDS_MAX words: lines of its body dropped from its end,
+    card's FIXES_CARD_WORDS_MAX words: lines of its body dropped from its end,
     the line it opens with never, and a last line saying where the rest
     is. What does not fit is the record's, where the author's text is."""
     body = new["body"]
@@ -1819,10 +1783,10 @@ def _fit_card(entry: dict, new: dict, vmap: dict[str, dict]) -> None:
     def words(lines: list[str]) -> int:
         return _card_words({**entry, "restated": {**new, "body": lines}}, vmap)
 
-    if words(body) <= CARD_WORDS_MAX:
+    if words(body) <= FIXES_CARD_WORDS_MAX:
         return
     tail = ["", FIXES_CARD_REST.format(id=entry["id"])]
-    while rest and words([*lead, *rest, *tail]) > CARD_WORDS_MAX:
+    while rest and words([*lead, *rest, *tail]) > FIXES_CARD_WORDS_MAX:
         rest.pop()
     while rest and not rest[-1].strip():
         rest.pop()
@@ -1835,7 +1799,7 @@ def fixes_card(slice_dir: Path | str, eid: str, reason: str,
     — no second document asks again: its section restated as the card — the
     heading it had, a line saying why the fix did not land (FIXES_CARD_LINE,
     with `reason`), then the body it had, its consequence and provenance
-    kept, cut to CARD_WORDS_MAX where it runs over (`_fit_card`) — and the
+    kept, cut to FIXES_CARD_WORDS_MAX where it runs over (`_fit_card`) — and the
     line Agree files it on, marked a card request. The ruling stays as it
     stands, without a `did`, for the continuation to file the card under
     the slice's ticket and record that. A strike the wrap-up wrote on it in
@@ -3002,8 +2966,7 @@ def _asked(entry: dict, touched: set[str] | None,
         return "note — note what the code says under it; the entry stays the operator's"
     if key == "card:author":
         return ("vet — a card its author asks for: before the operator reads it, what a "
-                "command settles, and its section the card it files, at most "
-                f"{CARD_WORDS_MAX} words (`restate`)")
+                "command settles, and its section the card it files (`restate`)")
     if key.startswith(("operator:", "card:")):
         return ("vet — before the operator reads it: what a command settles, a proposal "
                 "where none, its vehicle")
