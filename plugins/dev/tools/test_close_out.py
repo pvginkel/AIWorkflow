@@ -2650,6 +2650,40 @@ def test_fold_appends_the_entry_verbatim_under_its_intro_and_stages_it():
         assert code == 0, err
 
 
+def test_fold_of_a_ruled_entry_prints_the_rule_that_records_it_once_pushed():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, _ = _fold_repo(tmp)
+        spec = slice_dir.parent.parent
+        code, _, err = run_cli("append", slice_dir,
+                               *with_flags(ACTION, headline="controller: action 1"))
+        assert code == 0, err
+        close_out.render_report(slice_dir)
+        _answered(slice_dir, A1="answer: fold into 011\nby: op\n")
+        assert close_out.absorb_report(slice_dir) == ["A1  answered by op: fold into 011"]
+        code, out, err = _fold(slice_dir, "A1", "--into", "11")
+        assert code == 0, err
+        report_arg = slice_dir / "close-out.md"
+        # the continuation records a ruling with `rule`, the commit pushed first
+        assert out == (
+            "folded A1 into slices/backlog/011_x/slice.md (staged) — commit and push it, "
+            f"then: close_out.py rule {report_arg} A1 --did \"folded into slice 011\" "
+            "--commit <sha>\n")
+        assert entry_of(slice_dir, "A1")["strike"] is None
+        # the printed rule works as printed, once the fold is committed and pushed
+        git(spec, "branch", "-M", "main")
+        git(spec, "remote", "add", "origin", str(_bare(tmp)))
+        git(spec, "commit", "-q", "--no-verify", "-m", "fold A1")
+        git(spec, "push", "-q", "-u", "origin", "main")
+        sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=spec, check=True,
+                             capture_output=True, text=True).stdout.strip()
+        code, _, err = run_cli("rule", report_arg, "A1", "--did", "folded into slice 011",
+                               "--commit", sha)
+        assert code == 0, err
+        a1 = entry_of(slice_dir, "A1")
+        assert a1["ruling"]["did"] == "folded into slice 011"
+        assert a1["strike"]["commit"] == sha
+
+
 def test_fold_into_names_the_slice_for_an_entry_without_for_or_another_one():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, target = _fold_repo(tmp)

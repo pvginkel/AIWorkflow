@@ -571,8 +571,8 @@ there is one), which closes the entry, and closes the report.
   filed, so every card is filed from the section as it stands after it.
 - **`fold into <slice>`** — `close_out.py fold <id> --into <slice>` appends the entry verbatim as
   an ask to that slice's `slice.md`, or to its `incoming_rulings.md` once its requirements are
-  put (§ The routes), and stages it; commit it, then record it. It refuses a slice planned or
-  running, whose run never reads `slice.md` again.
+  put (§ The routes), and stages it; commit and push it, then record it with the `rule` it
+  prints. It refuses a slice planned or running, whose run never reads `slice.md` again.
 - **A commit is pushed before it is recorded.** A ruling carried out in a commit is pushed
   first — `git pull --rebase`, then `git push` — and `--did` and `--commit` name the hash it has
   on the upstream: a rebase rewrites a hash recorded before it. `rule --commit` refuses a hash

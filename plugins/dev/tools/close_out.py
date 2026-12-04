@@ -57,8 +57,10 @@ the agents and the skills:
                unplanned; as a bullet to its incoming_rulings.md once its
                preparer seeded its plan.md (its requirements put, or its
                plan loop running before its first phase); refused for one
-               planned or running. Stages that file; prints the strike that
-               follows its commit. Writes neither the store nor the report.
+               planned or running. Stages that file; prints what records
+               it after its commit: the `rule` for an entry that holds a
+               ruling, its commit pushed first; the strike otherwise.
+               Writes neither the store nor the report.
   worklist     what waits for the wrap-up, with what is asked of each;
                `--fixes`, what the fixes pass (`run_loop.py fixes`) takes:
                every entry marked `fix now` whose ruling is not carried
@@ -3847,15 +3849,18 @@ def fold_entry(slice_dir: Path | str, eid: str, into: str | None = None,
     report's own slice, a struck entry, an entry with no target, and a fold
     the target holds already — in slice.md; in incoming_rulings.md, or in
     the plan.md the plan loop moves it to — are refused, and nothing is
-    written. Neither the store nor the report is written — the strike that
-    follows the commit is the caller's. Returns what was done and the
-    strike to run; a staging that fails is a ReportError that says so, the
-    fold left in the file."""
+    written. Neither the store nor the report is written — what records the
+    fold after its commit is the caller's: a `rule` for an entry that holds
+    a ruling, the commit pushed first, as the continuation records every
+    ruling; a strike for one without. Returns what was done and the command
+    that records it; a staging that fails is a ReportError that says so,
+    the fold left in the file."""
     day = _date(date)
     here = Path(slice_dir).resolve()
     with _locked(slice_dir):
         entry = _find(_load(slice_dir), eid)
         eid = entry["id"]
+        ruled = _ruled(entry)
         if entry.get("strike"):
             raise ReportError(f"{eid} is struck — a struck entry is settled: "
                               + _struck_heading(entry)[4:])
@@ -3933,8 +3938,17 @@ def fold_entry(slice_dir: Path | str, eid: str, into: str | None = None,
         head = data.rstrip(b"\n")
         path.write_bytes((head + b"\n\n" if head.strip() else b"")
                          + f"{intro}{gap}{quoted}\n".encode())
-    strike = (f"close_out.py strike {shlex.quote(str(report_path(slice_dir)))} {eid} "
-              f'--reason "folded into slice {written}" --commit <sha> --by <you>')
+    # A ruled entry is recorded as the continuation records every ruling — a
+    # `rule`, its commit pushed first; an entry without one takes a strike.
+    report = shlex.quote(str(report_path(slice_dir)))
+    if ruled:
+        then = "commit and push it, then"
+        record = (f"close_out.py rule {report} {eid} "
+                  f'--did "folded into slice {written}" --commit <sha>')
+    else:
+        then = "commit it, then"
+        record = (f"close_out.py strike {report} {eid} "
+                  f'--reason "folded into slice {written}" --commit <sha> --by <you>')
     add = ["git", "-C", str(spec_root), "add", "--", str(rel)]
     try:
         result = subprocess.run(add, capture_output=True, text=True,
@@ -3949,8 +3963,8 @@ def fold_entry(slice_dir: Path | str, eid: str, into: str | None = None,
     if failed:
         raise ReportError(f"folded {eid} into {rel}, but staging it failed — "
                           f"`{shlex.join(add)}`: {failed}. The fold stays in {path.name}, "
-                          f"unstaged: stage it by name, commit it, then: {strike}")
-    return f"folded {eid} into {rel} (staged) — commit it, then: {strike}"
+                          f"unstaged: stage it by name, {then}: {record}")
+    return f"folded {eid} into {rel} (staged) — {then}: {record}"
 
 
 
@@ -4383,8 +4397,9 @@ def build_parser() -> tuple[argparse.ArgumentParser,
                      "while it is still unplanned, as a bullet to its incoming_rulings.md "
                      "once its preparer seeded its plan.md (its requirements put, or its "
                      "plan loop running before its first phase); refused for one planned "
-                     "or running — and stage that file; prints the strike that follows "
-                     "its commit", entry=True)
+                     "or running — and stage that file; prints what records it after its "
+                     "commit: the rule for an entry that holds a ruling, its commit "
+                     "pushed first; the strike otherwise", entry=True)
     p.add_argument("--into", metavar="SLICE",
                    help="the slice to fold it into, by its number (12, 012 or "
                         "012_slug), in place of the one its for label names")

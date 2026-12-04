@@ -4,6 +4,22 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-04 — `close_out.py fold` prints the `rule` a ruled entry's fold is recorded with (v0.10.120)
+
+AIWF-268 comes from two Fieldnotes reports from PilotApp and PilotAppSpecs. In a run's
+continuation, `fold` printed `strike … --by <you>` as its next step. But § The continuation
+records every ruling with `rule --did --commit`. So a session that followed the printed line
+struck the entry and left its ruling with nothing recorded as done.
+
+- **`tools/close_out.py`** `fold`: for an entry that holds a ruling, it now prints `commit and
+  push it, then: close_out.py rule <report> <id> --did "folded into slice NNN" --commit <sha>`.
+  An entry without a ruling, which is the wrap-up's fold, still gets `strike … --by <you>`. The
+  help and the docstring say so. The same next step appears where staging fails.
+- **`docs/close-out.md`** § The continuation, the `fold into <slice>` bullet: commit and push the
+  fold, then record it with the `rule` that `fold` prints.
+- **`tools/test_close_out.py`**: a new test folds an entry the operator ruled, checks the printed
+  `rule`, and runs it once the fold is pushed.
+
 ## 2026-12-04 — `labeller.md` lets a collector ask appended once more on a `calls` answer (v0.10.119)
 
 AIWF-265 comes from entry I3 of PilotApp slice 052's close-out. The labeller reads a transcript
