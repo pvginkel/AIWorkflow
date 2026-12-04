@@ -168,9 +168,10 @@ no `lint` is from before 0.9.145),
 when origin came in over them, which the phase's gate then owes the check for; every
 code-writer dispatch of the phase says it), `review_set_start` and `review_set_ambiguous_start`
 (a `Review:` phase's ledger as the phase began: its clone and commit pairs, and the lines naming
-more than one commit for a clone — what the reviewer is pointed past), `operator_question` (a
-writer's `question` at the review stage, so the resume goes straight back to a writer round with
-the ruling), `rebase_requested` (set when a merge-time rebase bails `blocked` and hands the
+more than one commit for a clone — what the reviewer is pointed past), `operator_question` and
+`run_action` (a writer's `question` or `action` at the review stage, so the resume goes straight
+back to a writer round with the ruling or the paste-back, the review file saying which),
+`rebase_requested` (set when a merge-time rebase bails `blocked` and hands the
 rebase to the operator — `base`, `from` (the branch head it asked to rebase), `ts`; cleared when
 the resume takes the rebased branch, and at the merge), `set_aside` (what a resume set aside
 from a dead round's tree — each entry's `round`, `patch`, `untracked` and `files`; named in the
@@ -406,6 +407,7 @@ document; `wait` prints each as an `attach:` line.
 | Reason | Question? | Raised when |
 |---|:-:|---|
 | `operator_question` | ✓ | an executor or the doc-writer returned `question` |
+| `run_action` | ✓ | an executor or the test agent returned `action`: a stop on an act outside the run, its document an `action` ([run-loop.md](run-loop.md) § The per-phase round) |
 | `plan_doc` | ✓ | the plan doc is broken and no session could fix it on a nudge |
 | `plan_unreadable` | – | `plan.md` cannot be read at all (the details give the OS error) |
 | `generation_exhausted` | ✓ | a third follow-up generation of appended work is pending |

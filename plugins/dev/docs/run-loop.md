@@ -438,7 +438,11 @@ whole plan is a feature of the review, not a cost. Then:
   rebase included; red cannot merge), ff-merge into the base branch, branch deleted, stamp. A
   shared target merges instead of rebasing, in its worktree (§ The plan is the queue).
 - Executor terminals: `question` pauses the run for the operator (exit 4 — the answer lands in
-  the plan's rulings section and the run resumes); `blocked` is an error bail.
+  the plan's rulings section and the run resumes); `action` pauses it the same way, bailing
+  `run_action`, on an act outside the run the phase waits on — a person running a step and
+  pasting back its output, a Job Pilot runs through a work item — and what was pasted back lands
+  where an answer does, so a stop the plan designed never goes through an error's diagnosis;
+  `blocked` is an error bail.
 
 ## After the last phase
 
@@ -556,7 +560,9 @@ whole plan is a feature of the review, not a cost. Then:
   environments with nothing promoted between them — except for a target a `prd` ruling names
   (below).
   Blocking findings come back as appended phases; sub-bar findings go in the close-out report;
-  `verification.json` is checked off. The dispatch lists each repo's commit before the slice,
+  `verification.json` is checked off. An act outside the run that the procedure waits on comes
+  back as `action` and stops the run as an executor's does (§ The per-phase round); the resume
+  runs the test phase again. The dispatch lists each repo's commit before the slice,
   the base of the first phase that landed there; the test-agent hands its repo's to a
   test-fixer it dispatches on a red, which measures the red against it before it edits
   ([test-fixer.md](../agents/test-fixer.md) rule 4). The doc phase's dispatch lists them the
@@ -970,7 +976,7 @@ in its place (the table's last row), the last line set standing. Whose words the
 | The completion consult's `complete` or `flake` with a commit, so the sweep runs again | the consult's `why`; without one, which of the consult and the test-fixer committed, and where |
 | The test phase's `findings` | the test agent's `why`, on both the completion check's next round and the next test round; without one, "The test phase appended P9" |
 | A sweep run again with nothing above | the repos that moved since the recorded sweep, or the gate ruling withdrawn |
-| A stop the resume follows | an operator question: "Follows the operator's answer to the question the run stopped on"; a timeout: "The round before ran out of time: " and what ran out; any other: "Resumed after the run stopped: " and its reason |
+| A stop the resume follows | an operator question: "Follows the operator's answer to the question the run stopped on"; a run's action: "Follows what was pasted back on the action the run stopped on"; a timeout: "The round before ran out of time: " and what ran out; any other: "Resumed after the run stopped: " and its reason |
 
 The consult's verdict and the test agent's carry `why` for this; the reviewer's findings carry
 their summaries already. The doc phase, the wrap-up and the fixes pass have one step each, and so no why.
@@ -1086,7 +1092,8 @@ into the slice's `asks/<n>-<slug>.md` through `asks.py` before it exits, and nam
 `bailout.json`'s `document` and the `bailouts` row, for the stage to register with Pilot
 ([pilot.md](pilot.md) § The documents): a writer's question as a decision where its verdict gives
 `options` (and the `recommend`), a question otherwise, its options said in the body where
-`asks.py` refuses them; a plan problem and an exhausted generation as a decision with the
+`asks.py` refuses them; a role's `action` as an `action`, what to paste back closing its body;
+a plan problem and an exhausted generation as a decision with the
 driver's proposal; a missing tool container or service as an `action` with the details' fix; the
 pre-run actions as above. The document carries `run --step`'s plan task as its `step`. One that
 cannot be written is logged, and the bail stands without it.

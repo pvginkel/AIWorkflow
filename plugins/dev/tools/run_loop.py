@@ -603,9 +603,9 @@ HALT_POLL = 60        # seconds between looks at it during a long sleep
 EXIT_HALTED = 7       # the run's, and the plan loop's; never `wait`'s 5 or 6
 
 VERDICTS = {
-    "code-writer": {"done", "question", "blocked"},
+    "code-writer": {"done", "question", "action", "blocked"},
     "code-reviewer": {"signoff", "issues", "critical"},
-    "test-agent": {"clean", "findings", "blocked"},
+    "test-agent": {"clean", "findings", "action", "blocked"},
     "test-fixer": {"clean", "issues", "blocked"},
     "doc-writer": {"done", "question", "blocked"},
     "wrap-up": {"done", "blocked"},
@@ -1333,6 +1333,11 @@ QUESTION_DOCS = {
         "run-question", "a question from the run",
         "Your answer goes into plan.md's rulings in your words, and the run "
         "resumes where it stopped: the next writer reads the ruling there."),
+    "run_action": (
+        "run-action", "an action from the run",
+        "Once it is done, what you paste back with Done goes into plan.md's "
+        "rulings, and the run resumes where it stopped: the role after it "
+        "reads it there."),
     "prerun_action": (
         "before-the-run", "owed before its run",
         "The run starts once every action here is done: it evaluates the "
@@ -1409,11 +1414,11 @@ RENDER_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg")
 
 def question_renders(slice_dir: Path, phase_id: str,
                      listed) -> tuple[list[str], list[str]]:
-    """The renders a code-writer's `question` verdict lists, as its document
-    attaches them (AIWF-167): (kept, dropped). A path, relative to the
-    slice folder, is kept where it resolves — `..` and symlinks followed —
-    to a regular file inside the folder's own `renders/P<phase_id>/` with
-    an image suffix (RENDER_SUFFIXES, any case): slice-relative, in the
+    """The renders a code-writer's `question` or `action` verdict lists, as
+    its document attaches them (AIWF-167): (kept, dropped). A path,
+    relative to the slice folder, is kept where it resolves — `..` and
+    symlinks followed — to a regular file inside the folder's own
+    `renders/P<phase_id>/` with an image suffix (RENDER_SUFFIXES, any case): slice-relative, in the
     order given, each once. Every other is dropped, as `<path>: <why>`."""
     root = Path(slice_dir).resolve()
     folder = root / "renders" / f"P{phase_id}"
@@ -1475,6 +1480,26 @@ def writer_question_ask(verdict: dict, phase_id: str | None,
         if isinstance(verdict.get("recommend"), str) and verdict["recommend"].strip():
             ask["recommend"] = verdict["recommend"].strip()
     return ask
+
+
+def run_action_ask(verdict: dict, role: str, phase_id: str | None = None,
+                   renders: Sequence[str] = ()) -> dict:
+    """A run role's `action` verdict as its document's ask (AIWF-266): an
+    `action` whose body is its `summary` — what to do and where — then the
+    sentence that names `renders` where it attaches any, then, where it
+    gives a `paste_back`, the one line of output to paste back with Done.
+    `role` is the headline's name for it: the code-writer, in its phase, or
+    the test agent, which has none."""
+    where = f" in P{phase_id}" if phase_id else ""
+    body = _prose(str(verdict.get("summary") or "").splitlines()) \
+        or f"(the {role} gave no text)"
+    if renders:
+        body += "\n\n" + renders_sentence(renders)
+    paste_back = " ".join(str(verdict.get("paste_back") or "").split())
+    if paste_back:
+        body += f"\n\n**What to paste back:** {paste_back}"
+    return {"kind": "action", "headline": f"The {role}'s action{where}",
+            "body": body}
 
 
 def _append_ask(store: dict, ask: dict) -> None:
@@ -1539,6 +1564,7 @@ def render_question_document(slice_dir: Path, bail: Bailout,
 
 _REASON_WORDS = {
     "operator_question": "a writer's question only you can answer",
+    "run_action": "an action that has to be done outside the run",
     "prerun_action": "actions owed before it starts",
     "generation_exhausted": "follow-up work appended past its cap",
     "plan_doc": "a plan problem only you can fix",
@@ -3914,6 +3940,21 @@ section — living text, authoritative. Read it there and implement it as part
 of resolving this review.
 """
 
+# The same, after the fix round's executor handed back an `action`: done
+# outside the run, and what was pasted back with its Done is the ruling.
+RUN_ACTION_TAG = """
+
+## Action done (post-round-{round} action)
+
+The fix round's executor bailed with an action to be done outside the run:
+
+> {action}
+
+It is done. What was pasted back is in the plan doc's requirements/rulings
+section — living text, authoritative. Read it there and use it as part of
+resolving this review.
+"""
+
 REVIEWER_PROMPT = """\
 Review the complete branch diff for phase P{phase_id} of slice {slice_name}
 (review round {round}): git diff {merge_base}..HEAD on branch
@@ -5510,6 +5551,7 @@ def _ticked(cmds: Sequence[str]) -> str:
 # where one ruled — a reviewer's findings, a consult's or the test agent's
 # line — and the loop's own where none did.
 QUESTION_WHY = "Follows the operator's answer to the question the run stopped on"
+ACTION_WHY = "Follows what was pasted back on the action the run stopped on"
 
 # The track a stop with no phase leaves its why for, by the stage it stopped
 # in: the completion check (its sweeps and consults) or the test phase.
@@ -5532,9 +5574,11 @@ def review_why(verdict: dict) -> str:
 
 
 def resume_why(bail: "Bailout") -> str:
-    """The why of the round a resume starts after a stop: the operator's
-    answer it follows, the time the round before ran out of, or the stop's
-    reason."""
+    """The why of the round a resume starts after a stop: what was pasted
+    back on a run's action, the operator's answer it follows, the time the
+    round before ran out of, or the stop's reason."""
+    if bail.reason == "run_action":
+        return ACTION_WHY
     if bail.question:
         return QUESTION_WHY
     if bail.reason == "timeout":
@@ -10289,18 +10333,25 @@ class RunLoop:
         # A writer that bailed with a question mid-review resumes into a
         # writer round, not a review of the unchanged branch: job 3 wrote
         # the ruling into the plan's requirements/rulings, and the driver
-        # tags the round's review report so the fix round carries both.
-        if ps["stage"] == "review" and ps.get("operator_question"):
-            question = ps.pop("operator_question")
+        # tags the round's review report so the fix round carries both. A
+        # writer's `action` resumes the same way, what was pasted back with
+        # its Done the ruling.
+        if ps["stage"] == "review" and (ps.get("operator_question")
+                                        or ps.get("run_action")):
+            action = ps.pop("run_action", None)
+            question = ps.pop("operator_question", None)
             r = ps["review_rounds"]
+            tag = (RUN_ACTION_TAG.format(round=r, action=action) if action
+                   else OPERATOR_RULING_TAG.format(round=r, question=question))
             review_path = outputs / f"code_review_r{r}.md"
             self._save_state()
             if r and review_path.exists():
-                review_path.write_text(
-                    review_path.read_text()
-                    + OPERATOR_RULING_TAG.format(round=r, question=question))
-                self.log(f"[P{phase_id}] operator ruling tagged onto "
-                         f"{review_path.name}; dispatching the writer")
+                review_path.write_text(review_path.read_text() + tag)
+                self.log(f"[P{phase_id}] "
+                         + ("the action's paste-back" if action
+                            else "operator ruling")
+                         + f" tagged onto {review_path.name}; dispatching "
+                         "the writer")
                 merge_base = self._merge_base(phase_id, root, base, branch)
                 gate_hint = self._gate_hint(target, merge_base)
                 fix_verdict = spawn_executor(
@@ -10770,15 +10821,20 @@ class RunLoop:
 
     def _handle_executor_terminals(self, verdict: dict,
                                    phase_id: str) -> None:
-        """`question` is the operator's (exit 4); `blocked` is an error the
-        orchestrator diagnoses (exit 3). Anything else proceeds."""
-        if verdict["outcome"] == "question":
-            # A review-stage writer question marks the phase so the resume
-            # goes straight back to a writer round with the ruling —
-            # executor- and gate-stage resumes re-dispatch a writer anyway.
+        """`question` and a code-writer's `action` are the operator's
+        (exit 4); `blocked` is an error the orchestrator diagnoses (exit 3).
+        Anything else proceeds. The doc-writer has no `action` (VERDICTS)."""
+        outcome = verdict["outcome"]
+        if outcome in ("question", "action"):
+            # A review-stage writer question or action marks the phase so
+            # the resume goes straight back to a writer round with the
+            # ruling or the paste-back — executor- and gate-stage resumes
+            # re-dispatch a writer anyway.
             ps = self.state["phases"].get(phase_id)
             if ps is not None and ps.get("stage") == "review":
-                ps["operator_question"] = verdict.get("summary", "")
+                key = "operator_question" if outcome == "question" \
+                    else "run_action"
+                ps[key] = verdict.get("summary", "")
                 self._save_state()
             # The renders it lists go with its document (AIWF-167); the doc
             # phase's writer, with no phase, attaches none.
@@ -10787,11 +10843,17 @@ class RunLoop:
                 renders, dropped = question_renders(
                     self.slice_dir, phase_id, verdict.get("renders"))
                 for why in dropped:
-                    self.log(f"[P{phase_id}] a render the question lists is "
-                             f"not attached — {why}")
+                    self.log(f"[P{phase_id}] a render the {outcome} lists "
+                             f"is not attached — {why}")
                 if renders:
-                    self.log(f"[P{phase_id}] the question attaches "
+                    self.log(f"[P{phase_id}] the {outcome} attaches "
                              f"{len(renders)} render(s): {', '.join(renders)}")
+            if outcome == "action":
+                raise Bailout("run_action", phase=phase_id, question=True,
+                              details=verdict.get("summary", ""),
+                              asks=[run_action_ask(verdict, "code-writer",
+                                                   phase_id, renders)],
+                              attach=renders)
             raise Bailout("operator_question", phase=phase_id, question=True,
                           details=verdict.get("summary", ""),
                           asks=[writer_question_ask(verdict, phase_id,
@@ -12768,6 +12830,12 @@ class RunLoop:
             )
             if verdict["outcome"] == "blocked":
                 raise Bailout("blocked", details=verdict.get("summary", ""))
+            # An act outside the run, the operator's (exit 4): the resume
+            # re-runs the test phase, as after a `blocked`.
+            if verdict["outcome"] == "action":
+                raise Bailout("run_action", question=True,
+                              details=verdict.get("summary", ""),
+                              asks=[run_action_ask(verdict, "test agent")])
             if verdict["outcome"] == "clean":
                 # the same re-parse the findings path gets: the push check reads
                 # the plan's holds, so a malformed edit is nudged back while the
@@ -16181,14 +16249,21 @@ class RunLoop:
             where = (f"in P{phase}" if phase else
                      BAIL_STAGES.get(row.get("run_phase"), "outside any phase"))
             question = bool(row.get("question"))
-            headline = (f"Run paused for an operator question {where}"
+            # A run role's action (AIWF-266) is a question-class stop of its
+            # own words: the run paused on an act outside it.
+            action = question and row.get("reason") == "run_action"
+            headline = (f"Run paused for an action outside the run {where}"
+                        if action else
+                        f"Run paused for an operator question {where}"
                         if question else
                         f"Run stopped ({row.get('reason')}) {where}")
             details = str(row.get("details") or "").strip()
             if details:
                 quoted = "\n".join(f"> {line}" if line.strip() else ">"
                                    for line in details.splitlines())
-                said = ("The question, as the driver recorded it:"
+                said = ("The action, as the driver recorded it:"
+                        if action else
+                        "The question, as the driver recorded it:"
                         if question else
                         f"The driver's bail (`{row.get('reason')}`), as it "
                         "recorded it:") + "\n\n" + quoted
@@ -16200,7 +16275,12 @@ class RunLoop:
             eid = self._report(
                 "Notable events", headline,
                 f"{said}\n\nStopped {stopped}; resumed {resumed}.",
-                consequence=("none the loop acts on — the answer was in "
+                consequence=("none the loop acts on — the action was done "
+                             "and what was pasted back was in before the run "
+                             "resumed where it paused; recorded so the "
+                             "report accounts for every stop the run header "
+                             "counts." if action else
+                             "none the loop acts on — the answer was in "
                              "before the run resumed where it paused; "
                              "recorded so the report accounts for every stop "
                              "the run header counts." if question else

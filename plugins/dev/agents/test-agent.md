@@ -72,7 +72,7 @@ Commit what you wrote (specs-repo files staged **by name**,
 with your debrief as its `debrief`:
 
 ```json
-{"outcome": "clean | findings | blocked", "summary": "1-3 sentences: what ran, what was verified", "why": "findings only: one line", "debrief": "your debrief"}
+{"outcome": "clean | findings | action | blocked", "summary": "1-3 sentences: what ran, what was verified", "why": "findings only: one line", "paste_back": "action only, optional: the output to paste back, one line", "debrief": "your debrief"}
 ```
 
 - `clean` — the procedure completed; no finding cleared the bar (sub-bar findings are in the
@@ -80,5 +80,12 @@ with your debrief as its `debrief`:
 - `findings` — one or more blocking findings were appended to the plan as phases; the loop
   re-enters. `why` is the line the next round opens with on Pilot's progress list: what your
   findings leave the run to settle, in at most 120 characters.
+- `action` — the procedure waits on an act outside the run that your dispatch does not
+  pre-authorize: a person runs a step and pastes back its output, or Pilot runs a Job through a
+  work item (a plan Job at the commit you pushed). `summary` says what to do, where and on which
+  commit, and `paste_back` the output the procedure needs back. The run stops on it and runs the
+  test phase again once it is done, with what was pasted back in the plan's rulings section:
+  before you hand back an action, read that section for its paste-back, which a round before
+  yours may have asked for already.
 - `blocked` — the procedure cannot run (broken environment, missing access); do not work around
   it.

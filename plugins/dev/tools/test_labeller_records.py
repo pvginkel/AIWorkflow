@@ -449,7 +449,8 @@ def test_the_outcomes_fold_where_alike():
                        "run|consult|1": "complete", "run|test-agent|1": "done",
                        "plan|plan-reviewer|2": "signoff", "run|doc-gate|1": "green"}
     out = lr._Units._outcome
-    for word, want in (("go", "signoff"), ("questions", "question"), ("clean", "done"),
+    for word, want in (("go", "signoff"), ("questions", "question"), ("action", "question"),
+                       ("clean", "done"),
                        ("findings", "issues"), ("critical", "issues"), ("blocked", "blocked"),
                        ("session_limit", "session_limit"), ("nothing_ran", "nothing_ran"),
                        ("amend", "amend"), ("proceed", "proceed"), ("merge", "merge"),
@@ -459,7 +460,7 @@ def test_the_outcomes_fold_where_alike():
     codes = [v["code"] for v in labeller_vocab.lists()["unit_outcome"]]
     assert codes[:6] == ["done", "signoff", "issues", "red", "green", "question"]
     assert not set(lr.FOLDED_OUTCOMES) - set(codes[:6]) - {"clean", "go", "critical",
-                                                            "findings", "questions"}
+                                                            "findings", "questions", "action"}
     assert set(lr.FOLDED_OUTCOMES.values()) <= set(codes[:6])
     assert not set(codes[6:]) & set(lr.FOLDED_OUTCOMES)
 
@@ -527,6 +528,34 @@ def test_occasions_read_from_rows_with_no_kind():
         assert occ["run|P1|code-writer|2"] == f"{K}|run|P1|code-reviewer|1"
         assert occ["run|P1|consult|1"] == f"{K}|run|P1|code-reviewer|1"
         assert occ["run|P2|code-writer|2"] == f"{K}|run|P2|code-writer|1"
+
+
+def test_an_action_is_a_stop_as_a_question_is():
+    """AIWF-266: a code-writer's or a test agent's `action` takes the question's outcome, the
+    round the resume starts after it is occasioned by it, and that round is no rework."""
+    with data_folder() as data:
+        history = [row(1, "code-writer", 1, "action", "1", "a", kind="first"),
+                   row(2, "code-writer", 2, "done", "1", "b", kind="first"),
+                   row(3, "code-reviewer", 1, "issues", "1", "c"),
+                   row(4, "code-writer", 3, "action", "1", "d", kind="review-fix"),
+                   row(5, "code-writer", 4, "done", "1", "e", kind="ruling"),
+                   row(6, "consult", 1, "complete", None, "f", site="completion"),
+                   row(7, "test-agent", 1, "action", None, "g"),
+                   row(8, "test-agent", 2, "clean", None, "h")]
+        build(data, run=run_state(history))
+        records, _ = load(data)
+        rows = {r["key"].split("|", 1)[1]: r for r in records.stage_rows(f"{K}|run")
+                if r["kind"] == "dispatch"}
+        assert rows["run|P1|code-writer|1"]["outcome"] == "question"
+        assert rows["run|test-agent|1"]["outcome"] == "question"
+        assert rows["run|P1|code-writer|2"]["occasioned_by"] == f"{K}|run|P1|code-writer|1"
+        assert rows["run|P1|code-writer|4"]["occasioned_by"] == f"{K}|run|P1|code-writer|3"
+        assert rows["run|test-agent|2"]["occasioned_by"] == f"{K}|run|test-agent|1"
+        assert rows["run|P1|code-writer|2"]["rework_kind"] is None
+        assert rows["run|P1|code-writer|4"]["rework_kind"] is None
+        assert rows["run|test-agent|2"]["rework_kind"] is None
+        # the fix round a review funded stays rework, as before
+        assert rows["run|P1|code-writer|3"]["rework_kind"] == "rework"
 
 
 def test_the_measures():

@@ -104,7 +104,7 @@ for you.
 Write the verdict file named in your dispatch, with your debrief as its `debrief`:
 
 ```json
-{"outcome": "done | question | blocked", "summary": "1-3 sentences", "handover": {"changed": [{"behaviour": "what you changed on purpose", "plan_line": "the plan line that asks for it, quoted"}], "breaks": [{"test": "an existing test you expect it to break", "behaviour": "the change that breaks it"}]}, "refuted": [{"id": "F2", "evidence": "review-fix rounds only: a blocking finding you witnessed as unable to fail — one line, what you ran or wrote"}], "options": [{"label": "question only, optional", "line": "what it means or costs"}], "recommend": "the label you would pick", "renders": ["question only, optional: renders/P3/<name>.png"], "debrief": "your debrief"}
+{"outcome": "done | question | action | blocked", "summary": "1-3 sentences", "handover": {"changed": [{"behaviour": "what you changed on purpose", "plan_line": "the plan line that asks for it, quoted"}], "breaks": [{"test": "an existing test you expect it to break", "behaviour": "the change that breaks it"}]}, "refuted": [{"id": "F2", "evidence": "review-fix rounds only: a blocking finding you witnessed as unable to fail — one line, what you ran or wrote"}], "options": [{"label": "question only, optional", "line": "what it means or costs"}], "recommend": "the label you would pick", "renders": ["question only, optional: renders/P3/<name>.png"], "paste_back": "action only, optional: the output to paste back, one line", "debrief": "your debrief"}
 ```
 
 - `done` — implemented, its tests run, committed, done-record appended, the handover written:
@@ -117,4 +117,10 @@ Write the verdict file named in your dispatch, with your debrief as its `debrief
   it lands — a ruling that a change is shown in a render first — save the images under the slice
   folder's `renders/P<id>/` (this phase's id) and list them in `renders`, relative to the slice
   folder: they are attached to the question's document.
+- `action` — your phase waits on an act outside the run that the plan or a ruling gives to
+  someone else: a person runs a step and pastes back its output, or Pilot runs a Job through a
+  work item. Say in `summary` what to do, where and on which commit, and give in `paste_back`
+  the output the phase needs back. The run stops on it as on a question, and what is pasted back
+  lands in the plan's rulings section. Never for what you can do yourself, for a decision
+  (`question`) or for an environmental problem (`blocked`).
 - `blocked` — an environmental or premise problem you must not work around.

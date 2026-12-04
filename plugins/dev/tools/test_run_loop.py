@@ -5646,6 +5646,28 @@ def test_every_stop_becomes_one_notable_event_written_by_the_resume():
         assert all(b["reported"] for b in load_state(slice_dir)["bailouts"])
 
 
+def test_a_run_action_stop_is_a_notable_event_in_its_own_words():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r1 = ScriptedLoop(slice_dir, [("code-writer", {
+            "outcome": "action", "summary": "Run the plan Job at abc123.",
+            "paste_back": "its last line"})], repo_root=repo)
+        assert run_to_exit(r1) == 4
+        r2 = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
+                                      *TAIL], resume=True, repo_root=repo)
+        assert run_to_exit(r2) == 0
+        events = entries_in_full(slice_dir)
+        assert "### E1 — Run paused for an action outside the run in P1\n" \
+            in events
+        assert ("The action, as the driver recorded it:\n\n"
+                "> Run the plan Job at abc123.") in events
+        assert ("**Consequence:** none the loop acts on — the action was "
+                "done and what was pasted back was in before the run resumed "
+                "where it paused") in events.replace("\n", " ")
+        assert "operator question" not in events
+        assert "The question, as" not in events
+
+
 def test_a_resume_that_dispatches_nothing_reports_the_stop_at_completion():
     """A stop in the doc stage of a project that runs no doc phase, with
     nothing waiting for the wrap-up: the resume completes without a single
@@ -14973,6 +14995,171 @@ def test_the_doc_writers_question_attaches_no_renders():
         assert "Open the render" not in Path(bail["document"]).read_text()
 
 
+# -- a run role's action (AIWF-266) -------------------------------------------
+#
+# The code-writer and the test agent hand back `action` for an act outside
+# the run: the run bails `run_action`, exit 4, and its document's ask is an
+# `action` whose Done carries the paste-back.
+
+def test_only_the_code_writer_and_the_test_agent_hand_back_an_action():
+    for role in ("code-writer", "test-agent"):
+        assert run_loop._verdict_valid(role, {"outcome": "action"})
+    for role in ("doc-writer", "code-reviewer", "test-fixer", "wrap-up"):
+        assert not run_loop._verdict_valid(role, {"outcome": "action"})
+
+
+def test_a_code_writers_action_bails_run_action_with_an_action_ask():
+    cases = (
+        ({"outcome": "action", "summary": "Run `terraform plan` in infra/.",
+          "paste_back": "the plan's\n  summary line"},
+         "## The code-writer's action in P1\n\nRun `terraform plan` in "
+         "infra/.\n\n**What to paste back:** the plan's summary line"),
+        ({"outcome": "action", "summary": "Rotate the key in the vault."},
+         "## The code-writer's action in P1\n\nRotate the key in the vault."),
+        ({"outcome": "action", "summary": "", "paste_back": " "},
+         "## The code-writer's action in P1\n\n(the code-writer gave no "
+         "text)"))
+    for verdict, said in cases:
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, repo = make_slice(tmp)
+            r = ScriptedLoop(slice_dir, [("code-writer", verdict)],
+                             repo_root=repo)
+            assert run_to_exit(r) == 4
+            bail = json.loads((slice_dir / "bailout.json").read_text())
+            assert bail["reason"] == "run_action" and bail["question"] is True
+            assert bail["phase"] == "1"
+            assert bail["details"] == verdict["summary"]
+            document = Path(bail["document"])
+            assert document == slice_dir / "asks" / "1-run-action.md"
+            doc = document.read_text()
+            assert "Slice 074: an action from the run" in doc
+            assert said + "\n\n```action id=A1\n```" in doc, doc
+            assert ("The run of slice 074 stopped in P1 on an action that has "
+                    "to be done outside the run. Once it is done, what you "
+                    "paste back with Done goes into plan.md's rulings, and "
+                    "the run resumes where it stopped: the role after it "
+                    "reads it there.") in doc.replace("\n", " ")
+            if not verdict.get("paste_back", "").strip():
+                assert "What to paste back" not in doc
+            state = load_state(slice_dir)
+            # an action at the executor stage leaves no review-stage marker
+            assert "run_action" not in state["phases"]["1"]
+            assert state["why_next"] == {"P1": run_loop.ACTION_WHY}
+
+
+def test_a_code_writers_action_attaches_its_renders_as_a_question_does():
+    verdict = {"outcome": "action", "summary": "Check the header on staging.",
+               "paste_back": "yes or no",
+               "renders": ["renders/P1/header.png", "renders/P1/gone.png"]}
+
+    def draw(loop):
+        path = loop.slice_dir / "renders" / "P1" / "header.png"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"\x89PNG")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r = ScriptedLoop(slice_dir, [("code-writer", verdict, draw)],
+                         repo_root=repo)
+        assert run_to_exit(r) == 4
+        bail = json.loads((slice_dir / "bailout.json").read_text())
+        assert bail["reason"] == "run_action"
+        assert bail["attach"] == ["renders/P1/header.png"]
+        doc = Path(bail["document"]).read_text()
+        assert ("Check the header on staging.\n\nOpen the render attached to "
+                "this document before you answer: `renders/P1/header.png`."
+                "\n\n**What to paste back:** yes or no") in doc
+        log = (slice_dir / "log.txt").read_text()
+        assert ("[P1] a render the action lists is not attached — "
+                "renders/P1/gone.png: no such file") in log
+        assert "[P1] the action attaches 1 render(s)" in log
+
+
+def test_a_test_agents_action_bails_run_action_and_its_resume_reruns_it():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        (slice_dir / "renders" / "P1").mkdir(parents=True)
+        (slice_dir / "renders" / "P1" / "a.png").write_bytes(b"x")
+        script = [V["exec_done"], V["review_signoff"], V["consult_complete"],
+                  ("test-agent", {"outcome": "action",
+                                  "summary": "Run the plan Job at abc123.",
+                                  "paste_back": "its last line",
+                                  "renders": ["renders/P1/a.png"]})]
+        r = ScriptedLoop(slice_dir, script, repo_root=repo)
+        assert run_to_exit(r) == 4
+        bail = json.loads((slice_dir / "bailout.json").read_text())
+        assert bail["reason"] == "run_action" and bail["question"] is True
+        assert bail["phase"] is None and bail["attach"] == []
+        doc = Path(bail["document"]).read_text()
+        assert ("## The test agent's action\n\nRun the plan Job at abc123."
+                "\n\n**What to paste back:** its last line\n\n"
+                "```action id=A1\n```") in doc, doc
+        assert "Open the render" not in doc
+        assert ("The run of slice 074 stopped on an action that has to be "
+                "done outside the run.") in doc.replace("\n", " ")
+        state = load_state(slice_dir)
+        assert state["run_phase"] == "test"
+        assert state["why_next"] == {"test": run_loop.ACTION_WHY}
+
+        # The paste-back is in plan.md's rulings; the resume re-runs the
+        # test phase, its round opening on the action it follows.
+        r2 = ScriptedLoop(slice_dir, [V["test_clean"], V["doc_done"]],
+                          resume=True, repo_root=repo)
+        assert run_to_exit(r2) == 0
+        assert [s[0] for s in r2.spawned] == ["test-agent", "doc-writer"]
+        state = load_state(slice_dir)
+        assert state["test_rounds"] == 2
+        assert whys(state)["test-2"] == run_loop.ACTION_WHY
+        assert not state["why_next"]
+
+
+def test_a_writers_review_stage_action_resumes_into_a_writer_round():
+    """A writer `action` mid-review marks the phase as its question does:
+    the resume goes straight to a writer round, the action tagged onto the
+    round's review report, and the round's why follows the action."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        outputs = slice_dir / "phases" / "P1"
+
+        def write_review(loop):
+            (outputs / "code_review_r1.md").write_text(
+                "# Review r1\n\nfindings\n")
+
+        script = [V["exec_done"],
+                  ("code-reviewer", {"outcome": "issues", "summary": "gaps"},
+                   write_review),
+                  ("code-writer", {"outcome": "action",
+                                   "summary": "Read the mount point off the "
+                                              "node.",
+                                   "paste_back": "the path"})]
+        r = ScriptedLoop(slice_dir, script, repo_root=repo)
+        assert run_to_exit(r) == 4
+        state = load_state(slice_dir)
+        assert state["phases"]["1"]["run_action"] \
+            == "Read the mount point off the node."
+        assert "operator_question" not in state["phases"]["1"]
+        assert json.loads((slice_dir / "bailout.json").read_text())[
+            "reason"] == "run_action"
+
+        script2 = [("code-writer", {"outcome": "done",
+                                    "summary": "paste-back applied"}),
+                   V["review_signoff"], *TAIL]
+        r2 = ScriptedLoop(slice_dir, script2, resume=True, repo_root=repo)
+        r2.fake_git.branches.add("phase/074-P1")
+        assert run_to_exit(r2) == 0
+        assert r2.spawned[0][0] == "code-writer"
+        review = (outputs / "code_review_r1.md").read_text()
+        assert "## Action done (post-round-1 action)" in review
+        assert "> Read the mount point off the node." in review
+        assert "Operator ruling" not in review
+        assert "code_review_r1.md" in r2.prompts[0][1]
+        assert "the action's paste-back tagged onto code_review_r1.md" in \
+            (slice_dir / "log.txt").read_text()
+        state = load_state(slice_dir)
+        assert "run_action" not in state["phases"]["1"]
+        assert whys(state)["P1.code-3"] == run_loop.ACTION_WHY
+
+
 def _git_in(cwd, *args):
     subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
 
@@ -19209,6 +19396,9 @@ def test_the_whys_of_a_review_and_a_stop_in_the_loops_words():
     assert run_loop.resume_why(Bailout("operator_question", question=True,
                                        details="which?")) == \
         run_loop.QUESTION_WHY
+    assert run_loop.resume_why(Bailout("run_action", question=True,
+                                       details="run it")) == \
+        "Follows what was pasted back on the action the run stopped on"
     assert run_loop.resume_why(Bailout(
         "timeout", details="code-writer exceeded 5400s")) == \
         "The round before ran out of time: code-writer exceeded 5400s"

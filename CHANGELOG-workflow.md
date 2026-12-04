@@ -4,6 +4,37 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-04 — A run role hands back an `action` mid-run (v0.10.122)
+
+AIWF-266 comes from four Fieldnotes reports from PilotProjects and IntercomServer. A run that
+waited mid-run on an act outside it — someone runs a step and pastes back its output, or Pilot
+runs a Terraform plan Job through a work item — had no role that could hand back an `action`.
+The act reached Pilot as a question, which Pilot's claim route cannot take (Ansible slice 066),
+or as a test agent's `blocked`, an error that cost a diagnosis round each time (IntercomServer
+slices 002 and 005). The operator ruled the scope on 2026-12-04: the existing question stop,
+with an `action` for its ask, for the code-writer and the test agent alone. No checks before a
+phase as the actions owed before a run have, and no action handed back while the run goes on.
+P-283, Pilot claiming a question instead, goes to slice 071's D2.
+
+- **`tools/run_loop.py`**: the code-writer and the test agent may hand back `action`, its
+  `summary` what to do and an optional `paste_back`. The driver bails `run_action` (exit 4) on a
+  document whose ask is an `action`, and resumes as after a question: a writer at the review
+  stage goes straight back to a writer round, its review file tagged with the action (the phase's
+  `run_action`), and the test phase runs again. The resumed round's why, "Follows what was pasted
+  back on the action the run stopped on"; the close-out's event for the stop names an action.
+- **`tools/labeller_records.py`** (labeller 1.0.3): an `action` takes the `question` outcome
+  label, the round after it is its continuation, never rework, and a test agent's resumed round
+  links to its action as a writer's does to its question.
+- **`agents/code-writer.md`**, **`agents/test-agent.md`**: the `action` outcome; the test agent
+  reads the rulings for a paste-back before it asks for one again.
+- **`agents/plan-writer.md`**: an act the run needs part-way is planned as the stop of the role
+  that needs it, handing back `action`, never as a `blocked` or a `question`.
+- **`skills/run-slice/SKILL.md`**: § The continuation puts an action's Done note, the paste-back,
+  into `plan.md`'s rulings before the resume.
+- **`docs/run-loop.md`**, **`docs/runner-state.md`**: the outcome, the `run_action` reason and
+  phase marker, the resume's why.
+- **`tools/test_run_loop.py`**, **`tools/test_labeller_records.py`**: the cases.
+
 ## 2026-12-04 — A card request's section has no word limit (v0.10.121)
 
 AIWF-269 comes from four Fieldnotes reports, from SonosDisplay, Ansible, PilotApp and

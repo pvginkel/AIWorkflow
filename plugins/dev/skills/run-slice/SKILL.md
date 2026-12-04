@@ -169,6 +169,10 @@ ask is read back with `asks.py absorb <document>`, and its ruling lands by what 
   bullet (`gate`, `accept`, `prd`; `${CLAUDE_PLUGIN_ROOT}/docs/plan-template.md`). Without it the
   driver bails over the ruling again. A plan problem or a follow-up cap is corrected in `plan.md`
   as the ruling says.
+- **A run's action, done** — what was pasted back with its Done, the block's `note`, into
+  `plan.md`'s requirements and rulings section, under the action's headline, as a question's
+  ruling lands and committed the same way before the resume: the role the run resumes reads it
+  there.
 - **The run's pushes** — `Agree`: the start goes on at its step 4. Any other answer holds every
   repo the ask named: a `- <repo> — <their words, quoted>` bullet each under `## Push holds`,
   committed by name, and then the start's step 4. The run pushes none of them, and the close-out

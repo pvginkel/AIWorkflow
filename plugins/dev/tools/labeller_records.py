@@ -74,7 +74,13 @@ FOLDED_OUTCOMES: dict[str, str] = {
     "issues": "issues", "critical": "issues", "findings": "issues",
     "red": "red", "green": "green",
     "question": "question", "questions": "question",
+    # a code-writer's or a test agent's `action` (AIWF-266): a stop on an act outside the run,
+    # the operator's as a question is
+    "action": "question",
 }
+# The history words of a stop the operator's answer resumes: the round after one is its
+# continuation, occasioned by it and never rework.
+STOP_OUTCOMES = ("question", "action")
 CLOSE_OUT_MEASURES = (("entries", "close_out_entries"), ("fixed", "close_out_fixed"),
                       ("carded", "close_out_carded"), ("closed", "close_out_closed"))
 PILOT_SLACK_S = 5.0         # a Launch's Pilot Session: created at or before its start + 5 s
@@ -917,10 +923,10 @@ class _Units:
         def occasion(r: dict, kind: str | None) -> str | None:
             role, phase = r["role"], r["phase"]
             prev = (seen.get(phase) or [(None, None)])[-1][1]
-            writer = role.endswith("-writer")
-            if writer and (kind == "ruling" or (prev is not None and prev["role"] == role
-                                                and prev["outcome"] == "question")):
-                k = back(phase, lambda x: x["role"] == role and x["outcome"] == "question")
+            stops = role.endswith("-writer") or role == "test-agent"
+            if stops and (kind == "ruling" or (prev is not None and prev["role"] == role
+                                               and prev["outcome"] in STOP_OUTCOMES)):
+                k = back(phase, lambda x: x["role"] == role and x["outcome"] in STOP_OUTCOMES)
                 if k:
                     return k
             if role == "code-writer":
@@ -954,7 +960,7 @@ class _Units:
             if phase is not None and phase in appended:
                 return "rework"
             prev = last.get(phase)
-            cont = prev is not None and prev[0] == role and prev[1] in ("question", "blocked")
+            cont = prev is not None and prev[0] == role and prev[1] in (*STOP_OUTCOMES, "blocked")
             return "rework" if (r["round"] or 0) >= 2 and not cont else None
 
         def findings(r: dict) -> int | None:
