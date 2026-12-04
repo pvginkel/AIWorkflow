@@ -14323,6 +14323,19 @@ def test_consults_dispatch_with_no_agent_at_all():
     assert "--agent" not in _create_args()
 
 
+def test_every_create_carries_no_orchestration():
+    """The operator's session-start hook gives every top-level session its
+    delegation prose unless NO_ORCHESTRATION=1 is set; a dispatched session
+    does its work itself. The pair rides on every create — a role's, a
+    consult's with no role, a resume's — whatever env the caller passes."""
+    for kwargs in ({"agent": "code-writer"}, {},
+                   {"agent": "code-reviewer", "resume_session": "sess-1"},
+                   {"extra_env": run_loop.SPAWN_ENV}):
+        args = _create_args(**kwargs)
+        pairs = [args[i + 1] for i, a in enumerate(args) if a == "-e"]
+        assert "NO_ORCHESTRATION=1" in pairs, (kwargs, args)
+
+
 def test_spawn_flags_reach_create_headless_verbatim():
     """kc's pass-through options carry claude's own flag names, so the
     dispatch appends them as given — after the env vars, nothing in between,
@@ -14333,7 +14346,8 @@ def test_spawn_flags_reach_create_headless_verbatim():
             args = _create_args(extra_env={"A": "1"},
                                 flags=run_loop.spawn_flags("code-writer"))
             i = args.index("-e")
-            assert args[i:] == ["-e", "A=1", "--disable-slash-commands",
+            assert args[i:] == ["-e", "NO_ORCHESTRATION=1", "-e", "A=1",
+                                "--disable-slash-commands",
                                 "--strict-mcp-config",
                                 "--disable-fleet-admin", "--mcp-config",
                                 str(home.config_path)]
@@ -14341,7 +14355,8 @@ def test_spawn_flags_reach_create_headless_verbatim():
                 flags=run_loop.spawn_flags("test-agent"))
     args = _create_args(extra_env={"A": "1"},
                         flags=run_loop.spawn_flags("code-writer"))
-    assert args[args.index("-e"):] == ["-e", "A=1", "--disable-slash-commands",
+    assert args[args.index("-e"):] == ["-e", "NO_ORCHESTRATION=1",
+                                       "-e", "A=1", "--disable-slash-commands",
                                        "--strict-mcp-config",
                                        "--disable-fleet-admin"]
     assert "--strict-mcp-config" not in _create_args(

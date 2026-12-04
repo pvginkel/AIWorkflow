@@ -410,6 +410,12 @@ SPAWN_ENV = {
     "CLAUDE_CODE_DISABLE_BUNDLED_SKILLS": "1",
 }
 
+# Set on every session `run_kc_session` creates, whatever the caller's
+# extra_env: the operator's session-start hook on the shared home injects
+# its delegation prose into every top-level session that lacks it, and a
+# dispatched role does its work itself (agent-dispatch.md § Spawning).
+LAUNCH_ENV = {"NO_ORCHESTRATION": "1"}
+
 # The claude flags `create-headless` passes through to the spawned claude
 # (kc's own pass-through, under claude's flag names), finishing the prefix
 # trim SPAWN_ENV starts — agent-dispatch.md § Spawning has the why and the
@@ -3113,7 +3119,7 @@ def run_kc_session(
         create_args += ["--model", model]
     if effort:
         create_args += ["--reasoning-effort", effort]
-    for name, value in (extra_env or {}).items():
+    for name, value in {**LAUNCH_ENV, **(extra_env or {})}.items():
         create_args += ["-e", f"{name}={value}"]
     create_args += list(flags or ())
 

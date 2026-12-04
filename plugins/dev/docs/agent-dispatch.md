@@ -34,6 +34,10 @@ validation.
   prefix (≈ 3 k tokens of every turn). Project knowledge reaches a role through the project's
   `CLAUDE.md` and procedure docs, never through the operator's memory. The set lives once, as
   `SPAWN_ENV` in `run_loop.py`.
+- **`-e NO_ORCHESTRATION=1`** on every `create-headless`, whatever env the caller passes
+  (`LAUNCH_ENV`): the operator's session-start hook on the shared home tells every top-level
+  session to delegate its jobs to sub-agents unless the variable is set, and a dispatched session
+  does its work itself.
 - **`--disable-slash-commands`** on every `create-headless`, and **`--strict-mcp-config`** on every
   one but the test-agent's — `kc` passes both through to the spawned claude, finishing the trim the
   env vars start. The first drops both plugins' skill listings from the prefix (a headless role

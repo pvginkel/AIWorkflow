@@ -4,6 +4,20 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-04 — Every dispatched session is started with `NO_ORCHESTRATION=1` (v0.10.123)
+
+The operator wants every top-level session to delegate its jobs to sub-agents by default. A
+session-start hook on the shared home injects that prose into every session unless
+`NO_ORCHESTRATION=1` is set. The sessions the loops start do their work themselves, so the
+launcher sets the variable on each of them. The variable is harmless without the hook, so this
+version installs first and the hook is registered after it.
+
+- **`tools/run_loop.py`**: `run_kc_session` passes `-e NO_ORCHESTRATION=1` (`LAUNCH_ENV`) on every
+  `create-headless`, for a role, a consult with no role and a resume alike, beside the caller's
+  `extra_env`.
+- **`docs/agent-dispatch.md`** § Spawning: the variable and why.
+- **`tools/test_run_loop.py`**: the pair on every create.
+
 ## 2026-12-04 — A run role hands back an `action` mid-run (v0.10.122)
 
 AIWF-266 comes from four Fieldnotes reports from PilotProjects and IntercomServer. A run that
