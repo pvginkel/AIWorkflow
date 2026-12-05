@@ -968,6 +968,37 @@ def test_the_cli_refuses_an_authors_line_number_and_the_loops_api_does_not():
                                consequence="none")
 
 
+def test_the_cli_refuses_an_authors_escaped_or_cut_short_quote_and_the_loops_api_does_not():
+    line = '<PackageReference Include="MQTTnet" Version="5.0.1.1416" />'
+    escaped = '"' + line.replace('"', '\\"') + '"'
+    cut = 'it reads "var now = DateTime.Now.ToString(" first'
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = make_slice(tmp)
+        close_out.init_report(slice_dir)
+        _refused(slice_dir, with_flags(DEFECT, body=f"Foo.csproj holds {escaped}"),
+                 "--body quotes", "with a backslash before a double quote",
+                 "spec-tree.md § Citing a line")
+        _refused(slice_dir, with_flags(DEFECT, consequence=cut),
+                 "--consequence quotes", "ends in an opening parenthesis or quote mark")
+        # the same line in a backtick span, as it stands in the file, passes
+        code, out, err = run_cli("append", slice_dir, *with_flags(
+            DEFECT, body=f"Foo.csproj holds `{line}`"))
+        assert code == 0, err
+        eid = out.strip()
+        for argv, says in [
+            (("note", slice_dir, eid, "--by", "me", "--text", cut), "the note quotes"),
+            (("propose", slice_dir, eid, "--by", "me", "--text", f"set {escaped}"),
+             "the proposal quotes"),
+        ]:
+            code, _, err = run_cli(*argv)
+            assert code == 2 and says in err, (argv, err)
+        assert entry_of(slice_dir, eid)["notes"] == []
+        # the loops' API quotes tool output and is not checked
+        close_out.add_note(slice_dir, eid, "the run loop", f"the build said {escaped}")
+        close_out.append_entry(slice_dir, "event", "the gate failed", cut,
+                               consequence="none")
+
+
 def test_append_refuses_a_label_of_the_other_family():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir = make_slice(tmp)

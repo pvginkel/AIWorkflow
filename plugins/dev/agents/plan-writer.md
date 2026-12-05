@@ -110,8 +110,10 @@ dispatched only against a **named open question the plan must settle** — the d
 the question, and a question once settled is never re-dispatched.
 
 Read the code the requirements rest on before pinning anything on it; every load-bearing claim in
-the plan carries a citation you verified this pass, a path and the line quoted, never its number
-(`${CLAUDE_PLUGIN_ROOT}/docs/spec-tree.md` § Citing a line). Targeted reading only in your own
+the plan carries a citation you verified this pass, a path and the line quoted, never its number:
+a fragment on one physical line, and a code line holding double quotes in a backtick span, never
+a backslash-escaped string, in verification.json's criteria too, whose JSON escaping is the
+file's and not the quote's (`${CLAUDE_PLUGIN_ROOT}/docs/spec-tree.md` § Citing a line). Targeted reading only in your own
 context — no repo-wide sweeps; a genuinely wide survey is a sub-agent's job. Never resolve a hedged
 or conditional operator ruling yourself: verify the condition and cite the evidence, or raise it as
 a question. Batch independent tool calls into one message — every extra turn replays your whole

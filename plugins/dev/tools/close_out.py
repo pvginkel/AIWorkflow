@@ -111,8 +111,10 @@ it, only the continuation writes, through `absorb`, `fix-now`, `rule`,
 card requests, and the driver's record of what landed (`fixes_landed`,
 `fixes_card`, `restore_wrap_up_writes`). Nothing renders on a write. `append`, `amend`, `note` and
 `propose` refuse an author's text that cites a line by its number outside a
-fenced block (`asks.citation_problems`; the rule is `docs/spec-tree.md`
-§ Citing a line), and `restate` does too; `append`, `amend` and `propose`
+fenced block, or holds there, outside a backtick span, a quote with an
+escaped double quote or ending in an opening parenthesis or quote mark
+(`asks.citation_problems`; the rule is `docs/spec-tree.md` § Citing a
+line), and `restate` does too; `append`, `amend` and `propose`
 refuse a proposal longer than `asks.PROPOSAL_MAX` once its lines are
 joined (`asks.proposal_problems`). `append`, `amend` and `propose` refuse a
 proposal that names a phase of the running slice — one with a state.json —

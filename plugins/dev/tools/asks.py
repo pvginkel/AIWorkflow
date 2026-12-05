@@ -78,7 +78,9 @@ the store's asks, by id and kind, is refused. The grammar whole is PilotApp's
 `docs/block-dsl.md`.
 
 **An author's text.** `init`, `append`, `amend` and `note` also refuse a
-line cited by its number outside a fenced block, `path:12` or `path:12-30`
+line cited by its number outside a fenced block, `path:12` or `path:12-30`,
+and, outside a fenced block or a backtick span, a quote that holds an
+escaped double quote or ends in an opening parenthesis or quote mark
 (`citation_problems`; the rule is `docs/spec-tree.md` § Citing a line).
 `append` and `amend` refuse a `--proposal` of more than one line or longer
 than `PROPOSAL_MAX` (`proposal_problems`): in Pilot a proposal is the label
@@ -175,6 +177,17 @@ _NON_PRINTABLE = re.compile(
 _LINE_CITATION = re.compile(
     r"(?<![\w/.:~-])(?P<path>(?:[\w.~-]+/)*[\w.-]*[\w-]):\d+(?:[-\u2013]\d+)?(?![\w/])"
 )
+# A Markdown code span (`citation_problems`): a run of backticks and what
+# follows it up to a run of the same length, across a line break too. A span
+# is code as it stands, so a quote inside it is never checked.
+_CODE_SPAN = re.compile(r"(`+)(?!`).*?(?<!`)\1(?!`)", re.DOTALL)
+# A quote (`citation_problems`): a straight double-quoted span on one line,
+# read escape-aware, so a `\"` inside it does not close it.
+_QUOTE = re.compile(r'"(?P<text>(?:[^"\\\n]|\\.)*)"')
+# What a `'` or a backtick ending a quote follows when it closes the quote's
+# last word rather than opens one (`_cut_short`): a word character or closing
+# punctuation.
+_CLOSES = re.compile(r"[\w.,;:!?)\]}%]")
 _EXTENSION = re.compile(r"\.([A-Za-z][A-Za-z0-9]{0,5})$")
 _EXTENSIONLESS = frozenset((
     "Makefile", "Dockerfile", "Containerfile", "Jenkinsfile", "Procfile", "Justfile",
@@ -381,17 +394,35 @@ def _cites_a_file(path: str) -> bool:
     return m is not None and m[1].lower() not in _HOST_SUFFIXES
 
 
+def _cut_short(quote: str) -> bool:
+    """Whether a quote ends in an opening parenthesis or quote mark: `(`,
+    `‘` or `“`, or a `'` or a backtick that opens — one that follows neither
+    a word character nor closing punctuation. A quote of the mark alone is
+    no citation."""
+    text = quote.strip()
+    if len(text) < 2:
+        return False
+    if text[-1] in "(‘“":
+        return True
+    return text[-1] in "'`" and not _CLOSES.fullmatch(text[-2])
+
+
 def citation_problems(text, what: str) -> list[str]:
     """A line cited by its number in an author's text, outside a fenced
     block: `path:12`, `path:12-30`. The number has moved by the time another
-    session reads the text; the rule is the plugin's `docs/spec-tree.md`
-    § Citing a line. The CLIs that take an author's text refuse one —
-    this tool's and `close_out.py`'s — and a driver's own text, which
-    quotes tool output, is never checked."""
+    session reads the text. Outside a fenced block and a backtick span, a
+    quote that holds an escaped double quote, or that ends in an opening
+    parenthesis or quote mark: a code line written as a string literal, or
+    cut short at its first inner double quote, neither of which `grep -n`
+    finds. The rule is the plugin's `docs/spec-tree.md` § Citing a line.
+    The CLIs that take an author's text refuse one — this tool's and
+    `close_out.py`'s — and a driver's own text, which quotes tool output, is
+    never checked."""
     if not isinstance(text, str):
         return []
     found: list[str] = []
-    for line in _outside_fences(text):
+    lines = list(_outside_fences(text))
+    for line in lines:
         for m in _LINE_CITATION.finditer(line):
             if _cites_a_file(m["path"]):
                 found.append(
@@ -399,6 +430,24 @@ def citation_problems(text, what: str) -> list[str]:
                     f"when the next session reads it: cite `{m['path']}` and quote the line "
                     "itself (docs/spec-tree.md § Citing a line); a command's output goes in "
                     "a fenced block, which this check passes")
+    # A span gives way to a space, its line breaks kept, so the quotes around
+    # it pair on each line as before.
+    prose = _CODE_SPAN.sub(lambda m: " " + "\n" * m[0].count("\n"), "\n".join(lines))
+    for line in prose.split("\n"):
+        for m in _QUOTE.finditer(line):
+            quote = m["text"]
+            if '\\"' in quote:
+                found.append(
+                    f'{what} quotes "{quote}" with a backslash before a double quote, which '
+                    "no source line holds, so grep -n finds nothing: quote a code line that "
+                    "holds double quotes in a backtick span, as it stands in the file "
+                    "(docs/spec-tree.md § Citing a line)")
+            elif _cut_short(quote):
+                found.append(
+                    f'{what} quotes "{quote}", which ends in an opening parenthesis or quote '
+                    "mark, as a code line cut short at its first inner double quote does: "
+                    "quote the line in a backtick span, as it stands in the file "
+                    "(docs/spec-tree.md § Citing a line)")
     return found
 
 

@@ -37,10 +37,18 @@ So a citation is the path and the line quoted, never its number:
 
 - the path, then the line itself, enough of it to be unique in its file: a function's signature,
   a heading, the sentence that is wrong. `grep -n` finds it wherever it has moved;
+- a fragment that sits on one physical line of the file: prose wrapped at about 100 columns puts
+  most sentences on two, and a sentence quoted whole across the break is one `grep -n` cannot
+  find;
+- a code line that holds double quotes in a backtick span, as it stands in the file —
+  `<PackageReference Include="MQTTnet" Version="5.0.1.1416" />` — never as a double-quoted
+  string: escaped, it holds backslashes no source line holds, and cut short at its first inner
+  quote, it is not the line;
 - never `path:12` or `path:12-30`, nor "line 12 of";
 - a command's output, quoted as evidence, keeps its numbers inside a fenced block: it is a
   record of what ran, not a pointer.
 
-The CLIs of `close_out.py` and `asks.py` refuse a line cited by its number outside a fenced block
-in an author's text. Every artifact another session reads is held to the rule, the plan and its
+The CLIs of `close_out.py` and `asks.py` refuse, in an author's text, a line cited by its number
+outside a fenced block, and, outside a backtick span too, a quote that holds an escaped double
+quote (`\"`) or ends in an opening parenthesis or quote mark. Every artifact another session reads is held to the rule, the plan and its
 criteria, a review, a done-record and a design among them.

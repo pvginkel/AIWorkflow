@@ -4,6 +4,28 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-05 — A citation quotes one physical line, a code line with double quotes in a backtick span (v0.10.127, AIWF-276)
+
+Two kinds of quote defeated § Citing a line's `grep -n`. A sentence quoted whole from prose wrapped
+at about 100 columns spans two lines: a plan reviewer of IntercomServer slice 005 got no match for
+two correct quotes. A code line holding double quotes was written as a backslash-escaped string,
+which no source line holds, or cut short at its first inner quote: the plan-preparer's seeded
+Grounding did it, and the plan writers of IntercomServer slices 001 and 005 redid their
+citations. The operator's ruling of 2026-12-05: "spec-tree.md § Citing a line, and the
+plan-preparer's and plan-writer's instructions, say a quote is a fragment on one physical line and
+a code line holding double quotes is quoted in a backtick span; the citation checks of asks.py and
+close_out.py flag an escaped quote inside a quoted citation and a quote that ends in an opening
+parenthesis or quote."
+
+- **`docs/spec-tree.md`** § Citing a line says both, and that the CLIs refuse the two faults.
+- **`agents/plan-preparer.md`** step 4 and **`agents/plan-writer.md`** § Method say it where they
+  ask for a quoted line. The writer's line adds that verification.json's JSON escaping is the
+  file's, not the quote's.
+- **`tools/asks.py`** `citation_problems` also flags a double-quoted span that holds `\"`, or that
+  ends in `(`, `‘`, `“`, or a `'` or backtick that opens. Fenced blocks and backtick spans are
+  exempt, so a code line quoted as it stands always passes. Every author's CLI of `asks.py` and
+  `close_out.py` refuses it, and the loops' API stays unchecked.
+
 ## 2026-12-05 — The code writer and the code reviewer note an entry the phase resolved (v0.10.126, AIWF-275)
 
 A close-out entry that a phase's commit resolved reached the wrap-up as live, and the wrap-up had

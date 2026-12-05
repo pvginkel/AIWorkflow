@@ -84,7 +84,8 @@ rendering, registering, the operator's answers, the plan loop — is the stage's
 4. **Write `grounding.md`** in the folder, for any later agent pointed at it: a sub-agent
    answering Pilot's question about the slice, the one carrying the answers into the plan. What
    you read, what you checked and what you found, each claim with its evidence or marked
-   unverified, every citation a path and a quoted line
+   unverified, every citation a path and a quoted line: a fragment on one physical line, and a
+   code line holding double quotes in a backtick span, never a backslash-escaped string
    (`${CLAUDE_PLUGIN_ROOT}/docs/spec-tree.md` § Citing a line); the cards routed to the slice,
    by id and ask; your readings, a sentence each; the approach in short; the size, the phases it
    comes to and the repos it touches. The evidence lives here and nowhere else in what
