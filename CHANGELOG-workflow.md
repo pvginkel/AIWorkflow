@@ -4,6 +4,20 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-05 — The line-number check passes a container image's tag (v0.10.128, AIWF-277)
+
+The citation check of `asks.py` and `close_out.py` read `dotnet/aspnet:9.0` as the line citation
+`dotnet/aspnet:9`, and refused it. Two authors in IntercomServerSpecs and IntercomServer had to
+reword a close-out body without the image `mcr.microsoft.com/dotnet/aspnet:9.0`. The operator's
+ruling of 2026-12-05: "the line-number citation check in asks.py and close_out.py skips a
+name:digits.digits that reads as an image tag (a registry/name:tag reference), and a test covers
+dotnet/aspnet:9.0."
+
+- **`tools/asks.py`** `_LINE_CITATION` no longer matches a `:<digits>` followed by `.<digit>`, so
+  `name:9.0` and `name:9.0.1` pass. `path:12.` at a sentence's end is still refused.
+- **`tools/test_asks.py`** and **`tools/test_close_out.py`** cover `dotnet/aspnet:9.0` passing the
+  check, the second through `close_out.py append`.
+
 ## 2026-12-05 — A citation quotes one physical line, a code line with double quotes in a backtick span (v0.10.127, AIWF-276)
 
 Two kinds of quote defeated § Citing a line's `grep -n`. A sentence quoted whole from prose wrapped

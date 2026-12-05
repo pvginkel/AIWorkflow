@@ -173,9 +173,12 @@ _NON_PRINTABLE = re.compile(
 
 # A line cited by its number (`citation_problems`): a path-like token, then
 # `:<digits>` and an optional range, not inside a URL and not followed by a
-# path. `_cites_a_file` decides whether the token is a file.
+# path, nor by `.<digit>`: `name:9.0` is a container image's tag
+# (`mcr.microsoft.com/dotnet/aspnet:9.0`), not a line. `_cites_a_file`
+# decides whether the token is a file.
 _LINE_CITATION = re.compile(
-    r"(?<![\w/.:~-])(?P<path>(?:[\w.~-]+/)*[\w.-]*[\w-]):\d+(?:[-\u2013]\d+)?(?![\w/])"
+    r"(?<![\w/.:~-])(?P<path>(?:[\w.~-]+/)*[\w.-]*[\w-]):\d+(?:[-\u2013]\d+)?"
+    r"(?![\w/]|\.\d)"
 )
 # A Markdown code span (`citation_problems`): a run of backticks and what
 # follows it up to a run of the same length, across a line break too. A span

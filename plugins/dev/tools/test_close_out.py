@@ -947,6 +947,10 @@ def test_the_cli_refuses_an_authors_line_number_and_the_loops_api_does_not():
             DEFECT, body="the gate:\n\n```\ntests/t.py:4: AssertionError\n```"))
         assert code == 0, err
         eid = out.strip()
+        # a container image's tag is no line
+        code, _, err = run_cli("append", slice_dir, *with_flags(
+            DEFECT, body="the runtime is mcr.microsoft.com/dotnet/aspnet:9.0 still"))
+        assert code == 0, err
         # an amend is checked on what it changes
         code, _, err = run_cli("amend", slice_dir, eid, "--body", "now in x.py:3")
         assert code == 2 and "--body cites" in err, err

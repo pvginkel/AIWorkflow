@@ -715,6 +715,8 @@ NOT_CITED = [
     "D1:2",
     "the gate failed:\n\n```\ntests/test_x.py:45: AssertionError\n```",
     "the line `def run_kc_session(` in plugins/dev/tools/run_loop.py",
+    "dotnet/aspnet:9.0",
+    "FROM mcr.microsoft.com/dotnet/aspnet:9.0.1 AS runtime",
 ]
 
 
