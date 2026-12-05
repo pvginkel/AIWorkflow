@@ -87,7 +87,8 @@ problem and the run refuses the phase. A phase that declares that it adds the ma
 manifest is the same plan problem. The first phase a run resolves on a clone enters it in the
 close-out report as an event; at the run's end the driver removes the clone when its tree is
 clean, it holds no stash and every commit on its branches is on a remote, and says so under the
-event — otherwise it says what it found there and leaves it.
+event — otherwise it says what it found there and leaves it. A fixes pass that comes after
+clones a removed one again (§ The fixes pass).
 
 **A shared repo is never branched in place.** A repo kc marks `shared` (`kc env describe
 --output=json`, `repos[].shared` — one clone mounted into every environment of the project; the
@@ -787,17 +788,29 @@ another driver holds and a slice with no state or no store, and with exit 3 a sp
 base, a stale plugin or a `kc project list` that fails. It takes `run.lock` as `run` does and
 records its exit as the pass's (`exit.pass`), so `wait`, `status` and `stop` work on it, and the
 same command takes up a pass a halt or an interrupt stopped. It exits 0 whatever became of the
-fixes. What did is `state.json`'s `fixes` ([runner-state.md](runner-state.md)), and `wait`'s
-end lines say it an entry a line: `landed: B3 <sha>`, `carded: T4 — <reason>`, or
-`fixes: nothing was ruled fix now`.
+fixes, and 3 where it cannot set up a repo it works in, with every fix untried. What became of
+them is `state.json`'s `fixes` ([runner-state.md](runner-state.md)), and `wait`'s end lines say
+it an entry a line: `landed: B3 <sha>`, `carded: T4 — <reason>`, or `fixes: nothing was ruled
+fix now`. At the exit 3 they give the bail's `reason:` and `bailout:`, and the pass's own
+command as `next:`.
 
 - **Nothing marked, nothing done.** Where `close_out.py worklist --fixes` names nothing, the pass
   ends at once, with no dispatch: the `fixes` step its launcher listed `pending` is done unrun,
   with no duration, as it is wherever the pass ends without starting it, a refusal past its start
   included, so the continuation's list is whole. The skill launches the pass only where a ruling
   is marked.
-- **Branches of its own.** The store is committed as the pass found it, and the targets are set
-  up as at a run's start. Each code repo the slice touched and the plan does not hold gets
+- **Its repos set up first.** Before anything else, each repo the pass works in is set up as at
+  a run's start (§ Protocol invariants, *The loop sets up its Target repos*): the primary repo
+  and every repo the run recorded a base in or a phase landed in, the spec repo aside. A
+  `github:` clone the run's end removed is cloned again and put on the base the run recorded.
+  A repo that is gone and is no clone of a `github:` target the plan names, or a clone or
+  checkout that fails, is a bail: exit 3, `bailout.json`'s `fixes_setup`, with a line per repo
+  saying what fixes it. Nothing is dispatched and nothing is carded, every `fix_now` mark stays
+  on, and the same command takes the pass up once the repo is back. A red `kc project setup`
+  warns, as at a run's start: the gate decides, over fixes that were tried. IntercomServer's
+  pass met the Architecture clone its run's end had removed, carded every entry untried, one
+  in a repo that was there included, and exited 0; cloned by hand, the same pass landed both.
+- **Branches of its own.** The store is committed as the pass found it. Each code repo the slice touched and the plan does not hold gets
   `phase/<NNN>-fixes`, cut from its base; where the project pushes, the base is fast-forwarded to
   its origin first, since the continuation may come days after the run. A repo that holds
   uncommitted work, or stands on a branch other than its base (another run's), is a soft failure

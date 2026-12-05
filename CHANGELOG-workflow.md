@@ -4,6 +4,32 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-05 — The fixes pass sets up its repos and bails, uncarded, where it cannot (v0.10.129, AIWF-278)
+
+IntercomServer's fixes pass met `/work/scratch/Architecture`, the scratch clone its run's end had
+removed. It raised `FileNotFoundError`, which the pass took for a soft failure: it landed
+nothing, carded every fix-now entry untried, one in IntercomClient, a repo that was there,
+included, and exited 0. Cloned by hand, the same pass landed both fixes. The operator's ruling of
+2026-12-05: "run_loop.py fixes sets up every repo its fix-now entries target, re-cloning a
+scratch repo the run's end removed as the run's setup does; a setup failure is a bail that leaves
+the fix_now marks on, never carded."
+
+- **`tools/run_loop.py`** `_fixes_setup` runs first in the pass, before the store is committed.
+  It takes the repos the pass works in from the run's record: the primary, every code repo in
+  `bases` and every merged phase's root. A gone one that is the clone of a `github:` target the
+  plan names, a phase's or a push hold's, is cloned again unowned and put on its recorded base.
+  Then `kc project setup` runs in each, as at a run's start, a red still a warning. A repo it
+  cannot bring back, or a setup that raises, is `FixesSetupFailed`, which `_fixes_pass` lets
+  through. `_fixes` then writes `bailout.json` with reason `fixes_setup`, a line per repo, and
+  exits 3. Nothing is carded, the store is untouched, and every mark stays on. A pass deletes a
+  stale `bailout.json` as it starts, and `wait` gives the bail's `reason:`, `bailout:` and the
+  pass's own command as `next:`.
+- **`docs/run-loop.md`** § The fixes pass and **`docs/runner-state.md`** § bailout.json say it,
+  with the `fixes_setup` row.
+- **`tools/test_run_loop.py`** covers the setup in each repo, a removed clone cloned again with
+  its fix landing, the bail with every mark on and the relaunch that lands the fixes, and the
+  stale `bailout.json`.
+
 ## 2026-12-05 — The line-number check passes a container image's tag (v0.10.128, AIWF-277)
 
 The citation check of `asks.py` and `close_out.py` read `dotnet/aspnet:9.0` as the line citation

@@ -21491,12 +21491,15 @@ def commit_file(root, rel, text, subject):
     return sh(root, "rev-parse", "HEAD")
 
 
-def fixes_world(tmp, plant=None, sibling=False, holds=""):
+def fixes_world(tmp, plant=None, sibling=False, holds="", clone=False):
     """A slice whose run is over and whose close-out is answered, in
     `slices/completed/`: the code repo (and a sibling), the spec repo, each
     tracking an origin; state.json as a completed run leaves it; `plant`,
     called with the world, writes the entries and the rulings, which are
-    committed and pushed after it."""
+    committed and pushed after it. With `clone`, a last phase landed on
+    `develop` in the scratch clone of `Target: github:acme/Widget`, which
+    the run's end then removed: its origin stays, under the scratch root
+    (`recloning`)."""
     root = Path(tmp).resolve()
     repo = tracked_repo(root / "repo", {
         ".aiworkflowrc": rc(), ".kubecoder/project.yaml": "projects: {}\n",
@@ -21505,6 +21508,15 @@ def fixes_world(tmp, plant=None, sibling=False, holds=""):
     sib = (tracked_repo(root / "Sibling", {
         ".kubecoder/project.yaml": "projects: []\n", "chart.yaml": "chart\n"})
         if sibling else None)
+    widget = (tracked_repo(root / "scratch" / "Widget", {
+        ".kubecoder/project.yaml": "projects: []\n", "widget.yaml": "widget\n"})
+        if clone else None)
+    clone_pid = "3" if sib else "2"
+    if widget:
+        sh(widget, "checkout", "-qb", "develop")
+        commit_file(widget, "widget.yaml", "widget, the slice's\n",
+                    "the slice's widget phase")
+        sh(widget, "push", "-q", "-u", "origin", "develop")
     specs = root / "specs"
     slice_dir = specs / "slices" / "completed" / "074_test_slice"
     slice_dir.mkdir(parents=True)
@@ -21512,6 +21524,8 @@ def fixes_world(tmp, plant=None, sibling=False, holds=""):
         "# Slice 074 — the test slice\n\n## Phases\n\n"
         + phase_section("1", "First phase", done=True)
         + (phase_section("2", "Chart", "../Sibling", done=True) if sib else "")
+        + (phase_section(clone_pid, "Widget", GITHUB, done=True)
+           if widget else "")
         + holds)
     (slice_dir / "verification.json").write_text('{"items": []}\n')
     (specs / "design.md").write_text("the design record\n")
@@ -21527,6 +21541,13 @@ def fixes_world(tmp, plant=None, sibling=False, holds=""):
                        "landed": {"root": str(sib), "base": sib_head,
                                   "head": sib_head}}
         bases[str(sib)] = "main"
+    if widget:
+        widget_head = sh(widget, "rev-parse", "HEAD")
+        phases[clone_pid] = {
+            "status": "merged", "target": GITHUB, **rounds,
+            "landed": {"root": str(widget), "base": widget_head,
+                       "head": widget_head}}
+        bases[str(widget)] = "develop"
     (slice_dir / "state.json").write_text(json.dumps({
         "slice": "074_test_slice", "run_phase": "done", "bases": bases,
         "phases": phases, "known_phases": list(phases), "history": [],
@@ -21538,12 +21559,15 @@ def fixes_world(tmp, plant=None, sibling=False, holds=""):
     close_out.init_report(slice_dir)
     tracked_repo(specs, {})
     world = types.SimpleNamespace(slice_dir=slice_dir, repo=repo, sib=sib,
-                                  specs=specs)
+                                  specs=specs, widget=widget,
+                                  scratch=root / "scratch")
     if plant is not None:
         plant(world)
         sh(specs, "add", "-A")
         sh(specs, "commit", "-qm", "the answers, read back")
         sh(specs, "push", "-q")
+    if widget:
+        shutil.rmtree(widget)       # the run's end: clean, all on origin
     return world
 
 
@@ -22084,6 +22108,208 @@ def test_wait_relaunches_a_gone_fixes_pass_with_its_own_command():
         assert out.splitlines()[1] == (
             f"next: python3 {run_loop.SCRIPT} fixes "
             f"{os.path.abspath(slice_dir)} --detach")
+
+
+# -- the fixes pass's setup (AIWF-278) -----------------------------------------
+#
+# The pass runs after the run's end, which removes a scratch clone once nothing
+# in it is the run's alone. Before anything else it sets up each repo it works
+# in, as a run's start does, cloning such a clone again; a repo it cannot set
+# up is a bail, `fixes_setup`, with nothing carded and every mark left on.
+
+def recloning(w, fails=None):
+    """(the `ensure_clone` calls as (target, owned), the patch) — the
+    world's scratch root, and `ensure_clone` faked to clone the Widget's
+    origin again at its clone path, or to raise `fails`."""
+    calls = []
+
+    def ensure(target, *, owned=False):
+        calls.append((target, owned))
+        if fails is not None:
+            raise fails
+        path = run_loop.github_target.clone_path(target)
+        sh(w.scratch, "clone", "-q", str(w.scratch / "origins" / "Widget.git"),
+           str(path))
+        return path
+
+    return calls, patched(run_loop.github_target, SCRATCH_ROOT=w.scratch,
+                          ensure_clone=ensure)
+
+
+def test_the_fixes_pass_sets_up_each_repo_it_works_in_before_its_dispatch():
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        w = fixes_world(tmp, sibling=True, plant=lambda w: ruled_fix(
+            w.slice_dir, "the page reads wrong"))
+        seen = []
+
+        def works(loop):
+            seen.append([cwd for _, cwd, _ in loop.setup_runs])
+            fix_in(w.repo, "B1")(loop)
+
+        # a red setup stays the warning it is at a run's start
+        r = FixesLoop(w.slice_dir, [], repo_root=w.repo, doc_gates=[True],
+                      setup_rcs=[1], wrap_ups=[(FIXES_DONE, works)])
+        assert fixes_to_exit(r) == 0
+        assert [argv for argv, _, _ in r.setup_runs] == [SETUP_ARGV] * 2
+        assert seen == [[w.sib, w.repo]]
+        log = (w.slice_dir / "log.txt").read_text()
+        assert f"warning: [setup] {w.sib.name} → RED (exit 1" in log
+        assert load_state(w.slice_dir)["fixes"]["entries"]["B1"]["state"] \
+            == "landed"
+
+
+def test_a_scratch_clone_the_runs_end_removed_is_cloned_again_and_its_fix_lands():
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        def plant(w):
+            ruled_fix(w.slice_dir, "the page reads wrong")
+            ruled_fix(w.slice_dir, "the widget pins the old tag", repo="Widget")
+
+        w = fixes_world(tmp, plant=plant, clone=True)
+        assert not w.widget.exists()
+        calls, patch = recloning(w)
+        seen = []
+
+        def works(loop):
+            seen.append([cwd for _, cwd, _ in loop.setup_runs])
+            fix_in(w.repo, "B1")(loop)
+            fix_in(w.widget, "B2", "widget.yaml")(loop)
+
+        r = FixesLoop(w.slice_dir, [], repo_root=w.repo, doc_gates=[True],
+                      wrap_gates=[True], wrap_ups=[(FIXES_DONE, works)])
+        with patch:
+            assert fixes_to_exit(r) == 0
+        # cloned again, unowned, on the base the run recorded, and set up
+        assert calls == [(GITHUB, False)]
+        assert seen == [[w.repo, w.widget]]
+        log = (w.slice_dir / "log.txt").read_text()
+        assert (f"[fixes] Widget cloned again at {w.widget}, on develop — the "
+                "run's end removed it") in log
+        assert f"  - {w.widget} — branch {FIXES}" in r.wrap_up_sessions[0]["prompt"]
+        # both fixes landed and pushed, the one in the present repo too
+        assert sh(w.widget, "log", "-1", "--format=%s", "develop") \
+            == "B2: the ruled change"
+        assert sh(w.widget, "rev-parse", "develop") == sh(
+            w.widget, "rev-parse", "origin/develop")
+        assert sh(w.repo, "log", "-1", "--format=%s", "origin/main") \
+            == "B1: the ruled change"
+        fx = load_state(w.slice_dir)["fixes"]
+        assert fx["outcome"] == "landed"
+        assert fx["entries"]["B2"]["repo"] == str(w.widget)
+        assert close_out.fixes_worklist(w.slice_dir) == []
+
+
+def test_a_repo_the_fixes_pass_cannot_set_up_bails_with_every_fix_now_mark_on():
+    """The incident: a gone repo was a soft failure, so the pass landed
+    nothing and carded every entry, one in a present repo too. Now every
+    repo's failure is one bail, before the store is committed or anything
+    dispatched: the marks stay on, the entries pending, and the same command
+    lands the fixes once the repos are back."""
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        def plant(w):
+            ruled_fix(w.slice_dir, "the page reads wrong")
+            ruled_fix(w.slice_dir, "the widget pins the old tag", repo="Widget")
+
+        w = fixes_world(tmp, plant=plant, sibling=True, clone=True)
+        away = w.sib.with_name("Sibling.away")
+        w.sib.rename(away)          # gone, and no scratch clone of the plan's
+        with pilot():
+            close_out_step(w.slice_dir, "pending")
+            close_out_step(w.slice_dir, "active")
+        store = (w.slice_dir / "close-out.json").read_text()
+        calls, patch = recloning(w, fails=ValueError(
+            "`git clone https://github.com/acme/Widget` failed (rc=128).\n"
+            "fatal: could not read Username"))
+        r = FixesLoop(w.slice_dir, [], repo_root=w.repo)
+        err = io.StringIO()
+        with patch, contextlib.redirect_stderr(err):
+            assert fixes_to_exit(r) == 3
+        assert calls == [(GITHUB, False)]
+        assert not r.wrap_up_sessions and not r.setup_runs
+        assert "BAIL-OUT (fixes_setup)" in err.getvalue()
+        bail = json.loads((w.slice_dir / "bailout.json").read_text())
+        assert {k: v for k, v in bail.items() if k not in ("details", "ts")} == {
+            "reason": "fixes_setup", "phase": None, "consult": None,
+            "question": False, "document": None, "attach": []}
+        assert bail["details"].splitlines() == [
+            f"{w.sib} is gone, and it is no scratch clone the pass clones "
+            "again — restore it, then run the pass again",
+            f"{w.widget} is gone, and cloning `{GITHUB}` there again failed: "
+            "`git clone https://github.com/acme/Widget` failed (rc=128). "
+            "fatal: could not read Username — clone it there, then run the "
+            "pass again"]
+        # nothing carded, the store untouched, every mark on
+        assert (w.slice_dir / "close-out.json").read_text() == store
+        assert [e["id"] for e, _ in close_out.fixes_worklist(w.slice_dir)] \
+            == ["B1", "B2"]
+        for eid in ("B1", "B2"):
+            entry = entry_in(w.slice_dir, eid)
+            assert entry["fix_now"] and not entry.get("restated")
+            assert (entry.get("wrap_up") or {}).get("outcome") != "card"
+            assert entry["proposal"] != close_out.FIXES_CARD_PROPOSAL
+        state = load_state(w.slice_dir)
+        fx = state["fixes"]
+        assert [e["state"] for e in fx["entries"].values()] == ["pending"] * 2
+        assert (fx["store"], fx["repos"]) == (None, {})
+        assert (state["exit"]["code"], state["exit"]["pass"]) == (3, "fixes")
+        assert not state["bailouts"], "the run's own, untouched"
+        # the step banked, its clock stopped, as an interrupt or a halt leaves
+        # it, and the close-out's clock running again
+        close, fixes = state["close_out_progress"]
+        assert (fixes["code"], fixes["state"]) == ("fixes", "active")
+        assert "started" not in fixes and "paused" not in close
+        where = os.path.abspath(w.slice_dir)
+        code, out, _ = wait(w.slice_dir)
+        assert (code, out.splitlines()) == (0, [
+            "ended: exit 3", "reason: fixes_setup",
+            f"bailout: {os.path.join(where, 'bailout.json')}",
+            f"next: python3 {run_loop.SCRIPT} fixes {where} --detach"])
+        # the repos back, the same command: both fixes land, one step
+        away.rename(w.sib)
+        calls, patch = recloning(w)
+        r = FixesLoop(w.slice_dir, [], repo_root=w.repo, doc_gates=[True],
+                      wrap_gates=[True],
+                      wrap_ups=[(FIXES_DONE, doing(
+                          fix_in(w.repo, "B1"),
+                          fix_in(w.widget, "B2", "widget.yaml")))])
+        with patch:
+            assert fixes_to_exit(r) == 0
+        assert calls == [(GITHUB, False)]
+        assert not (w.slice_dir / "bailout.json").exists()
+        state = load_state(w.slice_dir)
+        assert [e["state"] for e in state["fixes"]["entries"].values()] \
+            == ["landed"] * 2
+        assert [(s["code"], s["state"]) for s in state["close_out_progress"]] \
+            == [("close-out", "active"), ("fixes", "done")]
+        assert close_out.fixes_worklist(w.slice_dir) == []
+
+
+def test_a_stale_bailout_json_is_gone_once_a_fixes_pass_starts():
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        w = fixes_world(tmp, plant=lambda w: close_out.append_entry(
+            w.slice_dir, "event", "resumed", "b", consequence="none"))
+        stale = w.slice_dir / "bailout.json"
+        stale.write_text(json.dumps({"reason": "fixes_setup", "phase": None,
+                                     "details": "an earlier pass's"}))
+        # a refusal at the start leaves it: the pass did not start
+        state = load_state(w.slice_dir)
+        (w.slice_dir / "state.json").write_text(
+            json.dumps(dict(state, run_phase="docs")))
+        assert fixes_to_exit(FixesLoop(w.slice_dir, [], repo_root=w.repo)) == 2
+        assert stale.exists()
+        (w.slice_dir / "state.json").write_text(json.dumps(state))
+        assert fixes_to_exit(FixesLoop(w.slice_dir, [], repo_root=w.repo)) == 0
+        assert not stale.exists()
+        code, out, _ = wait(w.slice_dir)
+        assert out.splitlines() == ["ended: exit 0",
+                                    "fixes: nothing was ruled fix now"]
 
 
 # -- the close-out continuation's steps (D2, AIWF-200) --------------------------

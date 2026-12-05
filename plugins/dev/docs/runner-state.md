@@ -394,9 +394,9 @@ close-out.
 {"reason": "<enum>", "phase": "<id|null>", "details": "…", "consult": "<path|null>", "question": false, "document": "<path|null>", "attach": ["renders/P3/<name>.png"], "ts": "…"}
 ```
 
-Deleted at the start of every run, so its presence always means *this* run bailed. `question`
-splits the two bail classes: `true` exits 4 (only the operator can move it), `false` exits 3 (an
-error the orchestrator diagnoses). A question's `document` is the one the driver rendered before
+Deleted at the start of every run and every fixes pass, so its presence always means the last
+of them bailed. `question` splits the two bail classes: `true` exits 4 (only the operator can
+move it), `false` exits 3 (an error the orchestrator diagnoses). A question's `document` is the one the driver rendered before
 it exited, `asks/<n>-<slug>.md` in the slice folder, for the stage to register
 ([run-loop.md](run-loop.md) § Protocol invariants); `null` for an error, or where the document
 could not be written, which the log says. Its `attach` is the image files a code-writer's
@@ -425,6 +425,7 @@ document; `wait` prints each as an `attach:` line.
 | `redaction` | – | a diff the driver hands an agent — a doc-phase diff file, or a review round's range — could not be redacted (`tools/redact_secrets.py`): a manifest's Secret it cannot bound (JSON, flow style, a line that reads as `kind: Secret` but is not a block-style key, a comment included), a diff that does not match its blobs, or a blob it could not read; the details name the file, side and line, never a line of it. No agent is handed that diff |
 | `plugin_version` | – | the installed plugin's version differs from the loop's own, at startup or before a dispatch, and the loop runs from an installed copy, not a `--plugin-dir` checkout; the details name the installed `tools/` path to relaunch from ([run-loop.md](run-loop.md) § Protocol invariants) |
 | `protocol_failure` | – | a git command failed, an agent left uncommitted changes, a consult chose an unoffered action, the worktree was dirty at merge, a shared target's merge failed five times over, the primary repo is shared or `kc env describe` does not answer, a `CLAUDE.md` procedure-doc pointer is missing, `.aiworkflowrc` no longer loads where the driver re-reads `push.enabled`, or a `verification.json` item carries a key outside the schema |
+| `fixes_setup` | – | the fixes pass could not set up a repo it works in: one gone that is no clone of a `github:` target the plan names, a clone of one that failed, or a checkout of its base that failed; nothing was dispatched or carded, and the details give a line per repo with what fixes it ([run-loop.md](run-loop.md) § The fixes pass) |
 | `lost_work` | – | a commit the driver recorded on a phase branch is not on it any more (and the driver did not ask for the rebase that rewrote it), or a `pending` phase's branch carries commits the run has no record of |
 
 Exit codes: **0** slice complete · **3** error bail · **4** operator question · **7** halted:
