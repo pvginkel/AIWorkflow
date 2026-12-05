@@ -76,8 +76,12 @@ an entry's words are `/dev:writing`'s; this doc is the shape.
   verbatim (`answer`, `by`, `at`, `note`, `via`, `to`, `done`), and what the continuation did on
   them. A report from before 0.10 holds `{"words", "did", "date"}` instead.
 - **`fix_now`** is the continuation's mark on a ruled entry the fixes pass makes: `{"by",
-  "date", "change"?}`, `change` the ruled change in the operator's words where the proposal does
-  not say it. A second mark replaces the first, which stays as a history note.
+  "date", "change"?, "standing"?, "word"?}`, `change` the ruled change in the operator's words
+  where the proposal does not say it. On a request for the operator's word, `standing` is the
+  words of Pilot's note that cite the operator's standing word, quoted; `word` is the operator's
+  own answer in a later document, `{"ask", "answer", "by", "at"}`, `ask` its
+  `asks/<n>-<slug>.md#<block>`, and the entry's fix is then signed as their ruling. A second mark
+  replaces the first, which stays as a history note.
 - **`left_out`**, on the run loop's event that a wrap-up's landing was left out, is what landing
   it takes: `branches`, each `{repo, branch, cut, head}`; `store` and `before`, the spec repo
   commits at which the store held what the wrap-up wrote and what it held before; the store's
@@ -234,7 +238,7 @@ Every verb but `labels` takes the slice directory or the report's path as its fi
 | `propose` | the wrap-up, an author | gives an entry its proposal, one line of at most 300 characters, or replaces it — the one before is kept as a note; `--card` makes it a card request, `--word` a request for the operator's word on an edit, which brings the entry to them; both take an entry restated first |
 | `fold` | the wrap-up, the continuation | appends an entry verbatim — its `show`, quoted, under a line naming the slice, the entry and the report — to the `slice.md` of the slice it is `for` (or `--into`), which has to be still to run and unplanned — or, as a bullet, to its `incoming_rulings.md` once its preparer seeded its `plan.md` with `## Requirements / rulings` and no phase — and stages that file; prints the strike that follows the commit. Refused on a struck entry, on the report's own slice, on a slice planned or running and on a fold the target holds already (`slice.md`; `incoming_rulings.md` or `plan.md`); writes neither the store nor the report |
 | `worklist` | the wrap-up | what waits for the wrap-up, entry by entry, with what is asked of each; `--fixes`, what the fixes pass takes: every entry marked `fix now` whose ruling is not carried out, with the ruled change |
-| `fix-now` | the continuation | marks a ruled entry as one the fixes pass makes, `--change` the ruled change in the operator's words where the proposal does not say it; a second mark replaces the first. Refused on an entry with no ruling, one struck or carried out, and on Pilot's ruling of a request for the operator's word |
+| `fix-now` | the continuation | marks a ruled entry as one the fixes pass makes, `--change` the ruled change in the operator's words where the proposal does not say it; a second mark replaces the first. Refused on an entry with no ruling, one struck or carried out, and on Pilot's ruling of a request for the operator's word, unless `--standing` quotes the words of Pilot's note that cite the operator's standing word or `--word asks/<n>-<slug>.md#<block>` names the operator's own answer in a later document, refused unless that block's `by` is a person's handle |
 | `render` | the loops, `/dev:run-slice` | writes the record, and the document unless Pilot wrote it back; `--step`, `--summary` and `--context` set the document's own fields |
 | `absorb` | the continuation | reads `close-out.md`, as Pilot wrote it back, into the store: each block's answer lines into its entry's ruling; `deferred` and an action's `done` close the entry; refused on a document whose blocks are no entries of the store |
 | `rule` | the continuation | records what was done on an entry's ruling, which strikes it |

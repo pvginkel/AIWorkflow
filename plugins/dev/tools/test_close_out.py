@@ -4558,10 +4558,17 @@ def test_the_record_show_and_document_escape_an_authors_less_than_outside_code()
 
 # -- the fixes pass: `fix-now`, `worklist --fixes`, the driver's record ---------
 
+# Pilot's note on its ruling of a word request it accepts on the operator's
+# standing word (PilotAppSpecs slice 065, P1).
+PILOT_NOTE = ("A correction of design/engine-and-sync.md to what was built, which your "
+              "standing word lets Pilot accept.")
+
+
 def _fix_slice(tmp):
     """B1 unruled; B2 and B3 agreed to by the operator; B4 agreed to and
-    carried out; B5 a request for the operator's word Pilot agreed to, B6 one
-    the operator agreed to; B7 deferred."""
+    carried out; B5 a request for the operator's word Pilot agreed to, its
+    note citing the operator's standing word, B6 one the operator agreed to;
+    B7 deferred."""
     slice_dir = make_slice(tmp)
     close_out.init_report(slice_dir)
     for i in range(1, 8):
@@ -4574,7 +4581,7 @@ def _fix_slice(tmp):
                                 mark="word")
     for eid in ("B2", "B3", "B4", "B6"):
         answer(slice_dir, eid, answer="Agree", by="pvginkel")
-    answer(slice_dir, "B5", answer="Agree", by="agent")
+    answer(slice_dir, "B5", answer="Agree", by="agent", note=PILOT_NOTE)
     answer(slice_dir, "B7", answer="deferred", to="P-12", by="agent")
     close_out.rule_entry(slice_dir, "B4", "fixed by hand")
     return slice_dir
@@ -4613,6 +4620,172 @@ def test_fix_now_marks_a_ruled_entry_and_refuses_what_is_not_the_passs():
         # show and the record carry the mark
         assert "**Fix now:** marked by run-slice, 2026-11-16" in close_out.show_view(
             slice_dir, ["B2"])
+
+
+def test_fix_now_standing_takes_pilots_ruling_on_the_operators_standing_word():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = _fix_slice(tmp)
+        # neither way given, Pilot's ruling of a word request is refused, naming both
+        code, _, err = run_cli("fix-now", slice_dir, "B5", "--by", "run-slice")
+        assert code == 2 and "with --standing" in err \
+            and "--word asks/<n>-<slug>.md#<block>" in err, err
+        # the words quoted from Pilot's note, spaced as the continuation passes them
+        code, out, err = run_cli("fix-now", slice_dir, "B5", "--by", "run-slice",
+                                 "--standing", " your  standing word\nlets Pilot accept",
+                                 "--date", "2026-11-20")
+        assert code == 0, err
+        said = ("marked by run-slice, 2026-11-20 — on the operator's standing word, as "
+                "Pilot's note says: \"your standing word lets Pilot accept\"")
+        assert out.strip() == f"B5: fix now, {said}"
+        b5 = entry_of(slice_dir, "B5")
+        assert b5["fix_now"] == {"by": "run-slice", "date": "2026-11-20",
+                                 "standing": "your standing word lets Pilot accept"}
+        assert f"**Fix now:** {said}" in close_out.show_view(slice_dir, ["B5"])
+        close_out.render_report(slice_dir)
+        record = (slice_dir / close_out.RECORD_NAME).read_text()
+        assert f"**Fix now:** {said}" in record
+        assert "B5" in [e["id"] for e, _ in close_out.fixes_worklist(slice_dir)]
+        # with the ruled change, the mark says both
+        close_out.fix_now_entry(slice_dir, "B5", "run-slice", change="say it syncs",
+                                standing="your standing word", date="2026-11-20")
+        assert close_out._fix_now_text(entry_of(slice_dir, "B5")["fix_now"]).endswith(
+            "as Pilot's note says: \"your standing word\" — the ruled change: say it syncs")
+        # it stays Pilot's ruling, chosen on the word it was given: signed so
+        close_out.rule_entry(slice_dir, "B5", "corrected the record")
+        assert entry_of(slice_dir, "B5")["strike"]["by"] == close_out.PILOT_RULED_BY
+
+
+def test_fix_now_standing_is_refused_off_pilots_note_and_off_a_pilot_word_ruling():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = _fix_slice(tmp)
+        # B3, ruled by Pilot with the same note, is no word request
+        answer(slice_dir, "B3", answer="Agree", by="agent", note=PILOT_NOTE)
+        refusals = (
+            ("B5", "your standing word lets Pilot decide",
+             "the words of --standing are not in Pilot's note on B5: the standing word is "
+             "quoted from Pilot's note"),
+            ("B5", "  ", "--standing is empty"),
+            ("B6", "your standing word", "--standing is for Pilot's ruling of a request "
+             "for the operator's word, and B6's ruling is not one: it would record a "
+             "standing word nobody needed"),
+            ("B3", "your standing word", "and B3's ruling is not one"),
+            ("B1", "your standing word", "B1 holds no ruling"),
+        )
+        for eid, words, needle in refusals:
+            before = _files(slice_dir)
+            code, out, err = run_cli("fix-now", slice_dir, eid, "--by", "run-slice",
+                                     "--standing", words)
+            assert code == 2 and not out and needle in err, (eid, err)
+            assert _files(slice_dir) == before
+        # Pilot's ruling with no note cites no standing word
+        answer(slice_dir, "B5", answer="Agree", by="agent")
+        before = _files(slice_dir)
+        code, out, err = run_cli("fix-now", slice_dir, "B5", "--by", "run-slice",
+                                 "--standing", "your standing word")
+        assert code == 2 and not out, err
+        assert "Pilot's ruling of B5 has no note" in err and "--word" in err, err
+        assert _files(slice_dir) == before
+
+
+def _word_document(slice_dir, **answers):
+    """A later asks document under the slice folder, written by asks.py — its
+    decisions D1–D4 — with the answer lines Pilot writes back into the
+    blocks named. Returns the document's path."""
+    asks = close_out.asks
+    path = asks.create(slice_dir, "record-corrections", "Record corrections",
+                       summary="The design records the edits correct")
+    with asks.editing(path) as data:
+        for i in range(1, 5):
+            asks.append(data, "decision", f"Correct design record {i}",
+                        "The record says what was not built.",
+                        proposal=f"Correct record {i} to what was built.")
+    doc = asks.render_file(path)
+    lines = doc.read_text().split("\n")
+    for bid, said in answers.items():
+        close = lines.index("```", lines.index(f"```decision id={bid}") + 1)
+        lines[close:close] = said
+    doc.write_text("\n".join(lines))
+    return doc
+
+
+def test_fix_now_word_takes_the_operators_own_answer_from_a_later_asks_document():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = _fix_slice(tmp)
+        doc = _word_document(slice_dir, D1=["answer: Agree", "by: pvginkel",
+                                            "at: 2026-11-21T10:00:00Z"])
+        assert doc == slice_dir / "asks" / "1-record-corrections.md"
+        code, out, err = run_cli("fix-now", slice_dir, "B5", "--by", "run-slice",
+                                 "--word", "./asks/1-record-corrections.md#D1",
+                                 "--date", "2026-11-21")
+        assert code == 0, err
+        said = ("marked by run-slice, 2026-11-21 — on the operator's answer to "
+                "asks/1-record-corrections.md#D1: Agree, by pvginkel")
+        assert out.strip() == f"B5: fix now, {said}"
+        assert entry_of(slice_dir, "B5")["fix_now"] == {
+            "by": "run-slice", "date": "2026-11-21",
+            "word": {"ask": "asks/1-record-corrections.md#D1", "answer": "Agree",
+                     "by": "pvginkel", "at": "2026-11-21T10:00:00Z"}}
+        assert f"**Fix now:** {said}" in close_out.show_view(slice_dir, ["B5"])
+        assert "B5" in [e["id"] for e, _ in close_out.fixes_worklist(slice_dir)]
+        # what the fix is made on is the operator's own answer: the strike says so
+        close_out.fixes_landed(slice_dir, "B5", "corrected the record")
+        assert entry_of(slice_dir, "B5")["strike"]["by"] == close_out.RULED_BY
+        # any ruled entry takes it, beside the ruled change; a mark it replaces is
+        # history
+        close_out.fix_now_entry(slice_dir, "B2", "run-slice", date="2026-11-20")
+        close_out.fix_now_entry(slice_dir, "B2", "run-slice", change="say 'ready'",
+                                word="asks/1-record-corrections.md#D1", date="2026-11-21")
+        b2 = entry_of(slice_dir, "B2")
+        assert b2["fix_now"]["word"]["ask"] == "asks/1-record-corrections.md#D1"
+        assert close_out._fix_now_text(b2["fix_now"]).endswith(
+            "#D1: Agree, by pvginkel — the ruled change: say 'ready'")
+        assert b2["notes"][-1]["text"] == [
+            "fix now replaced — was: marked by run-slice, 2026-11-20"]
+
+
+def test_fix_now_word_is_refused_on_anything_but_a_persons_answer_in_an_asks_block():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = _fix_slice(tmp)
+        _word_document(slice_dir, D1=["answer: Agree", "by: pvginkel"],
+                       D2=["answer: Agree", "by: agent"], D3=["answer: Agree"])
+        (slice_dir / "asks" / "2-broken.md").write_text("```decision id=D1\nanswer: x\n")
+        doc = "asks/1-record-corrections.md"
+        refusals = (
+            (f"{doc}#D2", "asks/1-record-corrections.md#D2 is answered with by: agent, "
+                          "which is Pilot's answer: --word takes the operator's own"),
+            (f"{doc}#D3", "#D3 is answered with no `by`, which is Pilot's answer"),
+            (f"{doc}#D4", "#D4 holds no answer"),
+            (f"{doc}#D9", "the document holds no block D9 (it holds D1, D2, D3, D4)"),
+            (doc, "names no block"),
+            (f"{doc}#", "names no block"),
+            ("asks/1-record-corrections.json#D1", "names no asks document"),
+            ("close-out.md#B5", "is not in the slice's asks/ folder"),
+            ("asks/../close-out.md#B5", "is not in the slice's asks/ folder"),
+            ("asks/9-missing.md#D1", "asks/9-missing.md#D1: the document cannot be read"),
+            ("asks/2-broken.md#D1", "asks/2-broken.md#D1: the document cannot be read back"),
+        )
+        for ref, needle in refusals:
+            before = _files(slice_dir)
+            code, out, err = run_cli("fix-now", slice_dir, "B5", "--by", "run-slice",
+                                     "--word", ref)
+            assert code == 2 and not out and needle in err, (ref, err)
+            assert _files(slice_dir) == before
+        # the existing refusals stand before the document is read
+        code, _, err = run_cli("fix-now", slice_dir, "B7", "--by", "run-slice",
+                               "--word", f"{doc}#D1")
+        assert code == 2 and "B7 is struck" in err, err
+        # the two ways together are refused, by the parser and by the function
+        before = _files(slice_dir)
+        code, out, err = run_cli("fix-now", slice_dir, "B5", "--by", "run-slice",
+                                 "--word", f"{doc}#D1", "--standing", "your standing word")
+        assert code == 2 and not out and "not allowed with argument" in err, err
+        try:
+            close_out.fix_now_entry(slice_dir, "B5", "run-slice", word=f"{doc}#D1",
+                                    standing="your standing word")
+            raise AssertionError("--standing with --word must raise")
+        except ReportError as e:
+            assert "--standing or --word, not both" in str(e)
+        assert _files(slice_dir) == before
 
 
 def test_worklist_fixes_names_what_the_pass_takes_and_the_plain_worklist_never():

@@ -557,9 +557,13 @@ there is one), which closes the entry, and closes the report.
   read: an assent to a proposal that opens `fix now:`, an assent to a request for the operator's
   word, whose section writes the edit out, or the operator's own words asking for the fix. Mark
   each, `close_out.py fix-now <id> --by run-slice`, with `--change "<their words>"` where their
-  words say the change and the proposal does not. It refuses an entry with no ruling, one struck
-  or carried out, and a request for the operator's word whose ruling Pilot chose, which is made
-  on their own word alone. Then `run_loop.py fixes` ([run-loop.md](run-loop.md) § The fixes
+  words say the change and the proposal does not. It refuses an entry with no ruling, and one
+  struck or carried out. A request for the operator's word whose ruling Pilot chose is made on
+  their word alone: Pilot's ruling is marked only where its note says the operator's standing
+  word lets it accept the edit, those words quoted (`--standing "<Pilot's words>"`); else it goes
+  to them in a new document (below), and their answer there is marked (`--word
+  asks/<n>-<slug>.md#<block>`, refused unless the block's `by` is a person's handle). Then
+  `run_loop.py fixes` ([run-loop.md](run-loop.md) § The fixes
   pass): the wrap-up makes every marked entry on branches of its own, the driver gates them
   once over the stack, lands and pushes them, and records each. A fix that landed is ruled
   carried out, with its commit as the upstream holds it. One that did not is a card request,
@@ -580,8 +584,9 @@ there is one), which closes the entry, and closes the report.
   "<their words, or what you observed>"` per criterion, which writes it into
   `verification.json`; a hold's action lists every criterion its push owes.
 - **What cannot be carried out as ruled** — a fold into a running slice, a `fix now` Pilot chose
-  on a request for the operator's word — is a new document with the alternatives as a decision,
-  never a quiet substitute.
+  on a request for the operator's word without their standing word — is a new document with the
+  alternatives as a decision, never a quiet substitute. Its answers are carried out as the
+  close-out's are, a `fix now` among them by the fixes pass.
 - **A record that turns out wrong** — a slip in `--did`, a verdict the operator reverses after
   the close — is written again with the verb that wrote it (§ The write model).
 - **Neither `close-out.json` nor `verification.json` is edited by hand.** At the end,

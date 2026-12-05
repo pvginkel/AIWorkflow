@@ -158,7 +158,8 @@ re-running suites or re-deriving an agent's work.
 ## The continuation
 
 A sub-agent reads back the documents Pilot's message names and carries them out by this section
-and pilot.md § The continuation; the close-out's by [its own](#the-close-out-answered). A run's
+and pilot.md § The continuation; the close-out's, and a document its continuation registered,
+by [its own](#the-close-out-answered). A run's
 ask is read back with `asks.py absorb <document>`, and its ruling lands by what it answers:
 
 - **A question or a plan problem** — the ruling into `plan.md`'s requirements and rulings section
@@ -229,7 +230,9 @@ then `--close-out active` in a call of its own, so that the step stands listed b
 
 1. A sub-agent reads the answers in and marks the fixes, as close-out.md § The continuation
    says: `close_out.py absorb`, then `fix-now` on each ruling that is a `fix now`. It carries out
-   nothing else, and hands back the ids it marked.
+   nothing else, and hands back the ids it marked. A document the close-out's continuation
+   registered is read back with `asks.py absorb <document>` instead, and a `fix now` the
+   operator answered there is marked on each entry it rules (`fix-now --word`).
 2. With any marked, the session launches the fixes pass, `run_loop.py fixes <slice> --detach
    --spec-push`, and waits on it as on the run, at the `timeout:` the wait prints. Exit 0's lines
    say what landed and what was carded; any other exit is handled as the run's is, its `next:`

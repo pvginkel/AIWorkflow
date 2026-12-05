@@ -68,7 +68,11 @@ the agents and the skills:
                marks it, `--change` the ruled change in the ruling's words.
                Refused on an entry with no ruling, one struck, one whose
                ruling is carried out, and on Pilot's ruling of the
-               wrap-up's request for the operator's word.
+               wrap-up's request for the operator's word — unless
+               `--standing` quotes Pilot's note where it stands on the
+               operator's standing word, or `--word asks/<n>-<slug>.md#<block>`
+               names the operator's own answer in a later asks document,
+               a block whose `by` is a person's handle.
   show         one or more entries in full — what the document and the
                record cut short; `--card`, the card an agreed card request
                files: the section's heading, then its body.
@@ -1415,7 +1419,11 @@ def _answered_by(lines: dict) -> str:
 
 def _striker(entry: dict) -> str:
     """Who a strike on a ruling is signed by: the operator's ruling, or
-    Pilot's where Pilot chose the answer."""
+    Pilot's where Pilot chose the answer — unless the entry is marked fix now
+    on the operator's own answer in a later asks document (`fix-now
+    --word`), which is what the fix is made on."""
+    if (entry.get("fix_now") or {}).get("word"):
+        return RULED_BY
     lines = (entry.get("ruling") or {}).get("answer_lines") or {}
     return PILOT_RULED_BY if lines and _answered_by(lines) == PILOT else RULED_BY
 
@@ -1644,27 +1652,107 @@ FIXES_CARD_REST = "The rest of the entry is in the close-out record (`close_out.
 
 def _fix_now_text(mark: dict) -> str:
     said = f"marked by {mark.get('by')}, {mark.get('date')}"
+    if mark.get("standing"):
+        said += (" — on the operator's standing word, as Pilot's note says: "
+                 f"\"{mark['standing']}\"")
+    word = mark.get("word")
+    if word:
+        said += (f" — on the operator's answer to {word.get('ask')}: "
+                 f"{_collapse(word.get('answer'))}, by {word.get('by')}")
     if mark.get("change"):
         said += f" — the ruled change: {mark['change']}"
     return said
 
 
+# The form `fix-now --word` takes: an asks document of the slice, the one
+# Pilot wrote back, and the block in it that holds the operator's answer.
+WORD_REF = "asks/<n>-<slug>.md#<block>"
+
+
+def _word_answer(slice_dir: Path | str, ref: str) -> dict:
+    """The mark `fix-now --word` records — `{ask, answer, by, at}`, `ask`
+    the reference as `asks/<file>.md#<block>` — read from the block of a
+    later asks document under the slice folder that the reference names.
+    ReportError where the reference is no block of a document in the
+    slice's asks/, the document cannot be read or read back, the block is
+    not in it or holds no answer, or the answer is Pilot's: a `by` that is
+    `agent` or absent is no person's handle."""
+    path, hashed, bid = ref.rpartition("#") if "#" in ref else (ref, "", "")
+    bid = bid.strip()
+    if not hashed or not bid or not path:
+        raise ReportError(f"--word {ref} names no block: it is {WORD_REF}, the block's id "
+                          "after the #")
+    if not path.endswith(".md"):
+        raise ReportError(f"--word {ref} names no asks document: the answer is read from "
+                          f"the .md Pilot wrote back, {WORD_REF}")
+    folder = (Path(slice_dir) / "asks").resolve()
+    doc = (Path(slice_dir) / path).resolve()
+    if doc.parent != folder:
+        raise ReportError(f"--word {ref} is not in the slice's asks/ folder: it is "
+                          f"{WORD_REF}, relative to the slice folder")
+    ask = f"asks/{doc.name}#{bid}"
+    try:
+        text = doc.read_text(encoding="utf-8")
+    except OSError as e:
+        raise ReportError(f"{ask}: the document cannot be read: {e}") from None
+    try:
+        blocks = asks.read_back(text)
+    except asks.AskError as e:
+        raise ReportError(f"{ask}: the document cannot be read back: {e}") from None
+    if bid not in blocks:
+        held = ", ".join(blocks) or "none"
+        raise ReportError(f"{ask}: the document holds no block {bid} (it holds {held})")
+    lines = blocks[bid]["lines"]
+    if not lines.get("answer"):
+        raise ReportError(f"{ask} holds no answer: the operator has not answered it")
+    if _answered_by(lines) == PILOT:
+        by = f"by: {lines['by']}" if "by" in lines else "no `by`"
+        raise ReportError(f"{ask} is answered with {by}, which is Pilot's answer: --word "
+                          "takes the operator's own, a `by` that is a person's handle")
+    word = {"ask": ask, "answer": lines["answer"], "by": lines["by"]}
+    if lines.get("at"):
+        word["at"] = lines["at"]
+    return word
+
+
 def fix_now_entry(slice_dir: Path | str, eid: str, by: str, change: str | None = None,
-                  date: str | None = None) -> str:
+                  date: str | None = None, standing: str | None = None,
+                  word: str | None = None) -> str:
     """Mark a ruled entry as one the fixes pass makes: `fix_now: {by, date,
     change}` on it, `change` the ruled change in the ruling's words where
     the proposal alone does not say it. Refused, nothing written, on an
     entry with no ruling, one struck, one whose ruling is carried out
     already (`did`), and on an entry the wrap-up brought for the operator's
     word (`propose --word`) whose ruling Pilot chose: an edit a rule of the
-    project reserves for the operator is made on their own word alone. A
-    second mark replaces the first, kept as a history note. Returns the
+    project reserves for the operator is made on their own word alone.
+
+    Two ways make that edit. `standing` takes Pilot's ruling of such a
+    request where Pilot's note says it stands on the operator's standing
+    word: the words, quoted from the note, are recorded as the mark's
+    `standing`; refused where the ruling has no note, the words are not in
+    it, or the ruling is no Pilot ruling of a word request. `word` takes the
+    operator's own answer from a later asks document under the slice
+    folder, WORD_REF, on any ruled entry: recorded as the mark's `word`
+    (`_word_answer`), and a strike on the entry is then signed as the
+    operator's ruling (`_striker`). The two are not given together.
+
+    A second mark replaces the first, kept as a history note. Returns the
     mark as `show` gives it."""
     who = _collapse(by)
     if not who:
         raise ReportError("fix-now needs --by: who marks the ruling")
     said = _collapse(change) or None
     day = _date(date)
+    if standing is not None and word is not None:
+        raise ReportError("fix-now takes --standing or --word, not both: Pilot's ruling on "
+                          "the operator's standing word, or the operator's own answer")
+    quoted = _collapse(standing) if standing is not None else None
+    if standing is not None and not quoted:
+        raise ReportError("--standing is empty: it quotes the words of Pilot's note that "
+                          "cite the operator's standing word")
+    if word is not None and not _collapse(word):
+        raise ReportError(f"--word is empty: it names the block of the operator's answer, "
+                          f"{WORD_REF}")
     with _writing(slice_dir) as store:
         entry = _find(store, eid)
         eid = entry["id"]
@@ -1677,13 +1765,38 @@ def fix_now_entry(slice_dir: Path | str, eid: str, by: str, change: str | None =
         if entry.get("strike"):
             raise ReportError(f"{eid} is struck — a struck entry is settled")
         lines = entry["ruling"].get("answer_lines") or {}
-        if (entry.get("wrap_up") or {}).get("outcome") == "word" and lines \
-                and _answered_by(lines) == PILOT:
+        pilots_word = bool((entry.get("wrap_up") or {}).get("outcome") == "word" and lines
+                           and _answered_by(lines) == PILOT)
+        answered = _word_answer(slice_dir, _collapse(word)) if word is not None else None
+        if quoted is not None:
+            if not pilots_word:
+                raise ReportError(
+                    f"--standing is for Pilot's ruling of a request for the operator's "
+                    f"word, and {eid}'s ruling is not one: it would record a standing word "
+                    "nobody needed, so mark it without --standing")
+            note = _collapse(lines.get("note"))
+            if not note:
+                raise ReportError(
+                    f"Pilot's ruling of {eid} has no note, so it cites no standing word of "
+                    "the operator's: the standing word is quoted from Pilot's note, so put "
+                    f"the edit to the operator and mark their answer with --word {WORD_REF}")
+            if quoted not in note:
+                raise ReportError(
+                    f"the words of --standing are not in Pilot's note on {eid}: the "
+                    "standing word is quoted from Pilot's note, as it is written there — "
+                    f"{note}")
+        elif pilots_word and answered is None:
             raise ReportError(
                 f"{eid} asks for the operator's word on an edit a rule of the project "
                 "reserves for them, and Pilot chose its ruling: that edit is made on the "
-                "operator's own word alone, so put it to them")
-        new = {"by": who, "date": day, **({"change": said} if said else {})}
+                "operator's own word alone. Where Pilot's note says it stands on the "
+                "operator's standing word, quote that part of the note with --standing; "
+                "else put the edit to the operator and mark their answer with --word "
+                f"{WORD_REF}")
+        new = {"by": who, "date": day,
+               **({"standing": quoted} if quoted else {}),
+               **({"word": answered} if answered else {}),
+               **({"change": said} if said else {})}
         old = entry.get("fix_now")
         if old and old != new:
             entry["notes"].append({"by": who, "date": day,
@@ -4380,6 +4493,15 @@ def build_parser() -> tuple[argparse.ArgumentParser,
     p.add_argument("--change",
                    help="the ruled change, the ruling's words quoted, where the proposal "
                         "the ruling agreed to does not say it alone")
+    basis = p.add_mutually_exclusive_group()
+    basis.add_argument("--standing", metavar="WORDS",
+                       help="Pilot's ruling of a request for the operator's word, taken on "
+                            "the operator's standing word: the words of Pilot's note that "
+                            "cite it, quoted as the note writes them")
+    basis.add_argument("--word", metavar="ASK",
+                       help="the operator's own answer in a later asks document, taken "
+                            f"from its block: {WORD_REF}, relative to the slice folder; "
+                            "refused unless the block's by is a person's handle")
     p.add_argument("--date", help="YYYY-MM-DD; today when omitted")
 
     p = verb("show", "one or more entries in full — body, notes, labels, marks, the "
@@ -4721,7 +4843,7 @@ def main(argv=None) -> int:
             print(fixes_view(slice_dir) if args.fixes else worklist_view(slice_dir))
         elif command == "fix-now":
             print(fix_now_entry(slice_dir, args.id, args.by, change=args.change,
-                                date=args.date))
+                                date=args.date, standing=args.standing, word=args.word))
         elif command == "show":
             if args.card and not args.ids:
                 raise ReportError("show --card names the entries whose card it prints")

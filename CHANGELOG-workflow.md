@@ -4,6 +4,32 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-05 — A `fix now` on the operator's word: Pilot's on their standing word, theirs from a later document (v0.10.125, AIWF-237)
+
+The fixes pass refused every `fix now` Pilot chose on the wrap-up's request for the operator's
+word (`propose --word`), and the continuation asked again in a new document. Two dead ends came of
+it. The operator lets Pilot accept a correction of PilotApp's `design/database.md` to what was
+built (2026-11-07, 2026-11-15), and PilotProjects' rules have Pilot answer it `Agree`, its note
+citing that standing word. That `Agree` came back to them all the same, in slice 065. When the
+operator answered the new document themselves, `fix-now` still refused: it read only the entry's
+own ruling, Pilot's. The operator's ruling of 2026-11-26: "fix-now also takes the operator's
+answer from a later asks document (fix-now --word asks/<n>-<slug>.md#<block>), refused unless
+that block's by is a person's handle, so an edit a rule keeps for the operator is made on their
+own answer after Pilot's was refused."
+
+- **`close_out.py fix-now --standing "<words>"`** marks Pilot's ruling of a request for the
+  operator's word when the words are quoted from its note, where the note says the operator's
+  standing word lets Pilot accept the edit. The plugin names no project and no file: which edits
+  the operator delegates is Pilot's rules', and the note is where Pilot says it used them. Every
+  other edit a rule keeps for the operator stays on their own word.
+- **`close_out.py fix-now --word asks/<n>-<slug>.md#<block>`** marks an entry on the operator's
+  own answer in a later document. It is refused unless that block's `by` is a person's handle.
+  The fix it makes is signed as their ruling, not Pilot's.
+- **`docs/close-out.md`** § The continuation and **`docs/close-out-template.md`** (the `fix_now`
+  mark's `standing` and `word`, the verb's row) say both. **`/dev:run-slice`** § The close-out
+  answered reads a document the close-out's continuation registered by the same steps, so a
+  `fix now` answered there reaches the fixes pass.
+
 ## 2026-12-04 — `/dev:inbox` goes (v0.10.124)
 
 The operator ruled on 2026-12-04 that the inbox skill goes entirely (ruling 4 of FieldnotesAppSpecs'
