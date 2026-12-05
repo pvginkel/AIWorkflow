@@ -17,7 +17,8 @@ it), `orchestrator` (the launching session's id and transcript
 path, or `null` for a hand-run), `driver` (the driver that holds `run.lock`, as its note names it:
 `environment` — `KUBECODER_ENVIRONMENT_ID`, `null` outside KubeCoder — `host`, `pid`, `started`;
 a `--resume` writes its own over it, and so does the fixes pass, with `pass: fixes`; `status`
-prints it beside the lock's liveness and heartbeat), `spec_unpushed` (present only while the spec repo's branch holds commits its upstream
+prints it beside the lock's liveness and heartbeat; on its own host it is also how a start, a
+`wait` and `status` tell that the driver lives — § Resume and crash recovery), `spec_unpushed` (present only while the spec repo's branch holds commits its upstream
 lacks and the driver could not push them, or was not permitted to: `tip`, `ahead` — `null` with
 no upstream — `environment`, `since` and `error`; written and cleared at each push, and printed by
 `status`, [run-loop.md](run-loop.md) § Protocol invariants),
@@ -432,7 +433,8 @@ Exit codes: **0** slice complete · **3** error bail · **4** operator question 
 Pilot's halt file, met at a safe point with `state.json` current and the stop in `halts`, or at
 the start with nothing run or recorded ([run-loop.md](run-loop.md) § Protocol invariants) ·
 **2** usage or precondition — a `state.json` that exists without `--resume`, a slice another
-driver is already running (`run.lock` held), a missing/unparseable `plan.md` or missing
+driver is already running (`run.lock` held, or the driver `state.json` records still live), a
+missing/unparseable `plan.md` or missing
 `verification.json`, a dirty tree at preflight, or a missing agent definition · **130**
 interrupted · **1** unexpected error.
 
@@ -453,7 +455,8 @@ and the time in it where the state names them, `running: P4 code, 12m`, and the 
 re-arm with nothing read) or **6** `gone`, with no `exit` recorded (and the `next:`
 relaunch). Every `next:` that names a wait is followed by a `timeout:` line, the milliseconds the
 session's Bash call for it takes. A fixes pass's lines are its own ([run-loop.md](run-loop.md) §
-The fixes pass). Liveness is the `flock`, never the pid. `run_loop.py stop <slice-dir>`
+The fixes pass). Liveness is the `flock`, or, on the driver's own host, the pid `state.json`'s
+`driver` records (§ Resume and crash recovery). `run_loop.py stop <slice-dir>`
 sends the driver SIGINT: the 130 path, as Ctrl-C. While it waits, `wait` publishes the run's
 `progress` to Pilot, or, on a fixes pass, the close-out continuation's `close_out_progress`; the
 detached launcher publishes it once first, before it hands back ([pilot.md](pilot.md) § The
@@ -515,12 +518,26 @@ in. A clean exit empties the holder note, so a note on a free lock is a driver t
 `--resume` that takes the lock logs it as killed from outside before writing its own. The file
 stays, untracked, until close-out: `close_slice.py` deletes it from the folder it moves to
 `slices/completed/`, and preflight's sync passes an untracked one over
-([preflight.md](preflight.md) § Notes on the sync). While it
+([preflight.md](preflight.md) § Notes on the sync). The driver that takes the lock adds
+`/slices/**/run.lock` to the spec repo's `info/exclude`, local to the checkout every session
+there shares and to its worktrees, so a sweep's `git add -A` never tracks a lock and no pull or
+stash puts one back. While it
 holds the lock, a thread of the driver's rewrites the note's `heartbeat:` every 60 s through the
 lock's own fd — in the note only, never in `state.json`, which the main thread alone writes. The
 environments share the mount, so the flock reaches across them, but not their process tables:
 `ps` in one pod cannot see a driver in another, and the note says which environment to look in.
 The plan loop holds `plan.lock` the same way ([plan-loop.md](plan-loop.md)).
+
+**The lock alone is not the test.** A run.lock put back under a live driver — a checkout, a pull
+or a stash rewriting the file — is a new file the driver does not hold, and reads free: on
+2026-12-03 two slices' sessions resumed a second driver that way, and one phase merged on the
+second reviewer's signoff while the first held a blocking defect (AIWF-281). So a `run`, a
+`--resume` and a fixes pass that take the lock read `state.json`'s `driver` before anything else,
+and refuse with exit 2, naming the record and what they found, while it lives: on this host, a
+process with its pid that is no zombie and started no later than its `started` (30 s slack), a
+later one being a pid reused since. `wait` counts such a driver as running and `status` names it.
+A driver recorded on another host is not checked — its pod's process table is not this one's,
+and the flock alone speaks for it there.
 
 **A phase's branch is reconciled against its record** before the driver resets or recreates it, and
 again after every executor round. Every commit the driver recorded on that branch — the head the

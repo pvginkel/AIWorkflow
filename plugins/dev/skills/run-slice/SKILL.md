@@ -75,8 +75,9 @@ takes, `<task>` the brief's plan task, and a tool is
 4. **Move the slice card** from planned to in progress, unless an earlier run moved it.
 5. **Launch, detached**: `run_loop.py run <slice> --detach --step <task> --spec-push`, with
    `--resume` where `<slice>/state.json` exists. It returns once the run holds the slice, its
-   last line the `next:` wait. Refused (exit 2) because another driver holds the slice, the run
-   is live: wait on it, `run_loop.py wait <slice>`. Any other refusal — no plan, an agent
+   last line the `next:` wait. Refused (exit 2) because another driver holds the slice, or
+   because the driver `state.json` records still runs, the run is live: wait on it,
+   `run_loop.py wait <slice>`. Any other refusal — no plan, an agent
    definition missing — is an `action` document as in step 2.
 6. **Wait**, as below.
 

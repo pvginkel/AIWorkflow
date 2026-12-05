@@ -93,7 +93,8 @@ the driver's stdout is gone and its stderr goes to log.txt. Its exit code
 goes to disk instead: every run that got that far records `exit: {code,
 ts}` in state.json as its last write, and a --resume clears it — so a run
 with no `exit` and no live driver was killed from outside. `wait` blocks
-on the run.lock flock (liveness is the lock, never the pid) for at most
+while the driver runs (liveness is the run.lock flock, or, on this host, the
+pid state.json's `driver` records) for at most
 --for seconds and prints a signal — running, ended with its exit, or gone —
 and meanwhile publishes the steps the driver keeps in state.json's
 `progress` — the fixes pass's, the close-out continuation's list — to Pilot
@@ -107,6 +108,10 @@ attached run. run.lock's note names the driver's KubeCoder environment, host
 and pid, with a heartbeat rewritten every minute while it holds the lock;
 state.json's `driver` records the same, and `status` prints it beside the
 lock's liveness — a pod's `ps` cannot see a driver in another environment.
+A lock a checkout, stash or pull put back under a live driver is a file that
+driver does not hold, so `run`, `--resume` and `fixes` also refuse while the
+driver state.json records still runs on this host (`recorded_driver_live`),
+and the driver has git ignore every slice's run.lock (`ignore_run_lock`).
 
 The driver pushes the spec repo after each commit of its own there and after
 each session it dispatched returns, where `push.enabled` is on and the launch
@@ -3444,18 +3449,99 @@ def note_fields(note: str) -> dict[str, str]:
     return fields
 
 
+# A driver records `started` once its process runs, so its own process always
+# started before the record says. One that started this much later is a pid
+# reused since the driver died; the slack covers /proc's whole-second boot
+# time and a clock stepped since the boot.
+DRIVER_START_SLACK_S = 30
+
+
+def _proc_stat(pid: int) -> tuple[str, float] | None:
+    """A process's state letter (`R`, `S`, `Z`, …) and when it started, in
+    epoch seconds, from /proc; None where /proc does not say. Its fields are
+    read after the last `)`, since the command name before it may hold
+    spaces and parentheses of its own."""
+    try:
+        line = Path(f"/proc/{pid}/stat").read_text(errors="replace")
+        boot = next(float(row.split()[1])
+                    for row in Path("/proc/stat").read_text().splitlines()
+                    if row.startswith("btime "))
+        # field 3, the state, comes first; field 22 is the start, in ticks
+        # since the boot
+        fields = line[line.rindex(")") + 1:].split()
+        return fields[0], boot + int(fields[19]) / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError, StopIteration):
+        return None
+
+
+def recorded_driver_live(record) -> str | None:
+    """Whether the driver a loop's state file records (`SliceLock.driver`)
+    still runs, whatever its lock says: a lock file a git checkout, stash or
+    pull put back under a live driver is a new file that driver does not
+    hold, so its flock reads free. One line saying what was found where the
+    recorded driver is live, or cannot be shown not to be; None where it is
+    not.
+
+    Only on this host: another host's process table is not this one's to
+    see, and there the flock alone speaks. Never this process — a resume in
+    the process that recorded the first driver, or a pid since reused by
+    it. Not a pid with no process, or only a zombie's: a detached driver is
+    reparented, and one that died may linger unreaped. Not a process that
+    started more than DRIVER_START_SLACK_S after the record's `started`:
+    that pid was reused since the driver died. A record with no start that
+    reads, or a process whose start /proc does not give, counts as live."""
+    if not isinstance(record, dict):
+        return None
+    try:
+        pid = int(record.get("pid"))
+    except (TypeError, ValueError):
+        return None
+    here = socket.gethostname()
+    if pid <= 0 or record.get("host") != here or pid == os.getpid():
+        return None
+    try:
+        os.kill(pid, 0)
+    except PermissionError:
+        pass   # another user's process, which exists all the same
+    except (OSError, OverflowError):
+        return None
+    who = f"pid {pid} on this host ({here}) is still running"
+    facts = _proc_stat(pid)
+    if facts is not None and facts[0] in ("Z", "X"):
+        return None
+    try:
+        started = datetime.fromisoformat(str(record.get("started"))).timestamp()
+    except (TypeError, ValueError, OverflowError):
+        return (f"{who}; the record holds no start that reads, so a reused "
+                "pid cannot be told from the driver")
+    if facts is None:
+        return (f"{who}; when it started cannot be read here, so a reused "
+                "pid cannot be told from the driver")
+    if facts[1] > started + DRIVER_START_SLACK_S:
+        return None
+    began = datetime.fromtimestamp(facts[1]).astimezone().isoformat(
+        timespec="seconds")
+    return f"{who}, started {began}"
+
+
 def driver_line(record: dict | None, lock_path: Path) -> str:
     """A loop's `status` line for its driver: who the state file says runs
     it (`SliceLock.driver`, recorded at the run's start), and whether
     `lock_path` is held now — with the heartbeat the live note carries, the
     one sign of life a reader in another environment gets. A lock held by
     someone the record does not name (a driver that has not recorded itself
-    yet, or one of a plugin that never did) is named from its note."""
+    yet, or one of a plugin that never did) is named from its note. A free
+    lock under a recorded driver this host still runs (`recorded_driver_live`)
+    says so, with what was found."""
     rec = record if isinstance(record, dict) else {}
     named = (f"env {rec.get('environment') or '(unset)'}  "
              f"host {rec.get('host') or '?'}  pid {rec.get('pid') or '?'}  "
              f"started {rec.get('started') or '?'}") if rec else "(not recorded)"
     if not lock_held(lock_path):
+        live = recorded_driver_live(rec) if rec else None
+        if live is not None:
+            return (f"driver: {named} — running, {lock_path.name} not held: "
+                    f"{live}")
         return f"driver: {named} — not running"
     note = note_fields(holder_note(lock_path))
     beat = note.get("heartbeat") or "(none)"
@@ -3465,6 +3551,46 @@ def driver_line(record: dict | None, lock_path: Path) -> str:
     return (f"driver: {named} — {lock_path.name} is held by env "
             f"{note.get('environment') or '?'}  host {note.get('host') or '?'}"
             f"  pid {note.get('pid') or '?'}, heartbeat {beat}")
+
+
+# Every slice's run.lock, to git's eye: slices sit at the spec repo's top
+# level, in `slices/`, `slices/backlog/` and `slices/completed/`.
+RUN_LOCK_IGNORE = "/slices/**/run.lock"
+RUN_LOCK_IGNORE_NOTE = (
+    "# run_loop.py: a live driver holds the flock on its slice's run.lock; a "
+    "sweep commit must not track it, nor a pull put it back under the driver")
+
+
+def ignore_run_lock(slice_dir: Path) -> str | None:
+    """Make the repo that holds `slice_dir` ignore every slice's run.lock:
+    RUN_LOCK_IGNORE appended to its `info/exclude`, under a line saying why.
+    A lock git tracks is one a sweep commit takes in and a pull or a
+    checkout puts back as a new file, which the live driver does not hold,
+    so its flock reads free. Local to the checkout, never a commit: every
+    session on that checkout shares its .git, and every worktree of it the
+    common dir's exclude, which `--git-path` names. A pattern already there
+    is left as it is. None when it is done, else why it could not be; never
+    raises."""
+    slice_dir = Path(slice_dir)
+    try:
+        exclude = Path(_git_in(slice_dir, "rev-parse", "--git-path",
+                               "info/exclude"))
+    except ValueError as e:
+        return " ".join(str(e).split())   # git's message on one line
+    if not exclude.is_absolute():
+        exclude = slice_dir / exclude
+    try:
+        text = (exclude.read_text(errors="replace") if exclude.is_file()
+                else "")
+        if RUN_LOCK_IGNORE in (line.strip() for line in text.splitlines()):
+            return None
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        lead = "\n" if text and not text.endswith("\n") else ""
+        with open(exclude, "a") as f:
+            f.write(f"{lead}{RUN_LOCK_IGNORE_NOTE}\n{RUN_LOCK_IGNORE}\n")
+    except OSError as e:
+        return f"{exclude}: {e.strerror or e}"
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -15075,6 +15201,14 @@ class RunLoop:
                   + "\nWait for it, or stop it, before the fixes pass.",
                   file=sys.stderr)
             sys.exit(2)
+        refusal = self._live_driver_refusal("before the fixes pass.")
+        if refusal is not None:
+            self._slice_lock.release()
+            if self.slice_dir.parent.name == "completed":
+                self._slice_lock.lock_path.unlink(missing_ok=True)
+            print(refusal, file=sys.stderr)
+            sys.exit(2)
+        self._ignore_run_lock()
         try:
             self._fixes()
         except BaseException as e:
@@ -16166,6 +16300,39 @@ class RunLoop:
                   "or stash before running a slice.", file=sys.stderr)
             sys.exit(2)
 
+    def _live_driver_refusal(self, before: str) -> str | None:
+        """The refusal to start beside the driver state.json records, where
+        that driver still runs though this one took the lock
+        (`recorded_driver_live`); None where it does not. Read before
+        anything of the run is read in or written. `before` ends the last
+        sentence."""
+        state = _read_json(self.state_path)
+        driver = state.get("driver") if isinstance(state, dict) else None
+        found = recorded_driver_live(driver)
+        if found is None:
+            return None
+        lock = self._slice_lock.lock_path
+        return (f"Error: state.json records a driver that is still running "
+                f"this slice, though {lock} is free:\n"
+                f"  env {driver.get('environment') or '(unset)'}  "
+                f"host {driver.get('host')}  pid {driver.get('pid')}  "
+                f"started {driver.get('started') or '?'}\n"
+                f"  {found}\n"
+                f"A {lock.name} that a git checkout, stash or pull put back "
+                "under a live driver is a new file that driver does not hold, "
+                f"so it reads free. Wait for it (`run_loop.py wait "
+                f"{self.slice_dir}`), or stop it with `kill -INT "
+                f"{driver.get('pid')}`, {before}")
+
+    def _ignore_run_lock(self) -> None:
+        """`ignore_run_lock` on the slice's repo; what stops it is a warning
+        line, and the run goes on."""
+        reason = ignore_run_lock(self.slice_dir)
+        if reason is not None:
+            print(f"warning: git is not set to ignore "
+                  f"{self._slice_lock.lock_path.name}: {reason}",
+                  file=sys.stderr)
+
     def run(self) -> None:
         """The slice's run record takes one driver at a time; everything the
         run does happens inside that hold."""
@@ -16179,6 +16346,12 @@ class RunLoop:
                     "still working on. Stop that run, or wait for it.",
                   file=sys.stderr)
             sys.exit(2)
+        refusal = self._live_driver_refusal("before starting another.")
+        if refusal is not None:
+            self._slice_lock.release()
+            print(refusal, file=sys.stderr)
+            sys.exit(2)
+        self._ignore_run_lock()
         try:
             self._run()
         except BaseException as e:
@@ -17184,16 +17357,18 @@ def cmd_wait(args) -> None:
 def wait_on_driver(slice_dir: Path, state_name: str, lock_name: str,
                    log_name: str, for_seconds: float | None, script: Path,
                    relaunch: str, ended) -> None:
-    """Either loop's `wait`: block while the driver holds `lock_name` or
-    until `for_seconds` pass (None: `wait_default()`), then print the
-    signal and exit with its code —
+    """Either loop's `wait`: block while the driver runs or until
+    `for_seconds` pass (None: `wait_default()`), then print the signal and
+    exit with its code —
     `running`, with the step the driver's state file holds active and how
     long it has run in it (`running: P4 code, 12m`,
     pilot_progress.active_summary; bare where no step is active), and the
     wait to re-arm with its `timeout:` line (5), `ended(record, slice_dir)`'s lines
     for the exit recorded in `state_name` (0), or `gone` and the relaunch
     with `relaunch`'s flags (6) — or, `relaunch` a callable, the command
-    `relaunch(state, where)` names. Liveness is the flock, never the pid.
+    `relaunch(state, where)` names. Liveness is the flock or, on this host,
+    the pid the state file records (`recorded_driver_live`), read again at
+    each probe: a lock put back under a live driver is not `gone`.
 
     Meanwhile it publishes the driver's steps to Pilot (pilot_progress), the
     list `steps_shown` reads — a fixes pass's, the close-out continuation's:
@@ -17223,7 +17398,13 @@ def wait_on_driver(slice_dir: Path, state_name: str, lock_name: str,
         state_path, lambda text: _append_wait_line(slice_dir / log_name, text),
         gate_mark_minutes=gate_mark_minutes())
     progress.publish(force=True)
-    while lock_held(lock_path):
+
+    def running(state) -> bool:
+        driver = state.get("driver") if isinstance(state, dict) else None
+        return (lock_held(lock_path)
+                or recorded_driver_live(driver) is not None)
+
+    while running(_read_json(state_path)):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
@@ -17234,7 +17415,7 @@ def wait_on_driver(slice_dir: Path, state_name: str, lock_name: str,
     where = os.path.abspath(slice_dir)
     state = _read_json(state_path) or {}
     record = state.get("exit")
-    if lock_held(lock_path):
+    if running(state):
         stands = pilot_progress.active_summary(steps_shown(state))
         code, lines = WAIT_RUNNING, [
             f"running: {stands}" if stands else "running",

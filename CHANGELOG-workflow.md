@@ -4,6 +4,32 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-05 — No driver starts beside a live one whatever run.lock says, and run.lock is ignored by git (v0.10.132, AIWF-281)
+
+On 2026-12-03 and 04 a `git add -A` in a shared spec tree tracked two running slices' `run.lock`,
+and another session's `git pull --rebase --autostash` wrote the files back: new files the live
+drivers did not hold, so the flock read free, `wait` said `gone`, and both stage sessions resumed
+a second driver. In PilotApp slice 069, P4 merged on the second reviewer's signoff while the
+first held a blocking defect. The operator's ruling of 2026-12-05: "run_loop.py never starts or
+resumes a driver beside a live one. Besides the run.lock flock, it checks the driver that
+state.json records and refuses with what it found, so a lock recreated under a live driver no
+longer reads as gone. A slice's run.lock is ignored by git, so a sweep commit in a shared spec
+tree cannot track it."
+
+- **`run_loop.py`**: `run`, `run --resume` and `fixes`, once they hold the lock and before
+  anything is read or written, read the driver `state.json` records and refuse with exit 2 while
+  it lives, naming the record and what they found (`recorded_driver_live`): on this host, a
+  process with its pid that is no zombie and started no later than the record's `started`, with
+  30 s of slack, a later one being a pid reused since. A driver recorded on another host is not
+  checked: its pod's process table is not this one's, and the flock alone speaks for it there.
+  `wait` counts such a driver as running, the plan loop's `wait` the same from `plan_state.json`,
+  and `status` names it.
+- **`run_loop.py`**: the driver that takes the lock adds `/slices/**/run.lock` to the spec repo's
+  `info/exclude` (`ignore_run_lock`), local to the checkout that every session there shares and
+  to its worktrees, never a commit; one it cannot write is a warning and the run goes on.
+- **`docs/runner-state.md`** § Resume and crash recovery says both, and **`skills/run-slice`**
+  step 5 waits on a refusal for a recorded live driver as on a held lock.
+
 ## 2026-12-05 — The plan preparer cites what it checked for an access it says is missing (v0.10.131, AIWF-280)
 
 PilotApp slice 070's preparer grounded "this environment holds no credential for production's

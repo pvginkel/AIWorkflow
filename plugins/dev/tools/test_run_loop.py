@@ -7842,6 +7842,278 @@ def test_a_second_driver_on_one_slice_is_refused():
         second._slice_lock.release()
 
 
+# A driver's stand-in: a process that takes the flock on argv[1] where one is
+# given, says it is up, and sleeps until it is killed.
+LIVE_HOLDER = """\
+import fcntl, os, sys, time
+if len(sys.argv) > 1:
+    fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o644)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+print("up", flush=True)
+time.sleep(600)
+"""
+
+
+@contextlib.contextmanager
+def live_process(lock_path=None, executable=None):
+    """A child process that runs until the block ends, killed and reaped
+    then — holding the flock on `lock_path` where one is given."""
+    argv = [str(executable or sys.executable), "-c", LIVE_HOLDER]
+    if lock_path is not None:
+        argv.append(str(lock_path))
+    child = subprocess.Popen(argv, stdout=subprocess.PIPE, text=True)
+    try:
+        assert child.stdout.readline() == "up\n"
+        yield child
+    finally:
+        child.kill()
+        child.wait()
+        child.stdout.close()
+
+
+def driver_record(pid, started=None, host=None, **more):
+    """A state file's `driver`: `pid` on this host, started now."""
+    return {"environment": "env-a",
+            "host": host or run_loop.socket.gethostname(), "pid": pid,
+            "started": started or datetime.now().astimezone().isoformat(),
+            **more}
+
+
+def ago(**delta):
+    return (datetime.now().astimezone() - timedelta(**delta)).isoformat()
+
+
+def test_a_recorded_driver_reads_live_only_where_this_host_runs_its_pid():
+    host = run_loop.socket.gethostname()
+    live = run_loop.recorded_driver_live
+    for record in (None, "pid 7", {}, {"host": host},
+                   {"host": host, "pid": "seven"}, {"host": host, "pid": 0},
+                   {"host": host, "pid": -1}, driver_record(os.getpid())):
+        assert live(record) is None, record
+    with tempfile.TemporaryDirectory() as tmp:
+        # a command name with spaces and parentheses of its own, which /proc
+        # prints inside the stat line's parentheses
+        odd = Path(tmp) / "dr) iver (x"
+        odd.symlink_to(sys.executable)
+        with live_process(executable=odd) as child:
+            state, began = run_loop._proc_stat(child.pid)
+            assert state in "RS" and abs(began - time.time()) < 10
+            record = driver_record(child.pid)
+            line = live(record)
+            assert line.startswith(f"pid {child.pid} on this host ({host}) "
+                                   "is still running, started ")
+            assert live(dict(record, pid=str(child.pid))) == line
+            # another host's process table is not this one's to see
+            assert live(dict(record, host="another-pod")) is None
+            # within the slack of the record's start, and past it: a pid
+            # reused since the driver died
+            assert live(dict(record, started=ago(seconds=20))) is not None
+            assert live(dict(record, started=ago(hours=1))) is None
+            # what cannot be checked counts as live, and the line says so
+            for started in (None, "yesterday"):
+                said = live(dict(record, started=started))
+                assert said.endswith("the record holds no start that reads, "
+                                     "so a reused pid cannot be told from "
+                                     "the driver"), said
+            with patched(run_loop, _proc_stat=lambda pid: None):
+                assert "when it started cannot be read here" in live(record)
+        # gone, and reaped
+        assert live(record) is None
+
+
+def test_a_resume_is_refused_beside_a_live_driver_whose_lock_was_put_back():
+    """The 2026-12-03 incident: a sweep commit tracked run.lock, and another
+    session's pull put it back as a new file, which the live driver does not
+    hold, so the flock read free and a second driver ran beside the first.
+    The driver state.json records still runs on this host, and the resume
+    refuses beside it before it reads or writes anything — attached, and
+    detached, where the parent relays the refusal as its own exit 2."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        lock = slice_dir / "run.lock"
+        with live_process(lock) as child:
+            state = resume_state(PROJECT)
+            state["driver"] = driver_record(child.pid)
+            (slice_dir / "state.json").write_text(json.dumps(state))
+            (slice_dir / "log.txt").write_text("[03:00:00] [P1] the live run\n")
+            assert run_loop.lock_held(lock)
+            put_back = slice_dir / ".run.lock.tmp"
+            put_back.write_text("environment: env-a\nhost: h\npid: 1\n")
+            os.replace(put_back, lock)
+            assert not run_loop.lock_held(lock)
+            before = {name: (slice_dir / name).read_bytes()
+                      for name in ("state.json", "log.txt")}
+
+            r = ScriptedLoop(slice_dir, [V["review_signoff"], *TAIL],
+                             resume=True, repo_root=repo)
+            r.fake_git.branches.add("phase/074-P1")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                assert run_to_exit(r) == 2
+            lines = err.getvalue().splitlines()
+            assert lines[0] == ("Error: state.json records a driver that is "
+                                f"still running this slice, though {lock} is "
+                                "free:")
+            assert lines[1] == (f"  env env-a  host {state['driver']['host']}"
+                                f"  pid {child.pid}  started "
+                                f"{state['driver']['started']}")
+            assert lines[2].startswith(f"  pid {child.pid} on this host (")
+            assert "is still running, started " in lines[2]
+            assert lines[3].startswith("A run.lock that a git checkout, stash "
+                                       "or pull put back under a live driver")
+            assert lines[3].endswith(
+                f"Wait for it (`run_loop.py wait {slice_dir}`), or stop it "
+                f"with `kill -INT {child.pid}`, before starting another.")
+            assert len(lines) == 4
+            assert not r.spawned and r.script and not r.fake_git.calls
+            assert {name: (slice_dir / name).read_bytes()
+                    for name in before} == before
+            assert not (slice_dir / "bailout.json").exists()
+            # released: the next driver, once the live one is gone, walks in
+            fresh = run_loop.SliceLock(lock)
+            assert fresh.acquire() is None
+            fresh.release()
+
+            again = ScriptedLoop(slice_dir, [], resume=True, repo_root=repo)
+
+            def body(started):
+                again.on_start = started
+                again.run()
+
+            pid, code, text = run_loop.detach(body, again.log_path)
+            assert (pid, code) == (None, 2)
+            assert text.splitlines() == lines
+            assert {name: (slice_dir / name).read_bytes()
+                    for name in before} == before
+
+
+def resumes_beside(record):
+    """A resume with run.lock free and state.json recording `record` as its
+    driver: whether it went on, refusing nothing, to the run's end, and put
+    its own record over that one."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        state = resume_state(PROJECT)
+        state["driver"] = record
+        (slice_dir / "state.json").write_text(json.dumps(state))
+        r = ScriptedLoop(slice_dir, [V["review_signoff"], *TAIL],
+                         resume=True, repo_root=repo)
+        r.fake_git.branches.add("phase/074-P1")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = run_to_exit(r)
+        assert "still running" not in err.getvalue()
+        return code == 0 and load_state(slice_dir)["driver"]["pid"] \
+            == os.getpid()
+
+
+def test_a_resume_goes_on_beside_a_recorded_driver_that_is_not_running():
+    """Exited and reaped; on another host, where the flock alone speaks; a
+    pid whose process started well after the record's start, reused since
+    the driver died; a zombie, as a detached driver that died lingers where
+    nothing reaps it."""
+    done = subprocess.Popen([sys.executable, "-c", "pass"])
+    done.wait()
+    assert resumes_beside(driver_record(done.pid))
+    with live_process() as child:
+        assert resumes_beside(driver_record(child.pid, host="another-pod"))
+        assert resumes_beside(driver_record(child.pid,
+                                            started=ago(hours=1)))
+    zombie = subprocess.Popen([sys.executable, "-c", "pass"])
+    try:
+        deadline = time.monotonic() + 10
+        while (run_loop._proc_stat(zombie.pid) or ("?",))[0] != "Z":
+            assert time.monotonic() < deadline, "the child never exited"
+            time.sleep(0.01)
+        assert resumes_beside(driver_record(zombie.pid))
+    finally:
+        zombie.wait()
+
+
+def test_git_ignores_every_slices_run_lock_once_the_driver_holds_it():
+    """A sweep commit must not track a live driver's run.lock, nor a pull
+    put it back: the pattern goes into the checkout's own info/exclude,
+    never a commit — the common dir's, from a linked worktree too."""
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        specs = Path(tmp) / "specs"
+        slice_dir = specs / "slices" / "070_x"
+        slice_dir.mkdir(parents=True)
+        (slice_dir / "run.lock").write_text("pid: 1\n")
+        (slice_dir / "notes.txt").write_text("notes\n")
+        sh(specs, "init", "-q", "-b", "main")
+        shutil.rmtree(specs / ".git" / "info", ignore_errors=True)
+        assert run_loop.ignore_run_lock(slice_dir) is None
+        exclude = (specs / ".git" / "info" / "exclude").read_text()
+        assert exclude == (run_loop.RUN_LOCK_IGNORE_NOTE + "\n"
+                           + run_loop.RUN_LOCK_IGNORE + "\n")
+        assert sh(specs, "status", "--porcelain", "-uall").splitlines() \
+            == ["?? slices/070_x/notes.txt"]
+        sh(specs, "add", "-A")
+        assert sh(specs, "diff", "--cached", "--name-only").splitlines() \
+            == ["slices/070_x/notes.txt"]
+        for rel in ("slices/backlog/080_y/run.lock",
+                    "slices/completed/060_z/run.lock"):
+            sh(specs, "check-ignore", "-q", rel)
+        assert run_loop.ignore_run_lock(slice_dir) is None
+        assert (specs / ".git" / "info" / "exclude").read_text() == exclude
+
+        # from a linked worktree: the exclude every worktree of it shares
+        other = Path(tmp) / "other"
+        (other / "slices" / "071_w").mkdir(parents=True)
+        (other / "slices" / "071_w" / "plan.md").write_text("plan\n")
+        sh(other, "init", "-q", "-b", "main")
+        (other / ".git" / "info" / "exclude").write_text("*.swp")
+        sh(other, "add", "-A")
+        sh(other, "commit", "-qm", "init")
+        tree = Path(tmp) / "tree"
+        sh(other, "worktree", "add", "-q", "-b", "side", str(tree))
+        (tree / "slices" / "071_w" / "run.lock").write_text("")
+        assert run_loop.ignore_run_lock(tree / "slices" / "071_w") is None
+        assert (other / ".git" / "info" / "exclude").read_text() == (
+            "*.swp\n" + run_loop.RUN_LOCK_IGNORE_NOTE + "\n"
+            + run_loop.RUN_LOCK_IGNORE + "\n")
+        assert sh(tree, "status", "--porcelain", "-uall") == ""
+
+        # no repo to tell: a reason, never a raise
+        plain = Path(tmp) / "plain"
+        plain.mkdir()
+        assert "not a git repository" in run_loop.ignore_run_lock(plain)
+        assert run_loop.ignore_run_lock(Path(tmp) / "nope")
+
+
+def test_the_run_sets_git_to_ignore_its_lock_and_goes_on_where_it_cannot():
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        slice_dir, repo = make_slice(tmp)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            assert run_to_exit(ScriptedLoop(
+                slice_dir, [V["exec_done"], V["review_signoff"], *TAIL],
+                repo_root=repo)) == 0
+        warned = [line for line in err.getvalue().splitlines()
+                  if line.startswith("warning: ")]
+        assert len(warned) == 1
+        assert warned[0].startswith("warning: git is not set to ignore "
+                                    "run.lock: `git rev-parse --git-path "
+                                    "info/exclude` failed in ")
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        slice_dir, repo = make_slice(tmp)
+        specs = Path(tmp) / "specs"
+        sh(specs, "init", "-q", "-b", "main")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            assert run_to_exit(ScriptedLoop(
+                slice_dir, [V["exec_done"], V["review_signoff"], *TAIL],
+                repo_root=repo)) == 0
+        assert "warning: git is not set" not in err.getvalue()
+        assert run_loop.RUN_LOCK_IGNORE in (
+            specs / ".git" / "info" / "exclude").read_text().splitlines()
+        sh(specs, "check-ignore", "-q", "slices/074_test_slice/run.lock")
+
+
 def test_a_recorded_commit_off_the_branch_bails_rather_than_rebuilding():
     """The branch is there but no longer carries the commit the driver saw
     green on it: something rebuilt it under the run."""
@@ -18557,6 +18829,21 @@ def test_status_names_the_driver_and_whether_it_runs():
             "  driver: (not recorded) — not running"
 
 
+def test_status_names_a_recorded_driver_still_running_on_a_free_lock():
+    with tempfile.TemporaryDirectory() as tmp, live_process() as child:
+        record = driver_record(child.pid)
+        slice_dir = run_record(tmp, state={"slice": "075_waited",
+                                           "run_phase": "phases",
+                                           "driver": record}, note="")
+        assert not run_loop.lock_held(slice_dir / "run.lock")
+        line = status_lines(slice_dir)[1]
+        assert line.startswith(
+            f"  driver: env env-a  host {record['host']}  pid {child.pid}  "
+            f"started {record['started']} — running, run.lock not held: "
+            f"pid {child.pid} on this host ({record['host']}) is still "
+            "running, started ")
+
+
 def test_the_reattach_prompt_says_the_stop_is_not_an_outcome():
     text = run_loop.REATTACH_PROMPT.format(verdict_path="/v.json")
     assert "is not an outcome of your work" in text
@@ -18715,6 +19002,38 @@ def test_wait_running_names_the_phase_the_step_and_the_time_in_it():
                 line, f"next: python3 {run_loop.SCRIPT} wait "
                       f"{os.path.abspath(slice_dir)}",
                 run_loop.wait_timeout_line()], step
+
+
+def test_wait_answers_running_while_the_recorded_driver_runs_on_a_free_lock():
+    """A run.lock put back under a live driver reads free; the pid the
+    state records, on this host, still says `running` — never `gone` while
+    that driver runs, and `gone` or the exit once it does not."""
+    with tempfile.TemporaryDirectory() as tmp:
+        with live_process() as child:
+            state = dict(RUNNING_STATE, driver=driver_record(child.pid))
+            slice_dir = run_record(tmp, state=state, note="")
+            assert not run_loop.lock_held(slice_dir / "run.lock")
+            code, out, _ = wait(slice_dir)
+            assert code == run_loop.WAIT_RUNNING
+            assert out.splitlines()[:2] == [
+                "running", f"next: python3 {run_loop.SCRIPT} wait "
+                           f"{os.path.abspath(slice_dir)}"]
+            # the wait ends as the driver does
+            timer = threading.Timer(0.2, child.kill)
+            timer.start()
+            try:
+                with patched(run_loop, WAIT_POLL=0.02):
+                    code, out, _ = wait(slice_dir, for_seconds=30)
+            finally:
+                timer.join()
+            assert code == run_loop.WAIT_KILLED, out
+        code, out, _ = wait(slice_dir)
+        assert code == run_loop.WAIT_KILLED
+        assert out.splitlines()[0] == "gone: the driver left no exit record"
+        state["exit"] = {"code": 0, "ts": "t"}
+        (slice_dir / "state.json").write_text(json.dumps(state))
+        code, out, _ = wait(slice_dir)
+        assert (code, out) == (0, "ended: exit 0\n")
 
 
 def test_wait_answers_6_for_a_driver_gone_without_an_exit_record():
@@ -21655,6 +21974,41 @@ def test_the_fixes_pass_with_nothing_ruled_fix_now_ends_at_once():
         code, out, _ = wait(w.slice_dir)
         assert (code, out.splitlines()) == (
             0, ["ended: exit 0", "fixes: nothing was ruled fix now"])
+
+
+def test_the_fixes_pass_is_refused_beside_a_live_pass_whose_lock_was_put_back():
+    """The fixes pass refuses as the run does, before it reads or writes
+    anything, and a completed slice's lock goes with the refusal as it goes
+    with the pass."""
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        w = fixes_world(tmp, plant=lambda w: ruled_fix(w.slice_dir, "a page"))
+        lock = w.slice_dir / "run.lock"
+        with live_process(lock) as child:
+            state = load_state(w.slice_dir)
+            del state["exit"]
+            state["driver"] = driver_record(child.pid, **{"pass": "fixes"})
+            (w.slice_dir / "state.json").write_text(json.dumps(state))
+            before = (w.slice_dir / "state.json").read_bytes()
+            put_back = w.slice_dir / ".run.lock.tmp"
+            put_back.write_text("")
+            os.replace(put_back, lock)
+            r = FixesLoop(w.slice_dir, [], repo_root=w.repo)
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                assert fixes_to_exit(r) == 2
+            text = err.getvalue()
+            assert text.startswith(
+                "Error: state.json records a driver that is still running "
+                f"this slice, though {lock} is free:\n")
+            assert f"pid {child.pid} on this host (" in text
+            assert text.endswith(f"or stop it with `kill -INT {child.pid}`, "
+                                 "before the fixes pass.\n")
+            assert (w.slice_dir / "state.json").read_bytes() == before
+            assert not r.wrap_up_sessions
+            assert not sh(w.repo, "branch", "--list", FIXES)
+            assert not lock.exists()
 
 
 def test_the_fixes_pass_refuses_a_run_not_over_and_a_halt():
