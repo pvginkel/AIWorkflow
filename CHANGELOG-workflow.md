@@ -4,6 +4,27 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-05 — An environment change the run needs is pushed to the default branch first (v0.10.130, AIWF-279)
+
+IntercomServer slice 006's planning gave the run an OpenAI key by committing a `secrets:` line to
+the repository's `.kubecoder/config.yaml` in its own environment, not pushed, and asked the
+operator to restart that environment after planning and before the run. Under Pilot the run gets
+an environment of its own, made from the default branch, so neither the line nor the restart
+would have reached it, and the ask had to be re-ruled. The operator's ruling of 2026-12-05:
+"docs/pilot.md and plan-slice's continuation section say that under Pilot each stage runs in an
+environment Pilot makes from the repository's default branch, so an environment change the run
+needs (a secret, a tool, a port) is pushed before the run starts, and restarting the planning's
+environment is never the route."
+
+- **`docs/pilot.md`** § A turn's end is the run's end says it: each stage runs in an environment
+  Pilot makes for it from the default branch, a stage's later turns come back to it, KubeCoder
+  reads `.kubecoder/config.yaml` there as it starts, and so what the run's environment needs is
+  pushed to the default branch before the run starts, never a restart of the planning's.
+- **`skills/plan-slice/SKILL.md`** § The continuation carries it out: an environment change the
+  run needs is committed and pushed to the default branch before the loop runs where the grants
+  pre-approve the push, comes back as an ask where they do not, and is never a restart of the
+  planning's environment or an action asking the operator for one.
+
 ## 2026-12-05 — The fixes pass sets up its repos and bails, uncarded, where it cannot (v0.10.129, AIWF-278)
 
 IntercomServer's fixes pass met `/work/scratch/Architecture`, the scratch clone its run's end had

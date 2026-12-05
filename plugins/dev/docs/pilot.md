@@ -47,6 +47,14 @@ on inside the turn, in the foreground, and so is a sub-agent it dispatches: the 
 notification starts, a sub-agent's included, is one Pilot never sent and does not count as the
 work item's, and its `register_document` is refused.
 
+**Each stage runs in an environment Pilot makes for it** from the repository's default branch: a
+fresh clone, or an environment reset to that branch. The stage's later turns come back to it as
+the last turn left it, as above; the next stage has one made the same way. KubeCoder reads
+`.kubecoder/config.yaml` from that checkout as the environment starts. So an environment change
+the run needs — a secret, a tool, a port — reaches the run only from the default branch, and is
+pushed there before the run starts. Restarting the planning's own environment is never the route:
+the run does not run there.
+
 ## The progress
 
 A work item's tile shows the steps its run goes through on a donut, and a stage's steps are its

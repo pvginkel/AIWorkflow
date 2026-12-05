@@ -172,6 +172,13 @@ records reaches none of them. By where that slice stands:
   and a slice not filed yet has no folder. The ruling is not carried out as ruled, and it comes
   back as an ask, as below.
 
+**An environment change the run needs** — a secret, a tool, a port — is committed in the
+repository whose environment runs the slice and pushed to its default branch now, before the loop
+runs, where the grants pre-approve that push; where they do not, the push comes back as an ask,
+as below. Pilot makes the run's environment from that branch (pilot.md § A turn's end is the
+run's end), so a change left unpushed never reaches the run, and restarting this environment is
+never the route, nor an action that asks the operator for one.
+
 By what the document asked:
 
 - **The requirements.** Besides the rulings:
