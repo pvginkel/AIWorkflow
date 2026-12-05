@@ -17,8 +17,8 @@ and writes its requirements asks. `plan_loop.py` drives the plan-writer and the 
 `${CLAUDE_PLUGIN_ROOT}/docs/plan-template.md`. This session launches, waits, registers, carries
 out and commits. What has to be read — the slice, an answer to carry into the plan, a bail to
 diagnose, a question about the slice — goes to a sub-agent pointed at the slice folder. The one
-reading of its own is the plan's debriefs, at the promotion. Nobody downstream reads `slice.md`
-or a document: what reaches the executors is `plan.md`.
+reading of its own is the plan's debriefs, at the promotion. Nobody downstream reads a document,
+and `slice.md` only for a requirement's words: what reaches the executors is `plan.md`.
 
 Below, `<spec-repo>` is your `.aiworkflowrc`'s `spec_repo`, `<slice>` the path of the folder,
 `<spec-repo>/slices/backlog/<NNN_slug>`, of the slice the brief's first line names, which every

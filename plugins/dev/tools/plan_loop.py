@@ -8,8 +8,7 @@ the executor genuinely cannot derive the design, verification.json's
 outcome-level acceptance criteria), then a fresh plan-reviewer pass judges
 it — structurally, in ONE round. The review is not optional: exit 0 is
 refused without a reviewer verdict on file, and it is the only place
-anything checks the plan against slice.md; nobody downstream reads slice.md
-again.
+anything checks the plan against slice.md.
 
 There is no review loop. A `go` verdict completes the plan. Anything else —
 blocking findings or questions only the operator can rule — exits 4 with a

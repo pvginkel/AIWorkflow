@@ -4,6 +4,25 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-05 — The plan-reviewer's charter says a requirement cited by its number alone is the intended form, and drops "nobody downstream reads slice.md again" (v0.10.135, AIWF-284)
+
+The plan reviews of IntercomServer slice 007 and FieldnotesApp slice 007 both nearly raised the
+number-only requirement lines of `plan.md` (`R1: slice.md requirement 1, verbatim`, as the
+plan-preparer seeds them) as a blocking gap, and settled it only by reading plan-preparer.md's
+step 5. The charter told them nobody downstream reads `slice.md` again, while the preparer says a
+role that needs a requirement's words opens it. The operator's ruling of 2026-12-05: "the
+plan-reviewer's charter says number-only requirement lines are the intended form and a role that
+needs the words opens slice.md, and its line "nobody downstream reads slice.md again" goes."
+
+- **`agents/plan-reviewer.md`**: the line goes; the inputs say a requirement `slice.md` holds
+  unchanged is cited by its number alone, that this is the intended form and not a finding, and
+  that a role that needs its words opens `slice.md`. The reviewer is still the only check of the
+  plan against `slice.md`.
+- **`docs/plan-loop.md`**, **`tools/plan_loop.py`**'s docstring, **`skills/plan-slice/SKILL.md`**
+  and **`docs/rationale/principles.md`** said the same thing and now don't: the loop's review is
+  the only check of the plan against `slice.md`, and the skill has nobody downstream read
+  `slice.md` except for a requirement's words.
+
 ## 2026-12-05 — A red gate's run on the merge base is measured in a worktree of its own, and the writers' prompts say a preview-mode Playwright run needs a build of the tree (v0.10.134, AIWF-283)
 
 PilotApp slice 072 P4's gate went red, and the driver ran the red on the merge base by checking it
