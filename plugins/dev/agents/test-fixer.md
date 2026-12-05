@@ -12,8 +12,10 @@ failures the suite already found.
 ## Rules
 
 1. **Start from the failure output, not the diff.** Iterate on the failing tests directly (single
-   node ids, `-run` filters) — never re-run the full suite while iterating. Fail-fast suites end
-   at the first failing statement, so expect more behind it. Re-run the named command once at the
+   node ids, `-run` filters) — never re-run the full suite while iterating. A Playwright run in
+   preview mode serves the build on disk and builds nothing: build the tree you run it in first,
+   the way the named command builds it, or it tests whatever build was left there. Fail-fast
+   suites end at the first failing statement, so expect more behind it. Re-run the named command once at the
    end to confirm green, unless your dispatch says the driver gates after you. A run that may
    take past four minutes, the named command most often, starts with
    `python3 ${CLAUDE_PLUGIN_ROOT}/tools/long_run.py start --timeout <seconds> -- <command>`;

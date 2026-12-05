@@ -10622,6 +10622,22 @@ class RunLoop:
     def _worktree_path(self, root: Path, phase_id: str) -> Path:
         return WORKTREE_ROOT / Path(root).name / f"{self.slice_num}-P{phase_id}"
 
+    def _base_worktree_path(self, root: Path, phase_id: str) -> Path:
+        """Where a red phase gate's merge base is measured (`_base_run`):
+        `WORKTREE_ROOT/<repo>/<NNN>-P<id>-merge-base`, beside a shared
+        repo's phase worktree, never it."""
+        return (WORKTREE_ROOT / Path(root).name
+                / f"{self.slice_num}-P{phase_id}-merge-base")
+
+    def _lock_reason(self, phase_id: str, what: str = "") -> str:
+        """The lock reason of a worktree the driver adds (`_ensure_worktree`
+        says why it is locked): the slice and phase, `what` the worktree is
+        where it is not the phase's own, and the environment, host and pid
+        that added it."""
+        return (f"slice {self.slice_num} P{phase_id}{what}: "
+                f"{os.environ.get('KUBECODER_ENVIRONMENT_ID') or '?'} "
+                f"{socket.gethostname()} pid {os.getpid()}")
+
     def _ensure_worktree(self, phase_id: str, ps: dict, root: Path, base: str,
                          branch: str, existing: str) -> Path:
         """The linked worktree a shared repo's phase works in, on its branch
@@ -10660,9 +10676,7 @@ class RunLoop:
         if path.exists() or path.is_symlink():
             self._remove_worktree(root, path)
         self._free_branch(root, base, branch)
-        reason = (f"slice {self.slice_num} P{phase_id}: "
-                  f"{os.environ.get('KUBECODER_ENVIRONMENT_ID') or '?'} "
-                  f"{socket.gethostname()} pid {os.getpid()}")
+        reason = self._lock_reason(phase_id)
         path.parent.mkdir(parents=True, exist_ok=True)
         if fresh:
             if existing:
@@ -11086,7 +11100,7 @@ class RunLoop:
                              "its fix — measured again, its test-fixer "
                              "dispatched afresh")
                 m = self._measure_red(phase.id, ps, outputs, target,
-                                      merge_base, branch, r, gate_log)
+                                      merge_base, r, gate_log)
                 if m["older"]:
                     ps.pop("gate_fix_open", None)
                     self._save_state()
@@ -11154,13 +11168,14 @@ class RunLoop:
         return {c: ran.get(c) or ("green" if passed else "red") for c in cmds}
 
     def _measure_red(self, phase_id: str, ps: dict, outputs: Path,
-                     target: ResolvedTarget, merge_base: str, branch: str,
-                     r: int, gate_log: Path | None) -> dict:
+                     target: ResolvedTarget, merge_base: str, r: int,
+                     gate_log: Path | None) -> dict:
         """Gate-fix round `r`'s measurement of the red gate just run, before
         any fixer: the gate again on the same tree, which takes every
         command that did not go red from that gate and so runs the red ones
         alone (`_run_gate`'s `rerun`), then each red `kc project` command
-        once on the merge base (`_base_run`). Recorded in the phase's
+        once on the merge base, in a worktree of its own that leaves the
+        phase's tree as it was (`_base_run`). Recorded in the phase's
         `measurements` — `round`, `red`, `regate` and `base` (each red
         command's outcome), `base_sha`, `logs`, `copied` (the folders the
         red gate's red tests, then the re-gate's, had their `test-results/`
@@ -11191,8 +11206,7 @@ class RunLoop:
         base_log = outputs / f"measure_r{r}_base.log"
         started, t0 = _now_iso(), time.monotonic()
         with self._gate_clock(phase_id):
-            base = self._base_run(phase_id, target, merge_base, branch, red,
-                                  base_log)
+            base = self._base_run(phase_id, target, merge_base, red, base_log)
         if base:
             self._keep_gate(f"P{phase_id}_merge-base", {
                 "ts": _now_iso(), "phase": phase_id, "round": r,
@@ -11216,59 +11230,146 @@ class RunLoop:
         return m
 
     def _base_run(self, phase_id: str, target: ResolvedTarget,
-                  merge_base: str, branch: str, red: list[str],
+                  merge_base: str, red: list[str],
                   log_path: Path) -> dict[str, str]:
         """Each red `kc project` command in `red` — test or lint, the argv
-        the gate ran — run once on `merge_base`, checked out detached in the
-        phase's tree and the branch checked back out after, whatever
-        happened: {command: outcome}, the output in `log_path`. The tree is
-        committed by then. The spec check and the migration check are never
-        run there: what they check is the phase's diff, so their red is the
-        phase's. Nothing here is recorded in `gate_greens` — no later gate
-        runs on the base. A base that cannot be checked out is logged, and
+        the gate ran — run once on `merge_base`: {command: outcome}, the
+        output in `log_path`. The spec check and the migration check are
+        never run there: what they check is the phase's diff, so their red
+        is the phase's. Nothing here is recorded in `gate_greens` — no later
+        gate runs on the base.
+
+        The base runs in a linked worktree of its own, added detached at
+        `merge_base` (`_add_base_worktree`), set up (`_base_setup`) and
+        removed after, whatever happened; the commands run from its
+        counterpart of the gate's directory. The phase's tree is never
+        touched. Until AIWF-283 the base was checked out in the phase's tree
+        and the branch checked back out after, and the base's gitignored
+        build output stayed there: PilotApp's frontend test builds `dist/`,
+        and in its slice 072 P4 the test-fixer's next preview-mode
+        Playwright run, which serves `dist/` and builds nothing, measured
+        the base's build. The worktree also runs the base with its own
+        install. A worktree that cannot be added or set up is logged, and
         every command's result is then `not_run`."""
         cmds = [c for c in red if gate_cmd_key(c.split()) is not None]
         if not cmds:
             return {}
-        work = target.work_root
+        root = Path(target.git_root)
+        path = self._base_worktree_path(root, phase_id)
+        try:
+            gate_rel = Path(target.gate_cwd).resolve().relative_to(
+                Path(target.work_root).resolve())
+        except ValueError:
+            gate_rel = Path()
         with open(log_path, "w") as log_file:
             try:
-                self.git("checkout", "--detach", merge_base, root=work)
-            except Bailout as e:
-                why = " ".join(e.details.split())[:300]
-                self.log(f"[P{phase_id}] the merge base {merge_base[:12]} not "
-                         f"checked out in {work} — {why}; {_ticked(cmds)} not "
-                         "run on it")
-                log_file.write(f"=== the merge base {merge_base} could not be "
-                               f"checked out in {work}: {why} ===\n")
-                return dict.fromkeys(cmds, "not_run")
-            try:
-                results = {cmd: self._base_cmd(cmd, target, merge_base,
-                                               log_file, log_path)
+                if not (self._add_base_worktree(phase_id, target, merge_base,
+                                                path, cmds, log_file)
+                        and self._base_setup(phase_id, path, merge_base, cmds,
+                                             log_file, log_path)):
+                    return dict.fromkeys(cmds, "not_run")
+                results = {cmd: self._base_cmd(cmd, path / gate_rel,
+                                               merge_base, log_file, log_path)
                            for cmd in cmds}
             finally:
-                self.git("checkout", branch, root=work)
+                self._remove_worktree(root, path)
         self.log(f"[P{phase_id}] on the merge base {merge_base[:12]}: "
                  + "; ".join(f"`{c}` {BASE_OUTCOME_LABELS.get(o, o)}"
                              for c, o in results.items())
                  + f" ({log_path})")
         return results
 
-    def _base_cmd(self, cmd: str, target: ResolvedTarget, merge_base: str,
-                  log_file, log_path: Path) -> str:
-        """One red command's run on the merge base, into the base's log: its
-        outcome. kc's usage error, a command that cannot start (a component
-        the base has not got) and a red that is a missing tool, a service
-        killed for memory or a tool container lost (`killed_containers`,
-        AIWF-259) are no measurement of the suite (`not_run`, `unrunnable`,
-        `oom_killed`); a timeout is `timeout`."""
-        log_file.write(f"=== `{cmd}` from {target.gate_cwd}, on the merge "
-                       f"base {merge_base} ===\n")
+    def _add_base_worktree(self, phase_id: str, target: ResolvedTarget,
+                           merge_base: str, path: Path, cmds: list[str],
+                           log_file) -> bool:
+        """The merge base's worktree added at `path`, detached and locked —
+        locked for `_ensure_worktree`'s reason — from the phase's own tree
+        (a shared repo's phase is in a linked worktree too, of the same git
+        dir). A leftover there, a killed driver's, is removed first, its
+        registration with it. False where git refuses the add: logged, and
+        said in the base's log."""
+        root = Path(target.git_root)
+        if path.exists() or path.is_symlink() or any(
+                Path(w.get("worktree", "")).resolve() == path.resolve()
+                for w in self._worktrees(root)):
+            self._remove_worktree(root, path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        reason = self._lock_reason(phase_id, ", its merge base's measurement")
+        try:
+            self.git("worktree", "add", "--detach", "--lock", "--reason",
+                     reason, str(path), merge_base, root=target.work_root)
+        except Bailout as e:
+            why = " ".join(e.details.split())[:300]
+            self.log(f"[P{phase_id}] the merge base {merge_base[:12]} not "
+                     f"checked out in a worktree at {path} — {why}; "
+                     f"{_ticked(cmds)} not run on it")
+            log_file.write(f"=== the merge base {merge_base} could not be "
+                           f"checked out in a worktree at {path}: {why} ===\n")
+            return False
+        return True
+
+    def _base_setup(self, phase_id: str, path: Path, merge_base: str,
+                    cmds: list[str], log_file, log_path: Path) -> bool:
+        """`kc project setup` in the merge base's worktree at `path`, its
+        output into the base's log: whether the commands go on. Bare, the
+        whole repo, as `_setup_targets` runs it at the run's start — a
+        component's suite can need another's install (a frontend's
+        Playwright tests start the backend) — and a fresh checkout set up is
+        what KubeCoder's onboarding contract makes testable. Green goes on,
+        and so does exit 3, a repo that defines no setup; a red, a timeout
+        (SETUP_TIMEOUT) or a setup that cannot start is logged and runs no
+        command."""
+        argv = ["kc", "project", "setup"]
+        log_file.write(f"=== `{' '.join(argv)}` in {path}, the merge base "
+                       f"{merge_base}'s worktree ===\n")
+        log_file.flush()
+        try:
+            rc_ = self._base_setup_exec(argv, path, log_file)
+        except subprocess.TimeoutExpired:
+            why = f"timed out after {SETUP_TIMEOUT}s"
+        except OSError as e:
+            log_file.write(f"{e}\n")
+            why = f"could not run ({e})"
+        else:
+            outcome = kc_outcome(rc_)
+            if outcome != "red":
+                log_file.write(f"\n=== setup: "
+                               f"{BASE_OUTCOME_LABELS[outcome]} ===\n\n")
+                log_file.flush()
+                return True
+            why = f"RED (exit {rc_})"
+        log_file.write(f"\n=== setup {why}: no command run on the merge base "
+                       "===\n\n")
+        log_file.flush()
+        self.log(f"[P{phase_id}] `{' '.join(argv)}` {why} in the merge base "
+                 f"{merge_base[:12]}'s worktree {path} (output in {log_path}); "
+                 f"{_ticked(cmds)} not run on it")
+        return False
+
+    def _base_setup_exec(self, argv: list[str], cwd: Path, log_file) -> int:
+        """The merge base's `kc project setup` (`_base_setup`): its exit
+        code, its output into `log_file` — a subprocess seam of its own,
+        isolated for tests, apart from the run start's (`_setup_exec`)."""
+        return subprocess.run(
+            argv, cwd=cwd, stdout=log_file, stderr=subprocess.STDOUT,
+            timeout=SETUP_TIMEOUT).returncode
+
+    def _base_cmd(self, cmd: str, cwd: Path, merge_base: str, log_file,
+                  log_path: Path) -> str:
+        """One red command's run on the merge base, from `cwd` in its
+        worktree, into the base's log: its outcome. kc's usage error, a
+        command that cannot start (a component the base has not got) and a
+        red that is a missing tool, a service killed for memory or a tool
+        container lost (`killed_containers`, AIWF-259) are no measurement of
+        the suite (`not_run`, `unrunnable`, `oom_killed`); a timeout is
+        `timeout`."""
+        log_file.write(f"=== `{cmd}` from {cwd}, on the merge base "
+                       f"{merge_base} ===\n")
         log_file.flush()
         start = _file_size(log_path)
         began = datetime.now(UTC)
         try:
-            rc_ = self._base_exec(cmd.split(), target.gate_cwd, log_file)
+            rc_ = self._base_exec(cmd.split(), cwd, log_file)
         except subprocess.TimeoutExpired:
             outcome = "timeout"
         except OSError as e:

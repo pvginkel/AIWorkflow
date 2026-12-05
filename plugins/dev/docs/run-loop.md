@@ -323,13 +323,15 @@ whole plan is a feature of the review, not a cost. Then:
   **A red gate is measured first.** Each red banks a gate-fix round, before anyone edits. The driver
   gates the tree again, which runs the red commands alone (every other one stands from the red gate:
   *A green the driver ran*, below), then runs each red `kc project` command once on the merge base —
-  the commit before the phase's work, checked out detached in the phase's tree, the branch checked
-  back out after, its output in `phases/P<id>/measure_r<N>_base.log`. The spec check and the
+  the commit before the phase's work, in a linked worktree of its own under the scratch root, set
+  up with `kc project setup` and removed after, its output and the setup's in
+  `phases/P<id>/measure_r<N>_base.log`. The phase's tree is never checked out to the base: a build
+  the base's run made there outlived the checkout back, and PilotApp slice 072's test-fixer ran
+  its preview-mode Playwright tests against the base's frontend (AIWF-283). The spec check and the
   migration check have no run there: what they check is the phase's diff, so their red is the
-  phase's. A base that cannot be checked out, a component it has not got, a missing tool, a
-  service killed for memory or a tool container lost is no measurement (`not_run`, `unrunnable`,
-  `oom_killed`), never an
-  older red. The round's record is in `measurements`, with the sentences the test-fixer and the
+  phase's. A worktree that cannot be added or set up, a component the base has not got, a missing
+  tool, a service killed for memory or a tool container lost is no measurement (`not_run`,
+  `unrunnable`, `oom_killed`), never an older red. The round's record is in `measurements`, with the sentences the test-fixer and the
   executor round read: for each red command, how many of its two runs on the tree went red, how it
   fared on the base, and whose red that makes it.
 

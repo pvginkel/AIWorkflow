@@ -4,6 +4,30 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-05 — A red gate's run on the merge base is measured in a worktree of its own, and the writers' prompts say a preview-mode Playwright run needs a build of the tree (v0.10.134, AIWF-283)
+
+PilotApp slice 072 P4's gate went red, and the driver ran the red on the merge base by checking it
+out in the phase's own tree. The frontend's test command built `dist/` from the base, and that
+build stayed when the branch was checked back out. The test-fixer's "green alone on the tree" was
+a preview-mode Playwright run, which serves `dist/` and builds nothing, so it ran against the
+base's frontend. The next code round, 1 h 25 m of a 2 h 55 m phase, went largely on rebuilding and
+measuring both trees. The operator's ruling of 2026-12-05: "after measuring a gate on the merge
+base, run_loop.py leaves no build output of the base in the tree (it measures in a worktree, or
+rebuilds on the phase branch before anything else measures), and the test-fixer's and
+code-writer's prompts say a preview-mode Playwright run needs a build of the tree."
+
+- **`tools/run_loop.py`**: `_base_run` adds a linked worktree at the merge base under the scratch
+  root, runs `kc project setup` there and then the red commands, and removes it whatever happened.
+  The phase's tree is never checked out to the base. A worktree that cannot be added or set up is
+  no measurement (`not_run`). The worktree rather than a rebuild on the branch, because a
+  project's `build` target need not make what its test command builds: PilotApp's test builds
+  `VITE_TEST_MODE=true pnpm build-fast`, its `build` runs `pnpm build`. The test-fixer was already
+  told to measure the base in a worktree of its own.
+- **`agents/test-fixer.md`**, **`agents/code-writer.md`**: a Playwright run in preview mode serves
+  the build on disk and builds nothing, so the tree is built first, the way the gate's test
+  command builds it.
+- **`docs/run-loop.md`**: the measurement's run on the merge base as it now runs.
+
 ## 2026-12-05 — Triage cites by its id the ruled wording the decision record already holds (v0.10.133, AIWF-282)
 
 PilotAppSpecs slice 075's `slice.md` ran to 68 KB, a third of it a proposal quoted whole from

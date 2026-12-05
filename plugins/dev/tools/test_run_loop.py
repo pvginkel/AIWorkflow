@@ -20,6 +20,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import stat
 import subprocess
 import sys
@@ -200,11 +201,12 @@ class FakeGit:
         self.specs_committed = {}
         self.spec_snapshots = {}
         self.specs_commits = []   # the messages, in order
-        # A shared repo's phase worktrees: path → branch, made on disk by
-        # `worktree add` (a `.git` file, so the driver finds one there, and
-        # the repo's kc manifest, as a checkout of its base carries it — the
-        # gate reads it in the phase's tree) and gone at `worktree remove`;
-        # the lock reason of each add; what
+        # A shared repo's phase worktrees, and the merge base's measurement
+        # worktree: path → branch (the commit, for one added `--detach`),
+        # made on disk by `worktree add` (a `.git` file, so the driver finds
+        # one there, and the repo's kc manifest, as a checkout of its base
+        # carries it — the gate reads it in the phase's tree) and gone at
+        # `worktree remove`; the lock reason of each add; what
         # `worktree list --porcelain` answers; and the answers of the git
         # commands the driver reads rather than bails on (`_git_attempt`),
         # consumed in order — (0, "Fast-forward") once spent.
@@ -313,7 +315,8 @@ class FakeGit:
         return ""
 
     def _worktree_add(self, rest, root=None):
-        rest = [a for a in rest if a != "--lock"]
+        detached = "--detach" in rest
+        rest = [a for a in rest if a not in ("--lock", "--detach")]
         if "--reason" in rest:
             i = rest.index("--reason")
             self.lock_reasons.append(rest[i + 1])
@@ -328,7 +331,7 @@ class FakeGit:
         if root is not None and manifest.is_file():
             (path / run_loop.MANIFEST_REL).parent.mkdir(exist_ok=True)
             shutil.copyfile(manifest, path / run_loop.MANIFEST_REL)
-        self.branch_at[str(path)] = branch
+        self.branch_at[str(path)] = "HEAD" if detached else branch
         self.worktrees[str(path)] = branch
         return ""
 
@@ -506,14 +509,15 @@ class ScriptedLoop(RunLoop):
 
     A red gate's measurement re-gates the tree and runs the red commands on
     the merge base: the re-gate answers from `regates` (red once spent: the
-    red reproduces), each command on the base from `base_gates` (green once
-    spent: the red is the phase's), so a red goes to the test-fixer unless
-    a test says otherwise."""
+    red reproduces), the base worktree's `kc project setup` from
+    `base_setup_rcs` (0 once spent), each command on the base from
+    `base_gates` (green once spent: the red is the phase's), so a red goes
+    to the test-fixer unless a test says otherwise."""
 
     def __init__(self, slice_dir, script, resume=False, gates=None,
                  doc_gates=None, repo_root=None, sweep_reds=None,
                  wrap_ups=None, wrap_gates=None, setup_rcs=None,
-                 regates=None, base_gates=None):
+                 regates=None, base_gates=None, base_setup_rcs=None):
         super().__init__(Path(slice_dir), resume=resume)
         if repo_root is not None:
             self.repo_root = Path(repo_root)
@@ -524,6 +528,10 @@ class ScriptedLoop(RunLoop):
         self.regates = list(regates or [])
         self.base_gates = list(base_gates or [])
         self.base_runs = []   # (argv, cwd) of each command run on the base
+        # The merge base worktree's `kc project setup`: an exit code or an
+        # exception to raise per measurement, in order (0 once spent).
+        self.base_setup_rcs = list(base_setup_rcs or [])
+        self.base_setups = []   # (argv, cwd) of each
         self.gate_calls = []
         self.gate_merge_bases = []   # the review range's base each gate took
         self.doc_gates = list(doc_gates or [])
@@ -659,6 +667,14 @@ class ScriptedLoop(RunLoop):
         self._record(phase_id, "gate", ps["gate_runs"],
                      "green" if green else "red", "", None, 0)
         return green, log_path
+
+    def _base_setup_exec(self, argv, cwd, log_file):
+        self.base_setups.append((list(argv), Path(cwd)))
+        rc_ = self.base_setup_rcs.pop(0) if self.base_setup_rcs else 0
+        if isinstance(rc_, BaseException):
+            raise rc_
+        log_file.write(f"{' '.join(argv)}: exit {rc_}\n")
+        return rc_
 
     def _base_exec(self, argv, cwd, log_file):
         green = self.base_gates.pop(0) if self.base_gates else True
@@ -2336,7 +2352,7 @@ def test_a_red_whole_repo_gate_after_an_empty_root_is_a_red_gate():
         assert [h["outcome"] for h in state["history"]
                 if h["role"] == "gate"] == ["red", "red", "green"]
         # the whole repo's red measured on the merge base
-        assert r.base_runs == [(BARE_ARGV, repo)]
+        assert r.base_runs == [(BARE_ARGV, base_tree(r))]
         writers = [p for role, p in r.prompts if role == "code-writer"]
         assert "The gate went red on `kc project test`;" in writers[1]
         # the one review came after the fix round's green, never the red
@@ -2539,7 +2555,7 @@ def test_a_red_touched_component_fails_the_gate_into_a_fix_round_naming_it():
         gates = [h for h in state["history"] if h["role"] == "gate"]
         assert [h["outcome"] for h in gates] == ["red", "red", "green"]
         # the red component alone measured on the merge base
-        assert r.base_runs == [(component_argv("backend"), repo)]
+        assert r.base_runs == [(component_argv("backend"), base_tree(r))]
         # the red row's summary is the red command's, not the Target's
         assert gates[0]["summary"] == "kc project test --project backend: " \
             "exit 1"
@@ -3546,7 +3562,7 @@ def test_a_red_lint_is_a_red_gate_and_its_fix_round_names_it():
         rows = [h for h in state["history"] if h["role"] == "gate"]
         assert [h["outcome"] for h in rows] == ["red", "red", "green"]
         # a red lint is measured on the merge base as a red test is
-        assert r.base_runs == [(lint_argv("backend"), repo)]
+        assert r.base_runs == [(lint_argv("backend"), base_tree(r))]
         assert rows[0]["summary"] == "kc project lint --project backend: exit 1"
         assert rows[0]["projects"][1] == gate_entry("backend", "green", "red")
         writers = [p for role, p in r.prompts if role == "code-writer"]
@@ -4495,12 +4511,13 @@ def test_a_red_the_fixer_fixes_is_gated_again_and_spends_no_writer_round():
         assert run_to_exit(r) == 0 and not r.script
         # the gate, its re-gate (red again), the gate on the fixer's commit
         assert r.gate_calls == [("1", False), ("1", False), ("1", True)]
-        assert r.base_runs == [(component_argv(PROJECT), repo)]
-        # the merge base checked out detached, and the branch back after
-        checkouts = [c for root, c in r.fake_git.mutations("checkout")
-                     if root == repo]
-        at = checkouts.index(("checkout", "--detach", "base123"))
-        assert checkouts[at + 1] == ("checkout", "phase/074-P1")
+        # the merge base measured in a worktree of its own, never in the
+        # phase's tree
+        assert r.base_runs == [(component_argv(PROJECT), base_tree(r))]
+        assert (repo, base_add(r)) in r.fake_git.calls
+        assert not [c for _, c in r.fake_git.mutations("checkout")
+                    if "--detach" in c or "base123" in c]
+        assert not base_tree(r).exists() and not r.fake_git.worktrees
         state = load_state(slice_dir)
         ps = state["phases"]["1"]
         assert ps["gate_fix_rounds"] == 1 and ps["executor_rounds"] == 1
@@ -4638,7 +4655,7 @@ def test_a_fixer_that_leaves_the_branch_is_checked_back_and_its_clean_is_issues(
         assert r.fake_git.branch_at[str(repo)] in ("phase/074-P1", "main")
         calls = [c for root, c in r.fake_git.calls if root == repo]
         back = calls.index(("checkout", "phase/074-P1"),
-                           calls.index(("checkout", "--detach", "base123")) + 2)
+                           calls.index(base_add(r)) + 1)
         assert ("reset", "--hard", "abc123") in calls[back:]
         assert ("a fix off the phase's branch is none"
                 in gate_fix_prompts(r)[0])
@@ -4868,7 +4885,7 @@ def test_the_re_gate_runs_the_red_commands_alone():
         assert [argv for argv, _, _ in r.phase_gate_order][:5] == [
             frontend, lint_argv("frontend"), backend, lint_argv("backend"),
             backend]
-        assert r.base_runs == [(backend, repo)]
+        assert r.base_runs == [(backend, base_tree(r))]
         regate = gate_rows(slice_dir)[1]
         assert regate["reused"] == {
             " ".join(frontend): "P1 gate r1",
@@ -4887,25 +4904,313 @@ def test_the_re_gate_runs_the_red_commands_alone():
         assert ran[:3] == [spec_check_cmd(work).split(), ["kc", "project",
                                                           "test"]] \
             + [["kc", "project", "test"]]
-        assert r.base_runs == [(["kc", "project", "test"], work)]
+        assert r.base_runs == [(["kc", "project", "test"],
+                                base_tree(r, "specs"))]
         assert gate_rows(slice_dir)[1]["reused"][spec_check_cmd(work)] \
             == "P1 gate r1"
 
 
-def test_a_base_that_cannot_be_checked_out_is_no_measurement():
+# -- the merge base measured in a worktree of its own (AIWF-283) -------------
+#
+# The base was checked out in the phase's own tree, and the branch checked
+# back out after: the gitignored build output the base's run made stayed in
+# the tree, and the test-fixer's next preview-mode Playwright run, which
+# serves the built `dist/`, measured the base's build (PilotApp slice 072
+# P4). It runs in a linked worktree now, set up and removed after.
+
+def base_tree(loop, repo="repo", pid="1"):
+    """Where the loop measures P<pid>'s merge base: a worktree of `repo`'s
+    own, beside a shared repo's phase worktree."""
+    return loop.worktree_root / repo / f"074-P{pid}-merge-base"
+
+
+def base_add(loop, repo="repo", pid="1", sha="base123"):
+    """The `git worktree add` of P<pid>'s merge base worktree, locked."""
+    reason = (f"slice 074 P{pid}, its merge base's measurement: "
+              f"{os.environ.get('KUBECODER_ENVIRONMENT_ID') or '?'} "
+              f"{socket.gethostname()} pid {os.getpid()}")
+    return ("worktree", "add", "--detach", "--lock", "--reason", reason,
+            str(base_tree(loop, repo, pid)), sha)
+
+
+def watching_the_base(loop):
+    """What the merge base's run did, in order — ("setup" | "cmd", cwd,
+    whether a worktree stood there) — over the loop's own fakes."""
+    seen = []
+    setup, run = loop._base_setup_exec, loop._base_exec
+
+    def watched(what, real):
+        def call(argv, cwd, log_file):
+            seen.append((what, Path(cwd), (Path(cwd) / ".git").is_file()))
+            return real(argv, cwd, log_file)
+        return call
+
+    loop._base_setup_exec = watched("setup", setup)
+    loop._base_exec = watched("cmd", run)
+    return seen
+
+
+def test_the_merge_base_is_measured_in_a_worktree_set_up_and_removed_after():
+    """No checkout in the phase's tree: a worktree added detached and locked
+    at the merge base from the phase's tree, `kc project setup` run bare in
+    it before the command, the command run from it, and the worktree removed
+    after — the base's log holding both."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         r = ScriptedLoop(slice_dir, [V["exec_done"], FIXER_FIXES,
                                      V["review_signoff"], *TAIL],
                          repo_root=repo, gates=[False, True])
-        r.fake_git.fails.add(("checkout", "--detach", "base123"))
+        seen = watching_the_base(r)
         assert run_to_exit(r) == 0 and not r.script
-        assert r.base_runs == []
+        work = base_tree(r)
+        assert seen == [("setup", work, True), ("cmd", work, True)]
+        assert r.base_setups == [(["kc", "project", "setup"], work)]
+        assert r.base_runs == [(component_argv(PROJECT), work)]
+        calls = r.fake_git.calls
+        add = calls.index((repo, base_add(r)))
+        removed = calls.index((repo, ("worktree", "remove", str(work))), add)
+        assert calls[removed - 1] == (repo, ("worktree", "unlock", str(work)))
+        assert not [c for _, c in calls[add:removed] if c[0] == "checkout"]
+        assert not [c for _, c in r.fake_git.mutations("checkout")
+                    if "--detach" in c or "base123" in c]
+        assert not work.exists() and not r.fake_git.worktrees
+        assert r.fake_git.branch_at.get(str(work)) == "HEAD"
+        cmd = f"kc project test --project {PROJECT}"
         m = load_state(slice_dir)["phases"]["1"]["measurements"][0]
-        assert m["base"] == {f"kc project test --project {PROJECT}": "not_run"}
-        assert "could not be run on the merge base" in fixer_prompt(r)
-        assert "[P1] the merge base base123 not checked out in" \
+        assert m["base"] == {cmd: "green"} and m["older"] is False
+        log = (outputs_of(r) / "measure_r1_base.log").read_text()
+        assert log.index(f"=== `kc project setup` in {work}, the merge base "
+                         "base123's worktree ===\nkc project setup: exit 0\n"
+                         "\n=== setup: GREEN ===") \
+            < log.index(f"=== `{cmd}` from {work}, on the merge base base123")
+        assert (f"[P1] on the merge base base123: `{cmd}` GREEN "
+                f"({outputs_of(r) / 'measure_r1_base.log'})") \
             in (slice_dir / "log.txt").read_text()
+
+
+def test_the_merge_base_worktree_is_removed_when_its_command_times_out():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r = ScriptedLoop(slice_dir, [V["exec_done"], FIXER_FIXES,
+                                     V["review_signoff"], *TAIL],
+                         repo_root=repo, gates=[False, True])
+        stood = []
+
+        def hangs(argv, cwd, log_file):
+            stood.append((Path(cwd) / ".git").is_file())
+            raise subprocess.TimeoutExpired(argv, run_loop.GATE_TIMEOUT)
+
+        r._base_exec = hangs
+        assert run_to_exit(r) == 0 and not r.script
+        assert stood == [True]
+        m = load_state(slice_dir)["phases"]["1"]["measurements"][0]
+        assert m["base"] == {f"kc project test --project {PROJECT}": "timeout"}
+        assert not base_tree(r).exists() and not r.fake_git.worktrees
+    # and whatever else ends the run on the base goes through it too
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r = ScriptedLoop(slice_dir, [], repo_root=repo)
+        target = types.SimpleNamespace(git_root=repo, work_root=repo,
+                                       gate_cwd=repo)
+
+        def breaks(argv, cwd, log_file):
+            raise RuntimeError("the driver killed mid-run")
+
+        r._base_exec = breaks
+        with patched(run_loop, WORKTREE_ROOT=r.worktree_root):
+            try:
+                r._base_run("1", target, "base123",
+                            [f"kc project test --project {PROJECT}"],
+                            Path(tmp) / "base.log")
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("the run on the base did not raise")
+        assert (repo, ("worktree", "remove", str(base_tree(r)))) \
+            in r.fake_git.calls
+        assert not base_tree(r).exists() and not r.fake_git.worktrees
+
+
+def test_a_merge_base_setup_that_is_not_green_runs_no_command():
+    """A red setup, one timed out and one that cannot start: every command
+    `not_run`, none run, the worktree removed, and the log names the base's
+    log. Exit 3, a repo that defines no setup, goes on."""
+    cmd = f"kc project test --project {PROJECT}"
+    for answer, said in (
+            (1, "RED (exit 1)"),
+            (subprocess.TimeoutExpired(["kc"], run_loop.SETUP_TIMEOUT),
+             f"timed out after {run_loop.SETUP_TIMEOUT}s"),
+            (OSError("kc: not found"), "could not run (kc: not found)")):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, repo = make_slice(tmp)
+            r = ScriptedLoop(slice_dir, [V["exec_done"], FIXER_FIXES,
+                                         V["review_signoff"], *TAIL],
+                             repo_root=repo, gates=[False, True],
+                             base_setup_rcs=[answer])
+            assert run_to_exit(r) == 0 and not r.script, said
+            assert r.base_setups == [(["kc", "project", "setup"],
+                                      base_tree(r))]
+            assert r.base_runs == []
+            m = load_state(slice_dir)["phases"]["1"]["measurements"][0]
+            assert m["base"] == {cmd: "not_run"}
+            assert "could not be run on the merge base" in fixer_prompt(r)
+            assert not base_tree(r).exists() and not r.fake_git.worktrees
+            base_log = outputs_of(r) / "measure_r1_base.log"
+            assert (f"[P1] `kc project setup` {said} in the merge base "
+                    f"base123's worktree {base_tree(r)} (output in "
+                    f"{base_log}); `{cmd}` not run on it") \
+                in (slice_dir / "log.txt").read_text()
+            assert (f"=== setup {said}: no command run on the merge base ==="
+                    in base_log.read_text())
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r = ScriptedLoop(slice_dir, [V["exec_done"], FIXER_FIXES,
+                                     V["review_signoff"], *TAIL],
+                         repo_root=repo, gates=[False, True],
+                         base_setup_rcs=[3])
+        assert run_to_exit(r) == 0 and not r.script
+        assert r.base_runs == [(component_argv(PROJECT), base_tree(r))]
+        assert "=== setup: nothing ran ===" \
+            in (outputs_of(r) / "measure_r1_base.log").read_text()
+
+
+def test_a_merge_base_that_cannot_be_added_as_a_worktree_is_no_measurement():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r = ScriptedLoop(slice_dir, [V["exec_done"], FIXER_FIXES,
+                                     V["review_signoff"], *TAIL],
+                         repo_root=repo, gates=[False, True])
+        r.fake_git.fails.add(base_add(r))
+        assert run_to_exit(r) == 0 and not r.script
+        assert r.base_setups == [] and r.base_runs == []
+        cmd = f"kc project test --project {PROJECT}"
+        m = load_state(slice_dir)["phases"]["1"]["measurements"][0]
+        assert m["base"] == {cmd: "not_run"}
+        assert "could not be run on the merge base" in fixer_prompt(r)
+        assert (f"[P1] the merge base base123 not checked out in a worktree "
+                f"at {base_tree(r)} — git worktree add --detach") \
+            in (slice_dir / "log.txt").read_text()
+        assert (f"=== the merge base base123 could not be checked out in a "
+                f"worktree at {base_tree(r)}: ") \
+            in (outputs_of(r) / "measure_r1_base.log").read_text()
+        # whatever the add left is removed
+        assert (repo, ("worktree", "remove", str(base_tree(r)))) \
+            in r.fake_git.calls
+        assert not base_tree(r).exists()
+
+
+def test_a_leftover_merge_base_worktree_is_removed_before_the_add():
+    """A killed driver's worktree at the path, or its registration alone
+    where the folder is gone, is removed before the worktree is added."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r = ScriptedLoop(slice_dir, [V["exec_done"], FIXER_FIXES,
+                                     V["review_signoff"], *TAIL],
+                         repo_root=repo, gates=[False, True])
+        work = base_tree(r)
+        work.mkdir(parents=True)
+        (work / "stale").write_text("a killed driver's\n")
+        stale = []
+        run = r._base_exec
+
+        def looks(argv, cwd, log_file):
+            stale.append((Path(cwd) / "stale").exists())
+            return run(argv, cwd, log_file)
+
+        r._base_exec = looks
+        assert run_to_exit(r) == 0 and not r.script
+        assert stale == [False]
+        calls = r.fake_git.calls
+        assert calls.index((repo, ("worktree", "remove", str(work)))) \
+            < calls.index((repo, base_add(r)))
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r = ScriptedLoop(slice_dir, [V["exec_done"], FIXER_FIXES,
+                                     V["review_signoff"], *TAIL],
+                         repo_root=repo, gates=[False, True])
+        work = base_tree(r)
+        r.fake_git.worktree_list = (f"worktree {work}\nHEAD base123\n"
+                                    "detached\nlocked\n")
+        assert run_to_exit(r) == 0 and not r.script
+        calls = r.fake_git.calls
+        assert calls.index((repo, ("worktree", "unlock", str(work)))) \
+            < calls.index((repo, base_add(r)))
+
+
+def test_a_shared_repos_phase_measures_its_merge_base_in_a_worktree_apart():
+    """The phase works in its own worktree; the base is measured in another,
+    added from the phase's, and the phase's is never checked out."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        gated_specs(tmp)
+        specs = specs_phase(slice_dir, tmp)
+        r = ScriptedLoop(slice_dir, [V["exec_done"], FIXER_FIXES,
+                                     V["review_signoff"], *TAIL],
+                         repo_root=repo, gates=[False, True])
+        phase_tree, work = specs_worktree(r), base_tree(r, "specs")
+        seen = watching_the_base(r)
+        with patched(run_loop, shared_repo_dirs=lambda: {specs}):
+            assert run_to_exit(r) == 0 and not r.script
+        assert work != phase_tree
+        assert seen == [("setup", work, True), ("cmd", work, True)]
+        assert r.base_runs == [(["kc", "project", "test"], work)]
+        assert (phase_tree, base_add(r, "specs")) in r.fake_git.calls
+        assert (specs, ("worktree", "remove", str(work))) in r.fake_git.calls
+        assert not [c for root, c in r.fake_git.calls
+                    if c[0] == "checkout" and str(root) in (str(phase_tree),
+                                                            str(specs))]
+        assert not work.exists() and not r.fake_git.worktrees
+
+
+def test_a_merge_base_measurement_leaves_no_build_output_of_the_base_in_the_tree():
+    """Over real git: the base's run builds a gitignored `dist/`, as
+    PilotApp's frontend test does; the phase's tree keeps its own build, on
+    its branch, clean, and no worktree is left registered."""
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        slice_dir, repo = make_slice(tmp)
+        (repo / ".gitignore").write_text("dist/\n")
+        (repo / "app.py").write_text("the base's\n")
+        sh(repo, "init", "-q", "-b", "main")
+        sh(repo, "add", "-A")
+        sh(repo, "commit", "-qm", "init")
+        base = sh(repo, "rev-parse", "HEAD")
+        sh(repo, "checkout", "-q", "-b", "phase/074-P1")
+        (repo / "app.py").write_text("the phase's\n")
+        sh(repo, "commit", "-qam", "P1: the work")
+        head = sh(repo, "rev-parse", "HEAD")
+        (repo / "dist").mkdir()
+        (repo / "dist" / "marker").write_text(head)
+        r = RealGitLoop(slice_dir, [], repo_root=repo)
+        ran_on = []
+
+        def builds(argv, cwd, log_file):
+            ran_on.append(sh(cwd, "rev-parse", "HEAD"))
+            (Path(cwd) / "dist").mkdir(exist_ok=True)
+            (Path(cwd) / "dist" / "marker").write_text(ran_on[-1])
+            return 1
+
+        r._base_exec = builds
+        cmd = f"kc project test --project {PROJECT}"
+        target = types.SimpleNamespace(git_root=repo, work_root=repo,
+                                       gate_cwd=repo)
+        with patched(run_loop, WORKTREE_ROOT=r.worktree_root):
+            outcomes = r._base_run("1", target, base, [cmd],
+                                   Path(tmp) / "base.log")
+        assert outcomes == {cmd: "red"}
+        assert ran_on == [base]
+        assert r.base_setups == [(["kc", "project", "setup"], base_tree(r))]
+        assert (repo / "dist" / "marker").read_text() == head
+        assert (repo / "app.py").read_text() == "the phase's\n"
+        assert sh(repo, "rev-parse", "--abbrev-ref", "HEAD") == "phase/074-P1"
+        assert sh(repo, "rev-parse", "HEAD") == head
+        assert sh(repo, "status", "--porcelain") == ""
+        listed = [line for line in sh(repo, "worktree", "list",
+                                      "--porcelain").splitlines()
+                  if line.startswith("worktree ")]
+        assert listed == [f"worktree {repo.resolve()}"]
+        assert not base_tree(r).exists()
 
 
 def test_a_resume_during_the_fixer_gates_again_and_redoes_the_round():
@@ -9941,18 +10246,32 @@ def test_a_gate_whose_components_kc_cannot_list_copies_nothing():
 
 
 def test_the_merge_base_run_copies_nothing_from_test_results():
+    """What the base's run leaves in its worktree's test-results/ is neither
+    copied nor left in the phase's tree: the worktree goes with it."""
     with tempfile.TemporaryDirectory() as tmp:
         results = Path(tmp) / "repo" / "frontend" / run_loop.TEST_RESULTS_DIR
+        base_results = (Path(tmp) / "scratch" / "worktrees" / "repo"
+                        / "074-P1-merge-base" / "frontend"
+                        / run_loop.TEST_RESULTS_DIR)
         red = suite_writes(1, {results / "a-spec" / "error-context.md":
                                "the tree's"})
-        on_base = suite_writes(1, {results / "base-spec" / "error-context.md":
-                                   "the base's"})
+        wrote = []
+
+        def on_base():
+            rc_ = suite_writes(1, {base_results / "base-spec"
+                                   / "error-context.md": "the base's"})()
+            wrote.append((base_results / "base-spec").is_dir())
+            return rc_
+
         slice_dir, repo, r, code = kept_gate_run(
             tmp, [V["exec_done"], FIXER_FIXES, V["review_signoff"], *TAIL],
             [red, 1], base_gates=[on_base])
         assert code == 0 and not r.script
-        assert r.base_runs == [(component_argv("frontend"), repo)]
-        assert (results / "base-spec" / "error-context.md").is_file()
+        assert r.base_runs == [(component_argv("frontend"), base_tree(r))]
+        assert base_results.is_relative_to(base_tree(r))
+        assert wrote == [True]
+        assert not base_tree(r).exists()
+        assert not (results / "base-spec").exists()
         outputs = outputs_of(r)
         kept = outputs / "gate_r1_frontend_test-results"
         assert sorted(p.name for p in outputs.glob("*test-results*")) == [
@@ -17960,7 +18279,6 @@ def test_a_lost_tool_on_the_merge_base_is_no_measurement():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         r = ScriptedLoop(slice_dir, [], repo_root=repo)
-        target = types.SimpleNamespace(gate_cwd=repo, git_root=repo)
         log_path = Path(tmp) / "base.log"
 
         def lost(argv, cwd, log_file):
@@ -17969,13 +18287,13 @@ def test_a_lost_tool_on_the_merge_base_is_no_measurement():
 
         r._base_exec = lost
         with open(log_path, "w") as log_file:
-            assert r._base_cmd("kc project test", target, "abc123", log_file,
+            assert r._base_cmd("kc project test", repo, "abc123", log_file,
                                log_path) == "oom_killed"
         assert ("on the merge base: cut short by a service killed for memory "
                 "or a tool container lost") in log_path.read_text()
         r._base_exec = lambda argv, cwd, log_file: 1
         with open(log_path, "w") as log_file:
-            assert r._base_cmd("kc project test", target, "abc123", log_file,
+            assert r._base_cmd("kc project test", repo, "abc123", log_file,
                                log_path) == "red"
 
 

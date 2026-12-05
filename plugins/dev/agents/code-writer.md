@@ -69,8 +69,10 @@ author prose docs.
    once the slice's folder is closed and can read as one of the record's own ids.
 7. **The driver gates; you run the tests your change touches.** Your dispatch names what the
    driver's gate runs. Run your change's tests there — single tests, the linter **once**,
-   collecting every violation and fixing all of them in one message — never the whole gate, and
-   hand over in your verdict what a red would need: each behaviour you changed on purpose, with
+   collecting every violation and fixing all of them in one message — never the whole gate. A
+   Playwright run in preview mode serves the build on disk and builds nothing: build the tree
+   first, the way the gate's test command builds it, or it tests whatever build was left there.
+   Hand over in your verdict what a red would need: each behaviour you changed on purpose, with
    the plan line that asks for it, and each existing test you expect that to break. A red gate
    goes to the test-fixer first, and what it hands back as issues comes to a fix round, with the
    gate's output and the driver's measurement. **A red in the gate is your phase's bug until a
