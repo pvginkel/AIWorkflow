@@ -4,6 +4,21 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-05 — Triage cites by its id the ruled wording the decision record already holds (v0.10.133, AIWF-282)
+
+PilotAppSpecs slice 075's `slice.md` ran to 68 KB, a third of it a proposal quoted whole from
+history after `design/` had absorbed it as F173, beside F173 itself and the operator's note three
+times over; the plan preparer read it twice and the plan writer and plan reviewer once each, and
+all three named it the stage's main cost. The operator's ruling of 2026-12-05: "dev:triage quotes
+a slice's ruled wording whole only where design/ does not hold it yet; a passage already absorbed
+into the record is cited by its id (feature or decision number) and the commit that absorbed it."
+
+- **`skills/triage`**: step 2's read of the decision record also reports each passage of an
+  item's ruled wording the record already holds, by its id and the commit that absorbed it; step
+  7 puts such a passage into `slice.md` as that citation (`F12.3, absorbed in 1a2b3c4`), a
+  requirement it covers keeping its line on the list, and quotes whole only what the record does
+  not hold yet. The description says it too.
+
 ## 2026-12-05 — No driver starts beside a live one whatever run.lock says, and run.lock is ignored by git (v0.10.132, AIWF-281)
 
 On 2026-12-03 and 04 a `git add -A` in a shared spec tree tracked two running slices' `run.lock`,

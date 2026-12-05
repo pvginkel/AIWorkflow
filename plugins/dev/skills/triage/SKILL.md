@@ -1,6 +1,6 @@
 ---
 name: triage
-description: File a batch of findings, bugs, or requests — read every ask as the operator wrote it, check it against the project's standing decisions, and put the batch to the operator in one chat message (the questions only they can answer first, each with its recommendation; then one line per proposed slice with the cards it files and the slices it must follow; then any other fate, only where an item has one); then record the survivors' asks verbatim as slice folders (slice.md under slices/backlog/NNN_slug/), the required input to /dev:plan-slice. Runs over the project's pre-filtered batch — or its whole intake queue, or a selection, when the operator names it — in one sitting. Comprehension, questions, and routing only; grounding, design, and planning happen in /dev:plan-slice.
+description: File a batch of findings, bugs, or requests — read every ask as the operator wrote it, check it against the project's standing decisions, and put the batch to the operator in one chat message (the questions only they can answer first, each with its recommendation; then one line per proposed slice with the cards it files and the slices it must follow; then any other fate, only where an item has one); then record the survivors' asks verbatim as slice folders (slice.md under slices/backlog/NNN_slug/), citing by its id what the project's decision record already holds, the required input to /dev:plan-slice. Runs over the project's pre-filtered batch — or its whole intake queue, or a selection, when the operator names it — in one sitting. Comprehension, questions, and routing only; grounding, design, and planning happen in /dev:plan-slice.
 argument-hint: "[findings-document] [card ids to scope the run]"
 ---
 
@@ -104,7 +104,9 @@ decision record lives in its spec repo, where it keeps one — an index of `DNNN
 set of design docs; the spec repo's own `README` or `CLAUDE.md` says where, and a project without
 one skips the check. One read-only sub-agent per batch reads it with every item's ask and
 reports, per item, each current decision the ask's stated shape contradicts — the id and the
-ruling quoted, nothing on whether the ask is a good idea. This is not the code reading the
+ruling quoted, nothing on whether the ask is a good idea — and each passage of the item's ruled
+wording the record already holds, a proposal's decided text or a ruling the card carries, by its
+id and the commit that absorbed it, for step 7. This is not the code reading the
 clerk is barred from: the record is the operator's own rulings, and an ask that contradicts one
 is not decided, however settled its card reads.
 
@@ -284,16 +286,18 @@ a related one: preflight's plan profile refuses to plan the slice until each sli
 completed (`${CLAUDE_PLUGIN_ROOT}/docs/preflight.md`). The body holds:
 
 - A one-line summary of what is being requested and why, as the sources give it.
-- **The numbered requirements list** — every input item, in the operator's words. Quote: a
-  paraphrase can silently invert an ask; a quote cannot. Your own phrasing appears only where no
-  operator wording exists, marked as yours. The planner seeds acceptance criteria from this list
-  1:1, so an ask that isn't on it is lost.
-- The relevant source material, quoted in (not just linked) — triage's dated research comments on
-  the cards included, attributed as such. A source's diagnosis, cause, or line reference stays
-  attributed — "the card claims…" — you have no way to verify it and don't try. A card quoted in
-  full is the dump's copy as the dump holds it: its `### <ID> — <title>` heading and the one
-  blockquote beneath, with nothing else under that heading — this run's research comments, which
-  the dump predates, go under a heading of their own.
+- **The numbered requirements list** — every input item, in the operator's words or, where the
+  decision record holds them, its citation of them (below). Quote: a paraphrase can silently
+  invert an ask; a quote cannot. Your own phrasing appears only where no operator wording exists,
+  marked as yours. The planner seeds acceptance criteria from this list 1:1, so an ask that isn't
+  on it is lost.
+- The relevant source material the decision record does not hold, quoted in (not just linked) —
+  triage's dated research comments on the cards included, attributed as such. A source's
+  diagnosis, cause, or line reference stays attributed — "the card claims…" — you have no way to
+  verify it and don't try. A card quoted in full is the dump's copy as the dump holds it: its
+  `### <ID> — <title>` heading and the one blockquote beneath, with nothing else under that
+  heading — this run's research comments, which the dump predates, go under a heading of their
+  own.
 - **Operator-provided API/spec definitions, carried over as given** — signature-level fidelity:
   named operations, parameters and defaults, return shapes, enums. Don't restate a definition as
   high-level intent; the definition itself is the record. If the conversation evolved it, carry
@@ -301,6 +305,15 @@ completed (`${CLAUDE_PLUGIN_ROOT}/docs/preflight.md`). The body holds:
 - The **Q&A and operator rulings** from the chat — a ceiling verbatim, since it bounds the planner
   too; an overrule of a standing decision with the record's id, so the plan moves the record as
   the project's decision discipline says — and the ids of the cards this slice subsumes.
+
+**Ruled wording the decision record already holds is cited, never quoted.** A passage step 2
+found in the record — a proposal absorbed before the slice was filed, a ruling a card carries, a
+feature or decision row — goes into `slice.md` as its id in the record, the feature or decision
+number, and the spec repo's commit that absorbed it: `F12.3, absorbed in 1a2b3c4`. Only what the
+record does not hold yet is quoted whole. The id is where the planner reads the words and the
+commit is what they said when ruled, while a second copy is read again by every planning role at
+every read. A requirement whose words the record holds keeps its line on the list, holding the
+citation.
 
 Requirements, not solutions: no fixes, no task shapes, no acceptance criteria, no feasibility
 verdicts. **Attachments** that arrive with the work (a debugging write-up, a prior design or
