@@ -72,8 +72,16 @@ Commit what you wrote (specs-repo files staged **by name**,
 with your debrief as its `debrief`:
 
 ```json
-{"outcome": "clean | findings | action | blocked", "summary": "1-3 sentences: what ran, what was verified", "why": "findings only: one line", "paste_back": "action only, optional: the output to paste back, one line", "debrief": "your debrief"}
+{"outcome": "clean | findings | action | blocked", "summary": "1-3 sentences: what ran, what was verified", "why": "findings only: one line", "paste_back": "action only, optional: the output to paste back, one line", "commits": [{"repo": "the repo's path", "sha": "its full sha"}], "debrief": "your debrief"}
 ```
+
+`commits` lists every commit this round made, in any repo, oldest first, by its sha as it
+stands when you hand back: yours, and those of the sub-agents you dispatched. A rebase's are the
+commits the rebase-agent made of its own, such as one that renumbers what the new base collides
+with, and each replayed commit whose conflict it resolved. A commit a rebase only replayed is not
+one. Where you made none, `commits` is `[]`. The doc phase credits your round with these commits
+and with no other: other sessions commit to the same trees, and nothing else tells your commits
+from theirs.
 
 - `clean` — the procedure completed; no finding cleared the bar (sub-bar findings are in the
   close-out report).

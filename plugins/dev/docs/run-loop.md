@@ -652,15 +652,20 @@ whole plan is a feature of the review, not a cost. Then:
   shipped work) and, after its repo's landings, one per commit a phase's `Review:` ledger gained
   outside its Target — the reviewer's set, over the commit's parent to it, a commit a landed
   range already carries left to that range's section (AIWF-67: slice 057's two runbook
-  corrections were on the doc branch and in no section), and after those one per commit the
-  run's own dispatches made on the base outside a phase — the completion consult, the test
-  agent's rounds and the test-fixer on a sweep flake, each round's range from the HEADs it
-  started and ended on (`base_dispatches`, `flakes`), headed by the commit and the role that
-  made it, a commit a section above already carries left to it (AIWF-260: PilotApp slice 066's
-  consult reworded a schema, a docstring and the OpenAPI cache, and the writer found it only by
-  `git log`); a commit made outside those rounds — another run's merge, a hand commit — stays
-  out, and a merge commit and the branch it brought in are left out inside one, though
-  another run's work fast-forwarded onto the base during a round reads as that round's; a
+  corrections were on the doc branch and in no section), and, closing the file, one section
+  for the slice's own commits after its phases: each commit the completion consult, a
+  test-agent round (its sub-agents' commits among them) or the test-fixer on a sweep flake
+  reported in its result file's `commits` (recorded in `base_dispatches` and `flakes`), headed
+  by the commit and the role that made it, over the commit's parent to it (AIWF-260: PilotApp
+  slice 066's consult reworded a schema, a docstring and the OpenAPI cache, and the writer
+  found it only by `git log`). A role is credited with the commits it reports and with no
+  other, never by a range or a time window over the base (AIWF-285): in the spec tree other
+  sessions commit to, PilotApp slice 072's consult and test round were credited with two Pilot
+  tasks' design-record commits, and slice 069's test round rebased the base, which broke its
+  range and left the renumbered migrations and two fixes it made in no section. A reported
+  commit a later rebase rewrote is still credited, its diff the change that shipped; a commit
+  a section above already carries is left to it; a merge commit, a commit its repo lacks and a
+  round with no `commits` on record are named in the dispatch as missing from the files; a
   repo no phase targets gets its file
   and a row saying the driver pushes no doc edit there, so a doc it needs goes in the close-out
   report; a phase merged with no range on record, and a ledger line the driver cannot diff (no

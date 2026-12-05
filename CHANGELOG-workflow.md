@@ -4,6 +4,37 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-05 — The doc phase's diff file credits a commit to a role only by the sha the role reports, and closes on the slice's own commits after its phases (v0.10.136, AIWF-285)
+
+AIWF-285 comes from two Fieldnotes reports from PilotApp, dated 2026-12-04, on dev 0.10.123. Since
+AIWF-260, the diff file gave a section to every commit in the range from a round's starting HEAD
+to its ending HEAD. In PilotApp slice 072 that range ran over PilotAppSpecs, a spec tree other
+sessions commit to. It credited two Pilot tasks' design-record commits, about 3,200 lines, to the
+completion consult and the test agent. In slice 069 the test agent's rebase-agent rebased main
+onto origin/main. That rewrote the range, and the commit renumbering the slice's alembic
+revisions and two test fixes were left out of every section. The operator's ruling of 2026-12-05:
+"doc_phase/<Repo>.diff credits a commit to a role only by the SHA the role reports in its result
+file, never from a range or time window over a tree other sessions commit to, and ends with a
+section for the slice's own commits on the branch after its last phase (a rebase, fixes)." A
+range over the branch could not have served the closing section: slice 069's rebase brought in
+origin's 34 commits by others.
+
+- **The reports.** The completion consult's, the test agent's and the sweep-flake test-fixer's
+  result files gain `commits`, each entry a `{repo, sha}`. The test agent's list includes the
+  commits its sub-agents made. The rebase-agent's hand-back names the commits that are more than
+  a replay: its own commits, and each replayed commit whose conflict it resolved. The
+  test-fixer's hand-back names each of its commits by sha. The push check's nudge asks for a
+  commit it brings about to be added to the verdict file.
+- **`tools/run_loop.py`**: a `base_dispatches` record holds the round's reported `commits`, not
+  HEAD ranges, and a `flakes` record takes `commits` too. `_write_doc_diffs` closes each repo's
+  file with one section of the reported commits, each headed by the commit and its maker and
+  diffed from its parent. No range and no HEAD is read for them. A reported commit that a later
+  rebase rewrote is still credited. A merge commit, a commit its repo lacks, an unreadable entry
+  and a round with no `commits` on record are each named in the dispatch as missing from the
+  files. The consult (on the base only), flake-fix, push-nudge and doc-phase prompts say so.
+- **`agents/test-agent.md`**, **`agents/rebase-agent.md`**, **`agents/test-fixer.md`** and
+  **`agents/doc-writer.md`** rule 1; **`docs/run-loop.md`** and **`docs/runner-state.md`**.
+
 ## 2026-12-05 — The plan-reviewer's charter says a requirement cited by its number alone is the intended form, and drops "nobody downstream reads slice.md again" (v0.10.135, AIWF-284)
 
 The plan reviews of IntercomServer slice 007 and FieldnotesApp slice 007 both nearly raised the

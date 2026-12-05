@@ -26,4 +26,7 @@ command that must be green afterwards. The rebase is bookkeeping, not design wor
 
 Your final message is your report — the dispatching session reads it directly. State the outcome
 (`clean` — rebased, gate green — or `escalate`, with the conflict evidence), the commands you ran,
-and the resulting HEAD. If your dispatch names a verdict file, write the same as JSON there too.
+and the resulting HEAD. Name by its sha after the rebase every commit that is more than a replay:
+a commit you made of your own, and each replayed commit whose conflict you resolved. Your
+dispatcher reports those as its own, and nothing else can tell them from the replays. If your
+dispatch names a verdict file, write the same as JSON there too.

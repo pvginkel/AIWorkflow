@@ -178,9 +178,9 @@ class FakeGit:
         # says origin is ahead (the real-git tests cover both).
         self.remote_refs = {}
         self.ahead = {}          # "<base>..<branch>" → commits it is ahead by
-        # "<before>..<after>" → what `rev-list --first-parent` lists there:
-        # a base dispatch's commits, oldest first (none when absent)
-        self.first_parent = {}
+        # shas with a second parent: what `rev-parse --verify <sha>^2`
+        # answers a merge by (none: not a merge)
+        self.merges = set()
         self.lost = set()        # shas no ref in this repo reaches any more
         self.merged = set()      # shas the base branch carries
         self.rebased_head = None  # sha `rebase` moves HEAD to, when set
@@ -258,9 +258,6 @@ class FakeGit:
             return self.stats.get(rng, self.stat)
         if args[0] == "diff":
             return self.diffs.pop(0) if self.diffs else self.diff
-        if args[0] == "rev-list" and "--first-parent" in args:
-            rng = next(a for a in args if ".." in a)
-            return self.first_parent.get(rng, "")
         if args[0] == "rev-list":
             if args[-1].startswith("origin/"):
                 return self.unpushed.get(str(root), "0")
@@ -274,6 +271,9 @@ class FakeGit:
             return self.revs.get(rev, rev)
         if args[:2] == ("rev-parse", "--verify") and args[-1].endswith("^"):
             return self.parents.get(args[-1].removesuffix("^"), "")
+        if args[:2] == ("rev-parse", "--verify") and args[-1].endswith("^2"):
+            return ("f2" * 20 if args[-1].removesuffix("^2") in self.merges
+                    else "")
         if args[:2] == ("rev-parse", "--verify"):
             return "" if str(root) in self.no_origin else self.head
         if args[0] == "rev-parse" and args[-1].endswith("^{tree}"):
@@ -9329,8 +9329,10 @@ def test_a_flake_the_test_fixer_settles_is_swept_again_and_appends_no_phase():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         active = []
+        fixed = [{"repo": str(repo), "sha": SHA_A}]
         script = [V["exec_done"], V["review_signoff"], FLAKE,
-                  ("test-fixer", {"outcome": "clean", "summary": "awaited it"},
+                  ("test-fixer", {"outcome": "clean", "summary": "awaited it",
+                                  "commits": fixed},
                    lambda lp: (active.append(
                        [c for c, s in progress_of(lp.state) if s == "active"]),
                        fixes_the_flake(lp))),
@@ -9345,6 +9347,11 @@ def test_a_flake_the_test_fixer_settles_is_swept_again_and_appends_no_phase():
         assert active == [["consult"]], "the fixer is the consult's step"
         fixer = next(p for role, p in r.prompts if role == "test-fixer")
         assert FLAKE[1]["summary"] in fixer
+        # the commits it made are the ones the doc diff credits it with
+        assert f'"commits": [{{"repo": "{repo}",' in fixer
+        assert ("`clean` only with your fix committed. `commits` is `[]` "
+                "where you committed nothing; the doc phase credits you with "
+                "these commits and no other.") in flat(fixer)
         assert f"`kc project test --project {PROJECT}`, run in {repo}" in fixer
         assert str(slice_dir / "sweeps" / "r1" / f"repo_{PROJECT}_test.log") \
             in fixer
@@ -9360,8 +9367,8 @@ def test_a_flake_the_test_fixer_settles_is_swept_again_and_appends_no_phase():
             == FLAKE[1]["summary"]
         [rec] = state["flakes"]
         assert (rec["repo"], rec["component"], rec["round"], rec["outcome"],
-                rec["settled"], rec["head"]) \
-            == (str(repo), PROJECT, 1, "clean", True, "fix456")
+                rec["settled"], rec["head"], rec["commits"]) \
+            == (str(repo), PROJECT, 1, "clean", True, "fix456", fixed)
         assert not (slice_dir / "close-out.json").exists() \
             or not json.loads((slice_dir / "close-out.json").read_text())[
                 "entries"]
@@ -12073,17 +12080,20 @@ def test_a_ledger_section_is_redacted_over_its_commit_and_parent():
                 in (slice_dir / "log.txt").read_text())
 
 
-# -- the run's own commits on the base in the doc diff (AIWF-260) -------------
+# -- the slice's own commits after its phases in the doc diff (AIWF-260/285) --
 #
 # PilotApp slice 066: the completion consult committed a schema, docstring and
 # OpenAPI reword straight on main. No phase's range and no ledger carried it,
 # so the doc diff had no section for it and the doc-writer found it by
-# `git log`.
+# `git log` (AIWF-260). The section that closes each file now credits a
+# commit by the sha its maker reported, never by a range over the base
+# (AIWF-285): in slice 072 other Pilot sessions committed to the shared spec
+# tree inside the consult's and the test round's ranges, and in slice 069 the
+# test round's rebase rewrote main under its own range.
 
-# HEADs a dispatch record names, and commits its range lists
-HEAD_0, HEAD_1, HEAD_2, HEAD_3, HEAD_4 = (c * 40 for c in "01234")
 SHA_D = "d4" + "5e" * 19
 SHA_OTHER = "0e" * 20
+OWN = run_loop.OWN_COMMITS_HEADER
 
 
 def with_state(slice_dir, **extra):
@@ -12093,17 +12103,125 @@ def with_state(slice_dir, **extra):
     (slice_dir / "state.json").write_text(json.dumps(state))
 
 
-def made_by(repo, sha, who):
-    return (f"{repo} — commit {sha[:12]}, made by {who}: git diff "
-            f"{sha[:2] * 6}..{sha[:12]}")
+def reported(root, *shas):
+    """A verdict's `commits`: each sha, made in `root`."""
+    return [{"repo": str(root), "sha": sha} for sha in shas]
 
 
-def test_the_runs_commits_on_the_base_get_a_section_each_after_the_ledger():
-    """The completion consult's commit, the sweep-flake test-fixer's and the
-    test agent's, each a section in dispatch order after P1's landing and its
-    ledger commit, headed by the commit and its maker. A commit P1's range
-    carries, or the ledger named, is not repeated; one another run put on
-    main between two dispatches is in no range at all."""
+def own_commits(repo, *blocks):
+    """The section closing a doc diff file, a block per (sha, who, stat,
+    diff) — each sha's parent its first two hex digits repeated."""
+    return f"{repo} — {OWN}\n\n" + "\n".join(
+        f"commit {sha[:12]}, made by {who}: git diff {sha[:2] * 6}.."
+        f"{sha[:12]}\n\n{stat}\n\n{diff}\n" for sha, who, stat, diff in blocks)
+
+
+def test_only_the_commits_each_round_reported_are_credited_on_a_shared_base():
+    """Slice 072's shape: another session commits on main while the
+    completion consult runs, and again while the test round does. The consult
+    reports its commit in the spec repo, the test round its own in the repo,
+    and those two are all the closing sections hold: what the other session
+    put on main is in no section, and no range over the base is read."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        specs = str(run_loop.spec_root_for(slice_dir))
+
+        def another_session(head):
+            def effect(loop):
+                loop.fake_git.head = head
+            return effect
+
+        script = [V["exec_done"], V["review_signoff"],
+                  ("consult", {"outcome": "complete", "summary": "reworded",
+                               "commits": reported(specs, SHA_A)},
+                   another_session(SHA_OTHER)),
+                  ("test-agent", {"outcome": "clean", "summary": "verified",
+                                  "commits": reported(repo, SHA_B)},
+                   another_session(SHA_C)),
+                  V["doc_done"]]
+        r = ScriptedLoop(slice_dir, script, repo_root=repo)
+        g = r.fake_git
+        g.toplevels = {str(repo): str(repo)}
+        g.parents = {SHA_A: "96" * 20, SHA_B: "4e" * 20}
+        g.stat = f" a.py | 2 +-\n {LEDGER_SUMMARY}"
+        g.diff = one_line_diff("x.py")
+        assert run_to_exit(r) == 0
+        assert load_state(slice_dir)["base_dispatches"] == [
+            {"role": "consult", "round": 1,
+             "commits": reported(specs, SHA_A)},
+            {"role": "test-agent", "round": 1,
+             "commits": reported(repo, SHA_B)}]
+        out_dir = slice_dir / "doc_phase"
+        text = (out_dir / "repo.diff").read_text()
+        assert [line for line in text.splitlines()
+                if line.startswith(f"{repo} — ")][1:] == [f"{repo} — {OWN}"]
+        assert text.endswith(own_commits(
+            repo, (SHA_B, "the test agent (test phase r1)", g.stat, g.diff)))
+        assert (out_dir / "specs.diff").read_text() == own_commits(
+            specs, (SHA_A, "the completion consult (consult 1)", g.stat,
+                    g.diff))
+        # the other session's commits are in no file, and no range over the
+        # base was listed
+        for path in out_dir.glob("*.diff"):
+            assert SHA_OTHER[:12] not in path.read_text()
+            assert SHA_C[:12] not in path.read_text()
+        assert not [c for _, c in g.calls if c[0] == "rev-list"
+                    and "--first-parent" in c]
+        prompt = next(p for role, p in r.prompts if role == "doc-writer")
+        assert f"; test phase r1 {SHA_B[:12]}: {LEDGER_SUMMARY})\n" in prompt
+        assert (f"- {specs}: {out_dir / 'specs.diff'} (consult 1 {SHA_A[:12]}: "
+                f"{LEDGER_SUMMARY})\n- The plan is") in prompt
+
+
+def test_a_rebase_and_its_fixes_the_test_round_reported_close_the_file():
+    """Slice 069's shape: the test round's rebase-agent rebased main onto
+    origin, rewriting the phases' and the consult's commits, then committed
+    the renumbering of the slice's migrations and two test fixes, and the
+    round reported all three. They close the file after P1 — and so does
+    the consult's commit from before the rebase, which main no longer
+    carries: a reported commit is held to no branch's history."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp, phases=[("1", "Migrations", PROJECT,
+                                                   True)])
+        doc_phase_resume(slice_dir, repo,
+                         {"1": landed_in(repo, "base123", "abc123")})
+        with_state(slice_dir, base_dispatches=[
+            {"role": "consult", "round": 1, "commits": reported(repo, SHA_A)},
+            {"role": "test-agent", "round": 1,
+             "commits": reported(repo, SHA_B, SHA_C, SHA_B2)}])
+        r = ScriptedLoop(slice_dir, [V["doc_done"]], resume=True,
+                         repo_root=repo)
+        g = r.fake_git
+        g.head = "rebased1"   # main as the rebase left it, carrying none
+        g.toplevels = {str(repo): str(repo)}
+        g.parents = {sha: sha[:2] * 20 for sha in (SHA_A, SHA_B, SHA_C,
+                                                   SHA_B2)}
+        g.stat = f" a.py | 2 +-\n {LEDGER_SUMMARY}"
+        names = ("p1.py", "consult.py", "renumber.py", "fix1.py", "fix2.py")
+        g.diffs = [one_line_diff(name) for name in names]
+        assert run_to_exit(r) == 0
+        text = (slice_dir / "doc_phase" / "repo.diff").read_text()
+        assert [line for line in text.splitlines()
+                if line.startswith(f"{repo} — ")] == [
+            f"{repo} — P1: git diff base123..abc123", f"{repo} — {OWN}"]
+        tested = "the test agent (test phase r1)"
+        assert text.endswith(own_commits(
+            repo,
+            (SHA_A, "the completion consult (consult 1)", g.stat,
+             one_line_diff("consult.py")),
+            (SHA_B, tested, g.stat, one_line_diff("renumber.py")),
+            (SHA_C, tested, g.stat, one_line_diff("fix1.py")),
+            (SHA_B2, tested, g.stat, one_line_diff("fix2.py"))))
+        log = (slice_dir / "log.txt").read_text()
+        assert "rewritten" not in log and "not in the diff files" not in log
+
+
+def test_the_slices_own_commits_are_one_section_closing_the_file():
+    """After P1's landing and its ledger commit, one section closes the
+    file: a block per reported commit in dispatch order — the completion
+    consult, the test-fixer round its `flake` bought, the test round, then a
+    flake round no recorded consult bought — and the dispatch row a summary
+    per commit."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp, phases=[
             ("1", "Schema", PROJECT, True, "Review: ledger.md\n")])
@@ -12113,63 +12231,178 @@ def test_the_runs_commits_on_the_base_get_a_section_each_after_the_ledger():
             "1": {**landed_in(repo, "base123", "abc123"),
                   "review_set_start": [], "review_set_ambiguous_start": []}})
         with_state(slice_dir, base_dispatches=[
-            {"role": "consult", "round": 2, "before": {str(repo): HEAD_0},
-             "after": {str(repo): HEAD_1}},
-            {"role": "test-agent", "round": 1, "before": {str(repo): HEAD_3},
-             "after": {str(repo): HEAD_4}}],
-            flakes=[{"repo": str(repo), "component": PROJECT, "consult": 2,
-                     "sweep": 2, "round": 1, "outcome": "clean",
-                     "settled": True, "head_before": HEAD_2,
-                     "head": HEAD_3}])
+            {"role": "consult", "round": 2, "commits": reported(repo, SHA_A)},
+            {"role": "test-agent", "round": 1,
+             "commits": reported(repo, SHA_B2)}],
+            flakes=[{"repo": str(repo), "component": PROJECT, "consult": 9,
+                     "round": 2, "commits": reported(repo, SHA_C)},
+                    {"repo": str(repo), "component": PROJECT, "consult": 2,
+                     "round": 1, "commits": reported(repo, SHA_B)},
+                    {"repo": str(repo), "component": PROJECT, "consult": 2,
+                     "round": None, "outcome": "not_dispatched"}])
         r = ScriptedLoop(slice_dir, [V["doc_done"]], resume=True,
                          repo_root=repo)
         g = r.fake_git
         g.toplevels = {str(repo): str(repo)}
         g.parents = {sha: sha[:2] * 20 for sha in (SHA_A, SHA_B, SHA_B2,
                                                    SHA_C, SHA_D)}
-        g.first_parent = {f"{HEAD_0}..{HEAD_1}": f"{SHA_C}\n{SHA_A}",
-                          f"{HEAD_1}..{HEAD_2}": SHA_OTHER,
-                          f"{HEAD_2}..{HEAD_3}": SHA_B,
-                          f"{HEAD_3}..{HEAD_4}": f"{SHA_D}\n{SHA_B2}"}
-        # each range's end carries its start; P1's range carries SHA_C
-        g.merged.update({HEAD_0, HEAD_2, HEAD_3, SHA_C})
-        g.not_in.add((SHA_C, "base123"))
-        g.stat = f" a.py | 2 +-\n {LEDGER_SUMMARY}"
-        g.diffs = [one_line_diff(name) for name in (
-            "p1.py", "ledger.py", "consult.py", "fixer.py", "tested.py")]
+        stat = g.stat = f" a.py | 2 +-\n {LEDGER_SUMMARY}"
+        names = ("p1.py", "ledger.py", "consult.py", "fixer.py", "tested.py",
+                 "late.py")
+        g.diffs = [one_line_diff(name) for name in names]
         assert run_to_exit(r) == 0
         path = slice_dir / "doc_phase" / "repo.diff"
-        text = path.read_text()
-        assert [line for line in text.splitlines()
-                if line.startswith(f"{repo} — ")] == [
-            f"{repo} — P1: git diff base123..abc123",
+        assert path.read_text() == "\n".join([
+            f"{repo} — P1: git diff base123..abc123\n\n{stat}\n\n"
+            + one_line_diff("p1.py") + "\n",
             f"{repo} — P1, ledger ledger.md: git diff {'d4' * 6}.."
-            f"{SHA_D[:12]}",
-            made_by(repo, SHA_A, "the completion consult (consult 2)"),
-            made_by(repo, SHA_B, "the test-fixer on a sweep flake (r1)"),
-            made_by(repo, SHA_B2, "the test agent (test phase r1)")]
-        assert text.endswith(f"{SHA_B2[:12]}\n\n{g.stat}\n\n"
-                             + one_line_diff("tested.py") + "\n")
-        # the first parent alone, merges left out, `slices/` nowhere here
-        assert (str(repo), ("rev-list", "--reverse", "--first-parent",
-                            "--no-merges", f"{HEAD_0}..{HEAD_1}")) in [
-            (str(root), c) for root, c in g.calls]
-        # P1's own commit, and the one between the dispatches, diffed nowhere
-        assert not [c for _, c in g.calls if c[0] == "diff" and any(
-            SHA_C in a or SHA_OTHER in a for a in c)]
-        assert not [c for _, c in g.calls if f"{HEAD_1}..{HEAD_2}" in c]
+            f"{SHA_D[:12]}\n\n{stat}\n\n" + one_line_diff("ledger.py") + "\n",
+            own_commits(
+                repo,
+                (SHA_A, "the completion consult (consult 2)", stat,
+                 one_line_diff("consult.py")),
+                (SHA_B, "the test-fixer on a sweep flake (r1)", stat,
+                 one_line_diff("fixer.py")),
+                (SHA_B2, "the test agent (test phase r1)", stat,
+                 one_line_diff("tested.py")),
+                (SHA_C, "the test-fixer on a sweep flake (r2)", stat,
+                 one_line_diff("late.py")))])
         prompt = next(p for role, p in r.prompts if role == "doc-writer")
         assert (f"- {repo}: {path} (P1: {LEDGER_SUMMARY}; P1 ledger "
                 f"{SHA_D[:12]}: {LEDGER_SUMMARY}; consult 2 {SHA_A[:12]}: "
                 f"{LEDGER_SUMMARY}; test-fixer r1 {SHA_B[:12]}: "
                 f"{LEDGER_SUMMARY}; test phase r1 {SHA_B2[:12]}: "
+                f"{LEDGER_SUMMARY}; test-fixer r2 {SHA_C[:12]}: "
                 f"{LEDGER_SUMMARY})\n- The plan is") in prompt
+        assert ("and, closing the file, a section for the slice's own commits "
+                "after its phases: each commit the completion consult, a "
+                "test-agent round or a sweep flake's test-fixer reported "
+                "making") in flat(prompt)
 
 
-def test_a_dispatch_commit_only_to_slices_gets_no_section_and_no_row():
-    """In the spec repo the `slices/` tree is held out of the range's listing
-    too: a commit that touched only the run's record comes out empty, and a
-    repo whose dispatch commits all did gets no file and no row."""
+def test_a_reported_commit_a_phase_or_the_ledger_carries_is_not_repeated():
+    """A reported commit P1's range carries, one the ledger lists, and one
+    an earlier entry already named have their sections already: each is in
+    the file once."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp, phases=[
+            ("1", "Schema", PROJECT, True, "Review: ledger.md\n")])
+        (slice_dir / "ledger.md").write_text(
+            ledger(("App", str(repo), SHA_D)))
+        doc_phase_resume(slice_dir, repo, {
+            "1": {**landed_in(repo, "base123", "abc123"),
+                  "review_set_start": [], "review_set_ambiguous_start": []}})
+        with_state(slice_dir, base_dispatches=[
+            {"role": "consult", "round": 1,
+             "commits": reported(repo, SHA_C, SHA_A)},
+            {"role": "test-agent", "round": 1,
+             "commits": reported(repo, SHA_D, SHA_A, SHA_B)}])
+        r = ScriptedLoop(slice_dir, [V["doc_done"]], resume=True,
+                         repo_root=repo)
+        g = r.fake_git
+        g.toplevels = {str(repo): str(repo)}
+        g.parents = {sha: sha[:2] * 20 for sha in (SHA_A, SHA_B, SHA_C,
+                                                   SHA_D)}
+        # P1's range carries SHA_C: its head reaches it, its base does not
+        g.merged.add(SHA_C)
+        g.not_in.add((SHA_C, "base123"))
+        g.stat = f" a.py | 2 +-\n {LEDGER_SUMMARY}"
+        g.diff = one_line_diff("p1.py")
+        assert run_to_exit(r) == 0
+        text = (slice_dir / "doc_phase" / "repo.diff").read_text()
+        assert [line for line in text.splitlines()
+                if line.startswith("commit ")] == [
+            f"commit {SHA_A[:12]}, made by the completion consult (consult "
+            f"1): git diff {'96' * 6}..{SHA_A[:12]}",
+            f"commit {SHA_B[:12]}, made by the test agent (test phase r1): "
+            f"git diff {'4e' * 6}..{SHA_B[:12]}"]
+        diffs = [c for _, c in g.calls if c[0] == "diff"]
+        assert not [c for c in diffs if any(SHA_C in a for a in c)]
+        # the ledger's section and the first entry's block, a stat and a
+        # diff each
+        for sha in (SHA_D, SHA_A):
+            assert len([c for c in diffs
+                        if any(a.endswith(f"..{sha}") for a in c)]) == 2
+
+
+def test_reported_commits_the_driver_cannot_credit_are_rows_and_no_section():
+    """A merge commit, a sha the repo lacks, a root commit, a path that is
+    no checkout and entries that name no repo and sha are a row each, after
+    the repo's; so is a round whose verdict reported no list, and one with
+    no `commits` on record — an older plugin's {before, after} record. A
+    flake record that dispatched no round adds nothing, and the one
+    readable commit closes the file."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp, phases=[("1", "Code", PROJECT,
+                                                   True)])
+        gone = Path(tmp) / "gone"
+        doc_phase_resume(slice_dir, repo,
+                         {"1": landed_in(repo, "base123", "abc123")})
+        unreadable = [{"repo": str(repo)}, {"repo": str(repo), "sha": "HEAD"},
+                      "abc"]
+        with_state(slice_dir, base_dispatches=[
+            {"role": "consult", "round": 1,
+             "commits": [*reported(repo, SHA_B2, SHA_B, SHA_C),
+                         *reported(gone, SHA_A), *unreadable,
+                         *reported(repo, SHA_A)]},
+            {"role": "test-agent", "round": 1, "before": {str(repo): "0" * 40},
+             "after": {str(repo): "1" * 40}}],
+            flakes=[{"repo": str(repo), "component": PROJECT, "consult": 1,
+                     "round": 1, "commits": None},
+                    {"repo": str(repo), "component": PROJECT, "consult": 1,
+                     "round": None, "outcome": "not_dispatched"}])
+        r = ScriptedLoop(slice_dir, [V["doc_done"]], resume=True,
+                         repo_root=repo)
+        g = r.fake_git
+        g.toplevels = {str(repo): str(repo)}
+        g.parents = {SHA_A: "96" * 20, SHA_B2: "25" * 20}   # SHA_C: a root
+        g.merges.add(SHA_B2)
+        g.fails.add(("rev-parse", "--verify", "--quiet", f"{SHA_B}^{{commit}}"))
+        g.stat = f" a.py | 2 +-\n {LEDGER_SUMMARY}"
+        g.diff = one_line_diff("p1.py")
+        assert run_to_exit(r) == 0
+        path = slice_dir / "doc_phase" / "repo.diff"
+        tail = "so its changes are not in the files above"
+        lost = "any commit it made is not in the files above"
+        prompt = next(p for role, p in r.prompts if role == "doc-writer")
+        assert (f"- {repo}: {path} (P1: {LEDGER_SUMMARY}; consult 1 "
+                f"{SHA_A[:12]}: {LEDGER_SUMMARY})\n"
+                f"- consult 1: {repo} {SHA_B2} — a merge commit, whose diff "
+                f"would carry the branch it brought in, {tail}\n"
+                f"- consult 1: {repo} {SHA_B} — no such commit there, {tail}\n"
+                f"- consult 1: {repo} {SHA_C} — a root commit, with no parent "
+                f"to diff against, {tail}\n"
+                f"- consult 1: {gone} {SHA_A} — not a git checkout, {tail}\n"
+                + "".join(f"- consult 1: {json.dumps(entry)} — unreadable: not "
+                          f"a repo's path and a commit's sha, {tail}\n"
+                          for entry in unreadable)
+                + f"- test-fixer r1: its verdict reported no `commits` list — "
+                f"{lost}\n"
+                "- test phase r1: no commits on record (the round handed back "
+                "no verdict, or an earlier plugin version recorded it) — "
+                f"{lost}\n- The plan is") in prompt
+        text = path.read_text()
+        assert text.endswith(own_commits(
+            repo, (SHA_A, "the completion consult (consult 1)", g.stat,
+                   g.diff)))
+        assert text.count("commit ") == 1
+        assert not [c for _, c in g.calls if c[0] == "diff" and any(
+            sha in a for a in c for sha in (SHA_B, SHA_B2, SHA_C))]
+        log = (slice_dir / "log.txt").read_text()
+        assert (f"doc phase: consult 1: {repo} {SHA_B2} — a merge commit, "
+                "whose diff would carry the branch it brought in; its changes "
+                "are not in the diff files\n") in log
+        assert ("doc phase: test phase r1 has no commits on record — any "
+                "commit it made is not in the diff files\n") in log
+        assert ("doc phase: test-fixer r1's verdict reported no `commits` "
+                "list — any commit it made is not in the diff files\n") in log
+
+
+def test_a_reported_commit_only_to_slices_gets_no_section_and_no_row():
+    """In the spec repo the `slices/` tree is held out of a reported
+    commit's diff too: one that touched only the run's record comes out
+    empty, and a repo whose reported commits all did gets no file and no
+    row."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp, phases=[("1", "Code", PROJECT,
                                                    True)])
@@ -12178,84 +12411,24 @@ def test_a_dispatch_commit_only_to_slices_gets_no_section_and_no_row():
                          {"1": landed_in(repo, "base123", "abc123")})
         with_state(slice_dir,
                    bases={str(repo): "main", str(specs): "main"},
-                   base_dispatches=[{
-                       "role": "test-agent", "round": 1,
-                       "before": {str(repo): HEAD_0, str(specs): HEAD_1},
-                       "after": {str(repo): HEAD_0, str(specs): HEAD_2}}])
+                   base_dispatches=[{"role": "test-agent", "round": 1,
+                                     "commits": reported(specs, SHA_A)}])
         r = ScriptedLoop(slice_dir, [V["doc_done"]], resume=True,
                          repo_root=repo)
         g = r.fake_git
         g.parents = {SHA_A: "a1" * 20}
-        g.first_parent = {f"{HEAD_1}..{HEAD_2}": SHA_A}
-        g.merged.add(HEAD_1)
         g.stat = f" a.py | 2 +-\n {LEDGER_SUMMARY}"
         g.stats = {f"{'a1' * 20}..{SHA_A}": ""}
         g.diff = one_line_diff("p1.py")
         assert run_to_exit(r) == 0
         assert [f.name for f in (slice_dir / "doc_phase").glob("*.diff")] == [
             "repo.diff"]
-        listings = [c for root, c in g.calls if c[:3] == (
-            "rev-list", "--reverse", "--first-parent")]
-        # the repo did not move under the round: nothing listed there
-        assert listings == [("rev-list", "--reverse", "--first-parent",
-                             "--no-merges", f"{HEAD_1}..{HEAD_2}", "--", ".",
-                             ":(exclude)slices")]
+        assert ("diff", "--stat=100", f"{'a1' * 20}..{SHA_A}", "--", ".",
+                ":(exclude)slices") in [c for _, c in g.calls]
         prompt = next(p for role, p in r.prompts if role == "doc-writer")
-        assert f"- {specs}" not in prompt
+        assert f"- {specs}" not in prompt and "test phase r1" not in prompt
         assert (f"- {repo}: {slice_dir / 'doc_phase' / 'repo.diff'} (P1: "
                 f"{LEDGER_SUMMARY})\n- The plan is") in prompt
-
-
-def test_a_dispatch_the_driver_died_in_ends_where_the_next_one_began():
-    """Consult 2 has no `after`: the driver was killed in it and the resume
-    dispatched consult 3, so its range ends at consult 3's `before`. A last
-    dispatch with no `after` has no end to take, and is logged; a range whose
-    end does not carry its start — a branch rewritten under the round — is
-    logged and left out too."""
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp, phases=[("1", "Code", PROJECT,
-                                                   True)])
-        doc_phase_resume(slice_dir, repo,
-                         {"1": landed_in(repo, "base123", "abc123")})
-        with_state(slice_dir, base_dispatches=[
-            {"role": "consult", "round": 2, "before": {str(repo): HEAD_0}},
-            {"role": "consult", "round": 3, "before": {str(repo): HEAD_1},
-             "after": {str(repo): HEAD_2}},
-            {"role": "test-agent", "round": 1, "before": {str(repo): HEAD_2},
-             "after": {str(repo): HEAD_3}},
-            {"role": "test-agent", "round": 2,
-             "before": {str(repo): HEAD_3}}])
-        r = ScriptedLoop(slice_dir, [V["doc_done"]], resume=True,
-                         repo_root=repo)
-        g = r.fake_git
-        g.parents = {SHA_A: "a1" * 20, SHA_B: "b1" * 20}
-        g.first_parent = {f"{HEAD_0}..{HEAD_1}": SHA_A,
-                          f"{HEAD_1}..{HEAD_2}": SHA_B,
-                          f"{HEAD_2}..{HEAD_3}": SHA_C}
-        # HEAD_2 is not on HEAD_3's history: test round 1's range is out
-        g.merged.update({HEAD_0, HEAD_1})
-        g.stat = f" a.py | 2 +-\n {LEDGER_SUMMARY}"
-        g.diff = one_line_diff("p1.py")
-        assert run_to_exit(r) == 0
-        text = (slice_dir / "doc_phase" / "repo.diff").read_text()
-        assert [line for line in text.splitlines()
-                if line.startswith(f"{repo} — ")] == [
-            f"{repo} — P1: git diff base123..abc123",
-            f"{repo} — commit {SHA_A[:12]}, made by the completion consult "
-            f"(consult 2): git diff a1a1a1a1a1a1..{SHA_A[:12]}",
-            f"{repo} — commit {SHA_B[:12]}, made by the completion consult "
-            f"(consult 3): git diff b1b1b1b1b1b1..{SHA_B[:12]}"]
-        assert not [c for _, c in g.calls if f"{HEAD_2}..{HEAD_3}" in c
-                    and c[0] == "rev-list"]
-        log = (slice_dir / "log.txt").read_text()
-        assert (f"doc phase: test phase r1's range in {repo} "
-                f"({HEAD_2[:12]}..{HEAD_3[:12]}) does not start on its end's "
-                "history — the branch was rewritten; its commits there are "
-                "not in the diff files\n") in log
-        assert ("doc phase: test phase r2 has no end on record (the driver "
-                "stopped inside it) and no dispatch began after it in "
-                f"{repo} — its commits there are not in the diff files\n"
-                ) in log
 
 
 def base_dispatch_slice(tmp):
@@ -12273,44 +12446,53 @@ def base_dispatch_slice(tmp):
     return slice_dir, repo, sib, seen, moves
 
 
-def test_a_base_dispatch_is_on_disk_before_its_session_and_ends_after_it():
+def test_a_base_dispatch_is_on_disk_before_its_session_with_no_commits():
     """The completion consult's record, and the test round's, are written
-    before the session with every base root's HEAD; each takes its `after`
-    once over — the test round's after the push check's nudge, whose commit
-    is the round's too."""
+    before the session with no `commits`; each takes the commits its verdict
+    reported — the test round's again from its verdict file once the push
+    check's nudge is over, which the nudge told the session to add its own
+    commit to."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo, sib, seen, moves = base_dispatch_slice(tmp)
+        consulted = reported(repo, SHA_A)
+        tested = reported(sib, SHA_B)
+        rebased = [*tested, *reported(sib, SHA_C)]
         script = [V["exec_done"], V["review_signoff"],
-                  (*V["consult_complete"], moves("consulted1")),
-                  (*V["test_clean"], moves("tested1")), V["doc_done"]]
+                  ("consult", {"outcome": "complete", "summary": "-",
+                               "commits": consulted}, moves("consulted1")),
+                  ("test-agent", {"outcome": "clean", "summary": "-",
+                                  "commits": tested}, moves("tested1")),
+                  V["doc_done"]]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         r.fake_git.unpushed[str(sib)] = "1"
+        verdict_path = slice_dir / "test_phase_result_r1.json"
+        nudges = []
 
         def nudge(prompt, cwd, session_id, label, role):
-            r.fake_git.head = "nudged1"
+            nudges.append(prompt)
+            verdict_path.write_text(json.dumps(
+                {"outcome": "clean", "summary": "-", "commits": rebased}))
             r.fake_git.unpushed.clear()
 
         r._nudge = nudge
         assert run_to_exit(r) == 0
-        bases = load_state(slice_dir)["bases"]
-        assert {str(repo), str(sib)} <= set(bases)
-
-        def heads(sha):
-            return dict.fromkeys(bases, sha)
-        consult = {"role": "consult", "round": 1, "before": heads("abc123")}
+        consult = {"role": "consult", "round": 1}
         assert seen[0] == [consult]
-        consult["after"] = heads("consulted1")
-        tested = {"role": "test-agent", "round": 1,
-                  "before": heads("consulted1")}
-        assert seen[1] == [consult, tested]
-        tested["after"] = heads("nudged1")
-        assert load_state(slice_dir)["base_dispatches"] == [consult, tested]
+        consult["commits"] = consulted
+        assert seen[1] == [consult, {"role": "test-agent", "round": 1}]
+        assert load_state(slice_dir)["base_dispatches"] == [
+            consult, {"role": "test-agent", "round": 1, "commits": rebased}]
+        [prompt] = nudges
+        assert ("Do not start other work. A commit this makes — a rebase's, a "
+                "fix's — goes into `commits` in your verdict file, "
+                f"{verdict_path}, as well.") in flat(prompt)
 
 
-def test_a_base_dispatch_ends_at_a_bail_and_not_at_an_interrupt():
-    """A bail is the round's end: its `after` is taken. An interrupt is not
-    — the session may be resumed — so the consult the driver was stopped in
-    keeps no `after`, and the resume's consult is a record of its own."""
+def test_a_base_dispatch_takes_a_bails_commits_and_none_at_an_interrupt():
+    """A bail is the round's end: the commits its verdict reported are on
+    record. An interrupt hands back no verdict, so the consult the driver
+    was stopped in keeps no `commits`, and the resume's consult is a record
+    of its own."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo, sib, seen, moves = base_dispatch_slice(tmp)
 
@@ -12322,52 +12504,87 @@ def test_a_base_dispatch_ends_at_a_bail_and_not_at_an_interrupt():
                   (*V["consult_complete"], stopped)]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         assert run_to_exit(r) == 130
-        bases = load_state(slice_dir)["bases"]
         assert load_state(slice_dir)["base_dispatches"] == [
-            {"role": "consult", "round": 1,
-             "before": dict.fromkeys(bases, "abc123")}]
+            {"role": "consult", "round": 1}]
 
-        blocked = ("test-agent", {"outcome": "blocked", "summary": "stuck"},
+        blocked = ("test-agent", {"outcome": "blocked", "summary": "stuck",
+                                  "commits": reported(sib, SHA_B)},
                    moves("tested1"))
-        r = ScriptedLoop(slice_dir, [V["consult_complete"], blocked],
+        r = ScriptedLoop(slice_dir, [("consult", {"outcome": "complete",
+                                                  "summary": "-",
+                                                  "commits": []}),
+                                     blocked],
                          resume=True, repo_root=repo)
         r.fake_git.head = "consulted1"
         assert run_to_exit(r) == 3
-        records = load_state(slice_dir)["base_dispatches"]
-        assert [(rec["role"], rec["round"], "after" in rec)
-                for rec in records] == [("consult", 1, False),
-                                        ("consult", 2, True),
-                                        ("test-agent", 1, True)]
-        assert set(records[1]["before"].values()) == {"consulted1"}
-        assert set(records[2]["after"].values()) == {"tested1"}
+        assert load_state(slice_dir)["base_dispatches"] == [
+            {"role": "consult", "round": 1},
+            {"role": "consult", "round": 2, "commits": []},
+            {"role": "test-agent", "round": 1,
+             "commits": reported(sib, SHA_B)}]
 
 
-def test_a_reattached_test_round_keeps_its_records_before():
+def test_a_reattached_test_round_keeps_one_record_and_takes_its_commits():
     """The interrupted test round's record was written before its session:
-    the reattach finds it by role and round and takes only a new `after`."""
+    the reattach finds it by role and round, and it takes the commits the
+    verdict the reattached session wrote reports."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(
             tmp, phases=[("1", "First", PROJECT, True)])
         state = merged_state(repo, "test", test_rounds=1, base_dispatches=[
-            {"role": "test-agent", "round": 1,
-             "before": {str(repo): "before0"}}])
+            {"role": "test-agent", "round": 1}])
         state["in_flight"] = {
             "phase": None, "role": "test-agent", "round": 1,
             "verdict_path": str(slice_dir / "test_phase_result_r1.json"),
             "session": "sess-crashed", "started_at": "t"}
         (slice_dir / "state.json").write_text(json.dumps(state))
         r = SpawningLoop(slice_dir,
-                         [("test-agent", {"outcome": "clean", "summary": "ok"},
+                         [("test-agent", {"outcome": "clean", "summary": "ok",
+                                          "commits": reported(repo, SHA_A)},
                            fixer_commits("tested1")), V["doc_done"]],
                          resume=True, repo_root=repo)
         with patched(run_loop, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
         assert ("test-agent", "sess-crashed",
                 run_loop.TIMEOUTS["test-agent"]) in r.session_resumes
-        state = load_state(slice_dir)
-        [record] = state["base_dispatches"]
-        assert record["before"] == {str(repo): "before0"}
-        assert record["after"] == dict.fromkeys(state["bases"], "tested1")
+        assert load_state(slice_dir)["base_dispatches"] == [
+            {"role": "test-agent", "round": 1,
+             "commits": reported(repo, SHA_A)}]
+
+
+def test_the_completion_consult_alone_is_asked_for_the_commits_it_made():
+    """The completion consult works on the base branches: its prompt asks
+    for `commits`, and its round is a record. The review-funding consult's
+    JSON block renders as it always did, and its round is none."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        script = [
+            V["exec_done"],
+            V["review_issues"], V["exec_done"],
+            ("code-reviewer", {"outcome": "issues", "summary": "gaps",
+                               "findings": REVIEW_FINDINGS}),
+            ("consult", {"outcome": "merge", "summary": "advisory only"}),
+            *TAIL,
+        ]
+        r = ScriptedLoop(slice_dir, script, repo_root=repo)
+        assert run_to_exit(r) == 0
+        funding, completion = [p for role, p in r.prompts if role == "consult"]
+        assert ('    "why": "<one line>", "debrief": "<your debrief>"}\n'
+                "`why` is the line") in funding
+        assert '"commits"' not in funding and "`commits`" not in funding
+        assert ('    "why": "<one line>",\n'
+                '    "commits": [{"repo": "<the repo\'s path>", "sha": '
+                '"<its full sha>"}],\n'
+                '    "debrief": "<your debrief>"}\n'
+                "`commits` lists every commit") in completion
+        assert ("`commits` lists every commit this session made, in any repo, "
+                "oldest first — `[]` where you made none. The doc phase "
+                "credits you with these commits and no other: other sessions "
+                "commit to the same trees, and nothing else tells yours from "
+                "theirs. `why` is the line") in flat(completion)
+        assert [(rec["role"], rec["round"]) for rec in load_state(
+            slice_dir)["base_dispatches"]] == [("consult", 2),
+                                               ("test-agent", 1)]
 
 
 def test_doc_phase_runs_on_branch_and_driver_lands_it():

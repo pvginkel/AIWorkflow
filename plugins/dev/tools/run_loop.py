@@ -1664,6 +1664,17 @@ def _verdict_valid(role: str, verdict: dict | None) -> bool:
         role not in VERDICTS or verdict.get("outcome") in VERDICTS[role])
 
 
+def _commit_entry(entry: object) -> bool:
+    """Whether an entry of a verdict's `commits` reads as one: a repo's
+    path and a commit's sha, in hex — a ref (`HEAD`, a branch) names
+    whatever stands there when it is read, not the commit the session
+    made."""
+    return (isinstance(entry, dict)
+            and isinstance(entry.get("repo"), str) and bool(entry["repo"])
+            and isinstance(entry.get("sha"), str)
+            and re.fullmatch(r"[0-9a-fA-F]{7,64}", entry["sha"]) is not None)
+
+
 def session_limit_notice(result) -> str | None:
     """The API's session-limit notice in a session's final text, or None."""
     text = getattr(result, "result_text", "") or ""
@@ -4724,8 +4735,11 @@ Write your verdict to {verdict_path} as JSON, with your debrief as its
 `debrief`:
   {{"outcome": "clean" | "issues" | "blocked",
     "summary": "<what you measured, and what you fixed and committed, or why not>",
+    "commits": [{{"repo": "{root}",
+                 "sha": "<the full sha of each commit you made, oldest first>"}}],
     "debrief": "<your debrief>"}}
-`clean` only with your fix committed.
+`clean` only with your fix committed. `commits` is `[]` where you committed
+nothing; the doc phase credits you with these commits and no other.
 """
 
 # FLAKE_FIX_PROMPT's `{before}`: the commit the base branch stood at before
@@ -4773,10 +4787,14 @@ Deterministic facts from the driver:
 - The slice's shipped work is on disk, one file per repo, a section per
   merged phase and one per commit a phase's `Review:` ledger lists outside
   its Target — `git diff --stat` at the top of each, then that phase's or
-  that commit's own diff. The files carry exactly what this slice's phases
-  merged and committed: nothing another slice landed on the base branch
-  meanwhile, nothing under the spec repo's `slices/` tree, and never your
-  own doc commits. Write
+  that commit's own diff — and, closing the file, a section for the
+  slice's own commits after its phases: each commit the completion
+  consult, a test-agent round or a sweep flake's test-fixer reported
+  making, a rebase's and a fix's among them, headed by the commit and its
+  maker. The files carry exactly what this slice merged and committed:
+  nothing another slice or session put on the base branch meanwhile,
+  nothing under the spec repo's `slices/` tree, and never your own doc
+  commits. Write
   docs from that diff with the whole shipped behavior in view; read its
   hunks by path from the file (`grep -n`, `sed -n`) rather than re-running
   `git diff` — a diff past the tool's output limit round-trips through a
@@ -4810,6 +4828,12 @@ Deterministic facts from the driver:
 Run the doc gates the doc names yourself, commit, then write
 your verdict to {verdict_path}.
 """
+
+# The header, after its repo, of the section that closes each doc diff file
+# (`_write_doc_diffs`): a block per commit the slice's own rounds reported
+# after its phases (AIWF-285).
+OWN_COMMITS_HEADER = ("after the phases: the slice's own commits, each "
+                      "credited by the sha its maker reported")
 
 DOC_GATE_NUDGE_PROMPT = """\
 The driver's full gate sweep is red after your doc-phase commits:
@@ -4993,7 +5017,9 @@ The test phase is not done: work this slice committed is not on origin —
 A reviewed-but-unpushed commit never reaches the deploy it was meant for.
 Push what is owed, in whatever order these repos need,
 per your procedure doc's push step — wait for the CI build it names, and redo
-any live check the push invalidates. Do not start other work.
+any live check the push invalidates. Do not start other work. A commit this
+makes — a rebase's, a fix's — goes into `commits` in your verdict file,
+{verdict_path}, as well.
 """
 
 CONSULT_PROMPT = """\
@@ -5016,12 +5042,26 @@ you feel this went for you.
 
 Write {verdict_path} as JSON, with your debrief as its `debrief`:
   {{"outcome": "<action>", "summary": "<your reasoning, 1-5 sentences>",
-    "why": "<one line>", "debrief": "<your debrief>"}}
-`why` is the line the round your ruling starts opens with on Pilot's
+    "why": "<one line>",{commits_field} "debrief": "<your debrief>"}}
+{commits_line}`why` is the line the round your ruling starts opens with on Pilot's
 progress list — a fix round, the phases you appended, a sweep run again after
 your commit: what of the situation that round must still settle, in at most
 120 characters. Leave it out where your ruling starts no round.
 Optionally write a longer write-up next to it as {consult_md_name}.
+"""
+
+# CONSULT_PROMPT's `{commits_field}` and `{commits_line}` for the completion
+# consult, whose session works on the base branches (`on_base`): the commits
+# it reports are the only ones the doc diff credits it with (AIWF-285). Every
+# other consult renders both empty.
+CONSULT_COMMITS_FIELD = (
+    '\n    "commits": [{"repo": "<the repo\'s path>", "sha": "<its full sha>"}],'
+    "\n   ")
+CONSULT_COMMITS_LINE = """\
+`commits` lists every commit this session made, in any repo, oldest first —
+`[]` where you made none. The doc phase credits you with these commits and
+no other: other sessions commit to the same trees, and nothing else tells
+yours from theirs.
 """
 
 PLAN_DOC_NUDGE_PROMPT = """\
@@ -8461,8 +8501,9 @@ class RunLoop:
         """Spawn a fresh bare consult session; return its verdict
         (validated). `site` names the decision point in log lines.
         `on_base` is the completion consult's: its session works on the
-        base branches, so the round is recorded for the doc diff
-        (`_base_dispatch`)."""
+        base branches, so its prompt asks it for the commits it made, and
+        the round is recorded with them for the doc diff (`_base_dispatch`,
+        `_record_commits`) — whatever it answered, a bail included."""
         # Before its number is drawn: a consult never reattaches, so a halt
         # any later would leave a number nothing answered.
         self._halt_point(f"before the consult ({site})")
@@ -8483,13 +8524,16 @@ class RunLoop:
             actions="\n".join(f"- `{a}` — {why}" for a, why in actions.items()),
             verdict_path=verdict_path,
             consult_md_name=f"consult_{n}.md",
+            commits_field=CONSULT_COMMITS_FIELD if on_base else "",
+            commits_line=CONSULT_COMMITS_LINE if on_base else "",
         )
-        with (self._base_dispatch("consult", n) if on_base
-              else contextlib.nullcontext()):
-            verdict, _ = self._spawn(
-                "consult", prompt, self.repo_root, verdict_path, phase_id, n,
-                display=f"consult: {site}", site=site,
-            )
+        record = self._base_dispatch("consult", n) if on_base else None
+        verdict, _ = self._spawn(
+            "consult", prompt, self.repo_root, verdict_path, phase_id, n,
+            display=f"consult: {site}", site=site,
+        )
+        if record is not None:
+            self._record_commits(record, verdict)
         if verdict.get("outcome") not in actions:
             raise Bailout(
                 "protocol_failure", phase=phase_id, consult=str(verdict_path),
@@ -8503,58 +8547,50 @@ class RunLoop:
             )
         return verdict
 
-    @contextlib.contextmanager
-    def _base_dispatch(self, role: str, round_: int):
-        """A round of this run's own that works on the base branches — the
-        completion consult's, a test-agent round — recorded in
-        `state["base_dispatches"]` as {role, round, before, after}, each a
-        map of every `state["bases"]` root to its HEAD, so the doc diff can
-        give the commits it made there a section of their own
+    def _base_dispatch(self, role: str, round_: int) -> dict:
+        """The record of a round of this run's own that works on the base
+        branches — the completion consult's, a test-agent round — in
+        `state["base_dispatches"]` as {role, round, commits}, for the doc
+        diff's section of the slice's own commits after its phases
         (`_doc_dispatch_commits`). PilotApp slice 066: the completion
         consult's reword on main was in no section, and the doc-writer
         found it by `git log`.
 
-        `before` is on disk before the session; `after` once the block
-        ends, however — a bail and a halt included — but not on an
-        interrupt: a test-agent round the resume reattaches finds its
-        record by role and round, keeps its `before` and takes a new
-        `after`, and a consult never reattaches, so the doc diff ends one
-        with no `after` where the next dispatch began."""
+        On disk before the session, so the records keep dispatch order and
+        a test-agent round the resume reattaches finds its own by role and
+        round; it has no `commits` until the round's verdict is read
+        (`_record_commits`), and a reattached round's is taken again from
+        the verdict it now hands back. A round that hands back none — an
+        interrupted consult, which never reattaches, a timeout — keeps no
+        `commits`, and the doc diff says so.
+
+        `commits` is what the round's session reported, never a range over
+        the base: PilotApp slice 072's ranges in the shared spec tree took
+        in some 3,200 lines other Pilot sessions committed meanwhile and
+        credited them to the consult and the test agent, and slice 069's
+        test round rebased main under its own range, so its commits were
+        left out (AIWF-285)."""
         records = self.state.setdefault("base_dispatches", [])
         rec = next((r for r in records if r.get("role") == role
                     and r.get("round") == round_), None)
         if rec is None:
-            rec = {"role": role, "round": round_,
-                   "before": self._base_heads()}
+            rec = {"role": role, "round": round_}
             records.append(rec)
         else:
-            rec.pop("after", None)
+            rec.pop("commits", None)
         self._save_state()
-        try:
-            yield
-        except KeyboardInterrupt:
-            raise
-        except BaseException:
-            rec["after"] = self._base_heads()
-            self._save_state()
-            raise
-        rec["after"] = self._base_heads()
-        self._save_state()
+        return rec
 
-    def _base_heads(self) -> dict[str, str]:
-        """Every `state["bases"]` root's HEAD, keyed as there; a root git
-        cannot read is left out. Never raises: it runs while a bail is on
-        its way out."""
-        heads: dict[str, str] = {}
-        for key in self.state.get("bases") or {}:
-            try:
-                sha = self.git("rev-parse", "HEAD", root=Path(key),
-                               check=False)
-            except OSError:
-                continue
-            if sha:
-                heads[key] = sha
-        return heads
+    def _record_commits(self, rec: dict, verdict: dict | None) -> None:
+        """`rec`'s `commits`: the verdict's, as it stands — None where it
+        carries none. A doc-diff input, never a field the run turns on, so
+        no verdict is refused for it, and `_doc_dispatch_commits` makes a
+        row of what it cannot read. A round that handed back no verdict
+        (`_protocol_failure`) records nothing."""
+        if not isinstance(verdict, dict) or verdict.get("_protocol_failure"):
+            return
+        rec["commits"] = verdict.get("commits")
+        self._save_state()
 
     # -- the deterministic test gate -----------------------------------------
 
@@ -12879,13 +12915,17 @@ class RunLoop:
 
         Its record goes into `state["flakes"]` before the round, with the
         round's number and the repo's HEAD, so a resume reattaches to the
-        same round and still knows what the fixer committed. One round per
-        suite per run: a suite the fixer already had is not dispatched
-        again. Settled is a `clean` that moved the repo's HEAD; anything
-        else — `issues`, `blocked`, a `clean` that committed nothing, a
-        suite already had — is a flake the fixer could not settle, entered
-        once per suite in the close-out report as a card request
-        (`_report_flake`)."""
+        same round and still knows whether the fixer committed. The round
+        over, the record takes the commits the fixer's verdict reported
+        (`_record_commits`), the only ones the doc diff credits it with
+        (AIWF-285); `head_before` and `head` are the settling's alone.
+
+        One round per suite per run: a suite the fixer already had is not
+        dispatched again. Settled is a `clean` that moved the repo's HEAD;
+        anything else — `issues`, `blocked`, a `clean` that committed
+        nothing, a suite already had — is a flake the fixer could not
+        settle, entered once per suite in the close-out report as a card
+        request (`_report_flake`)."""
         records = self.state.setdefault("flakes", [])
         suite = (row["repo"], row["component"])
         consult = done.get("consult")
@@ -12917,6 +12957,7 @@ class RunLoop:
             settled = False
         else:
             verdict = self._test_fixer_round(row, rec["round"], diagnosis)
+            self._record_commits(rec, verdict)
             rec["outcome"] = verdict.get("outcome", "blocked")
             rec["summary"] = verdict.get("summary", "")
             moved = self.git("rev-parse", "HEAD", root=root) \
@@ -13031,8 +13072,14 @@ class RunLoop:
         doc and execute'. True → blocking findings were appended as phases,
         loop again. A round a crash interrupted keeps its number — a second
         one would look for its verdict under a name the finished round never
-        wrote, and re-run the whole verification — and its record of where
-        the base branches stood when it began (`_base_dispatch`)."""
+        wrote, and re-run the whole verification — and its record for the
+        doc diff (`_base_dispatch`).
+
+        That record takes the commits the round's verdict reported, whatever
+        its outcome, and takes them again from the verdict file once the
+        push check is over (`_pushed_and_recorded`): its nudges resume the
+        same session, and a commit one makes — a rebase's, a fix's — goes
+        into the same file (AIWF-285)."""
         self.state["run_phase"] = "test"
         pending = self._reattach_round("test-agent", None)
         if pending is None:
@@ -13060,63 +13107,80 @@ class RunLoop:
         self._progress_start("test", r,
                              "Test phase" + (f" {r}" if r >= 2 else ""),
                              track="test")
-        # The round's commits on the base, for the doc diff: its session's,
-        # and those of the push check's nudges back into it.
-        with self._base_dispatch("test-agent", r):
-            verdict, session = self._spawn(
-                "test-agent",
-                TEST_PHASE_PROMPT.format(
-                    slice_name=self.slice_name, base_branch=base,
-                    test_plan_doc=test_plan_doc, slice_dir=self.slice_dir,
-                    plan_path=self.plan_path,
-                    verification_path=self.verification_path,
-                    close_out_line=dispatch_line(self.report_path),
-                    prd_line=prd_line,
-                    starts_line=self._starts_line(),
-                    hold_block=self._hold_block(),
-                    rulings_block=self._rulings_block(),
-                    sweep_block=self._sweep_block(self.state["gate_sweep"],
-                                                  SWEEP_STANCE_TEST_GREEN,
-                                                  SWEEP_STANCE_TEST_RED),
-                    generation_bar=self._generation_bar(),
-                    verdict_path=verdict_path),
-                self.repo_root, verdict_path, None, r, agent="test-agent",
-                display="test-phase",
-            )
-            if verdict["outcome"] == "blocked":
-                raise Bailout("blocked", details=verdict.get("summary", ""))
-            # An act outside the run, the operator's (exit 4): the resume
-            # re-runs the test phase, as after a `blocked`.
-            if verdict["outcome"] == "action":
-                raise Bailout("run_action", question=True,
-                              details=verdict.get("summary", ""),
-                              asks=[run_action_ask(verdict, "test agent")])
-            if verdict["outcome"] == "clean":
-                # the same re-parse the findings path gets: the push check reads
-                # the plan's holds, so a malformed edit is nudged back while the
-                # session that made it is still resumable
-                self._after_session_plan_check()
-                self._assert_pushed(session)
-                self._progress_done()
-                return False
-            # findings → blocking phases were appended
+        # The round's commits, for the doc diff: those its verdict reports.
+        record = self._base_dispatch("test-agent", r)
+        verdict, session = self._spawn(
+            "test-agent",
+            TEST_PHASE_PROMPT.format(
+                slice_name=self.slice_name, base_branch=base,
+                test_plan_doc=test_plan_doc, slice_dir=self.slice_dir,
+                plan_path=self.plan_path,
+                verification_path=self.verification_path,
+                close_out_line=dispatch_line(self.report_path),
+                prd_line=prd_line,
+                starts_line=self._starts_line(),
+                hold_block=self._hold_block(),
+                rulings_block=self._rulings_block(),
+                sweep_block=self._sweep_block(self.state["gate_sweep"],
+                                              SWEEP_STANCE_TEST_GREEN,
+                                              SWEEP_STANCE_TEST_RED),
+                generation_bar=self._generation_bar(),
+                verdict_path=verdict_path),
+            self.repo_root, verdict_path, None, r, agent="test-agent",
+            display="test-phase",
+        )
+        self._record_commits(record, verdict)
+        if verdict["outcome"] == "blocked":
+            raise Bailout("blocked", details=verdict.get("summary", ""))
+        # An act outside the run, the operator's (exit 4): the resume
+        # re-runs the test phase, as after a `blocked`.
+        if verdict["outcome"] == "action":
+            raise Bailout("run_action", question=True,
+                          details=verdict.get("summary", ""),
+                          asks=[run_action_ask(verdict, "test agent")])
+        if verdict["outcome"] == "clean":
+            # the same re-parse the findings path gets: the push check reads
+            # the plan's holds, so a malformed edit is nudged back while the
+            # session that made it is still resumable
             self._after_session_plan_check()
-            if not self._has_unfinished_phase():
-                self.log("test phase reported `findings` but appended no phase "
-                         "— its findings are in the close-out report; treating "
-                         "as clean")
-                self._assert_pushed(session)
-                self._progress_done()
-                return False
-            # The checks again and the next test round both follow these
-            # findings.
-            why = pilot_progress.clip_why(verdict.get("why")) or (
-                "The test phase appended " + self._unfinished_ids())
-            self._why_next("check", why)
-            self._why_next("test", why)
-            self._spend_generation("the test phase")
+            self._pushed_and_recorded(session, verdict_path, record, verdict)
             self._progress_done()
-            return True
+            return False
+        # findings → blocking phases were appended
+        self._after_session_plan_check()
+        if not self._has_unfinished_phase():
+            self.log("test phase reported `findings` but appended no phase "
+                     "— its findings are in the close-out report; treating "
+                     "as clean")
+            self._pushed_and_recorded(session, verdict_path, record, verdict)
+            self._progress_done()
+            return False
+        # The checks again and the next test round both follow these
+        # findings.
+        why = pilot_progress.clip_why(verdict.get("why")) or (
+            "The test phase appended " + self._unfinished_ids())
+        self._why_next("check", why)
+        self._why_next("test", why)
+        self._spend_generation("the test phase")
+        self._progress_done()
+        return True
+
+    def _pushed_and_recorded(self, session: str | None, verdict_path: Path,
+                             record: dict, verdict: dict) -> None:
+        """The test round's push check (`_assert_pushed`), then the round's
+        `commits` taken again from its verdict file, `verdict` — what the
+        spawn returned — where the file carries none: a push nudge resumes
+        the round's session, and a commit it makes there, a rebase's or a
+        fix's, is the round's too. PilotApp slice 069's rebase and its
+        follow-up commits were the test round's (AIWF-285). Taken however
+        the check ends, a bail included."""
+        try:
+            self._assert_pushed(session, verdict_path)
+        finally:
+            fresh = _read_json(verdict_path)
+            self._record_commits(
+                record, fresh if isinstance(fresh, dict) and "commits" in fresh
+                else verdict)
 
     def _push_check(self) -> tuple[list[str], list[tuple[Path, str]]]:
         """What the push check sees: one description per repo this slice
@@ -13312,7 +13376,8 @@ class RunLoop:
             self.log(f"close-out not searched for the scratch clone ({e})")
         return None
 
-    def _assert_pushed(self, session: str | None) -> None:
+    def _assert_pushed(self, session: str | None,
+                       verdict_path: Path) -> None:
         """Before the doc phase: every repo the slice touched is on its
         origin. Nothing in the driver pushes a code phase — `_run_phase`
         ff-merges locally, primary repo and siblings alike — so the push is
@@ -13327,7 +13392,11 @@ class RunLoop:
         A hold is per-slice and exceptional; `push.enabled = false` is the
         project saying its runs never reach origin at all. That one is its
         standing mode, not an outstanding keystroke, so it returns here
-        without reporting anything."""
+        without reporting anything.
+
+        A nudge names the round's `verdict_path`: a commit the push makes
+        the session take — a rebase's, a fix's — goes into its `commits`
+        there, the only record the doc diff credits it from (AIWF-285)."""
         if not self._push_on():
             return
         nudges = 0
@@ -13353,7 +13422,7 @@ class RunLoop:
             self._nudge(
                 PUSH_NUDGE_PROMPT.format(
                     repos="\n".join(f"- {u}" for u in unpushed),
-                    round=nudges, cap=PUSH_NUDGE_CAP),
+                    verdict_path=verdict_path),
                 self.repo_root, session, "[test-phase]", "test-agent")
 
     def _doc_phase(self) -> None:
@@ -13648,23 +13717,29 @@ class RunLoop:
         (`_push_doc_siblings`), so a doc it needs goes in the close-out
         report.
 
-        So are the commits this run's own dispatches made straight on a
-        base branch — the completion consult's, the test agent's rounds',
-        the test-fixer's on a sweep flake — over the ranges each recorded
-        (`_doc_dispatch_commits`), a section each after the ledger's, headed
-        by the commit and its maker (AIWF-260): PilotApp slice 066's consult
-        reworded a schema on main, and the doc-writer found it by `git log`.
-        What another run or a hand put on the base stays out, as the ranges
-        above keep it.
+        So are the slice's own commits after its phases — each commit the
+        completion consult, a test-agent round or a sweep flake's test-fixer
+        reported making, in its verdict's `commits`
+        (`_doc_dispatch_commits`) — in one section closing each repo's file,
+        a block per commit headed by the commit and its maker (AIWF-260):
+        PilotApp slice 066's consult reworded a schema on main, and the
+        doc-writer found it by `git log`. A commit is credited by the sha
+        its maker reported and nothing else, never by a range over the base
+        (AIWF-285): in slice 072 other Pilot sessions committed to the
+        shared spec tree inside the consult's and the test round's ranges,
+        and some 3,200 lines of theirs were headed as the slice's, and in
+        slice 069 the test round's rebase rewrote main under its own range,
+        so its renumbering and its fixes were in no section.
 
-        Returns the dispatch rows — the file and each phase's stat summary
-        line, one row per repo; a repo whose phases all came out empty gets a
-        row and no file, and a merged phase with no range on record gets a
-        row of its own, as does a ledger line the driver cannot diff. The
-        writer reads hunks by path from the file: in the sessions read, a
-        per-file `git diff` past the tool's output limit was persisted and
-        read back in two turns, and one 26 k-char diff was sliced three
-        times.
+        Returns the dispatch rows — the file and each phase's and commit's
+        stat summary line, one row per repo; a repo whose phases all came
+        out empty gets a row and no file, and a merged phase with no range
+        on record gets a row of its own, as does a ledger line the driver
+        cannot diff, a reported commit it cannot, and a round with no
+        commits on record. The writer reads hunks by path from the file: in
+        the sessions read, a per-file `git diff` past the tool's output
+        limit was persisted and read back in two turns, and one 26 k-char
+        diff was sliced three times.
 
         Every section is redacted (`_redact`, AIWF-51): slice 050's file
         carried five removed Secrets' CA keys and passwords to the writer.
@@ -13676,14 +13751,15 @@ class RunLoop:
         (out_dir / ".gitignore").write_text("*\n")
         ranged, unranged = self._landed()
         # Per repo, each section's (header label, row label, base, head,
-        # whether an empty one is a `no changes` row's): the landings in
-        # merge order, the ledger commits, then the dispatches' commits.
+        # whether it is a reported commit's): the landings in merge order,
+        # the ledger commits, then the reported commits, whose blocks make
+        # the one section that closes the file.
         by_repo: dict[str, list[tuple[str, str, str, str, bool]]] = {}
         for pid, landed in ranged:
             by_repo.setdefault(landed["root"], []).append(
-                (f"P{pid}", f"P{pid}", landed["base"], landed["head"], True))
+                (f"P{pid}", f"P{pid}", landed["base"], landed["head"], False))
         ledgered, unhandled = self._doc_ledger_commits(ranged)
-        # A ledger or dispatch commit joins the file of the repo a phase
+        # A ledger or reported commit joins the file of the repo a phase
         # landed in, matched resolved; a repo none landed in gets a file
         # after theirs.
         named: dict[Path, str] = {}
@@ -13692,14 +13768,13 @@ class RunLoop:
         for key, top, pid, review, parent, sha in ledgered:
             by_repo.setdefault(named.setdefault(key, top), []).append(
                 (f"P{pid}, ledger {review}", f"P{pid} ledger {sha[:12]}",
-                 parent, sha, True))
-        # A dispatch commit that comes out empty touched `slices/` alone:
-        # no section, and no row says so.
-        for key, top, who, tag, parent, sha in self._doc_dispatch_commits(
-                ranged, ledgered):
-            by_repo.setdefault(named.setdefault(key, top), []).append(
-                (f"commit {sha[:12]}, made by {who}", f"{tag} {sha[:12]}",
                  parent, sha, False))
+        # A reported commit that comes out empty touched `slices/` alone:
+        # no block, and no row says so.
+        reported, unreported = self._doc_dispatch_commits(ranged, ledgered)
+        for key, top, who, tag, parent, sha in reported:
+            by_repo.setdefault(named.setdefault(key, top), []).append(
+                (who, f"{tag} {sha[:12]}", parent, sha, True))
         targets = {Path(key).resolve() for key in self.state.get("bases", {})}
         rows: list[str] = []
         used: set[str] = set()
@@ -13707,9 +13782,10 @@ class RunLoop:
             pathspec = self._bookkeeping_pathspec(Path(repo))
             spec = ["--", *pathspec] if pathspec else []
             sections: list[str] = []
+            blocks: list[str] = []
             summaries: list[str] = []
             stubbed = 0
-            for label, tag, base, head, _ in items:
+            for label, tag, base, head, own in items:
                 rng = f"{base}..{head}"
                 stat = self.git("diff", "--stat=100", rng, *spec,
                                 root=Path(repo), check=False)
@@ -13721,13 +13797,21 @@ class RunLoop:
                     base, head, Path(repo))
                 stubbed += count
                 diff = diff.rstrip("\n")
-                sections.append(
-                    f"{repo} — {label}: git diff {base[:12]}..{head[:12]}"
-                    f"\n\n{stat}\n\n{diff}\n")
+                if own:
+                    blocks.append(
+                        f"commit {head[:12]}, made by {label}: git diff "
+                        f"{base[:12]}..{head[:12]}\n\n{stat}\n\n{diff}\n")
+                else:
+                    sections.append(
+                        f"{repo} — {label}: git diff {base[:12]}..{head[:12]}"
+                        f"\n\n{stat}\n\n{diff}\n")
                 summaries.append(f"{tag}: {stat.splitlines()[-1].strip()}")
+            if blocks:
+                sections.append(f"{repo} — {OWN_COMMITS_HEADER}\n\n"
+                                + "\n".join(blocks))
             if not sections:
-                ids = ", ".join(tag for _, tag, _, _, listed in items
-                                if listed)
+                ids = ", ".join(tag for _, tag, _, _, own in items
+                                if not own)
                 if ids:
                     rows.append(f"- {repo}: no changes ({ids})")
                 continue
@@ -13755,7 +13839,7 @@ class RunLoop:
                 "its changes are not in the files above")
             self.log(f"doc phase: P{pid} merged with no range on record — "
                      "its changes are not in the diff files")
-        return rows + unhandled
+        return rows + unhandled + unreported
 
     def _doc_ledger_commits(self, ranged: list[tuple[str, dict]]) -> tuple[
             list[tuple[Path, str, str, str, str, str]], list[str]]:
@@ -13849,125 +13933,132 @@ class RunLoop:
     def _doc_dispatch_commits(
             self, ranged: list[tuple[str, dict]],
             ledgered: list[tuple[Path, str, str, str, str, str]],
-    ) -> list[tuple[Path, str, str, str, str, str]]:
-        """The commits this run's own dispatches made on the base branches,
-        for the doc diff files, as (resolved root, root, who, tag, parent,
-        sha): per dispatch in dispatch order (`_base_dispatch_log`), per
-        root it moved, `git rev-list --reverse --first-parent --no-merges
-        <before>..<after>` there — first parent only and no merges, so
-        another run's branch merged in, or a `git pull`'s merge, is not the
-        dispatch's — with the spec repo's `slices/` held out
-        (`_bookkeeping_pathspec`).
+    ) -> tuple[list[tuple[Path, str, str, str, str, str]], list[str]]:
+        """The slice's own commits after its phases, for the closing section
+        of the doc diff files: per round in dispatch order
+        (`_base_dispatch_log`), per entry of the `commits` its verdict
+        reported, (resolved root, root, who, tag, parent, sha). Apart, the
+        dispatch rows of what the driver cannot credit, each logged.
 
-        A dispatch the driver died in has no `after`: it ends where the
-        next dispatch in that root began, and with none, it is logged and
-        left out. So is a range whose end does not carry its start — a
-        branch rewritten under the dispatch, whose range would carry the
-        rewritten copies and whatever they were rebased onto. A commit a
-        landed range in that repo carries, a ledger commit, or one an
-        earlier dispatch named is not repeated."""
-        dispatches = self._base_dispatch_log()
+        A commit is credited by the sha the round reported and nothing else
+        (AIWF-285). No range over the base, no HEAD compared: in PilotApp
+        slice 072 other Pilot sessions committed to the shared spec tree
+        inside the consult's and the test round's ranges, and those ranges
+        headed some 3,200 lines of theirs as the rounds' own; in slice 069
+        the test round's rebase-agent rebased main onto origin, its range
+        no longer started on its end's history, and its renumbering commit
+        and its two fixes were left out — a range that took them in would
+        have taken origin's 34 commits by others with them. Nor is a
+        reported commit held to be on the base: slice 069's consult reported
+        a commit the rebase rewrote after it, and that commit still shows
+        the change that shipped.
+
+        An entry is resolved as a ledger pair is (`_ledger_commit`), and
+        one the driver cannot diff is a row: no checkout, no such commit, a
+        root commit, a merge commit — whose diff against its first parent
+        would carry the branch it brought in — or an entry that names no
+        repo and sha. A round with no `commits` on record — it handed back
+        no verdict, or an earlier plugin version recorded it — is a row,
+        and so is one whose verdict carried no list. A commit one of
+        `ranged`'s ranges in that repo carries, a ledger commit, or one an
+        earlier entry named is not repeated."""
         seen: set[tuple[Path, str]] = {(key, sha)
                                        for key, *_, sha in ledgered}
         commits: list[tuple[Path, str, str, str, str, str]] = []
-        for i, (who, tag, before, after) in enumerate(dispatches):
-            for root, start in before.items():
-                key = Path(root).resolve()
-                if after is not None:
-                    end = after.get(root)
-                else:
-                    end = next((sha for later in dispatches[i + 1:]
-                                for where, sha in later[2].items()
-                                if sha and Path(where).resolve() == key),
-                               None)
-                    if not end:
-                        self.log(f"doc phase: {tag} has no end on record (the "
-                                 "driver stopped inside it) and no dispatch "
-                                 f"began after it in {root} — its commits "
-                                 "there are not in the diff files")
-                if not end or end == start:
+        rows: list[str] = []
+        lost = "any commit it made is not in the files above"
+        for who, tag, rec in self._base_dispatch_log():
+            reported = rec.get("commits")
+            if "commits" not in rec:
+                rows.append(f"- {tag}: no commits on record (the round handed "
+                            "back no verdict, or an earlier plugin version "
+                            f"recorded it) — {lost}")
+                self.log(f"doc phase: {tag} has no commits on record — any "
+                         "commit it made is not in the diff files")
+                continue
+            if not isinstance(reported, list):
+                rows.append(f"- {tag}: its verdict reported no `commits` list "
+                            f"— {lost}")
+                self.log(f"doc phase: {tag}'s verdict reported no `commits` "
+                         "list — any commit it made is not in the diff files")
+                continue
+            for entry in reported:
+                resolved = self._reported_commit(entry)
+                if isinstance(resolved, str):
+                    named = (f"{entry['repo']} {entry['sha']}"
+                             if _commit_entry(entry)
+                             else json.dumps(entry)[:120])
+                    rows.append(f"- {tag}: {named} — {resolved}, so its "
+                                "changes are not in the files above")
+                    self.log(f"doc phase: {tag}: {named} — {resolved}; its "
+                             "changes are not in the diff files")
                     continue
-                if not self._work_is_in(end, start, Path(root)):
-                    self.log(f"doc phase: {tag}'s range in {root} "
-                             f"({start[:12]}..{end[:12]}) does not start on "
-                             "its end's history — the branch was rewritten; "
-                             "its commits there are not in the diff files")
+                top, parent, sha = resolved
+                key = Path(top).resolve()
+                if (key, sha) in seen:
                     continue
-                pathspec = self._bookkeeping_pathspec(Path(root))
-                listed = self.git(
-                    "rev-list", "--reverse", "--first-parent", "--no-merges",
-                    f"{start}..{end}", *(["--", *pathspec] if pathspec else []),
-                    root=Path(root), check=False)
-                for sha in listed.split():
-                    if (key, sha) in seen:
-                        continue
-                    seen.add((key, sha))
-                    if any(Path(landed["root"]).resolve() == key
-                           and self._work_is_in(landed["head"], sha,
-                                                Path(root))
-                           and not self._work_is_in(landed["base"], sha,
-                                                    Path(root))
-                           for _, landed in ranged):
-                        continue
-                    parent = self.git("rev-parse", "--verify", "--quiet",
-                                      f"{sha}^", root=Path(root), check=False)
-                    if not parent:
-                        self.log(f"doc phase: {tag}'s commit {sha[:12]} in "
-                                 f"{root} has no parent to diff against — "
-                                 "its changes are not in the diff files")
-                        continue
-                    commits.append((key, root, who, tag, parent, sha))
-        return commits
+                seen.add((key, sha))
+                if any(Path(landed["root"]).resolve() == key
+                       and self._work_is_in(landed["head"], sha, Path(top))
+                       and not self._work_is_in(landed["base"], sha,
+                                                Path(top))
+                       for _, landed in ranged):
+                    continue
+                commits.append((key, top, who, tag, parent, sha))
+        return commits, rows
 
-    def _base_dispatch_log(self) -> list[tuple[str, str, dict[str, str],
-                                               dict[str, str] | None]]:
-        """This run's own dispatches on the base branches, in dispatch
-        order, as (who, tag, before, after) — `before` and `after` each a
-        root's HEAD by root, `after` None where the driver died in the
-        dispatch: the completion consults and the test agent's rounds
+    def _reported_commit(self, entry: object) -> tuple[str, str, str] | str:
+        """An entry of a round's reported `commits` as the doc diff reads it
+        — (the repo's git root, the commit's parent, its full sha), as
+        `_ledger_commit` resolves a ledger pair — or why it cannot be: that
+        function's reasons, an entry that is no {repo, sha} pair, or a
+        merge commit."""
+        if not _commit_entry(entry):
+            return "unreadable: not a repo's path and a commit's sha"
+        resolved = self._ledger_commit(entry["repo"], entry["sha"])
+        if isinstance(resolved, str):
+            return resolved
+        top, _, sha = resolved
+        if self.git("rev-parse", "--verify", "--quiet", f"{sha}^2",
+                    root=Path(top), check=False):
+            return ("a merge commit, whose diff would carry the branch it "
+                    "brought in")
+        return resolved
+
+    def _base_dispatch_log(self) -> list[tuple[str, str, dict]]:
+        """This run's own rounds on the base branches, in dispatch order, as
+        (who, tag, its record, whose `commits` the doc diff credits): the
+        completion consults and the test agent's rounds
         (`_base_dispatch`), each consult followed by the test-fixer rounds
         its `flake` answer bought (`state["flakes"]`, `_settle_flake`), and
         a flake round no recorded consult bought (a run older than the
-        record) last.
-
-        A flake round dispatched no session, has no HEADs on record, or
-        moved nothing contributes nothing. An unsettled one's `head` is its
-        repo's once every row is through (`_settle_flakes`), so a round ends
-        where the consult's next round in that repo began."""
+        record) last. A flake record that dispatched no round contributes
+        nothing."""
         flakes = [rec for rec in self.state.get("flakes") or []
-                  if isinstance(rec, dict) and rec.get("round") is not None
-                  and rec.get("repo") and rec.get("head_before")
-                  and rec.get("head")]
+                  if isinstance(rec, dict) and rec.get("round") is not None]
 
-        def flake(i: int) -> tuple[str, str, dict[str, str], dict[str, str]]:
-            rec = flakes[i]
-            later = next((other["head_before"] for other in flakes[i + 1:]
-                          if other.get("consult") == rec.get("consult")
-                          and other["repo"] == rec["repo"]), None)
-            return (f"the test-fixer on a sweep flake (r{rec['round']})",
-                    f"test-fixer r{rec['round']}",
-                    {rec["repo"]: rec["head_before"]},
-                    {rec["repo"]: later or rec["head"]})
+        def flake(rec: dict) -> tuple[str, str, dict]:
+            n = rec["round"]
+            return (f"the test-fixer on a sweep flake (r{n})",
+                    f"test-fixer r{n}", rec)
 
-        out: list[tuple[str, str, dict[str, str], dict[str, str] | None]] = []
+        out: list[tuple[str, str, dict]] = []
         placed: set[int] = set()
         for rec in self.state.get("base_dispatches") or []:
-            before, after = rec.get("before"), rec.get("after")
-            if not isinstance(before, dict):
+            if not isinstance(rec, dict):
                 continue
-            after = after if isinstance(after, dict) else None
             n = rec.get("round")
             if rec.get("role") == "consult":
                 out.append((f"the completion consult (consult {n})",
-                            f"consult {n}", before, after))
+                            f"consult {n}", rec))
                 for i, other in enumerate(flakes):
                     if other.get("consult") == n and i not in placed:
                         placed.add(i)
-                        out.append(flake(i))
+                        out.append(flake(other))
             elif rec.get("role") == "test-agent":
                 out.append((f"the test agent (test phase r{n})",
-                            f"test phase r{n}", before, after))
-        out += [flake(i) for i in range(len(flakes)) if i not in placed]
+                            f"test phase r{n}", rec))
+        out += [flake(rec) for i, rec in enumerate(flakes) if i not in placed]
         return out
 
     def _doc_gate_until_green(self, ds: dict, branch: str) -> None:
