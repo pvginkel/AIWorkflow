@@ -4,6 +4,25 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-05 — The code writer and the code reviewer note an entry the phase resolved (v0.10.126, AIWF-275)
+
+A close-out entry that a phase's commit resolved reached the wrap-up as live, and the wrap-up had
+to find out again that it was fixed. The code-writer's rule 1 called the report "append only", and
+the code-reviewer's rule 9 allowed only `append` and `relabel`. Their dispatch lists `append`,
+`note`, `strike` and `amend`. In PilotApp slice 071 P3, the commit under review resolved entry P2,
+and the reviewer could say so only in its review file. The operator's ruling of 2026-12-05: "the
+code-writer's and code-reviewer's instructions say a close-out entry the phase's commit resolved
+is noted (close_out.py note, naming the commit), by the writer or else by the reviewer, and each
+role's rule lists the same verbs as its dispatch."
+
+- **`agents/code-writer.md`** rule 1 and **`agents/code-reviewer.md`** rule 9 list their
+  dispatch's verbs, each with what it is for in that role. `note` marks an entry the phase's commit
+  resolved and names the commit: the writer notes it, or the reviewer where the writer did not.
+  `amend` corrects an entry's text, and `relabel` stays the reviewer's. Neither role uses `strike`:
+  striking what a phase resolved stays the completion consult's job, and the note tells the consult
+  to do it.
+- **`docs/close-out.md`** § Who writes what, when has the same note under each role.
+
 ## 2026-12-05 — A `fix now` on the operator's word: Pilot's on their standing word, theirs from a later document (v0.10.125, AIWF-237)
 
 The fixes pass refused every `fix now` Pilot chose on the wrap-up's request for the operator's

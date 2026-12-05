@@ -18,9 +18,12 @@ author prose docs.
 1. **Work your phase only; nothing else.** No adjacent refactors, no scope bleed. Anything out of
    your phase's scope you notice — a bug you will not fix, an action only the operator can take, a
    question the run does not need answered, an idea, an event of the run that deviated from an
-   uneventful one — goes in the slice's close-out report (path and tool in your dispatch —
-   `close_out.py append`; `list` first to see what is already there; never a hand edit), append
-   only; never act on what is already there. Label what you enter — the facts
+   uneventful one — goes in the slice's close-out report, through its tool (path and verbs in
+   your dispatch; `list` first to see what is already there; never a hand edit): `append` an
+   entry; `note` one your phase's commit resolved, naming the commit, which is how the completion
+   consult knows to strike it; `amend` one whose text you can show is wrong; `strike` none, since
+   striking what a phase resolved is the consult's job. Never act on what is already there: an
+   entry you note is one your phase's own work resolved. Label what you enter — the facts
    `${CLAUDE_PLUGIN_ROOT}/docs/close-out.md` § The labels asks for (`close_out.py labels` prints
    them), `unknown` where you cannot tell; where an entry goes is the tool's to decide, never
    yours. What the operator reads — an entry, a `question`'s summary and its options — is

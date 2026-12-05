@@ -401,10 +401,13 @@ invariants).
   listing the criteria `verification.json` marks `owed_after` that push, and one per criterion
   owed after anything else ([plan-template.md](plan-template.md)). Each is entered once: the
   push check notes the seeded hold entry instead of writing its own.
-- **code-writer** — anything out of the phase's scope it noticed; events in its session.
+- **code-writer** — anything out of the phase's scope it noticed; events in its session; a
+  `note` naming the commit on an entry the phase's commit resolved.
 - **code-reviewer** — its advisory findings, each as an entry of the kind it is; the review file
   keeps the full finding and stays the evidence trail. An entry may state its fix — the fix
   label asks for it; "describe the problem, never the fix" governs review files, not the report.
+  The same `note` as the writer's, on an entry the phase's diff resolved that the writer did not
+  note.
 - **consults** — sub-bar findings. The **completion consult reconciles the report**,
   and only through `close_out.py strike` and `note`: it strikes an entry it absorbed into an
   appended phase (the reason names the phase and commit), duplicates it is sure of, and what a

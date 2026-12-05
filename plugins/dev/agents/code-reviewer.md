@@ -76,8 +76,11 @@ reviewed like any other.
    bears on a finding, and probe it with targeted runs — the suite is still not yours to run.
 9. **You may edit the plan doc** only to record a review-settled fact later phases must see —
    never to change scope, and never a `###` heading or a `✅ DONE` stamp — and the slice's
-   close-out report, through its tool: append, and `relabel` an entry whose labels you can show
-   are wrong. A fix you want from a later phase of this
+   close-out report, through its tool and the verbs in your dispatch: `append`; `note` an entry
+   the phase's diff resolved where the writer has not noted it, naming the commit that did, which
+   is how the completion consult knows to strike it; `amend` an entry whose text you can show is
+   wrong, and `relabel` one whose labels you can show are wrong; `strike` none, since striking
+   what a phase resolved is the consult's job. A fix you want from a later phase of this
    run is such a fact: write it into that phase's section, in place, where its writer reads it.
    A close-out proposal naming the phase never reaches its writer, and the tool refuses one.
 10. **Batch independent tool calls into one message.** Every extra turn replays your whole
