@@ -4,6 +4,21 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-05 — The plan preparer cites what it checked for an access it says is missing (v0.10.131, AIWF-280)
+
+PilotApp slice 070's preparer grounded "this environment holds no credential for production's
+database" and built requirements decision D3 on it, though every PilotApp environment carries
+`PILOTAPP_PRD_DB_*`; the operator had to ask Pilot's chat before ruling. The operator's ruling of
+2026-12-05: "plan-preparer.md says a grounding that the environment lacks an access (a
+credential, a tool, a service) cites what it checked: kc env describe, the repo's
+.kubecoder/config.yaml secrets and env entries, and the variable names set (env | cut -d= -f1)."
+
+- **`agents/plan-preparer.md`** step 2, Ground it, says it beside the premise a command settles:
+  a grounding that the environment lacks a credential, a tool or a service cites `kc env
+  describe`, the secrets and env entries of the repo's `.kubecoder/config.yaml` and the names of
+  the variables set (`env | cut -d= -f1`, never a value), and an absence that cites nothing it
+  checked is no grounding.
+
 ## 2026-12-05 — An environment change the run needs is pushed to the default branch first (v0.10.130, AIWF-279)
 
 IntercomServer slice 006's planning gave the run an OpenAI key by committing a `secrets:` line to

@@ -44,8 +44,12 @@ rendering, registering, the operator's answers, the plan loop — is the stage's
      survives, measured before the fix is sized. One grep and one file read have turned a
      wire-change phase into a won't-fix.
 
-   A premise a command settles is checked before it is asked. Every sub-agent runs in the
-   foreground and hands back conclusions, never the evidence itself.
+   A premise a command settles is checked before it is asked. A grounding that the environment
+   lacks an access — a credential, a tool, a service — cites what it checked: `kc env describe`,
+   the secrets and env entries of the repo's `.kubecoder/config.yaml`, and the names of the
+   variables set (`env | cut -d= -f1`, never a value). An absence that cites nothing it checked
+   is no grounding. Every sub-agent runs in the foreground and hands back conclusions, never the
+   evidence itself.
 3. **Decide what is asked.** The bar is `/dev:writing`'s: only what the operator could rule the
    other way. Every pick of yours is one of two things. Where they could rule it the other way —
    it changes what a user sees, an output's shape, a default, a procedure they run, a file
