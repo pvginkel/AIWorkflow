@@ -8,7 +8,7 @@
 # importlib mode: the suites load their subject with
 # `importlib.util.spec_from_file_location`, and the plugin's tools/ is not a
 # package.
-addopts = "--import-mode=importlib -q --tb=short"
+addopts = "--import-mode=importlib --tb=short"
 testpaths = ["plugins/dev/tools"]
 
 [tool.ruff]
