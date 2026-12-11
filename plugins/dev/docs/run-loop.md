@@ -236,7 +236,7 @@ whole plan is a feature of the review, not a cost. Then:
   merges (§ Protocol invariants); a project that does not
   push and a repo the plan holds, which no push will be rejected for; a base checked out
   anywhere but there, a dirty tree, a rebase or merge already under way; and a rebase or merge
-  git does not finish, which is aborted — conflicts stay the test phase's rebase-agent's, the
+  git does not finish, which is aborted — conflicts stay the test phase's, the
   backstop. A resumed phase is never moved, and a fetch that fails here is logged and the phase
   goes on. Where origin was taken, every code-writer dispatch of the phase says how many commits
   each side held and how the driver took them (`origin_taken`). Wherever `origin/<base>` still

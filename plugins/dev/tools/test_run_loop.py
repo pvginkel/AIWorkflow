@@ -12833,8 +12833,8 @@ def test_only_the_commits_each_round_reported_are_credited_on_a_shared_base():
 
 
 def test_a_rebase_and_its_fixes_the_test_round_reported_close_the_file():
-    """Slice 069's shape: the test round's rebase-agent rebased main onto
-    origin, rewriting the phases' and the consult's commits, then committed
+    """Slice 069's shape: the test round rebased main onto origin,
+    rewriting the phases' and the consult's commits, then committed
     the renumbering of the slice's migrations and two test fixes, and the
     round reported all three. They close the file after P1 — and so does
     the consult's commit from before the rebase, which main no longer

@@ -83,7 +83,7 @@ kc project lint        # cexec python uv run --with ruff ruff check .
   transcript replay and turn classifier the labeller reads), `allocate-next-slice.sh`.
   Suites load their subject via `importlib.util.spec_from_file_location` (`tools/` is not a
   package) and fake sessions, git, `kc` and the gate — no agent is ever spawned by a test.
-- **`plugins/dev/agents/`** (10) and **`plugins/dev/skills/<name>/SKILL.md`** (7) — the dispatched
+- **`plugins/dev/agents/`** (9) and **`plugins/dev/skills/<name>/SKILL.md`** (7) — the dispatched
   roles; the two stages Pilot runs and the operator's chat skills; `document-format`, which a
   session loads to write a document Pilot reads; and `writing`, which every writer for the
   operator loads.
@@ -107,7 +107,7 @@ Four ideas span the files and explain most design choices:
    Detecting a green suite needs no model, only fixing red does.
 3. **Every agent is a headless `kc session`,** spawned through `run_loop.run_kc_session` (the plan
    loop calls it too). Opus at `xhigh` everywhere via explicit flags, except the always-Sonnet
-   agents (`test-agent`, `test-fixer`, `rebase-agent`) which pin `model:` in their own definitions.
+   agents (`test-agent`, `test-fixer`) which pin `model:` in their own definitions.
 4. **The loops bail, they don't chat:** exit 3 = error, exit 4 = operator question, exit 7 =
    halted at Pilot's halt file. An exit 4 leaves a document the stage registers with Pilot
    (`plugins/dev/docs/pilot.md`). `state.json`, `bailout.json` and the exit code are the entire

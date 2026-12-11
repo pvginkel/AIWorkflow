@@ -4,6 +4,20 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-11 — The rebase-agent is removed: the test-agent rebases itself (v0.10.142, AIWF-289)
+
+The last of the batch AIWF-289, the code side of the unhobbling read's R4
+(`docs/research/unhobbling-read-2026-12-11.md`). The `rebase-agent` was a Sonnet sub-agent the
+Sonnet test-agent dispatched for a rebase its procedure required: a hand-over to a fresh session
+of the same model, for work whose rules fit in a paragraph. 0.10.138 put those rules in the
+test-agent's own definition — rote conflicts resolved, a semantic one aborted and reported as a
+finding, the gate re-run on the head it pushes.
+
+- `agents/rebase-agent.md` is deleted, and the run loop no longer requires it of an installed
+  plugin (`REQUIRED_AGENTS`).
+- The plugin ships nine agents; `test-agent` and `test-fixer` are the two always-Sonnet ones
+  (`agent-dispatch.md`, `run-loop.md`).
+
 ## 2026-12-11 — Every acceptance criterion has a verdict before the slice lands (v0.10.141, AIWF-289)
 
 Only the test-agent recorded a verdict per criterion in `verification.json`, the driver read the

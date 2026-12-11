@@ -251,8 +251,8 @@ from redact_secrets import RedactionError, is_examined, redact  # noqa: E402
 # dispatch passes its model/effort explicitly (`kc session create-headless
 # --model M --reasoning-effort E`); sub-agents inherit from the dispatching
 # session, which is the intended mechanism. The always-Sonnet agents
-# (test-agent, test-fixer, rebase-agent) additionally pin `model:` in their
-# own definitions, so they stay Sonnet even when dispatched as sub-agents.
+# (test-agent, test-fixer) additionally pin `model:` in their own
+# definitions, so they stay Sonnet even when dispatched as sub-agents.
 # ---------------------------------------------------------------------------
 
 MODELS: dict[str, tuple[str, str | None]] = {
@@ -277,7 +277,7 @@ AGENT_NAMESPACE = "dev"
 # name — an unknown agent spawns a plain SDK session that answers anyway — so
 # the driver asserts these definitions exist before any dispatch.
 REQUIRED_AGENTS = ("code-writer", "code-reviewer", "doc-writer", "wrap-up",
-                   "test-agent", "test-fixer", "rebase-agent")
+                   "test-agent", "test-fixer")
 
 # Where those definitions live: this script is <plugin>/tools/run_loop.py, so
 # the agents ship one level up. Resolved from __file__, not the target repo —
@@ -7180,7 +7180,7 @@ class RunLoop:
         to reject; a base checked out anywhere but `root`, a dirty tree, a
         rebase or merge already under way there, and the driver's own
         rebase or merge where git does not finish it, which is aborted:
-        conflicts are the test phase's rebase-agent's to resolve."""
+        conflicts are the test phase's to resolve."""
         def left(why: str) -> None:
             self.log(f"[P{phase_id}] {base} and origin/{base} have diverged "
                      f"in {root.name} ({own} commit(s) local, {behind} on "
@@ -13686,9 +13686,7 @@ class RunLoop:
         `who` is the round whose answer goes on to them — the test phase's
         `clean`, or its `findings` with no phase appended; where the project
         runs no test phase, the completion consult's `complete` or `flake` —
-        and `session` is its session. Before this the driver read the file's
-        keys and never its verdicts, and with no test phase nothing recorded
-        one.
+        and `session` is its session.
 
         A gap goes back to that session once, under its role's own timeout,
         since recording a verdict can mean verifying the criterion; still
@@ -14490,7 +14488,7 @@ class RunLoop:
         slice 072 other Pilot sessions committed to the shared spec tree
         inside the consult's and the test round's ranges, and those ranges
         headed some 3,200 lines of theirs as the rounds' own; in slice 069
-        the test round's rebase-agent rebased main onto origin, its range
+        the test round rebased main onto origin, its range
         no longer started on its end's history, and its renumbering commit
         and its two fixes were left out — a range that took them in would
         have taken origin's 34 commits by others with them. Nor is a
