@@ -157,7 +157,7 @@ Per phase: `status` (`pending` | `in_progress` | `merged`), `stage` (`executor` 
 `merging` | `null`), `branch`, `target`, `worktree` (a shared target's linked
 worktree, from its creation to the merge that removes it), `executor_rounds`, `gate_fix_rounds`,
 `gate_runs`, the gate's evidence pair `gate_green_commit` /
-`gate_green_log`, `gate_nothing_ran_commit` (the head the gate last ran nothing on),
+`gate_green_log`,
 `gate_cmd` (the command whose outcome stands — bare `kc project test` when a root phase's
 `--project root` ran nothing; on a spec-repo phase the repo's own command, or the spec check's
 where it has no manifest), `gate_projects` (the last gate run, one entry per kc project it ran

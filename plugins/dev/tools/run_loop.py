@@ -6667,7 +6667,7 @@ class RunLoop:
             "target": None, "executor_rounds": 0, "gate_fix_rounds": 0,
             "gate_runs": 0,
             "gate_green_commit": None, "gate_green_log": None,
-            "gate_nothing_ran_commit": None, "gate_cmd": None,
+            "gate_cmd": None,
             "gate_projects": None,
             "landed": None, "review_set_start": None,
             "review_set_ambiguous_start": None,
@@ -9166,9 +9166,6 @@ class RunLoop:
             ps["gate_green_commit"] = self.git("rev-parse", "HEAD",
                                                root=target.work_root)
             ps["gate_green_log"] = str(log_path)
-        elif outcome == "nothing_ran":
-            ps["gate_nothing_ran_commit"] = self.git("rev-parse", "HEAD",
-                                                     root=target.work_root)
         ended = self._tree_now(target.work_root) if tree else None
         ps["gate_tree"] = tree if tree and ended == tree else None
         self._note_greens(

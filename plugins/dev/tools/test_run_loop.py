@@ -2004,7 +2004,6 @@ def test_a_gate_that_ran_nothing_proceeds_unverified_without_a_fix_round():
         ps = state["phases"]["1"]
         assert ps["status"] == "merged" and ps["gate_fix_rounds"] == 0
         assert ps["gate_green_commit"] is None
-        assert ps["gate_nothing_ran_commit"] == r.fake_git.head
         # the gate stage's run and the merge stage's re-gate (no green on
         # record at the head) both ran nothing, and neither bailed
         assert [h["outcome"] for h in state["history"]
@@ -2308,7 +2307,6 @@ def test_a_touched_component_with_no_tests_is_named_not_covered_never_red():
         assert code == 0 and not r.script
         ps = load_state(slice_dir)["phases"]["1"]
         assert ps["gate_green_commit"] is None
-        assert ps["gate_nothing_ran_commit"] == r.fake_git.head
         assert "frontend, backend defines no tests — proceeding" \
             in (slice_dir / "log.txt").read_text()
 
@@ -2654,7 +2652,6 @@ def test_a_touched_components_verb_roots_bare_fallback_ran_is_covered():
         assert [argv for argv, _, _ in r.phase_gate_runs] == [
             ROOT_ARGV, BARE_ARGV] * 2
         ps = load_state(slice_dir)["phases"]["1"]
-        assert ps["gate_nothing_ran_commit"] == r.fake_git.head
         assert [p["outcome"] for p in ps["gate_projects"]] == [
             "nothing_ran", "covered", "covered"]
         assert "the repo defines no tests — proceeding" \
@@ -3188,7 +3185,6 @@ def test_a_lint_that_ran_nothing_is_skipped_and_a_clean_one_proves_no_tests():
         assert run_to_exit(r) == 0 and not r.script
         ps = load_state(slice_dir)["phases"]["1"]
         assert ps["gate_green_commit"] is None
-        assert ps["gate_nothing_ran_commit"] == r.fake_git.head
 
 
 def test_a_root_target_lints_in_the_same_two_steps_as_it_tests():
