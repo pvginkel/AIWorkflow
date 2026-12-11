@@ -122,6 +122,14 @@ environment — unlocks and prunes the branch's stale registrations and re-adds 
 the committed work is in the shared git dir, the uncommitted is lost as a lost code-repo tree loses
 it. A bail or a stop leaves the worktree and its branch for the resume; the merge removes them.
 
+**A phase worktree gets no `kc project setup`,** so a shared repo's gate must need none. The
+loop's setup runs in the shared checkout (§ Protocol invariants, *The loop sets up its Target
+repos*), and a worktree is added bare: a gate there that needs what setup installs goes red on
+code that is fine, and the writer is sent to fix it. Every repo kc marks shared is a spec repo,
+with no manifest and the plugin's stdlib spec check for its gate, so the limit is recorded rather
+than built. Preflight warns under `run` for a shared repo whose manifest declares a setup
+([preflight.md](preflight.md)).
+
 **The merge of a shared target is a merge, not a fast-forward.** In order: the worktree must be
 clean (`protocol_failure` otherwise, as everywhere); in the spec repo, a change under
 `slices/**` on the branch — the slice tree is never a phase's deliverable, and a writer that

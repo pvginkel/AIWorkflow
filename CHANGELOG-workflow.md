@@ -4,6 +4,20 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-11 — A phase worktree's missing setup is recorded, and preflight warns on it (v0.10.149, AIWF-296)
+
+The operator's ruling: record the limit rather than build worktree setup ("it's fine if this
+only works for specs repos"). The run loop runs `kc project setup` in a shared repo's own
+checkout, and a phase on that repo works in a linked worktree that gets none. A shared repo
+whose gate needs what setup installs would go red there on code that is fine. It has not
+happened: every repo kc marks shared is a spec repo, with no manifest, gated by the stdlib spec
+check, and 16 completed slices with spec-repo worktree phases had no red gate among them.
+
+- **`run-loop.md` says it**: a phase worktree gets no `kc project setup`, so a shared repo's
+  gate must need none.
+- **Preflight warns under `run`** (`shared_setup`) for each repo kc marks shared whose manifest
+  declares a setup, read from `kc project info`. A `warning:` line, never a failure.
+
 ## 2026-12-11 — The fixes pass's card carries its entry whole (v0.10.148, AIWF-293)
 
 When a `fix now` did not land in the fixes pass, the run loop restated the entry as a card and

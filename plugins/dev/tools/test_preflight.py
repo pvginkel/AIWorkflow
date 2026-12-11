@@ -1520,6 +1520,61 @@ def baseline(subproc):
     return None, stdout.getvalue(), stderr.getvalue()
 
 
+# -- check_shared_setup ------------------------------------------------------
+
+INFO = ["kc", "project", "info"]
+
+
+def shared_setup(shared, subproc):
+    """check_shared_setup over `shared` — the dirs kc marks shared, or the
+    ValueError kc not answering raises — and `subproc`. Returns stdout."""
+    def dirs():
+        if isinstance(shared, BaseException):
+            raise shared
+        return shared
+    stdout = io.StringIO()
+    with patched(preflight.run_loop, shared_repo_dirs=dirs), \
+            patched(preflight, subprocess=subproc), \
+            contextlib.redirect_stdout(stdout):
+        preflight.check_shared_setup()
+    return stdout.getvalue()
+
+
+def test_a_shared_repo_whose_manifest_declares_a_setup_is_warned_on():
+    """A phase worktree gets no `kc project setup`: a shared repo whose
+    manifest declares one is one `warning:` line, never a failure. A shared
+    repo without a manifest — every spec repo — is not asked, and one whose
+    manifest declares no setup is silent."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        specs, tooled, plain = root / "Specs", root / "Tooled", root / "Plain"
+        for repo in (tooled, plain):
+            (repo / ".kubecoder").mkdir(parents=True)
+            (repo / ".kubecoder" / "project.yaml").write_text("components: []\n")
+        specs.mkdir()
+
+        class info_by_repo(kc_verbs):
+            def run(self, argv, **kwargs):
+                out = ("Tooled project build and test automation:\n\n"
+                       "- setup:  app\n- test:  app\n"
+                       if kwargs["cwd"] == str(tooled)
+                       else "Plain project build and test automation:\n\n"
+                            "- test:  app\n")
+                self.answers = {"info": (0, out, "")}
+                return super().run(argv, **kwargs)
+
+        subproc = info_by_repo()
+        out = shared_setup({specs, tooled, plain}, subproc)
+        assert subproc.calls == [INFO, INFO], "the spec repo is not asked"
+        assert out.count("\n") == 1 and out.startswith(
+            f"warning: {tooled} is a repo kc marks shared, and its manifest "
+            "declares a setup")
+        assert "runs no `kc project setup`" in out
+        # kc not answering passes, and says nothing
+        assert shared_setup(ValueError("kc env describe failed"),
+                            kc_verbs()) == ""
+
+
 def numbered(name, count):
     return "".join(f"{name} line {n}\n" for n in range(1, count + 1))
 

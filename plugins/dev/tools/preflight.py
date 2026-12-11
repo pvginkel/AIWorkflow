@@ -27,6 +27,7 @@ schema):
 | Clean working tree                                                       |        |      |  x  |
 | Synced with origin (ff / rebase; refuse dirty)                           |        |  x*  |  x  |
 | Every `needs:` slice completed (`--slice` only)                          |        |  x   |     |
+| No kc-`shared` repo's manifest declares a setup (a warning only)         |        |      |  x  |
 | Baseline `kc project setup`, then `kc project build`                     |        |      |  x  |
 
 A phase the project switched off is not checked: its pointer is absent by
@@ -59,13 +60,15 @@ green (docs/preflight.md, "Notes on the run baseline").
 
 **Silent on success** (exit 0) — but for the notes: a line when it removed that
 hook, a `warning:` line under plan for each repo the sync passed over (*,
-above), and one under run when the baseline's setup was red or timed out and
-its build green. A failure stops at the first check that fails and is data
-(Failure): the check, the fact it found, the fix that makes it pass, and what a
-command it ran said. On stderr they read as one message, the fact before the
-fix, from which a new repo self-onboards; with `--json`, stdout carries one
-object instead, pass or fail, for a stage to render into an `action` document
-(docs/preflight.md, "Output"). Exit codes:
+above), and under run one for each kc-`shared` repo whose manifest declares a
+setup, which no phase worktree gets (`check_shared_setup`), and one when the
+baseline's setup was red or timed out and its build green. A failure stops at
+the first check that fails and is data (Failure): the check, the fact it
+found, the fix that makes it pass, and what a command it ran said. On stderr
+they read as one message, the fact before the fix, from which a new repo
+self-onboards; with `--json`, stdout carries one object instead, pass or fail,
+for a stage to render into an `action` document (docs/preflight.md,
+"Output"). Exit codes:
 
     0  pass
     1  contract violation (the project must fix something)
@@ -734,6 +737,38 @@ def check_targets_cloned(root: Path, cfg: project_config.ProjectConfig | None,
              "where its line says and run `kc project setup` in it.")
 
 
+def check_shared_setup() -> None:
+    """A `warning:` line for each repo kc marks `shared` whose manifest
+    declares a setup, by `kc project info`'s `setup:` line. A phase on a
+    shared repo works in a linked worktree of its own, and the run loop runs
+    `kc project setup` in the shared checkout alone, never in that worktree
+    (run-loop.md § The plan is the queue), so a gate there that needs what setup installs
+    goes red on code that is fine and sends the writer into fix rounds. The
+    shared repos are spec repos, with no manifest and the plugin's own
+    stdlib spec check for a gate, so the limit is warned on rather than
+    built. kc not answering, and a shared repo with no manifest, pass."""
+    try:
+        shared = run_loop.shared_repo_dirs()
+    except ValueError:
+        return
+    for repo in sorted(shared):
+        if not (repo / run_loop.MANIFEST_REL).is_file():
+            continue
+        try:
+            info = subprocess.run(["kc", "project", "info"], cwd=str(repo),
+                                  capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if info.returncode == 0 and re.search(r"^\s*-\s*setup:", info.stdout,
+                                              re.MULTILINE):
+            note("shared_setup",
+                 f"{repo} is a repo kc marks shared, and its manifest declares "
+                 f"a setup: a phase on it works in a worktree where the run "
+                 f"loop runs no `kc project setup`, so a gate there that needs "
+                 f"what setup installs goes red on code that is fine. Keep "
+                 f"that repo's gate free of setup")
+
+
 def slice_needs(slice_md: Path) -> list[str]:
     """The slices `slice.md` must follow: its front matter's `needs:` line,
     the numbers as written (`needs: 028, 031`; brackets allowed). No front
@@ -1100,7 +1135,7 @@ PROFILES = {
     "run": ["kc", "kc_status", "manifest", "config", "spec_repo",
             "spec_tree_guard", "design_philosophy", "phase_pointers",
             "devlock", "migrations", "component_paths", "targets_cloned",
-            "clean_tree", "synced", "baseline_build"],
+            "clean_tree", "synced", "shared_setup", "baseline_build"],
 }
 
 
@@ -1184,6 +1219,8 @@ def run_profile(args) -> project_config.ProjectConfig | None:
         check_synced(root, cfg, strict)
     if "ready_to_plan" in checks:
         check_ready_to_plan(cfg, args.slice)
+    if "shared_setup" in checks:
+        check_shared_setup()
     if "baseline_build" in checks:
         check_baseline_build(root)
     # Silent on success, but for the notes.

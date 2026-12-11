@@ -10,8 +10,9 @@ project setup` the run baseline runs before its build (§ Notes on the run basel
 
 **Silent on success** — but for its notes: the line saying it removed the spec-tree guard, under
 `plan` a `warning:` line for each repo the sync passed over (§ Notes on the sync), and under
-`run` a `warning:` line when the baseline's setup went red or timed out and its build was green
-(§ Notes on the run baseline). It stops at the first check that fails, and the failure is data:
+`run` a `warning:` line for each repo kc marks shared whose manifest declares a setup, which no
+phase worktree gets ([run-loop.md](run-loop.md) § The plan is the queue), and one when
+the baseline's setup went red or timed out and its build was green (§ Notes on the run baseline). It stops at the first check that fails, and the failure is data:
 the check, the fact it found and the fix that makes it pass (§ Output). The run loop does **not**
 re-run preflight, so `/dev:run-slice` is the gate.
 
@@ -72,6 +73,7 @@ documents). The exit code is the same either way.
 | Clean working tree | `clean_tree` | – | – | ✓ |
 | Synced with origin: fetch, then fast-forward or rebase the checked-out branch — the target repo, every checkout beside it, the spec repo; under `plan` only the target repo, the spec repo and the `--slice` plan's Target repos block | `synced` | – | ✓ | ✓ |
 | Ready to plan: every slice the `--slice` slice's `slice.md` names under `needs:` has completed — only with `--slice` | `ready_to_plan` | – | ✓ | – |
+| No repo kc marks shared declares a setup in its manifest, by `kc project info` — a `warning:` line, never a failure | `shared_setup` | – | – | ✓ |
 | Baseline: `kc project setup`, then `kc project build` (all components) | `baseline_build` | – | – | ✓ |
 
 Checks run in that order (cheapest first, the baseline build last). `kc` is checked before anything
