@@ -4,6 +4,23 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-11 — The plan-writer sizes phases; the split-the-largest rule goes (v0.10.144, AIWF-290)
+
+The unhobbling read's H6 (`docs/research/unhobbling-read-2026-12-11.md`). A phase is now what the
+driver gates and merges together, roughly PR-sized because it is the unit the driver gates,
+merges and would roll back, and its size is the plan-writer's call.
+
+- **The rule that the plan's largest or riskiest phase is split, or says why it lands whole,
+  goes** from the plan-writer and the plan-reviewer, and so does the reviewer's blocking finding
+  for a breach. "Opus 4.5 needed long builds split into sprints to stay coherent", the article
+  says, and that need is gone. On Opus 5.5 writer and reviewer spend per 100 lines falls as
+  phases grow, and the fix-round rate by size does not rise steadily
+  (`docs/research/session-size-read-2026-10-27.md`).
+- **"Independently reviewable" goes as a reason for a phase's size**, from the plan-writer, the
+  plan-reviewer and `plan-loop.md`. From 0.10.145 the code review reads the finished slice, not
+  each phase, so a phase's size buys no extra review.
+- **`plugin.json` says the plugin ships 9 agents**, not 11.
+
 ## 2026-12-11 — Six places the batch's edits had not reached, found by the prompt audit (v0.10.143, AIWF-289)
 
 Anthropic's prompt audit, run over the plugin after the batch AIWF-289 (the unhobbling read's

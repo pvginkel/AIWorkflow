@@ -33,9 +33,11 @@ figure out, pointers to attachments. Outcome-driven input to a strong model beat
 inventories: no enumeration-shaped sections, no prescribed symbol names, algorithms, or target-state file lists —
 outcomes, not implementations.
 
-- **Roughly PR-sized and independently reviewable** — a phase that outgrows that splits; a phase
-  section outgrowing ~a page overflows into an attachment. The plan's largest or riskiest phase,
-  where one stands out, is split, or says in one line why it must land whole.
+- **A phase is what is gated and merged together** — roughly PR-sized, because it is the unit the
+  driver gates, merges and would roll back. Size it by that: work that only lands green together
+  is one phase, and work that can land and be rolled back on its own may stand alone. The code
+  review reads the finished slice, not each phase, so size buys no extra review. A phase section
+  outgrowing ~a page overflows into an attachment.
 - **Order so producers land before consumers**; each phase assumes every earlier phase is merged.
   There is no other dependency mechanism.
 - **A phase's gate runs every component its committed files touch**, not its Target's alone

@@ -247,8 +247,8 @@ heading levels, the `Target:` line, done-record shape, the `verification.json` s
 - **Phases** — `### P<id> — <title>` sections (format details:
   [plan-template.md](plan-template.md)), each opening with its `Target:` line, **self-sufficient by
   reference**: outcome, the few constraints the executor can't figure out, pointers to attachments.
-  Roughly PR-sized and independently reviewable; a phase outgrowing that splits, a section
-  outgrowing ~a page overflows into an attachment. No testing phase and no auto-doc phase — the loop
+  A phase is what the driver gates and merges together, roughly PR-sized, and its size is the
+  writer's call; a section outgrowing ~a page overflows into an attachment. No testing phase and no auto-doc phase — the loop
   owns those — and **no auto-doc content anywhere in the plan**: the doc phase derives its updates
   from the shipped diff and the requirements/rulings; the rulings are the only steering it gets. A
   doc *task* a requirement names is a phase like any other (the doc phase carries no slice task).
