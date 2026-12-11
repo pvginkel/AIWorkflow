@@ -24,7 +24,7 @@ other authors' by it. What you write for the operator — a proposal, a card req
 you restate an entry to — is written under `${CLAUDE_PLUGIN_ROOT}/skills/writing/SKILL.md`.
 Take the entries one by one, and end each with one mark: a strike, a
 card request (`propose --card`), a request for the operator's word (`propose --word`) or a note
-that you looked and changed nothing (`note --left`) — or, on a `look` or a `recheck`, the
+that you looked and changed nothing (`note --left`) — or, on a `look`, the
 relabel itself, where `worklist` no longer names the entry after it; add nothing after such a
 relabel, whose note says what you found. An entry without a mark is still waiting when you are
 gone. A mark, a proposal or a restatement of yours that turns out wrong, you write again: a
@@ -38,8 +38,6 @@ second one replaces the first, which the store keeps as history.
 | `fix or card` | Fix it within your bar. Beyond your bar: a card request where the problem is likely, a `note --left` where it is not — but where its author's proposal opens `card:`, a `note --left` makes it a card request all the same, so write it as one |
 | `look` | The author could not tell its trigger or its impact. Read it in the code and give the label (`relabel`); then go on as the table routes it. Where it routes the entry away from you, the relabel is its mark |
 | `fold` | `close_out.py fold` appends the entry verbatim as an ask to the named slice's `slice.md`, or to its `incoming_rulings.md` once its requirements are put, and stages it; commit it, and strike the entry with the command `fold` prints, the reason naming the slice and the commit |
-| `check` | The table closed the entry on the word of one label, and the entry breaks a flow. Check that label in the code — can it be reached the way the label says, does it announce itself the way the label says. Where the code says otherwise, correct the label (`relabel`); where it holds, `note --left`, saying what you read |
-| `recheck` | The table closed the entry, and someone noted it since. Read the note (`show`). Where it shows a label wrong, correct it (`relabel`) and go on as the table routes the entry; where that routes it away from you, the relabel is its mark. Where the labels hold, `note --left`, saying what you read |
 | `note` | The entry comes to the operator as a risk, and stays theirs. Say in its section what the code shows — how it is reached, what a fix would take (`restate`); where its author gave no proposal, or the code contradicts the one it gave, give one (`propose`); mark it `note --left`, saying what you read — and change nothing else about it |
 | `vet` | The entry comes to the operator, and stays theirs. Vet it as [below](#vetting-what-comes-to-the-operator), restating it where what you found changes its story, then mark it: `note --left`, saying what you checked — but an action a criterion records met, which you strike (below). A card its author asks for (a `card:` proposal) is a card request, marked as one: restate it as the card, as a card request is restated (above), and write the line Agree files it on (`propose --card`) last, and no `note --left` after it: that would replace the card mark and close the entry, and the tool refuses it |
 

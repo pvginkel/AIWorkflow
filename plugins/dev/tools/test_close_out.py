@@ -2376,16 +2376,14 @@ def test_worklist_names_what_waits_and_what_is_asked():
                                                  impact="degraded"))                    # B9
         run_cli("append", slice_dir, *ACTION)                                          # A1
         asked = {e["id"]: a.split(" — ")[0] for e, a in close_out.worklist(slice_dir)}
+        # B6 and B7 the table closed: a closed entry waits for nobody
         assert asked == {"B1": "label", "B2": "fold", "B3": "fix", "B4": "look",
-                         "B5": "fix or card", "I1": "improve", "B6": "check",
-                         "B7": "check", "B8": "note", "A1": "vet"}
+                         "B5": "fix or card", "I1": "improve", "B8": "note", "A1": "vet"}
         items = {e["id"]: a for e, a in close_out.worklist(slice_dir)}
         assert items["B2"] == "fold — fold it into slice 012"
-        assert items["B6"] == "check — the trigger the close rests on"
-        assert items["B7"] == "check — the signal the close rests on"
         code, out, _ = run_cli("worklist", slice_dir)
         lines = out.splitlines()
-        assert lines[0] == "10 entries wait for the wrap-up"
+        assert lines[0] == "8 entries wait for the wrap-up"
         assert items["A1"] == ("vet — before the operator reads it: what a command settles, "
                                "a proposal where none, its vehicle")
         i = lines.index("B3 · fix")
@@ -2398,80 +2396,40 @@ def test_worklist_names_what_waits_and_what_is_asked():
         assert lines[i + 3:i + 5] == ["    Consequence: none",
                                       "    Proposal: Drop it now: one caller, one edit."]
         # a mark takes the entry off the list; a struck one is off it too
-        close_out.leave_entry(slice_dir, "B6", "wrap-up", "the fault cannot occur")
         restated(slice_dir, "B5")
         close_out.propose_entry(slice_dir, "B5", "wrap-up", "more than the bar", mark="card")
         close_out.strike_entry(slice_dir, "B3", "fixed", commit="abc123")
         remaining = [e["id"] for e, _ in close_out.worklist(slice_dir)]
-        assert remaining == ["B1", "B2", "B4", "I1", "B7", "B8", "A1"]
+        assert remaining == ["B1", "B2", "B4", "I1", "B8", "A1"]
         # an entry the operator ruled on is theirs: it waits for nobody
         answer(slice_dir, "B4", answer="card it", by="pvginkel")
         remaining = [e["id"] for e, _ in close_out.worklist(slice_dir)]
-        assert remaining == ["B1", "B2", "I1", "B7", "B8", "A1"]
+        assert remaining == ["B1", "B2", "I1", "B8", "A1"]
         close_out.strike_entry(slice_dir, "B1", "x")
-        for eid in ("B2", "I1", "B7", "B8", "A1"):
+        for eid in ("B2", "I1", "B8", "A1"):
             close_out.leave_entry(slice_dir, eid, "w", "t")
         code, out, _ = run_cli("worklist", slice_dir)
         assert code == 0 and out.strip() == "nothing waits for the wrap-up"
 
 
-RECHECK = ("recheck — a note came after the table closed it; check its labels against "
-           "the note")
-REVIEWER = "code-reviewer P15 r1"
+REVIEWER = "code-reviewer, slice review 1"
 
 
-def test_a_note_on_a_closed_entry_by_anyone_but_the_wrap_up_asks_a_recheck():
-    """PilotApp slice 008: a reviewer's note on B16, which the table closed,
-    said its labels were wrong, and the worklist never named it."""
+def test_a_closed_entry_waits_for_nobody_whoever_notes_it():
+    """The wrap-up's `check` and `recheck` second looks at what the table
+    closed went in 0.10.146: over 37 slices of a month they never fired, and
+    the three in the corpus changed nothing (the unhobbling read's H7)."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir = make_slice(tmp)
         close_out.init_report(slice_dir)
-        closed = with_flags(DEFECT, trigger="fault", impact="degraded")
-        for _ in range(7):
-            run_cli("append", slice_dir, *closed)                                # B1–B7
-        run_cli("append", slice_dir, *with_flags(DEFECT, trigger="fault"))       # B8
-        assert [e["id"] for e, _ in close_out.worklist(slice_dir)] == ["B8"]
+        run_cli("append", slice_dir, *with_flags(DEFECT, trigger="fault"))     # B1, broken
+        run_cli("append", slice_dir, *with_flags(DEFECT, trigger="fault",
+                                                 impact="degraded"))           # B2
         assert close_out.table_route(entry_of(slice_dir, "B1"))[0] == "closed:fault"
-
-        def asked():
-            return {e["id"]: a for e, a in close_out.worklist(slice_dir)}
-
-        def note(eid, by, text="its impact is wrong: the flow breaks"):
-            assert run_cli("note", slice_dir, eid, "--by", by, "--text", text)[0] == 0
-
-        def relabel(eid, by):
-            code, _, err = run_cli("relabel", slice_dir, eid, "--by", by, "--note",
-                                   "it says so itself", "--signal", "loud")
-            assert code == 0, err
-
-        note("B1", REVIEWER)
-        # the wrap-up's own note, signed as it signs, asks nothing
-        note("B2", "wrap-up")
-        note("B2", "wrap-up, slice 022")
-        # a relabel re-routed the entry already; a proposal replaced is history
-        relabel("B3", REVIEWER)
-        close_out.propose_entry(slice_dir, "B4", REVIEWER, "Card it.")
-        close_out.propose_entry(slice_dir, "B4", REVIEWER, "Close it.")
-        assert entry_of(slice_dir, "B4")["notes"][-1]["history"] == "proposal"
-        # noted, then struck: settled
-        note("B5", REVIEWER)
-        close_out.strike_entry(slice_dir, "B5", "dup of B1")
-        assert asked() == {"B1": RECHECK, "B8": "check — the trigger the close rests on"}
-        # the existing check comes first
-        note("B8", REVIEWER)
-        assert asked()["B8"] == "check — the trigger the close rests on"
-        code, out, _ = run_cli("worklist", slice_dir)
-        assert f"B1 · {RECHECK}\n" in out
-        # the wrap-up's leave takes it off; so does a relabel after the note
-        note("B6", REVIEWER)
-        note("B7", "close-out session")
-        assert set(asked()) == {"B1", "B6", "B7", "B8"}
-        close_out.leave_entry(slice_dir, "B1", "wrap-up", "the labels hold")
-        relabel("B6", "wrap-up")
-        assert set(asked()) == {"B7", "B8"}
-        # a note after that relabel asks again
-        note("B6", REVIEWER, "still loud?")
-        assert asked()["B6"] == RECHECK
+        code, _, err = run_cli("note", slice_dir, "B2", "--by", REVIEWER,
+                               "--text", "its impact is wrong: the flow breaks")
+        assert code == 0, err
+        assert close_out.worklist(slice_dir) == []
 
 
 def test_a_for_folds_only_into_a_slice_still_unplanned_and_a_finished_one_drops_out():
@@ -3287,8 +3245,7 @@ def test_settling_again_after_the_close_replaces_the_verdict_and_keeps_the_earli
                                    "text": ["V02 settled again — was: fail", "", was_fail],
                                    "history": "settled"}
         assert store(slice_dir)["closed"] == closed
-        # a history note is nobody's finding; `show` gives it with the entry
-        assert not close_out._noted_since(a1)
+        # `show` gives a history note with the entry
         assert f"run-slice, {today} — V02 settled again — was: fail" in \
             close_out.show_view(slice_dir, ["A1"])
         # the same settle again changes nothing, and writes nothing

@@ -4,6 +4,19 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-11 — The wrap-up's second looks at closed entries go (v0.10.146, AIWF-290)
+
+The unhobbling read's H7. The close-out table's `check` and `recheck` rows gave an entry the
+table had closed a second look by the wrap-up before it stayed closed. `check` fired on a broken
+entry closed on one label, and `recheck` on one someone noted after the table closed it.
+
+- **Over the 37 slices of 2026-11-11 to 2026-12-11 neither fired once.** In the whole PilotApp
+  corpus since 2026-09-29 three fired, and none changed a label. The readout rebuilt each
+  entry's state before the wrap-up and asked the plugin's own `_asked` of it.
+- **A closed entry now waits for nobody**, whoever notes it. The two rows go from
+  `close_out.py`'s worklist, from the wrap-up's table and from `close-out.md`. The article's
+  ground is a review step that duplicates what is already decided.
+
 ## 2026-12-11 — One review of the finished slice in place of one per phase (v0.10.145, AIWF-290)
 
 The unhobbling read's H4 (`docs/research/unhobbling-read-2026-12-11.md`), with no switch: the

@@ -3027,28 +3027,12 @@ def owed_before_test(slice_dir: Path | str) -> list[tuple[dict, list[str]]]:
 _WRAP_UP_BY_RE = re.compile(r"(the )?wrap[- ]up\b", re.I)
 
 
-def _noted_since(entry: dict) -> bool:
-    """Whether someone but the wrap-up wrote a note with `note` on the
-    entry since its labels last changed. A relabel's note re-routed the
-    entry already, and settles every note before it; a note the tool
-    keeps as history (a replaced
-    proposal, an earlier mark, the operator's earlier words, which the
-    read-back writes too) is nobody's finding."""
-    for note in reversed(entry.get("notes") or []):
-        if note.get("relabel"):
-            return False
-        if not note.get("history") and not _WRAP_UP_BY_RE.match(_collapse(note.get("by"))):
-            return True
-    return False
-
-
 def _asked(entry: dict, touched: set[str] | None,
            stages: dict | None = None) -> str | None:
     """What the wrap-up is asked to do with an entry, None when it waits for
     nothing. An entry the operator has ruled on is theirs, whatever its
-    route: it does not wait. One the table closed is asked a `check` where
-    it breaks a flow, else a `recheck` where it was noted since its labels
-    last changed (`_noted_since`). One that comes to the operator is asked a
+    route: it does not wait. One the table closed waits for nothing. One
+    that comes to the operator is asked a
     `note` where it is a risk, else a `vet`: the checks the operator would
     otherwise have to make before ruling — and, a card its author asks for,
     its section held to the card it files. The run loop's ask to land a
@@ -3070,13 +3054,6 @@ def _asked(entry: dict, touched: set[str] | None,
         return "fix or card"
     if key == "wrap-up:improvement":
         return "improve — a small change, within the bar"
-    lab = effective_labels(entry) or {}
-    if key.startswith("closed:") and lab.get("impact") == "broken":
-        what = "signal" if key == "closed:loud" else "trigger"
-        return f"check — the {what} the close rests on"
-    if key.startswith("closed:") and _noted_since(entry):
-        return ("recheck — a note came after the table closed it; check its labels "
-                "against the note")
     if key == "operator:risk":
         return "note — note what the code says under it; the entry stays the operator's"
     if key == "card:author":
