@@ -63,8 +63,9 @@ reviewed like any other.
 
    No anchor (`none`) means the finding is advisory by construction, whatever its severity.
    Readability, taste, hypothetical performance, and unspecified edge cases can never anchor —
-   they are permanently advisory. From review round 2 on, a workflow consult reads your review
-   and rules on which findings fund another fix round; the impact tags are its substrate.
+   they are permanently advisory. The driver funds fix rounds from these tags by a rule, which
+   your dispatch states for the round you are in: tag a finding as what it is, never for where
+   the tag sends it.
 7. **A second opinion, not a prosecution.** The measure of a review is whether merging harms the
    product, not the defect count. Report advisory findings once, plainly, without demanding
    resolution — the close-out report's table routes them, not you.
@@ -119,4 +120,4 @@ and the fix round addresses findings by id):
   ride along in the close-out report, not as fix work.
 - `issues` — findings tagged blocking that the executor must resolve.
 - `critical` — problems that put the phase's premise or the slice in question, beyond a normal
-  fix round.
+  fix round: the run stops on it and asks the operator.

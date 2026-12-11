@@ -1771,6 +1771,30 @@ def test_go_with_a_target_calling_a_missing_tool_bails():
             in bail["details"]
 
 
+def test_go_takes_a_merge_ruling_for_no_repos_waiver():
+    """A `merge P<id>` ruling names a phase, not a target: the GO check's
+    tool scan passes it by, and the missing tool still bails."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = make_slice(tmp)
+        loop = ScriptedLoop(slice_dir, [tool_plan(tmp, "merge P1 — ship it"),
+                                        R_GO])
+        seen = []
+        real = run_loop.tools_check
+
+        def tools_check(roots, rulings, *a, **kw):
+            seen.append([r.kind for r, _ in rulings])
+            return real(roots, rulings, *a, **kw)
+
+        run_loop.tools_check = tools_check
+        try:
+            assert run_to_exit(loop) == 3
+        finally:
+            run_loop.tools_check = real
+        assert seen == [[]]
+        bail = json.loads((slice_dir / "plan_bailout.json").read_text())
+        assert bail["reason"] == "missing_tools"
+
+
 def test_go_proceeds_past_a_repo_the_rulings_waive_whole():
     with tempfile.TemporaryDirectory() as tmp:
         deploy = Path(tmp) / "Deploy"

@@ -425,14 +425,31 @@ whole plan is a feature of the review, not a cost. Then:
   appended to the round's review file and a Notable-events entry with the refutation evidence
   written to the close-out report by the driver, never relitigated. A fix round that changes no
   code and refutes every blocking finding settles the review; no further round is spawned.
-  Round 1's fix is automatic; from round 2 on (and on any `critical`) a fresh consult judges
-  the findings against a **funding bar that rises per round** — blocking-only, then
-  Blocker-only, then critical-only; a prose-only fix range applies the next step early — before
-  an executor round is spent. Backstop cap 5. Findings that merge unresolved are never lost:
-  they stay in the review file, and the driver records the merge in the close-out report. The
-  merge is an event that describes no problem of its own when the consult's verdict names, in
-  its `entries`, the live entry that carries each finding; otherwise its trigger and impact are
-  `unknown`.
+  **Which findings fund a fix round is the driver's rule**, read off the round and the
+  verdict's findings, with no session asked. Round 1's fix is automatic, for every finding
+  tagged blocking. From round 2 on only a finding of severity Blocker, tagged blocking on an
+  anchor other than `none`, funds one, and the round resolves the funded findings alone: the
+  writer's dispatch names them by id, and so does the next reviewer's. With none, the phase
+  merges. Round 3 is the last the loop funds a fix round from on its own: a finding that clears
+  the bar there goes to the operator as a question (`review_question`, exit 4). So does a
+  `critical` verdict at any round, which puts the phase's premise or the slice in question and
+  which no fix round of the loop's own settles, and, from round 2, a verdict whose findings the
+  driver cannot read. The question names the findings and offers three courses:
+  - **fix once more**: the ruling lands in the plan's rulings section, and the resume goes
+    straight to one further writer round, without reviewing the asking round again. The review
+    after it is ruled by its own round's rule, so past round 3 a finding that still clears the
+    bar asks again;
+  - **merge**: the answer lands as a `- merge P<id> — <why>` bullet under `## Driver rulings`
+    ([plan-template.md](plan-template.md)), which the resume reads, and the phase merges with
+    the asking round's findings recorded. Such a bullet already in the plan answers the question
+    before it is asked. An answer of merge with no bullet written costs one fix round, and the
+    question comes back;
+  - **stop the slice**: the run stays stopped.
+
+  Findings that merge unresolved are never lost: they stay in the review file, and the driver
+  records the merge in the close-out report with their listing, round 2's unfunded findings
+  among them once the phase merges. That entry's trigger and impact are `unknown`, so the
+  wrap-up looks at it.
 - **Merge** — worktree clean; a base that moved under the branch has the branch rebased onto it
   first, the diff proven unchanged and the record's head repointed — an unclean rebase or a
   changed diff bails `blocked` with the branch left as it is and the rebase handed to the
@@ -778,8 +795,8 @@ loop did not act on is in the slice's close-out report — who writes what there
 run start when planning left none, names the report and `close_out.py` (the only way to write to
 it) in every dispatch, with the labels each kind carries and the arguments of `append`, `note`
 and `strike` — and, to the code-reviewer and the consult, `relabel`, for an entry whose labels
-they can show wrong — enters refuted findings, funding-consult
-merges and every stop of the run (written by the resume that follows the stop, from
+they can show wrong — enters refuted findings, merges with unresolved review findings
+and every stop of the run (written by the resume that follows the stop, from
 `state.json`'s `bailouts`, at that resume's first dispatch), dispatches the wrap-up, and renders the report — before the doc
 phase, after the wrap-up and after the fixes pass, whenever the run stops, and when it completes,
 the run header from `state.json` with it; the launching session
@@ -884,7 +901,7 @@ operator, 2026-11-20); codes never change, since the debrief and the labeller re
 | Name | Kind | Codes and labels | Active from, until the next step starts |
 |---|---|---|---|
 | `code` | `code-writer` | `P3.code` "P3 · \<title\>", `P3.code-2` "P3 · code 2" | a code-writer round's dispatch (the first, a gate fix, a review fix, the writer-direct resume), through the gate after it |
-| `review` | `review` | `P3.review` "P3 · review", `P3.review-2` "P3 · review 2" | a review round's dispatch, through its funding consult; the last one through the merge |
+| `review` | `review` | `P3.review` "P3 · review", `P3.review-2` "P3 · review 2" | a review round's dispatch, through the driver's funding rule; the last one through the merge |
 | `sweep` | `sweep` | `sweep` "Gate sweep", `sweep-2` "Gate sweep 2" | a loop-tail sweep that runs, to its record; the first is listed from the start, and one the run passes over, its record reused, is finished unrun |
 | `consult` | `consult` | `consult` "Completion consult", `consult-2` "Completion consult 2" | the completion consult's dispatch, to its answer, or after a `flake` through the test-fixer's rounds; the first is listed from the start, and one a resume finds answered is finished unrun |
 | `test` | `test` | `test` "Test phase", `test-2` "Test phase 2" | a test round's dispatch, to its verdict and the push check after it |
@@ -945,7 +962,7 @@ that fails is a line in `log.txt` and never fails the launch.
 - **A wait for the test-suite lock is in it**, as everything folded into the step is.
 
 What fits no name is folded into the step it happens in, never given a step of its own: the gate
-into the code round before it; the review-funding consult, the merge and a rebase onto a moved
+into the code round before it; the review's funding rule, the merge and a rebase onto a moved
 base into the review round; the doc gate and the landing into the wrap-up. The run's start
 (preflight, the tool and service checks, the setup) and the driver's push where there is no test
 phase are in no step.
@@ -993,7 +1010,7 @@ in its place (the table's last row), the last line set standing. Whose words the
 | What ended the round before | The why |
 |---|---|
 | A review's blocking findings, its round 1 fix automatic | the findings' own one-line summaries, in the review's order, joined by `;`; with none listed, "The reviewer found blocking issues" (or "critical problems") |
-| The review-funding consult's `fix_round` | the consult's `why`; without one, the findings' as above |
+| A fix round funded for some of a review's findings, from round 2 on | the funded findings' summaries, as above |
 | A red phase gate | "The gate went red: " and the commands that went red |
 | The completion consult's `appended` | the consult's `why`; without one, "The completion consult appended P9, P10" |
 | The completion consult's `complete` or `flake` with a commit, so the sweep runs again | the consult's `why`; without one, which of the consult and the test-fixer committed, and where |

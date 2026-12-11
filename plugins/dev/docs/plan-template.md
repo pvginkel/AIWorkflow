@@ -44,7 +44,8 @@ that spec repo, and stops with "run from the code repo" when none or several do.
      Requirements / rulings:
        - gate <target> — <substitute, or none> — <why>
        - accept <target> <lint|build|test> — <why>
-       - prd <target> — <why> -->
+       - prd <target> — <why>
+       - merge P<id> — <why> -->
 
 ## Without a criterion
 
@@ -102,7 +103,10 @@ The mechanical rules the parser holds every author to:
   <substitute> — <why>` waives the driver's test gate for that target (`none` for no
   substitute); `- accept <target> <verb> — <why>` makes that red sweep row non-blocking (verb
   `lint`, `build` or `test`); `- prd <target> — <why>` authorizes the test phase to run the
-  promotion pipeline for it (a push needs no ruling, production included). A sibling path or a
+  promotion pipeline for it (a push needs no ruling, production included); `- merge P<id> —
+  <why>`, the one kind that names a phase and no target, merges that phase with its review's
+  findings recorded where the driver would otherwise ask the operator about them
+  ([run-loop.md](run-loop.md) § The per-phase round). A sibling path or a
   `github:` target covers every component of that repo; a component name covers that component. What each does in the run is [run-loop.md](run-loop.md) § After the last phase.
   A bullet the parser can't read (unknown kind, missing field, duplicate) or whose target
   doesn't resolve is a structure error, as with holds: a ruling missed silently is a gate the

@@ -1575,6 +1575,8 @@ class PlanLoop:
         rulings, _ = run_loop.parse_rulings(text)
         resolved = []
         for ruling in rulings:
+            if ruling.kind == "merge":   # a phase, not a target
+                continue
             root = self._target_root(ruling.target)
             if root is not None:
                 kind = ("sibling" if run_loop.is_repo_path(ruling.target)

@@ -175,6 +175,11 @@ ask is read back with `asks.py absorb <document>`, and its ruling lands by what 
   bullet (`gate`, `accept`, `prd`; `${CLAUDE_PLUGIN_ROOT}/docs/plan-template.md`). Without it the
   driver bails over the ruling again. A plan problem or a follow-up cap is corrected in `plan.md`
   as the ruling says.
+- **The driver's review question** (`reason: review_question`) — `Fix once more`: their words
+  into `plan.md`'s requirements and rulings section, as a question's ruling lands, and the
+  resume makes the further fix round. `Merge`: their words there too, and a `- merge P<id> —
+  <their words>` bullet under `## Driver rulings`, which is what the driver reads: without it
+  the resume spends a fix round and asks again. `Stop the slice`: as stop here, below.
 - **A run's action, done** — what was pasted back with its Done, the block's `note`, into
   `plan.md`'s requirements and rulings section, under the action's headline, as a question's
   ruling lands and committed the same way before the resume: the role the run resumes reads it

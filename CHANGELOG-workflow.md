@@ -4,6 +4,41 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-11 — The review's funding is the driver's rule: three rounds, then the operator; the funding and budget consults go (v0.10.140, AIWF-289)
+
+From review round 2, and on any `critical` verdict, a bare Opus session read the review and
+decided whether its findings funded another fix round, against a bar its prompt raised by tier:
+a reviewer of the reviewer, about 4 % of a slice's spend. At round 5 a second consult chose
+between merge and bail. The unhobbling read's H2 (`docs/research/unhobbling-read-2026-12-11.md`)
+puts that bar in code, and the batch AIWF-289 takes it.
+
+- **The rule.** Round 1's fix is automatic, as before. From round 2 on only a finding of
+  severity Blocker, tagged blocking on an anchor other than `none`, funds a fix round, and the
+  round resolves the funded findings alone, named by id to the writer and to the next reviewer.
+  With none, the phase merges and its findings are recorded in the close-out report, as a
+  merge's always were.
+- **Round 3 is the last the loop funds on its own.** A finding that clears the bar there goes to
+  the operator as a question, a new bail `review_question` (exit 4). So does a `critical`
+  verdict at any round, and from round 2 a verdict whose findings the driver cannot read. The
+  cap was 5.
+- **The question** offers one further fix round, the merge with the findings recorded, or the
+  slice stopped. "Fix once more" lands as a ruling and the resume goes to the writer without
+  reviewing again; the review after it asks again where a finding still clears the bar. "Merge"
+  lands as a new `## Driver rulings` kind, `- merge P<id> — <why>`, which the resume reads; one
+  already in the plan answers the question before it is asked.
+- **Gone**: the review-funding and review-budget consults with their prompts, the prose-only
+  step that raised the bar early, and the consult's `entries` map of findings to close-out
+  entries. A merge's entry now always takes `unknown` for its trigger and impact, so the wrap-up
+  looks at it. The completion consult is the one consult left; its prompt is unchanged.
+- **A run resumed from an older state** with review round 4 or 5 in flight rules that round as
+  one past the cap: it asks or merges.
+- **`tools/run_loop.py`** (`review_call`, `REVIEW_ROUND_CAP = 3`, the phase keys
+  `review_question`, `funded` and `unfunded`), **`tools/plan_loop.py`** (its plan check takes
+  the `merge` kind); **`agents/code-reviewer.md`**, **`skills/run-slice`** (the continuation
+  writes the `merge` bullet); **`docs/run-loop.md`**, **`docs/runner-state.md`**,
+  **`docs/plan-template.md`**, **`docs/close-out.md`**, **`docs/agent-dispatch.md`**, the README
+  and `docs/rationale/principles.md`.
+
 ## 2026-12-11 — The stage sessions read small things themselves, and one `progress` call starts a stage step (v0.10.139, AIWF-289)
 
 The stage skills' part of the batch AIWF-289 takes from the unhobbling read

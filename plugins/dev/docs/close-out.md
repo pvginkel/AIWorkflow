@@ -424,7 +424,7 @@ invariants).
 - **the driver and the plan loop** — deterministic entries only, and no labels of their own
   choosing: the tool labels what a loop enters, an action as an action and an event as one that
   describes no problem, unless its `Consequence:` says otherwise — then its trigger and impact are
-  `unknown`. A refuted finding, a funding-consult merge and every stop of the run (entered by the
+  `unknown`. A refuted finding, a merge with unresolved review findings and every stop of the run (entered by the
   resume that follows it) each become an event, as does each `## Driver rulings` bullet, once, the
   first time it takes effect ([run-loop.md](run-loop.md)), and a scratch clone the driver left for a
   `github:` Target. Two are defects, each a suite's, with labels the driver fixes and a `card:`

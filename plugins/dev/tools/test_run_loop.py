@@ -3109,9 +3109,9 @@ def test_a_review_after_the_merge_base_moved_reads_the_whole_range():
         assert first.startswith("Review the complete branch diff")
         assert second.startswith(
             "Review the complete branch diff for phase P1 of slice "
-            "074_test_slice (review round 2 of at most "
-            f"{run_loop.REVIEW_ROUND_CAP}): git diff {NEW_MB}..HEAD on "
-            "branch phase/074-P1")
+            f"074_test_slice: git diff {NEW_MB}..HEAD on branch phase/074-P1. "
+            "This is review round 2 of "
+            f"{run_loop.REVIEW_ROUND_CAP}.")
         assert OLD_MB not in second and "abc123" not in second
         # the secrets scan read the whole range alone, never a fix range
         scans = [c[3] for _, c in r.fake_git.calls
@@ -3162,8 +3162,9 @@ def test_a_phase_with_no_reviewed_base_on_record_reviews_as_it_always_did():
         assert run_to_exit(r) == 0 and not r.script
         review = " ".join(reviews_of(r)[0].split())
         assert review.startswith("Re-review phase P1 of slice 074_test_slice "
-                                 "(review round 2 of at most "
-                                 f"{run_loop.REVIEW_ROUND_CAP})")
+                                 "on branch phase/074-P1")
+        assert ("This is review round 2 of "
+                f"{run_loop.REVIEW_ROUND_CAP}.") in review
         assert "git diff old111..HEAD" in review
         assert load_state(slice_dir)["phases"]["1"]["reviewed_base"] == NEW_MB
         assert "reads the whole range" not in \
@@ -5280,103 +5281,513 @@ def test_review_issues_round1_fix_is_automatic():
         assert ps["review_rounds"] == 2 and ps["executor_rounds"] == 2
 
 
-def test_review_funding_consult_merges_and_reports():
+# The review's funding rule is the driver's own (`review_call`): round 1's
+# blocking findings fund a fix round; from round 2 on only a Blocker finding
+# tagged blocking on an anchor does, for itself alone; at the last round,
+# and on any `critical`, the run asks the operator.
+
+BLOCKER = {"id": "F1", "severity": "Blocker", "impact": "blocking",
+           "category": "functional", "anchor": "repro-trace",
+           "summary": "the empty input corrupts the row"}
+MAJOR = {"id": "F2", "severity": "Major", "impact": "blocking",
+         "category": "functional", "anchor": "contradiction",
+         "summary": "the limit contradicts R3"}
+MINOR = {"id": "F3", "severity": "Minor", "impact": "advisory",
+         "category": "comment-prose", "anchor": "none",
+         "summary": "stale comment"}
+
+
+def reviewed(*findings, outcome="issues"):
+    return ("code-reviewer", {"outcome": outcome, "summary": "gaps",
+                              "findings": [dict(f) for f in findings]})
+
+
+def test_review_call_decides_from_the_round_and_the_findings():
+    call = run_loop.review_call
+    cap = run_loop.REVIEW_ROUND_CAP
+    assert cap == 3
+    # a signoff merges at any round, with nothing to record
+    for n in (1, 2, cap, cap + 2):
+        assert call(n, {"outcome": "signoff", "findings": [MINOR]}) \
+            == run_loop.ReviewCall("merge")
+    # round 1's issues fund a fix round for every finding tagged blocking,
+    # readable or not
+    for verdict in ({"outcome": "issues"},
+                    {"outcome": "issues", "findings": [MAJOR, MINOR]},
+                    {"outcome": "issues", "findings": [{"summary": "x"}]}):
+        assert call(1, verdict) == run_loop.ReviewCall("fix")
+    # a critical asks at any round, naming the findings tagged blocking, or
+    # every finding where none is
+    for n in (1, 2, cap, cap + 1):
+        got = call(n, {"outcome": "critical",
+                       "findings": [MAJOR, MINOR, BLOCKER]})
+        assert (got.course, got.asked, got.funded, got.unfunded) == (
+            "ask", (MAJOR, BLOCKER), (), ())
+        assert got.why.startswith(f"Review round {n} reported `critical`")
+    assert call(1, {"outcome": "critical", "findings": [MINOR]}).asked \
+        == (MINOR,)
+    assert call(2, {"outcome": "critical"}).asked == ()
+    # from round 2 on, findings the driver cannot read ask the operator
+    unreadable = [None, [], "F1", [MAJOR, dict(MINOR, anchor="taste")],
+                  [dict(BLOCKER, severity="High")], [dict(BLOCKER, id="")],
+                  [dict(BLOCKER, impact=None)], [BLOCKER, "F2"]]
+    for findings in unreadable:
+        got = call(2, {"outcome": "issues", "findings": findings})
+        assert got.course == "ask", findings
+        assert "cannot read" in got.why and got.funded == ()
+    # none clears the bar: the phase merges, every finding recorded
+    sub_bar = [MAJOR, MINOR, dict(BLOCKER, anchor="none"),
+               dict(BLOCKER, impact="advisory")]
+    for n in (2, cap, cap + 1):
+        got = call(n, {"outcome": "issues", "findings": sub_bar})
+        assert (got.course, got.unfunded) == ("merge", tuple(sub_bar))
+        assert got.why == (
+            "From review round 2 on only a Blocker finding tagged blocking on "
+            "an anchor other than `none` funds a fix round, and none of "
+            f"round {n}'s findings is one.")
+    # round 2: those that clear it fund a fix round for themselves alone
+    second = dict(BLOCKER, id="F4", severity="blocker", impact="BLOCKING",
+                  anchor="failing-test")
+    got = call(2, {"outcome": "issues",
+                   "findings": [MAJOR, BLOCKER, MINOR, second]})
+    assert (got.course, got.funded, got.unfunded) == (
+        "fix", ("F1", "F4"), (MAJOR, MINOR))
+    assert got.why == (
+        "Review round 2 funded a fix round for F1 and F4 alone: from round 2 "
+        "on only a Blocker finding tagged blocking on an anchor other than "
+        "`none` funds one, and these findings are not.")
+    # from the last round on they ask the operator
+    for n in (cap, cap + 2):
+        got = call(n, {"outcome": "issues", "findings": [MAJOR, BLOCKER]})
+        assert (got.course, got.asked, got.unfunded, got.funded) == (
+            "ask", (BLOCKER,), (MAJOR,), ())
+        assert got.why == (
+            "Review round 3 is the last the loop funds a fix round from on "
+            f"its own, and round {n}'s F1 clears the bar: a Blocker finding "
+            "tagged blocking on an anchor other than `none`.")
+
+
+def test_review_question_ask_offers_the_three_courses():
+    call = run_loop.review_call(3, {"outcome": "issues",
+                                    "findings": [BLOCKER, MAJOR]})
+    ask = run_loop.review_question_ask("2", 3, call,
+                                       "phases/P2/code_review_r3.md")
+    assert ask["kind"] == "decision" and "recommend" not in ask
+    assert ask["headline"] == "How P2 goes on after review round 3"
+    assert ask["body"] == (
+        call.why + "\n\nThe findings:\n\n"
+        "- F1 (Blocker, repro-trace): the empty input corrupts the row\n\n"
+        "The review is `phases/P2/code_review_r3.md`, attached to this "
+        "document. Each course goes on from this round as it stands: none "
+        "reviews it again.")
+    assert ask["options"] == [
+        {"label": "Fix once more",
+         "line": "One further fix round for these findings, then review "
+                 "round 4: a finding that still clears the bar there asks "
+                 "you again."},
+        {"label": "Merge", "line": "P2 merges with the findings as they "
+                                   "stand, recorded in the close-out report."},
+        {"label": "Stop the slice", "line": "The run stays stopped here."}]
+    assert run_loop.asks.entry_problems(dict(ask, id="1")) == []
+    # a critical before the last round goes on by the loop's own rule
+    early = run_loop.review_question_ask(
+        "1", 1, run_loop.review_call(1, {"outcome": "critical"}),
+        "phases/P1/code_review_r1.md", attached=False)
+    assert early["options"][0]["line"] == (
+        "One further fix round for these findings, then review round 2, "
+        "which goes on by the loop's own rule.")
+    assert "\n\nThe findings:" not in early["body"]
+    assert ("The review is `phases/P1/code_review_r1.md`, which the run did "
+            "not find to attach.") in early["body"]
+
+
+def test_every_review_and_fix_round_is_told_the_cap_and_what_happens_at_it():
+    cap = run_loop.REVIEW_ROUND_CAP
+    line = run_loop.reviewer_round_line
+    for n in range(1, cap + 1):
+        assert line(n) == (
+            f"This is review round {n} of 3. Round 1's findings tagged "
+            "blocking fund a fix round; from round 2 on only a Blocker finding "
+            "tagged blocking on an anchor other than `none` funds one, and "
+            "the phase merges with the rest recorded in the close-out report. "
+            "At round 3 such a finding goes to the operator instead of to a "
+            "fix round, and a `critical` goes to the operator at any round.")
+    assert line(cap + 1) == (
+        "This is review round 4, past the loop's 3: the operator funded the "
+        "fix round before it. Here too a Blocker finding tagged blocking on "
+        "an anchor other than `none` goes to the operator, as a `critical` "
+        "does; without one the phase merges, the rest recorded in the "
+        "close-out report.")
+    for n in range(1, cap):
+        assert run_loop.writer_round_line(n) == (
+            "Review round 3 is the last the loop funds a fix round from on "
+            "its own: a Blocker finding tagged blocking on an anchor other "
+            "than `none` that it still finds goes to the operator.")
+    assert run_loop.writer_round_line(cap) == (
+        "The operator funded this fix round after review round 3, the last "
+        "the loop funds one from on its own: a Blocker finding tagged "
+        "blocking on an anchor other than `none` that the next review still "
+        "finds goes to them again.")
+    assert run_loop.writer_round_line(cap + 1).startswith(
+        "The operator funded this fix round after review round 4, past round "
+        "3, the last the loop funds one from on its own: ")
+    assert run_loop.writer_resolves(()) == "every finding tagged blocking"
+    assert run_loop.writer_resolves(("F1", "F4")) == (
+        "the findings this round is funded for, F1 and F4, and no other. The "
+        "review's other findings merge with the phase as they stand, and the "
+        "driver records them in the close-out report")
+    assert run_loop.delta_verify(1, ()) == (
+        "every round-1 finding tagged blocking is", "")
+    assert run_loop.delta_verify(2, ("F1",)) == (
+        "each round-2 finding the fix round was funded for (F1) is",
+        " Round 2's other findings are not yours to verify either: they "
+        "merge with the phase, and the driver records them in the close-out "
+        "report.")
+
+
+def test_a_round_whose_findings_clear_no_bar_merges_with_them_recorded():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
-        script = [
-            V["exec_done"],
-            V["review_issues"], V["exec_done"],       # round 1 + auto fix
-            ("code-reviewer", {"outcome": "issues", "summary": "gaps",
-                               "findings": REVIEW_FINDINGS}),   # r2 → consult
-            ("consult", {"outcome": "merge", "summary": "advisory only"}),
-            *TAIL,
-        ]
+        script = [V["exec_done"], V["review_issues"], V["exec_done"],
+                  reviewed(*REVIEW_FINDINGS), *TAIL]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         assert run_to_exit(r) == 0
         assert not r.script
-        state = load_state(slice_dir)
-        assert state["phases"]["1"]["status"] == "merged"
-        assert "cards" not in state
-        # The merge is a Notable event in the close-out report, standing on
-        # its own: the consult's reasoning, the findings as tagged, the
-        # review file.
+        ps = load_state(slice_dir)["phases"]["1"]
+        assert ps["status"] == "merged"
+        assert (ps["review_rounds"], ps["executor_rounds"]) == (2, 2)
+        # no session decided it: the one consult is the completion check's
+        assert [p for role, p in r.prompts if role == "consult"
+                and "Review round" in p] == []
         report = entries_in_full(slice_dir)
         assert ("### E1 — P1 merged with unresolved review findings after r2"
                 in report)
-        assert "advisory only" in report
+        assert ("Review round 2 reported `issues`. From review round 2 on only "
+                "a Blocker finding tagged blocking on an anchor other than "
+                "`none` funds a fix round, and none of round 2's findings is "
+                "one.") in flat(report)
         assert "F1 [Major/blocking]: wrong branch on empty input" in report
         assert "F2 [Minor/advisory]: stale comment" in report
         assert "code_review_r2.md" in report
-        assert "**Provenance:** witnessed — consult 1 (review-funding, P1 r2)" in report
-        # The driver's stock consequence for a merge: the findings stand.
+        assert ("**Provenance:** witnessed — the driver's review rule, P1 r2; "
+                "the review verdict's findings list in state.json") in report
         assert ("**Consequence:** the findings listed above are in the merged "
                 "tree as the reviewer left them") in report
-        assert "**Disposition:**" not in report
-        # The consult named no `entries`: the wrap-up looks at the event.
         assert merge_event(slice_dir)["labels"] == dict.fromkeys(
             ("trigger", "impact", "signal"), "unknown")
-        fund = next(p for role, p in r.prompts
-                    if role == "consult" and "funding bar" in p)
-        assert "Review round 2" in fund and "fix_round" in fund
-        assert "harm the product" in fund
-        assert "close-out report" in fund and "cards" not in fund
+        log = (slice_dir / "log.txt").read_text()
+        assert "[P1] review round 2 funds no fix round — From review round 2" \
+            in log
 
 
-def test_review_funding_consult_can_fund_a_fix_round():
+def test_round_two_funds_a_fix_round_for_the_findings_that_clear_the_bar():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
-        script = [
-            V["exec_done"],
-            V["review_issues"], V["exec_done"],
-            V["review_issues"],
-            ("consult", {"outcome": "fix_round", "summary": "real"}),
-            V["exec_done"],
-            V["review_signoff"], *TAIL,
-        ]
+
+        def move_head(loop):
+            loop.fake_git.head = "head3fix00000"
+
+        script = [V["exec_done"], V["review_issues"], V["exec_done"],
+                  reviewed(MAJOR, BLOCKER, MINOR),
+                  ("code-writer", DONE, move_head),
+                  V["review_signoff"], *TAIL]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         assert run_to_exit(r) == 0
         assert not r.script
         state = load_state(slice_dir)
         ps = state["phases"]["1"]
         assert ps["status"] == "merged"
-        assert ps["review_rounds"] == 3 and ps["executor_rounds"] == 3
-        assert "### E" not in load_report(slice_dir)
+        assert (ps["review_rounds"], ps["executor_rounds"]) == (3, 3)
+        assert ps["funded"] == {"round": 2, "ids": ["F1"]}
+        assert "unfunded" not in ps
+        # the writer resolves the funded finding and no other
+        first_fix, second_fix = [flat(p) for role, p in r.prompts
+                                 if role == "code-writer"][1:]
+        assert "and resolve every finding tagged blocking." in first_fix
+        assert ("You are resolving review findings for phase P1 of slice "
+                "074_test_slice, those of review round 2. Review round 3 is "
+                "the last the loop funds a fix round from on its own") \
+            in second_fix
+        assert ("and resolve the findings this round is funded for, F1, and "
+                "no other. The review's other findings merge with the phase "
+                "as they stand") in second_fix
+        # the delta review verifies the funded finding alone
+        third = flat(reviews_of(r)[2])
+        assert third.startswith("Re-review phase P1")
+        assert ("Verify that each round-2 finding the fix round was funded "
+                "for (F1) is actually resolved") in third
+        assert "Round 2's other findings are not yours to verify" in third
+        # the fix round opens with the funded finding's own line
+        assert whys(state)["P1.code-3"] == "the empty input corrupts the row"
+        # what it did not fund is recorded when the phase merges
+        report = entries_in_full(slice_dir)
+        assert ("P1 merged with unresolved review findings of r2" in report)
+        assert ("Review round 2 reported `issues`. Review round 2 funded a fix "
+                "round for F1 alone") in flat(report)
+        assert "F2 [Major/blocking]: the limit contradicts R3" in report
+        assert "F3 [Minor/advisory]: stale comment" in report
+        assert "F1 [Blocker" not in report
+        log = (slice_dir / "log.txt").read_text()
+        assert "[P1] review round 2 funds a fix round for F1 alone" in log
 
 
-def test_review_budget_cap_forces_merge_or_bail():
+def test_the_last_round_asks_the_operator_and_fix_once_more_reviews_on():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
+        outputs = slice_dir / "phases" / "P1"
+
+        def write_review(loop):
+            (outputs / "code_review_r3.md").write_text("# Review r3\n")
+
         cap = run_loop.REVIEW_ROUND_CAP
-        script = [V["exec_done"], V["review_issues"], V["exec_done"]]
-        for _ in range(2, cap):
-            script += [V["review_issues"],
-                       ("consult", {"outcome": "fix_round", "summary": "f"}),
-                       V["exec_done"]]
-        script += [V["review_issues"],
-                   ("consult", {"outcome": "merge", "summary": "cap"}),
-                   *TAIL]
+        script = [V["exec_done"], V["review_issues"], V["exec_done"],
+                  reviewed(BLOCKER), V["exec_done"],
+                  (*reviewed(MAJOR, BLOCKER), write_review)]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
-        assert run_to_exit(r) == 0
+        assert run_to_exit(r) == 4
         assert not r.script
-        budget_prompt = next(p for role, p in r.prompts
-                             if role == "consult" and "exhausted" in p)
-        assert f"at most {cap}" not in budget_prompt  # budget shape, not bar
         state = load_state(slice_dir)
-        assert state["phases"]["1"]["review_rounds"] == cap
-        # the reviewer of every round, full or delta, and the writer of
-        # every fix round are told which review round of the cap it is
-        reviews = [flat(p) for p in reviews_of(r)]
-        assert len(reviews) == cap
-        for n, prompt in enumerate(reviews, 1):
-            assert f"(review round {n} of at most {cap})" in prompt, n
-        fixes = [flat(p) for role, p in r.prompts
-                 if role == "code-writer"][1:]
+        ps = state["phases"]["1"]
+        assert (ps["review_rounds"], ps["executor_rounds"]) == (cap, cap)
+        assert ps["review_question"] == {
+            "round": 3, "outcome": "issues", "findings": [MAJOR, BLOCKER]}
+        bail = json.loads((slice_dir / "bailout.json").read_text())
+        assert (bail["reason"], bail["phase"], bail["question"]) == (
+            "review_question", "1", True)
+        assert bail["attach"] == ["phases/P1/code_review_r3.md"]
+        assert bail["details"].startswith("Review round 3 is the last")
+        assert bail["details"].endswith(
+            "\n- F1: the empty input corrupts the row")
+        store = run_loop.asks.load(
+            run_loop.asks.store_of(bail["document"]))
+        [ask] = store["entries"]
+        assert ask["headline"] == "How P1 goes on after review round 3"
+        assert [o["label"] for o in ask["options"]] == [
+            "Fix once more", "Merge", "Stop the slice"]
+        assert store["context"] == [
+            "The run of slice 074 stopped in P1 on review findings only you "
+            "can rule on. Your answer goes into plan.md's rulings in your "
+            "words, and the run resumes where it stopped without reviewing "
+            "that round again: into the further fix round, or into the "
+            "merge. A slice you stop stays stopped."]
+        # every reviewer and every fix round was told the round and the cap
+        for n, prompt in enumerate(reviews_of(r), 1):
+            assert run_loop.reviewer_round_line(n) in flat(prompt), n
+        fixes = [flat(p) for role, p in r.prompts if role == "code-writer"][1:]
         assert len(fixes) == cap - 1
         for n, prompt in enumerate(fixes, 1):
             assert prompt.startswith(
                 "You are resolving review findings for phase P1 of slice "
-                f"074_test_slice, those of review round {n} of at most "
-                f"{cap}."), n
+                f"074_test_slice, those of review round {n}. "
+                + run_loop.writer_round_line(n)), n
+
+        # The operator answered "fix once more": the ruling's words are in
+        # the plan, and no `merge` line. The resume dispatches the writer
+        # for F1, never review round 3 again; round 4 reviews on.
+        r2 = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
+                                      *TAIL], resume=True, repo_root=repo)
+        r2.fake_git.branches.add("phase/074-P1")
+        assert run_to_exit(r2) == 0
+        assert not r2.script
+        assert [role for role, _ in r2.prompts][:2] == [
+            "code-writer", "code-reviewer"]
+        fix = flat(r2.prompts[0][1])
+        assert fix.startswith(
+            "You are resolving review findings for phase P1 of slice "
+            "074_test_slice, those of review round 3. The operator funded "
+            "this fix round after review round 3")
+        assert "the findings this round is funded for, F1, and no other" in fix
+        assert run_loop.reviewer_round_line(4) in flat(r2.prompts[1][1])
+        review = (outputs / "code_review_r3.md").read_text()
+        assert "## Operator ruling (post-round-3 review question)" in review
+        assert "The operator funded one further fix round." in review
+        state = load_state(slice_dir)
+        ps = state["phases"]["1"]
+        assert "review_question" not in ps and ps["status"] == "merged"
+        assert (ps["review_rounds"], ps["executor_rounds"]) == (4, 4)
+        assert ("[P1] the operator funded one further fix round after review "
+                "round 3; dispatching the writer") in (
+            slice_dir / "log.txt").read_text()
+        assert whys(state)["P1.code-4"] == run_loop.QUESTION_WHY
+        # the round's finding the operator did not fund merges recorded
+        report = entries_in_full(slice_dir)
+        assert "P1 merged with unresolved review findings of r3" in report
+        assert ("The operator funded one further fix round after review round "
+                "3 for F1 alone, and these findings do not clear the bar") \
+            in flat(report)
+        assert "F2 [Major/blocking]: the limit contradicts R3" in report
+
+
+def test_a_merge_ruling_answers_the_review_question_without_a_review():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        script = [V["exec_done"], reviewed(BLOCKER, outcome="critical")]
+        r = ScriptedLoop(slice_dir, script, repo_root=repo)
+        assert run_to_exit(r) == 4
+        ps = load_state(slice_dir)["phases"]["1"]
+        # a critical funds no fix round, even at round 1
+        assert (ps["review_rounds"], ps["executor_rounds"]) == (1, 1)
+        assert ps["review_question"]["round"] == 1
+        bail = json.loads((slice_dir / "bailout.json").read_text())
+        assert bail["attach"] == []      # no review file on disk
+        # The operator answered "merge": its machine-readable half is the
+        # `merge` line under `## Driver rulings`.
+        ruled_plan(slice_dir, "merge P1 — the premise holds; ship it")
+        r2 = ScriptedLoop(slice_dir, list(TAIL), resume=True, repo_root=repo)
+        r2.fake_git.branches.add("phase/074-P1")
+        assert run_to_exit(r2) == 0
+        assert not r2.script
+        assert "code-reviewer" not in [role for role, _ in r2.prompts]
+        assert "code-writer" not in [role for role, _ in r2.prompts]
+        ps = load_state(slice_dir)["phases"]["1"]
+        assert ps["status"] == "merged" and "review_question" not in ps
+        report = entries_in_full(slice_dir)
+        assert "P1 merged with unresolved review findings after r1" in report
+        assert ("Review round 1 reported `critical`. Review round 1 reported "
+                "`critical`: problems that put the phase's premise or the "
+                "slice in question, which a fix round of the loop's own does "
+                "not settle. The operator ruled that the phase merges with its "
+                "findings: `- merge P1 — the premise holds; ship it` under "
+                "plan.md's `## Driver rulings`.") in flat(report)
+        assert ("**Provenance:** witnessed — plan.md's `## Driver rulings`: "
+                "`- merge P1 — the premise holds; ship it`, P1 r1") in report
+        log = (slice_dir / "log.txt").read_text()
+        assert ("[P1] review round 1 merges with its findings, as `- merge P1 "
+                "— the premise holds; ship it` rules") in log
+
+
+def test_a_critical_answered_fix_once_more_goes_on_by_round_twos_rule():
+    """The same resume answers a critical at round 1 and a question at the
+    last round: one writer round for the findings named, then the next
+    review under its own round's rule — round 2's here, which funds a fix
+    round where round 4's would ask again."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r = ScriptedLoop(slice_dir, [V["exec_done"],
+                                     reviewed(MAJOR, outcome="critical")],
+                         repo_root=repo)
+        assert run_to_exit(r) == 4
+        r2 = ScriptedLoop(slice_dir, [
+            V["exec_done"], reviewed(BLOCKER), V["exec_done"],
+            V["review_signoff"], *TAIL], resume=True, repo_root=repo)
+        r2.fake_git.branches.add("phase/074-P1")
+        assert run_to_exit(r2) == 0
+        assert not r2.script
+        ruling_fix = flat(r2.prompts[0][1])
+        assert ("those of review round 1. Review round 3 is the last the loop "
+                "funds a fix round from on its own") in ruling_fix
+        assert "the findings this round is funded for, F2, and no other" \
+            in ruling_fix
+        ps = load_state(slice_dir)["phases"]["1"]
+        assert (ps["review_rounds"], ps["executor_rounds"]) == (3, 3)
+        assert ps["funded"] == {"round": 2, "ids": ["F1"]}
+        assert [(role, rnd) for role, _, rnd, *_ in r2.spawned
+                if role != "code-writer"][:2] == [
+            ("code-reviewer", 2), ("code-reviewer", 3)]
+
+
+def test_findings_unreadable_from_round_two_ask_the_operator():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        script = [V["exec_done"], V["review_issues"], V["exec_done"],
+                  V["review_issues"]]
+        r = ScriptedLoop(slice_dir, script, repo_root=repo)
+        assert run_to_exit(r) == 4
+        assert not r.script
+        bail = json.loads((slice_dir / "bailout.json").read_text())
+        assert bail["reason"] == "review_question"
+        assert ("Review round 2 reported `issues` with findings the driver "
+                "cannot read") in bail["details"]
+        ps = load_state(slice_dir)["phases"]["1"]
+        assert ps["review_question"] == {"round": 2, "outcome": "issues",
+                                         "findings": []}
+        # fix once more resolves every finding tagged blocking
+        r2 = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
+                                      *TAIL], resume=True, repo_root=repo)
+        r2.fake_git.branches.add("phase/074-P1")
+        assert run_to_exit(r2) == 0
+        assert "and resolve every finding tagged blocking." \
+            in flat(r2.prompts[0][1])
+
+
+def test_a_merge_ruling_standing_before_the_question_answers_it():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        ruled_plan(slice_dir, "merge P1 — merge it whatever the review says")
+        script = [V["exec_done"], V["review_issues"], V["exec_done"],
+                  reviewed(BLOCKER), V["exec_done"], reviewed(BLOCKER),
+                  *TAIL]
+        r = ScriptedLoop(slice_dir, script, repo_root=repo)
+        assert run_to_exit(r) == 0
+        assert not r.script
+        ps = load_state(slice_dir)["phases"]["1"]
+        assert ps["status"] == "merged" and "review_question" not in ps
+        assert "P1 merged with unresolved review findings after r3" \
+            in entries_in_full(slice_dir)
+        assert not (slice_dir / "bailout.json").exists()
+
+
+def test_a_merge_ruling_names_a_phase_of_the_plan():
+    text = ("## Driver rulings\n\n- merge P1 — ship it\n"
+            "- merge `P2a` — ship that too\n- merge 3 — no P\n"
+            "- merge P1 — again\n")
+    rulings, errors = parse_rulings(text)
+    assert [(r.kind, r.target, r.phase, r.why) for r in rulings] == [
+        ("merge", "P1", "1", "ship it"), ("merge", "P2a", "2a", "ship that too")]
+    assert [r.key for r in rulings] == ["merge P1", "merge P2a"]
+    joined = "\n".join(errors)
+    assert "`- merge 3 — no P` is not a driver ruling" in joined
+    assert "`- merge P<id> — <why>`" in joined
+    assert "`merge P1` is ruled twice" in joined
+    assert parse_rulings("## Driver rulings\n\n- prd ../A — go\n")[0][0].phase \
+        is None
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        ruled_plan(slice_dir, "merge P9 — no such phase")
+        r = ScriptedLoop(slice_dir, [], repo_root=repo)
+        phases, _ = run_loop.parse_plan(r.plan_path.read_text())
+        assert r._merge_ruling_errors(r.plan_path.read_text(), phases) == [
+            "driver ruling `merge P9`: the plan has no phase P9"]
+        assert r._merge_ruling("9") is not None
+        assert r._merge_ruling("1") is None
+        # a merge ruling is no target's: no gate, tool or sweep reads it
+        assert r._current_rulings() == []
+
+
+def test_a_resume_from_an_older_runs_review_rounds_follows_the_new_cap():
+    """A run begun when the cap was 5 resumes past round 3 without a crash:
+    the next round, or the one a crash interrupted, is ruled as any round
+    past the last one is. An interrupted review-funding consult is not
+    reattached — consults never are — so its round is reviewed again as the
+    next one."""
+    for in_flight, script, code in (
+            (None, [reviewed(MAJOR, BLOCKER)], 4),
+            (None, [reviewed(MAJOR), *TAIL], 0),
+            ({"phase": "1", "role": "code-reviewer", "round": 5,
+              "verdict_path": "elsewhere.json", "session": None},
+             [reviewed(BLOCKER)], 4),
+            ({"phase": "1", "role": "consult", "round": 3,
+              "site": "review-funding", "session": "sess-consult"},
+             [reviewed(MINOR), *TAIL], 0)):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, repo = make_slice(tmp)
+            state = resume_state(PROJECT)
+            state["phases"]["1"].update(review_rounds=4, executor_rounds=5,
+                                        reviewed_head="abc123")
+            state["consult_seq"] = 3
+            state["in_flight"] = in_flight
+            (slice_dir / "state.json").write_text(json.dumps(state))
+            r = ScriptedLoop(slice_dir, script, resume=True, repo_root=repo)
+            r.fake_git.branches.add("phase/074-P1")
+            assert run_to_exit(r) == code, in_flight
+            assert not r.script
+            ps = load_state(slice_dir)["phases"]["1"]
+            assert ps["review_rounds"] == 5
+            assert run_loop.reviewer_round_line(5) in flat(reviews_of(r)[0])
+            if code == 4:
+                assert ps["review_question"]["round"] == 5
+            else:
+                assert ps["status"] == "merged"
 
 
 def merge_event(slice_dir):
@@ -5384,148 +5795,6 @@ def merge_event(slice_dir):
     return next(e for e in json.loads(
         (slice_dir / "close-out.json").read_text())["entries"]
         if e["headline"].startswith("P1 merged with unresolved review findings"))
-
-
-def run_merge_with_entries(tmp, entries, strike_advisory=False):
-    """P1 merged by the round-2 funding consult over REVIEW_FINDINGS: the
-    reviewer enters its advisory F2 (I1, struck where `strike_advisory`),
-    the consult enters F1 (T1) and answers with `entries` as given (left
-    out where None). Returns the loop and the merge's event entry."""
-    slice_dir, repo = make_slice(tmp)
-
-    def reviewer_enters(loop):
-        run_loop.append_entry(loop.slice_dir, "improvement", "stale comment",
-                              "the reviewer's F2", consequence="c")
-        if strike_advisory:
-            run_loop.strike_entry(loop.slice_dir, "I1", "a duplicate")
-
-    def consult_enters(loop):
-        run_loop.append_entry(loop.slice_dir, "test-gap",
-                              "no test pins the empty input",
-                              "the review's F1", consequence="c")
-
-    consult = {"outcome": "merge", "summary": "sub-bar"}
-    if entries is not None:
-        consult["entries"] = entries
-    script = [
-        V["exec_done"],
-        V["review_issues"], V["exec_done"],
-        ("code-reviewer", {"outcome": "issues", "summary": "gaps",
-                           "findings": REVIEW_FINDINGS}, reviewer_enters),
-        ("consult", consult, consult_enters),
-        *TAIL,
-    ]
-    r = ScriptedLoop(slice_dir, script, repo_root=repo)
-    assert run_to_exit(r) == 0
-    assert not r.script
-    assert load_state(slice_dir)["phases"]["1"]["status"] == "merged"
-    return r, merge_event(slice_dir)
-
-
-def test_a_merge_whose_findings_are_each_a_live_entry_says_none():
-    """PilotApp slice 063: each unresolved finding was already an entry of
-    its own, so the merge's `unknown` event only had the wrap-up look at
-    them twice. Mapped to live entries, the event describes no problem."""
-    with tempfile.TemporaryDirectory() as tmp:
-        r, event = run_merge_with_entries(tmp, {"F1": "T1", "F2": "I1"})
-        assert event["consequence"] == (
-            "none — each finding is an entry of its own: F1 is T1, F2 is I1.")
-        assert event["labels"] == dict.fromkeys(
-            ("trigger", "impact", "signal"), "none")
-        # body and provenance as before
-        shown = entries_in_full(r.slice_dir)
-        assert "F1 [Major/blocking]: wrong branch on empty input" in shown
-        assert "code_review_r2.md" in shown
-        assert ("**Provenance:** witnessed — consult 1 (review-funding, P1 r2)"
-                in shown)
-        assert "no live close-out entry named" not in (
-            r.slice_dir / "log.txt").read_text()
-
-
-def test_a_merge_with_a_finding_no_live_entry_carries_keeps_the_stock_line():
-    stock = ("the findings listed above are in the merged tree as the "
-             "reviewer left them; nothing later in the run acts on them.")
-    cases = [
-        ({"F1": "T1"}, False, "F2"),                       # F2 not named
-        ({"F1": "T1", "F2": "I9"}, False, "F2"),           # no such entry
-        ({"F1": "T1", "F2": "I1"}, True, "F2"),            # I1 struck
-        ({"F1": ["T1"], "F2": "I1"}, False, "F1"),         # not a string
-        ("F1 is T1, F2 is I1", False, "F1, F2"),           # not a map
-    ]
-    for entries, struck, unmapped in cases:
-        with tempfile.TemporaryDirectory() as tmp:
-            r, event = run_merge_with_entries(tmp, entries,
-                                              strike_advisory=struck)
-            assert event["consequence"] == stock, entries
-            assert event["labels"] == dict.fromkeys(
-                ("trigger", "impact", "signal"), "unknown"), entries
-            log = (r.slice_dir / "log.txt").read_text()
-            assert (f"[P1] merge: no live close-out entry named for {unmapped} "
-                    "— the stock consequence stands") in log, entries
-
-
-def test_both_review_consults_ask_a_merge_for_the_entries_of_its_findings():
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        cap = run_loop.REVIEW_ROUND_CAP
-        script = [V["exec_done"], V["review_issues"], V["exec_done"]]
-        for _ in range(2, cap):
-            script += [V["review_issues"],
-                       ("consult", {"outcome": "fix_round", "summary": "f"}),
-                       V["exec_done"]]
-        script += [V["review_issues"],
-                   ("consult", {"outcome": "merge", "summary": "cap"}),
-                   *TAIL]
-        r = ScriptedLoop(slice_dir, script, repo_root=repo)
-        assert run_to_exit(r) == 0
-        fund = next(p for role, p in r.prompts
-                    if role == "consult" and "funding bar" in p)
-        budget = next(p for role, p in r.prompts
-                      if role == "consult" and "exhausted" in p)
-        for prompt in (fund, budget):
-            merge = next(line for line in prompt.splitlines()
-                         if line.startswith("- `merge` —"))
-            assert "`entries` map" in merge
-            assert '`{"F1": "T1", "F2": "I2"}`' in merge
-            assert "`append` any finding no entry carries yet" in merge
-
-
-def test_prose_only_fix_range_bumps_the_bar():
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-
-        def move_head(loop):
-            loop.fake_git.head = "head2fix00000"
-
-        script = [
-            V["exec_done"],
-            V["review_issues"],
-            ("code-writer", {"outcome": "done", "summary": "fixed"},
-             move_head),
-            V["review_issues"],          # delta round → prose-only fix range
-            ("consult", {"outcome": "merge", "summary": "prose"}),
-            *TAIL,
-        ]
-        r = ScriptedLoop(slice_dir, script, repo_root=repo)
-        r.fake_git.diff_files = "docs/notes.md\ncontroller/tests/test_x.py"
-        assert run_to_exit(r) == 0
-        fund = next(p for role, p in r.prompts
-                    if role == "consult" and "funding bar" in p)
-        assert "touched no production code" in fund
-        assert "Blocker-grade harm" in fund  # round 2 + prose bump → round-3 bar
-
-
-def test_production_paths_classification():
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        r = ScriptedLoop(slice_dir, [], repo_root=repo)
-        r.fake_git.diff_files = "\n".join([
-            "controller/app/api.py", "docs/design.md", "manual/page.md",
-            "worker/foo_test.go", "controller/tests/test_api.py",
-            "worker/cmd/main.go",
-        ])
-        prod = r._production_paths("a..b", Path(repo))
-        assert prod == ["controller/app/api.py", "worker/cmd/main.go"]
 
 
 # The reviewer's machine-readable findings (id/severity/impact/category/
@@ -12612,26 +12881,15 @@ def test_a_reattached_test_round_keeps_one_record_and_takes_its_commits():
              "commits": reported(repo, SHA_A)}]
 
 
-def test_the_completion_consult_alone_is_asked_for_the_commits_it_made():
+def test_the_completion_consult_is_asked_for_the_commits_it_made():
     """The completion consult works on the base branches: its prompt asks
-    for `commits`, and its round is a record. The review-funding consult's
-    JSON block renders as it always did, and its round is none."""
+    for `commits`, and its round is a record."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
-        script = [
-            V["exec_done"],
-            V["review_issues"], V["exec_done"],
-            ("code-reviewer", {"outcome": "issues", "summary": "gaps",
-                               "findings": REVIEW_FINDINGS}),
-            ("consult", {"outcome": "merge", "summary": "advisory only"}),
-            *TAIL,
-        ]
+        script = [V["exec_done"], V["review_signoff"], *TAIL]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         assert run_to_exit(r) == 0
-        funding, completion = [p for role, p in r.prompts if role == "consult"]
-        assert ('    "why": "<one line>", "debrief": "<your debrief>"}\n'
-                "`why` is the line") in funding
-        assert '"commits"' not in funding and "`commits`" not in funding
+        [completion] = [p for role, p in r.prompts if role == "consult"]
         assert ('    "why": "<one line>",\n'
                 '    "commits": [{"repo": "<the repo\'s path>", "sha": '
                 '"<its full sha>"}],\n'
@@ -12642,8 +12900,9 @@ def test_the_completion_consult_alone_is_asked_for_the_commits_it_made():
                 "credits you with these commits and no other: other sessions "
                 "commit to the same trees, and nothing else tells yours from "
                 "theirs. `why` is the line") in flat(completion)
+        assert "Phase: P" not in completion
         assert [(rec["role"], rec["round"]) for rec in load_state(
-            slice_dir)["base_dispatches"]] == [("consult", 2),
+            slice_dir)["base_dispatches"]] == [("consult", 1),
                                                ("test-agent", 1)]
 
 
@@ -17087,6 +17346,33 @@ def test_dry_run_prints_the_rulings():
         assert "driver ruling `prd ../Nope`" in err.getvalue()
 
 
+def test_dry_run_prints_a_merge_ruling_and_refuses_one_naming_no_phase():
+    for rulings, code in ((["merge P1 — ship it"], None),
+                          (["merge P1 — ship it", "merge P9 — gone"], 2)):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = dry_run_repo(tmp)
+            slice_dir, _ = make_slice(tmp, repo=False)
+            ruled_plan(slice_dir, *rulings)
+            loop = RunLoop(slice_dir, resume=False)
+            loop.repo_root = root
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), \
+                    contextlib.redirect_stderr(err):
+                try:
+                    run_loop.cmd_dry_run(loop)
+                except SystemExit as e:
+                    assert e.code == code, rulings
+                else:
+                    assert code is None, rulings
+            text = out.getvalue()
+            assert ("  ruling  merge P1  merges with its review findings where "
+                    "its review would ask: ship it") in text
+            if code:
+                assert "  ruling  merge P9  INVALID: no such phase: gone" in text
+                assert ("driver ruling `merge P9`: the plan has no phase P9"
+                        in err.getvalue())
+
+
 # -- GitHub repo targets (AIWF-22) ---------------------------------------------
 #
 # `Target: github:<owner>/<repo>` is cloned into the scratch root and is a
@@ -20202,11 +20488,11 @@ def whys(state):
     return {s["code"]: s["why"] for s in state["progress"] if "why" in s}
 
 
-def test_a_fix_rounds_why_is_the_findings_or_the_ruling_that_funded_it():
+def test_a_fix_rounds_why_is_the_findings_that_funded_it():
     findings = [dict(REVIEW_FINDINGS[0], summary="wrong branch on empty "
                      "input."),
                 REVIEW_FINDINGS[1],
-                dict(REVIEW_FINDINGS[0], id="F3",
+                dict(REVIEW_FINDINGS[0], id="F3", severity="Blocker",
                      summary="the migration drops the index")]
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp, phases=[("1", "First")])
@@ -20214,14 +20500,8 @@ def test_a_fix_rounds_why_is_the_findings_or_the_ruling_that_funded_it():
                                     "findings": findings})
         script = [V["exec_done"],
                   issues, V["exec_done"],               # round 1: automatic
-                  issues, ("consult", {"outcome": "fix_round",
-                                       "summary": "real",
-                                       "why": "The empty input still takes "
-                                              "the wrong branch"}),
-                  V["exec_done"],
-                  issues, ("consult", {"outcome": "fix_round",
-                                       "summary": "real", "why": " \n"}),
-                  V["exec_done"], V["review_signoff"], *TAIL]
+                  issues, V["exec_done"],               # round 2: F3 alone
+                  V["review_signoff"], *TAIL]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         assert run_to_exit(r) == 0
         assert not r.script
@@ -20230,14 +20510,11 @@ def test_a_fix_rounds_why_is_the_findings_or_the_ruling_that_funded_it():
             # the blocking findings' own summaries, the advisory one left out
             "P1.code-2": "wrong branch on empty input; the migration drops "
                          "the index",
-            # the consult's line, and where it gave none, the findings it
-            # funded
-            "P1.code-3": "The empty input still takes the wrong branch",
-            "P1.code-4": "wrong branch on empty input; the migration drops "
-                         "the index"}
-        consult = next(p for role, p in r.prompts if role == "consult")
-        assert '"why": "<one line>"' in consult
-        assert "Leave it out where your ruling starts no round." in consult
+            # the findings round 2 funded, and no other
+            "P1.code-3": "the migration drops the index"}
+        assert run_loop.review_why({"outcome": "issues", "findings": findings},
+                                   ("F1", "F2")) \
+            == "wrong branch on empty input; stale comment"
 
 
 def test_a_why_is_one_line_cut_at_pilots_limit_before_it_is_kept():
@@ -20418,22 +20695,22 @@ def test_the_round_a_resume_starts_follows_the_stop():
         assert whys(state) == {"P1.code-2": "wrong branch on empty input"}
         assert not state["why_next"]
     with tempfile.TemporaryDirectory() as tmp:
-        # a consult's stop after a review: the review the resume starts
-        # opens a round of its own
+        # the driver's own question after a review: the fix round the
+        # answer funds takes it up
         slice_dir, repo = make_slice(tmp, phases=[("1", "First")])
         r = ScriptedLoop(slice_dir, [
             V["exec_done"], V["review_issues"], V["exec_done"],
-            V["review_issues"], ("consult", {"outcome": "bail",
-                                             "summary": "stop"})],
-            repo_root=repo)
-        assert run_to_exit(r) == 3
-        r = ScriptedLoop(slice_dir, [V["review_signoff"], *TAIL],
-                         resume=True, repo_root=repo)
+            V["review_issues"]], repo_root=repo)
+        assert run_to_exit(r) == 4
+        assert load_state(slice_dir)["why_next"] == {
+            "P1": run_loop.QUESTION_WHY}
+        r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
+                                     *TAIL], resume=True, repo_root=repo)
         r.fake_git.branches.add("phase/074-P1")
         assert run_to_exit(r) == 0
         assert whys(load_state(slice_dir)) == {
             "P1.code-2": "The reviewer found blocking issues",
-            "P1.review-3": "Resumed after the run stopped: consult bail"}
+            "P1.code-3": run_loop.QUESTION_WHY}
 
 
 def test_the_whys_of_a_review_and_a_stop_in_the_loops_words():
@@ -22275,7 +22552,7 @@ def test_every_role_the_run_dispatches_is_asked_for_its_debrief():
 
 
 def test_each_dispatch_is_an_entry_of_its_own_in_the_order_dispatched():
-    findings = [REVIEW_FINDINGS[0]]
+    findings = [dict(REVIEW_FINDINGS[0], severity="Blocker")]
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp, phases=[("1", "First phase")])
         plant_waiting(slice_dir)
@@ -22289,10 +22566,6 @@ def test_each_dispatch_is_an_entry_of_its_own_in_the_order_dispatched():
                              "debrief": "Fair catch."}),
             ("code-reviewer", {"outcome": "issues", "summary": "again",
                                "findings": findings}),
-            ("consult", {"outcome": "fix_round", "summary": "fund it",
-                         "why": "The empty input still takes the wrong "
-                                "branch",
-                         "debrief": "Worth one more round."}),
             ("code-writer", {"outcome": "done", "summary": "fixed again",
                              "debrief": "Done now."}),
             ("code-reviewer", {"outcome": "signoff", "summary": "ok",
@@ -22317,9 +22590,8 @@ def test_each_dispatch_is_an_entry_of_its_own_in_the_order_dispatched():
             (phase, 2, "Code writer", "Fair catch.", None,
              "wrong branch on empty input"),
             (phase, 2, "Code reviewer", None, None, None),
-            (phase, 2, "Review consult", "Worth one more round.", None, None),
             (phase, 3, "Code writer", "Done now.", None,
-             "The empty input still takes the wrong branch"),
+             "wrong branch on empty input"),
             (phase, 3, "Code reviewer", "Clean.", None, None),
             ("Completion check", 1, "Gate sweep", None, True, None),
             ("Completion check", 1, "Completion consult", "It felt done.",
@@ -22329,9 +22601,9 @@ def test_each_dispatch_is_an_entry_of_its_own_in_the_order_dispatched():
             ("Wrap-up", 1, "Wrap-up", "Quiet one.", None, None)]
         entries = run_loop.debrief.read(slice_dir / run_loop.debrief.RUN_FILE)
         assert all(isinstance(e["duration"], int) for e in entries)
-        assert [e["step"] for e in entries][:7] == [
+        assert [e["step"] for e in entries][:6] == [
             "P1.code", "P1.review", "P1.code-2", "P1.review-2",
-            "P1.review-2", "P1.code-3", "P1.review-3"]
+            "P1.code-3", "P1.review-3"]
         # never a field of the history row
         state = load_state(slice_dir)
         assert not any("debrief" in row for row in state["history"])
@@ -24002,9 +24274,7 @@ def test_every_history_row_says_when_it_began_and_what_ran_it():
                   FIXER_ISSUES,                        # the red's fixer
                   V["exec_done"],                      # gate-fix
                   V["review_issues"], V["exec_done"],  # review-fix
-                  V["review_issues"],
-                  ("consult", {"outcome": "fix_round", "summary": "real"}),
-                  V["exec_done"],                      # review-fix
+                  reviewed(BLOCKER), V["exec_done"],   # review-fix
                   V["review_signoff"], *TAIL]
         r = SpawningGateLoop(slice_dir, script, repo_root=repo,
                              gate_rcs=[1, 1, 0])
@@ -24039,7 +24309,7 @@ def test_every_history_row_says_when_it_began_and_what_ran_it():
         [fixer] = rows_of(slice_dir, "test-fixer")
         assert (fixer["phase"], fixer["round"]) == ("1", 1)
         assert [h["site"] for h in rows_of(slice_dir, "consult")] == [
-            "review-funding", "completion"]
+            "completion"]
         # a row no agent produced: the driver's gates and its sweep
         for role in ("gate", "sweep"):
             rows = rows_of(slice_dir, role)
@@ -24048,26 +24318,6 @@ def test_every_history_row_says_when_it_began_and_what_ran_it():
                 assert row["model"] is None and row["effort"] is None
                 assert "kind" not in row and "site" not in row
                 assert iso(row["started_at"]) <= iso(row["ts"])
-
-
-def test_a_review_budget_consult_row_names_its_site():
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        cap = run_loop.REVIEW_ROUND_CAP
-        script = [V["exec_done"], V["review_issues"], V["exec_done"]]
-        for _ in range(2, cap):
-            script += [V["review_issues"],
-                       ("consult", {"outcome": "fix_round", "summary": "f"}),
-                       V["exec_done"]]
-        script += [V["review_issues"],
-                   ("consult", {"outcome": "merge", "summary": "enough"}),
-                   *TAIL]
-        r = SpawningLoop(slice_dir, script, repo_root=repo)
-        with patched(run_loop, run_kc_session=r.run_kc_session):
-            assert run_to_exit(r) == 0
-        sites = [h["site"] for h in rows_of(slice_dir, "consult")]
-        assert sites == ["review-funding"] * (cap - 2) + [
-            "review-budget", "completion"]
 
 
 def test_the_writer_round_after_a_ruled_review_question_is_a_ruling():
@@ -24095,6 +24345,22 @@ def test_the_writer_round_after_a_ruled_review_question_is_a_ruling():
         assert [(h["kind"], h["outcome"])
                 for h in rows_of(slice_dir, "code-writer")] == [
             ("first", "done"), ("review-fix", "question"), ("ruling", "done")]
+    # the writer round the operator funds after the driver's own question
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r = SpawningLoop(slice_dir, [V["exec_done"],
+                                     reviewed(BLOCKER, outcome="critical")],
+                         repo_root=repo)
+        with patched(run_loop, run_kc_session=r.run_kc_session):
+            assert run_to_exit(r) == 4
+        r2 = SpawningLoop(slice_dir, [V["exec_done"], V["review_signoff"],
+                                      *TAIL], resume=True, repo_root=repo)
+        r2.fake_git.branches.add("phase/074-P1")
+        with patched(run_loop, run_kc_session=r2.run_kc_session):
+            assert run_to_exit(r2) == 0
+        assert [(h["kind"], h["outcome"])
+                for h in rows_of(slice_dir, "code-writer")] == [
+            ("first", "done"), ("ruling", "done")]
 
 
 def test_a_reattached_round_keeps_when_it_began_its_kind_and_its_model():

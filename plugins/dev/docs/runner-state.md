@@ -174,6 +174,11 @@ code-writer dispatch of the phase says it), `review_set_start` and `review_set_a
 more than one commit for a clone — what the reviewer is pointed past), `operator_question` and
 `run_action` (a writer's `question` or `action` at the review stage, so the resume goes straight
 back to a writer round with the ruling or the paste-back, the review file saying which),
+`review_question` (the driver's own question after a review round, its `round`, `outcome` and
+`findings`, so the resume goes to the further fix round or the merge without reviewing that
+round again), `funded` (the `round` and `ids` a fix round from round 2 on is funded for) and
+`unfunded` (the findings of a round that funded others, each with its `round`, `outcome`,
+`findings` and `why`, entered in the close-out report when the phase merges),
 `rebase_requested` (set when a merge-time rebase bails `blocked` and hands the
 rebase to the operator — `base`, `from` (the branch head it asked to rebase), `ts`; cleared when
 the resume takes the rebased branch, and at the merge), `set_aside` (what a resume set aside
@@ -216,10 +221,11 @@ records `started_at`, when the round or the driver's own work began (`ts` is whe
 `plugin_version`, the plugin the process that wrote the row runs, which a resume may make a later
 one than the state's own `plugin_version`, the run's first; `model` and `effort`, what the round
 was dispatched on, null on a row no agent produced (every gate and sweep row); a consult row its
-`site`, `review-funding`, `review-budget` or `completion`; and a code-writer row its round's
+`site`, `completion` (a run from before the review's funding became the driver's rule also
+holds `review-funding` and `review-budget` rows); and a code-writer row its round's
 `kind`: `first`, the phase's opening round (again on the round resumed after the writer's
 question), `gate-fix`, `review-fix`, or `ruling`, the round after the operator ruled on a question
-the writer raised in review. A wrap-up row's `kind` is `first`, or `fixes` in the fixes pass. A
+the writer raised in review, or funded one further fix round on the driver's review question. A wrap-up row's `kind` is `first`, or `fixes` in the fixes pass. A
 reattached round's row takes all of them from the interrupted round's `in_flight`. A row written
 before 0.10.80 has none of them. A wrap-up row carries the id lists of its
 verdict. A code-reviewer row additionally carries the verdict's `findings` list (id, severity,
@@ -411,6 +417,7 @@ document; `wait` prints each as an `attach:` line.
 |---|:-:|---|
 | `operator_question` | ✓ | an executor or the doc-writer returned `question` |
 | `run_action` | ✓ | an executor or the test agent returned `action`: a stop on an act outside the run, its document an `action` ([run-loop.md](run-loop.md) § The per-phase round) |
+| `review_question` | ✓ | a review round's verdict that the driver's rule sends to the operator: a finding that clears the bar at round 3 or later, a `critical` at any round, or from round 2 findings it cannot read; its document a decision between one further fix round, the merge and the stop, the review attached ([run-loop.md](run-loop.md) § The per-phase round) |
 | `plan_doc` | ✓ | the plan doc is broken and no session could fix it on a nudge |
 | `plan_unreadable` | – | `plan.md` cannot be read at all (the details give the OS error) |
 | `generation_exhausted` | ✓ | a third follow-up generation of appended work is pending |

@@ -102,13 +102,16 @@ findings in the grounding sample (`docs/research/interventions.md`; **measured**
 v0.4.5's pair B1 + B4.
 *Stated in:* `agents/code-writer.md` rule 6; `agents/code-reviewer.md` rule 4.
 
-**From round 2 a consult funds the next round against a bar that rises.** Round 1's fix is
-automatic; later rounds are bought by a fresh consult judging the findings blocking-only, then
-Blocker-only, then critical-only; backstop cap 5.
+**From round 2 a rule funds the next round, and round 3 is the last.** Round 1's fix is
+automatic; round 2 funds only a Blocker tagged blocking on an anchor; what still clears that bar
+at round 3, and a `critical` at any round, goes to the operator.
 *Origin:* the previous scheme — a cap of 3 extendable by two grants — came from slice 082, where a
 finding raised in the final round had its fix written but never re-reviewed and 4 of the slice's
 11 tasks shipped a real defect (2026-07-16 entry; **measured**). v0.3.0 replaced the grants with
-the consult so the decision to spend is made against the findings, not a counter.
+the consult so the decision to spend is made against the findings, not a counter. 0.10.140 put
+the consult's bar in code: the bar already rose by tier in its prompt, the failure-first fix round
+already refutes a finding that cannot be made to fail, and the consult was a reviewer of the
+reviewer (`docs/research/unhobbling-read-2026-12-11.md`, H2).
 *Stated in:* `run-loop.md` § The per-phase round.
 
 **The generation bar.** The completion consult's first follow-up generation appends only work the

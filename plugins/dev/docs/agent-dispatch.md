@@ -136,8 +136,9 @@ prompt of the role it binds, with what happens at the cap:
 
 - the code-writer's gate-fix round and the test-fixer's first take of a red gate say which
   gate-fix round this is of three, and that a gate still red after the last stops the run;
-- the code-reviewer's dispatch says which review round this is of at most how many, and the
-  writer's fix round names the review round it answers the same way;
+- the code-reviewer's dispatch says which review round this is of three, which findings fund a
+  fix round at each, and what goes to the operator; the writer's fix round names the review
+  round it answers and says what a finding still found at the last round comes to;
 - the test-agent's dispatch, where the project pushes, says that the driver checks every repo
   the slice committed to is on origin, nudges at most twice, and then stops the run; each push
   nudge says which it is;
