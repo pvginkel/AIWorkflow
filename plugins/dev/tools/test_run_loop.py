@@ -9219,9 +9219,13 @@ def test_a_flake_the_test_fixer_settles_is_swept_again_and_appends_no_phase():
         assert FLAKE[1]["summary"] in fixer
         # the commits it made are the ones the doc diff credits it with
         assert f'"commits": [{{"repo": "{repo}",' in fixer
-        assert ("`clean` only with your fix committed. `commits` is `[]` "
-                "where you committed nothing; the doc phase credits you with "
-                "these commits and no other.") in flat(fixer)
+        assert "`clean` only with your fix committed." in flat(fixer)
+        assert ("`commits` is `[]` where you committed nothing; the doc "
+                "phase credits you with these commits and no other.") \
+            in flat(fixer)
+        # where the measurement put the red is the verdict's to say
+        assert ('"placed": "before_slice" | "in_slice" | "unplaced"'
+                in fixer)
         assert f"`kc project test --project {PROJECT}`, run in {repo}" in fixer
         assert str(slice_dir / "sweeps" / "r1" / f"repo_{PROJECT}_test.log") \
             in fixer
@@ -9356,6 +9360,144 @@ def test_a_noted_flake_is_red_again_on_a_commit_nobody_judged():
                               "commits": {str(repo): "abc123"}}) == []
         assert r._flake_rows({"results": [row],
                               "commits": {str(repo): "def456"}}) == [row]
+
+
+# -- a flake the fixer places in the slice owes a phase (AIWF-294) -----------
+#
+# PilotApp slice 039: the consult ruled a product regression a flake, the
+# fixer named the product side and handed back `issues`, and the card it
+# became let the branch go out red. The fixer's measurement now routes it:
+# placed in the slice, the row stays red and a fresh consult appends a phase.
+
+IN_SLICE = ("test-fixer", {"outcome": "issues", "placed": "in_slice",
+                           "summary": "red 6 of 10 on main, 0 of 10 on "
+                                      "base123: P1's pool deadlocks"})
+
+
+def fixes_in_p2(loop):
+    """The appended phase's effect: its merge moves HEAD and the suite is
+    green on it."""
+    loop.fake_git.head = "p2fix9"
+    loop.sweep_reds.discard((PROJECT, "test"))
+
+
+def test_a_flake_the_fixer_places_in_the_slice_goes_to_a_fresh_consult():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        script = [V["exec_done"], FLAKE, IN_SLICE,
+                  ("consult", {"outcome": "appended", "summary": "deadlock"},
+                   append_phase("2", "The pool deadlock")),
+                  (*V["exec_done"], fixes_in_p2), V["review_signoff"],
+                  *TAIL]
+        r = ScriptedLoop(slice_dir, script, repo_root=repo,
+                         sweep_reds={(PROJECT, "test")})
+        assert run_to_exit(r) == 0
+        assert not r.script
+        assert [role for role, *_ in r.spawned] == [
+            "code-writer", "consult", "test-fixer", "consult", "code-writer",
+            "code-reviewer", "consult", "test-agent", "doc-writer"]
+        state = load_state(slice_dir)
+        [rec] = state["flakes"]
+        assert (rec["placed"], rec["settled"], rec.get("entry")) \
+            == ("in_slice", False, None)
+        assert state["generation"] == 1, "the fresh consult's append spends one"
+        assert state["phases"]["2"]["status"] == "merged"
+        assert not (slice_dir / "close-out.json").exists() \
+            or not json.loads((slice_dir / "close-out.json").read_text())[
+                "entries"], "no card for the slice's own red"
+        # the fresh consult is handed the measurement, the row red, and no
+        # `flake` to answer
+        fresh = [p for role, p in r.prompts if role == "consult"][1]
+        flat_fresh = flat(fresh)
+        assert f"{PROJECT} test → RED" in fresh
+        assert "an unsettled flake" not in fresh
+        assert "- `flake` — " not in fresh
+        assert ("the test-fixer's measurement (r1, "
+                f"{slice_dir / 'test_fixer_result_r1.json'}): red in this "
+                f"slice's work — {IN_SLICE[1]['summary']}") in fresh
+        assert ("It is the slice's bug, not a flake, and owes a phase"
+                in flat_fresh)
+        assert "append a phase that fixes it" in flat_fresh
+        log = (slice_dir / "log.txt").read_text()
+        assert ("measured red in this slice's work — no flake and no card; "
+                "the row stays red and owes a phase") in log
+        assert (f"the test-fixer measured {repo.name}/{PROJECT} red in this "
+                "slice's work — the consult's `flake` is dropped") in log
+
+
+def test_a_flake_the_fixer_places_before_the_slice_is_still_a_card():
+    for placed in ("before_slice", "unplaced", "elsewhere"):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, repo = make_slice(tmp)
+            script = [V["exec_done"], FLAKE,
+                      ("test-fixer", {"outcome": "issues", "placed": placed,
+                                      "summary": "red on both trees"}),
+                      V["review_signoff"], V["test_clean"], V["doc_done"]]
+            r = ScriptedLoop(slice_dir, script, repo_root=repo,
+                             sweep_reds={(PROJECT, "test")})
+            assert run_to_exit(r) == 0
+            assert not r.script
+            assert r.spawned[3][0] == "code-reviewer", "no fresh consult"
+            [rec] = load_state(slice_dir)["flakes"]
+            assert rec["placed"] == ("unplaced" if placed == "elsewhere"
+                                     else placed)
+            assert rec["entry"] == "B1"
+            _, route = flake_entry(slice_dir)
+            assert route == "card:author"
+            test_prompt = next(p for role, p in r.prompts
+                               if role == "test-agent")
+            assert "RED, an unsettled flake (close-out B1)" in test_prompt
+            assert "the test-fixer's measurement" not in test_prompt
+
+
+def test_a_suite_placed_in_the_slice_is_never_a_flake_again():
+    """The measurement holds for the run, not for one commit: a later red
+    of that suite is still a red, and `flake` is not offered on it."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r = ScriptedLoop(slice_dir, [], repo_root=repo)
+        row = {"repo": str(repo), "component": PROJECT, "verb": "test",
+               "outcome": "red", "green": False, "log": "t.log",
+               "duration_s": 1}
+        r.state = {"flakes": [{"repo": str(repo), "component": PROJECT,
+                               "consult": 1, "sweep": 1, "round": 1,
+                               "outcome": "issues", "placed": "in_slice",
+                               "settled": False, "head": "abc123"}]}
+        for head in ("abc123", "def456"):
+            commits = {str(repo): head}
+            assert r._ruled_rows([row], commits) == [("red", None)]
+            assert r._flake_rows({"results": [row], "commits": commits}) == []
+
+
+def test_a_resume_after_an_in_slice_placement_goes_to_the_fresh_consult():
+    def killed(loop):
+        raise KeyboardInterrupt
+
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r1 = ScriptedLoop(slice_dir, [V["exec_done"], FLAKE, IN_SLICE,
+                                      ("consult", {"outcome": "bail",
+                                                   "summary": "-"}, killed)],
+                          repo_root=repo, sweep_reds={(PROJECT, "test")})
+        with contextlib.redirect_stderr(io.StringIO()):
+            assert run_to_exit(r1) == 130
+        state = load_state(slice_dir)
+        assert "consult_complete" not in state
+        assert state["flakes"][0]["placed"] == "in_slice"
+
+        r = ScriptedLoop(slice_dir, [
+            ("consult", {"outcome": "appended", "summary": "deadlock"},
+             append_phase("2", "The pool deadlock")),
+            (*V["exec_done"], fixes_in_p2), V["review_signoff"], *TAIL],
+            resume=True, repo_root=repo, sweep_reds={(PROJECT, "test")})
+        assert run_to_exit(r) == 0
+        assert not r.script
+        assert [role for role, *_ in r.spawned][:2] == ["consult",
+                                                        "code-writer"]
+        assert "test-fixer" not in [role for role, *_ in r.spawned]
+        fresh = next(p for role, p in r.prompts if role == "consult")
+        assert "- `flake` — " not in fresh
+        assert IN_SLICE[1]["summary"] in fresh
 
 
 def test_a_resume_mid_fixer_dispatches_its_round_and_no_consult():

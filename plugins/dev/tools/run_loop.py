@@ -4812,17 +4812,20 @@ no exception.\
 """
 
 # Appended to the completion consult's sweep block, and `flake` offered, when
-# every RED row is a `test` row (AIWF-141): PilotApp slice 027's consult
-# diagnosed a test race and appended P9 for it — two writer and review rounds
-# and a second sweep, 72 minutes, for what the test-fixer is for.
+# every RED row is a `test` row and none is in a suite the test-fixer placed
+# in the slice (AIWF-141, AIWF-294): PilotApp slice 027's consult diagnosed a
+# test race and appended P9 for it — two writer and review rounds and a
+# second sweep, 72 minutes, for what the test-fixer is for.
 SWEEP_FLAKE_ROUTE = """\
 A RED test row whose red is a flake or a test race — the tests' own timing,
 order or shared state, not the product — owes no phase. Where every RED row
-is one, answer `flake`: the driver hands each to the test-fixer to make those
-tests deterministic, sweeps again, and goes on as after `complete`. A flake
-the fixer cannot settle becomes a card request in the close-out report,
-never a phase. A red the product causes is no flake, however intermittent:
-it owes a phase.
+is one, answer `flake`: the driver hands each to the test-fixer, which
+measures the red before it edits. A red it places before the slice it makes
+deterministic, and the driver sweeps again and goes on as after `complete`;
+one it cannot settle there, or cannot place, becomes a card request in the
+close-out report. A red it places in this slice's work comes back to a fresh
+consult as a red that owes a phase, its measurement under the row. A red the
+product causes is no flake, however intermittent: it owes a phase.
 
 A red that begins at a phase of this slice — tests that passed before it
 and fail after it, at any rate — is that phase's bug until a measurement
@@ -4938,6 +4941,21 @@ entry named beside it asks for its card. It does not block the push: those
 tests failing again are that flake, not a finding and not a phase.\
 """
 
+# Appended to the stance when a RED row is in a suite the test-fixer measured
+# as the slice's own after a `flake` (AIWF-294), so the consult routes it as
+# the product's red it is. PilotApp slice 039's consult ruled a product
+# regression a flake, the fixer traced it to the product and handed back
+# `issues`, and the red went to a card request that was never filed while
+# the branch went out with the bug.
+SWEEP_IN_SLICE_NOTE = """\
+A RED row with the test-fixer's measurement under it is one the completion
+consult judged a flake and the measurement put in this slice's work: its
+tests fail on this tree and pass, or fail far less often, on the commit
+before the slice. It is the slice's bug, not a flake, and owes a phase as
+any red the product causes does; `flake` is no answer for it. The
+measurement is that phase's brief.\
+"""
+
 SWEEP_STANCE_NONE = """\
 Nothing ran — no swept repo carries a kc manifest, or no swept component
 defines a lint, build or test statement — so treat the tree's
@@ -4949,7 +4967,8 @@ lint/build/test state as unverified.\
 # consult's reasoning is no measurement: slice 039's consult ruled a product
 # regression "a flake or a test race", and on that brief the fixer edited
 # after 13 seconds, raised one spec's waits from 10 to 30 seconds and left
-# the commit on the base branch when it handed back `issues`. `{before}` is
+# the commit on the base branch when it handed back `issues`. Its verdict's
+# `placed` routes the red (`_settle_flake`, AIWF-294). `{before}` is
 # FLAKE_BEFORE_KNOWN or FLAKE_BEFORE_UNKNOWN.
 FLAKE_FIX_PROMPT = """\
 The loop-tail gate sweep of slice {slice_name} is red on one test suite, and
@@ -4964,18 +4983,27 @@ runs left, copied before anything else ran:
 {evidence}
 
 Measure before you edit: the failing tests on {base_branch} as it stands,
-and as often on {before}, in a worktree of your own. Then make those tests
-deterministic, if the measurement leaves that yours: fix the race, the order
-dependence or the shared state in the tests, their fixtures or their
-helpers, without weakening what they assert. Repeat the failing tests until
-the fix holds, then run `{command}` once. A fix the product's code would
-need is not mechanical: hand it back with `issues`.
+and as often on {before}, in a worktree of your own. The measurement places
+the red, and where it places it decides what happens to it:
+- Red as often on {before}: the red is older than the slice, and making
+  those tests deterministic is yours. Fix the race, the order dependence or
+  the shared state in the tests, their fixtures or their helpers, without
+  weakening what they assert. Repeat the failing tests until the fix holds,
+  then run `{command}` once. A fix the product's code would need is not
+  mechanical: hand it back with `issues`.
+- Red only on {base_branch}, or far more often there: the red is this
+  slice's bug. Edit nothing, and hand it back with `issues`, naming the
+  tests, the two rates and the commits. A fresh completion consult is handed
+  your measurement and appends a phase for it.
+- A measurement you cannot make (tests that will not run in the worktree)
+  places nothing: hand it back with `issues` or `blocked`, saying why.
 
 Commit on {base_branch} in {root}, the branch the sweep ran on, staged by
 name, and only once the fix holds; never branch, never push. The driver
-sweeps again on your commit. A flake you hand back unsettled leaves nothing
-committed; it goes into the slice's close-out report as a card request, and
-the run goes on without it.
+sweeps again on your commit. A red you hand back unsettled leaves nothing
+committed. One you placed before the slice, or could not place, goes into
+the slice's close-out report as a card request, and the run goes on without
+it.
 
 Before you hand back, add a debrief: a few lines, in your own words, on how
 you feel this went for you.
@@ -4983,13 +5011,20 @@ you feel this went for you.
 Write your verdict to {verdict_path} as JSON, with your debrief as its
 `debrief`:
   {{"outcome": "clean" | "issues" | "blocked",
+    "placed": "before_slice" | "in_slice" | "unplaced",
     "summary": "<what you measured, and what you fixed and committed, or why not>",
     "commits": [{{"repo": "{root}",
                  "sha": "<the full sha of each commit you made, oldest first>"}}],
     "debrief": "<your debrief>"}}
-`clean` only with your fix committed. `commits` is `[]` where you committed
-nothing; the doc phase credits you with these commits and no other.
+`clean` only with your fix committed. `placed` is where your measurement put
+the red: `before_slice`, `in_slice`, or `unplaced` where you could not
+measure. `commits` is `[]` where you committed nothing; the doc phase
+credits you with these commits and no other.
 """
+
+# FLAKE_FIX_PROMPT's `placed` values; anything else, or none, reads as
+# `unplaced`, today's card (`_settle_flake`).
+FLAKE_PLACEMENTS = ("before_slice", "in_slice", "unplaced")
 
 # FLAKE_FIX_PROMPT's `{before}`: the commit the base branch stood at before
 # the slice's first phase landed in the row's repo (`_slice_starts`), or,
@@ -13137,16 +13172,31 @@ class RunLoop:
         """The record (`state["flakes"]`) of a flake the test-fixer could not
         settle in this row's suite, noted on the commit the row ran on — or
         None. A later commit in that repo is a tree nobody judged a flake
-        on, so its red is a red."""
+        on, so its red is a red, and so is a red the fixer placed in the
+        slice (`_placed_in_slice`): that is no flake on any commit."""
         head = (commits or {}).get(row["repo"])
         if head is None:
             return None
         return next((rec for rec in reversed(self.state.get("flakes") or [])
                      if rec.get("outcome") is not None
                      and not rec.get("settled")
+                     and rec.get("placed") != "in_slice"
                      and rec.get("repo") == row["repo"]
                      and rec.get("component") == row["component"]
                      and rec.get("head") == head), None)
+
+    def _placed_in_slice(self, row: dict) -> dict | None:
+        """The last record (`state["flakes"]`) of a round in which the
+        test-fixer measured this row's suite red in the slice's own work
+        (AIWF-294) — or None. It holds for the run, not for one commit:
+        the measurement says the slice's work makes those tests fail, and
+        the fixer has one round per suite per run, so a `flake` answer on
+        that suite later would be judged by no measurement at all."""
+        return next((rec for rec in reversed(self.state.get("flakes") or [])
+                     if rec.get("placed") == "in_slice"
+                     and not rec.get("settled")
+                     and rec.get("repo") == row["repo"]
+                     and rec.get("component") == row["component"]), None)
 
     @staticmethod
     def _row_label(row: dict, outcome: str, ruling: Ruling | None,
@@ -13198,10 +13248,11 @@ class RunLoop:
         return (f"{Path(row['repo']).name}/{row['component']} {row['verb']}"
                 + (f" ({mark})" if mark else ""))
 
-    @staticmethod
-    def _kept_lines(row: dict) -> list[str]:
+    def _kept_lines(self, row: dict) -> list[str]:
         """A RED row's sub-lines in the sweep block: its re-run's log and
-        the copies both runs kept — none for a row recorded without them."""
+        the copies both runs kept — none for a row recorded without them —
+        and the test-fixer's measurement where it placed the suite's red in
+        the slice (`_placed_in_slice`)."""
         rerun = row.get("rerun") or {}
         kept = [*(row.get("artifacts") or []), *(rerun.get("artifacts") or [])]
         lines = []
@@ -13209,6 +13260,14 @@ class RunLoop:
             lines.append(f"    - re-run: {rerun['log']}")
         if kept:
             lines.append(f"    - copied: {', '.join(kept)}")
+        rec = self._placed_in_slice(row) if row["verb"] == "test" else None
+        if rec is not None:
+            n = rec.get("round")
+            lines.append(
+                f"    - the test-fixer's measurement (r{n}, "
+                f"{self.slice_dir / f'test_fixer_result_r{n}.json'}): red "
+                "in this slice's work — "
+                + " ".join((rec.get("summary") or "(no summary)").split()))
         return lines
 
     def _sweep_block(self, sweep: dict, green_stance: str,
@@ -13258,6 +13317,10 @@ class RunLoop:
                 stance += "\n\n" + SWEEP_RULINGS_NOTE
             if flake_any:
                 stance += "\n\n" + SWEEP_FLAKE_NOTE
+            if any(o == "red" and r["verb"] == "test"
+                   and self._placed_in_slice(r) is not None
+                   for r, (o, _) in zip(sweep["results"], ruled, strict=True)):
+                stance += "\n\n" + SWEEP_IN_SLICE_NOTE
             if "unrunnable" in outcomes:
                 stance += "\n\n" + SWEEP_UNRUNNABLE_NOTE
             if any(o == "red" and r.get("killed") for r, (o, _)
@@ -13381,7 +13444,8 @@ class RunLoop:
         rows and the consult's summary as `flakes`, and the test-fixer takes
         them (`_settle_flakes`) — a resume too, for a row it has not finished
         — before the re-sweep; the consult's step stays active through its
-        rounds."""
+        rounds. A row the fixer measured as the slice's own drops the answer
+        and loops to a fresh consult instead (`_flake_in_slice`)."""
         self.state["run_phase"] = "consult"
         self._save_state()
         if not self._consult_already_complete():
@@ -13456,6 +13520,8 @@ class RunLoop:
                     "rows": flaky, "diagnosis": choice.get("summary", "")}
             self._save_state()
         self._settle_flakes()
+        if self._flake_in_slice():
+            return True
         return self._resweep_after_complete()
 
     def _completion_consults(self) -> int:
@@ -13490,6 +13556,37 @@ class RunLoop:
         """The answer a `consult_complete` record holds, as the log names
         it: `flake` where it carries the rows the consult judged flakes."""
         return "flake" if done.get("flakes") else "complete"
+
+    def _flake_in_slice(self) -> bool:
+        """After a `flake`: True where the test-fixer measured a row's red in
+        the slice's own work (AIWF-294), the answer dropped so the loop
+        hands a fresh completion consult the sweep, that row red with the
+        measurement under it and `flake` not offered on it
+        (`_placed_in_slice`). The measurement outweighs the consult's
+        diagnosis: PilotApp slice 039's product regression, ruled a flake,
+        went out with the branch, its card request never filed. No
+        generation is spent — the `flake` spent none — and the fresh
+        consult's `appended` spends one, as any does. A resume finds the
+        records and drops the answer the same way."""
+        done = self.state.get("consult_complete") or {}
+        if not done.get("flakes"):
+            return False
+        placed = [rec for rec in self.state.get("flakes") or []
+                  if rec.get("consult") == done.get("consult")
+                  and rec.get("placed") == "in_slice"
+                  and not rec.get("settled")]
+        if not placed:
+            return False
+        names = ", ".join(f"{Path(rec['repo']).name}/{rec['component']}"
+                          for rec in placed)
+        self.log(f"the test-fixer measured {names} red in this slice's work "
+                 "— the consult's `flake` is dropped, and a fresh completion "
+                 "consult is handed the measurement")
+        self._why_next("check", f"The test-fixer measured {names} red in "
+                       "this slice's work, not a flake")
+        self.state.pop("consult_complete")
+        self._save_state()
+        return True
 
     def _resweep_after_complete(self) -> bool:
         """After a `complete`: the sweep again where the consult's session
@@ -13551,26 +13648,32 @@ class RunLoop:
         self._save_state()
         return True
 
-    # -- a flake in the sweep: the test-fixer, then a card (AIWF-141) ---------
+    # -- a flake in the sweep: the test-fixer's measurement routes it --------
     # PilotApp slice 027: the frontend sweep was red twice on a spec a phase
     # had already seen fail 2 times in 15, the completion consult found "a
     # test race, not a product bug" — and appended P9 for it: two writer and
     # review rounds and a second full sweep, 72 minutes. A red the
     # consult judges a flake now goes to the test-fixer inside the consult's
-    # step; one the fixer cannot settle becomes a card request in the
-    # close-out report, its sweep row noted, and no phase is appended.
+    # step (AIWF-141). One it measures as older than the slice and cannot
+    # settle, or cannot place, becomes a card request in the close-out
+    # report, its sweep row noted, and no phase is appended. One it measures
+    # as the slice's own goes to a fresh consult as a red that owes a phase
+    # (AIWF-294): slice 039's product regression went out with the branch,
+    # its card request never filed.
 
     def _flake_rows(self, sweep: dict) -> list[dict]:
         """The rows a `flake` answer hands the test-fixer: every red row of
         the sweep as the rulings and the noted flakes leave it — none unless
-        each is a `test` row, since a red lint or build is no flake, and
-        none while any names a container's kill (AIWF-259): the fixer is
-        never sent at a memory limit."""
+        each is a `test` row, since a red lint or build is no flake, none
+        while any names a container's kill (AIWF-259): the fixer is never
+        sent at a memory limit, and none while any is in a suite the fixer
+        placed in the slice (`_placed_in_slice`, AIWF-294)."""
         ruled = self._ruled_rows(sweep["results"], sweep.get("commits"))
         reds = [row for row, (outcome, _) in zip(sweep["results"], ruled,
                                                  strict=True)
                 if outcome == "red"]
         if not reds or any(row["verb"] != "test" or row.get("killed")
+                           or self._placed_in_slice(row) is not None
                            for row in reds):
             return []
         return reds
@@ -13612,11 +13715,14 @@ class RunLoop:
         (AIWF-285); `head_before` and `head` are the settling's alone.
 
         One round per suite per run: a suite the fixer already had is not
-        dispatched again. Settled is a `clean` that moved the repo's HEAD;
-        anything else — `issues`, `blocked`, a `clean` that committed
-        nothing, a suite already had — is a flake the fixer could not
-        settle, entered once per suite in the close-out report as a card
-        request (`_report_flake`)."""
+        dispatched again. Settled is a `clean` that moved the repo's HEAD.
+        Anything else is a red the fixer did not settle, routed by where
+        its verdict's `placed` says its measurement put it: `in_slice` is
+        the slice's own bug, no flake, and gets no entry — a fresh consult
+        is handed it (`_flake_in_slice`, AIWF-294); `before_slice`,
+        `unplaced`, no `placed` at all, or a suite already had is a flake
+        the fixer could not settle, entered once per suite in the close-out
+        report as a card request (`_report_flake`)."""
         records = self.state.setdefault("flakes", [])
         suite = (row["repo"], row["component"])
         consult = done.get("consult")
@@ -13651,6 +13757,9 @@ class RunLoop:
             self._record_commits(rec, verdict)
             rec["outcome"] = verdict.get("outcome", "blocked")
             rec["summary"] = verdict.get("summary", "")
+            placed = verdict.get("placed")
+            rec["placed"] = (placed if placed in FLAKE_PLACEMENTS
+                             else "unplaced")
             moved = self.git("rev-parse", "HEAD", root=root) \
                 != rec.get("head_before")
             settled = rec["outcome"] == "clean" and moved
@@ -13662,6 +13771,10 @@ class RunLoop:
         if settled:
             self.log(f"[test-fixer] {name}: settled — the re-sweep runs on "
                      "its commit")
+        elif rec.get("placed") == "in_slice":
+            self.log(f"[test-fixer] {name}: measured red in this slice's "
+                     "work — no flake and no card; the row stays red and owes "
+                     "a phase")
         else:
             rec["entry"] = (next((r["entry"] for r in reversed(prior)
                                   if r.get("entry")), None)

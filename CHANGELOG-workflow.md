@@ -4,6 +4,28 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-11 — A sweep red the flake fixer places in the slice owes a phase, not a card (v0.10.151, AIWF-294)
+
+Ruled 2026-12-11: the measurement wins. AIWF-155 said a red is "the phase's bug until a
+measurement shows otherwise", and AIWF-141 said "a flake the fixer cannot settle becomes a card,
+not a phase". Where the test-fixer measures a sweep red as the slice's own, the first now
+outweighs the second. On PilotApp slice 039 (0.10.40) a consult ruled a product regression a
+flake, the fixer traced it to the product and handed back `issues`, and the red became a card
+request that was never filed. The row read as a noted flake, so the branch went out with the
+bug.
+
+- **The fixer's verdict says where its measurement put the red:** `placed` is `before_slice`,
+  `in_slice` or `unplaced`. `FLAKE_FIX_PROMPT` asks for it, and `test-fixer.md`'s hand-back
+  names it.
+- **`in_slice` is no flake.** No close-out entry is written and the row is not marked. The
+  consult's `flake` record is dropped, and a fresh completion consult is handed the sweep with
+  that row red and the measurement under it (`SWEEP_IN_SLICE_NOTE`). It appends the phase, which
+  spends a generation as any `appended` does. `flake` is not offered on that suite again in the
+  run: the fixer has one round per suite, so a later `flake` would rest on no measurement.
+- **`before_slice`, `unplaced`, or a verdict without the field is today's card request,**
+  unchanged, so a run resumed from an older plugin goes on as it did.
+- `state.json`'s `flakes` records carry `placed` (`runner-state.md`).
+
 ## 2026-12-11 — A writer's rewrite of its phase branch is taken, and the gate re-runs (v0.10.150, AIWF-295)
 
 The ruling: a writer may rewrite a phase branch, a rebase onto a moved base on a ruling among

@@ -67,14 +67,19 @@ run begun before 0.10.145 makes it with every merged phase its own review read i
 the `phases` it judged, as `known_phases`, and the `sweep` run it was handed; after a `flake`,
 also `flakes`, the red rows it judged flaky and its summary, the test-fixer's brief; and its `why`
 where it gave one, for the sweep its commit makes the run take again; a resume finds it
-and dispatches no consult while `phases` matches. Dropped when a phase is pending again or the
-re-sweep after the consult's commit is red; absent on a run older than 0.9.143, which dispatches
+and dispatches no consult while `phases` matches. Dropped when a phase is pending again, when
+the re-sweep after the consult's commit is red, or when the test-fixer placed a `flake`'s red
+`in_slice`; absent on a run older than 0.9.143, which dispatches
 the consult as before), `flakes` (one record per suite a `flake` gave the test-fixer: its
 `repo`, `component`, `consult`, `sweep`, `round` — none for a suite it already had — the
-verdict's `outcome`, `summary` and `commits`, `settled`, the repo's HEAD before the round
+verdict's `outcome`, `summary` and `commits`, `placed` — where its measurement put the red,
+`before_slice`, `in_slice` or `unplaced`, the last for a verdict that names none, where a round
+was dispatched; absent before 0.10.151 — `settled`, the repo's HEAD before the round
 (`head_before`, where a round was dispatched) and the `head` its row was noted on, and the close-out
-`entry` that asks for its card when it was not settled; [run-loop.md](run-loop.md) § After the
-last phase), `test_fixer_rounds` (the test-fixer's rounds the run has dispatched on a sweep
+`entry` that asks for its card when it was not settled and not placed `in_slice`. An `in_slice`
+record drops the consult's `consult_complete`, so a fresh consult is handed the red, and keeps
+`flake` from being offered on that suite for the rest of the run; [run-loop.md](run-loop.md) §
+After the last phase), `test_fixer_rounds` (the test-fixer's rounds the run has dispatched on a sweep
 flake; a phase gate's fixer is numbered by its gate-fix round), `base_dispatches` (one record
 per completion consult and test-agent round, in dispatch order: its `role` — `consult` or
 `test-agent` — its `round`, the consult's number or the test round's, written before the

@@ -591,11 +591,18 @@ review, not a cost. Then:
   waits from 10 to 30 seconds, failed again, named the product side and handed back `issues`,
   and its commit stayed on main. It commits only a fix that holds, and a hand-back that is not
   `clean` leaves nothing committed. The re-sweep above runs on its commit. One
-  round per suite per run. A suite it does not settle — a `clean` that committed nothing,
-  `issues`, `blocked`, or a suite it already had — becomes a defect entry in the close-out report
-  with a `card:` proposal, so it comes to the operator as a card request, and its row reads `RED,
-  an unsettled flake (close-out <id>)`: accepted on that commit only, the push not held, no phase
-  appended. A later commit in that repo is a tree nobody judged, and its red is a red.
+  round per suite per run. **Its verdict's `placed` says where the measurement put the red, and
+  that routes a red it did not settle.** `in_slice` — red only on the slice's tree, or far more
+  often there — is the slice's own bug and no flake: the consult's answer is dropped, and the loop
+  hands a fresh completion consult the sweep with that row red, the measurement under it, and
+  `flake` not offered on that suite for the rest of the run. That consult appends the phase, as
+  for any red the product causes, and its `appended` spends a generation. Slice 039's regression,
+  which its fixer traced to the product, went to a card request that was never filed, and the
+  branch went out with the bug.
+  `before_slice`, `unplaced`, or a suite it already had becomes a defect entry in the close-out
+  report with a `card:` proposal, so it comes to the operator as a card request, and its row reads
+  `RED, an unsettled flake (close-out <id>)`: accepted on that commit only, the push not held, no
+  phase appended. A later commit in that repo is a tree nobody judged, and its red is a red.
 - **Test phase** — a fresh `test-agent` session told to read the project's slice-testing-strategy
   doc (`.aiworkflowrc`'s `test_phase.strategy`) and execute it. **The driver holds the devlock**
   for this phase (a `flock` on the inode `devlock.lease` names; it releases on crash): taken
@@ -1063,6 +1070,7 @@ in its place (the table's last row), the last line set standing. Whose words the
 | A red phase gate | "The gate went red: " and the commands that went red |
 | The completion consult's `appended` | the consult's `why`; without one, "The completion consult appended P9, P10" |
 | The completion consult's `complete` or `flake` with a commit, so the sweep runs again | the consult's `why`; without one, which of the consult and the test-fixer committed, and where |
+| The test-fixer placing a `flake`'s red in the slice, so a fresh consult is handed it | "The test-fixer measured " and the suites, then " red in this slice's work, not a flake" |
 | The test phase's `findings` | the test agent's `why`, on both the completion check's next round and the next test round; without one, "The test phase appended P9" |
 | A sweep run again with nothing above | the repos that moved since the recorded sweep, or the gate ruling withdrawn |
 | A stop the resume follows | an operator question: "Follows the operator's answer to the question the run stopped on"; a run's action: "Follows what was pasted back on the action the run stopped on"; a timeout: "The round before ran out of time: " and what ran out; any other: "Resumed after the run stopped: " and its reason |

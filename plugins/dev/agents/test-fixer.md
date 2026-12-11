@@ -68,8 +68,9 @@ failures the suite already found.
 ## Hand-back
 
 Your final message is your report — the dispatching session reads it directly. State the outcome
-(`clean`, `issues`, or `blocked`), the measurement (what ran, how often, the red rates), what you
-fixed and committed, each commit by its full sha, with the plan line any changed expectation
-cites, and the full escalation
+(`clean`, `issues`, or `blocked`); the measurement (what ran, how often, the red rates) and where
+it places the red: before the work your dispatch names, in that work, or nowhere you could
+measure, which your dispatch routes each its own way; what you fixed and committed, each commit
+by its full sha, with the plan line any changed expectation cites; and the full escalation
 write-up for anything you must not fix. If your dispatch names a verdict file, write the same as
 JSON there too.
