@@ -4,6 +4,34 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-11 — Every acceptance criterion has a verdict before the slice lands (v0.10.141, AIWF-289)
+
+Only the test-agent recorded a verdict per criterion in `verification.json`, the driver read the
+file's keys and never its verdicts, and a project with the test phase off landed its slices with
+every criterion untouched: "nothing marks them verified", as `run-loop.md` had it. The unhobbling
+read's H3 (`docs/research/unhobbling-read-2026-12-11.md`) asks for the check, and the batch
+AIWF-289 takes it.
+
+- **The verdict check.** Before the push check and the doc phase the driver holds every
+  criterion to a verdict: `pass` or `fail` with a rationale and at least one evidence entry, or
+  `owed` with its `owed_after` and a rationale. It runs on the test phase's `clean`, and on its
+  `findings` that appended no phase.
+- **With the test phase off, the completion consult records the verdicts,** and its prompt says
+  so in that case only: a project that runs a test phase dispatches the same consult prompt as
+  before. The check then runs on the consult's `complete`, its `flake`, or an `appended` that
+  left no phase, before the `complete` is recorded.
+- **One nudge, then a bail.** A criterion without its verdict goes back to the round's own
+  session once, named with what it lacks, under the role's own timeout. Still without one, the
+  run stops on a new error bail, `unverified` (exit 3), and the resume runs the round again.
+- **A `fail` is a verdict.** The check is of completeness: what a failed criterion becomes, a
+  phase or a close-out entry, stays its author's call under the generation bar. Nine completed
+  slices hold a `fail` their run rightly went on from.
+- **What it would have caught.** Over the completed slices' final files, 4 of the 116 since
+  2026-10-01 would have been nudged, each for a `pass` with no evidence, and none of the 51
+  since 2026-11-01. A run with the test phase off had no verdict at all.
+- The test-agent's definition names the verdict's values and the check. `run-loop.md`
+  § After the last phase, `runner-state.md`, `plan-template.md` and `plan-loop.md` are updated.
+
 ## 2026-12-11 — The review's funding is the driver's rule: three rounds, then the operator; the funding and budget consults go (v0.10.140, AIWF-289)
 
 From review round 2, and on any `critical` verdict, a bare Opus session read the review and

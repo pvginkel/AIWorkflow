@@ -1012,6 +1012,22 @@ V = {
 # The tail every completed slice runs: completion consult → test → docs.
 TAIL = [V["consult_complete"], V["test_clean"], V["doc_done"]]
 
+
+def records_verdicts(loop):
+    """A step's effect: every criterion in verification.json gets a `pass`
+    with its rationale and evidence — what the test agent's round, or a
+    no-test-phase consult's `complete`, records before the driver checks."""
+    data = json.loads(loop.verification_path.read_text())
+    for item in data["items"]:
+        item.update(verdict="pass", rationale="Shown.",
+                    evidence=["src/app.py: `ok = True`"])
+    loop.verification_path.write_text(json.dumps(data))
+
+
+# TAIL for a slice with criteria: its test round records their verdicts.
+VERDICT_TAIL = [V["consult_complete"], (*V["test_clean"], records_verdicts),
+                V["doc_done"]]
+
 # A red phase gate goes to the test-fixer first (`_gate_fixer`): its
 # hand-back of a red it leaves to the executor's fix round.
 FIXER_ISSUES = ("test-fixer", {"outcome": "issues",
@@ -1234,7 +1250,7 @@ def test_executor_digest_carries_the_slice_and_every_round_gets_it():
         script = [V["exec_done"], FIXER_ISSUES,   # P2: initial, fixer,
                   V["exec_done"], V["review_signoff"],   # gate fix
                   V["exec_done"], V["review_signoff"],   # P3
-                  *TAIL]
+                  *VERDICT_TAIL]
         r = ScriptedLoop(slice_dir, script, gates=[False, True],
                          repo_root=repo)
         r.fake_git.stat = " x.py | 2 +-\n 1 file changed, 1 insertion(+)"
@@ -9026,7 +9042,8 @@ def test_completion_consult_carries_the_entries_to_fix_before_the_test_phase():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         with_criteria(slice_dir)
-        script = [(*V["exec_done"], files_p1), V["review_signoff"], *TAIL]
+        script = [(*V["exec_done"], files_p1), V["review_signoff"],
+                  *VERDICT_TAIL]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         assert run_to_exit(r) == 0
         consult = next(p for role, p in r.prompts
@@ -9054,7 +9071,8 @@ def test_completion_consult_carries_the_entries_to_fix_before_the_test_phase():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         with_criteria(slice_dir)
-        script = [(*V["exec_done"], files_both), V["review_signoff"], *TAIL]
+        script = [(*V["exec_done"], files_both), V["review_signoff"],
+                  *VERDICT_TAIL]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         assert run_to_exit(r) == 0
         consult = next(p for role, p in r.prompts
@@ -9073,7 +9091,7 @@ def test_completion_consult_with_no_test_phase_leaves_the_entry_to_the_wrap_up()
         slice_dir, repo = make_slice(tmp, config=rc(test=False))
         with_criteria(slice_dir)
         script = [(*V["exec_done"], files_p1), V["review_signoff"],
-                  V["consult_complete"], V["doc_done"]]
+                  (*V["consult_complete"], records_verdicts), V["doc_done"]]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         with patched(run_loop, owed_before_test=not_read):
             assert run_to_exit(r) == 0
@@ -9090,7 +9108,8 @@ def test_completion_consult_goes_on_when_the_report_cannot_be_read_for_the_test_
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         with_criteria(slice_dir)
-        script = [(*V["exec_done"], files_p1), V["review_signoff"], *TAIL]
+        script = [(*V["exec_done"], files_p1), V["review_signoff"],
+                  *VERDICT_TAIL]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         with patched(run_loop, owed_before_test=unreadable):
             assert run_to_exit(r) == 0
@@ -9124,7 +9143,8 @@ def test_completion_consult_carries_the_actions_as_preconditions_of_the_test_pha
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         with_criteria(slice_dir)
-        script = [(*V["exec_done"], files_actions), V["review_signoff"], *TAIL]
+        script = [(*V["exec_done"], files_actions), V["review_signoff"],
+                  *VERDICT_TAIL]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         assert run_to_exit(r) == 0
         consult = next(p for role, p in r.prompts
@@ -9153,7 +9173,8 @@ def test_completion_consult_carries_the_actions_as_preconditions_of_the_test_pha
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         with_criteria(slice_dir)
-        script = [(*V["exec_done"], files_both), V["review_signoff"], *TAIL]
+        script = [(*V["exec_done"], files_both), V["review_signoff"],
+                  *VERDICT_TAIL]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         assert run_to_exit(r) == 0
         consult = next(p for role, p in r.prompts
@@ -9177,7 +9198,7 @@ def test_completion_consult_with_no_test_phase_carries_no_precondition():
         slice_dir, repo = make_slice(tmp, config=rc(test=False))
         with_criteria(slice_dir)
         script = [(*V["exec_done"], files_actions), V["review_signoff"],
-                  V["consult_complete"], V["doc_done"]]
+                  (*V["consult_complete"], records_verdicts), V["doc_done"]]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         assert run_to_exit(r) == 0
         consult = next(p for role, p in r.prompts if role == "consult")
@@ -11477,6 +11498,315 @@ def test_no_origin_moves_nothing_and_tells_no_writer():
         for words in ("fast-forwarded", "diverged", "behind origin"):
             assert words not in log
         assert not any(AHEAD_WORDS in p for _, p in r.prompts)
+
+
+# -- the verdict check: every criterion has its verdict before the push -------
+#
+# Before the push check and the doc phase the driver reads verification.json
+# for a verdict on every criterion (`_assert_verdicts`): after the test
+# round that goes on to them, or, with no test phase, after the completion
+# consult's `complete`. One nudge to that session, then the run stops
+# `unverified`.
+
+PASSED = {"verdict": "pass", "rationale": "Shown.",
+          "evidence": ["src/app.py: `ok = True`"]}
+
+
+def write_criteria(slice_dir, *items):
+    """verification.json with one criterion per item, each over the
+    planning-time item: no verdict, rationale or evidence."""
+    (slice_dir / "verification.json").write_text(json.dumps({"items": [
+        {"id": f"V{i:02d}", "area": "core", "description": "It ships.",
+         "verdict": None, "rationale": "", "evidence": [], **item}
+        for i, item in enumerate(items, 1)]}))
+
+
+def code_pushes(r, repo):
+    return [c for root, c in r.fake_git.mutations("push")
+            if str(root) == str(repo)]
+
+
+def never_nudged(*a, **kw):
+    raise AssertionError("a session was nudged")
+
+
+def test_verdict_gaps_names_each_criterion_without_a_verdict_the_driver_accepts():
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "verification.json"
+        path.write_text(json.dumps({"items": [
+            {"id": "V01", **PASSED},
+            {"id": "V02", "verdict": "fail", "rationale": "It does not.",
+             "evidence": [{"cmd": "make test", "output": "1 failed"}]},
+            {"id": "V03", "owed_after": "../HelmCharts", "verdict": "owed",
+             "rationale": "The offline half is shown.", "evidence": []},
+            {"id": "V04", "verdict": None, "rationale": "", "evidence": []},
+            {"id": "V05", "verdict": "passed", "rationale": "ok",
+             "evidence": ["x"]},
+            {"id": "V06", "verdict": "pass", "rationale": "ok", "evidence": []},
+            {"id": "V07", "verdict": "pass", "rationale": " ",
+             "evidence": ["  ", {}]},
+            {"id": "V08", "verdict": "owed", "rationale": "later",
+             "evidence": []},
+            {"id": "V09", "owed_after": "../HelmCharts", "verdict": "owed",
+             "rationale": ""},
+            {"verdict": "fail", "rationale": "no", "evidence": "a string"},
+            "V11",
+        ]}))
+        assert run_loop.verdict_gaps(path) == [
+            "V04: no verdict",
+            "V05: `passed` is not a verdict",
+            "V06: `pass` with no evidence",
+            "V07: `pass` with no rationale and no evidence",
+            "V08: `owed` with no `owed_after`",
+            "V09: `owed` with no rationale",
+            "item 10: `fail` with no evidence",
+            "item 11: not an object",
+        ]
+        assert run_loop.verdict_counts(path) == "3 pass, 2 fail, 3 owed"
+        path.write_text("{not json")
+        assert run_loop.verdict_gaps(path) == [
+            "verification.json: does not parse as JSON with an `items` list"]
+        path.write_text(json.dumps({"items": []}))
+        assert run_loop.verdict_gaps(path) == []
+        assert run_loop.verdict_counts(path) == "no criteria"
+
+
+def test_a_clean_test_round_is_nudged_once_for_its_missing_verdicts_before_the_push_check():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo, sib = sibling_phase_slice(tmp)
+        write_criteria(slice_dir, PASSED,
+                       {"verdict": "fail", "rationale": "Short of it.",
+                        "evidence": ["make test: 1 failed"]},
+                       {}, {"owed_after": "../HelmCharts"})
+        r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
+                                     *TAIL], repo_root=repo)
+        r.fake_git.unpushed[str(sib)] = "1"
+        nudges = []
+
+        def fake_nudge(prompt, cwd, session_id, label, role, **kw):
+            nudges.append((prompt, session_id, label, role, kw))
+            if "have no verdict" in prompt:   # the session records them
+                data = json.loads(r.verification_path.read_text())
+                data["items"][2].update(PASSED)
+                data["items"][3].update(verdict="owed",
+                                        rationale="The offline half is shown.")
+                r.verification_path.write_text(json.dumps(data))
+            else:                             # and pushes
+                r.fake_git.unpushed.clear()
+
+        r._nudge = fake_nudge
+        assert run_to_exit(r) == 0
+        assert len(nudges) == 2
+        prompt, session_id, label, role, kw = nudges[0]
+        assert (session_id, label, role) == ("sess-test", "[test-phase]",
+                                             "test-agent")
+        assert kw == {"timeout": run_loop.TIMEOUTS["test-agent"]}
+        assert prompt == run_loop.VERDICTS_NUDGE_PROMPT.format(
+            verification_path=slice_dir / "verification.json",
+            gaps="- V03: no verdict\n- V04: no verdict")
+        assert ("This is the one nudge: a criterion still without its verdict "
+                "after it stops the run.") in flat(prompt)
+        assert "is not on origin" in nudges[1][0], "the push check after it"
+        log = (slice_dir / "log.txt").read_text()
+        assert ("[test-phase] criteria without a verdict the driver accepts: "
+                "V03: no verdict; V04: no verdict") in log
+        assert ("[test-phase] every criterion in verification.json has its "
+                "verdict (2 pass, 1 fail, 1 owed)") in log
+
+
+def test_criteria_still_without_a_verdict_stop_the_run_before_the_push_check():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo, sib = sibling_phase_slice(tmp)
+        write_criteria(slice_dir, PASSED, {},
+                       {"verdict": "pass", "rationale": "It works."})
+        r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
+                                     *TAIL], repo_root=repo)
+        r.fake_git.unpushed[str(sib)] = "1"
+        nudges = []
+        r._nudge = lambda prompt, *a, **kw: nudges.append(prompt)
+        assert run_to_exit(r) == 3
+        assert len(nudges) == 1 and "have no verdict" in nudges[0]
+        bail = json.loads((slice_dir / "bailout.json").read_text())
+        assert bail["reason"] == "unverified" and bail["question"] is False
+        assert bail["details"] == (
+            "the test phase left criteria in verification.json without a "
+            "verdict the driver accepts after a nudge — V02: no verdict; V03: "
+            "`pass` with no evidence. A criterion takes `pass` or `fail` with "
+            "a rationale and evidence, or `owed` with `owed_after` and a "
+            "rationale. The resume runs the test phase again.")
+        log = (slice_dir / "log.txt").read_text()
+        assert "unpushed work" not in log, "the push check never ran"
+        assert not any(role == "doc-writer" for role, *_ in r.spawned)
+        assert load_state(slice_dir)["run_phase"] == "test"
+
+        # The resume runs the test phase again, and its round goes on.
+        r = ScriptedLoop(slice_dir, [(*V["test_clean"], records_verdicts),
+                                     V["doc_done"]],
+                         resume=True, repo_root=repo)
+        assert run_to_exit(r) == 0
+        assert [role for role, *_ in r.spawned] == ["test-agent", "doc-writer"]
+        assert load_state(slice_dir)["test_rounds"] == 2
+
+
+def test_a_test_round_that_appends_a_phase_is_not_checked_and_one_that_appends_none_is():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        write_criteria(slice_dir, {})
+        script = [V["exec_done"], V["review_signoff"], V["consult_complete"],
+                  ("test-agent", {"outcome": "findings", "summary": "broken"},
+                   append_phase("2", "Fix the flow")),
+                  V["exec_done"], V["review_signoff"], V["consult_complete"],
+                  ("test-agent", {"outcome": "findings",
+                                  "summary": "sub-bar only"}),
+                  V["doc_done"]]
+        r = ScriptedLoop(slice_dir, script, repo_root=repo)
+        nudges = []
+
+        def fake_nudge(prompt, *a, **kw):
+            nudges.append(prompt)
+            records_verdicts(r)
+
+        r._nudge = fake_nudge
+        assert run_to_exit(r) == 0
+        assert not r.script
+        assert len(nudges) == 1 and "- V01: no verdict" in nudges[0]
+        log = (slice_dir / "log.txt").read_text()
+        assert log.index("appended no phase") < log.index(
+            "[test-phase] criteria without a verdict")
+
+
+def test_with_no_test_phase_the_consult_records_the_verdicts_and_its_complete_is_checked():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp, config=rc(test=False))
+        write_criteria(slice_dir, {}, PASSED)
+        r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
+                                     V["consult_complete"], V["doc_done"]],
+                         repo_root=repo)
+        seen = []
+
+        def fake_nudge(prompt, cwd, session_id, label, role, **kw):
+            seen.append((prompt, session_id, label, role, kw,
+                         [c for c, s in progress_of(r.state) if s == "active"],
+                         len(code_pushes(r, repo)),
+                         "consult_complete" in r.state))
+            records_verdicts(r)
+
+        r._nudge = fake_nudge
+        assert run_to_exit(r) == 0
+        consult = next(p for role, p in r.prompts if role == "consult")
+        block = run_loop.COMPLETION_VERDICTS_BLOCK.format(
+            verification_path=slice_dir / "verification.json")
+        assert ("If nothing is\noutstanding, answer `complete`." + block
+                + "\nSlice folder: ") in consult
+        assert ("A criterion you cannot show met is `fail`, with the evidence "
+                "of what you found, and it is outstanding work under the bar "
+                "above.") in flat(consult)
+        [(prompt, session_id, label, role, kw, active, pushes,
+          recorded)] = seen
+        assert (session_id, label, role) == ("sess-test",
+                                             "[consult: completion]", "consult")
+        assert kw == {"timeout": run_loop.TIMEOUTS["consult"]}
+        assert "- V01: no verdict" in prompt and "V02" not in prompt
+        assert active == ["consult"], "inside the consult's step"
+        assert pushes == 0 and not recorded, "before the record and the push"
+        assert code_pushes(r, repo), "the driver's push after it"
+        assert ("[consult: completion] every criterion in verification.json "
+                "has its verdict (2 pass)") in (slice_dir / "log.txt").read_text()
+
+
+def test_with_no_test_phase_a_consult_still_without_verdicts_stops_the_run_before_the_push():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp, config=rc(test=False))
+        write_criteria(slice_dir, {})
+        r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
+                                     V["consult_complete"]], repo_root=repo)
+        nudges = []
+        r._nudge = lambda prompt, *a, **kw: nudges.append(prompt)
+        assert run_to_exit(r) == 3
+        assert len(nudges) == 1
+        bail = json.loads((slice_dir / "bailout.json").read_text())
+        assert bail["reason"] == "unverified" and bail["question"] is False
+        assert bail["details"].startswith(
+            "the completion consult left criteria in verification.json "
+            "without a verdict the driver accepts after a nudge — V01: no "
+            "verdict.")
+        assert bail["details"].endswith(
+            "The resume runs the completion consult again.")
+        state = load_state(slice_dir)
+        assert state["run_phase"] == "consult"
+        assert "consult_complete" not in state
+        assert not code_pushes(r, repo)
+
+
+def test_with_no_test_phase_a_flake_answer_is_checked_before_the_fixer_runs():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp, config=rc(test=False))
+        write_criteria(slice_dir, {})
+        order = []
+        fixed = [{"repo": str(repo), "sha": SHA_A}]
+        script = [V["exec_done"], V["review_signoff"], FLAKE,
+                  ("test-fixer", {"outcome": "clean", "summary": "awaited it",
+                                  "commits": fixed},
+                   lambda lp: (order.append("fixer"), fixes_the_flake(lp))),
+                  V["doc_done"]]
+        r = ScriptedLoop(slice_dir, script, repo_root=repo,
+                         sweep_reds={(PROJECT, "test")})
+
+        def fake_nudge(prompt, *a, **kw):
+            order.append(("nudge", [c for c, s in progress_of(r.state)
+                                    if s == "active"]))
+            records_verdicts(r)
+
+        r._nudge = fake_nudge
+        assert run_to_exit(r) == 0
+        assert order == [("nudge", ["consult"]), "fixer"]
+        consult = next(p for role, p in r.prompts if role == "consult")
+        assert "or `flake` where it is offered" in flat(consult)
+
+
+def test_with_a_test_phase_the_consult_is_neither_told_nor_checked():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        write_criteria(slice_dir, {})
+        r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
+                                     *VERDICT_TAIL], repo_root=repo)
+        nudges = []
+        r._nudge = lambda *a, **kw: nudges.append(a)
+        assert run_to_exit(r) == 0
+        assert not nudges, "the test round recorded them; nothing was asked"
+        consult = next(p for role, p in r.prompts if role == "consult")
+        assert "This project runs no test phase" not in consult
+        assert "outstanding, answer `complete`.\nSlice folder: " in consult
+
+
+def test_a_resume_past_the_check_is_not_checked_again():
+    # into the doc phase
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp, phases=[("1", "First", PROJECT,
+                                                   True)])
+        doc_phase_resume(slice_dir, repo, {"1": {}})
+        write_criteria(slice_dir, {})
+        r = ScriptedLoop(slice_dir, [V["doc_done"]], resume=True,
+                         repo_root=repo)
+        r._nudge = never_nudged
+        assert run_to_exit(r) == 0
+        assert "verification.json has its verdict" not in (
+            slice_dir / "log.txt").read_text()
+
+    # with no test phase, a consult's `complete` on record
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp, config=rc(test=False))
+        write_criteria(slice_dir, PASSED)
+        killed_in_the_resweep(slice_dir, repo)
+        assert "consult_complete" in load_state(slice_dir)
+        write_criteria(slice_dir, {})
+        r = ScriptedLoop(slice_dir, [V["doc_done"]], resume=True,
+                         repo_root=repo)
+        r.fake_git.head = "def456"
+        r._nudge = never_nudged
+        assert run_to_exit(r) == 0
+        assert [role for role, *_ in r.spawned] == ["doc-writer"]
+        assert code_pushes(r, repo), "on to the driver's push"
 
 
 # -- the push check: every repo the slice touched is on its origin ------------
@@ -16928,7 +17258,7 @@ def test_the_full_verification_schema_proceeds():
         (slice_dir / "verification.json").write_text(
             json.dumps({"items": [FULL_ITEM]}))
         r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
-                                     *TAIL], repo_root=repo)
+                                     *VERDICT_TAIL], repo_root=repo)
         assert run_to_exit(r) == 0
         assert not r.script
 
@@ -24207,7 +24537,8 @@ def test_the_run_keeps_the_slices_card_title_and_plan_and_the_projects_rules_at_
         r = ScriptedLoop(slice_dir, [
             (*V["exec_done"], lambda lp: at_start.append(json.loads(
                 (rec.of(slice_dir) / "slice.json").read_text()))),
-            V["review_signoff"], V["exec_done"], V["review_signoff"], *TAIL],
+            V["review_signoff"], V["exec_done"], V["review_signoff"],
+            *VERDICT_TAIL],
             repo_root=repo)
         assert run_to_exit(r) == 0
         facts = at_start[0]

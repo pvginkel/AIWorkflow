@@ -257,7 +257,7 @@ The mechanical rules the parser holds every author to:
 - **Evidence citations**, a path and the line quoted, never its number
   ([spec-tree.md](spec-tree.md) § Citing a line), where a criterion rests on a code fact the
   author verified this pass — the surviving anti-hallucination discipline. A planning-time
-  citation goes in the criterion's `description`; `evidence` is the test phase's.
+  citation goes in the criterion's `description`; `evidence` is the run's.
 - **Coverage-preservation criteria are allowed** ("no coverage is lost; every deleted test has
   a named successor" — phrased as an outcome, never an inventory of paths). **Doc-truth
   universals are banned** (a criterion asserting prose claims hold everywhere).
@@ -274,7 +274,9 @@ The mechanical rules the parser holds every author to:
   `Settle <id> after …` entry of its own, so the operator's runbook carries it from planning on.
 - **No other keys.** Both loops bail on an item key outside this schema.
 - `verdict`/`rationale`/`evidence` stay empty at planning time — the run loop's test phase
-  checks items off (`pass`/`fail` with rationale and evidence). A criterion marked `owed_after`
+  checks items off (`pass`/`fail` with rationale and evidence), the completion consult where the
+  project runs none, and the driver lets no slice past either with a criterion left without its
+  verdict ([run-loop.md](run-loop.md) § After the last phase). A criterion marked `owed_after`
   whose offline half the test phase has earned takes `owed` — never null, which reads as untested,
   and never free text — until the action it waits on settles it `pass` or `fail`.
 - **A settled criterion keeps its `owed_after`**: it is the record that the criterion was proven

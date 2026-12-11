@@ -528,7 +528,8 @@ whole plan is a feature of the review, not a cost. Then:
   a criterion records it met ([the wrap-up's definition](../agents/wrap-up.md)), and `bail`
   with the question where it does not, since the action is the operator's. Without a test phase
   the entry stays with the wrap-up. **A `complete` is final on the plan it judged.** The driver records it in
-  `state.json` before anything else runs, and a resume that finds it, with the plan's phase ids
+  `state.json` before anything else runs — with no test phase, once the verdict check (below)
+  has passed — and a resume that finds it, with the plan's phase ids
   unchanged, dispatches no consult (PilotApp slice 008: a driver killed in the re-sweep after a
   `complete` resumed into a full sweep and a third consult that answered the same). Where the
   consult's session committed — the residue rider's comment fix — the driver sweeps again before
@@ -580,7 +581,7 @@ whole plan is a feature of the review, not a cost. Then:
   environments with nothing promoted between them — except for a target a `prd` ruling names
   (below).
   Blocking findings come back as appended phases; sub-bar findings go in the close-out report;
-  `verification.json` is checked off. An act outside the run that the procedure waits on comes
+  `verification.json` is checked off, which the driver checks (the verdict check, below). An act outside the run that the procedure waits on comes
   back as `action` and stops the run as an executor's does (§ The per-phase round); the resume
   runs the test phase again. The dispatch lists each repo's commit before the slice,
   the base of the first phase that landed there; the test-agent hands its repo's to a
@@ -589,10 +590,22 @@ whole plan is a feature of the review, not a cost. Then:
   same way.
 - **The phase is optional** (`test_phase.enabled = false`), as is the doc phase below and the
   devlock — see [project-contract.md](project-contract.md). A project with nothing deployed to
-  verify runs neither, and the loop ends when the completion consult answers `complete`. What the
-  test phase alone does is checked off `verification.json`: with the phase off, the acceptance
-  criteria are still what `code-reviewer` reviews each phase against, but nothing marks them
-  verified.
+  verify runs neither, and the loop ends when the completion consult answers `complete`. With the
+  phase off, the completion consult records the criteria's verdicts in its place: its prompt
+  says so, in that case only.
+- **The verdict check** — no slice lands with a criterion nobody ruled on. Before the push
+  check and the doc phase, the driver reads `verification.json` and holds every criterion to a
+  verdict: `pass` or `fail` with a rationale and at least one evidence entry, or `owed` with
+  its `owed_after` and a rationale ([plan-template.md](plan-template.md)). It runs on the
+  answer that goes on: the test phase's `clean`, or its `findings` that appended no phase;
+  with no test phase, the completion consult's `complete`, its `flake`, or an `appended` that
+  left no phase, before the `complete` is recorded. A criterion without its verdict goes back
+  to that round's session once, named with what it lacks, under the role's own timeout, since
+  recording a verdict can mean verifying the criterion. Still without one, or with no session
+  to nudge, the run bails `unverified`, and the resume runs the round again. The check is of
+  completeness, not of the outcome: a `fail` is a verdict, and what its author did with it —
+  a phase, or a close-out entry under the generation bar — is theirs. A resume past the check,
+  into the doc phase or onto a recorded `complete`, is not checked again.
 - **The push check** — nothing in the driver pushes a code phase (`_run_phase` ff-merges into the
   base branch locally, primary repo and siblings alike), so pushing what the slice committed is
   the test phase's job **when there is one**. Before the doc phase the driver verifies it
@@ -903,8 +916,8 @@ operator, 2026-11-20); codes never change, since the debrief and the labeller re
 | `code` | `code-writer` | `P3.code` "P3 · \<title\>", `P3.code-2` "P3 · code 2" | a code-writer round's dispatch (the first, a gate fix, a review fix, the writer-direct resume), through the gate after it |
 | `review` | `review` | `P3.review` "P3 · review", `P3.review-2` "P3 · review 2" | a review round's dispatch, through the driver's funding rule; the last one through the merge |
 | `sweep` | `sweep` | `sweep` "Gate sweep", `sweep-2` "Gate sweep 2" | a loop-tail sweep that runs, to its record; the first is listed from the start, and one the run passes over, its record reused, is finished unrun |
-| `consult` | `consult` | `consult` "Completion consult", `consult-2` "Completion consult 2" | the completion consult's dispatch, to its answer, or after a `flake` through the test-fixer's rounds; the first is listed from the start, and one a resume finds answered is finished unrun |
-| `test` | `test` | `test` "Test phase", `test-2` "Test phase 2" | a test round's dispatch, to its verdict and the push check after it |
+| `consult` | `consult` | `consult` "Completion consult", `consult-2` "Completion consult 2" | the completion consult's dispatch, to its answer — with no test phase, through the verdict check — or after a `flake` through the test-fixer's rounds; the first is listed from the start, and one a resume finds answered is finished unrun |
+| `test` | `test` | `test` "Test phase", `test-2` "Test phase 2" | a test round's dispatch, to its verdict and the verdict and push checks after it |
 | `docs` | `docs` | `docs` "Doc phase" | the doc-writer's dispatch |
 | `wrap-up` | `wrap-up` | `wrap-up` "Wrap-up" | the wrap-up, then the doc gate and its nudges, the landing and the other repos' pushes, to the ladder's end |
 | `close-out` | `close-out` | `close-out` "Close-out" | the close-out's continuation, published by its session, its clock paused while `fixes` runs; on the continuation's list, never the run's (below) |

@@ -264,8 +264,9 @@ names, pseudo-code, or a specced implementation. Read on demand, never inlined.
 **`verification.json`** — outcome-level acceptance criteria, complete against slice.md's numbered
 requirements 1:1 in the operator's wording, with evidence citations where a criterion rests on a
 code fact. Coverage-preservation criteria allowed; doc-truth universals banned.
-Checked off in the run loop's test phase, except a criterion marked `owed_after` an action the
-run cannot take, a held push above all ([plan-template.md](plan-template.md)).
+Checked off in the run loop's test phase, or by its completion consult where the project runs
+none; a criterion marked `owed_after` an action the run cannot take, a held push above all,
+is settled after the run ([plan-template.md](plan-template.md)).
 
 ## The reviewer's charter
 

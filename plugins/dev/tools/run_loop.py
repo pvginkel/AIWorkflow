@@ -27,9 +27,12 @@ pushed, so a red tree is decided on at the consult (fixing phase or bail),
 never discovered at push time. Then a completion consult (may append phases
 — the loop picks them up), then the test phase ("read the
 slice-testing-strategy doc and execute" — the driver holds the devlock;
-under that hold pushing and rolling dev for verification is pre-authorized,
-and a clean pass that left any repo the slice touched behind its origin is
-nudged, capped, then bails), then the doc phase ("read the slice-doc-plan
+under that hold pushing and rolling dev for verification is pre-authorized;
+a clean pass is checked for a verdict on every acceptance criterion, one
+nudge then a bail, and one that left any repo the slice touched behind its
+origin is nudged, capped, then bails; with no test phase the completion
+consult records the verdicts and its `complete` is checked the same way),
+then the doc phase ("read the slice-doc-plan
 doc and execute", diff-based, single writer, gated by the driver's own
 lint+build+test sweep) — and between its writer and that sweep the wrap-up:
 one `dev:wrap-up` session on what the close-out report's table gave it, its
@@ -1281,6 +1284,63 @@ def assert_plugin_current(script: str, rerun: str) -> str | None:
 VERIFICATION_ITEM_KEYS = frozenset({
     "id", "area", "description", "owed_after", "verdict", "rationale",
     "evidence"})
+
+# The verdicts a criterion takes, in the order the check's log counts them.
+# `pass` and `fail` each rest on a rationale and evidence; `owed` is a
+# criterion marked `owed_after` whose half the run can prove was proven,
+# its rationale saying what, and the action it waits on settles it later.
+CRITERION_VERDICTS = ("pass", "fail", "owed")
+
+
+def _has_evidence(evidence: object) -> bool:
+    """At least one evidence entry: a string with text, or an object or
+    list with something in it — the files hold both strings and objects."""
+    return isinstance(evidence, list) and any(
+        e.strip() if isinstance(e, str) else e for e in evidence)
+
+
+def verdict_gaps(path: Path) -> list[str]:
+    """Each criterion in the verification.json at `path` without a verdict
+    the driver accepts, as `<id>: <what is wrong>`; empty where every one
+    has it. A file that does not parse, or holds no `items` list, is one
+    gap of its own."""
+    data = _read_json(path)
+    items = data.get("items") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        return [f"{path.name}: does not parse as JSON with an `items` list"]
+    gaps = []
+    for i, item in enumerate(items, 1):
+        if not isinstance(item, dict):
+            gaps.append(f"item {i}: not an object")
+            continue
+        vid = item.get("id") or f"item {i}"
+        verdict = item.get("verdict")
+        if verdict not in CRITERION_VERDICTS:
+            gaps.append(f"{vid}: no verdict" if verdict in (None, "")
+                        else f"{vid}: `{verdict}` is not a verdict")
+            continue
+        missing = []
+        if verdict == "owed" and not item.get("owed_after"):
+            missing.append("no `owed_after`")
+        rationale = item.get("rationale")
+        if not (isinstance(rationale, str) and rationale.strip()):
+            missing.append("no rationale")
+        if verdict != "owed" and not _has_evidence(item.get("evidence")):
+            missing.append("no evidence")
+        if missing:
+            gaps.append(f"{vid}: `{verdict}` with " + " and ".join(missing))
+    return gaps
+
+
+def verdict_counts(path: Path) -> str:
+    """The verdicts verification.json at `path` holds, counted for the log
+    — `12 pass, 1 fail, 2 owed` — or `no criteria`."""
+    data = _read_json(path)
+    items = data.get("items") if isinstance(data, dict) else None
+    verdicts = [item.get("verdict") for item in items or []
+                if isinstance(item, dict)]
+    return ", ".join(f"{verdicts.count(v)} {v}" for v in CRITERION_VERDICTS
+                     if v in verdicts) or "no criteria"
 
 
 def scratch_clone_findings(clone: Path) -> list[str]:
@@ -4720,7 +4780,7 @@ Mechanical residue that is already an entry, as the exception above defines
 residue, is fixed in this session like any other, and its entry struck as
 resolved by your commit (`--reason "resolved by <commit>: <what changed>"`).
 Record any other observation about an entry with `note`. If nothing is
-outstanding, answer `complete`.\
+outstanding, answer `complete`.{verdicts_block}\
 """
 
 # The close-out entries close_out.owed_before_push picks, as they ride the
@@ -4763,6 +4823,28 @@ naming the commit. Where the wording is right and the slice falls short of
 it, that is outstanding work on this consult's table: append a phase, or
 answer `bail` with the question. Where neither holds, say why in a `note`
 on the entry and leave it.\
+"""
+
+# The completion consult's `{verdicts_block}` where the project runs no test
+# phase: the consult records the criteria's verdicts, which nothing else
+# would, and the driver checks them on the answer that goes on
+# (`_assert_verdicts`). Empty where the project runs one: the test agent
+# records them, and the consult's prompt is unchanged.
+COMPLETION_VERDICTS_BLOCK = """\
+
+
+This project runs no test phase, so this consult records the acceptance
+criteria's verdicts. Before you answer `complete`, or `flake` where it is
+offered, give each criterion in {verification_path} its `verdict`,
+`rationale` and `evidence`. A criterion you can show met is `pass`, with at
+least one evidence entry: a path and the line quoted, or a command and what
+it printed. A criterion you cannot show met is `fail`, with the evidence of
+what you found, and it is outstanding work under the bar above. A criterion
+marked `owed_after` is `owed` once you have shown what the run can prove of
+it, its rationale saying what that was. Commit the file, staged by name. On
+either answer the driver checks that every criterion has its verdict: one
+without comes back to this session once, and still without one, the run
+stops.\
 """
 
 # The actions among those entries, as their own block beside TEST_OWED_BLOCK:
@@ -5280,6 +5362,22 @@ per your procedure doc's push step — wait for the CI build it names, and redo
 any live check the push invalidates. Do not start other work. A commit this
 makes — a rebase's, a fix's — goes into `commits` in your verdict file,
 {verdict_path}, as well.
+"""
+
+# The verdict check's one nudge (`_assert_verdicts`), to the session whose
+# answer goes on to the push and the doc phase: the test agent's, or the
+# completion consult's where the project runs no test phase.
+VERDICTS_NUDGE_PROMPT = """\
+These acceptance criteria in {verification_path} have no verdict the driver
+accepts:
+
+{gaps}
+
+A criterion's `verdict` is `pass` or `fail`, with a `rationale` and at least
+one `evidence` entry, or `owed` for a criterion marked `owed_after`, with a
+`rationale`. Record the verdict your work shows for each, and commit the
+file, staged by name. Do not start other work. This is the one nudge: a
+criterion still without its verdict after it stops the run.
 """
 
 # The completion consult's prompt, the one consult the run dispatches. Its
@@ -8783,10 +8881,11 @@ class RunLoop:
             raise Halted(where)
 
     def _consult(self, site: str, situation: str, actions: dict[str, str],
-                 material: list[Path]) -> dict:
+                 material: list[Path]) -> tuple[dict, str | None]:
         """Spawn a fresh bare consult session; return its verdict
-        (validated). `site` names the decision point in log lines. The one
-        consult is the completion check's: its session works on the base
+        (validated) and its session, which the verdict check nudges
+        (`_assert_verdicts`). `site` names the decision point in log lines.
+        The one consult is the completion check's: its session works on the base
         branches, so its prompt asks it for the commits it made, and the
         round is recorded with them for the doc diff (`_base_dispatch`,
         `_record_commits`) — whatever it answered, a bail included."""
@@ -8807,7 +8906,7 @@ class RunLoop:
             consult_md_name=f"consult_{n}.md",
         )
         record = self._base_dispatch("consult", n)
-        verdict, _ = self._spawn(
+        verdict, session = self._spawn(
             "consult", prompt, self.repo_root, verdict_path, None, n,
             display=f"consult: {site}", site=site,
         )
@@ -8823,7 +8922,7 @@ class RunLoop:
                 "consult_bail", consult=str(verdict_path),
                 details=verdict.get("summary", ""),
             )
-        return verdict
+        return verdict, session
 
     def _base_dispatch(self, role: str, round_: int) -> dict:
         """The record of a round of this run's own that works on the base
@@ -13107,7 +13206,7 @@ class RunLoop:
                     "the plan describes no outstanding work, and every RED "
                     "row is a flake or a test race (above): the test-fixer "
                     "takes them, and the run goes on as after `complete`")
-            choice = self._consult(
+            choice, session = self._consult(
                 "completion",
                 COMPLETION_CONSULT_SITUATION.format(
                     verification_path=self.verification_path,
@@ -13115,13 +13214,16 @@ class RunLoop:
                     sweep_block=sweep_block,
                     push_owed_block=self._push_owed_block(),
                     test_owed_block=self._test_owed_block(),
-                    generation_bar=self._generation_bar()),
+                    generation_bar=self._generation_bar(),
+                    verdicts_block=(
+                        "" if self.cfg.test_phase else
+                        COMPLETION_VERDICTS_BLOCK.format(
+                            verification_path=self.verification_path))),
                 actions,
                 [self.plan_path, self.verification_path],
             )
-            if choice["outcome"] != "flake":
-                self._progress_done()
             if choice["outcome"] == "appended":
+                self._progress_done()
                 self._after_session_plan_check()
                 if self._has_unfinished_phase():
                     self._why_next("check", pilot_progress.clip_why(
@@ -13132,6 +13234,16 @@ class RunLoop:
                     return True
                 self.log("consult answered `appended` but no unfinished "
                          "phase exists — treating as complete")
+            # With no test phase this answer is what goes on to the push and
+            # the doc phase, so its verdicts are checked before it is put on
+            # record, inside the consult's step: a resume that finds the
+            # record is past the check.
+            if not self.cfg.test_phase:
+                self._assert_verdicts(session, "consult",
+                                      "[consult: completion]",
+                                      "the completion consult")
+            if choice["outcome"] == "complete":
+                self._progress_done()
             self.state["consult_complete"] = {
                 "consult": self.state.get("consult_seq"),
                 "phases": list(self.state.get("known_phases") or []),
@@ -13524,6 +13636,8 @@ class RunLoop:
             # the plan's holds, so a malformed edit is nudged back while the
             # session that made it is still resumable
             self._after_session_plan_check()
+            self._assert_verdicts(session, "test-agent", "[test-phase]",
+                                  "the test phase")
             self._pushed_and_recorded(session, verdict_path, record, verdict)
             self._progress_done()
             return False
@@ -13533,6 +13647,8 @@ class RunLoop:
             self.log("test phase reported `findings` but appended no phase "
                      "— its findings are in the close-out report; treating "
                      "as clean")
+            self._assert_verdicts(session, "test-agent", "[test-phase]",
+                                  "the test phase")
             self._pushed_and_recorded(session, verdict_path, record, verdict)
             self._progress_done()
             return False
@@ -13562,6 +13678,53 @@ class RunLoop:
             self._record_commits(
                 record, fresh if isinstance(fresh, dict) and "commits" in fresh
                 else verdict)
+
+    def _assert_verdicts(self, session: str | None, role: str, label: str,
+                         who: str) -> None:
+        """Before the push check and the doc phase: every criterion in
+        verification.json has a verdict the driver accepts (`verdict_gaps`).
+        `who` is the round whose answer goes on to them — the test phase's
+        `clean`, or its `findings` with no phase appended; where the project
+        runs no test phase, the completion consult's `complete` or `flake` —
+        and `session` is its session. Before this the driver read the file's
+        keys and never its verdicts, and with no test phase nothing recorded
+        one.
+
+        A gap goes back to that session once, under its role's own timeout,
+        since recording a verdict can mean verifying the criterion; still
+        there, or with no session to nudge, the run bails `unverified`,
+        naming each. A `fail` is a verdict and passes the check: the
+        criterion the slice did not earn is a finding its author routed
+        through the generation bar, a phase or a close-out entry. The bail
+        leaves `run_phase` at the stage that stopped, so the resume runs
+        that round again and meets the check again; a resume past it — into
+        the doc phase, or onto a consult's `complete` on record — is not
+        checked."""
+        gaps = verdict_gaps(self.verification_path)
+        if gaps:
+            self.log(f"{label} criteria without a verdict the driver accepts: "
+                     + "; ".join(gaps))
+            if session:
+                self._nudge(
+                    VERDICTS_NUDGE_PROMPT.format(
+                        verification_path=self.verification_path,
+                        gaps="\n".join(f"- {gap}" for gap in gaps)),
+                    self.repo_root, session, label, role,
+                    timeout=TIMEOUTS[role])
+                gaps = verdict_gaps(self.verification_path)
+        if gaps:
+            raise Bailout(
+                "unverified",
+                details=f"{who} left criteria in verification.json without "
+                        "a verdict the driver accepts"
+                        + (" after a nudge" if session
+                           else "; no session to nudge")
+                        + " — " + "; ".join(gaps) + ". A criterion takes "
+                        "`pass` or `fail` with a rationale and evidence, or "
+                        "`owed` with `owed_after` and a rationale. The resume "
+                        f"runs {who} again.")
+        self.log(f"{label} every criterion in verification.json has its "
+                 f"verdict ({verdict_counts(self.verification_path)})")
 
     def _push_check(self) -> tuple[list[str], list[tuple[Path, str]]]:
         """What the push check sees: one description per repo this slice

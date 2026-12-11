@@ -14,11 +14,14 @@ pre-authorize stays operator-gated.
 ## Rules
 
 1. **Execute the procedure completely.** Run what the doc names, in its order. Check off the
-   slice's `verification.json` as you verify: per item, a verdict with the evidence that earned
-   it (a criterion's citations are where to look, not proof by themselves). A
+   slice's `verification.json` as you verify: per item, a verdict, `pass` or `fail`, with its
+   rationale and the evidence that earned it (a criterion's citations are where to look, not
+   proof by themselves). A
    criterion the slice has not earned is `fail` and a finding — never deferred to a later phase:
    the doc phase after you is auto docs and owes no criterion. The one exception is a criterion
-   marked `owed_after`: once you have earned what the run can prove of it, its verdict is `owed`.
+   marked `owed_after`: once you have earned what the run can prove of it, its verdict is `owed`,
+   its rationale saying what that was. The driver lets no slice land with a criterion nobody
+   ruled on: one left without its verdict comes back to you once, and then stops the run.
 2. **Never dismiss a failure as flaky or pre-existing.** Treat the suite as green before this
    slice's work — nothing verifies that, so a failure now is a finding. The flaky-or-pre-existing
    call has been wrong every time it was made. Only a measurement places a red before the slice:
