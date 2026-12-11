@@ -1,0 +1,9 @@
+/claude-api prompt-audit
+
+Audit the prompts of the `kubecoder` Claude Code plugin in this repository (/work/KubeCoderConfig): every skill under `kubecoder/skills/*/SKILL.md`, every agent definition under `kubecoder/agents/`, any hook text the plugin injects into a session, and this repo's `CLAUDE.md`. The sessions that load these prompts run Claude Opus 5.5 (the operator's interactive and headless sessions) and, for dispatched roles of the `dev` plugin that load a skill the plan names, Opus 5.5 or Sonnet 5.5.
+
+Context: these skills were trimmed today (commits e3b068e and 307cdd7) after a first read against Anthropic's "Unhobbling agent harnesses" article; this audit is the systematic pass behind that read. Two rulings stand and are not findings: the three guide digests (`data-modelling`, `jenkins-pipelines`, `modern-app`) stay whole, and `data-modelling`'s write-up and options rules stay as they are.
+
+For provenance, use `git log`/`git show` on the file to find when a rule was added and what it patched; rules dated before 2026-09-22 (when Opus 5.5 went live here) are the first to test.
+
+This is a read-only audit: change no file in the repository. Write your full report, with each finding's file, the quoted text, the audit rule it matches, its provenance where you found it, and the proposed replacement text as a unified diff hunk, to /work/scratch/aiwf289/audits/kubecoder-prompt-audit.md. End your reply with a ten-line summary: the count of findings by severity, and the three you would act on first.
