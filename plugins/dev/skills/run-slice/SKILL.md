@@ -16,10 +16,12 @@ consult, the test phase (it holds the devlock and pushes, on the brief's grants 
 operator's word at the start's step 3), the doc phase and the wrap-up
 (`${CLAUDE_PLUGIN_ROOT}/docs/run-loop.md`). What it records is `${CLAUDE_PLUGIN_ROOT}/docs/runner-state.md`, and the close-out report is
 `${CLAUDE_PLUGIN_ROOT}/docs/close-out.md`. This session launches, waits, registers, carries out
-and commits. What has to be read — a bail to diagnose, an answer to carry into the plan, a
-question about the slice — goes to a sub-agent pointed at the slice folder, so the session stays
-small over a run that may last days. The one reading of its own is the run's debriefs, at the
-close-out.
+and commits, and keeps its context small over a run that may last days. Delegate a piece of work
+to a sub-agent when it is separable — an independent read or search, a component with a clean
+interface — big enough to repay a fresh session's reading, and able to hand back a compact
+result. Do the rest yourself. A read that is large goes to a sub-agent pointed at the slice
+folder: a bail's logs, the slice whole. A small one is yours: a document's answers, one doc, a
+few tracker calls.
 
 Below, `<spec-repo>` is your `.aiworkflowrc`'s `spec_repo`, `<slice>` the path of the folder,
 `<spec-repo>/slices/<NNN_slug>`, of the slice the brief's first line names, which every tool
@@ -28,15 +30,15 @@ takes, `<task>` the brief's plan task, and a tool is
 
 - **A sub-agent runs in the foreground**, `run_in_background: false`, its report the Agent
   tool's result: a turn never ends to wait for one. Brief it with the slice folder, the paths it
-  works on and the section of this skill it follows; it loads `/dev:writing` before it writes an
-  ask, and hands back a receipt — what it did, with the commits, and the path of any store of
-  asks it wrote.
+  works on and the section of this skill it follows; it hands back a receipt — what it did, with
+  the commits, and the path of any store of asks it wrote.
 - **The tracker** — the slice card, the cards a ruling asks for — speaks your host convention
   (`${CLAUDE_PLUGIN_ROOT}/docs/project-contract.md` §3). Load it before the first tracker call,
   yours or a sub-agent's: nothing in the pipeline loads it for you. The slice card's id is
   `slice.md`'s `issue:`.
 - **An ask is a document**: a store under `<slice>/asks/` through `asks.py` (`init`, `append`,
-  `render`), its words under `/dev:writing`, `--step <task>`, registered and backed as pilot.md
+  `render`), its words under `/dev:writing`, which whoever writes it loads first, `--step
+  <task>`, registered and backed as pilot.md
   § The documents says. Commit every store and document by name before the turn ends
   (`${CLAUDE_PLUGIN_ROOT}/docs/spec-tree.md`).
 - **The spec repo is pushed with each commit** where the brief's grants pre-approve it (pilot.md
@@ -66,7 +68,7 @@ takes, `<task>` the brief's plan task, and a tool is
    `decision`: its headline the pushes in a line; its body the repos, why a push of theirs
    counts as deploying — `.aiworkflowrc` says so, or it says nothing and the default takes a
    push not known to be harmless as one that deploys (preflight's `deploys_stated`) — and what
-   a push of each is known to reach, which a sub-agent reads from the project's test-phase
+   a push of each is known to reach, read from the project's test-phase
    strategy doc: the pipeline or the stage it starts, or plainly that the doc names none; and
    its `--proposal` the line Agree pushes on ("Push this run's commits to
    `<repos>` as it goes, the test phase's push deploying them"). Render it, register it, commit
@@ -108,59 +110,61 @@ from `${CLAUDE_PLUGIN_ROOT}`: this session's copy is the stale one.
 ## The actions owed before the run
 
 A `prerun_action` bail stops on actions the run needs done before it starts, and an earlier
-task may have done one already. A sub-agent checks, by this section, each open one whose check is
-`manual` or that has none. One with a check the driver can run it leaves as it is: the driver has
-evaluated that check, and a strike does not make a failing one hold.
+task may have done one already. Check, by this section, each open one whose check is `manual` or
+that has none. One with a check the driver can run is left as it is: the driver has evaluated
+that check, and a strike does not make a failing one hold.
 
-- **It shows an action done by reading only**: the tracker, a file or a version in a tool
-  container through `cexec`, the registry, a fetched origin. It never does the action: a push, a
-  merge, a publish or a restart stays the operator's, as at the start's step 2. The environment
-  it reads is its own, the one that runs the slice, whatever environment the action names.
-- **What it can show done, it strikes**:
+- **An action is shown done by reading only**: the tracker, a file or a version in a tool
+  container through `cexec`, the registry, a fetched origin. The action itself is never done
+  here: a push, a merge, a publish or a restart stays the operator's, as at the start's step 2.
+  The environment read is this one, the one that runs the slice, whatever environment the
+  action names.
+- **What is shown done is struck**:
   `close_out.py strike <slice> <id> --reason "checked: <what it read, and what that showed>" --by
-  run-slice`, then commits the store by name. A fact it cannot read, or one that falls short of
-  what the action's body says done means, leaves the action open.
+  run-slice`, then the store committed by name. A fact that cannot be read, or one that falls
+  short of what the action's body says done means, leaves the action open.
 
 With one struck or more, commit `asks/` and resume the run (`run_loop.py run <slice> --resume
 --detach --spec-push`), then wait: the driver evaluates again and, with any left open, bails once
 more on a document holding only those. That bail, following a resume this section made, is
-registered as the exit-4 row says, without a second check. With none struck, the session
-registers the bail's document as that row says.
+registered as the exit-4 row says, without a second check. With none struck, register the
+bail's document as that row says.
 
 ## An error
 
-A sub-agent diagnoses the bail by this section. It reads `bailout.json` and the files it names
-before deciding anything, `plan.md`'s requirements and rulings among them. The driver's message
+Diagnose the bail by this section: yourself where `bailout.json` and the files it names are a
+small read, through a sub-agent where they are not, a phase's logs or its transcripts. They are
+read before anything is decided, `plan.md`'s requirements and rulings among them. The driver's
+message
 is a diagnosis from a process that cannot see the plan, not an instruction: "push it, then
 resume" over a repo the plan holds is a ruling losing to a state check, and what a working tree
 says is never on its own evidence of the right move. When the plan and the driver disagree, the
 plan wins and the operator decides. Then the root cause:
 
 - **Mechanical or environmental, and the workflow's** — a stale checkout, a dead service, a wrong
-  path in a `Target:`, the spec repo checked out off its base: the sub-agent fixes it and says
-  so, and the session resumes (`run_loop.py run <slice> --resume --detach --spec-push`) and
-  waits.
+  path in a `Target:`, the spec repo checked out off its base: fix it and say so, resume
+  (`run_loop.py run <slice> --resume --detach --spec-push`) and wait.
 - **A spec-repo merge the plan resolves** — the `blocked` bail on a branch that "does not merge
   cleanly" into the spec repo's base, where `plan.md` says how every hunk of every conflicted
   file resolves: a done-record's `Record.` or a ruling that foresaw the other edit. In the shared
-  tree and in one sitting, since another run may commit to that base meanwhile, the sub-agent
-  merges the branch as the bail names it, resolves each hunk as the plan words it, stages only
-  the conflicted files, and commits, the message naming the plan line that resolved each hunk.
-  The session resumes and waits, as above. A hunk the plan does not resolve aborts the merge
+  tree and in one sitting, since another run may commit to that base meanwhile: merge the
+  branch as the bail names it, resolve each hunk as the plan words it, stage only the conflicted
+  files, and commit, the message naming the plan line that resolved each hunk. Then resume and
+  wait, as above. A hunk the plan does not resolve aborts the merge
   (`git merge --abort`), and the bail is the next case's.
-- **Anything else** — the sub-agent writes a `decision` store: the diagnosis, and of retry (the
-  resume, once what the diagnosis names is done), change the plan and stop here the options that
-  are live, with its recommendation. The session renders and registers it, attaches
-  `bailout.json` and the files it names, commits and ends the turn.
+- **Anything else** — a `decision` store: the diagnosis, and of retry (the resume, once what the
+  diagnosis names is done), change the plan and stop here the options that are live, with a
+  recommendation. Render and register it, attach `bailout.json` and the files it names, commit
+  and end the turn.
 
 Never by telling an agent to work around it, never by patching application code, never by
 re-running suites or re-deriving an agent's work.
 
 ## The continuation
 
-A sub-agent reads back the documents Pilot's message names and carries them out by this section
-and pilot.md § The continuation; the close-out's, and a document its continuation registered,
-by [its own](#the-close-out-answered). A run's
+Read back the documents Pilot's message names and carry them out by this section and pilot.md
+§ The continuation; the close-out's, and a document its continuation registered, by
+[its own](#the-close-out-answered). A run's
 ask is read back with `asks.py absorb <document>`, and its ruling lands by what it answers:
 
 - **A question or a plan problem** — the ruling into `plan.md`'s requirements and rulings section
@@ -191,9 +195,9 @@ ask is read back with `asks.py absorb <document>`, and its ruling lands by what 
   close-out of a run that has not ended.
 - **An ask the run waits on, deferred** — the run stays stopped, as stop here leaves it.
 
-Then the session resumes the run (`run_loop.py run <slice> --resume --detach --spec-push`) and
-waits. What the sub-agent could not carry out as ruled comes back as a store of asks, which the
-session renders, registers and ends the turn on instead.
+Then resume the run (`run_loop.py run <slice> --resume --detach --spec-push`) and wait. What
+could not be carried out as ruled becomes a store of asks, rendered and registered, and the turn
+ends on it instead.
 
 ## The close-out
 
@@ -226,36 +230,37 @@ At exit 0, in this order:
 ## The close-out answered
 
 This work item's steps are the close-out's own, never the run's: `close-out`, and `fixes` where a
-pass runs (pilot.md § The progress). First `run_loop.py progress <slice> --close-out pending`,
-then `--close-out active` in a call of its own, so that the step stands listed before it starts.
+pass runs (pilot.md § The progress). First `run_loop.py progress <slice> --close-out start`,
+which lists the step and starts it.
 
-1. A sub-agent reads the answers in and marks the fixes, as close-out.md § The continuation
-   says: `close_out.py absorb`, then `fix-now` on each ruling that is a `fix now`. It carries out
-   nothing else, and hands back the ids it marked. A document the close-out's continuation
-   registered is read back with `asks.py absorb <document>` instead, and a `fix now` the
-   operator answered there is marked on each entry it rules (`fix-now --word`).
-2. With any marked, the session launches the fixes pass, `run_loop.py fixes <slice> --detach
-   --spec-push`, and waits on it as on the run, at the `timeout:` the wait prints. Exit 0's lines
-   say what landed and what was carded; any other exit is handled as the run's is, its `next:`
-   line the relaunch, save that a refusal at its start (exit 2 or 3) writes no `bailout.json`:
-   its reason is in the launch's output and `log.txt`.
-3. A sub-agent carries out every other ruling and records it (`rule --did`), the pass's card
-   requests among them, each filed as a `card` ruling is, then runs `close` and `render`. It
-   commits the store, `close-out.md` as Pilot wrote it back, the record, and the `state.json`,
-   `log.txt` and `debrief.json` the pass wrote, by name.
+1. Read the answers in and mark the fixes, as close-out.md § The continuation says:
+   `close_out.py absorb`, then `fix-now` on each ruling that is a `fix now`, and nothing else
+   carried out yet. A document the close-out's continuation registered is read back with
+   `asks.py absorb <document>` instead, and a `fix now` the operator answered there is marked on
+   each entry it rules (`fix-now --word`).
+2. With any marked, launch the fixes pass, `run_loop.py fixes <slice> --detach --spec-push`, and
+   wait on it as on the run, at the `timeout:` the wait prints. Exit 0's lines say what landed
+   and what was carded; any other exit is handled as the run's is, its `next:` line the
+   relaunch, save that a refusal at its start (exit 2 or 3) writes no `bailout.json`: its reason
+   is in the launch's output and `log.txt`.
+3. Carry out every other ruling and record it (`rule --did`), the pass's card requests among
+   them, each filed as a `card` ruling is, then run `close` and `render`. Commit the store,
+   `close-out.md` as Pilot wrote it back, the record, and the `state.json`, `log.txt` and
+   `debrief.json` the pass wrote, by name. A report with many rulings to carry out is a
+   sub-agent's, briefed with this section.
 
-Then the session runs `run_loop.py progress <slice> --close-out done` and commits the
-`state.json` it wrote by name, so that the spec repo is left clean, moves the slice card to done
-(pilot.md § Cards) and ends the turn. What the sub-agents could not carry out as ruled comes back
-as a store of asks: the session renders and registers it, runs `--close-out done` and commits
-`state.json` all the same, since the step's time ends with this turn, and ends the turn, and the
-card waits for that document's continuation.
+Then run `run_loop.py progress <slice> --close-out done` and commit the `state.json` it wrote by
+name, so that the spec repo is left clean, move the slice card to done (pilot.md § Cards) and end
+the turn. What could not be carried out as ruled becomes a store of asks: render and register
+it, run `--close-out done` and commit `state.json` all the same, since the step's time ends with
+this turn, and end the turn; the card waits for that document's continuation.
 
 ## The clarification
 
-A fresh sub-agent pointed at the slice folder loads `/dev:writing` and answers each question
-(pilot.md § The clarification); one about a close-out entry is answered as close-out.md says. The turn's last
-message is its answers, as the sub-agent gave them.
+Answer each question from the slice folder under `/dev:writing` (pilot.md § The clarification):
+yourself where one document settles it, through a fresh sub-agent pointed at the folder where
+the answer takes the slice whole; one about a close-out entry is answered as close-out.md says.
+The turn's last message is the answers, a sub-agent's as it gave them.
 
 ## The nudge
 

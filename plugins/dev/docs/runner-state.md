@@ -286,7 +286,7 @@ Every environment shares the home, so the folder holds every project's slices:
 |---|---|
 | `runs/<spec-repo>/<NNN_slug>/state.json` | the run loop's `state.json`, whole, at every save and at the exit record |
 | `runs/<spec-repo>/<NNN_slug>/plan_state.json` | the plan loop's `plan_state.json`, the same way |
-| `runs/<spec-repo>/<NNN_slug>/grounding.json` | `{"started"}`, the grounding's start, from the plan-slice session's `plan_loop.py progress --ground active` to its `--ground done`, which times the grounding's step from it and deletes the file ([plan-loop.md](plan-loop.md) § The grounding's steps); kept here so the wait dirties no slice folder |
+| `runs/<spec-repo>/<NNN_slug>/grounding.json` | `{"started"}`, the grounding's start, from the plan-slice session's `plan_loop.py progress --ground start` to its `--ground done`, which times the grounding's step from it and deletes the file ([plan-loop.md](plan-loop.md) § The grounding's steps); kept here so the wait dirties no slice folder |
 | `runs/<spec-repo>/<NNN_slug>/slice.json` | the slice's facts beyond its state files, for the labeller, which reads no slice folder (below) |
 | `…/gates/P<id>_gate_<n>.json` | every run of the phase's gate, `n` from 1 — the first, the one after a fix round or a `clean` test-fixer, the merge's re-gate: its history row and its log's path |
 | `…/gates/P<id>_regate_<n>.json` | every re-gate of a red by its measurement, the red commands again on the same tree, the same way |

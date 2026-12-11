@@ -116,10 +116,16 @@ session added to the active step. A pass is never reattached, so `in_flight` goe
 however it ends; the row names the session from then on.
 
 **The grounding's steps.** Before the loop exists, the plan-slice session publishes the
-grounding itself: `plan_loop.py progress <slice> --ground pending|active|done`, `pending` in a
-call of its own before `active`, so that the grounding stands listed before it starts, and
-`done` once the preparer has returned. Each sends `ground` in the state given and `write` and
-`review` `pending`. `active` notes its start in the slice's run records, `grounding.json`
+grounding itself, in two calls: `plan_loop.py progress <slice> --ground start` before it
+dispatches the preparer, and `--ground done` once the preparer has returned. `start` publishes
+twice, the grounding `pending` and then `active`, so that the grounding stands listed before it
+starts: Pilot counts a step as listed ahead where it stood on the list when a later send began
+it, and no wait between the two is needed. Each publication sends `ground` in its state and
+`write` and `review` `pending`. `start` also notes the preparer's start in `plan_debrief.json`,
+and `done` makes the preparer's entry there before it publishes (the debriefs, below); a `done` that
+finds no start noted makes no entry and publishes all the same. `pending` and `active` are
+still taken, one publication each. `start` notes the grounding's start in the slice's run
+records, `grounding.json`
 ([runner-state.md](runner-state.md) § The run records), outside the spec repo so that the slice
 folder stays clean; `done` sends the whole seconds from it as the grounding's duration, none
 where no start is known, and clears it, as `pending` clears one an earlier grounding left. The
@@ -135,7 +141,8 @@ round, `Plan writer` or `Plan reviewer` its role, the why on the pass that opens
 an entry with neither words nor a result for a pass that timed out or gave no debrief, an invalid
 verdict keeping its debrief as a valid one does. The
 plan preparer's entry stands first, `The grounding` its section and `Plan preparer` its role,
-under the step `ground`, timed by the plan-slice session around its dispatch: its start and its
+under the step `ground`, timed by the plan-slice session's `--ground start` and `--ground done`
+around its dispatch: its start and its
 words wait under the file's `ground` until its end makes them the entry. At the promotion the
 plan-slice session gives its own as the file's `debrief`, and the whole goes to Pilot
 ([pilot.md](pilot.md) § The debrief). It is the loop's own file, which its cleanliness checks

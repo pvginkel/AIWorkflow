@@ -11,13 +11,15 @@ brief, the four ways a turn opens, the documents, the continuation, the clarific
 and the halt, the cards, the fallback without Pilot — is `${CLAUDE_PLUGIN_ROOT}/docs/pilot.md`.
 This skill restates none of it: it says what planning does in each turn, and where the turn ends.
 
-**The session coordinates; it never reads the slice.** The `dev:plan-preparer` grounds the slice
-and writes its requirements asks. `plan_loop.py` drives the plan-writer and the plan-reviewer
-(`${CLAUDE_PLUGIN_ROOT}/docs/plan-loop.md`), and the plan's shape is
+**Keep your context small: the stage may run for days.** The `dev:plan-preparer` grounds the
+slice and writes its requirements asks. `plan_loop.py` drives the plan-writer and the
+plan-reviewer (`${CLAUDE_PLUGIN_ROOT}/docs/plan-loop.md`), and the plan's shape is
 `${CLAUDE_PLUGIN_ROOT}/docs/plan-template.md`. This session launches, waits, registers, carries
-out and commits. What has to be read — the slice, an answer to carry into the plan, a bail to
-diagnose, a question about the slice — goes to a sub-agent pointed at the slice folder. The one
-reading of its own is the plan's debriefs, at the promotion. Nobody downstream reads a document,
+out and commits. Delegate a piece of work to a sub-agent when it is separable — an independent
+read or search, a component with a clean interface — big enough to repay a fresh session's
+reading, and able to hand back a compact result. Do the rest yourself. A read that is large goes
+to a sub-agent pointed at the slice folder: the slice whole, a bail's logs. A small one is
+yours: a document's answers, one doc, a few tracker calls. Nobody downstream reads a document,
 and `slice.md` only for a requirement's words: what reaches the executors is `plan.md`.
 
 Below, `<spec-repo>` is your `.aiworkflowrc`'s `spec_repo`, `<slice>` the path of the folder,
@@ -27,9 +29,10 @@ tool takes, `<task>` the brief's plan task, and a tool is
 
 - **A sub-agent runs in the foreground**, `run_in_background: false`, its report the Agent
   tool's result (pilot.md § A turn's end is the run's end). Brief it with the slice folder, the
-  paths it works on and the section of this skill it follows. It loads `/dev:writing` before it
-  writes an ask, and hands back a receipt: what it did, with the commits, if it made any, and the
-  path of any store of asks it wrote.
+  paths it works on and the section of this skill it follows. It hands back a receipt: what it
+  did, with the commits, if it made any, and the path of any store of asks it wrote.
+- **An ask is written under `/dev:writing`**: whoever writes one, you or a sub-agent, loads it
+  first.
 - **The tracker** — the slice card, the cards routed to the slice, the cards a ruling asks for —
   speaks your host convention (`${CLAUDE_PLUGIN_ROOT}/docs/project-contract.md` §3). Load it
   before the first tracker call, yours or a sub-agent's. The slice card's id is `slice.md`'s
@@ -57,20 +60,19 @@ tool takes, `<task>` the brief's plan task, and a tool is
    with no slice folder to hold a document — no slice of that name, or no spec repo — ends the
    turn with its last message saying what failed and what fixes it. A pass's notes go into the
    turn's last message.
-3. **Prepare**: `plan_loop.py progress <slice> --ground pending`, then `--ground active` in a
-   call of its own, the work item's steps before the loop exists, listed before the grounding
-   starts so that its time counts toward an estimate (pilot.md § The progress), and
-   `debrief.py ground <slice> --start`, the preparer's start, then dispatch `dev:plan-preparer`,
+3. **Prepare**: `plan_loop.py progress <slice> --ground start`, which lists the work item's
+   steps before the loop exists and starts the grounding, so that its time counts toward an
+   estimate (pilot.md § The progress). Then dispatch `dev:plan-preparer`,
    `run_in_background: false`, with `<slice>`, `<task>` and the ticket.
    It leaves `grounding.md` and `plan.md`'s seeded header in the folder, gives its debrief into
    the folder, commits nothing (step 4 commits its files), and hands back the path of its store,
-   `asks/<n>-requirements.json`, or `nothing to ask`. Once it is back,
-   `debrief.py ground <slice> --end`, its end, which makes the preparer's entry in
-   `plan_debrief.json`; it waits there for the loop's end, in this work item or a later one.
-4. **Put the requirements**: `plan_loop.py progress <slice> --ground done`, `asks.py render
-   <store>`, register the store's `.md` beside it, attach `grounding.md` and `slice.md` to it,
-   commit `plan.md`, `grounding.md`, `plan_debrief.json` and `asks/` by name, and end the turn.
-   With nothing to ask, commit `plan.md`, `grounding.md` and `plan_debrief.json` and go to
+   `asks/<n>-requirements.json`, or `nothing to ask`.
+4. **Put the requirements**: `plan_loop.py progress <slice> --ground done`, which ends the
+   grounding and makes the preparer's entry in `plan_debrief.json`, where it waits for the
+   loop's end, in this work item or a later one. Then `asks.py render <store>`, register the
+   store's `.md` beside it, attach `grounding.md` and `slice.md` to it, commit `plan.md`,
+   `grounding.md`, `plan_debrief.json` and `asks/` by name, and end the turn. With nothing to
+   ask, commit `plan.md`, `grounding.md` and `plan_debrief.json` and go to
    [the loop](#the-loop).
 
 ## The loop
@@ -98,7 +100,7 @@ minutes where the host sets none. Its exit code is a signal, and the lines it pr
 | The loop's exit | The turn |
 |---|---|
 | **0**, plan complete | [the promotion](#the-promotion) |
-| **4**, the writer's questions or the review's findings | register the `document:` line's file; attach `plan.md`, and for a review its prose, `plan_review_rN.md`; commit `asks/`; end the turn. With no `document:` line, a sub-agent puts the hand-back file as a `question` document first: `plan_state.json`'s `pending_questions` names the writer's, and its `pending_review` the round of the review's `plan_review_r<N>.json`. |
+| **4**, the writer's questions or the review's findings | register the `document:` line's file; attach `plan.md`, and for a review its prose, `plan_review_rN.md`; commit `asks/`; end the turn. With no `document:` line, put the hand-back file as a `question` document first: `plan_state.json`'s `pending_questions` names the writer's, and its `pending_review` the round of the review's `plan_review_r<N>.json`. |
 | **3**, a bail, or **1** | [the diagnosis](#an-error) |
 | **7**, halted | end the turn, its last message the `halted:` line |
 | **130**, interrupted | someone stopped the loop: end the turn saying where; a nudge resumes it |
@@ -108,25 +110,24 @@ from `${CLAUDE_PLUGIN_ROOT}`: this session's copy is the stale one.
 
 ## An error
 
-A sub-agent diagnoses the bail by this section. It reads `plan_bailout.json` and the files it
-names before deciding anything, `plan.md`'s requirements and rulings among them; the loop's
-message is a diagnosis from a process that cannot see the plan, not an instruction. Then the root
-cause:
+Diagnose the bail by this section: yourself where `plan_bailout.json` and the files it names
+are a small read, through a sub-agent where they are not. They are read before anything is
+decided, `plan.md`'s requirements and rulings among them; the loop's message is a diagnosis from
+a process that cannot see the plan, not an instruction. Then the root cause:
 
 - **Mechanical or environmental, and the workflow's** — a stale checkout, a wrong path, the spec
-  repo checked out off its base: the sub-agent fixes it and says so, and the session reruns the
-  loop and waits.
+  repo checked out off its base: fix it and say so, rerun the loop and wait.
 - **An environment fact only the operator can change** — a tool or a service this environment
   does not run: an `action` document, its check the fact.
-- **Anything else** — the sub-agent writes a `decision` store: the diagnosis, and of retry,
-  change the plan and stop here the options that are live, with its recommendation. The session
-  renders and registers it, attaches `plan_bailout.json` and the files it names, commits and
-  ends the turn.
+- **Anything else** — a `decision` store: the diagnosis, and of retry, change the plan and stop
+  here the options that are live, with a recommendation. Render and register it, attach
+  `plan_bailout.json` and the files it names, commit and end the turn.
 
 ## The continuation
 
-A sub-agent reads back the documents Pilot's message names and carries them out by this section
-and pilot.md § The continuation, each with `asks.py absorb <document>`. Every ruling lands in
+Read back the documents Pilot's message names and carry them out by this section and pilot.md
+§ The continuation, each with `asks.py absorb <document>`. A ruling that takes the slice whole to
+carry out — a split, an adjacent slice pulled in — is a sub-agent's. Every ruling lands in
 `plan.md`'s `## Requirements / rulings` in the operator's words, a ruling that corrects an earlier
 one replacing it in place, and is committed by name before anything is launched, with each
 document Pilot wrote back and the store its `absorb` updated (`asks/<n>-<slug>.md` and `.json`)
@@ -206,9 +207,8 @@ By what the document asked:
   quoting its `to`. Where the plan cannot go on without it, planning stops as stop here leaves
   it.
 
-Then the session launches the loop, or reruns it, and waits. What the sub-agent could not carry
-out as ruled comes back as a store of asks, which the session renders, registers and ends the
-turn on instead.
+Then launch the loop, or rerun it, and wait. What could not be carried out as ruled becomes a
+store of asks, rendered and registered, and the turn ends on it instead.
 
 ### A repository the slice creates
 
@@ -244,7 +244,7 @@ At exit 0, in this order:
    name; drop a stale
    `plan_bailout.json` and the emptied `plan.lock`. The folder is clean after. No document of the
    slice is open at exit 0, so the move is safe (pilot.md § The documents).
-5. A sub-agent brings the tracker in line with the plan. The slice card goes from triaged to
+5. Bring the tracker in line with the plan. The slice card goes from triaged to
    planned, its highlights matching the plan's scope where planning moved it. Each card
    `grounding.md` names as routed to the slice and still open is closed as the convention closes
    an absorbed task where the plan carries its ask, and is left open with a comment quoting the
@@ -256,9 +256,10 @@ At exit 0, in this order:
 
 ## The clarification
 
-A fresh sub-agent pointed at the slice folder — `grounding.md`, the asks, `slice.md`, `plan.md` —
-loads `/dev:writing` and answers each question (pilot.md § The clarification). The turn's last
-message is its answers, as the sub-agent gave them.
+Answer each question from the slice folder — `grounding.md`, the asks, `slice.md`, `plan.md` —
+under `/dev:writing` (pilot.md § The clarification): yourself where one document settles it,
+through a fresh sub-agent pointed at the folder where the answer takes the slice whole. The
+turn's last message is the answers, a sub-agent's as it gave them.
 
 ## The nudge
 
@@ -270,9 +271,8 @@ step it stood at again.
 
 ## Bounds
 
-- **Nothing else is yours**: no reading of the slice or the code, no grounding, no plan text but
-  what a sub-agent writes by this skill, no phases. Never answer a pending question from your own
-  judgment.
+- **Planning is not yours**: no grounding, no phases, and no plan text but the rulings this skill
+  has you carry in. Never answer a pending question from your own judgment.
 - **Notify nobody, and tell nothing outside a document.** Pilot puts what the operator needs in
   front of them. The turn's last message is one line, the one this skill names where the turn
   ends, else where the stage stands with the path of each document the turn registered or

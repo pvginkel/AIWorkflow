@@ -968,9 +968,11 @@ a publication is never refused over it.
 
 **The close-out's steps** are the continuation's, a work item of its own, never the run's:
 `state.json`'s `close_out_progress`, beside `progress`, which stays the run's record as the run
-left it. The continuation's session runs `run_loop.py progress <slice> --close-out pending`, then
-`active` in a call of its own before its first step, then `done` after its last, each publishing
-that list from the session's own environment; `pending` starts the list afresh, since each
+left it. The continuation's session runs `run_loop.py progress <slice> --close-out start` before
+its first step, which lists the step `pending` and then starts it, two publications in one call,
+then `done` after its last, each publishing that list from the session's own environment
+(`pending` and `active` are still taken, one of `start`'s two moves each); `pending` starts the
+list afresh, since each
 continuation's list starts empty, and `done` gives `close-out` the seconds its clock ran, none
 where it never started, `fixes` as it stands. The fixes pass lists and runs `fixes` on the same
 list (§ The fixes pass). `progress` refuses with exit 2 while a driver holds `run.lock`, writes

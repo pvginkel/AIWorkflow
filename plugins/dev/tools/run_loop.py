@@ -137,9 +137,11 @@ and the same command takes the pass up once the repo is back.
 
 The close-out's continuation is a work item of its own, and its steps are the
 close-out's alone, never the run's (D2): `close-out`, which the continuation's
-session publishes itself (`progress --close-out pending|active|done`), and
-`fixes` where a fixes pass runs, which its launcher lists pending and its
-`wait` carries on; the close-out's clock stands paused while `fixes` runs.
+session publishes itself (`progress --close-out start`, which lists it and
+starts it, then `done`; `pending` and `active` each still take one of the
+two moves `start` makes), and `fixes` where a fixes pass runs, which its
+launcher lists pending and its `wait` carries on; the close-out's clock
+stands paused while `fixes` runs.
 They are state.json's `close_out_progress` (CLOSE_OUT_STEPS), beside the
 run's `progress`, which stays the run's record as the run left it.
 
@@ -147,7 +149,7 @@ Usage:
     run_loop.py run <slice-dir> [--resume] [--detach] [--step ID] [--spec-push]
                     [--verbose] [--dry-run]
     run_loop.py fixes <slice-dir> [--detach] [--spec-push] [--verbose]
-    run_loop.py progress <slice-dir> --close-out pending|active|done
+    run_loop.py progress <slice-dir> --close-out start|done|pending|active
     run_loop.py wait <slice-dir> [--for SECONDS]
     run_loop.py stop <slice-dir>
     run_loop.py status <slice-dir>
@@ -5035,6 +5037,13 @@ FIXES_STEP = pilot_progress.step_code("fixes")
 # (`_wait_out_session_limit`), which a resume lifts as well.
 USAGE_HALT = "usage halt"
 FIXES_LABEL = "Fixes"
+# The value of a stage session's `progress` call (this loop's `--close-out`,
+# plan_loop's `--ground`) that lists its step and starts it in one call: two
+# publications, the step `pending`, then begun. Pilot counts a step as
+# listed ahead only where it stood on the list pending when a later call
+# began it, so the pending one has to reach Pilot first, as its own send;
+# no wait between them is needed.
+PROGRESS_START = "start"
 
 # The test-phase dispatch's prd line: fixed, unless plan.md's `## Driver
 # rulings` authorize prd for named targets.
@@ -17413,15 +17422,18 @@ def close_out_progress(steps: list[dict], state: str, at: str) -> list[dict]:
 
 def cmd_progress(args) -> None:
     """`progress --close-out`: the close-out continuation's session's
-    publish of its own step (D2) — pending in a call of its own, then
-    active before its first step, then done after its last — kept in
+    publish of its own step (D2) — `start` before its first step, which
+    lists the step pending and then starts it, two publications in that
+    order (PROGRESS_START), then `done` after its last — kept in
     state.json's CLOSE_OUT_STEPS between the calls (`close_out_progress`)
     and sent with the rest of that list, `fixes` as it stands, from this
-    process's own environment (pilot_progress.publish_steps). The run's
-    `progress` and `updated_at` are left as the run left them. Refused
-    (exit 2) while a driver holds run.lock, whose state it would write
-    under; else exit 0 whatever Pilot answered, what could not be
-    published in log.txt and nothing on stdout."""
+    process's own environment (pilot_progress.publish_steps). `pending`
+    and `active` each make one of `start`'s two moves, as they did before
+    `start` took both. Each move writes the state and sends the list as its
+    own call would. The run's `progress` and `updated_at` are left as the
+    run left them. Refused (exit 2) while a driver holds run.lock, whose
+    state it would write under; else exit 0 whatever Pilot answered, what
+    could not be published in log.txt and nothing on stdout."""
     slice_dir = Path(args.slice_dir)
     if not slice_dir.is_dir():
         print(f"Error: slice directory not found: {slice_dir}",
@@ -17445,13 +17457,17 @@ def cmd_progress(args) -> None:
         _append_wait_line(log_path, text, tag="progress")
 
     held = state.get(CLOSE_OUT_STEPS)
-    steps = close_out_progress(
-        [dict(s) for s in held if isinstance(s, dict)]
-        if isinstance(held, list) else [], args.close_out, _now_iso())
-    state[CLOSE_OUT_STEPS] = steps
-    _write_state(state_path, state)
-    RunRecords(run_records_dir(slice_dir), log_line).write("state.json", state)
-    pilot_progress.publish_steps(steps, log_line)
+    steps = ([dict(s) for s in held if isinstance(s, dict)]
+             if isinstance(held, list) else [])
+    moves = ((pilot_progress.PENDING, pilot_progress.ACTIVE)
+             if args.close_out == PROGRESS_START else (args.close_out,))
+    for move in moves:
+        steps = close_out_progress(steps, move, _now_iso())
+        state[CLOSE_OUT_STEPS] = steps
+        _write_state(state_path, state)
+        RunRecords(run_records_dir(slice_dir), log_line).write("state.json",
+                                                               state)
+        pilot_progress.publish_steps(steps, log_line)
     sys.exit(0)
 
 
@@ -18035,10 +18051,11 @@ def main() -> None:
     progress_p.add_argument("slice_dir", help="path to the slice folder, "
                                               "slices/completed/ included")
     progress_p.add_argument("--close-out", dest="close_out", required=True,
-                            choices=pilot_progress.STATES,
-                            help="the close-out's state: pending in a call of "
-                                 "its own, active before its first step, "
-                                 "done after its last, with its seconds")
+                            choices=(PROGRESS_START, *pilot_progress.STATES),
+                            help="start before the close-out's first step, "
+                                 "which lists it and starts it; done after "
+                                 "its last, with its seconds; pending or "
+                                 "active makes one of start's two moves")
     progress_p.set_defaults(func=cmd_progress)
 
     wait_p = sub.add_parser(

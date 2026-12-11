@@ -66,11 +66,14 @@ foreground call under the Bash tool's cap that answers with a
 signal, never a report (docs/pilot.md § A turn's end is the run's end).
 `wait` publishes the loop's steps to Pilot, and the launch its first list
 before it hands back (`publish_launch`); `progress` is the stage session's
-own publish of them before the loop exists — the grounding pending, then
-active while the plan-preparer works, then done with the seconds from its
-`active` — so Pilot's tile shows the planning's steps from its start. It
-touches no state file and no lock: the grounding's start waits in the
-slice's run records (`GROUND_CLOCK`).
+own publish of them before the loop exists — `--ground start` before the
+plan-preparer's dispatch lists the grounding pending, then starts it, and
+notes the preparer's start in plan_debrief.json (debrief.py's `ground`);
+`--ground done` once it returned makes the preparer's entry there, then
+sends the grounding done with the seconds from its start — so Pilot's tile
+shows the planning's steps from its start. It touches no state file and no
+lock: the grounding's start waits in the slice's run records
+(`GROUND_CLOCK`).
 
 Pilot's halt file (run_loop.HALT_FILE) is looked for before every pass:
 present, the loop exits 7 with plan_state.json current, and the rerun once
@@ -89,7 +92,7 @@ the end takes one more writer pass, unreviewed, as the fix pass is.
 Usage:
     plan_loop.py run <slice-dir> [--step ID] [--spec-push] [--detach] [--verbose]
     plan_loop.py wait <slice-dir> [--for SECONDS]
-    plan_loop.py progress <slice-dir> --ground pending|active|done
+    plan_loop.py progress <slice-dir> --ground start|done|pending|active
     plan_loop.py stop <slice-dir>
     plan_loop.py status <slice-dir>
 
@@ -141,6 +144,7 @@ from run_loop import (  # noqa: E402
     AGENTS_DIR,
     EXIT_HALTED,
     PHILOSOPHY_LINE,
+    PROGRESS_START,
     SPAWN_ENV,
     SPEC_PUSH_HELP,
     WAIT_FOR_HELP,
@@ -201,10 +205,11 @@ STEP_LABELS = {"ground": "Plan · ground", "write": "Plan · write",
                "review": "Plan · review"}
 
 # Where the grounding's start waits between the session's `progress --ground
-# active` and its `--ground done`, which times the step from it: a file of
-# the slice's run records (run_loop.run_records_dir), outside the spec repo,
-# so the wait dirties no slice folder. `debrief.py ground --start` notes the
-# preparer's own start, but its `--end` takes it off before `--ground done`.
+# start` (or `active`) and its `--ground done`, which times the step from it:
+# a file of the slice's run records (run_loop.run_records_dir), outside the
+# spec repo, so the wait dirties no slice folder. The preparer's own start,
+# for its entry in plan_debrief.json, is noted apart, in that file
+# (debrief.py's `ground`), by the same two calls.
 GROUND_CLOCK = "grounding.json"
 
 # The why of the writer's pass after the operator answered its questions,
@@ -2172,31 +2177,18 @@ def ground_clock(slice_dir: Path, state: str, log_line,
     return min(max(int(seconds), 0), pilot_progress.DURATION_MAX)
 
 
-def cmd_progress(args) -> None:
-    """The plan-slice session's publish of the grounding steps, before the
-    loop exists: the grounding in the state `--ground` gives — pending
-    first, in a call of its own, so it stands listed before it starts —
+def publish_grounding(slice_dir: Path, state: str, log_line) -> None:
+    """One publication of the grounding steps: the grounding in `state`,
     the writer's pass and the review pending, each with its kind in the
     plan, sent to Pilot from this process's own environment
-    (pilot_progress.publish_steps). `--ground done` carries the grounding's
-    duration from its `active` call (`ground_clock`), and none where no
-    start is known. The grounding names no conversation: the preparer runs
-    in the stage's own session. It reads and writes no plan_state.json and
-    takes no lock; what could not be published goes to plan_log.txt,
-    nothing to stdout, and it exits 0 whatever Pilot answered."""
-    slice_dir = Path(args.slice_dir)
-    if not slice_dir.is_dir():
-        print(f"Error: slice directory not found: {slice_dir}", file=sys.stderr)
-        sys.exit(2)
-    log_path = slice_dir / "plan_log.txt"
-
-    def log_line(text: str) -> None:
-        _append_wait_line(log_path, text, "progress")
-
+    (pilot_progress.publish_steps). `done` carries the grounding's duration
+    from its start (`ground_clock`), and none where no start is known. The
+    grounding names no conversation: the preparer runs in the stage's own
+    session."""
     plan = pilot_progress.PLAN
     ground = pilot_progress.make_step("ground", STEP_LABELS["ground"],
-                                      args.ground, loop=plan)
-    duration = ground_clock(slice_dir, args.ground, log_line)
+                                      state, loop=plan)
+    duration = ground_clock(slice_dir, state, log_line)
     if duration is not None:
         ground["duration"] = duration
     steps = [ground,
@@ -2204,6 +2196,48 @@ def cmd_progress(args) -> None:
              pilot_progress.make_step("review", STEP_LABELS["review"],
                                       loop=plan)]
     pilot_progress.publish_steps(steps, log_line, loop=plan)
+
+
+def cmd_progress(args) -> None:
+    """The plan-slice session's publish of the grounding steps, before the
+    loop exists, and the plan-preparer's entry in plan_debrief.json, which
+    the grounding is the dispatch of.
+
+    `--ground start`, before the dispatch: the grounding published pending,
+    then published active (two publications, so that it stands listed
+    before it starts: PROGRESS_START), then the preparer's start noted
+    (debrief.ground_start). `--ground done`, once the preparer returned:
+    its entry made from that start and the words it gave
+    (debrief.ground_end), then the grounding published done. A `done` with
+    no preparer start noted — its end made already, by `debrief.py ground
+    --end` or an earlier `done`, or no start ever noted — makes no entry
+    and says nothing, and goes on to the publication. `pending` and
+    `active` are one publication each, as before `start` took both, and
+    touch no debrief.
+
+    It reads and writes no plan_state.json and takes no lock; what could
+    not be published goes to plan_log.txt, nothing to stdout, and it exits
+    0 whatever Pilot answered."""
+    slice_dir = Path(args.slice_dir)
+    if not slice_dir.is_dir():
+        print(f"Error: slice directory not found: {slice_dir}", file=sys.stderr)
+        sys.exit(2)
+    log_path = slice_dir / "plan_log.txt"
+    debrief_path = slice_dir / debrief.PLAN_FILE
+
+    def log_line(text: str) -> None:
+        _append_wait_line(log_path, text, "progress")
+
+    if args.ground == PROGRESS_START:
+        publish_grounding(slice_dir, pilot_progress.PENDING, log_line)
+        publish_grounding(slice_dir, pilot_progress.ACTIVE, log_line)
+        debrief.ground_start(debrief_path)
+        sys.exit(0)
+    if args.ground == pilot_progress.DONE:
+        # ValueError: no start noted, so no entry to make
+        with contextlib.suppress(ValueError):
+            debrief.ground_end(debrief_path)
+    publish_grounding(slice_dir, args.ground, log_line)
     sys.exit(0)
 
 
@@ -2275,15 +2309,19 @@ def main() -> None:
 
     progress_p = sub.add_parser(
         "progress", help="the plan-slice session's publish of the grounding "
-                         "steps to Pilot, before the loop exists; exits 0 "
-                         "whatever Pilot answered")
+                         "steps to Pilot, before the loop exists, and the "
+                         "plan-preparer's entry in plan_debrief.json; exits "
+                         "0 whatever Pilot answered")
     progress_p.add_argument("slice_dir")
     progress_p.add_argument("--ground", required=True,
-                            choices=pilot_progress.STATES,
-                            help="the grounding's state: pending before it "
-                                 "starts, active while the plan-preparer "
-                                 "works, done once it returned, with the "
-                                 "seconds from its active")
+                            choices=(PROGRESS_START, *pilot_progress.STATES),
+                            help="start before the plan-preparer's dispatch: "
+                                 "the grounding listed, then started, and "
+                                 "the preparer's start noted; done once it "
+                                 "returned: its entry made, then the "
+                                 "grounding done with its seconds; pending "
+                                 "or active makes one of start's two "
+                                 "publications")
     progress_p.set_defaults(func=cmd_progress)
 
     stop_p = sub.add_parser("stop", help="interrupt the slice's plan loop "

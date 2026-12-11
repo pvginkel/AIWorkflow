@@ -4,6 +4,32 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-11 — The stage sessions read small things themselves, and one `progress` call starts a stage step (v0.10.139, AIWF-289)
+
+The stage skills' part of the batch AIWF-289 takes from the unhobbling read
+(`docs/research/unhobbling-read-2026-12-11.md`, S1 and S5).
+
+- **The stage sessions keep their context small, and say why (S1).** `/dev:plan-slice` and
+  `/dev:run-slice` said "the session coordinates; it never reads the slice" and sent every read
+  to a sub-agent: a bail's diagnosis, the answers of a document, the tracker's update, a
+  clarification. That was 13 mandated hand-offs, each a fresh Opus session that found its way
+  around the slice again for jobs as small as one read. Both now carry the delegation sentence
+  of 0.10.138: a read that is large, the slice whole or a bail's logs, goes to a sub-agent
+  pointed at the slice folder, and a small one, a document's answers, one doc or a few tracker
+  calls, is the session's own. The plan-preparer stays the reader of the slice. The debriefs
+  stay the session's own reading.
+- **One call starts a step (S5).** `plan_loop.py progress <slice> --ground start` lists the
+  grounding and starts it, two publications in that order, and notes the preparer's start;
+  `--ground done` makes the preparer's entry in `plan_debrief.json` and ends the step. They
+  replace five calls at exact points: `--ground pending`, `--ground active` in a call of its
+  own, `debrief.py ground --start`, `debrief.py ground --end`, `--ground done`.
+  `run_loop.py progress <slice> --close-out start` does the same for the close-out's
+  continuation. `pending`, `active` and `debrief.py ground --start|--end` are still taken, so a
+  session running on the old skill text keeps working.
+- **`tools/plan_loop.py`**, **`tools/run_loop.py`** (`PROGRESS_START`), **`tools/debrief.py`**
+  (its docstring); **`skills/plan-slice`**, **`skills/run-slice`**; **`docs/pilot.md`**,
+  **`docs/plan-loop.md`**, **`docs/run-loop.md`**, **`docs/runner-state.md`**.
+
 ## 2026-12-11 — The agents and the chat skills state outcomes and say when delegation pays; rituals, mandates, caps and the batching rule go (v0.10.138, AIWF-289)
 
 The prompt half of the batch AIWF-289 takes from the unhobbling read

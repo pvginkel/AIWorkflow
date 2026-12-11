@@ -4466,7 +4466,7 @@ def test_gate_fix_cap_bails_red():
         ps = load_state(slice_dir)["phases"]["1"]
         assert ps["gate_fix_rounds"] == cap
         assert [m["round"] for m in ps["measurements"]] == [1, 2, 3]
-        # H1: the fixer and the writer of every round are told which round
+        # the fixer and the writer of every round are told which round
         # it is of the cap, and what a red after the last one does
         for role in ("test-fixer", "code-writer"):
             fixes = [flat(p) for who, p in r.prompts if who == role]
@@ -5363,7 +5363,7 @@ def test_review_budget_cap_forces_merge_or_bail():
         assert f"at most {cap}" not in budget_prompt  # budget shape, not bar
         state = load_state(slice_dir)
         assert state["phases"]["1"]["review_rounds"] == cap
-        # H1: the reviewer of every round, full or delta, and the writer of
+        # the reviewer of every round, full or delta, and the writer of
         # every fix round are told which review round of the cap it is
         reviews = [flat(p) for p in reviews_of(r)]
         assert len(reviews) == cap
@@ -8646,7 +8646,7 @@ GEN_BAR_OPENING = "This is the loop's first follow-up generation"
 
 
 def test_each_generation_bar_names_the_cap_and_what_follows_it():
-    """H1: the completion consult and the test agent are told which
+    """The completion consult and the test agent are told which
     follow-up generation of the cap they append in, and that work appended
     past the last stops the run for the operator."""
     cap = run_loop.GENERATION_CAP
@@ -11263,7 +11263,7 @@ def test_still_unpushed_past_the_cap_bails_before_the_doc_phase():
         assert run_to_exit(r) == 3
         cap = run_loop.PUSH_NUDGE_CAP
         assert len(nudges) == cap
-        # H1: each nudge says which it is of the cap, and what follows it
+        # each nudge says which it is of the cap, and what follows it
         for n, (prompt, *_) in enumerate(nudges, 1):
             assert (f"This is push nudge {n} of {cap}: work still unpushed "
                     "after the last one stops the run.") in flat(prompt), n
@@ -12690,7 +12690,7 @@ def test_red_doc_sweep_is_nudged_back_to_the_writer():
 
 
 def test_a_doc_gate_fix_round_runs_under_the_doc_writers_timeout():
-    """H1: the doc gate's red goes back into the writer's session as a fix
+    """The doc gate's red goes back into the writer's session as a fix
     job, not a reminder — under the doc-writer's own timeout rather than
     NUDGE_TIMEOUT's 15 minutes — and the prompt says which fix round of the
     cap it is, and what a red after the last does: the driver passed the
@@ -13835,7 +13835,7 @@ def test_a_project_that_never_pushes_reports_no_outstanding_keystroke():
 
 
 def test_the_test_dispatch_names_the_push_check_only_where_one_runs():
-    """H1: the push check and its nudges bind the test agent only where the
+    """The push check and its nudges bind the test agent only where the
     project pushes; a project that never pushes runs no check, so its
     dispatch says nothing of one."""
     said = "the driver checks that every repo this slice committed to"
@@ -15356,7 +15356,7 @@ def test_a_fresh_session_opens_with_the_headless_wait_line():
 
 
 def test_every_prompt_closes_with_the_timeout_its_send_runs_under():
-    """H1 (AIWF-289): a role cannot plan around a stop it is never shown.
+    """A role cannot plan around a stop it is never shown.
     The line closes the prompt, after the role's own text, and is read from
     the `timeout` the caller passes — so every dispatch of both loops, the
     consults, the fixes pass and the test-fixer included, states the one it
@@ -23443,6 +23443,59 @@ def test_a_continuation_with_no_fixes_pass_publishes_its_close_out_alone():
         with pilot() as fake:
             close_out_step(slice_dir, "pending")
         assert fake.sent == [[sent_step("close-out", "pending")]]
+
+
+def test_close_out_start_lists_the_step_then_starts_it_in_one_call():
+    """`--close-out start` is `pending` then `active`: two publications, the
+    pending one first, so that Pilot holds the step listed ahead of its
+    start — and a later continuation's `start` begins a list anew, as its
+    `pending` did. `done` after it times the step from the start."""
+    with tempfile.TemporaryDirectory() as tmp, fake_clock() as clock:
+        slice_dir = done_run(tmp, close_out_progress=[
+            {"code": "close-out", "label": "Close-out", "state": "done",
+             "kind": "close-out", "duration": 60},
+            {"code": "fixes", "label": "Fixes", "state": "done",
+             "kind": "fixes", "duration": 30}])
+        with pilot() as fake:
+            assert close_out_step(slice_dir, "start") == (0, "", "")
+            [step] = load_state(slice_dir)["close_out_progress"]
+            assert (step["code"], step["state"]) == ("close-out", "active")
+            clock[0] += timedelta(minutes=2)
+            assert close_out_step(slice_dir, "done") == (0, "", "")
+        assert fake.sent == [[sent_step("close-out", "pending")],
+                             [sent_step("close-out", "active")],
+                             [sent_step("close-out", "done", 120)]]
+        state = load_state(slice_dir)
+        assert state["progress"] == DONE_RUN
+        assert state["updated_at"] == "2026-11-15T10:00:00+00:00"
+    # refused under a running driver, as every other value is
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = done_run(tmp)
+        with pilot() as fake, holding(slice_dir):
+            code, out, err = close_out_step(slice_dir, "start")
+        assert (code, out, fake.sent) == (2, "", [])
+        assert "close_out_progress" not in load_state(slice_dir)
+
+
+def test_progress_takes_start_and_the_three_states_and_nothing_else():
+    parsed = []
+    for value in ("start", "pending", "active", "done"):
+        argv = ["run_loop.py", "progress", "/s/074_x", "--close-out", value]
+        with patched(run_loop, cmd_progress=lambda args: parsed.append(args)), \
+                patched(sys, argv=argv):
+            run_loop.main()
+    assert [a.close_out for a in parsed] == ["start", "pending", "active",
+                                             "done"]
+    for argv in (["/s/074_x", "--close-out", "begun"], ["/s/074_x"]):
+        with patched(sys, argv=["run_loop.py", "progress", *argv]), \
+                contextlib.redirect_stderr(io.StringIO()):
+            try:
+                run_loop.main()
+            except SystemExit as e:
+                assert e.code == 2, argv
+            else:
+                raise AssertionError(f"{argv} was taken")
+    assert "--close-out start|done|pending|active" in run_loop.__doc__
 
 
 def test_a_close_out_done_with_no_active_before_it_carries_no_duration():

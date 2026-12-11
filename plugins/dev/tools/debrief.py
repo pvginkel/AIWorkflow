@@ -34,11 +34,14 @@ that opens a round past the first. `step` is the plugin's own: what Pilot
 is handed of an entry leaves it out.
 
 The plan preparer, which the plan-slice session dispatches before the plan
-loop exists, has its entry in PLAN_FILE too, under the step `ground`: the
-session notes its start before the dispatch and its end after it, and the
-preparer gives its words in between (`ground`). They wait in the file under
-`ground` until the end makes them an entry, which stands first, before the
-loop's first pass, across the work items between.
+loop exists, has its entry in PLAN_FILE too, under the step `ground`: its
+start is noted before the dispatch and its end after it — by the session's
+`plan_loop.py progress --ground start` and `--ground done`, which call
+`ground_start` and `ground_end` here, or by this tool's `ground --start`
+and `--end` — and the preparer gives its words in between (`ground`).
+They wait in the file under `ground` until the end makes them an entry,
+which stands first, before the loop's first pass, across the work items
+between.
 
 When the loop completes, the stage session is handed every entry in order
 and the loop's figures under STAGE_PROMPT (`input`), and gives its own

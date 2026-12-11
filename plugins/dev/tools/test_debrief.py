@@ -720,10 +720,14 @@ def test_the_plan_gives_its_debrief_at_the_promotion_and_times_its_preparer():
                     "`debrief.py input <slice> --stage plan`",
                     "`debrief.py give <slice> --stage plan`",
                     "`git mv", "`plan_debrief.json`")
-    assert in_order(flat(section(skill, "## The start")),
-                    "`debrief.py ground <slice> --start`",
+    # the grounding's progress calls note the preparer's start and end too
+    start = flat(section(skill, "## The start"))
+    assert in_order(start,
+                    "`plan_loop.py progress <slice> --ground start`",
                     "dispatch `dev:plan-preparer`",
-                    "`debrief.py ground <slice> --end`", "`plan_debrief.json`")
+                    "`plan_loop.py progress <slice> --ground done`",
+                    "`plan_debrief.json`")
+    assert "debrief.py ground" not in start
     preparer = (PLUGIN / "agents" / "plan-preparer.md").read_text()
     assert flat(preparer).count(ROLE_ASK) == 1
     assert in_order(flat(section(preparer, "## Hand-back")), ROLE_ASK,

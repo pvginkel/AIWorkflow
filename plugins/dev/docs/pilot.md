@@ -102,16 +102,16 @@ can be. A resumed round still going, a continuation's running step, is the one l
 
 Planning's grounding is the one stretch with no loop to wait on: the preparer runs in the stage's
 own session, before `plan_state.json` exists. So the plan-slice session runs `plan_loop.py
-progress <slice> --ground pending`, then `--ground active` in a call of its own, before it
-dispatches the preparer, and `--ground done` before it ends a turn on the requirements. Each sends
-a fixed list, `ground` "Plan · ground" in the state given, then `write` "Plan · write" and
-`review` "Plan · review" `pending`, `--ground done` with the grounding's duration from its
-`active`. It is a process of the session as `wait` is, and sends as `wait` does, by the rules
+progress <slice> --ground start` before it dispatches the preparer, and `--ground done` before
+it ends a turn on the requirements. `start` sends a fixed list twice, `ground` "Plan · ground"
+`pending` and then begun, each time with `write` "Plan · write" and `review` "Plan · review"
+`pending`; `done` sends it with the grounding's duration from its start. It is a process of the session as `wait` is, and sends as `wait` does, by the rules
 below, its misses in `plan_log.txt`. The loop's own list starts with `ground` `done`, so its first
 publication carries the three steps on.
 
 The close-out's continuation publishes the close-out's steps alone, never the run's: `close-out`,
-through `run_loop.py progress <slice> --close-out pending`, `active` and `done`, and, where an
+through `run_loop.py progress <slice> --close-out start`, which lists it and then starts it, and
+`--close-out done`, and, where an
 entry is ruled fix now, `fixes`, which the fixes pass's launcher adds `pending` and its `wait`
 carries on. The close-out's clock stands still while the fixes pass runs, so that each kind keeps
 lengths of its own (the operator, 2026-11-20: a close-out with a fixes pass publishes two steps).
@@ -171,7 +171,7 @@ included.
 The session runs `debrief.py input <slice> --stage run|plan`. It prints the loop's ask of the
 session, in the operator's words, then every entry in order and the loop's figures: a run's
 phases, rounds, consults and durations; the plan's rounds and its durations. The session reads
-that itself, the one reading a stage does not hand to a sub-agent, and gives its own on the
+that itself, never through a sub-agent, and gives its own on the
 stdin of `debrief.py give <slice> --stage run|plan`. That keeps it as the file's `debrief` and
 hands the whole to Pilot. The turn's last message stays its one line.
 
@@ -197,9 +197,9 @@ credentials, no answer, a Pilot that lists no `register_debrief`, a refusal, a s
 among them. The debrief stays in the folder either way, committed with it, and the stage's
 outcome and its last message are the same either way.
 
-The plan preparer runs in the stage's session before the loop exists. The session notes its start
-and its end around the dispatch (`debrief.py ground <slice> --start`, `--end`), and the preparer
-gives its words in between (`--words`). Its entry stands first in `plan_debrief.json` and waits
+The plan preparer runs in the stage's session before the loop exists. The session's two
+`progress` calls around the dispatch, `--ground start` and `--ground done`, note its start and
+its end, and the preparer gives its words in between (`debrief.py ground <slice> --words`). Its entry stands first in `plan_debrief.json` and waits
 there, across work items, until the loop completes.
 
 Each half runs on its own too, over a slice folder, with the `PILOT_TOKEN` and `PILOT_MCP_URL`
@@ -287,9 +287,10 @@ never a quiet substitute.
 A turn opening "Pilot asks about <path>:" is Pilot's pass asking the writer about blocks it could
 not read: a line `- <local id>: <question>` per block, grouped by document, closing with "Answer
 each under a heading per block id (`## D2`, `## D4`); register nothing, start nothing; then end
-your turn." The skill has a fresh sub-agent, pointed at the slice's folder, answer each question
-from what the folder holds; the session never answers from its own reading. The operator reads
-the answers beside their blocks, so the sub-agent loads `/dev:writing` first: each answer opens
+your turn." Each question is answered from what the slice's folder holds: by the session where
+one document settles it, by a fresh sub-agent pointed at the folder where the answer takes the
+slice whole, and never from what the session remembers. The operator reads the answers beside
+their blocks, so whoever answers loads `/dev:writing` first: each answer opens
 on the answer, in the operator's terms, with the words that support it quoted and not the file
 or the section they sit in as the argument, and what it leaves open carries what its writer
 would do about it. The turn's last message is the answers and nothing else, each under `## <local id>`,
@@ -329,7 +330,7 @@ document as it would for Pilot, prints its path, and ends its turn. The operator
 answer lines into the file as Pilot would and says "continue", which the skill takes as a nudge:
 the documents answered in place are read back as the continuation reads them. Nothing else is
 kept for it: no walkthrough, no agree-or-comment, no ruling read from a chat line. A question the
-operator asks in chat is answered as a clarification is, by a sub-agent pointed at the folder.
+operator asks in chat is answered as a clarification is.
 
 ## What a stage never does
 

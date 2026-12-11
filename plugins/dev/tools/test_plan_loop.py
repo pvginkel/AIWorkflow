@@ -3190,11 +3190,16 @@ def test_progress_is_a_subcommand_with_a_required_ground():
         assert main("progress", str(slice_dir), "--ground", "pending") == (
             0, "", "")
         assert len(plan_log_lines(slice_dir)) == 2
+        # start is two publications, each missing Pilot alike
+        assert main("progress", str(slice_dir), "--ground", "start") == (
+            0, "", "")
+        assert len(plan_log_lines(slice_dir)) == 4
         for argv in ((str(slice_dir),), (str(slice_dir), "--ground", "begun"),
                      (str(slice_dir), "--ground")):
             code, out, _ = main("progress", *argv)
             assert (code, out) == (2, ""), argv
-        assert len(plan_log_lines(slice_dir)) == 2
+        assert len(plan_log_lines(slice_dir)) == 4
+    assert "--ground start|done|pending|active" in plan_loop.__doc__
 
 
 
@@ -3553,7 +3558,7 @@ def test_each_pass_is_an_entry_of_its_own_beside_the_state_file():
 
 
 def test_the_planners_are_shown_the_timeout_they_run_under():
-    """H1 (AIWF-289): the plan loop dispatches through the run loop's own
+    """The plan loop dispatches through the run loop's own
     run_kc_session, which closes every prompt with the timeout the call
     passes (`run_loop.timeout_line`) — so each pass passes its role's own,
     and a nudge NUDGE_TIMEOUT."""
@@ -4049,6 +4054,77 @@ def test_the_grounding_goes_pending_then_active_then_done_with_its_seconds():
             progress(slice_dir, "active")
             progress(slice_dir, "done")
         assert fake.sent == [grounding("active"), grounding("done")]
+
+
+def test_ground_start_and_done_time_the_grounding_and_the_preparer():
+    """`--ground start` is `pending`, then `active`, two publications in
+    that order so that the grounding stands listed before it starts, then
+    the preparer's start noted in plan_debrief.json; `--ground done` makes
+    the preparer's entry from that start with the words it gave, then sends
+    the grounding done with its seconds — the two calls the skill makes,
+    where it made six."""
+    with tempfile.TemporaryDirectory() as tmp, fake_clock() as clock:
+        data, patch = records_in(tmp)
+        slice_dir = spec_slice(tmp)
+        held = run_loop.run_records_dir(slice_dir, data_dir=data) \
+            / plan_loop.GROUND_CLOCK
+        debrief_path = slice_dir / "plan_debrief.json"
+        fake = FakePilot()
+        with patch, patched(plan_loop.debrief, _now=lambda: clock[0]), \
+                patched(os, environ=no_pilot_env(
+                    PILOT_TOKEN="t", PILOT_MCP_URL=PILOT_URL)), \
+                patched(plan_loop.pilot_progress, OPENER=fake):
+            assert progress(slice_dir, "start") == (0, "", "")
+            assert fake.sent == [grounding("pending"), grounding("active")]
+            assert json.loads(held.read_text()) == {
+                "started": clock[0].isoformat()}
+            assert json.loads(debrief_path.read_text()) == {
+                "ground": {"started": clock[0].isoformat()}}
+            # the preparer gives its words, and returns 4m10s later
+            plan_loop.debrief.ground_words(debrief_path, "Grounded it.")
+            clock[0] += timedelta(minutes=4, seconds=10)
+            assert progress(slice_dir, "done") == (0, "", "")
+            assert fake.sent[2:] == [grounding("done", duration=250)]
+            assert not held.exists()
+            data_ = json.loads(debrief_path.read_text())
+            assert "ground" not in data_
+            [entry] = data_["entries"]
+            assert (entry["step"], entry["role"], entry["duration"],
+                    entry["words"]) == ("ground", "Plan preparer", 250,
+                                        "Grounded it.")
+            # a second done makes no second entry, and still publishes
+            assert progress(slice_dir, "done") == (0, "", "")
+            assert len(json.loads(debrief_path.read_text())["entries"]) == 1
+            assert fake.sent[3:] == [grounding("done")]
+        assert not (slice_dir / "plan_log.txt").exists()
+
+
+def test_ground_done_after_the_old_skills_debrief_end_makes_no_second_entry():
+    """A session still on the skill text before `start` and `done` took the
+    debrief's calls: `pending`, `active`, `debrief.py ground --start`, the
+    dispatch, `debrief.py ground --end`, then `--ground done`. Its `done`
+    finds the end given, makes no entry of its own, and exits 0; `pending`
+    and `active` touch no debrief."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = make_slice(tmp)
+        debrief_path = slice_dir / "plan_debrief.json"
+        fake = FakePilot()
+        with patched(os, environ=no_pilot_env(PILOT_TOKEN="t",
+                                              PILOT_MCP_URL=PILOT_URL)), \
+                patched(plan_loop.pilot_progress, OPENER=fake):
+            assert progress(slice_dir, "pending") == (0, "", "")
+            assert progress(slice_dir, "active") == (0, "", "")
+            assert not debrief_path.exists()
+            assert plan_loop.debrief.main(
+                ["ground", str(slice_dir), "--start"]) == 0
+            assert plan_loop.debrief.main(
+                ["ground", str(slice_dir), "--end"]) == 0
+            before = debrief_path.read_text()
+            assert progress(slice_dir, "done") == (0, "", "")
+        assert debrief_path.read_text() == before
+        assert len(json.loads(before)["entries"]) == 1
+        assert fake.sent == [grounding("pending"), grounding("active"),
+                             grounding("done")]
 
 
 # -- a launch's first list -----------------------------------------------------
