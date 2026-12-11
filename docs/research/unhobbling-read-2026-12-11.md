@@ -1,3 +1,7 @@
+---
+issue: EPIC-16
+---
+
 # Unhobbling the workflow: what Anthropic's harness article asks of us
 
 Research read, 2026-12-11. Source: "Unhobbling agent harnesses" (claude.dev, 2026-12-08), and the
