@@ -66,9 +66,10 @@ tracker cards ──► /dev:triage, in chat ──► slice.md
                                               │
                                               ▼
                   Pilot work item: /dev:run-slice (run_loop.py)
-                  per phase: fetch → branch → code-writer → gate → reviewer rounds →
-                  ff-merge → ✅ DONE; then: gate sweep → completion consult → test phase →
-                  push check → doc phase → wrap-up → close-out.md
+                  per phase: fetch → branch → code-writer → gate → ff-merge → ✅ DONE;
+                  then: gate sweep → slice review (its fixes appended as phases) →
+                  completion consult → test phase → push check → doc phase → wrap-up →
+                  close-out.md
                                               │
                                               ▼
                   the run's continuation: the answers to close-out.md carried out,

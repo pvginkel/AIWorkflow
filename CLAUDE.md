@@ -41,7 +41,9 @@ kc project lint        # cexec python uv run --with ruff ruff check .
   are catalogued in its `README.md`; read it before research work, not otherwise.
 - **Reading a run:** a slice's record is its folder in the project's spec repo
   (`slices/completed/NNN_slug/`): `log.txt` is the driver's narration, `state.json` is per
-  `runner-state.md`, `phases/P*/` holds each round's review and result files, beside `plan.md`,
+  `runner-state.md`, `phases/P*/` holds each writer round's result files and `review/` the
+  slice review's (`code_review_r<N>.md`, `review_result_r<N>.json`, `diff_r<N>/`; per phase in
+  `phases/P*/` before 0.10.145), beside `plan.md`,
   `slice.md`, `verification.json` and the close-out report — `close-out.json`, the record, and
   the `close-out.md` rendered from it (Markdown only before 0.9.57; the document Pilot reads,
   with `close-out-record.md` beside it, from 0.10.2).
@@ -53,8 +55,8 @@ kc project lint        # cexec python uv run --with ruff ruff check .
 
 ## Architecture
 
-- **`plugins/dev/tools/`** — the drivers, each with a `test_*.py` beside it. `run_loop.py` (~15k
-  lines) and `plan_loop.py` carry most of the logic and most of the ~36k lines of suite; plus
+- **`plugins/dev/tools/`** — the drivers, each with a `test_*.py` beside it. `run_loop.py` (~19k
+  lines) and `plan_loop.py` carry most of the logic, and their suites ~29k of the ~68k lines of suite; plus
   `asks.py` (the store of a stage's asks, rendered as the document Pilot reads, and the
   read-back of the answers Pilot writes into it), `close_out.py` (the close-out report: its
   store, the policy tables that route an entry from its labels, the rendering; imported by both

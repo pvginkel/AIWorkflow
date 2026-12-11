@@ -23,7 +23,7 @@ v0.4.0 after four pilot slices ran it end to end.
 **Every agent may edit the plan; only the driver stamps `✅ DONE`.** Executors append
 done-records and edit later phases their work changes, and append a phase for a flaky older test
 their gate met that their own phase cannot fix; consults and the test agent append phases; the
-operator edits at will. The stamp is mechanical, after review passed and the merge landed.
+operator edits at will. The stamp is mechanical, after the gate passed and the merge landed.
 *Origin:* the shared, writable plan is what lets work grow without an orchestrator; the
 driver-only stamp is what keeps a self-declared "done" from ever counting. Both are design
 decisions of v0.4.0, not incident responses (**ruled**).
@@ -58,13 +58,28 @@ watches. The run-slice skill's "escalate, don't absorb" is the operator-side hal
 
 ## Review
 
+**One review, of the finished slice.** No phase is reviewed on its own. Each is gated and
+merged, and once the loop-tail sweep is green one code review reads the whole slice against the
+plan, `verification.json` and the repos' conventions. Its funded findings come back as fix phases
+the driver appends, and the next round reads those. A phase is the unit the driver gates, merges
+and would roll back, and the plan-writer sizes it.
+*Origin:* Anthropic's harness article (December 2026): "With Claude Opus 4.6, the evaluator
+moved from intermediate stages to a single work completion check of the final application." Our
+phases are its sprints. Round-1 blocking had fallen to 11 % on Opus 5.5, from 18 % on 5.1, and
+19 of 20 coverage-gap fix rounds changed tests only. Against it stood the reviewer's catches of
+contract, manual and deploy defects, and the 5.1-era finding that a large diff is reviewed worse
+(`docs/research/unhobbling-read-2026-12-11.md` § H4, § H6). Built in v0.10.145 with no switch,
+and the plan-writer's sizing in v0.10.144 (**ruled**; the first slices after it are the read).
+*Stated in:* [`run-loop.md`](../../plugins/dev/docs/run-loop.md) § After the last phase,
+`agents/code-reviewer.md`, `agents/plan-writer.md`.
+
 **Fix rounds resolve blocking findings only; an advisory finding is reported once and never
 relitigated.** Delta reviews verify the blocking fixes and stop re-deriving the world.
 *Origin:* Ansible slice 013 (3 h wall for a small slice) spent the second rounds of two of
 its three phases on comment wording: the reviewer's advisory prose findings were pulled into the
 fix round, the comment fixes became the delta review's subject and bred new comment findings
 (v0.4.2; **measured**).
-*Stated in:* `run-loop.md` § The per-phase round; `agents/code-reviewer.md` rule 4.
+*Stated in:* `run-loop.md` § After the last phase; `agents/code-reviewer.md` rule 4.
 
 **A `blocking` tag needs an anchor; no anchor is advisory by construction.** Five anchors —
 failing test, repro trace, analyzer output, requirement-to-code contradiction, coverage gap
@@ -82,7 +97,7 @@ refuted, recorded, and never raised again.
 claims) translated into a protocol — v0.4.3's C2. Slice 190's P1 shows it working: the fix round
 wrote two tests that each fail under their own mutation, and the round-2 review "re-derived, not
 taken on the executor's word" ([`overview.md`](overview.md)).
-*Stated in:* `run-loop.md` § The per-phase round.
+*Stated in:* `run-loop.md` § After the last phase.
 
 **Describe the problem, never the fix.** A review finding states what is wrong, the failure it
 produces and the evidence; a finding that carries its own fix is invalid output. The one place a
