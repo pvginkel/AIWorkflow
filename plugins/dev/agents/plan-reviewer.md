@@ -19,7 +19,7 @@ plan cites. That section cites a requirement `slice.md` holds unchanged by its n
 it): that is the intended form, not a finding, and a role that needs the requirement's words
 opens `slice.md`.
 
-## What to attack
+## What to check
 
 1. **AC completeness.** `verification.json`'s criteria are outcome-level and complete against
    slice.md's numbered requirements, 1:1, in the operator's wording. A dropped, softened, or

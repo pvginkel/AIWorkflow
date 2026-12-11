@@ -4124,7 +4124,7 @@ The gate for phase P{phase_id} of slice {slice_name} is red (branch
 round {cap} stops the run. The plan: {plan_path}, digested below.
 
 The gate went red on {red_cmds}; its output is in {gate_log}. Each command is
-fail-fast and terse, so its output ends at its FIRST failing statement — there
+fail-fast and terse, so its output ends at its first failing statement — there
 may be more behind it. The phase's work so far is git diff
 {merge_base}..HEAD{where}.
 {measurement}{fixer}{copied}
@@ -4210,7 +4210,7 @@ You are resolving review findings for phase P{phase_id} of slice
 The code-reviewer found issues with the phase's branch (the work under review
 is git diff {merge_base}..HEAD on {branch}{where}). Read {review_path} and
 resolve {resolves}. The reviewer describes problems; the fix design is yours.
-Resolve each blocking finding failure-first. If its anchor is executable — a
+Resolve each of them failure-first. If its anchor is executable — a
 failing test, a repro trace, analyzer output — witness the failure before
 changing code: write the failing test or run the claimed repro. Witnessed,
 fix it; the witnessing test rides your commit as the regression test. If you
@@ -4220,7 +4220,7 @@ you ran or wrote and why it cannot fail. The loop records the refutation; do
 not argue it in prose. Findings anchored by inspection — a requirement
 contradiction, a coverage gap — have no failure to witness: check the cited
 requirement and resolve them directly.
-Findings tagged advisory are NOT yours to fix: they stay in the review file
+Findings tagged advisory are not yours to fix: they stay in the review file
 and the close-out report, and the residue rider mops up the mechanical ones.
 An advisory fixed here widens the next round's re-review to everything the
 fix touched and breeds its own findings — comment fixes especially. Leave
@@ -4439,7 +4439,7 @@ nothing toward its outcome.\
 # clean only where one did (GATE_LINT_WORDS), and names a lint an accept
 # ruling kept from running (GATE_LINT_ACCEPTED_SENTENCE, `{accepted}`).
 GATE_GREEN_LINE = """\
-The deterministic test gate ran GREEN on this exact commit ({green_at}):
+The deterministic test gate ran green on this exact commit ({green_at}):
 {gate_cmds} in {gate_repo} — with full output in {gate_log}.{covers}{accepted} The tests
 pass{lint_clause}; that is an established input to your review, not
 something to re-derive. Do not re-run {rerun_what} to confirm it.
@@ -4730,7 +4730,7 @@ the close-out report, never a phase.\
 """,
     2: """\
 This is the loop's second follow-up generation of at most {cap}: append
-BLOCKING work only — work without which the slice's acceptance criteria are
+blocking work only — work without which the slice's acceptance criteria are
 not met or the product is harmed. Everything else goes in the close-out
 report. A generation after this one bails to the operator, so append
 nothing you would not stop the slice over.\
@@ -5158,7 +5158,7 @@ OWN_COMMITS_HEADER = ("after the phases: the slice's own commits, each "
 DOC_GATE_NUDGE_PROMPT = """\
 The driver's full gate sweep is red after your doc-phase commits:
 `kc project lint` + `build` + `test`, output in {gate_log}. The sweep is
-fail-fast, so the log ends at the FIRST failing statement — there may be more
+fail-fast, so the log ends at the first failing statement — there may be more
 behind it. Fix what broke on branch {branch}
 without weakening any gate — mechanical suite breakage may go to the
 `dev:test-fixer` sub-agent — commit, and do not push. Do not start other work.
@@ -5179,7 +5179,7 @@ STARTS_LINE = """\
 STARTS_ROW = "  - {root}: `{sha}`"
 
 HOLD_BLOCK = """\
-- The plan holds these repos — pushing them is NOT part of this phase, and
+- The plan holds these repos — pushing them is not part of this phase, and
   the driver's push check reports them held rather than asking you for them:
 {rows}
   Everything else this slice committed is yours to push, per your procedure

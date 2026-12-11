@@ -1492,7 +1492,7 @@ def test_reviewer_dispatch_states_the_green_gate():
                          repo_root=repo)
         assert run_to_exit(r) == 0
         prompt = next(p for role, p in r.prompts if role == "code-reviewer")
-        assert "ran GREEN on this exact commit" in prompt
+        assert "ran green on this exact commit" in prompt
         assert r.fake_git.head[:12] in prompt
         assert "gate_r1.log" in prompt
         flat = prompt.replace("\n", " ")
@@ -1514,7 +1514,7 @@ def test_gate_line_never_claims_a_stale_green():
                                          ["kc"], Path(repo))
         green = {"gate_green_commit": "deadbeefcafe0",
                  "gate_green_log": "/g/gate_r1.log"}
-        assert "ran GREEN" in r._gate_line(green, "deadbeefcafe0", target)
+        assert "ran green" in r._gate_line(green, "deadbeefcafe0", target)
         assert "unverified" in r._gate_line(green, "0ther000head0", target)
         assert "unverified" in r._gate_line({}, "abc123", target)
 
@@ -1537,7 +1537,7 @@ def test_gate_line_names_its_repo_and_a_review_sets_untested_clones():
         assert "suite alone" not in line
         clones = ["/work/scratch/A", "/work/scratch/B"]
         line = r._gate_line(green, "deadbeefcafe0", target, clones)
-        assert "ran GREEN on this exact commit" in line
+        assert "ran green on this exact commit" in line
         assert (f"That gate is {repo}'s suite alone: the driver ran no suite "
                 "in the review set's repos (/work/scratch/A, "
                 "/work/scratch/B)") in line.replace("\n", " ")
@@ -1688,7 +1688,7 @@ def test_the_reviewer_is_pointed_at_the_pairs_the_phase_added_or_changed():
         assert "is empty" not in first
         assert ("the review set's repos (/work/scratch/B, /work/scratch/C)"
                 in first.replace("\n", " "))
-        assert "ran GREEN on this exact commit" in first
+        assert "ran green on this exact commit" in first
         assert "\n\n\n" not in first
         assert "Re-review phase P1" in delta
         assert "`git -C /work/scratch/C show c0ffee1`" in delta
@@ -1780,7 +1780,7 @@ def test_target_work_and_no_review_set_leave_the_dispatch_as_it_was():
         assert run_to_exit(r) == 0
         prompt = reviews_of(r)[0]
         assert "review set" not in prompt and "is empty" not in prompt
-        assert "not a finding.\n\nThe deterministic test gate ran GREEN" \
+        assert "not a finding.\n\nThe deterministic test gate ran green" \
             in prompt
         assert "reviewer told" not in (slice_dir / "log.txt").read_text()
 
@@ -1818,7 +1818,7 @@ def test_a_line_naming_two_commits_is_flagged_and_handed_on_as_no_pair():
                 in prompt.replace("\n", " "))
         assert f"\n\n- `/work/scratch/B`: `{SHA_B}`, `{SHA_B2}`\n\n" in prompt
         assert ("say in your review which commit you took\nfor each line.\n\n"
-                "The deterministic test gate ran GREEN") in prompt
+                "The deterministic test gate ran green") in prompt
         assert "is empty" not in prompt
         assert ("the review set's repos (/work/scratch/A, /work/scratch/B)"
                 in prompt.replace("\n", " "))
@@ -2044,7 +2044,7 @@ def test_a_review_range_of_code_alone_costs_one_name_only_and_nothing_more():
         assert not (slice_dir / "phases" / "P1" / "review_r1.diff").exists()
         prompt = reviews_of(r)[0]
         assert "Secret" not in prompt and "never to print" not in prompt
-        assert "not a finding.\n\nThe deterministic test gate ran GREEN" \
+        assert "not a finding.\n\nThe deterministic test gate ran green" \
             in prompt
         calls = [c for _, c in r.fake_git.calls]
         assert [c for c in calls if c[:2] == ("diff", "--name-only")
@@ -2535,7 +2535,7 @@ def test_a_component_gate_runs_every_component_its_diff_touches():
             < log.index("--project backend: exit 0") \
             < log.index("--project worker: exit 0")
         prompt = reviewer_prompt(r)
-        assert ("ran GREEN on this exact commit "
+        assert ("ran green on this exact commit "
                 f"({r.fake_git.head[:12]}): `kc project test --project "
                 "frontend`, `kc project test --project backend`, `kc project "
                 f"test --project worker` in {repo} — with full output in "
@@ -3228,7 +3228,7 @@ def test_a_gate_with_no_projects_on_record_reads_as_it_always_did():
                "gate_cmd": f"kc project test --project {PROJECT}"}
         line = r._gate_line(old, "deadbeefcafe0", target)
         assert line.startswith(
-            "The deterministic test gate ran GREEN on this exact commit "
+            "The deterministic test gate ran green on this exact commit "
             f"(deadbeefcafe):\n`kc project test --project {PROJECT}` in "
             f"{repo} — with full output in /g/gate_r1.log. The tests\n"
             "pass; that is an established input to your review")
@@ -3325,7 +3325,7 @@ def test_the_executor_prompts_name_no_gate_wrapper():
         assert writers[0].startswith("Execute phase P1")
         assert writers[1].startswith("The gate for phase P1")
         assert ("Each command is fail-fast and terse, so its output ends at "
-                "its FIRST failing statement — there may be more behind it."
+                "its first failing statement — there may be more behind it."
                 ) in writers[1]
         assert writers[2].startswith("You are resolving review findings")
         hint = (": `kc project test --project "
@@ -3553,7 +3553,7 @@ def test_the_gate_lints_every_project_it_tests():
             "kc project lint --project backend: exit 0")]
         assert marks == sorted(marks)
         # the reviewer is told both ran clean, and not to re-run either
-        assert ("ran GREEN on this exact commit "
+        assert ("ran green on this exact commit "
                 f"({r.fake_git.head[:12]}): `kc project test --project "
                 "frontend`, `kc project lint --project frontend`, `kc project "
                 "test --project backend`, `kc project lint --project backend` "
@@ -3842,7 +3842,7 @@ def test_a_spec_repo_phase_is_gated_by_the_spec_check_against_its_base():
         assert Path(ps["gate_green_log"]).read_text() \
             == f"=== the spec check: `{cmd}` ===\n{cmd}: exit 0\n"
         prompt = reviewer_prompt(r)
-        assert ("The deterministic test gate ran GREEN on this exact commit "
+        assert ("The deterministic test gate ran green on this exact commit "
                 f"({r.fake_git.head[:12]}): `{cmd}` in {work} — with full "
                 f"output in {ps['gate_green_log']}. "
                 + " ".join(run_loop.GATE_SPEC_CHECK_SENTENCE.split())
@@ -4778,7 +4778,7 @@ def test_a_red_older_than_the_phase_skips_the_fixer_and_asks_for_a_card():
         assert ps["gate_green_commit"] == r.fake_git.head
         [m] = ps["measurements"]
         assert m["older"] is True and "fixer" not in m
-        assert "ran GREEN on this exact commit" in reviewer_prompt(r)
+        assert "ran green on this exact commit" in reviewer_prompt(r)
         entry, route = flake_entry(slice_dir)
         assert entry["kind"] == "defect" and route == "card:author"
         assert entry["headline"] == (
@@ -6945,7 +6945,7 @@ def test_a_sibling_phase_that_adds_its_manifest_is_gated_by_it():
                 ) in prompt.replace("\n", " ")
         prompt = next(p for role, p in r.prompts if role == "code-reviewer")
         assert f"`kc project test` in {sib} — with full output" in prompt
-        assert "ran GREEN on this exact commit" in prompt
+        assert "ran green on this exact commit" in prompt
         assert run_loop.GATE_UNVERIFIED_LINE not in prompt
 
 
@@ -8946,7 +8946,7 @@ def test_each_generation_bar_names_the_cap_and_what_follows_it():
         "last one stops the run for the operator. Append a phase only for")
     assert second.startswith(
         f"This is the loop's second follow-up generation of at most {cap}: "
-        "append BLOCKING work only")
+        "append blocking work only")
     assert "A generation after this one bails to the operator" in second
     assert "{" not in first + second
 
@@ -9232,7 +9232,7 @@ def test_test_phase_findings_loop_with_rising_bar_then_third_generation_bails():
         assert bail["question"] is True
         test_prompts = [p for role, p in r.prompts if role == "test-agent"]
         assert "first follow-up generation" in test_prompts[0]
-        assert "BLOCKING work only" in test_prompts[1]
+        assert "blocking work only" in test_prompts[1]
         state = load_state(slice_dir)
         assert state["generation"] == 3
 
@@ -9565,7 +9565,7 @@ def test_a_residue_commit_swept_red_goes_to_a_fresh_consult():
         assert state["generation"] == 1
         consults = [p for role, p in r.prompts if role == "consult"]
         assert GEN_BAR_OPENING in consults[1]
-        assert "BLOCKING work only" in consults[2]
+        assert "blocking work only" in consults[2]
 
 
 def test_a_state_from_before_the_record_dispatches_the_consult_again():
@@ -17408,7 +17408,7 @@ def test_a_waived_phase_gate_runs_nothing_and_says_why():
         assert ("The driver did not run the test gate on this commit: "
                 "plan.md's `## Driver rulings` waives it for app, naming "
                 "`Jenkins validation build` as the gate") in reviewer
-        assert "ran GREEN" not in reviewer
+        assert "ran green" not in reviewer
         assert "waived by plan.md's `## Driver rulings`" \
             in (slice_dir / "log.txt").read_text()
         events = entries_in_full(slice_dir)

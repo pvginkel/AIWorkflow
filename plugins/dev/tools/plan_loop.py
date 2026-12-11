@@ -515,11 +515,10 @@ Slice folder: {slice_dir}
 
 Read slice.md and plan.md there. plan.md's requirements/rulings section is
 the operator's settled input — keep the operator's words in it verbatim.
-Complete the plan per your contract: the task-shape declaration (before you
-investigate), the phases (each opening with its `Target:` line), ordering
-constraints, not-in-scope, attachments/ only where an executor genuinely
-cannot derive the design, and verification.json's outcome-level acceptance
-criteria.
+Complete the plan per your contract: the phases (each opening with its
+`Target:` line), ordering constraints, not-in-scope, attachments/ only where
+an executor genuinely cannot derive the design, and verification.json's
+outcome-level acceptance criteria.
 {philosophy_line}{skill_line}{close_out_line}
 Write your verdict to {verdict_path}, then commit everything to the spec
 repo, the verdict with it (stage by name). Questions only the operator can

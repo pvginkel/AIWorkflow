@@ -4,6 +4,28 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-11 — Six places the batch's edits had not reached, found by the prompt audit (v0.10.143, AIWF-289)
+
+Anthropic's prompt audit, run over the plugin after the batch AIWF-289 (the unhobbling read's
+P1), found six places where 0.10.137–0.10.142 changed a rule in one file and left its echo in
+another. Each is now as the batch meant it.
+
+- **The plan-writer's dispatch prompt no longer asks for the task-shape declaration**
+  (`plan_loop.py`'s `WRITER_INITIAL_PROMPT`), which 0.10.138 took out of its definition, the
+  reviewer's list and the plan template. The prompt was the one place still asking, so the
+  writer would have gone on writing one.
+- **A funded review-fix round is told one thing.** `EXECUTOR_REVIEW_FIX_PROMPT` named the
+  findings the round is funded for and then said "Resolve each blocking finding failure-first",
+  which takes in a blocking finding the round is not funded for. It now says "each of them".
+- **Capitals as emphasis leave the dispatch prompts**, as the bold left the agents: "FIRST
+  failing statement" twice, "NOT yours to fix", "NOT part of this phase", "BLOCKING work only",
+  and the gate that "ran GREEN". The `RED` and `GREEN` of a sweep's rows are labels and stay.
+- **The code-writer's lint line loses its batching clause** ("collecting every violation and
+  fixing all of them in one message"); "the linter once" stays.
+- **The plan-reviewer's list is headed "What to check"**, not "What to attack".
+- **`/dev:onboard` lists `rebase-agent` and `arch-design` among the retired agents** a
+  pre-plugin copy may hold, each with what replaced it.
+
 ## 2026-12-11 — The rebase-agent is removed: the test-agent rebases itself (v0.10.142, AIWF-289)
 
 The last of the batch AIWF-289, the code side of the unhobbling read's R4

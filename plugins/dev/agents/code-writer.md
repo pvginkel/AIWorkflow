@@ -66,8 +66,8 @@ author prose docs.
    `D1`, "slice NNN's"), which means nothing once the slice's folder is closed and can read as
    one of the record's own ids.
 7. **The driver gates; you run the tests your change touches.** Your dispatch names what the
-   driver's gate runs. Run your change's tests there — single tests, the linter once,
-   collecting every violation and fixing all of them in one message — never the whole gate. A
+   driver's gate runs. Run your change's tests there — single tests, the linter once —
+   never the whole gate. A
    Playwright run in preview mode serves the build on disk and builds nothing: build the tree
    first, the way the gate's test command builds it, or it tests whatever build was left there.
    Hand over in your verdict what a red would need: each behaviour you changed on purpose, with

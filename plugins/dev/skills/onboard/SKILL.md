@@ -119,9 +119,10 @@ Delete (the plugin provides each):
   `.claude/commands/` or `.claude/skills/`, at **every** `.claude` found in step 1, not just the
   root;
 - the dev agents a pre-plugin copy holds — `code-writer`, `code-reviewer`, `doc-writer`,
-  `plan-writer`, `plan-reviewer`, `test-agent`, `test-fixer`, `rebase-agent`, `arch-design` — plus
-  the retired `plan-briefer`, `plan-scribe`, `slice-grounder`, `slice-verifier` and an older
-  `code-tester`, likewise at every `.claude`;
+  `plan-writer`, `plan-reviewer`, `test-agent`, `test-fixer` — plus the retired `rebase-agent`
+  (the test-agent rebases itself), `arch-design` (the `/dev:arch-design` skill does the design),
+  `plan-briefer`, `plan-scribe`, `slice-grounder`, `slice-verifier` and an older `code-tester`,
+  likewise at every `.claude`;
 - the pipeline scripts and their session machinery — `run_loop.py`, `plan_loop.py`,
   `close_slice.py`, `slice_cost.py`, `preflight.py`, `allocate-next-slice.sh` and their tests
   (commonly under `tools/ai_workflow/`), plus the retired `sweep_slice.py`, `task_runner.py`,
