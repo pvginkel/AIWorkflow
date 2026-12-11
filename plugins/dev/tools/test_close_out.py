@@ -4832,7 +4832,7 @@ def test_the_left_out_events_landing_comes_to_the_operator():
             or "proposal: fix now: land the wrap-up's branches" in doc
 
 
-def test_fixes_card_restates_the_entry_as_its_card_within_the_words():
+def test_fixes_card_restates_the_whole_entry_as_its_card():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir = make_slice(tmp)
         close_out.init_report(slice_dir)
@@ -4844,9 +4844,8 @@ def test_fixes_card_restates_the_entry_as_its_card_within_the_words():
         close_out.fix_now_entry(slice_dir, "B1", "run-slice")
         # a strike the session wrote in the pass is the driver's to take back
         close_out.strike_entry(slice_dir, "B1", "fixed", by="wrap-up", commit="abc1234")
-        words = close_out.fixes_card(slice_dir, "B1", "the gate went red (output in "
-                                     "/s/fixes_doc_gate_r2.log)", date="2026-11-15")
-        assert words <= close_out.FIXES_CARD_WORDS_MAX
+        close_out.fixes_card(slice_dir, "B1", "the gate went red (output in "
+                             "/s/fixes_doc_gate_r2.log)", date="2026-11-15")
         e = entry_of(slice_dir, "B1")
         assert not e["strike"] and not e["ruling"].get("did")
         assert e["notes"][-1]["history"] == "strike" or any(
@@ -4856,7 +4855,7 @@ def test_fixes_card_restates_the_entry_as_its_card_within_the_words():
         assert e["restated"]["body"][0] == (
             "The fix this entry was ruled for did not land in the fixes pass: the gate "
             "went red (output in /s/fixes_doc_gate_r2.log).")
-        assert e["restated"]["body"][-1] == close_out.FIXES_CARD_REST.format(id="B1")
+        assert e["restated"]["body"][-1].startswith("Paragraph 3: the long story")
         assert e["proposal"] == close_out.FIXES_CARD_PROPOSAL
         assert e["wrap_up"]["outcome"] == "card" and e["wrap_up"]["by"] == "the run loop"
         assert close_out.route(e)[0] == "card:wrap-up"
@@ -4864,9 +4863,11 @@ def test_fixes_card_restates_the_entry_as_its_card_within_the_words():
         assert e["ruling"]["answer_lines"] == {"answer": "Agree", "by": "pvginkel"}
         assert any("proposal replaced — was: fix now: correct it" in n["text"][0]
                    for n in e["notes"])
+        # filed verbatim at the length it has: well past the 200 words it
+        # was once cut to, and every paragraph in it
         card = close_out.card_view(slice_dir, ["B1"])
-        assert len(card.split()) <= close_out.FIXES_CARD_WORDS_MAX
-        assert "Paragraph 0:" in card and "Paragraph 3:" not in card
+        assert len(card.split()) > 200
+        assert all(f"Paragraph {i}:" in card for i in range(4))
 
 
 def test_restore_wrap_up_writes_brings_its_work_back_over_no_ruling():

@@ -1119,12 +1119,6 @@ def _card_text(entry: dict, vmap: dict[str, dict]) -> str:
     return "\n\n".join([_ask_headline(entry, vmap), *_section(entry)])
 
 
-def _card_words(entry: dict, vmap: dict[str, dict]) -> int:
-    """The words of the card an entry files: its heading, body, Consequence
-    and Provenance (`_card_text`)."""
-    return len(_card_text(entry, vmap).split())
-
-
 def _proposal_note(who: str, day: str, old: str) -> dict:
     return {"by": who, "date": day, "text": [f"proposal replaced — was: {old}"],
             "history": "proposal"}
@@ -1638,18 +1632,11 @@ LANDED = "wrap-up-landed"
 LANDING_ROUTE = ("operator:landing",
                  "to you — the wrap-up's branches, left out of the landing, land "
                  "on your word")
-# The length, in words, the run loop cuts its own card to — the card on an
-# entry the fixes pass did not land (`fixes_card`, `_fit_card`): its heading,
-# then its body, consequence and provenance, as `show --card` prints it. What
-# does not fit stays in the record, where the author's text is.
-FIXES_CARD_WORDS_MAX = 200
-# The driver's card request on an entry the pass did not land: the line its
-# section opens with, the proposal Agree files it on, and the line a section
-# cut to fit FIXES_CARD_WORDS_MAX ends with.
+# The driver's card request on an entry the pass did not land (`fixes_card`):
+# the line its section opens with, and the proposal Agree files it on.
 FIXES_CARD_LINE = "The fix this entry was ruled for did not land in the fixes pass: {reason}"
 FIXES_CARD_PROPOSAL = ("Card it, as this section says: the fix you agreed to did not "
                        "land in the fixes pass.")
-FIXES_CARD_REST = "The rest of the entry is in the close-out record (`close_out.py show {id}`)."
 
 
 def _fix_now_text(mark: dict) -> str:
@@ -1887,42 +1874,22 @@ def fixes_landed(slice_dir: Path | str, eid: str, did: str, commit: str | None =
     return rule_entry(slice_dir, eid, did, commit=commit, date=day, repo=repo)
 
 
-def _fit_card(entry: dict, new: dict, vmap: dict[str, dict]) -> None:
-    """`new`, the restatement of a card the driver writes, cut to the
-    card's FIXES_CARD_WORDS_MAX words: lines of its body dropped from its end,
-    the line it opens with never, and a last line saying where the rest
-    is. What does not fit is the record's, where the author's text is."""
-    body = new["body"]
-    lead, rest = body[:1], body[1:]
-
-    def words(lines: list[str]) -> int:
-        return _card_words({**entry, "restated": {**new, "body": lines}}, vmap)
-
-    if words(body) <= FIXES_CARD_WORDS_MAX:
-        return
-    tail = ["", FIXES_CARD_REST.format(id=entry["id"])]
-    while rest and words([*lead, *rest, *tail]) > FIXES_CARD_WORDS_MAX:
-        rest.pop()
-    while rest and not rest[-1].strip():
-        rest.pop()
-    new["body"] = [*lead, *rest, *tail]
-
-
 def fixes_card(slice_dir: Path | str, eid: str, reason: str,
-               date: str | None = None) -> int:
+               date: str | None = None) -> None:
     """The run loop's card request on an entry the fixes pass did not land
     — no second document asks again: its section restated as the card — the
     heading it had, a line saying why the fix did not land (FIXES_CARD_LINE,
     with `reason`), then the body it had, its consequence and provenance
-    kept, cut to FIXES_CARD_WORDS_MAX where it runs over (`_fit_card`) — and the
-    line Agree files it on, marked a card request. The ruling stays as it
-    stands, without a `did`, for the continuation to file the card under
-    the slice's ticket and record that. A strike the wrap-up wrote on it in
-    the pass is taken back. Returns the card's words."""
+    kept whole — and the line Agree files it on, marked a card request. The
+    card is an agreed section of a workflow document, filed verbatim at the
+    length it has: until 0.10.148 it was cut to 200 words, and PilotApp slice
+    059's cut took its entry's whole body. The ruling stays as it stands,
+    without a `did`, for the continuation to file the card under the slice's
+    ticket and record that. A strike the wrap-up wrote on it in the pass is
+    taken back."""
     day = _date(date)
     said = _collapse(FIXES_CARD_LINE.format(reason=_collapse(reason).rstrip(".")
                                             or "an unknown failure")) + "."
-    vmap = _verification(slice_dir)
     with _writing(slice_dir) as store:
         entry = _find(store, eid)
         _take_back_strike(entry, day)
@@ -1933,14 +1900,12 @@ def fixes_card(slice_dir: Path | str, eid: str, reason: str,
         if not any(line.strip() for line in new["body"][2:]):
             new["body"] = [said]
         _kept_fields(new, told or None)
-        _fit_card(entry, new, vmap)
         if told and {k: v for k, v in told.items() if k not in ("by", "date")} \
                 != {k: v for k, v in new.items() if k not in ("by", "date")}:
             entry["notes"].append(_restated_note(RUN_LOOP, day, told))
         entry["restated"] = new
         _set_proposal(entry, RUN_LOOP, day, FIXES_CARD_PROPOSAL)
         _mark(entry, "card", RUN_LOOP, day, [said])
-        return _card_words(entry, vmap)
 
 
 def set_left_out(slice_dir: Path | str, eid: str, record: dict) -> None:

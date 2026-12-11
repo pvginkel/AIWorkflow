@@ -4,6 +4,17 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-11 — The fixes pass's card carries its entry whole (v0.10.148, AIWF-293)
+
+When a `fix now` did not land in the fixes pass, the run loop restated the entry as a card and
+cut it to 200 words, dropping body lines from the end. It fired once, on PilotApp slice 059: the
+cut took the entry's whole 206-word body, and the continuation rewrote the card by hand.
+
+- **The card is the entry, whole.** It is an agreed section of a workflow document, which
+  `youtrack-usage` files verbatim at the length it has since the word caps left it (KubeCoderConfig
+  0.18.10). `FIXES_CARD_WORDS_MAX`, `FIXES_CARD_REST` and `_fit_card` go from `close_out.py`, and
+  `fixes_card` returns nothing.
+
 ## 2026-12-11 — The doc phase holds `Never print:` paths out of its diffs (v0.10.147)
 
 A leak older than the slice review, found while building it. The doc phase's diff files took

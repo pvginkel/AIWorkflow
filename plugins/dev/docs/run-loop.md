@@ -891,7 +891,8 @@ command as `next:`.
   the pass is taken back. The landing of a left-out wrap-up also brings back what that wrap-up
   wrote to the store, over no ruling the operator has made since. An entry that did not land is
   carded: with the session's card request where it wrote one, else with the driver's, its
-  section restated as the card with the reason it did not land and cut to the card's 200 words.
+  section restated as the card with the reason it did not land, whole: an agreed section of a
+  workflow document is filed verbatim, at the length it has.
   Then the report is rendered and committed.
 - **A soft failure lands nothing.** It is any of a first wrap-up's soft failures, a gate red
   twice among them. The fixes branches stay, unmerged, for whoever wants to read them, and every

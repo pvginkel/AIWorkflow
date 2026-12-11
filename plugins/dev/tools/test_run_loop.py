@@ -23070,7 +23070,6 @@ def test_a_gate_red_twice_lands_nothing_and_every_entry_gets_the_drivers_card():
                 f"pass: {reason}.", "", f"The body of {headline}."]
             card = close_out.card_view(w.slice_dir, [eid])
             assert card.startswith(f"{headline}\n\nThe fix this entry was ruled")
-            assert len(card.split()) <= close_out.FIXES_CARD_WORDS_MAX
         code, out, _ = wait(w.slice_dir)
         assert out.splitlines()[1] == f"carded: B1 — {reason}"
 
