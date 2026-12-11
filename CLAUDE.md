@@ -187,10 +187,13 @@ claude plugin update dev@aiworkflow
 `claude plugin list` shows the installed version. New sessions pick it up; a running session
 keeps the old one until it restarts.
 
-## Settled rulings — don't re-propose
+## Settled rulings
 
-Operator decisions the code cannot show. Each was proposed, weighed and closed; cite the record
-instead of reopening it.
+Operator decisions the code cannot show, each with the grounds it rests on. They are here so that
+a change is made on good grounds, not to stop one: a proposal that reopens a ruling cites its
+record and brings grounds that outweigh it. Anthropic's own guidance on driving Claude outweighs
+a ruling of ours, most of which were measured on older models; where that guidance contradicts
+one, the ruling is rewritten to the new decision, never kept beside it with an exception.
 
 - **No effort tiering, weaker model or Sonnet writer for the main roles** (plan-writer,
   plan-reviewer, code-writer, code-reviewer): the 0.7.0–0.7.2 step-down was withdrawn as "dead
@@ -232,10 +235,18 @@ instead of reopening it.
 - **No catch-rate or reviewer-recall work** — seeded defects, mutation-testing metrics, reviewer
   reading order or lens, plan pre-mortem, docs drafted in the plan loop — examined and closed
   (commit `dbd18a9`). The operator wants output quality, not defect-finding metrics.
-- **No rework lever on cost grounds, and no restoring the writer's whole-plan or
-  `verification.json` read**: rework is 9 % pooled with the consult counted apart (0.9.15, #720),
-  and the round-1 blocking rise is phase size (`docs/research/r1-blocking-2026-09-01.md`). Fewer
-  rounds come from phase sizing at plan time.
+- **One code review, of the finished slice, and the plan-writer sizes phases** (2026-12-11,
+  AIWF-290, `docs/research/unhobbling-read-2026-12-11.md` § H4 and § H6). No phase is reviewed
+  on its own. Each is gated and merged, and one review reads the slice's whole diff once the
+  loop-tail sweep is green. Its fix rounds are funded by the driver's rule, three at most
+  before the operator (0.10.140). A phase is the unit the driver gates, merges and would roll
+  back, and its size is the writer's call. The ground is Anthropic's harness article: a check
+  of the finished work against its criteria, not a review partway through it. That outweighs
+  the Opus 5.1 reads behind per-phase review and the split-the-largest rule
+  (`docs/research/r1-blocking-2026-09-01.md`, `docs/research/risk-review-2026-08-27.md`).
+- **The writer reads the phase digest, not the whole plan or `verification.json`** (0.9.7, T4).
+  Rework was 9 % pooled with the consult counted apart (0.9.15, #720), too little for a
+  whole-plan read to pay for.
 - **No `kc` verb for repo sync** (`kc project <verb>`, `kc env sync`, `kc repos`): preflight's own
   git sync (0.9.13) is the answer; the operator's editor entry point is a user-level task.
 - **No two-stage doc phase, no hand-over stages, no prose sub-agent in the doc phase**: 0.9.14's
