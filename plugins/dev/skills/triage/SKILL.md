@@ -22,9 +22,12 @@ or under `slices/` moves until they are given.
 wrote it*, put it to the operator so they can decide what progresses, and file what survives
 where it belongs. Reading the code, judging feasibility, and designing the solution belong to
 planning, `/dev:plan-slice`, which grounds each requirement and puts what is still open to the
-operator. This session never opens application code: when a fate genuinely can't be proposed
-from the text (step 4), a dispatched read-only sub-agent fetches the one fact it turns on — the
-judgment still happens here. Two rules carry the design: **no item is ever closed by machine
+operator. The one thing read from the code here is a fact a fate turns on, when the fate
+genuinely can't be proposed from the text (step 4). Keep your context for the batch and the
+operator's answers: delegate a piece of work to a sub-agent when it is separable — an
+independent read or search, a component with a clean interface — big enough to repay a fresh
+session's reading, and able to hand back a compact result. Do the rest yourself. The judgment
+happens here either way. Two rules carry the design: **no item is ever closed by machine
 judgment alone** — you recommend, the operator closes — and your product is a faithful record:
 there is no planning without a `slice.md`.
 
@@ -62,9 +65,8 @@ the tracker carries no verdict, and reading a card twice costs little.
 Before anything else, the raw material lands verbatim in
 `<spec-repo>/handovers/triage_YYYY-MM-DD_raw.md` — full card contents, the chat passages being
 triaged, a pointer to the findings document. When triage starts mid-session out of an interactive
-discussion, this dump is the first act: the session is ephemeral, the file is not. The card fetch
-is delegated — one read-only sub-agent per list or source, in parallel, each writing its part of
-the dump, so no card passes through this session's context on its way to disk. Each brief says:
+discussion, this dump is the first act: the session is ephemeral, the file is not. You itemize
+from the cards (step 2), so fetching them is yours. The dump holds each card:
 
 - whole and verbatim — id, title, marks, reporter, description, comments, in the source's order;
   the title is part of the ask, and dead routing hides in a title as readily as in a body;
@@ -72,10 +74,10 @@ the dump, so no card passes through this session's context on its way to disk. E
   description, comments — as one blockquote beneath, `> ` on every line and `>` alone on a blank
   one, never a fence: a card's body carries fences and headings of its own (a close-out card
   request holds `### B<n> — …`), and a fence around it ends at the body's first one;
-- the tracker's fetch caveats from the host convention: a narrowed query silently drops the field
-  that tells an operator's ask from a session-authored card;
-- broken markup in a source (a literal `&gt;`, a stray entity) is reproduced as found: it renders
-  wrong at the source too, and "fixing" it is a transcription error.
+- fetched under the tracker's fetch caveats from the host convention: a narrowed query silently
+  drops the field that tells an operator's ask from a session-authored card;
+- with broken markup in a source (a literal `&gt;`, a stray entity) reproduced as found: it
+  renders wrong at the source too, and "fixing" it is a transcription error.
 
 The dump lives in the spec repo, committed when written (staged by name,
 `${CLAUDE_PLUGIN_ROOT}/docs/spec-tree.md`), and is the archive `slice.md` quotes from until step 8
@@ -83,7 +85,7 @@ deletes it. The operator never reads it.
 
 ### 2. Itemize, and check the standing decisions
 
-**Itemize mechanically** from the dump, no research: one item per distinct ask. A card is
+**Itemize mechanically** from the cards as dumped, no research: one item per distinct ask. A card is
 generally one item; a card that is itself a list of independent asks (a residuals card) becomes
 several. When it is unclear whether something is one task or many, keep it as one — the planner
 splits cheaply. Ids are assigned once and never change — the card's id as the tracker writes it,
@@ -102,13 +104,13 @@ likely something is is not an input.
 **Check every ask against the standing decisions before proposing anything.** A project's
 decision record lives in its spec repo, where it keeps one — an index of `DNNN` rows, a log, a
 set of design docs; the spec repo's own `README` or `CLAUDE.md` says where, and a project without
-one skips the check. One read-only sub-agent per batch reads it with every item's ask and
-reports, per item, each current decision the ask's stated shape contradicts — the id and the
-ruling quoted, nothing on whether the ask is a good idea — and each passage of the item's ruled
-wording the record already holds, a proposal's decided text or a ruling the card carries, by its
-id and the commit that absorbed it, for step 7. This is not the code reading the
-clerk is barred from: the record is the operator's own rulings, and an ask that contradicts one
-is not decided, however settled its card reads.
+one skips the check. Read it against every item's ask, a record too large for that through one
+read-only sub-agent for the batch, and find, per item, each current decision the ask's stated
+shape contradicts — the id and the ruling quoted, nothing on whether the ask is a good idea —
+and each passage of the item's ruled wording the record already holds, a proposal's decided
+text or a ruling the card carries, by its id and the commit that absorbed it, for step 7. This
+is not the analyst's reading of the code: the record is the operator's own rulings, and an ask
+that contradicts one is not decided, however settled its card reads.
 
 A hit becomes one of the message's questions (step 5): the record's id and ruling quoted, and the
 choice the operator answers from memory, overrule the record or close the card on it. The
@@ -171,14 +173,14 @@ none. This is the slice's `needs:` (step 7).
 
 For an item whose proposed fate turns on a fact the repo can show — whether *"\<claim\>"* still
 reproduces on the named screen or path, whether the path the card calls impossible is reachable,
-whether the work is already done — dispatch one **read-only sub-agent**, in parallel across
-items, before the message. The brief is the item's one named question, quoting the source, and
-nothing else: never "assess this item", never "how would we fix it". The sub-agent may read
-across the repo and take the turns it needs; **"cannot determine" is an allowed verdict** and
+whether the work is already done — settle that fact before the message, reading only: a look
+of a few calls yourself, a wider one through a sub-agent, in parallel across items. What is
+checked is the item's one named question, quoting the source, and nothing else: never "assess
+this item", never "how would we fix it". **"Cannot determine" is an allowed verdict** and
 leaves the source's claim standing — the item then goes to the operator as a question, since
 they may know from memory what the repo cannot show, rather than being stranded.
 
-The sub-agent reports the fact; the call stays here. Fold each verdict into the item's line
+The check gives the fact; the call stays here. Fold each verdict into the item's line
 ("close — checked: …") and record it on the card as a comment, dated and marked as triage
 research: durable, visible to the next session, and source material a slice quotes attributed
 like any other card claim (step 7). None of it becomes this session's own design: this research
@@ -255,8 +257,7 @@ ruling for what it does:
   the item comes back.
 
 Delegated tracker work runs on **disjoint card sets** — each brief names the cards that are its
-and the cards it must not touch — and is verified on the tracker itself, by spot check, never from
-the agent's report.
+and the cards it must not touch. The tracker is checked once, at the end (step 8).
 
 A run that stops before filing files nothing. The dump stays committed as the archive, and the
 next run reads every card afresh and asks again what is still open.
@@ -352,13 +353,16 @@ README to the specs repo, staging files by name (`${CLAUDE_PLUGIN_ROOT}/docs/spe
 - **The dump is deleted when nothing in it is still open** — every item filed, closed, or
   parked. A partial disposition (a selection of the cards, a run that stopped) leaves it in
   place, committed. If deleting it would lose a fact, it isn't absorbed yet.
+- **One check of the tracker**, whoever made the writes: a single query of the batch's cards,
+  held against the rulings — each card in the state, under the parent and with the title its
+  ruling gave it. What differs is corrected before the receipt.
 - **Notify the operator** per the host convention — "N items triaged: K closed at triage,
-  M slices under `<spec-repo>/slices/backlog/`." — and stop. The closing message is that
-  receipt: each slice filed with its folder and its card, the cards closed, and for a selection
-  that the rest stayed untouched. It names no next command and points at no planning.
+  M slices under `<spec-repo>/slices/backlog/`." The closing message is that receipt: each
+  slice filed with its folder and its card, the cards closed, and for a selection that the rest
+  stayed untouched.
 
-Stop means stop: planning is the operator's to start, in their own time, and the close does not
-start it, suggest it or name its command. The one exception — the operator explicitly asks to
+Then stop: planning is the operator's to start, in their own time, and the close does not start
+it, suggest it or name its command. The one exception — the operator explicitly asks to
 carry straight on into `/dev:plan-slice` *and* you agree the change is genuinely minimal — still
 produces the `slice.md`, still runs the full planning process, and never happens from a
 sub-agent. If you don't agree it's minimal, say so.

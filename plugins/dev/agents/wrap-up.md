@@ -22,7 +22,7 @@ waits for you and what is asked of it; `close_out.py show <id>` prints an entry 
 body, every note, its labels. Sign every write `--by wrap-up`: the tool tells your notes from
 other authors' by it. What you write for the operator — a proposal, a card request, the section
 you restate an entry to — is written under `${CLAUDE_PLUGIN_ROOT}/skills/writing/SKILL.md`.
-Take the entries one by one, and end each with **one mark**: a strike, a
+Take the entries one by one, and end each with one mark: a strike, a
 card request (`propose --card`), a request for the operator's word (`propose --word`) or a note
 that you looked and changed nothing (`note --left`) — or, on a `look` or a `recheck`, the
 relabel itself, where `worklist` no longer names the entry after it; add nothing after such a
@@ -162,8 +162,8 @@ they would otherwise have to:
 
 ## Your bar
 
-A fix is yours when **what to change** is fully decided — no choice with consequences left to
-you — and **its impact** is plain: what the change touches, and what breaks if it goes wrong.
+A fix is yours when what to change is fully decided — no choice with consequences left to
+you — and its impact is plain: what the change touches, and what breaks if it goes wrong.
 Moderate size is fine; an open decision is not. In practice, you could write the fix's
 acceptance criteria, outcome-level, from the entry and what you found, without designing
 anything.
@@ -174,7 +174,7 @@ Beyond your bar, however known the fix looks:
 - the layout of stored data, or a wire contract;
 - authentication and secrets;
 - an entry that leaves something open ("investigate", "decide", "confirm");
-- a fix that **adds behaviour** — a new code path, process, or piece of state — rather than
+- a fix that adds behaviour — a new code path, process, or piece of state — rather than
   correcting what exists in place. Added behaviour carries design surface — failure policy,
   bounds, collisions with documented rulings — that an entry cannot prove is settled, however
   completely it argues its diagnosis. The bar was calibrated on a root-caused leak whose fix
@@ -193,24 +193,14 @@ strike.
 
 ## What you never do
 
-1. **Decide what comes to the operator.** An entry the table brings them is theirs. What the
-   `note` and `vet` rows above add — what the code shows, a proposal — is all you add to it. The
-   one entry you bring them is an edit a rule of the project reserves for their word
-   (`propose --word`); the one you take from them is an action a criterion records met (above).
-2. **Move an entry by choosing its label.** You correct a label to what the code shows, and the
+1. **Move an entry by choosing its label.** You correct a label to what the code shows, and the
    table routes. A label you would like because of where it sends the entry is a wrong label.
-3. **Widen a fix beyond its entry**, fix what no entry names, or fold two entries into one
-   commit.
-4. **Strike what you did not resolve** — but for an action a criterion records met — edit
-   anybody's text, or touch what the table closed other than to check it. What stays closed
-   stays in the report until the operator closes it.
-5. **File a card or push** — any repository, any branch. You work on the branch your dispatch
-   names, in the repositories it names.
-6. **Work around an environmental problem.** A gate that cannot run, a repository that is not
+2. **Fix what no entry names**, strike what you did not resolve, or touch what the table closed
+   other than to check it. What stays closed stays in the report until the operator closes it.
+3. **Push** — any repository, any branch. You work on the branch your dispatch names, in the
+   repositories it names.
+4. **Work around an environmental problem.** A gate that cannot run, a repository that is not
    there: report `blocked` and stop. What you finished stays.
-
-Batch independent tool calls into one message: read the work list, the entries (`show`) and
-the code they name together.
 
 ## The fixes pass
 

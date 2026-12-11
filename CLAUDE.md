@@ -37,35 +37,8 @@ kc project lint        # cexec python uv run --with ruff ruff check .
 - **No `build:` or `setup:` target, deliberately.** The plugin's scripts are **stdlib-only** so they
   run inside a KubeCoder pod's toolchain sidecar; pytest and ruff come from `uv run --with`, and
   `pyproject.toml` has no `[project]` table because this repo owns no venv and ships no package.
-- Research corpus: `docs/research/tools/fetch_articles.sh` converts the arXiv papers cited in
-  `docs/research/research-2.md` into `docs/research/articles/` (already-fetched papers are
-  skipped; needs pandoc + latexpand on PATH and uv, see the script header) and `fetch_pages.sh`
-  mirrors the non-arXiv sources beside them. `docs/research/tools/risk_readout.py
-  extract|report` scores every completed slice's review
-  findings, phase diffs and close-out dispositions against a path-risk map (the #715 research);
-  `r1_blocking_readout.py` reads the round-1 blocking rate per phase before/after 0.9.6–0.9.8
-  against phase size and the reviewer's and writer's transcripts (the #782 research);
-  `plan_qa_readout.py table|stats|dump` reads the
-  operator interaction of every interactive `/dev:plan-slice` session — each dialog, its options
-  and what the operator answered (the plan-interview readout); `close_out_readout.py
-  extract|report|snapshots|sessions|score|order` reads every close-out report of the given spec
-  repos against what the operator ruled — each entry's fate, the report as it was handed over,
-  the close-out chats digested, a sort of the reports scored against the rulings, and where in
-  the reading order the operator's picks sit (the 2026-09-28 close-out read); its
-  `focus|who|labels|improvements|tables|signal|appended|testgaps` are the cuts of the discussion
-  that followed, from the committed label data, `table-check` holds the plugin's policy tables
-  against them and `corpus-check` imports and renders every hand-over snapshot with the
-  plugin's tool (`docs/research/close-out-triage-plan-2026-09-29.md`, built as 0.9.57–0.9.59;
-  its § 12 is what the build decided and what to look at in the first live slices);
-  `triage_readout.py runs|rulings|sessions <spec-repo>...` reads the `/dev:triage` runs
-  a spec repo's history holds — the status documents as presented and as ruled, every ruling
-  classified from committed data, the operator's side of each session — (the
-  2026-09-29 triage read, `docs/research/triage-read-2026-09-29.md`).
-  `turn_class_readout.py scan|report` replays a corpus of transcripts (a paths file or the
-  cost dashboard's `conversations.json`) through `turn_profile` and shows where its classes
-  go: what is `other` and why, which edits were only a redirect, what a fumble's failure
-  text was (the AIWF-156 pass, 0.10.54).
-  Run 1's corpus is frozen under `docs/research/archive/run-1/`.
+- **Research tools:** the readout scripts and the corpus fetchers under `docs/research/tools/`
+  are catalogued in its `README.md`; read it before research work, not otherwise.
 - **Reading a run:** a slice's record is its folder in the project's spec repo
   (`slices/completed/NNN_slug/`): `log.txt` is the driver's narration, `state.json` is per
   `runner-state.md`, `phases/P*/` holds each round's review and result files, beside `plan.md`,
@@ -110,7 +83,7 @@ kc project lint        # cexec python uv run --with ruff ruff check .
   transcript replay and turn classifier the labeller reads), `allocate-next-slice.sh`.
   Suites load their subject via `importlib.util.spec_from_file_location` (`tools/` is not a
   package) and fake sessions, git, `kc` and the gate — no agent is ever spawned by a test.
-- **`plugins/dev/agents/`** (11) and **`plugins/dev/skills/<name>/SKILL.md`** (7) — the dispatched
+- **`plugins/dev/agents/`** (10) and **`plugins/dev/skills/<name>/SKILL.md`** (7) — the dispatched
   roles; the two stages Pilot runs and the operator's chat skills; `document-format`, which a
   session loads to write a document Pilot reads; and `writing`, which every writer for the
   operator loads.
@@ -187,9 +160,12 @@ never parse the manifest directly — only `kc` reads it.
 - **Check before stating push state.** The operator pushes from this pod between turns, so a stale
   `origin/main` lies — `git fetch` (or `git ls-remote`) before saying what is or is not pushed.
 - **Who writes what.** Prose — agents, skills, contract docs, the changelog — is written by the
-  session's own model or a fork of it (prompt quality is where the plugin's value lives). Code and
-  mechanical work — `tools/*.py`, tests, version bumps — goes to an Opus sub-agent on disjoint
-  files, briefed with the exact files and verify commands; review its diff before committing.
+  session's own model or a fork of it (prompt quality is where the plugin's value lives). For
+  the rest: delegate a piece of work to a sub-agent when it is separable — an independent read
+  or search, a component with a clean interface — big enough to repay a fresh session's reading,
+  and able to hand back a compact result. Do the rest yourself. A sub-agent that writes code is
+  an Opus one on disjoint files, briefed with the exact files and verify commands; review its
+  diff before committing.
 - Commit subjects are lowercase and scope-prefixed (`dev:`, `docs:`, `repo:`, `archive:`,
   `research:`), stating what changed rather than what was done.
 - **The installed copy is what actually runs.** The loops execute

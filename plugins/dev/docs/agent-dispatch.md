@@ -159,20 +159,21 @@ round**. No nudge, no consult into the same wall, and nothing counted.
 
 ## Nested delegation
 
-Every agent — including one a script spawned — can dispatch sub-agents of its own. The working
-rule: **delegate the reading, keep the judgment.** Mechanical, independent, per-item work —
-hunting the evidence for one verification item, surveying one axis of a subsystem, a rebase, a
-red-suite repair — goes to a sub-agent that returns conclusions. Every verdict, severity call,
-and write-back stays with the dispatching agent. A stage's session is the exception: it judges
-nothing it would have to read for, so its reading and the writing that rests on it go to
-sub-agents pointed at the slice folder — the `dev:plan-preparer` grounds a slice and writes its
-requirements asks, and a sub-agent carries each answered document into the plan
-([pilot.md](pilot.md)). The debriefs at its loop's end are the one reading it does itself: its
-debrief is its own account (pilot.md § The debrief). The doc phase's pages are not delegated:
+Every agent — including one a script spawned — can dispatch sub-agents of its own, and
+**delegates by worth**: a piece of work that is separable, big enough to repay a fresh session's
+reading, and able to hand back a compact result. The rest it does itself, and no role is told to
+hand off a kind of work; each definition and skill that may delegate says so in one sentence, the
+same in all of them. Every verdict, severity call, and write-back stays with the dispatching
+agent. A stage's session keeps its context small over a stage that may run for days: the
+`dev:plan-preparer` grounds a slice and writes its requirements asks, a large read — the slice
+whole, a bail's logs — goes to a sub-agent pointed at the slice folder, and a small one — a
+document's answers, one doc, a few tracker calls — the session does itself
+([pilot.md](pilot.md)). The debriefs at its loop's end it always reads itself: its debrief is
+its own account (pilot.md § The debrief). The doc phase's pages are not delegated:
 a per-scope authoring sub-agent was built (0.9.14) and read on nine slices — about twice the cost
 per phase of shipped work, a fresh session re-orienting on every hand-over brief — and reverted
-(`docs/research/doc-phase-read-2026-09-04.md` § 5–6); the doc-writer surveys through sub-agents
-and writes every page itself.
+(`docs/research/doc-phase-read-2026-09-04.md` § 5–6); the doc-writer may survey through
+sub-agents, two `Explore` agents at most, and writes every page itself.
 
 Sub-agents hand back **receipts and conclusions, never evidence**: evidence handed upward sits in
 the caller's context for the rest of its session, which is exactly the cost the delegation exists

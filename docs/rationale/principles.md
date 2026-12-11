@@ -254,7 +254,7 @@ whose two answers disagree" (**ruled**).
 it in place; git and the review files hold the history. The same "delete, don't tombstone" the
 code follows.
 *Origin:* a superseded ruling kept alive with a correction after it is read by every downstream
-session as two rulings (**ruled**; the plan reviewer flags it, item 7).
+session as two rulings (**ruled**; the plan reviewer flags it, item 6).
 *Stated in:* `plan-template.md`, `agents/plan-reviewer.md`.
 
 **An agent without a `description` is silently not registered.** Dispatches fall back to

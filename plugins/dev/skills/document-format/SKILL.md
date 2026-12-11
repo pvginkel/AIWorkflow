@@ -27,7 +27,7 @@ by section:
   so a finding left as a sentence in another ask's prose reaches nobody.
 - The context the asks share goes before the first ask's heading.
 - No heading inside an ask: its sub-structure is run-in heads (`**Cost.** …`) and lists.
-- The heading names the ask in one line of about twelve words (`/dev:writing`). Once Pilot has answered or deferred the block, the
+- The heading names the ask in one line (`/dev:writing`). Once Pilot has answered or deferred the block, the
   section collapses to that heading, the answer and the answer's note, which is the whole of what
   the operator reads of it.
 

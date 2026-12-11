@@ -26,14 +26,6 @@ that spec repo, and stops with "run from the code repo" when none or several do.
 - R1: slice.md requirement 1, verbatim
 - Ruling (YYYY-MM-DD): …
 
-## Task shape
-
-<!-- Declared by the plan-writer BEFORE it investigates; checked by the plan
-     review against slice.md. One of pre-settled | localized | cross-cutting,
-     justified in one line from slice.md facts. -->
-
-pre-settled — slice.md's design section fixes the mechanism; planning is transcription.
-
 ## Ordering constraints
 
 <!-- Only what is genuinely ordered beyond "producers before consumers". Often empty. -->
@@ -95,10 +87,6 @@ The mechanical rules the parser holds every author to:
   ([run-loop.md](run-loop.md) § The plan is the queue), so a criterion resting on it can never be
   earned. A correction to the slice's own `slice.md` is made in planning, or left to the wrap-up.
   `--dry-run` flags a phase whose text names a `slices/` path.
-- **`## Task shape` is the plan-writer's declaration** — `pre-settled`, `localized`, or
-  `cross-cutting`, one line of justification anchored in slice.md facts. It binds the writer's
-  investigation and the plan review checks it (semantics: [plan-loop.md](plan-loop.md)); the
-  run loop's parser ignores it (which `##` sections it reads: above).
 - **`## Push holds` names the repos this run must not push** — one `- <target> — <why>`
   bullet each (em dash), target in the same vocabulary as `Target:` — a scratch clone no phase
   targets, such as a ledger phase's, is named `github:<owner>/<repo>`, and the driver never

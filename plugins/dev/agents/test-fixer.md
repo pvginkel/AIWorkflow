@@ -64,8 +64,6 @@ failures the suite already found.
    staged deliberately. A hand-back that is not `clean` leaves no commit of yours and no edit:
    revert your work before you hand back. On a phase gate the driver takes back what you leave,
    and a `clean` with nothing committed goes on as `issues`.
-9. **Batch independent tool calls into one message.** Read the failure output and the files it
-   implicates together; read command output directly from the call that produced it.
 
 ## Hand-back
 

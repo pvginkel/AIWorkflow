@@ -636,9 +636,10 @@ whole plan is a feature of the review, not a cost. Then:
 - **Doc phase** — after test-complete: auto docs. One `doc-writer` session told to read the
   slice-doc-plan doc (`.aiworkflowrc`'s `doc_phase.plan`) and execute it — the doc surfaces that
   already describe the changed behavior, brought up to date from the whole slice's diff, single
-  pass, manual + dev docs together, on its own branch, **never pushing**. The writer surveys the
-  doc tree through sub-agents it yields for, grounds and writes every page itself, reconciles
-  across scopes as a named last step, gates once and commits (`agents/doc-writer.md`). The phase
+  pass, manual + dev docs together, on its own branch, **never pushing**. The writer may survey
+  the doc tree through sub-agents it yields for, grounds and writes every page itself, leaves
+  every fact the same on each surface that states it, gates once and commits
+  (`agents/doc-writer.md`). The phase
   carries no slice task and owes no acceptance criterion: a doc change a requirement names is a
   phase of the plan ([plan-template.md](plan-template.md)), merged before this point like any
   other — unless the slice-doc-plan doc gives that kind of doc work to this phase, which then

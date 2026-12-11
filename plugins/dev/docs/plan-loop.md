@@ -233,11 +233,6 @@ heading levels, the `Target:` line, done-record shape, the `verification.json` s
   intent, keeps the operator's words verbatim (what else of the header the writer corrects is
   [plan-writer.md](../agents/plan-writer.md)'s), and is where `/dev:run-slice` records mid-run
   operator answers.
-- **Task shape** — declared by the plan-writer *before* it investigates, checked by the review:
-  `pre-settled` / `localized` / `cross-cutting`, with a one-line justification anchored in
-  slice.md facts. The declaration binds the writer's investigation budget — its register
-  carries the binding (`pre-settled` forbids research sub-agents and repo sweeps; research runs
-  only against a named open question).
 - **Ordering constraints**; **push holds**, the repos this slice must not push, and **driver
   rulings**, both absent from almost every plan; **without a criterion**, a requirement a record
   other than a ruling lets go without one; and **not-in-scope**. Which `##` sections the run loop

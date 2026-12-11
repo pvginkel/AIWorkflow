@@ -4,6 +4,69 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-11 — The agents and the chat skills state outcomes and say when delegation pays; rituals, mandates, caps and the batching rule go (v0.10.138, AIWF-289)
+
+The prompt half of the batch AIWF-289 takes from the unhobbling read
+(`docs/research/unhobbling-read-2026-12-11.md`; the ids below are its own). Each change is "a
+hypothesis to measure": AIWF-299 reads the first five slices on the batch against the month
+before, and a rule whose loss shows comes back in its minimal form.
+
+- **Comments match the surrounding code (R1).** The code-writer's rule 6 and the code-reviewer's
+  rule 4 measure comments against the file's own density, naming and idiom, where they said
+  sparse is correct. Never narrating change history and never citing an id local to the slice
+  stay.
+- **The batching rule goes (R2)** from the code-writer, code-reviewer, test-agent, test-fixer,
+  doc-writer, plan-writer, plan-reviewer and wrap-up. Its basis, 1.07 calls per turn, was
+  measured on Opus 5.1.
+- **Delegation by worth, in one sentence (R3).** "Delegate a piece of work to a sub-agent when
+  it is separable — an independent read or search, a component with a clean interface — big
+  enough to repay a fresh session's reading, and able to hand back a compact result. Do the rest
+  yourself." It replaces the test-agent's "delegate mechanical repair; do not absorb it", the
+  doc-writer's surveys and suite repair as a sub-agent's job, the plan-writer's wide survey as a
+  sub-agent's job, and the plan-preparer's sub-agent counts by requirement count. The
+  doc-writer's ceiling of two `Explore` agents, which was measured, and its wait line stay.
+  `docs/AUTHORING.md` holds the sentence for whoever writes the next role.
+- **The test-agent rebases itself (R4, the prose half)**, under the rote-or-semantic rules that
+  were the rebase-agent's: a semantic conflict is aborted and is a finding. The agent's file
+  leaves with the driver's change.
+- **The task-shape declaration goes (R5)**: the plan-writer's "declare the task shape first",
+  the plan-reviewer's item that checked it, and `## Task shape` in `docs/plan-template.md` and
+  `docs/plan-loop.md`. The writer spends planning effort in proportion to what `slice.md` leaves
+  open. No tool read the section; a plan that still carries one is unaffected. The reviewer's
+  items after it move up by one.
+- **Self-checks become properties of the finished work (R6).** A load-bearing claim "carries its
+  citation", without "verified this pass"; the plan-reviewer's independent derivation goes; the
+  plan-preparer's three checks before each append are three ways an ask holds against
+  `grounding.md`; the doc-writer's named reconcile pass is the criterion that a fact says the
+  same on every surface that states it.
+- **Stance, emphasis and restatements (R7).** The code-reviewer no longer opens "adversarially"
+  or says "assume wrong until proven"; "a second opinion, not a prosecution" and the list of
+  what to stress stay. Bold that stressed words inside a sentence is plain text across the
+  agents. The wrap-up's "What you never do" keeps only what the file does not say earlier.
+- **Caps become outcomes (R8).** The done-record is "what a later phase needs and no more",
+  where it had a hard cap of about 25 lines; the test-agent keeps suite output short enough to
+  read, where it was told to run suites `-q`.
+- **Triage (S1, S2).** The session fetches the cards itself, reads a small decision record
+  itself, and settles a fate's one fact with a look of a few calls, each through a sub-agent
+  only where the sentence above says a hand-off pays. The spot checks of delegated tracker work
+  are one query of the batch's cards against the rulings at the end. "Stop means stop" is said
+  once.
+- **The writing skill (S3).** The heading and the paragraph under it carry the ruling alone,
+  where the rule gave about twelve and about sixty words; "structured, never dense" drops its
+  counts; the finding-number tuples that closed every rule are out of the prompt (the skill at
+  0.10.137 has them). `/dev:document-format` and the plan-reviewer drop their copies of the
+  twelve words.
+- **`/dev:arch-design` does the design itself (S4).** The `dev:arch-design` agent is removed and
+  its bounds and document shape are the skill's. The skill is the goal and two orderings:
+  requirements before design, approval before a plan cites it.
+- **`docs/AUTHORING.md` (S6).** A skill says what it achieves and when it is done, with numbered
+  steps only where their order is a protocol.
+- **`CLAUDE.md` (E3).** "Who writes what" keeps who writes the prose and says the rest by the
+  delegation sentence; the catalogue of research scripts moves to
+  `docs/research/tools/README.md`.
+- **`docs/agent-dispatch.md`** § Nested delegation, **`docs/run-loop.md`** (the doc phase) and
+  two lines of `docs/rationale/` follow.
+
 ## 2026-12-11 — Every role is shown the limits it runs under: its timeout, and its round of the cap (v0.10.137, AIWF-289)
 
 The first change of the batch AIWF-289 takes from the unhobbling read

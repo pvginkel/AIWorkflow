@@ -28,13 +28,24 @@ Each `agents/<name>.md` contains only what makes *this* agent different:
 2. **Role** — one paragraph: what the agent is and what it produces.
 3. **Output contract** — where it writes its artifact and the exact verdict-JSON shape it must end
    with (the runner reads that verdict; a missing/invalid one is a protocol failure).
-4. **Bounds** — the rules that make it different: adversarial sweep, "describe the problem never the
-   fix", "run don't read", commit discipline, "never work around an environmental problem → report
+4. **Bounds** — the rules that make it different: "describe the problem never the fix", "run
+   don't read", commit discipline, "never work around an environmental problem → report
    `blocked`".
 
 It must **not** contain project architecture rules (those load from the component's `CLAUDE.md`/docs
 at dispatch — the agent reads them, it doesn't repeat them), "read CLAUDE.md first" (it's automatic),
 or generic filler.
+
+**Delegation is said by worth, in one wording.** A role or a skill that may hand work to a
+sub-agent says when a hand-off pays, never that a kind of work must be handed off, and says it in
+this sentence, the same wherever it stands:
+
+> Delegate a piece of work to a sub-agent when it is separable — an independent read or search,
+> a component with a clean interface — big enough to repay a fresh session's reading, and able to
+> hand back a compact result. Do the rest yourself.
+
+What follows it in a file is that role's own: which sub-agent takes such a piece and what its
+brief carries, or a ceiling that was measured (the doc-writer's two `Explore` agents).
 
 ## `description` is mandatory — an agent without one silently isn't registered
 
@@ -46,7 +57,7 @@ valid — they just weren't registered.) The official plugin docs don't call thi
 `description` as the first thing to check when an agent "isn't there."
 
 The description is also what an LLM reads to *choose* an agent, so make it accurate: for a
-conditionally-dispatched agent (e.g. `arch-design`) say **when to use it**; for one always dispatched
+conditionally-dispatched agent (e.g. `test-fixer`) say **when to use it**; for one always dispatched
 by name (`code-writer`, `code-reviewer`, …) a one-line role statement is enough — but it is still
 mandatory.
 
@@ -54,12 +65,15 @@ Installed in the plugin, agents resolve as `dev:<name>` everywhere (and `kc sess
 create-headless --agent dev:<name>` resolves them headlessly). Project-local `.claude/agents/` still
 merge hierarchically from the session cwd up to the git root, if a project adds its own.
 
-## Skills — the orchestration sequence, not the agents' content
+## Skills — a goal, not a procedure
 
-A skill is a task-specific workflow the user triggers by name. It contains: what it does (one
-paragraph), the numbered procedure, real shell invocations (reference plugin files via
-`${CLAUDE_PLUGIN_ROOT}/...`), and the decision points where it stops and asks — a stage skill has
-none (below). Frontmatter carries
+A skill is a task-specific workflow the user triggers by name. It says what the skill achieves
+and when it is done, with real shell invocations (reference plugin files via
+`${CLAUDE_PLUGIN_ROOT}/...`) and the decision points where it stops and asks — a stage skill has
+none (below). Steps are numbered only where their order is a protocol: an exit code another
+step acts on, a file another program reads, an approval that must come before what rests on it.
+Everything else is the goal, its reasons and its bounds, and how to get there is the session's.
+Frontmatter carries
 `name` (mandatory, kebab-case, **identical to the directory name**), `description`, and an
 `argument-hint`; `allowed-tools` and `model` are available when a skill needs them.
 
@@ -69,8 +83,7 @@ The legacy `commands/<name>.md` layout still loads, but Claude Code marks it dep
 new work goes in `skills/`.
 
 It must **not** restate an agent's behavior (the agent definition owns that), restate `CLAUDE.md`,
-or carry generic Claude Code etiquette. Think of a skill as a script that choreographs agents, not
-a place to explain what they do.
+or carry generic Claude Code etiquette.
 
 `description` is the **trigger**, not just a label: it is always in context, and Claude reads it to
 decide whether to invoke the skill on its own. Say when to use the skill, not merely what it is. To
@@ -89,23 +102,25 @@ restates none of it. Writing one:
   message, no word that approves the lot.
 - **The procedure is the turns.** The numbered procedure is laid out by the four ways a turn
   opens, and says for each what the stage does and where that turn ends.
-- **The session coordinates; sub-agents read.** Reading the slice, grounding, absorbing rulings
-  and answering a clarification go to sub-agents pointed at the slice's folder. The session
-  launches, renders, registers and commits, and its context stays small across a stage that may
-  run for days.
+- **The session keeps its context small**, across a stage that may run for days. It launches,
+  renders, registers and commits. A large read — the slice whole, a bail's logs — goes to a
+  sub-agent pointed at the slice's folder, under the delegation sentence above; a small one — a
+  document's answers, one doc, a few tracker calls — the session does itself.
 - **Asks are data.** An ask a program acts on goes through `asks.py`, never a block written by
   hand. Prose under `/dev:document-format` is for a document no program reads back.
 - **One procedure, with Pilot or without.** The fallback changes the register-and-attach step
   alone; a skill grows no second path for it.
 
-## What the operator reads — one skill, every rule with its finding
+## What the operator reads — one skill, every rule with its read
 
 How a close-out entry, a plan question, a requirements ask, a card request, a proposal or the
 line of a triage message is written is `plugins/dev/skills/writing/SKILL.md`, `/dev:writing`, and
 nowhere else: a role prompt, a skill or a contract doc that writes for the operator points at it
-and carries no prose rule of its own. Every rule there cites a finding of the reads of how the
-operator reads and answers (`docs/research/operator-reading-synthesis-2026-10-30.md`); a rule
-without one does not go in, and a rule is changed by a read, never by taste. The grammar of a
+and carries no prose rule of its own. Every rule there rests on a finding of the reads of how the
+operator reads and answers (`docs/research/operator-reading-synthesis-2026-10-30.md`) and tells
+it in place, in the operator's words or the read's numbers, as the outcome the rule is for and
+never as a count to meet; a rule without a finding does not go in, and a rule is changed by a
+read, never by taste. The grammar of a
 document Pilot reads is `/dev:document-format`'s, and neither skill restates the other.
 
 ## `CLAUDE.md` discipline (the project side)
