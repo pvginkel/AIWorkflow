@@ -4,6 +4,27 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-11 — A writer's rewrite of its phase branch is taken, and the gate re-runs (v0.10.150, AIWF-295)
+
+The ruling: a writer may rewrite a phase branch, a rebase onto a moved base on a ruling among
+them, and the proof is a re-run of the gate and a full review, the bar the driver's own rebase
+meets. The gap AIWF-104 left. The driver checks after every writer and test-fixer round that the
+gate's recorded green is still on the branch. After a rebase it is not, and the run bailed
+`lost_work`, offering only to restore the branch or clear the record. Only a rebase the driver
+had asked for (`rebase_requested`) was taken. It has not happened yet: writers rebased three
+times, each before anything was recorded.
+
+- **A branch rewritten onto its base is taken** (`_take_rewritten_branch`, which replaces
+  `_take_requested_rebase`). It carries the base's tip and has commits of its own over it, while
+  the base carries none of the record's commits. The gate's green is dropped, so the gate re-runs
+  before the merge, and the log says so. The writer's and the test-fixer's rounds take it, and so
+  does a resume.
+- **The full review is the slice review, unchanged.** The card's second half, clearing the
+  phase's `reviewed_head` so its review reads the whole range, went with the per-phase review in
+  0.10.145: the slice review reads every phase's whole landed range.
+- **Still `lost_work`:** a branch that does not carry the base's tip, and a branch reset back to
+  its base, which keeps no work of its own. A requested rebase not yet done still asks again.
+
 ## 2026-12-11 — A phase worktree's missing setup is recorded, and preflight warns on it (v0.10.149, AIWF-296)
 
 The operator's ruling: record the limit rather than build worktree setup ("it's fine if this

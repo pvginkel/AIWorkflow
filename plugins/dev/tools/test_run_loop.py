@@ -11798,7 +11798,7 @@ def rebase_requested_state(**phase):
     return state
 
 
-def test_a_requested_rebase_not_yet_done_asks_again_and_no_request_is_lost_work():
+def test_a_requested_rebase_not_yet_done_asks_again_and_a_reset_branch_is_lost_work():
     ask = {"base": "main", "from": "old111", "ts": "t"}
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
@@ -11818,7 +11818,8 @@ def test_a_requested_rebase_not_yet_done_asks_again_and_no_request_is_lost_work(
         assert ps["gate_green_commit"] == "old111"
         assert not r.gate_calls and not r.fake_git.mutations("merge")
 
-    # Without the request, the same branch is lost work, exactly as before.
+    # Without the request, a branch with no commit of its own over the base
+    # is no rewrite of the work but the work gone: lost work, as before.
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         (slice_dir / "state.json").write_text(
@@ -11831,6 +11832,82 @@ def test_a_requested_rebase_not_yet_done_asks_again_and_no_request_is_lost_work(
         assert bail["reason"] == "lost_work"
         assert load_state(slice_dir)["phases"]["1"]["gate_green_commit"] \
             == "old111"
+
+
+def rewritten_branch(tmp, ahead="2"):
+    """A loop whose phase 1 has the gate's green `old111` on record, and a
+    branch that no longer carries it: rewritten onto `main`, with `ahead`
+    commits of its own over it, now at `new333`."""
+    slice_dir, repo = make_slice(tmp)
+    r = ScriptedLoop(slice_dir, [], repo_root=repo)
+    r.state = {"bases": {str(repo): "main"}, "history": [],
+               "phases": {"1": {"status": "in_progress", "stage": "executor",
+                                "gate_green_commit": "old111"}}}
+    r.fake_git.lost.add("old111")
+    r.fake_git.ahead["main..phase/074-P1"] = ahead
+    r.fake_git.head = "new333"
+    return r, repo, slice_dir
+
+
+def test_a_writers_rewrite_of_the_branch_onto_its_base_is_taken_and_regated():
+    """AIWF-295: a writer or a test-fixer that rebased the phase branch onto
+    its moved base left the gate's green on neither, and the round bailed
+    `lost_work`. Now the record follows the branch: the green is dropped so
+    the gate re-runs, and the slice review reads the phase's whole range."""
+    with tempfile.TemporaryDirectory() as tmp:
+        r, repo, slice_dir = rewritten_branch(tmp)
+        ps = r.state["phases"]["1"]
+        r._assert_record_still_on("1", ps, repo, "phase/074-P1")
+        assert ps["gate_green_commit"] is None
+        assert "rebase_requested" not in ps
+        assert ("[P1] phase/074-P1 was rewritten onto main under its record "
+                "(old111 is not on it, now new333): the gate re-runs, and "
+                "the slice review reads the phase's whole range") \
+            in (slice_dir / "log.txt").read_text()
+
+
+def test_a_branch_not_on_its_base_or_with_no_work_of_its_own_is_still_lost():
+    """What is taken is a rewrite of the phase's work onto its base. A branch
+    that does not carry the base's tip, or a reset that left it no commit of
+    its own, is the work gone."""
+    for ahead, not_in in (("2", True), ("0", False)):
+        with tempfile.TemporaryDirectory() as tmp:
+            r, repo, _ = rewritten_branch(tmp, ahead=ahead)
+            if not_in:
+                r.fake_git.not_in.add(("main", "phase/074-P1"))
+            ps = r.state["phases"]["1"]
+            try:
+                r._assert_record_still_on("1", ps, repo, "phase/074-P1")
+            except run_loop.Bailout as bail:
+                assert bail.reason == "lost_work", bail.reason
+            else:
+                raise AssertionError(f"taken: ahead {ahead}, not_in {not_in}")
+            assert ps["gate_green_commit"] == "old111"
+
+
+def test_a_resume_takes_a_branch_rewritten_onto_its_base_without_a_request():
+    """A round that rewrote the branch and died before the driver read it
+    back is reconciled the same way on the resume: the gate re-runs at the
+    merge, and no writer round is spent."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        (slice_dir / "state.json").write_text(
+            json.dumps(rebase_requested_state()))
+        r = ScriptedLoop(slice_dir, [V["review_signoff"], *TAIL],
+                         resume=True, repo_root=repo)
+        r.fake_git.branches.add("phase/074-P1")
+        r.fake_git.lost.add("old111")
+        r.fake_git.ahead["main..phase/074-P1"] = "1"
+        r.fake_git.head = "new333"
+        assert run_to_exit(r) == 0
+        ps = load_state(slice_dir)["phases"]["1"]
+        assert ps["status"] == "merged"
+        assert r.gate_calls == [("1", True)], "the gate re-runs"
+        assert ps["gate_green_commit"] == "new333"
+        assert [s[0] for s in r.spawned] == [
+            "code-reviewer", "consult", "test-agent", "doc-writer"]
+        assert "was rewritten onto main under its record" \
+            in (slice_dir / "log.txt").read_text()
 
 
 def test_doc_phase_prompt_states_diff_files_digest_verbs_and_doc():

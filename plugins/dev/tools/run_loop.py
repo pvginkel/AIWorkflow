@@ -10306,51 +10306,77 @@ class RunLoop:
                     "does not carry it. Something rebuilt the branch or "
                     "replaced the checkout under the run; the loop will not "
                     "carry on over the top of a commit it cannot account "
-                    "for. "
+                    "for: the branch neither carries it nor is a rewrite "
+                    "of the phase's work onto its base, with commits of "
+                    "its own over that base's tip. "
                     "Check that no second driver is on this slice (each "
-                    "holds run.lock), then either restore the branch or "
-                    "clear the phase's record in state.json (status, stage, "
-                    "gate_green_commit) to run it again from the "
-                    "executor.")
+                    "holds run.lock), then either restore the branch, "
+                    "rebase it onto its base, or clear the phase's record "
+                    "in state.json (status, stage, gate_green_commit) to "
+                    "run it again from the executor.")
 
     def _assert_record_still_on(self, phase_id: str, ps: dict, root: Path,
                                 branch: str) -> None:
-        """Every round hands back onto the branch its predecessors built. A
-        session that rebuilt that branch — or a second driver that did —
-        leaves the record pointing at a commit the tip no longer carries, and
-        the next round would gate and merge a tree missing the earlier
-        rounds' work — unless the driver itself asked for the rewrite
-        (`_take_requested_rebase`)."""
+        """Every round hands back onto the branch its predecessors built,
+        or onto that branch rewritten (`_take_rewritten_branch`): a writer
+        or a test-fixer may rebase it onto its moved base, or reshape its
+        commits, and the record follows. A branch the record's commit is
+        gone from that is no such rewrite — one a reset dropped back to the
+        base, or that no longer carries it — is lost work."""
         missing = [sha for sha in self._recorded_commits(ps)
                    if not self._work_is_in(branch, sha, root)]
-        if missing and not self._take_requested_rebase(
+        if missing and not self._take_rewritten_branch(
                 phase_id, ps, root, self._base_branch(root), branch):
             raise self._lost_work(phase_id, missing[0], branch, root)
 
-    def _take_requested_rebase(self, phase_id: str, ps: dict, root: Path,
+    def _take_rewritten_branch(self, phase_id: str, ps: dict, root: Path,
                                base: str, branch: str) -> bool:
-        """The record's commits are gone from the branch: was that the
-        rebase the driver asked for? True when it was, and the record now
-        follows the branch; False when the phase carries no such request.
+        """The record's commits are gone from the branch: was the branch
+        rewritten onto its base? True when it was, and the record now
+        follows the branch; False when it was not, which is lost work.
 
-        `_rebase_onto_moved_base` bails asking the operator to rebase the
-        branch onto its moved base, and marks the phase `rebase_requested`.
-        Doing as asked rewrites every commit on the record, so without the
-        mark the resume would call the branch lost work — and both remedies
-        that offers are lossy: restoring the branch undoes the rebase, and
-        clearing the record throws away the phase's finished work. With the
-        mark, a branch that now carries the base's tip is the rebase: the
-        gate's green is dropped, the move a clean rebase makes in
-        `_rebase_onto_moved_base` (the merge stage re-gates).
-        Which commits the rebase kept is not checked — the operator was
-        asked to carry the phase across, and the re-run gate is the proof
-        the driver has. A branch still short of the tip is the same request,
-        again."""
+        A rewrite drops the gate's green, the move a clean rebase makes in
+        `_rebase_onto_moved_base`, so the gate re-runs before the merge.
+        Which commits it kept is not checked. The proof is that gate and the
+        slice review, which reads the phase's whole landed range at the tail
+        as it reads every phase's, the bar the driver's own rebase meets.
+        Two shapes are taken:
+
+        - The rebase the driver asked for. `_rebase_onto_moved_base` bails
+          asking the operator to rebase the branch onto its moved base, and
+          marks the phase `rebase_requested`. A branch that now carries the
+          base's tip is that rebase; one still short of it is the same
+          request, again.
+        - A writer's or a test-fixer's own rewrite, or a hand one: a branch
+          that carries the base's tip and has commits of its own over it,
+          while the base carries none of the record's commits (that is a
+          merge that landed, the reconcile's to finish). A writer rebasing
+          onto a moved base on a ruling was lost work until 0.10.150, and
+          both remedies the bail offered were lossy: restoring the branch
+          undid the rebase, and clearing the record threw away the phase's
+          finished work. A branch reset back to its base has no commit of
+          its own and stays lost work."""
         req = ps.get("rebase_requested")
+        carries = self.git_ok("merge-base", "--is-ancestor", base, branch,
+                              root=root)
         if not req:
-            return False
-        if not self.git_ok("merge-base", "--is-ancestor", base, branch,
-                           root=root):
+            recorded = self._recorded_commits(ps)
+            if not carries or any(self._work_is_in(base, sha, root)
+                                  for sha in recorded):
+                return False
+            ahead = self.git("rev-list", "--count", f"{base}..{branch}",
+                             root=root, check=False)
+            if ahead in ("", "0"):
+                return False
+            new_head = self.git("rev-parse", branch, root=root)
+            ps["gate_green_commit"] = None
+            self._save_state()
+            self.log(f"[P{phase_id}] {branch} was rewritten onto {base} "
+                     f"under its record ({recorded[0][:12]} is not on it, "
+                     f"now {new_head[:12]}): the gate re-runs, and the slice "
+                     "review reads the phase's whole range")
+            return True
+        if not carries:
             raise Bailout(
                 "blocked", phase=phase_id,
                 details=f"P{phase_id} waits on the rebase the driver asked "
@@ -10379,11 +10405,11 @@ class RunLoop:
         - The record vouches for a commit the branch does not carry (or there
           is no branch left). If the base branch carries it the merge landed
           and the run died before the record caught up — a resume finishes
-          the bookkeeping. If the driver itself asked for the branch to be
-          rebased, the record follows the rebased branch
-          (`_take_requested_rebase`). If nothing carries it, the work is
-          gone: bail rather than silently rebuild the branch from base and
-          spend a round redoing it.
+          the bookkeeping. If the branch was rewritten onto its base — the
+          rebase the driver asked for, or a writer's own — the record
+          follows it (`_take_rewritten_branch`). If nothing carries it, the
+          work is gone: bail rather than silently rebuild the branch from
+          base and spend a round redoing it.
         - The phase is `pending` — the loop knows of no work — but a branch
           of its name exists with commits the base has not got. `git branch
           -D` below would drop them without a word.
@@ -10421,7 +10447,7 @@ class RunLoop:
         if on_branch and not landed:
             return False
         if not landed:
-            if existing and self._take_requested_rebase(phase_id, ps, root,
+            if existing and self._take_rewritten_branch(phase_id, ps, root,
                                                         base, branch):
                 return False
             for sha in recorded:
@@ -11059,7 +11085,7 @@ class RunLoop:
 
         Either bail below hands the rebase to the operator, and records that
         it did (`rebase_requested`): the resume then takes the rewritten
-        branch as the one it asked for (`_take_requested_rebase`) instead of
+        branch as the one it asked for (`_take_rewritten_branch`) instead of
         reading its own request as lost work."""
         pathspec = self._bookkeeping_pathspec(root)
 

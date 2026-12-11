@@ -455,7 +455,7 @@ document; `wait` prints each as an `attach:` line.
 | `plugin_version` | – | the installed plugin's version differs from the loop's own, at startup or before a dispatch, and the loop runs from an installed copy, not a `--plugin-dir` checkout; the details name the installed `tools/` path to relaunch from ([run-loop.md](run-loop.md) § Protocol invariants) |
 | `protocol_failure` | – | a git command failed, an agent left uncommitted changes, a consult chose an unoffered action, the worktree was dirty at merge, a shared target's merge failed five times over, the primary repo is shared or `kc env describe` does not answer, a `CLAUDE.md` procedure-doc pointer is missing, `.aiworkflowrc` no longer loads where the driver re-reads `push.enabled`, or a `verification.json` item carries a key outside the schema |
 | `fixes_setup` | – | the fixes pass could not set up a repo it works in: one gone that is no clone of a `github:` target the plan names, a clone of one that failed, or a checkout of its base that failed; nothing was dispatched or carded, and the details give a line per repo with what fixes it ([run-loop.md](run-loop.md) § The fixes pass) |
-| `lost_work` | – | a commit the driver recorded on a phase branch is not on it any more (and the driver did not ask for the rebase that rewrote it), or a `pending` phase's branch carries commits the run has no record of |
+| `lost_work` | – | a commit the driver recorded on a phase branch is not on it any more, and the branch is no rewrite of the phase's work onto its base (it does not carry the base's tip, or has no commit of its own over it), or a `pending` phase's branch carries commits the run has no record of |
 
 Exit codes: **0** slice complete · **3** error bail · **4** operator question · **7** halted:
 Pilot's halt file, met at a safe point with `state.json` current and the stop in `halts`, or at
@@ -571,10 +571,17 @@ and the flock alone speaks for it there.
 
 **A phase's branch is reconciled against its record** before the driver resets or recreates it, and
 again after every executor round. The commit the driver recorded on that branch — the gate's last
-green (`gate_green_commit`) — must still be on it. Where one is not, the base branch decides: carrying it means the merge landed and the run
-died before the record caught up, so the resume stamps the phase and moves on; carrying it nowhere
-means the work is gone, and the run bails `lost_work` rather than rebuilding the branch from base
-and spending a round redoing a commit it cannot account for. A `pending` phase whose branch exists
+green (`gate_green_commit`) — must still be on it. Where one is not, the base branch decides first:
+carrying it means the merge landed and the run died before the record caught up, so the resume
+stamps the phase and moves on. Then the branch: one that carries the base's tip and has commits of
+its own over it was rewritten onto its base — a writer's or a test-fixer's rebase onto a moved
+base, on a ruling or on its own, or a reshaping of its commits — and the record follows it. The
+gate's green is cleared, so the gate re-runs before the merge, and the slice review reads the
+phase's whole landed range as it reads every phase's: the bar the driver's own rebase meets.
+Before 0.10.150 such a branch bailed `lost_work`, and the two remedies the bail offered were
+lossy. Anything else means the work is gone, and the run bails `lost_work` rather than rebuilding
+the branch from base and spending a round redoing a commit it cannot account for: a branch that
+does not carry the base's tip, and one reset back to its base, with no commit of its own. A `pending` phase whose branch exists
 with commits the base has not got bails the same way — the `git branch -D` that would otherwise
 clear the name takes them with it. Rounds spent before the first green gate are the one gap:
 they leave no commit on the record to check. A base that moved under an unshared target's branch
@@ -586,4 +593,4 @@ phase's diff, the driver bails `blocked` and hands the rebase to the operator, m
 `lost_work` shape, so the mark is what tells the resume the rewrite was asked for: a branch that
 now carries the base's tip has the gate's green cleared the same way (the gate re-runs), and a
 branch that does not yet carry it bails `blocked` again with the same request. Without the mark,
-a rewritten branch is still `lost_work`.
+the branch is taken or refused as any rewrite is, above.

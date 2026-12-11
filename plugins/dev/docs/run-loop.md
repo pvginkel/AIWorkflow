@@ -203,7 +203,13 @@ review, not a cost. Then:
   recreates it and again after every executor round: a commit the record vouches for that the
   branch no longer carries is a `lost_work` bail, not a branch to rebuild from base
   ([runner-state.md](runner-state.md), which also carries the one-driver-per-slice lock the
-  first such loss came from). The phase's range is `<merge-base>..HEAD`, and the driver takes
+  first such loss came from), unless the branch was rewritten onto its base. A writer or a
+  test-fixer may rebase the branch onto a moved base, on a ruling or on its own, or reshape its
+  commits. A branch that carries the base's tip and has commits of its own over it, while the
+  base carries none of the record's, is taken as that rewrite: the gate's green is dropped, so
+  the gate re-runs before the merge, and the slice review reads the phase's whole landed range
+  as it reads every phase's. That is the bar the driver's own rebase meets. A branch reset back
+  to its base keeps no work and is still `lost_work`. The phase's range is `<merge-base>..HEAD`, and the driver takes
   the merge base (`git merge-base <base> <branch>`) afresh at every read — each code-writer
   dispatch's gate hint, each gate and its measurement, the merge's landed record — never once
   for the phase: a writer that rebases the branch onto a moved base, or merges
