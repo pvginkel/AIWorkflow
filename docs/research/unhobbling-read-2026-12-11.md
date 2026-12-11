@@ -54,7 +54,7 @@ slices on each side.
 | H2 | Funding consult becomes a rule; three rounds, then the operator | Likely | run_loop.py |
 | H3 | Every acceptance criterion has a verdict before the slice lands | Likely | run_loop.py, test-agent |
 | H4 | One review of the finished slice instead of one per phase | Trial | run_loop.py, code-reviewer |
-| H5 | Fix rounds go back to the writer's own session | Trial | run_loop.py, code-writer |
+| H5 | Fix rounds go back to the writer's own session — closed, Won't Do | Trial | run_loop.py, code-writer |
 | H6 | The plan-writer sizes phases; the split-the-largest rule goes | Trial | plan-writer, plan-reviewer |
 | H7 | Measure the wrap-up's second looks, drop them if idle | Trial | wrap-up, close_out.py |
 | H8 | One writer session per slice | Risky | run_loop.py |
@@ -269,6 +269,22 @@ Price: a moderate driver change. Nudges already resume sessions.
   known.
 - **Ruling:** none directly. A resumed round stays within one phase, so the "no auto-compact"
   ruling is rarely reached.
+
+**Closed 2026-12-11, not built (AIWF-291, Won't Do).** On a closer look the resume loses on cost
+before quality comes into it:
+
+- **The miss rewrites more than a fresh round reads.** A resume after the 5-minute window writes
+  the writer's whole context again. That context is a superset of what a fresh round reads. The
+  median code-writer peaked at 189k tokens in late October, and 283k on phases of 2,000+ lines
+  (`session-size-read-2026-10-27.md`). A fresh round starts from about 50k.
+- **Every resumed turn then re-reads it.** At write 1.25× and read 0.1× of input, an illustrative
+  round costs about 650k input-token units resumed, against about 330k fresh.
+- **The 1-hour cache would avoid the miss**, but every write in the writer's session would then
+  cost 2×.
+- **The quality upside is small.** Fix rounds are a median 8 % of a slice, and a fresh round
+  already gets the specific failures and the handover, which is what the article endorses.
+
+The same economics weigh harder on H8.
 
 ### H6 · The plan-writer sizes phases; the split-the-largest rule goes — Trial
 
