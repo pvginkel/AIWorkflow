@@ -118,11 +118,35 @@ whenever mechanical turned out to mean judgment.
 Run-loop sessions: code-writer, doc-writer and wrap-up 7200s, code-reviewer and test-fixer
 3600s, consults 1800s, test-agent 14400s (it waits out a CI build). Plan-loop sessions:
 plan-writer 7200s, plan-reviewer 3600s. Both scripts give a protocol nudge 900s, and the gate
-subprocess 3600s. A timeout is a
+subprocess 3600s. The doc gate's fix round is sent as a nudge into the doc-writer's session but
+is a fix job, and runs under the doc-writer's 7200s. A timeout is a
 bail, not a retry — a stuck agent is a problem to surface, not to mask; the wrap-up's is the one
 that does not stop the run ([run-loop.md](run-loop.md) § After the last phase). On timeout the dispatch
 interrupts the `send` (which posts a worker interrupt, so the turn is never stranded) and ends
 the session.
+
+**Every role is shown the limits it runs under**: a role cannot plan around a stop it is never
+shown. `run_kc_session` closes every prompt it sends, in either loop, with the timeout that send
+runs under, read from the value the call passes: "This session is stopped 2 hours after it
+starts. There is no hurry inside that limit: use the time the work needs." A resumed session —
+a nudge, a recovery, a reattach — is timed per turn, and its line says the turn: "This turn is
+stopped 15 minutes after it starts." No prompt carries a clock or a count of what is left: the
+measure is cost and quality, not latency. The round caps are shown the same way, each by the
+prompt of the role it binds, with what happens at the cap:
+
+- the code-writer's gate-fix round and the test-fixer's first take of a red gate say which
+  gate-fix round this is of three, and that a gate still red after the last stops the run;
+- the code-reviewer's dispatch says which review round this is of at most how many, and the
+  writer's fix round names the review round it answers the same way;
+- the test-agent's dispatch, where the project pushes, says that the driver checks every repo
+  the slice committed to is on origin, nudges at most twice, and then stops the run; each push
+  nudge says which it is;
+- the doc gate's fix round says which round it is of three;
+- the generation bar the completion consult and the test phase are given names the cap on
+  follow-up generations.
+
+A single nudge that is itself the repair (a verdict file, a commit, a hand-back) and the
+recovery of a lost wait name no cap: they are no limit a role can plan around.
 
 ## Account session limits are not an agent outcome
 

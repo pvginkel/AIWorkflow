@@ -2408,8 +2408,8 @@ def build_phase_digest(plan_text: str, phase_id: str, intent: str,
         out.append("")
     if touched:
         out += ["## Files earlier phases touched", ""]
-        for repo, stat in touched:
-            out += [f"{repo}:", "", "```", _trim_stat(stat), "```", ""]
+        for repo, diffstat in touched:
+            out += [f"{repo}:", "", "```", _trim_stat(diffstat), "```", ""]
     return "\n".join(out).rstrip() + "\n"
 
 
@@ -3080,7 +3080,7 @@ def _kc_send(name: str, prompt: str, cwd: Path, timeout: int,
 # sets it — an hour on KubeCoder, where the line said ten minutes until
 # 0.10.44 and a UI suite waiting its turn behind another environment's run
 # could outrun that. A resumed session already carries the line in its
-# history, so a nudge or a reattach is sent as given.
+# history, so a nudge or a reattach opens as given.
 #
 # Every role runs on the 5-minute cache (SPAWN_ENV), and a wait past it
 # re-writes the session's whole context at its next call: in PilotApp's week
@@ -3113,6 +3113,37 @@ it got, and a run that ran no test, only waited, is run again, never
 fixed.\
 """
 
+# Closes every prompt run_kc_session sends: the timeout the
+# send runs under, read from the `timeout` the caller passes, so the line
+# can never say a number the call does not use. A role cannot plan around a
+# stop it is never shown. A fresh session's one turn is the session; a
+# resumed session — a nudge, a recovery, a reattach — is timed per turn, so
+# its line says the turn, and carries no second sentence: the session read
+# the first one when it started. The clock starts at the send, so time the
+# session spent before a resume is not taken off the turn's.
+TIMEOUT_LINE = ("This session is stopped {limit} after it starts. There is no "
+                "hurry inside that limit: use the time the work needs.")
+RESUMED_TIMEOUT_LINE = "This turn is stopped {limit} after it starts."
+
+
+def duration_words(seconds: int) -> str:
+    """A whole number of seconds in words — `7200` "2 hours", `1800` "30
+    minutes", `5400` "1 hour 30 minutes" — for TIMEOUT_LINE. Seconds are
+    said only where the duration has them."""
+    seconds = max(0, int(seconds))
+    hours, rest = divmod(seconds, 3600)
+    minutes, secs = divmod(rest, 60)
+    parts = [f"{n} {unit}{'' if n == 1 else 's'}"
+             for n, unit in ((hours, "hour"), (minutes, "minute"),
+                             (secs, "second")) if n]
+    return " ".join(parts) or "0 seconds"
+
+
+def timeout_line(timeout: int, resumed: bool) -> str:
+    """The line that closes a prompt sent under `timeout` seconds."""
+    template = RESUMED_TIMEOUT_LINE if resumed else TIMEOUT_LINE
+    return template.format(limit=duration_words(timeout))
+
 
 def run_kc_session(
     prompt: str,
@@ -3141,12 +3172,16 @@ def run_kc_session(
     `cwd` sits. A falsy `agent` spawns with no agent at all (consults).
     `flags` are claude flags kc passes through verbatim (`spawn_flags`).
     A fresh session's prompt opens with HEADLESS_WAIT_LINE and a blank line;
-    a resumed session's is sent as given.
+    a resumed session's opens as given. Every prompt closes with a blank
+    line and the line saying `timeout` (`timeout_line`): the session's for a
+    fresh one, the turn's for a resumed one.
     Raises subprocess.TimeoutExpired on timeout — the turn is interrupted
     and the session torn down before it propagates."""
     result = SessionResult()
     if not resume_session:
         prompt = f"{HEADLESS_WAIT_LINE}\n\n{prompt}"
+    prompt = (f"{prompt.rstrip()}\n\n"
+              f"{timeout_line(timeout, bool(resume_session))}\n")
 
     create_args = ["session", "create-headless", "--cwd", str(cwd)]
     if resume_session:
@@ -3966,7 +4001,8 @@ green.
 # nothing was copied or the round has no measurement recording it.
 EXECUTOR_GATE_FIX_PROMPT = """\
 The gate for phase P{phase_id} of slice {slice_name} is red (branch
-{branch}, fix round {round}). The plan: {plan_path}, digested below.
+{branch}). This is gate-fix round {round} of {cap}: a gate still red after
+round {cap} stops the run. The plan: {plan_path}, digested below.
 
 The gate went red on {red_cmds}; its output is in {gate_log}. Each command is
 fail-fast and terse, so its output ends at its FIRST failing statement — there
@@ -4010,7 +4046,8 @@ GATE_COPIED_LINE = ("What the red suites left in their test-results/ folders "
 # empty where nothing was copied. The rules it cites are the test-fixer's own.
 GATE_FIXER_PROMPT = """\
 The gate for phase P{phase_id} of slice {slice_name} is red, and you take
-it first (branch {branch}{where}). The plan: {plan_path}.
+it first (branch {branch}{where}). This is gate-fix round {round} of {cap}:
+a gate still red after round {cap} stops the run. The plan: {plan_path}.
 
 - The gate went red on {red_cmds}; its output is in {gate_log}. Each command
   is fail-fast and terse, so its output ends at its first failing statement.{services}{copied}
@@ -4048,7 +4085,8 @@ NO_HANDOVER = "(the code-writer gave no handover)"
 
 EXECUTOR_REVIEW_FIX_PROMPT = """\
 You are resolving review findings for phase P{phase_id} of slice
-{slice_name}. The plan: {plan_path}, digested below.
+{slice_name}, those of review round {round} of at most {cap}. The plan:
+{plan_path}, digested below.
 
 The code-reviewer found issues with the phase's branch (the work under review
 is git diff {merge_base}..HEAD on {branch}{where}). Read {review_path} and
@@ -4122,8 +4160,8 @@ resolving this review.
 
 REVIEWER_PROMPT = """\
 Review the complete branch diff for phase P{phase_id} of slice {slice_name}
-(review round {round}): git diff {merge_base}..HEAD on branch
-{branch}{where}.
+(review round {round} of at most {cap}): git diff {merge_base}..HEAD on
+branch {branch}{where}.
 
 The requirements are the phase's section in {plan_path} — its outcome and
 constraints; read the whole plan for context, and treat its
@@ -4139,9 +4177,9 @@ Write your review to {review_path} and your verdict to {verdict_path}.
 """
 
 REVIEWER_DELTA_PROMPT = """\
-Re-review phase P{phase_id} of slice {slice_name} (review round {round}) on
-branch {branch}{where}. Round {prev_round} reviewed the full branch diff and
-found issues: {prev_review}. The executor's response since then is git diff
+Re-review phase P{phase_id} of slice {slice_name} (review round {round} of
+at most {cap}) on branch {branch}{where}. Round {prev_round} reviewed the
+full branch diff and found issues: {prev_review}. The executor's response since then is git diff
 {fix_range} — that range is this round's subject; the rest of the branch
 (git diff {merge_base}..HEAD) was reviewed last round and is context, not
 re-review scope.
@@ -4420,22 +4458,25 @@ def _review_bar(round_: int, prose_only: bool) -> str:
 
 
 # The generation bar on appended work (completion consult + test phase).
+# `{cap}` is GENERATION_CAP (`_generation_bar`).
 GENERATION_BARS = {
     1: """\
-This is the loop's first follow-up generation: append a phase only for work
-the plan owes and no phase delivered — a requirement or ruling nothing
-carried out, an acceptance criterion with no implementing work to point at.
+This is the loop's first follow-up generation of at most {cap}, and work
+appended past the last one stops the run for the operator. Append a phase
+only for work the plan owes and no phase delivered — a requirement or
+ruling nothing carried out, an acceptance criterion with no implementing
+work to point at.
 Price it: a phase costs an executor round, a review round and the consult
 this generation forces; a close-out entry costs the operator one word.
 Everything else — out of scope, advisory, in scope but not owed — goes in
 the close-out report, never a phase.\
 """,
     2: """\
-This is the loop's second follow-up generation: append BLOCKING work only —
-work without which the slice's acceptance criteria are not met or the product
-is harmed. Everything else goes in the close-out report. A generation after
-this one bails to the operator, so append nothing you would not stop the
-slice over.\
+This is the loop's second follow-up generation of at most {cap}: append
+BLOCKING work only — work without which the slice's acceptance criteria are
+not met or the product is harmed. Everything else goes in the close-out
+report. A generation after this one bails to the operator, so append
+nothing you would not stop the slice over.\
 """,
 }
 
@@ -4764,7 +4805,7 @@ Deterministic facts from the driver:
 - The slice folder is {slice_dir}; the plan is {plan_path}. Check off
   {verification_path} as you verify (verdict + evidence per item).
 - {close_out_line}
-{starts_line}{hold_block}{rulings_block}
+{starts_line}{hold_block}{push_line}{rulings_block}
 {sweep_block}
 
 Findings route through a generation bar, stated for this pass:
@@ -4842,6 +4883,8 @@ fail-fast, so the log ends at the FIRST failing statement — there may be more
 behind it. Fix what broke on branch {branch}
 without weakening any gate — mechanical suite breakage may go to the
 `dev:test-fixer` sub-agent — commit, and do not push. Do not start other work.
+This is doc-gate fix round {round} of {cap}: a sweep still red after round
+{cap} stops the run.
 """
 
 # The test and doc phases' `{starts_line}`: each repo's commit before the
@@ -4862,6 +4905,17 @@ HOLD_BLOCK = """\
 {rows}
   Everything else this slice committed is yours to push, per your procedure
   doc.
+"""
+
+# The test phase's `{push_line}` where the project pushes (`_push_on`): the
+# push check its report meets (`_assert_pushed`), which runs when the round
+# appended no phase, and its cap (PUSH_NUDGE_CAP). Empty where the project
+# never pushes: no check runs there.
+PUSH_CHECK_LINE = """\
+- When you report and have appended no phase, the driver checks that every
+  repo this slice committed to has its base branch on origin. A repo that
+  does not is nudged back to this session, at most {cap} times; still
+  unpushed after the last nudge, the run stops.
 """
 
 WRAP_UP_PROMPT = """\
@@ -5014,7 +5068,9 @@ The test phase is not done: work this slice committed is not on origin —
 
 {repos}
 
-A reviewed-but-unpushed commit never reaches the deploy it was meant for.
+This is push nudge {nudge} of {cap}: work still unpushed after the last one
+stops the run. A reviewed-but-unpushed commit never reaches the deploy it
+was meant for.
 Push what is owed, in whatever order these repos need,
 per your procedure doc's push step — wait for the CI build it names, and redo
 any live check the push invalidates. Do not start other work. A commit this
@@ -8008,13 +8064,16 @@ class RunLoop:
                      f"({why}) — the driver's entries ride its commit")
 
     def _nudge(self, prompt: str, cwd: Path, session_id: str,
-               label: str, role: str | None, retry: bool = True) -> bool:
+               label: str, role: str | None, retry: bool = True,
+               timeout: int = NUDGE_TIMEOUT) -> bool:
         """One resume-shot at a session that missed part of its protocol;
         returns whether the FIRST send was swallowed. Failures fall through
         to the caller's re-check; a nudge never raises, save the
         `_assert_current` bail every dispatch takes. `role` is the
         resumed session's, so the resume carries the same spawn flags (a
-        differing prefix would miss the cache).
+        differing prefix would miss the cache). Each send runs under
+        `timeout`, NUDGE_TIMEOUT unless the caller's nudge is real work: the
+        doc gate's fix round runs under the doc-writer's own.
 
         A send the harness swallows for its stopped-task recovery
         (`swallowed_nudge`) never reached the model. Under `retry` the same
@@ -8036,7 +8095,7 @@ class RunLoop:
                 self._commit_own_entries(f"the {role} nudge" if role
                                          else "the nudge")
                 _, result = run_kc_session(
-                    prompt=prompt, cwd=str(cwd), timeout=NUDGE_TIMEOUT,
+                    prompt=prompt, cwd=str(cwd), timeout=timeout,
                     resume_session=session_id, extra_env=SPAWN_ENV,
                     flags=spawn_flags(role, self.log),
                     progress=lambda line: self._emit(f"    {label} {line}"),
@@ -10547,6 +10606,7 @@ class RunLoop:
                 fix_verdict = spawn_executor(
                     lambda vp, _r=r: EXECUTOR_REVIEW_FIX_PROMPT.format(
                         phase_id=phase_id, slice_name=self.slice_name,
+                        round=_r, cap=REVIEW_ROUND_CAP,
                         plan_path=self.plan_path, branch=branch,
                         merge_base=merge_base, where=where,
                         review_path=outputs / f"code_review_r{_r}.md",
@@ -11168,7 +11228,7 @@ class RunLoop:
                            _f=fixer_line, _c=copied_line:
                            EXECUTOR_GATE_FIX_PROMPT.format(
                                phase_id=phase.id, slice_name=self.slice_name,
-                               branch=branch, round=_r,
+                               branch=branch, round=_r, cap=GATE_FIX_CAP,
                                plan_path=self.plan_path, red_cmds=_red,
                                gate_log=_log, merge_base=_mb,
                                where=where, measurement=_m, fixer=_f,
@@ -11509,6 +11569,7 @@ class RunLoop:
         copied = self._copied_line(m)
         prompt = GATE_FIXER_PROMPT.format(
             phase_id=phase_id, slice_name=self.slice_name, branch=branch,
+            round=r, cap=GATE_FIX_CAP,
             services=services, copied="\n- " + copied if copied else "",
             where=where, plan_path=self.plan_path,
             red_cmds=_ticked(m["red"]),
@@ -11725,7 +11786,8 @@ class RunLoop:
             if delta:
                 prompt = REVIEWER_DELTA_PROMPT.format(
                     phase_id=phase_id, slice_name=self.slice_name,
-                    round=r, prev_round=r - 1, branch=branch, where=where,
+                    round=r, cap=REVIEW_ROUND_CAP, prev_round=r - 1,
+                    branch=branch, where=where,
                     merge_base=merge_base, fix_range=f"{prev_head}..HEAD",
                     prev_review=outputs / f"code_review_r{r - 1}.md",
                     plan_path=self.plan_path,
@@ -11740,8 +11802,8 @@ class RunLoop:
             else:
                 prompt = REVIEWER_PROMPT.format(
                     phase_id=phase_id, slice_name=self.slice_name,
-                    round=r, merge_base=merge_base, branch=branch,
-                    where=where, plan_path=self.plan_path,
+                    round=r, cap=REVIEW_ROUND_CAP, merge_base=merge_base,
+                    branch=branch, where=where, plan_path=self.plan_path,
                     verification_path=self.verification_path,
                     review_path=review_path, verdict_path=verdict_path,
                     secrets=secrets, review_set=review_set,
@@ -11791,6 +11853,7 @@ class RunLoop:
                 lambda vp, _r=r, _mb=merge_base, _hint=hint:
                 EXECUTOR_REVIEW_FIX_PROMPT.format(
                     phase_id=phase_id, slice_name=self.slice_name,
+                    round=_r, cap=REVIEW_ROUND_CAP,
                     plan_path=self.plan_path, branch=branch,
                     merge_base=_mb, where=where,
                     review_path=outputs / f"code_review_r{_r}.md",
@@ -12596,7 +12659,7 @@ class RunLoop:
         """The bar for the NEXT append generation; exhausting it is the
         caller's bail."""
         bar = GENERATION_BARS[min(self.state["generation"] + 1,
-                                  GENERATION_CAP)]
+                                  GENERATION_CAP)].format(cap=GENERATION_CAP)
         return f"{bar}\n\n{GENERATION_RIDER}"
 
     def _spend_generation(self, source: str) -> None:
@@ -13120,6 +13183,8 @@ class RunLoop:
                 prd_line=prd_line,
                 starts_line=self._starts_line(),
                 hold_block=self._hold_block(),
+                push_line=(PUSH_CHECK_LINE.format(cap=PUSH_NUDGE_CAP)
+                           if self._push_on() else ""),
                 rulings_block=self._rulings_block(),
                 sweep_block=self._sweep_block(self.state["gate_sweep"],
                                               SWEEP_STANCE_TEST_GREEN,
@@ -13422,6 +13487,7 @@ class RunLoop:
             self._nudge(
                 PUSH_NUDGE_PROMPT.format(
                     repos="\n".join(f"- {u}" for u in unpushed),
+                    nudge=nudges, cap=PUSH_NUDGE_CAP,
                     verdict_path=verdict_path),
                 self.repo_root, session, "[test-phase]", "test-agent")
 
@@ -14100,11 +14166,13 @@ class RunLoop:
                             + f" (latest output: {log_path})")
             ds["nudges"] += 1
             self._save_state()
+            # A fix job, not a reminder: the doc-writer's own timeout.
             self._nudge(
                 DOC_GATE_NUDGE_PROMPT.format(
                     round=ds["nudges"], cap=GATE_FIX_CAP, gate_log=log_path,
                     branch=branch),
-                self.repo_root, session, "[doc-phase]", "doc-writer")
+                self.repo_root, session, "[doc-phase]", "doc-writer",
+                timeout=TIMEOUTS["doc-writer"])
             self._ensure_committed(None, "doc-writer", session,
                                    self.repo_root)
 

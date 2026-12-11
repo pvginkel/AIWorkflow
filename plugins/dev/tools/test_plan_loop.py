@@ -3552,6 +3552,33 @@ def test_each_pass_is_an_entry_of_its_own_beside_the_state_file():
                        for row in load_state(slice_dir)["history"])
 
 
+def test_the_planners_are_shown_the_timeout_they_run_under():
+    """H1 (AIWF-289): the plan loop dispatches through the run loop's own
+    run_kc_session, which closes every prompt with the timeout the call
+    passes (`run_loop.timeout_line`) — so each pass passes its role's own,
+    and a nudge NUDGE_TIMEOUT."""
+    assert REAL_KC_SESSION is run_loop.run_kc_session
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = make_slice(tmp)
+        loop = SessionLoop(slice_dir, [W_DONE, R_GO])
+        timeouts = []
+        session = loop.session
+
+        def timed(prompt, cwd, timeout, agent=None, **kw):
+            timeouts.append((agent, timeout))
+            return session(prompt, cwd, timeout, agent=agent, **kw)
+
+        loop.session = timed
+        assert run_sessions(loop) == 0
+        assert timeouts == [("plan-writer", plan_loop.TIMEOUTS["plan-writer"]),
+                            ("plan-reviewer",
+                             plan_loop.TIMEOUTS["plan-reviewer"])]
+    assert (plan_loop.TIMEOUTS, plan_loop.NUDGE_TIMEOUT) == (
+        {"plan-writer": 7200, "plan-reviewer": 3600}, 900)
+    assert run_loop.timeout_line(7200, resumed=False).startswith(
+        "This session is stopped 2 hours after it starts.")
+
+
 def test_a_pass_that_handed_back_no_debrief_or_no_verdict_has_neither():
     for payload, want in ((NO_ANSWER, plan_loop.TIMEOUTS["plan-writer"]),
                           (None, None),

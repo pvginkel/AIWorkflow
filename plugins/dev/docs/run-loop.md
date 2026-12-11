@@ -683,7 +683,7 @@ whole plan is a feature of the review, not a cost. Then:
   spec repo's HEAD at the writer's first dispatch (`doc_phase.spec_base`). That tree holds
   other runs' files and the run's own record, and a check over all of it never came back
   clean during a run (AIWF-249, AnsibleSpecs slices 066, 071 and 073). The driver then runs the
-  full gate sweep — `kc project lint` + `build` + `test`, fail-fast (red is nudged back to the
+  full gate sweep — `kc project lint` + `build` + `test`, fail-fast (red is nudged back, under the doc-writer's own timeout, to the
   writer's session; a verb that ran nothing is not red; a verb a ruling touches in this repo runs
   per component, leaving out what the rulings cover) — checks local `<base>` against
   `origin/<base>` (the branch rebases onto

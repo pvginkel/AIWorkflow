@@ -4,6 +4,31 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-11 — Every role is shown the limits it runs under: its timeout, and its round of the cap (v0.10.137, AIWF-289)
+
+The first change of the batch AIWF-289 takes from the unhobbling read
+(`docs/research/unhobbling-read-2026-12-11.md`, H1). No role was shown its session timeout, and
+the round caps were hidden from the roles they bind: a role cannot plan around a stop it is
+never shown.
+
+- **The timeout.** `run_kc_session` closes every prompt it sends, in either loop, with the
+  timeout that send runs under, read from the value the call passes: "This session is stopped 2
+  hours after it starts. There is no hurry inside that limit: use the time the work needs." A
+  resumed session, a nudge, a recovery or a reattach, is told its turn's limit. No clock and no
+  count of what is left.
+- **The caps.** The gate-fix round (the writer's and the test-fixer's) says which round it is of
+  three and that a gate still red after the last stops the run. The reviewer's dispatch says
+  which review round it is of at most how many, and the writer's fix round names the review
+  round it answers. Where the project pushes, the test-agent's dispatch names the push check,
+  its two nudges and the stop after them, and each push nudge says which it is. The generation
+  bar names the cap on follow-up generations.
+- **Two defects of the doc gate's fix round.** Its prompt had no place for the round and the cap
+  the driver passed, and it ran under the nudge's 15 minutes although it is a fix job. It now
+  says its round of three and runs under the doc-writer's two hours.
+- **`tools/run_loop.py`** (`timeout_line`, `duration_words`, `PUSH_CHECK_LINE`; `_nudge` takes a
+  `timeout`), **`docs/agent-dispatch.md`** § Timeouts, **`docs/run-loop.md`**. The lint's red on
+  `import stat` shadowed by a loop variable is fixed with it.
+
 ## 2026-12-05 — The doc phase's diff file credits a commit to a role only by the sha the role reports, and closes on the slice's own commits after its phases (v0.10.136, AIWF-285)
 
 AIWF-285 comes from two Fieldnotes reports from PilotApp, dated 2026-12-04, on dev 0.10.123. Since

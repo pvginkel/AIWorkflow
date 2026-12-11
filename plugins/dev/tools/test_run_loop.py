@@ -3109,7 +3109,8 @@ def test_a_review_after_the_merge_base_moved_reads_the_whole_range():
         assert first.startswith("Review the complete branch diff")
         assert second.startswith(
             "Review the complete branch diff for phase P1 of slice "
-            f"074_test_slice (review round 2): git diff {NEW_MB}..HEAD on "
+            "074_test_slice (review round 2 of at most "
+            f"{run_loop.REVIEW_ROUND_CAP}): git diff {NEW_MB}..HEAD on "
             "branch phase/074-P1")
         assert OLD_MB not in second and "abc123" not in second
         # the secrets scan read the whole range alone, never a fix range
@@ -3161,7 +3162,8 @@ def test_a_phase_with_no_reviewed_base_on_record_reviews_as_it_always_did():
         assert run_to_exit(r) == 0 and not r.script
         review = " ".join(reviews_of(r)[0].split())
         assert review.startswith("Re-review phase P1 of slice 074_test_slice "
-                                 "(review round 2)")
+                                 "(review round 2 of at most "
+                                 f"{run_loop.REVIEW_ROUND_CAP})")
         assert "git diff old111..HEAD" in review
         assert load_state(slice_dir)["phases"]["1"]["reviewed_base"] == NEW_MB
         assert "reads the whole range" not in \
@@ -4464,6 +4466,16 @@ def test_gate_fix_cap_bails_red():
         ps = load_state(slice_dir)["phases"]["1"]
         assert ps["gate_fix_rounds"] == cap
         assert [m["round"] for m in ps["measurements"]] == [1, 2, 3]
+        # H1: the fixer and the writer of every round are told which round
+        # it is of the cap, and what a red after the last one does
+        for role in ("test-fixer", "code-writer"):
+            fixes = [flat(p) for who, p in r.prompts if who == role]
+            fixes = fixes[1:] if role == "code-writer" else fixes
+            assert len(fixes) == cap, role
+            for n, prompt in enumerate(fixes, 1):
+                assert (f"This is gate-fix round {n} of {cap}: a gate still "
+                        f"red after round {cap} stops the run.") in prompt, \
+                    (role, n)
 
 
 # -- a red phase gate: measured, then the test-fixer, then the writer --------
@@ -5351,6 +5363,20 @@ def test_review_budget_cap_forces_merge_or_bail():
         assert f"at most {cap}" not in budget_prompt  # budget shape, not bar
         state = load_state(slice_dir)
         assert state["phases"]["1"]["review_rounds"] == cap
+        # H1: the reviewer of every round, full or delta, and the writer of
+        # every fix round are told which review round of the cap it is
+        reviews = [flat(p) for p in reviews_of(r)]
+        assert len(reviews) == cap
+        for n, prompt in enumerate(reviews, 1):
+            assert f"(review round {n} of at most {cap})" in prompt, n
+        fixes = [flat(p) for role, p in r.prompts
+                 if role == "code-writer"][1:]
+        assert len(fixes) == cap - 1
+        for n, prompt in enumerate(fixes, 1):
+            assert prompt.startswith(
+                "You are resolving review findings for phase P1 of slice "
+                f"074_test_slice, those of review round {n} of at most "
+                f"{cap}."), n
 
 
 def merge_event(slice_dir):
@@ -8619,6 +8645,27 @@ B3_PROPOSAL = ("fix now, before the push: swap the 10.1.3.x addresses in "
 GEN_BAR_OPENING = "This is the loop's first follow-up generation"
 
 
+def test_each_generation_bar_names_the_cap_and_what_follows_it():
+    """H1: the completion consult and the test agent are told which
+    follow-up generation of the cap they append in, and that work appended
+    past the last stops the run for the operator."""
+    cap = run_loop.GENERATION_CAP
+
+    def bar(generation):
+        return flat(run_loop.RunLoop._generation_bar(
+            types.SimpleNamespace(state={"generation": generation})))
+
+    first, second = bar(0), bar(1)
+    assert first.startswith(
+        f"{GEN_BAR_OPENING} of at most {cap}, and work appended past the "
+        "last one stops the run for the operator. Append a phase only for")
+    assert second.startswith(
+        f"This is the loop's second follow-up generation of at most {cap}: "
+        "append BLOCKING work only")
+    assert "A generation after this one bails to the operator" in second
+    assert "{" not in first + second
+
+
 def test_completion_consult_carries_the_entries_owed_before_the_push():
     def files_b1(loop):
         run_loop.append_entry(
@@ -11214,7 +11261,20 @@ def test_still_unpushed_past_the_cap_bails_before_the_doc_phase():
         nudges = []
         r._nudge = lambda *a, **kw: nudges.append(a)
         assert run_to_exit(r) == 3
-        assert len(nudges) == run_loop.PUSH_NUDGE_CAP
+        cap = run_loop.PUSH_NUDGE_CAP
+        assert len(nudges) == cap
+        # H1: each nudge says which it is of the cap, and what follows it
+        for n, (prompt, *_) in enumerate(nudges, 1):
+            assert (f"This is push nudge {n} of {cap}: work still unpushed "
+                    "after the last one stops the run.") in flat(prompt), n
+        # and the test agent's own dispatch said so before it reported
+        test_prompt = flat(next(p for role, p in r.prompts
+                                if role == "test-agent"))
+        assert (f"{flat(run_loop.PUSH_CHECK_LINE.format(cap=cap))}"
+                in test_prompt)
+        assert ("A repo that does not is nudged back to this session, at "
+                f"most {cap} times; still unpushed after the last nudge, the "
+                "run stops.") in test_prompt
         bail = json.loads((slice_dir / "bailout.json").read_text())
         assert bail["reason"] == "unpushed" and bail["question"] is False
         assert str(sib) in bail["details"] and "3 commit(s)" in bail["details"]
@@ -12615,7 +12675,7 @@ def test_red_doc_sweep_is_nudged_back_to_the_writer():
         r = ScriptedLoop(slice_dir, script, doc_gates=[False, True],
                          repo_root=repo)
         nudges = []
-        r._nudge = lambda prompt, cwd, sid, label, role: nudges.append(
+        r._nudge = lambda prompt, cwd, sid, label, role, **kw: nudges.append(
             (sid, prompt))
         assert run_to_exit(r) == 0
         assert r.doc_gate_calls == [False, True]
@@ -12627,6 +12687,39 @@ def test_red_doc_sweep_is_nudged_back_to_the_writer():
         assert "do not push" in prompt
         # still landed after the nudge made it green
         assert r.fake_git.mutations("push")
+
+
+def test_a_doc_gate_fix_round_runs_under_the_doc_writers_timeout():
+    """H1: the doc gate's red goes back into the writer's session as a fix
+    job, not a reminder — under the doc-writer's own timeout rather than
+    NUDGE_TIMEOUT's 15 minutes — and the prompt says which fix round of the
+    cap it is, and what a red after the last does: the driver passed the
+    round and the cap, and the template used to drop both."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
+                                     *TAIL],
+                         doc_gates=[False, False, True], repo_root=repo)
+        sends = []
+
+        def session(prompt, cwd, timeout, agent=None, resume_session=None,
+                    **kw):
+            sends.append((prompt, timeout, resume_session))
+            result = run_loop.SessionResult()
+            result.result_text = "fixed and committed"
+            return 0, result
+
+        with patched(run_loop, run_kc_session=session):
+            assert run_to_exit(r) == 0
+        assert r.doc_gate_calls == [False, False, True]
+        cap = run_loop.GATE_FIX_CAP
+        assert [(t, sid) for _, t, sid in sends] == \
+            [(run_loop.TIMEOUTS["doc-writer"], "sess-test")] * 2
+        for n, (prompt, _, _) in enumerate(sends, 1):
+            assert prompt.startswith("The driver's full gate sweep is red")
+            assert (f"This is doc-gate fix round {n} of {cap}: a sweep still "
+                    f"red after round {cap} stops the run.") in flat(prompt), n
+            assert "{" not in prompt
 
 
 def test_doc_sweep_red_past_cap_bails_without_pushing():
@@ -13392,7 +13485,7 @@ def test_a_primary_gate_red_with_and_without_goes_to_the_writers_nudge():
                          wrap_ups=[(WRAP_DONE, wrap_up_fixes(repo, sib))],
                          doc_gates=[False, False, False, True])
         nudges = []
-        r._nudge = lambda prompt, cwd, sid, label, role: nudges.append(
+        r._nudge = lambda prompt, cwd, sid, label, role, **kw: nudges.append(
             (sid, role, prompt))
         assert run_to_exit(r) == 0
         # red on the wrap-up branch twice, red on the doc branch without it:
@@ -13471,8 +13564,8 @@ def test_a_primary_gate_timed_out_twice_goes_to_the_run_without_its_commits():
                              wrap_ups=[(WRAP_DONE, wrap_up_fixes(repo, sib))],
                              doc_gates=[*gates, False, True])
             nudges = []
-            r._nudge = (lambda prompt, cwd, sid, label, role, _n=nudges:
-                        _n.append((sid, role, prompt)))
+            r._nudge = (lambda prompt, cwd, sid, label, role, _n=nudges,
+                        **kw: _n.append((sid, role, prompt)))
             assert run_to_exit(r) == 0
             assert r.doc_gate_calls == [*gates, False, True]
             assert [(sid, role) for sid, role, _ in nudges] == \
@@ -13739,6 +13832,22 @@ def test_a_project_that_never_pushes_reports_no_outstanding_keystroke():
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         assert run_to_exit(r) == 0
         assert "hold lifts" not in load_report(slice_dir)
+
+
+def test_the_test_dispatch_names_the_push_check_only_where_one_runs():
+    """H1: the push check and its nudges bind the test agent only where the
+    project pushes; a project that never pushes runs no check, so its
+    dispatch says nothing of one."""
+    said = "the driver checks that every repo this slice committed to"
+    for push in (True, False):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, repo = make_slice(tmp, config=rc(push=push))
+            r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
+                                         *TAIL], repo_root=repo)
+            assert run_to_exit(r) == 0
+            test_prompt = flat(next(p for role, p in r.prompts
+                                    if role == "test-agent"))
+            assert (said in test_prompt) is push, push
 
 
 def test_push_disabled_leaves_every_commit_local():
@@ -15207,9 +15316,9 @@ def test_the_session_id_is_learned_during_the_turn():
     assert result.session_id == "sess-mid"
 
 
-def _sent_prompt(**kwargs) -> str:
+def _sent_prompt(prompt="the role's prompt", timeout=60, **kwargs) -> str:
     """Run run_kc_session against a created session and return the prompt
-    it handed `kc session send`."""
+    it handed `kc session send`, with the timeout the send ran under."""
     sent = []
 
     class Created:
@@ -15220,24 +15329,98 @@ def _sent_prompt(**kwargs) -> str:
         def run(args, **_):
             return Created()
 
-    def fake_send(name, prompt, cwd, timeout, progress, tick=None):
-        sent.append(prompt)
+    def fake_send(name, prompt, cwd, timeout_, progress, tick=None):
+        sent.append((prompt, timeout_))
         return 0, ""
 
     with patched(run_loop, subprocess=FakeSubprocess, _kc_send=fake_send,
                  _kc_session_id=lambda name, cwd: None):
-        run_loop.run_kc_session("the role's prompt", "/tmp", 60, **kwargs)
+        run_loop.run_kc_session(prompt, "/tmp", timeout, **kwargs)
     assert len(sent) == 1
-    return sent[0]
+    assert sent[0][1] == timeout, "the line says the timeout the send runs"
+    return sent[0][0]
+
+
+FRESH_MINUTE = ("This session is stopped 1 minute after it starts. There is "
+                "no hurry inside that limit: use the time the work needs.")
 
 
 def test_a_fresh_session_opens_with_the_headless_wait_line():
     """AIWF-102: a role is a headless session of its own, so a command it
     backgrounds re-invokes it — the first prompt says so, ahead of the
     role's own, for an agent role and a consult alike."""
-    expected = f"{run_loop.HEADLESS_WAIT_LINE}\n\nthe role's prompt"
+    expected = (f"{run_loop.HEADLESS_WAIT_LINE}\n\nthe role's prompt\n\n"
+                f"{FRESH_MINUTE}\n")
     assert _sent_prompt(agent="code-writer") == expected
     assert _sent_prompt() == expected
+
+
+def test_every_prompt_closes_with_the_timeout_its_send_runs_under():
+    """H1 (AIWF-289): a role cannot plan around a stop it is never shown.
+    The line closes the prompt, after the role's own text, and is read from
+    the `timeout` the caller passes — so every dispatch of both loops, the
+    consults, the fixes pass and the test-fixer included, states the one it
+    runs under, and no second copy of a number can drift from it. A fresh
+    session is told there is no hurry inside it; a resumed one is timed per
+    turn and told that alone."""
+    for role, seconds, words in (
+            ("code-writer", 7200, "2 hours"),
+            ("code-reviewer", 3600, "1 hour"),
+            ("consult", 1800, "30 minutes"),
+            ("test-agent", 14400, "4 hours")):
+        assert run_loop.TIMEOUTS[role] == seconds
+        sent = _sent_prompt("Write your verdict to /x.json.\n",
+                            timeout=seconds,
+                            agent=None if role == "consult" else role)
+        assert sent.endswith(
+            "Write your verdict to /x.json.\n\n"
+            f"This session is stopped {words} after it starts. There is no "
+            "hurry inside that limit: use the time the work needs.\n"), role
+        assert sent.count("is stopped") == 1
+    nudged = _sent_prompt("Commit now.\n", timeout=run_loop.NUDGE_TIMEOUT,
+                          resume_session="sess-1", agent="code-writer")
+    assert nudged == ("Commit now.\n\n"
+                      "This turn is stopped 15 minutes after it starts.\n")
+    assert "hurry" not in nudged
+
+
+def test_every_role_is_dispatched_under_its_own_timeout():
+    """The line closing a prompt says the timeout run_kc_session is called
+    with, so what a role is told is right where the call is: every round of
+    a slice, the test-fixer on a red gate and the wrap-up included, passes
+    its role's own TIMEOUTS entry."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        plant_waiting(slice_dir)
+        script = [V["exec_done"], FIXER_ISSUES, V["exec_done"],
+                  V["review_signoff"], *TAIL]
+        r = SpawningLoop(slice_dir, script, gates=[False, True],
+                         repo_root=repo)
+        with patched(run_loop, run_kc_session=r.run_kc_session):
+            assert run_to_exit(r) == 0
+        assert not r.script
+        roles = [role for role, _, _ in r.session_resumes]
+        assert roles == ["code-writer", "test-fixer", "code-writer",
+                         "code-reviewer", "consult", "test-agent",
+                         "doc-writer"]
+        for role, resume, timeout in r.session_resumes:
+            assert (resume, timeout) == (None, run_loop.TIMEOUTS[role]), role
+        assert [s["timeout"] for s in r.wrap_up_sessions] == \
+            [run_loop.TIMEOUTS["wrap-up"]]
+
+
+def test_duration_words_says_a_timeout_as_a_reader_would():
+    cases = {7200: "2 hours", 3600: "1 hour", 1800: "30 minutes",
+             900: "15 minutes", 14400: "4 hours", 5400: "1 hour 30 minutes",
+             60: "1 minute", 90: "1 minute 30 seconds", 45: "45 seconds",
+             3661: "1 hour 1 minute 1 second", 0: "0 seconds"}
+    for seconds, words in cases.items():
+        assert run_loop.duration_words(seconds) == words, seconds
+    assert run_loop.timeout_line(5400, resumed=False) == (
+        "This session is stopped 1 hour 30 minutes after it starts. There is "
+        "no hurry inside that limit: use the time the work needs.")
+    assert run_loop.timeout_line(5400, resumed=True) == (
+        "This turn is stopped 1 hour 30 minutes after it starts.")
 
 
 def test_the_headless_wait_line_names_the_runner_by_its_absolute_path():
@@ -15251,9 +15434,9 @@ def test_the_headless_wait_line_names_the_runner_by_its_absolute_path():
 
 def test_a_resumed_session_is_sent_its_prompt_as_given():
     """A resumed session's history already holds the line: a nudge or a
-    reattach goes as written."""
-    assert _sent_prompt(resume_session="sess-1",
-                        agent="code-writer") == "the role's prompt"
+    reattach opens as written, and closes with its turn's timeout alone."""
+    assert _sent_prompt(resume_session="sess-1", agent="code-writer") == (
+        "the role's prompt\n\nThis turn is stopped 1 minute after it starts.\n")
 
 
 # -- dry run ------------------------------------------------------------------
