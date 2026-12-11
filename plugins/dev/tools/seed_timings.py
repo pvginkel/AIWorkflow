@@ -32,9 +32,11 @@ What a timing is, by the rulings it follows (t24, AIWF-196):
 
 - One per step the live loops would have published, by the codes and rounds
   they give (pilot_progress `step_code`): a phase's `code` round per
-  code-writer round and its `review` round per reviewer round, `sweep` per
-  sweep run, `consult` per completion consult (counted as `_completion_consults`
-  counts them, not by the row's consult number), `test` per test round, then
+  code-writer round and, on a run before 0.10.145, its `review` round per
+  reviewer round; the slice review's `review` per slice review (from
+  0.10.145, a reviewer row of no phase), `sweep` per sweep run, `consult`
+  per completion consult (counted as `_completion_consults` counts them, not
+  by the row's consult number), `test` per test round, then
   `docs`, `wrap-up` and `fixes`; the plan's `write` and `review` per round. No
   `ground`: the plan preparer leaves no history row.
 - The rows a round's step covers fold into it, as the active step covers them
@@ -54,7 +56,8 @@ What a timing is, by the rulings it follows (t24, AIWF-196):
 - `listed_ahead` as this release lists it (AIWF-196, AIWF-199): true for a
   step on the run's seeded list, round 1 of a phase the run began with, the
   first sweep and the first consult, the test, doc and wrap-up steps, the
-  fixes step (its launcher lists it pending, D2), and the plan's first write
+  fixes step (its launcher lists it pending, D2), the first slice review,
+  and the plan's first write
   and review; false for an appended phase's steps (`appended_phases`; on a
   state with none, the phases whose first row follows the run's first
   phase-less one) and for any repeat round.
@@ -238,6 +241,11 @@ def run_steps(state: dict) -> dict[str, dict]:
             out.add(code, row, phase_ahead(phase, split_code(code)[2]))
         elif role == "sweep":
             check = step_code("sweep", round_)
+            out.add(check, row, round_ == 1)
+        elif role == "code-reviewer":
+            # The slice review (0.10.145): a step of no phase, numbered
+            # across the run.
+            check = step_code("review", round_)
             out.add(check, row, round_ == 1)
         elif role == "test-fixer":
             # A flake's fixer runs after the consult's answer, inside its

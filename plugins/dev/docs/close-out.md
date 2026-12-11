@@ -317,7 +317,7 @@ An improvement takes the first of these that fits:
 - **Whether the slice touched a repository** is read from the run's record in `state.json`: the
   roots its phases landed in, and the repositories its unfinished phases' `Target:` lines
   resolve to (`target_roots`). A phase counts from the moment the plan names it, so an entry
-  for the repository of a phase still in review, or still to run, routes as the slice's own.
+  for the repository of a phase still to run, or still to merge, routes as the slice's own.
   The spec repo is always the slice's own: the slice's folder is in it, and the doc phase and
   the wrap-up commit there. Without a run record every repository is taken as the slice's own.
 - **An entry without labels** — a report written before the labels existed — has no route. It
@@ -403,11 +403,11 @@ invariants).
   push check notes the seeded hold entry instead of writing its own.
 - **code-writer** — anything out of the phase's scope it noticed; events in its session; a
   `note` naming the commit on an entry the phase's commit resolved.
-- **code-reviewer** — its advisory findings, each as an entry of the kind it is; the review file
-  keeps the full finding and stays the evidence trail. An entry may state its fix — the fix
-  label asks for it; "describe the problem, never the fix" governs review files, not the report.
-  The same `note` as the writer's, on an entry the phase's diff resolved that the writer did not
-  note.
+- **code-reviewer** (the slice review) — its advisory findings, each as an entry of the kind it
+  is; the review file keeps the full finding and stays the evidence trail. An entry may state its
+  fix — the fix label asks for it; "describe the problem, never the fix" governs review files, not
+  the report. The same `note` as the writer's, on an entry the slice's diff resolved that no
+  writer noted.
 - **consults** — sub-bar findings. The **completion consult reconciles the report**,
   and only through `close_out.py strike` and `note`: it strikes an entry it absorbed into an
   appended phase (the reason names the phase and commit), duplicates it is sure of, and what a
@@ -424,7 +424,9 @@ invariants).
 - **the driver and the plan loop** — deterministic entries only, and no labels of their own
   choosing: the tool labels what a loop enters, an action as an action and an event as one that
   describes no problem, unless its `Consequence:` says otherwise — then its trigger and impact are
-  `unknown`. A refuted finding, a merge with unresolved review findings and every stop of the run (entered by the
+  `unknown`. A finding a fix phase refuted, the findings a slice review leaves unresolved when the
+  slice goes on — past its cycle's cap on the operator's `proceed` ruling, or unfunded beside the
+  ones it funded — and every stop of the run (entered by the
   resume that follows it) each become an event, as does each `## Driver rulings` bullet, once, the
   first time it takes effect ([run-loop.md](run-loop.md)), and a scratch clone the driver left for a
   `github:` Target. Two are defects, each a suite's, with labels the driver fixes and a `card:`

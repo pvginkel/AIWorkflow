@@ -922,7 +922,8 @@ since its conversation is the orchestrator's.
   - The plan stage's dispatches take none.
 - **`occasioned_by`**, on a dispatch, points at the unit whose outcome made it necessary:
   - a code-writer round of kind `review-fix`, or on a row with no `kind` one that follows an
-    `issues` review in its phase: that review;
+    `issues` review in its phase: that review — or, for a fix phase the slice review appended
+    (0.10.145), the last slice review, a code-reviewer row with no phase;
   - kind `ruling`, or a writer's row that follows its own `question` row, whatever its kind: that
     question's dispatch;
   - a code-writer round of kind `gate-fix`, or on a row with no `kind` one that follows a red gate

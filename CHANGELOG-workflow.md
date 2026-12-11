@@ -4,6 +4,46 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-11 — One review of the finished slice in place of one per phase (v0.10.145, AIWF-290)
+
+The unhobbling read's H4 (`docs/research/unhobbling-read-2026-12-11.md`), with no switch: the
+operator wanted it "not behind a flag, so no opt-in or opt-out". Labeller 1.1.0.
+
+- **A phase is writer → gate → merge → `✅ DONE`.** The per-phase review, its fix rounds, its
+  question and the phase's `review` stage go. A phase merges straight after a green gate.
+- **The loop's tail is sweep → slice review → completion consult → test → docs.** Round 1 reads
+  the whole slice: each phase's landed range per repo and the commits its `Review:` ledger gained,
+  written to `<slice>/review/diff_r<N>/<repo>.diff` with every `kind: Secret`'s data stubbed and
+  every `Never print:` path held out. A range the redactor cannot redact still bails `redaction`.
+  The sweep's report is given as fact. A red no ruling covers goes to the consult first, and the
+  review runs once a `complete` or the `flake` fixes stand. Where nothing ran, the review is told
+  the work is unverified. The reviewer checks against `verification.json`, the rulings and the
+  repos' conventions, may delegate, and names each finding's Target in a `target` field.
+- **Fixes are phases the driver appends,** one per Target, `### P<id> — Resolve slice review N's
+  findings in <target>`, spending no generation. Each carries the reviewed phases' `Review:`,
+  `Never print:` and skills. Its writer runs under the review-fix contract, failure-first with
+  refutation. Then the tail runs again: the sweep, and the cycle's next round over the fix phases.
+  The funding rule is the one the phase review had: round 1 funds every blocking finding, round 2
+  on an anchored Blocker alone, round 3 is the cap. Work that lands after a cycle closed, such
+  as a consult's appended phase, gets a cycle of its own at round 1.
+- **The question has three courses:** fix once more, go on, or stop. Going on is the ruling
+  `- proceed R<N> — <why>` under `## Driver rulings`, which also answers the question before it
+  is asked. The old `merge P<id>` ruling is a structure error. Findings the slice goes on with,
+  and those a round left unfunded beside the ones it funded, become one close-out entry per
+  review. A funded finding that names no Target of the reviewed phases is nudged for once, then
+  asked; fix once more puts it in a fix phase on every Target.
+- **The reviewer's timeout is 2 hours.** It reads the slice, not a phase.
+- **What Pilot shows:** a phase is its code step alone. `review` / `review-N`, "Slice review", is
+  a step of no phase after the sweep. The debrief has a `Slice review` section and figure.
+- **The record:** `state.json`'s `review` holds the reviews, cycles, fix phases, funding and
+  question. Its review files are in `<slice>/review/`. A code-reviewer history row has no phase,
+  its `round` the review's number and `cycle_round` its round in the cycle. Every writer round of
+  a fix phase is kind `review-fix`.
+- **A run begun on an older plugin resumes.** A merged phase with a review round on record is
+  taken as read. A phase left in its review merges at its gate, and the slice review reads it.
+- **Labeller 1.1.0** recognises the slice review's prompts as the code-reviewer's (R3), and
+  takes a fix phase's writer as occasioned by the slice review before it.
+
 ## 2026-12-11 — The plan-writer sizes phases; the split-the-largest rule goes (v0.10.144, AIWF-290)
 
 The unhobbling read's H6 (`docs/research/unhobbling-read-2026-12-11.md`). A phase is now what the

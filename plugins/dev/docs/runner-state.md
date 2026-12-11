@@ -22,8 +22,8 @@ prints it beside the lock's liveness and heartbeat; on its own host it is also h
 lacks and the driver could not push them, or was not permitted to: `tip`, `ahead` — `null` with
 no upstream — `environment`, `since` and `error`; written and cleared at each push, and printed by
 `status`, [run-loop.md](run-loop.md) § Protocol invariants),
-`run_phase` (`phases` | `consult` | `test` | `docs` | `done` —
-the stage the run is in; a bail leaves it at the stage it stopped in, which is what `--resume`
+`run_phase` (`phases` | `review` | `consult` | `test` | `docs` | `done` —
+the stage the run is in, `review` the slice review's from 0.10.145; a bail leaves it at the stage it stopped in, which is what `--resume`
 re-enters, and records the stop in `bailouts` and `bailout.json`), `bases` (base branch per
 target repo — the branch the run found there, never a
 `phase/…` one; a bail checks each back out from the run's own branch), `shared_repos` (the repos
@@ -50,6 +50,19 @@ otherwise), `gate_greens` (each `kc project` command a driver gate ran green or 
 run: its `repo`, `component` — none for the whole repo's — `verb`, `outcome`, the content-hash
 `tree` it ran on, the `run` it came from and its `log`; what a later gate takes in place of
 running the command, [run-loop.md](run-loop.md) § The per-phase round),
+`review` (the slice review's record, from 0.10.145, [run-loop.md](run-loop.md) § After the last
+phase: `runs`, the reviews dispatched, which number the files in `review/`; `cycle` and `round`,
+the last cycle opened and its last round, `round` 0 while no cycle is open; `reviewed`, the phase
+ids a review has read; `fix_phases`, per fix phase the driver appended, its `review`, `cycle` and
+`round`, its `target`, the `ids` it resolves — empty for every finding tagged blocking — the
+`broadcast` ids no Target was named for, whether its section is `appended` to the plan yet, and
+`refuted`, the ids its writer refuted; `funded`, the `review` and `ids` the open cycle's fix
+phases from round 2 on are funded for; `unfunded`, the findings of a review that funded others,
+each with its `review`, `outcome`, `findings` and `why`, entered in the close-out report when the
+cycle closes; and `question`, the driver's own question after a review — its `review`, `round`,
+`outcome`, `findings`, the `asked` ids, the `unfunded`, the `why` and the `subject` phases — so
+the resume acts on the answer without reviewing again. Made at the first review; a resume of a
+run begun before 0.10.145 makes it with every merged phase its own review read in `reviewed`),
 `consult_seq`, `consult_complete` (the completion consult's `complete`: the `consult` number,
 the `phases` it judged, as `known_phases`, and the `sweep` run it was handed; after a `flake`,
 also `flakes`, the red rows it judged flaky and its summary, the test-fixer's brief; and its `why`
@@ -141,14 +154,10 @@ wrap-up commit with its pick; `gate_runs` and `gates`, each run's `repo`, `outco
 and `failed`, the landing that stopped short), `phases`, and `history`.
 
 Per phase: `status` (`pending` | `in_progress` | `merged`), `stage` (`executor` | `gate` |
-`review` | `merging` | `null`), `branch`, `target`, `worktree` (a shared target's linked
+`merging` | `null`), `branch`, `target`, `worktree` (a shared target's linked
 worktree, from its creation to the merge that removes it), `executor_rounds`, `gate_fix_rounds`,
-`review_rounds`, `reviewed_head`, `reviewed_base` (the merge base that review read; one that
-has moved since makes the next review read the whole range, not the fix range — absent on a
-phase begun before 0.9.139, whose next review takes the fix range as before), `gate_runs`, the
-gate's evidence pair `gate_green_commit` /
-`gate_green_log`, `gate_nothing_ran_commit` (the head the gate last ran nothing on — the
-reviewer is told the target defines no tests only when it is the commit under review),
+`gate_runs`, the gate's evidence pair `gate_green_commit` /
+`gate_green_log`, `gate_nothing_ran_commit` (the head the gate last ran nothing on),
 `gate_cmd` (the command whose outcome stands — bare `kc project test` when a root phase's
 `--project root` ran nothing; on a spec-repo phase the repo's own command, or the spec check's
 where it has no manifest), `gate_projects` (the last gate run, one entry per kc project it ran
@@ -161,7 +170,7 @@ a sweep row's), its `artifacts` where its test went red and left files in a comp
 `nothing_ran` | `waived` | `covered` | `accepted`; on a
 spec-repo phase the spec check's entry first, `project` `spec_check`, with no `lint`, then the
 repo's own `kc project test` where it has a manifest; where the phase owes the migration
-check, its entry last, `project` `migration_check`, with no `lint`; the reviewer's gate line names the green ones as covered and the rest as not, a fix
+check, its entry last, `project` `migration_check`, with no `lint`; a gate-fix
 round's prompt names the red ones; each gate history row carries its run's copy as `projects`.
 A whole-repo Target records its one entry from 0.9.145 on; before, it recorded none. Absent or
 `null` on a phase begun before 0.9.125, where `gate_cmd` is what both name, and an entry with
@@ -171,14 +180,7 @@ no `lint` is from before 0.9.145),
 when origin came in over them, which the phase's gate then owes the check for; every
 code-writer dispatch of the phase says it), `review_set_start` and `review_set_ambiguous_start`
 (a `Review:` phase's ledger as the phase began: its clone and commit pairs, and the lines naming
-more than one commit for a clone — what the reviewer is pointed past), `operator_question` and
-`run_action` (a writer's `question` or `action` at the review stage, so the resume goes straight
-back to a writer round with the ruling or the paste-back, the review file saying which),
-`review_question` (the driver's own question after a review round, its `round`, `outcome` and
-`findings`, so the resume goes to the further fix round or the merge without reviewing that
-round again), `funded` (the `round` and `ids` a fix round from round 2 on is funded for) and
-`unfunded` (the findings of a round that funded others, each with its `round`, `outcome`,
-`findings` and `why`, entered in the close-out report when the phase merges),
+more than one commit for a clone — what the slice review is pointed past),
 `rebase_requested` (set when a merge-time rebase bails `blocked` and hands the
 rebase to the operator — `base`, `from` (the branch head it asked to rebase), `ts`; cleared when
 the resume takes the rebased branch, and at the merge), `set_aside` (what a resume set aside
@@ -201,9 +203,17 @@ branch's merge base with the base branch, taken before the merge, since after it
 branch's own head: the sha it was cut from, or the base commit a rebase carried it onto —
 and the `head` of the branch that merged — fast-forwarded into the base, or taken by a merge
 commit for a shared target. That range is the phase's
-own commits and nothing else, which is what the executor digest's touched list and the doc
-phase's diff files read; a phase whose merge landed before its record did (the reconcile path)
-has none, and the doc dispatch names it as missing from the files.
+own commits and nothing else, which is what the executor digest's touched list, the slice
+review's and the doc phase's diff files read; a phase whose merge landed before its record did
+(the reconcile path) has none, and the slice review and the doc dispatch name it as missing from
+the files.
+
+A phase record from before 0.10.145 may also hold its own review's keys — `review_rounds`,
+`reviewed_head`, `reviewed_base`, `review_question`, `operator_question`, `run_action`, `funded`,
+`unfunded` — and a `stage` of `review`. Only `review_rounds` is read: a merged phase with one or
+more is one its own review read, and the slice review's record starts with it read. A phase still
+at `review` merges at its gate on the resume, its leftovers dropped, and the slice review reads
+it.
 
 `history` is append-only, one entry per agent run plus one per gate run (role `gate`), one per
 loop-tail sweep (role `sweep`), one per doc gate (role `doc-gate`), one per gate on a wrap-up
@@ -222,10 +232,14 @@ records `started_at`, when the round or the driver's own work began (`ts` is whe
 one than the state's own `plugin_version`, the run's first; `model` and `effort`, what the round
 was dispatched on, null on a row no agent produced (every gate and sweep row); a consult row its
 `site`, `completion` (a run from before the review's funding became the driver's rule also
-holds `review-funding` and `review-budget` rows); and a code-writer row its round's
-`kind`: `first`, the phase's opening round (again on the round resumed after the writer's
-question), `gate-fix`, `review-fix`, or `ruling`, the round after the operator ruled on a question
-the writer raised in review, or funded one further fix round on the driver's review question. A wrap-up row's `kind` is `first`, or `fixes` in the fixes pass. A
+holds `review-funding` and `review-budget` rows); a code-reviewer row its `cycle_round`, the
+round within its cycle — its `round` is the slice review's number, its `phase` null (before
+0.10.145 a row of the phase it reviewed, `round` that phase's review round); and a code-writer
+row its round's `kind`: `first`, the phase's opening round (again on the round resumed after the
+writer's question), `gate-fix`, or `review-fix`, every round of a fix phase the slice review
+appended (before 0.10.145 a phase's own fix round, and `ruling` the round after the operator ruled
+on a question the writer raised in review, or funded one further fix round). A wrap-up row's
+`kind` is `first`, or `fixes` in the fixes pass. A
 reattached round's row takes all of them from the interrupted round's `in_flight`. A row written
 before 0.10.80 has none of them. A wrap-up row carries the id lists of its
 verdict. A code-reviewer row additionally carries the verdict's `findings` list (id, severity,
@@ -251,7 +265,12 @@ off this state (`created_at` → `updated_at`, `known_phases` against `appended_
 the `root` of every landed phase and the `target_roots`. What goes in the report is
 [close-out.md](close-out.md).
 
-Session outputs live under `<slice>/phases/P<id>/` (review docs, gate logs, verdict files) and at
+Session outputs live under `<slice>/phases/P<id>/` (gate logs, verdict files; a run before
+0.10.145 also has its phase's review docs there), under `<slice>/review/` for the slice review
+(`code_review_r<N>.md`, `review_result_r<N>.json`, and `diff_r<N>/<repo>.diff`, `N` the review's
+number: a section per reviewed phase over its `landed` range and one per commit its `Review:`
+ledger gained past `review_set_start`, every `kind: Secret`'s data lines stubbed and every `Never
+print:` path held out, in a folder that ignores itself), and at
 the slice root for the consult/test/doc stages, the wrap-up (`wrap_up_result.json`,
 `wrap_up_gate_r<N>.log`) and the fixes pass (`fixes_result.json`, `fixes_gate_r<N>.log`,
 `fixes_doc_gate_r<N>.log`); the run-start `kc project setup` logs under `<slice>/setup/` (one
@@ -269,9 +288,8 @@ to the spec repo). A red gate's measurement leaves `measure_r<N>_base.log` besid
 gate-fix round), each red `kc project` command's run on the merge base, and the test-fixer on that
 red its verdict, `gate_fixer_result_r<N>.json`. A gate run's red `kc project test` leaves what its
 suite wrote in a component's `test-results/` as `gate_r<N>_<component>_test-results/`, a folder
-that ignores itself ([run-loop.md](run-loop.md) § The per-phase round). A
-review round whose range changes Secret data leaves `review_r<N>.diff` beside its review, the range
-redacted the same way, and so does a test-fixer whose phase's diff does, as `gate_fixer_r<N>.diff`.
+that ignores itself ([run-loop.md](run-loop.md) § The per-phase round). A test-fixer whose
+phase's diff changes Secret data has that diff redacted the same way, as `gate_fixer_r<N>.diff`.
 What a dead round left uncommitted, set aside by the resume before it resets the tree, is under
 `phases/P<id>/set-aside/` (`r<N>.patch` and `r<N>-untracked/`, a test-fixer's as `fixer-r<N>.patch`,
 unredacted, so that folder ignores itself the same way; [run-loop.md](run-loop.md) § The per-phase
@@ -382,7 +400,7 @@ writes the file; the plan loop keeps `plan_debrief.json` by the same rules
 
 | Field | What it holds |
 |---|---|
-| `section` | where the full debrief Pilot shows puts it: a phase's entries, its code and review rounds, its gate's test-fixer and a consult at its review, under its first step's label, `P3 · <title>`; the sweeps, the completion consults and a sweep's test-fixer under `Completion check`; then `Test phase`, `Doc phase`, `Wrap-up` and the fixes pass's wrap-up under `Fixes` |
+| `section` | where the full debrief Pilot shows puts it: a phase's entries, its code rounds and its gate's test-fixer (before 0.10.145 also its review rounds and a consult at its review), under its first step's label, `P3 · <title>`; the slice review's reviews under `Slice review`; the sweeps, the completion consults and a sweep's test-fixer under `Completion check`; then `Test phase`, `Doc phase`, `Wrap-up` and the fixes pass's wrap-up under `Fixes` |
 | `round` | the round of the step it ran under, as Progress numbers it |
 | `role` | `Code writer`, `Code reviewer`, `Review consult`, `Gate sweep`, `Completion consult`, `Test fixer`, `Test agent`, `Doc writer` or `Wrap-up` |
 | `duration` | the dispatch's whole seconds, as its history row has them; a timeout's, the role's timeout |
@@ -417,7 +435,7 @@ document; `wait` prints each as an `attach:` line.
 |---|:-:|---|
 | `operator_question` | ✓ | an executor or the doc-writer returned `question` |
 | `run_action` | ✓ | an executor or the test agent returned `action`: a stop on an act outside the run, its document an `action` ([run-loop.md](run-loop.md) § The per-phase round) |
-| `review_question` | ✓ | a review round's verdict that the driver's rule sends to the operator: a finding that clears the bar at round 3 or later, a `critical` at any round, or from round 2 findings it cannot read; its document a decision between one further fix round, the merge and the stop, the review attached ([run-loop.md](run-loop.md) § The per-phase round) |
+| `review_question` | ✓ | a slice review's verdict that the driver's rule sends to the operator: a finding that clears the bar at round 3 of its cycle or later, a `critical` at any round, from round 2 findings it cannot read, or funded findings it can append no fix phase for, naming no Target of the reviewed phases; its `phase` null, its document a decision between one further fix round, going on (`- proceed R<N> — <why>`) and the stop, the review attached ([run-loop.md](run-loop.md) § After the last phase) |
 | `plan_doc` | ✓ | the plan doc is broken and no session could fix it on a nudge |
 | `plan_unreadable` | – | `plan.md` cannot be read at all (the details give the OS error) |
 | `generation_exhausted` | ✓ | a third follow-up generation of appended work is pending |
@@ -433,7 +451,7 @@ document; `wait` prints each as an `attach:` line.
 | `timeout` | – | a driver-run gate or sweep command exceeded its limit, or an agent session did with no usable verdict on disk |
 | `unverified` | – | a criterion in `verification.json` was still without a verdict the driver accepts — `pass` or `fail` with a rationale and evidence, or `owed` with `owed_after` and a rationale — after the one nudge to the round whose answer goes on to the push: the test phase's, or with none the completion consult's ([run-loop.md](run-loop.md) § After the last phase, the verdict check) |
 | `unpushed` | – | a repo the slice touched was still behind `origin/<base>` after the test phase and its push nudges |
-| `redaction` | – | a diff the driver hands an agent — a doc-phase diff file, or a review round's range — could not be redacted (`tools/redact_secrets.py`): a manifest's Secret it cannot bound (JSON, flow style, a line that reads as `kind: Secret` but is not a block-style key, a comment included), a diff that does not match its blobs, or a blob it could not read; the details name the file, side and line, never a line of it. No agent is handed that diff |
+| `redaction` | – | a diff the driver hands an agent — a doc-phase or a slice-review diff file, or a gate test-fixer's range — could not be redacted (`tools/redact_secrets.py`): a manifest's Secret it cannot bound (JSON, flow style, a line that reads as `kind: Secret` but is not a block-style key, a comment included), a diff that does not match its blobs, or a blob it could not read; the details name the file, side and line, never a line of it. No agent is handed that diff |
 | `plugin_version` | – | the installed plugin's version differs from the loop's own, at startup or before a dispatch, and the loop runs from an installed copy, not a `--plugin-dir` checkout; the details name the installed `tools/` path to relaunch from ([run-loop.md](run-loop.md) § Protocol invariants) |
 | `protocol_failure` | – | a git command failed, an agent left uncommitted changes, a consult chose an unoffered action, the worktree was dirty at merge, a shared target's merge failed five times over, the primary repo is shared or `kc env describe` does not answer, a `CLAUDE.md` procedure-doc pointer is missing, `.aiworkflowrc` no longer loads where the driver re-reads `push.enabled`, or a `verification.json` item carries a key outside the schema |
 | `fixes_setup` | – | the fixes pass could not set up a repo it works in: one gone that is no clone of a `github:` target the plan names, a clone of one that failed, or a checkout of its base that failed; nothing was dispatched or carded, and the details give a line per repo with what fixes it ([run-loop.md](run-loop.md) § The fixes pass) |
@@ -476,7 +494,9 @@ progress).
 
 `run_loop.py run <slice-dir> --resume` continues from `state.json`: stamped phases are skipped
 (the plan is re-parsed, so phases appended since the bail are picked up), the in-flight phase
-restarts from its last clean stage, and a bail from the test or doc stage re-enters that stage
+restarts from its last clean stage, a stop on the slice review's question takes up the answer
+without reviewing again — a fix phase whose section the run died before appending is appended
+then — and a bail from the test or doc stage re-enters that stage
 rather than replaying the consult→test ladder — read off `run_phase`, which the bail leaves
 where it was (before 0.9.28 it overwrote it, and slice 209 paid a second full test phase for
 that). Resume skips preflight entirely — the caller owns the state it resumes into.
@@ -491,7 +511,7 @@ handed back `blocked` within 18 seconds. The session id is in the record from th
 driver polls `kc session status` while the send runs rather than reading it after, because a
 send that hangs once the turn has ended never returns (slice 222's test agent) —
 the same read logs the id and the transcript path. A reattached round keeps the round number its
-interrupted dispatch ran under — executor, gate-fix, review and test rounds alike — so caps do
+interrupted dispatch ran under — executor, gate-fix, slice review and test rounds alike — so caps do
 not re-fire, counters do not double-advance, and the verdict path the resume computes is the one
 the record names. The resume reads that file before it dispatches anything: a valid verdict
 there was written by the interrupted round (every dispatch unlinks the file first), so the round
@@ -550,22 +570,20 @@ A driver recorded on another host is not checked — its pod's process table is 
 and the flock alone speaks for it there.
 
 **A phase's branch is reconciled against its record** before the driver resets or recreates it, and
-again after every executor round. Every commit the driver recorded on that branch — the head the
-last review read (`reviewed_head`), the gate's last green (`gate_green_commit`) — must still be on
-it. Where one is not, the base branch decides: carrying it means the merge landed and the run
+again after every executor round. The commit the driver recorded on that branch — the gate's last
+green (`gate_green_commit`) — must still be on it. Where one is not, the base branch decides: carrying it means the merge landed and the run
 died before the record caught up, so the resume stamps the phase and moves on; carrying it nowhere
 means the work is gone, and the run bails `lost_work` rather than rebuilding the branch from base
 and spending a round redoing a commit it cannot account for. A `pending` phase whose branch exists
 with commits the base has not got bails the same way — the `git branch -D` that would otherwise
-clear the name takes them with it. Rounds spent before the first gate or review are the one gap:
+clear the name takes them with it. Rounds spent before the first green gate are the one gap:
 they leave no commit on the record to check. A base that moved under an unshared target's branch
 by merge time is the one case the driver rewrites the record itself (a shared target merges
 instead, [run-loop.md](run-loop.md) § The plan is the queue): the branch is rebased onto it, the phase's
-diff proven identical before and after, `reviewed_head` repointed at the rebased commit (and
-`reviewed_base` at the merge base it now has) and the gate's green cleared so it re-runs. When that rebase does not apply cleanly, or changes the
+diff proven identical before and after, and the gate's green cleared so it re-runs. When that rebase does not apply cleanly, or changes the
 phase's diff, the driver bails `blocked` and hands the rebase to the operator, marking the phase
-`rebase_requested`. A hand rebase leaves both recorded commits on neither branch nor base, the
+`rebase_requested`. A hand rebase leaves the recorded commit on neither branch nor base, the
 `lost_work` shape, so the mark is what tells the resume the rewrite was asked for: a branch that
-now carries the base's tip gets the same repointing (the review stands, the gate re-runs), and a
+now carries the base's tip has the gate's green cleared the same way (the gate re-runs), and a
 branch that does not yet carry it bails `blocked` again with the same request. Without the mark,
 a rewritten branch is still `lost_work`.

@@ -279,6 +279,31 @@ def test_the_runs_figures_are_its_phases_rounds_consults_and_durations():
                                 if k != "cost"}) == debrief.run_figures(RUN_STATE)
 
 
+def test_a_runs_slice_review_is_a_figure_of_its_own():
+    """0.10.145: the review is the slice's, at the loop's tail, and a fix
+    phase it appended is a phase with its code rounds alone."""
+    state = {
+        "known_phases": ["1", "2"], "appended_phases": ["2"],
+        "phases": {"1": {"executor_rounds": 1}, "2": {"executor_rounds": 1}},
+        "progress": [step("P1.code", "P1 · First"),
+                     step("P2.code", "P2 · Resolve slice review 1's findings "
+                          "in app")],
+        "review": {"runs": 2, "fix_phases": {"2": {"review": 1}}},
+        "history": [
+            row("code-writer", "1", duration_s=1200),
+            row("sweep", outcome="green", duration_s=60),
+            row("code-reviewer", outcome="issues", duration_s=600),
+            row("code-writer", "2", duration_s=300),
+            row("code-reviewer", None, 2, outcome="signoff", duration_s=240),
+            row("consult", duration_s=120)]}
+    assert debrief.run_figures(state)[:5] == [
+        "Phases: 2, 1 appended during the run: P2",
+        "P1 · First: 1 code round, 20m",
+        "P2 · Resolve slice review 1's findings in app: 1 code round, 5m",
+        "Slice review: 2 reviews (issues, signoff), 1 fix phase, 14m",
+        "Consults: 1 at the completion check"]
+
+
 def test_the_plans_figures_are_its_rounds_and_durations():
     state = {"created_at": "2026-11-14T09:00:00+01:00",
              "updated_at": "2026-11-14T09:25:00+01:00",

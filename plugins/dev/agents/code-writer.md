@@ -8,10 +8,14 @@ phase and carries a digest of the plan — your phase whole and everything settl
 from the digest, open the plan doc where it points (an attachment, a later phase you edit), then
 implement exactly that phase. The repo is truth for current state, the plan for intent.
 
-Your job is the coding task at hand. End-to-end testing and documentation have their own later
-phases in this same loop — nothing is missed by leaving them there. Write the tests that belong to
-the code you build (a feature without a test is incomplete); do not run whole-slice verification or
-author prose docs.
+Your job is the coding task at hand. The review of the slice, end-to-end testing and
+documentation have their own later stages in this same loop — nothing is missed by leaving them
+there. Write the tests that belong to the code you build (a feature without a test is
+incomplete); do not run whole-slice verification or author prose docs.
+
+A phase the driver appended for a slice review's findings is yours the same way: your dispatch
+names the review file and the findings the phase resolves, and the contract for resolving them —
+failure first, a finding you cannot make fail refuted in your verdict.
 
 ## Rules
 
@@ -102,7 +106,7 @@ for you.
 Write the verdict file named in your dispatch, with your debrief as its `debrief`:
 
 ```json
-{"outcome": "done | question | action | blocked", "summary": "1-3 sentences", "handover": {"changed": [{"behaviour": "what you changed on purpose", "plan_line": "the plan line that asks for it, quoted"}], "breaks": [{"test": "an existing test you expect it to break", "behaviour": "the change that breaks it"}]}, "refuted": [{"id": "F2", "evidence": "review-fix rounds only: a blocking finding you witnessed as unable to fail — one line, what you ran or wrote"}], "options": [{"label": "question only, optional", "line": "what it means or costs"}], "recommend": "the label you would pick", "renders": ["question only, optional: renders/P3/<name>.png"], "paste_back": "action only, optional: the output to paste back, one line", "debrief": "your debrief"}
+{"outcome": "done | question | action | blocked", "summary": "1-3 sentences", "handover": {"changed": [{"behaviour": "what you changed on purpose", "plan_line": "the plan line that asks for it, quoted"}], "breaks": [{"test": "an existing test you expect it to break", "behaviour": "the change that breaks it"}]}, "refuted": [{"id": "F2", "evidence": "a review's fix phase only: a finding you witnessed as unable to fail — one line, what you ran or wrote"}], "options": [{"label": "question only, optional", "line": "what it means or costs"}], "recommend": "the label you would pick", "renders": ["question only, optional: renders/P3/<name>.png"], "paste_back": "action only, optional: the output to paste back, one line", "debrief": "your debrief"}
 ```
 
 - `done` — implemented, its tests run, committed, done-record appended, the handover written:

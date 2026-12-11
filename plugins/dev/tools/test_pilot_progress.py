@@ -513,7 +513,8 @@ def codes(steps):
 
 def seeded():
     return (pp.phase_steps("1", "First") + pp.phase_steps("2", "Second")
-            + [pp.make_step("test", "Test phase"),
+            + [pp.make_step("review", "Slice review"),
+               pp.make_step("test", "Test phase"),
                pp.make_step("wrap-up", "Wrap-up")])
 
 
@@ -524,20 +525,24 @@ def test_start_makes_one_step_active_in_the_order_taken():
     steps = pp.start(base, "P1.code", "P1 · First")
     steps = pp.start(steps, "P1.code-2", "P1 · code 2")
     assert codes(steps)[:3] == [("P1.code", "done"), ("P1.code-2", "active"),
-                                ("P1.review", "pending")]
-    steps = pp.start(steps, "P1.review", "P1 · review")
+                                ("P2.code", "pending")]
     steps = pp.start(steps, "P1.code-3", "P1 · code 3")
     assert codes(steps) == [
-        ("P1.code", "done"), ("P1.code-2", "done"), ("P1.review", "done"),
-        ("P1.code-3", "active"), ("P2.code", "pending"),
-        ("P2.review", "pending"), ("test", "pending"), ("wrap-up", "pending")]
+        ("P1.code", "done"), ("P1.code-2", "done"), ("P1.code-3", "active"),
+        ("P2.code", "pending"), ("review", "pending"), ("test", "pending"),
+        ("wrap-up", "pending")]
     # a step on the list keeps its place, its label the one given
     again = pp.start(steps, "P2.code", "P2 · Second, renamed")
-    assert codes(again)[3:5] == [("P1.code-3", "done"), ("P2.code", "active")]
-    assert again[4]["label"] == "P2 · Second, renamed"
+    assert codes(again)[2:4] == [("P1.code-3", "done"), ("P2.code", "active")]
+    assert again[3]["label"] == "P2 · Second, renamed"
+    # the slice review's next round goes in before the closing steps
+    again = pp.start(pp.start(again, "review", "Slice review"), "review-2",
+                     "Slice review 2")
+    assert codes(again)[4:6] == [("review", "done"), ("review-2", "active")]
     # nothing pending: at the end
     done = pp.finish_phase(pp.finish_phase(steps, "1"), "2")
-    done = pp.finish_step(pp.finish_step(done, "test"), "wrap-up")
+    for code in ("review", "test", "wrap-up"):
+        done = pp.finish_step(done, code)
     assert pp.start(done, "sweep", "Gate sweep")[-1] == {
         "code": "sweep", "label": "Gate sweep", "state": "active",
         "kind": "sweep"}
@@ -659,8 +664,8 @@ def test_the_active_summary_names_the_phase_the_step_and_its_minutes():
 def test_the_active_step_is_the_one_started_last_or_none():
     steps = pp.start(seeded(), "P1.code", "P1 · First")
     assert pp.active_step(steps)["code"] == "P1.code"
-    assert pp.active_step(pp.start(steps, "P1.review", "P1 · review"))[
-        "code"] == "P1.review"
+    assert pp.active_step(pp.start(steps, "review", "Slice review"))[
+        "code"] == "review"
     for none in (seeded(), pp.finish_active(steps), [], None, "x",
                  [None, "x"]):
         assert pp.active_step(none) is None, none
@@ -669,8 +674,9 @@ def test_the_active_step_is_the_one_started_last_or_none():
 def test_finishing_marks_the_active_step_or_a_whole_phase_done():
     steps = pp.start(seeded(), "P1.code", "P1 · First")
     assert codes(pp.finish_active(steps))[0] == ("P1.code", "done")
+    steps = pp.start(steps, "P1.code-2", "P1 · code 2")
     assert codes(pp.finish_phase(steps, "1"))[:3] == [
-        ("P1.code", "done"), ("P1.review", "done"), ("P2.code", "pending")]
+        ("P1.code", "done"), ("P1.code-2", "done"), ("P2.code", "pending")]
     assert codes(pp.finish_step(steps, "wrap-up"))[-1] == ("wrap-up", "done")
 
 
@@ -680,18 +686,17 @@ def test_a_phase_goes_in_before_the_first_later_or_closing_pending_step():
     # P3 appended at the end of the plan: before the closing steps
     out = pp.insert_phase(steps, "3", "Third", order)
     assert [c for c, _ in codes(out)] == [
-        "P1.code", "P1.review", "P2.code", "P2.review", "P3.code",
-        "P3.review", "test", "wrap-up"]
+        "P1.code", "P2.code", "P3.code", "review", "test", "wrap-up"]
     # P1a, between P1 and P2 in the plan: before P2's pending steps
     out = pp.insert_phase(steps, "1a", "Between", order)
-    assert [c for c, _ in codes(out)][:4] == [
-        "P1.code", "P1.review", "P1a.code", "P1a.review"]
-    assert out[2] == {"code": "P1a.code", "label": "P1a · Between",
+    assert [c for c, _ in codes(out)][:3] == ["P1.code", "P1a.code",
+                                              "P2.code"]
+    assert out[1] == {"code": "P1a.code", "label": "P1a · Between",
                       "state": "pending", "kind": "code-writer"}
     # a phase stamped done goes in done; with nothing pending, at the end
     finished = [dict(s, state="done") for s in steps]
     out = pp.insert_phase(finished, "3", "Third", order, done=True)
-    assert codes(out)[-2:] == [("P3.code", "done"), ("P3.review", "done")]
+    assert codes(out)[-1:] == [("P3.code", "done")]
     assert pp.has_phase(out, "3") and not pp.has_phase(steps, "3")
 
 
@@ -1265,7 +1270,9 @@ def test_one_map_gives_each_loops_step_its_kind_the_plans_review_apart():
     plan = pp.start([pp.make_step("write", "Plan · write", loop="plan")],
                     "write-2", "Plan · write 2", T0, loop="plan")
     assert [s["kind"] for s in plan] == ["plan-writer", "plan-writer"]
-    assert pp.phase_steps("2", "Second")[1]["kind"] == "review"
+    # a phase is its code step alone (0.10.145): the review is the slice's
+    assert [s["kind"] for s in pp.phase_steps("2", "Second")] == [
+        "code-writer"]
 
 
 # -- the step clock (AIWF-198) ------------------------------------------------
@@ -1283,16 +1290,16 @@ def step_of(steps, code):
 
 def test_a_finished_step_carries_its_whole_seconds_as_an_int():
     steps = pp.start(seeded(), "P1.code", "P1 · First", at(0))
-    steps = pp.start(steps, "P1.review", "P1 · review", at(12, 30.7))
+    steps = pp.start(steps, "P1.code-2", "P1 · code 2", at(12, 30.7))
     code = step_of(steps, "P1.code")
     assert code["duration"] == 750 and type(code["duration"]) is int
     assert code["state"] == "done" and code["started"] == at(0)
     steps = pp.finish_active(steps, at(20))
-    assert step_of(steps, "P1.review")["duration"] == 449
+    assert step_of(steps, "P1.code-2")["duration"] == 449
     # what is done stays as it was: a second finish changes nothing
     assert pp.finish_phase(steps, "1", at(90)) == pp.finish_phase(
         steps, "1", at(30))
-    assert step_of(pp.finish_phase(steps, "1", at(90)), "P1.review")[
+    assert step_of(pp.finish_phase(steps, "1", at(90)), "P1.code-2")[
         "duration"] == 449
 
 
@@ -1388,7 +1395,7 @@ def test_a_step_finished_without_running_has_no_duration():
     steps = pp.start(steps, "P1.code", "P1 · First", at(0))
     steps = pp.finish_phase(steps, "1", at(10))
     assert step_of(steps, "P1.code")["duration"] == 600
-    for code in ("P1.review", "P2.code", "P2.review", "test"):
+    for code in ("P2.code", "review", "test"):
         assert "duration" not in step_of(steps, code), code
     # one started with no time has no clock, so no duration either
     untimed = pp.finish_active(pp.start(seeded(), "sweep", "Gate sweep"))
@@ -1402,12 +1409,12 @@ def test_a_step_finished_without_running_has_no_duration():
 def test_a_steps_conversations_are_the_first_100_once_each_in_order():
     steps = pp.start(seeded(), "P1.code", "P1 · First", at(0))
     steps = pp.add_conversation(steps, None, "s-1")
-    steps = pp.add_conversation(steps, "P1.review", "s-2")
+    steps = pp.add_conversation(steps, "review", "s-2")
     for sid in ("s-1", "", "  ", "x" * 65, None, 7, "y" * 64, "s-3"):
         steps = pp.add_conversation(steps, None, sid)
     assert step_of(steps, "P1.code")["conversations"] == ["s-1", "y" * 64,
                                                          "s-3"]
-    assert step_of(steps, "P1.review")["conversations"] == ["s-2"]
+    assert step_of(steps, "review")["conversations"] == ["s-2"]
     # a code not on the list, or no active step: nothing changes
     assert pp.add_conversation(steps, "P9.code", "s-9") == steps
     assert pp.add_conversation(seeded(), None, "s-9") == seeded()
@@ -1419,7 +1426,7 @@ def test_a_steps_conversations_are_the_first_100_once_each_in_order():
         "a", "b", "c"]
     assert pp.clip_conversations("a") == [] == pp.clip_conversations(None)
     # sent as stored, and the list Pilot was given always there
-    assert pp.sanitize(steps)[2]["conversations"] == kept
+    assert pp.sanitize(steps)[1]["conversations"] == kept
     assert pp.sanitize(steps)[-1]["conversations"] == []
 
 

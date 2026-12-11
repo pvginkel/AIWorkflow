@@ -18,13 +18,15 @@ its token is live as well, sending a list it is given, with no state file,
 through `publish_steps`.
 
 A step's code is `[P<phase>.]<name>[-<round>]`: round 1 has no suffix, the
-phase id is the plan's (`P3.code`, `P3a.review-2`, `sweep`, `write-2`). The
-names are a fixed set (RUN_KINDS, PLAN_KINDS), which `debrief.py` and
-`labeller_records.py` read back out of the codes: the run loop's `code`,
-`review`, `sweep`, `consult`, `test`, `docs`, `wrap-up`, `fixes` (the fixes
-pass, after the close-out is answered) and `close-out` (the close-out's own
-continuation), the plan loop's `ground` (the grounding ahead of its passes),
-`write` and `review`. A step's `kind`, what Pilot's estimate keys on, is
+phase id is the plan's (`P3.code`, `P3a.code-2`, `review-2`, `sweep`,
+`write-2`). The names are a fixed set (RUN_KINDS, PLAN_KINDS), which
+`debrief.py` and `labeller_records.py` read back out of the codes: the run
+loop's `code`, `review` (the slice review, of no phase since 0.10.145; a
+run before it reviewed each phase, `P3.review`), `sweep`, `consult`,
+`test`, `docs`, `wrap-up`, `fixes` (the fixes pass, after the close-out is
+answered) and `close-out` (the close-out's own continuation), the plan
+loop's `ground` (the grounding ahead of its passes), `write` and
+`review`. A step's `kind`, what Pilot's estimate keys on, is
 not its name but what the one map KIND_MAP gives the name in its loop
 (`kind_of`): the run's `code` is `code-writer`, the plan's `review`
 `plan-review`, apart from the run's `review`. The live publishing and the
@@ -238,12 +240,10 @@ def make_step(code: str, label: str, state: str = PENDING,
 
 
 def phase_steps(phase_id: str, title: str, done: bool = False) -> list[dict]:
-    """A phase's two steps before any round of it ran: its code step,
-    labelled with its title, and its review."""
+    """A phase's steps before any round of it ran: its code step, labelled
+    with its title — the gate and the merge are the round's too."""
     state = DONE if done else PENDING
     return [make_step(step_code("code", 1, phase_id), f"P{phase_id} · {title}",
-                      state),
-            make_step(step_code("review", 1, phase_id), f"P{phase_id} · review",
                       state)]
 
 
@@ -519,8 +519,8 @@ def has_phase(steps: list[dict], phase_id: str) -> bool:
 
 def insert_phase(steps: list[dict], phase_id: str, title: str,
                  order: list[str], done: bool = False) -> list[dict]:
-    """The list with a phase's two steps added — a phase the plan gained
-    after the list was made. They go before the first pending step that
+    """The list with a phase's steps added — a phase the plan gained after
+    the list was made. They go before the first pending step that
     closes the run (a step of no phase) or belongs to a phase later in the
     plan's document order `order`, so an appended phase sits where the run
     will take it; with none, at the end."""

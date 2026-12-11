@@ -13,19 +13,24 @@ remote-tracking ref, so an unfetched clone dates an agent's read of
 commits of its own → branch → executor session (fresh code-writer) →
 deterministic gate (a red is measured — the red commands again on the tree,
 and on the merge base — then goes to the test-fixer and, where it hands the
-red back, to a fresh executor fix round, capped) → code-reviewer loop
-(round 1's fix is automatic; from round 2 only a Blocker finding tagged
-blocking on an anchor funds one, and at the last round, or on a
-`critical`, the run asks the operator) → gate-checked merge → the driver
-stamps `✅ DONE <date>` on the phase heading. Only the driver stamps.
+red back, to a fresh executor fix round, capped) → gate-checked merge → the
+driver stamps `✅ DONE <date>` on the phase heading. Only the driver stamps.
 
 After the last phase the driver runs the loop-tail gate sweep — `kc project
 lint` + `build` + `test`, per component, across every touched repo with a kc
 manifest — and the commit-stamped report rides the loop-tail dispatches as
 deterministic fact, under one principle: a branch whose gates are red is not
 pushed, so a red tree is decided on at the consult (fixing phase or bail),
-never discovered at push time. Then a completion consult (may append phases
-— the loop picks them up), then the test phase ("read the
+never discovered at push time. Then the slice review (AIWF-290): one
+code-reviewer over every phase no review has read — the whole slice the
+first time — whose funded findings become fix phases the driver appends,
+one per Target, run like any phase and read by the cycle's next round
+(round 1's findings tagged blocking fund them; from round 2 only a Blocker
+finding tagged blocking on an anchor does, and at the last round, or on a
+`critical`, the run asks the operator); a red sweep goes to the consult
+before the review. Then a completion consult (may append phases — the loop
+picks them up, and the review reads them before the next consult), then the
+test phase ("read the
 slice-testing-strategy doc and execute" — the driver holds the devlock;
 under that hold pushing and rolling dev for verification is pre-authorized;
 a clean pass is checked for a verdict on every acceptance criterion, one
@@ -47,8 +52,8 @@ The driver's part in the slice's close-out report (<slice>/close-out.json,
 the store, and the close-out.md and close-out-record.md rendered from it —
 ${CLAUDE_PLUGIN_ROOT}/docs/close-out.md): create it if the plan loop did
 not, name it and close_out.py (the only way to write to it) in every
-dispatch, enter refuted findings and a review's merges with unresolved
-findings through that tool, hand the completion consult the live entries
+dispatch, enter refuted findings and the findings a slice review leaves
+unresolved through that tool, hand the completion consult the live entries
 owed before the push (close_out.owed_before_push) and, where a test phase
 runs, those due before it (close_out.owed_before_test), dispatch the
 wrap-up, render it before the doc phase, after the wrap-up, at every bail
@@ -72,9 +77,10 @@ out the stated reset and redispatches the same round.
 
 Execution state lives in <slice>/state.json (written atomically; the driver
 is its only writer): known phase ids, per-phase rounds, the bail-out and
-appended-phase records, per-session transcript paths. Session outputs land
-in <slice>/phases/P<id>/ (review docs, gate logs, verdicts); executor inputs
-come from plan.md, never from copies. A phase whose Target is a repo kc
+appended-phase records, the slice review's record, per-session transcript
+paths. Session outputs land in <slice>/phases/P<id>/ (gate logs, verdicts)
+and the slice review's in <slice>/review/; executor inputs come from
+plan.md, never from copies. A phase whose Target is a repo kc
 marks `shared` — the specs repo, which holds that whole record, is one —
 works in a linked worktree of its own under the scratch root, and the shared
 checkout never leaves its base (`_ensure_worktree`, `_merge_shared`).
@@ -286,7 +292,8 @@ AGENTS_DIR = Path(__file__).resolve().parents[1] / "agents"
 
 TIMEOUTS = {
     "code-writer": 7200,
-    "code-reviewer": 3600,
+    # one review reads the whole slice's diff, not one phase's (AIWF-290)
+    "code-reviewer": 7200,
     "consult": 1800,
     "test-agent": 14400,   # includes a CI build wait and live checks
     "test-fixer": 3600,
@@ -394,11 +401,11 @@ PUSH_NUDGE_CAP = 2
 # A verdict nudge the harness swallows says the session was cut mid-wait,
 # and is answered by resuming it to recover what it was waiting on.
 LOST_WAIT_CAP = 2   # mid-wait recoveries per round: the doc-writer yields twice
-# The last review round the loop funds a fix round from itself. Round 1's
-# fix is automatic; from round 2 on only a finding that clears the bar funds
-# one (`review_call`), and at this round such a finding, like a `critical`
-# at any round, goes to the operator. A further round is the operator's to
-# fund, one at a time.
+# The last round of a slice review's cycle the loop funds fix phases from
+# itself. Round 1's fixes are automatic; from round 2 on only a finding that
+# clears the bar funds one (`review_call`), and at this round such a finding,
+# like a `critical` at any round, goes to the operator. A further round is
+# the operator's to fund, one at a time.
 REVIEW_ROUND_CAP = 3
 # Append-phase generations (completion consult + test phase): the first
 # absorbs in-scope touch-ups, the second appends blocking work only, a third
@@ -410,7 +417,8 @@ GENERATION_CAP = 2
 BAIL_DETAILS_CAP = 600
 # Where a stop no phase owns happened, by the `run_phase` it left: the
 # entry's headline. `phases` with no phase is between them, or before any.
-BAIL_STAGES = {"consult": "at the completion consult",
+BAIL_STAGES = {"review": "at the slice review",
+               "consult": "at the completion consult",
                "test": "in the test phase", "docs": "in the doc phase"}
 # The spawn environment of every dispatched session (plan_loop imports it).
 # Ephemeral sessions must not pay the 1-hour cache-write premium; and the
@@ -1439,8 +1447,8 @@ QUESTION_DOCS = {
         "review-question", "a review it does not settle on its own",
         "Your answer goes into plan.md's rulings in your words, and the run "
         "resumes where it stopped without reviewing that round again: into "
-        "the further fix round, or into the merge. A slice you stop stays "
-        "stopped."),
+        "the further fix round, or on to the completion check. A slice you "
+        "stop stays stopped."),
     "prerun_action": (
         "before-the-run", "owed before its run",
         "The run starts once every action here is done: it evaluates the "
@@ -1605,22 +1613,23 @@ def run_action_ask(verdict: dict, role: str, phase_id: str | None = None,
             "body": body}
 
 
-def review_question_ask(phase_id: str, round_: int, call: "ReviewCall",
-                        review: str, attached: bool = True) -> dict:
+def review_question_ask(review: int, round_: int, call: "ReviewCall",
+                        path: str, attached: bool = True) -> dict:
     """The ask the driver's own review question puts (`review_call`'s
-    `ask`): the rule's sentence, the findings it names, the review
-    (`review`, slice-relative) attached where it is on disk, and the three
-    courses."""
+    `ask`): the rule's sentence, the findings it names, the review file
+    (`path`, slice-relative) attached where it is on disk, and the three
+    courses. `review` is the slice review's number, `round_` its round
+    over the work it read."""
     named = "\n".join(
         f"- {f.get('id', '?')} ({f.get('severity', '?')}, "
         f"{f.get('anchor', '?')}): "
         + (" ".join(str(f.get("summary") or "").split()) or "(no summary)")
         for f in call.asked)
     body = call.why + (f"\n\nThe findings:\n\n{named}" if named else "")
-    body += (f"\n\nThe review is `{review}`"
+    body += (f"\n\nThe review is `{path}`"
              + (", attached to this document. " if attached else
                 ", which the run did not find to attach. ")
-             + "Each course goes on from this round as it stands: none "
+             + "Each course goes on from this review as it stands: none "
              "reviews it again.")
     after = round_ + 1
     fix_line = ("One further fix round for these findings, then review round "
@@ -1629,13 +1638,14 @@ def review_question_ask(phase_id: str, round_: int, call: "ReviewCall",
                 "One further fix round for these findings, then review round "
                 f"{after}, which goes on by the loop's own rule")
     return {"kind": "decision",
-            "headline": f"How P{phase_id} goes on after review round {round_}",
+            "headline": f"How the slice goes on after review {review}",
             "body": body,
             "options": [
                 {"label": "Fix once more", "line": fix_line + "."},
-                {"label": "Merge",
-                 "line": f"P{phase_id} merges with the findings as they "
-                         "stand, recorded in the close-out report."},
+                {"label": "Go on",
+                 "line": "The slice goes on to its completion check with the "
+                         "findings as they stand, recorded in the close-out "
+                         "report."},
                 {"label": "Stop the slice",
                  "line": "The run stays stopped here."}]}
 
@@ -1884,7 +1894,7 @@ DRIVER_RULINGS_RE = re.compile(r"^##\s+Driver rulings\s*$", re.IGNORECASE)
 RULING_BULLET_RE = re.compile(r"^\s*[-*]\s+(\S+)\s+(.*?)\s*$")
 RULING_TARGET_RE = re.compile(r"^\**`?(\S+?)`?\**$")
 RULING_ACCEPT_RE = re.compile(r"^\**`?(\S+?)`?\**\s+`?(\S+?)`?$")
-RULING_PHASE_RE = re.compile(r"^\**`?P(\S+?)`?\**$")
+RULING_REVIEW_RE = re.compile(r"^\**`?R(\d+)`?\**$")
 RULING_SEP_RE = re.compile(r"\s+—\s+")
 
 
@@ -1908,11 +1918,11 @@ class Phase:
         until the phase has run, so resolution and validation are told to
         expect it rather than calling it a typo. `Review:` names a file in
         the slice folder listing work the phase commits outside its Target —
-        clones it commits into and leaves unpushed — which the reviewer is
-        pointed at (`review_set_pairs`). `Never print:` lists paths, relative
-        to the Target's root, whose content must never reach a transcript:
-        the driver's review diffs hold them out and the reviewer is given
-        the commands that print none of it (`_review_secrets`)."""
+        clones it commits into and leaves unpushed — whose commits the
+        slice review's diff carries (`review_set_pairs`). `Never print:`
+        lists paths, relative to the Target's root, whose content must never
+        reach a transcript: the driver's review and gate-fixer diffs hold
+        them out (`_write_review_diffs`, `_review_secrets`)."""
         for line in self.body:
             if self.target is None:
                 match = TARGET_RE.match(line)
@@ -2221,14 +2231,14 @@ def parse_push_holds(text: str) -> tuple[list[tuple[str, str]], list[str]]:
 
 class Ruling:
     """One `## Driver rulings` bullet: the operator overriding a fixed rule
-    of the loop for one target, or for one phase. `gate` waives the phase
+    of the loop for one target, or for one slice review. `gate` waives the phase
     gate and the sweep's `test` row (`substitute` names what proves it
     instead, None for none); `accept` lets a red sweep/doc-gate row through
     for one verb; `prd` authorizes the test phase to run the promotion
     pipeline for the target (a push needs no ruling, production included).
-    `merge` names a phase, not a target (`phase`): where its review would
-    ask the operator (`review_call`), the phase merges with the findings
-    recorded instead."""
+    `proceed` names a slice review, not a target (`review`): where that
+    review would ask the operator (`review_call`), the slice goes on with
+    its findings recorded instead."""
 
     def __init__(self, kind: str, target: str, why: str,
                  verb: str | None = None, substitute: str | None = None,
@@ -2253,15 +2263,16 @@ class Ruling:
         return self.substitute or "no substitute"
 
     @property
-    def phase(self) -> str | None:
-        """The phase id a `merge` ruling names; None for every other kind."""
-        return self.target[1:] if self.kind == "merge" else None
+    def review(self) -> int | None:
+        """The slice review a `proceed` ruling names; None for every other
+        kind."""
+        return int(self.target[1:]) if self.kind == "proceed" else None
 
 
 RULING_GRAMMAR = (
     "`- gate <target> — <substitute or none> — <why>`, "
     f"`- accept <target> <{'|'.join(SWEEP_VERBS)}> — <why>` or "
-    "`- prd <target> — <why>` or `- merge P<id> — <why>`; em dashes, target "
+    "`- prd <target> — <why>` or `- proceed R<n> — <why>`; em dashes, target "
     "written as a phase writes its `Target:`")
 
 
@@ -2308,7 +2319,7 @@ def _parse_ruling(line: str) -> Ruling | None:
     if not bullet:
         return None
     kind, rest = bullet.group(1).strip("*`").lower(), bullet.group(2)
-    fields = {"gate": 3, "accept": 2, "prd": 2, "merge": 2}.get(kind)
+    fields = {"gate": 3, "accept": 2, "prd": 2, "proceed": 2}.get(kind)
     if fields is None:
         return None
     parts = [p.strip() for p in RULING_SEP_RE.split(rest, fields - 1)]
@@ -2321,9 +2332,9 @@ def _parse_ruling(line: str) -> Ruling | None:
             return None
         return Ruling(kind, match.group(1), why, verb=match.group(2),
                       text=line.strip())
-    if kind == "merge":
-        match = RULING_PHASE_RE.match(head)
-        return (Ruling(kind, f"P{match.group(1)}", why, text=line.strip())
+    if kind == "proceed":
+        match = RULING_REVIEW_RE.match(head)
+        return (Ruling(kind, f"R{int(match.group(1))}", why, text=line.strip())
                 if match else None)
     match = RULING_TARGET_RE.match(head)
     if not match:
@@ -2581,7 +2592,7 @@ def build_slice_digest(plan_text: str) -> str:
 
 def stamp_phase(plan_path: Path, phase_id: str, date: str) -> bool:
     """Append `✅ DONE <date>` to the phase's heading line — the driver's
-    mechanical stamp, applied after review passed and the merge landed.
+    mechanical stamp, applied after the merge landed.
     Returns False when the heading is not there (the caller re-parses and
     routes that as a vanished phase)."""
     lines = plan_path.read_text().splitlines(keepends=True)
@@ -4006,7 +4017,8 @@ CLOSE_OUT_LINE = """
 # role has no Skill tool, so it is pointed at the installed file — the
 # version an interactive session would load, never a search of the cache.
 # The plan loop's dispatches carry it for the slice, the run loop's for the
-# phase: its executor, fix rounds and reviewer.
+# phase — its executor and fix rounds — and for the phases a slice review
+# reads.
 SKILL_LINE = """
 Skills {whose} names. This session has no Skill tool: each skill is the
 file named here — read it before the work it governs.
@@ -4157,8 +4169,8 @@ GATE_COPIED_LINE = ("What the red suites left in their test-results/ folders "
 # the phase's change broke on purpose is told from one it broke by mistake.
 # `{measurement}` is the measurement's sentences, `{phase_text}` the phase's
 # section and `{handover}` the handovers, both indented under their bullet,
-# and `{secrets}` the reviewer's Secret and never-print paragraphs where the
-# phase's diff calls for them (`_review_secrets`), indented the same way.
+# and `{secrets}` the Secret and never-print paragraphs where the phase's
+# diff calls for them (`_review_secrets`), indented the same way.
 # `{services}` is the executor round's services hint (`_unrun_services_hint`)
 # as a bullet of its own, empty where the tree declares none the pod lacks, and
 # `{copied}` GATE_COPIED_LINE over the measurement's `copied` the same way,
@@ -4202,45 +4214,48 @@ the code-writer, with your summary as its brief.
 # test-fixer reads this in its place (`handover_text`).
 NO_HANDOVER = "(the code-writer gave no handover)"
 
+# The writer's dispatch in a fix phase the driver appended for a slice
+# review's funded findings, one phase per Target (`_append_fix_phases`): the
+# phase's first round, gated and merged like any phase's. `{resolves}` names
+# the findings it is funded for (`writer_resolves`) and `{round_line}` the
+# cap it runs under (`writer_round_line`).
 EXECUTOR_REVIEW_FIX_PROMPT = """\
-You are resolving review findings for phase P{phase_id} of slice
-{slice_name}, those of review round {round}. {round_line} The plan:
-{plan_path}, digested below.
+Execute phase P{phase_id} of slice {slice_name}: the driver appended it for
+the findings of slice review {review} that land in {target}. {round_line}
+The plan: {plan_path}, digested below. Work on branch {branch}{where}, cut
+from the base the slice's phases merged into.
 
-The code-reviewer found issues with the phase's branch (the work under review
-is git diff {merge_base}..HEAD on {branch}{where}). Read {review_path} and
-resolve {resolves}. The reviewer describes problems; the fix design is yours.
-Resolve each of them failure-first. If its anchor is executable — a
-failing test, a repro trace, analyzer output — witness the failure before
-changing code: write the failing test or run the claimed repro. Witnessed,
-fix it; the witnessing test rides your commit as the regression test. If you
-cannot make it fail, the finding is refuted: change no code for it and report
-it in your verdict's `refuted` list — its id plus one line of evidence, what
-you ran or wrote and why it cannot fail. The loop records the refutation; do
-not argue it in prose. Findings anchored by inspection — a requirement
-contradiction, a coverage gap — have no failure to witness: check the cited
-requirement and resolve them directly.
+Read {review_path} and resolve {resolves}. The reviewer describes problems;
+the fix design is yours. Resolve each finding failure-first. If its anchor
+is executable — a failing test, a repro trace, analyzer output — witness the
+failure before changing code: write the failing test or run the claimed
+repro. Witnessed, fix it; the witnessing test rides your commit as the
+regression test. If you cannot make it fail, the finding is refuted: change
+no code for it and report it in your verdict's `refuted` list — its id plus
+one line of evidence, what you ran or wrote and why it cannot fail. The loop
+records the refutation; do not argue it in prose. Findings anchored by
+inspection — a requirement contradiction, a coverage gap — have no failure
+to witness: check the cited requirement and resolve them directly.
 Findings tagged advisory are not yours to fix: they stay in the review file
 and the close-out report, and the residue rider mops up the mechanical ones.
-An advisory fixed here widens the next round's re-review to everything the
-fix touched and breeds its own findings — comment fixes especially. Leave
-them. The phase's section in the plan carries its intent; earlier rounds'
-reviews sit next to this one — check them before re-deciding anything.
-For a finding about prose the default fix is deleting or narrowing the claim,
-not rewording it — a fix that grows the section is suspect. Run the tests
-your fixes touch; the driver gates after you hand back{gate_hint}. Commit
-your fixes, update the phase's done-record if what landed changed, then write
-your verdict, with its handover, to {verdict_path}.
+An advisory fixed here widens the next review to everything the fix touched
+and breeds its own findings — comment fixes especially. Leave them. The
+plan's phases carry the slice's intent; earlier reviews sit next to this
+one — check them before re-deciding anything. For a finding about prose the
+default fix is deleting or narrowing the claim, not rewording it — a fix
+that grows the text is suspect. Run the tests your fixes touch; the driver
+gates after you hand back{gate_hint}. Commit your fixes, append this phase's
+done-record, then write your verdict, with its handover, to {verdict_path}.
 {pointers}"""
 
-# Appended by the driver to a round's review file when the fix round refuted
-# findings, so the next round's reviewer reads the refutation where it reads
+# Appended by the driver to a review's file when the fix phases after it
+# refuted findings, so the next review reads the refutation where it reads
 # the findings — one record, never relitigated.
 REFUTATION_TAG = """
 
-## Refuted findings (fix round after review round {round})
+## Refuted findings (fix phase P{phase_id} after review {review})
 
-The fix round witnessed each of these findings' claimed failures and could
+The fix phase witnessed each of these findings' claimed failures and could
 not make them fail. They are refuted — settled by that evidence and
 recorded in the close-out report with the refutation attached; they fund no
 further work:
@@ -4248,116 +4263,153 @@ further work:
 {entries}
 """
 
-OPERATOR_RULING_TAG = """
-
-## Operator ruling (post-round-{round} question)
-
-The fix round's executor bailed with a question:
-
-> {question}
-
-The operator has ruled. The ruling is in the plan doc's requirements/rulings
-section — living text, authoritative. Read it there and implement it as part
-of resolving this review.
-"""
-
-# The same, after the fix round's executor handed back an `action`: done
-# outside the run, and what was pasted back with its Done is the ruling.
-RUN_ACTION_TAG = """
-
-## Action done (post-round-{round} action)
-
-The fix round's executor bailed with an action to be done outside the run:
-
-> {action}
-
-It is done. What was pasted back is in the plan doc's requirements/rulings
-section — living text, authoritative. Read it there and use it as part of
-resolving this review.
-"""
-
-# The same, after the driver itself stopped the run on this review round
+# The same, after the driver itself stopped the run on this review
 # (`review_call`'s `ask`) and the operator funded one further fix round.
 REVIEW_QUESTION_TAG = """
 
-## Operator ruling (post-round-{round} review question)
+## Operator ruling (post-review-{review} question)
 
-The run stopped after this review round to ask the operator: {why}
+The run stopped after this review to ask the operator: {why}
 
 The operator funded one further fix round. Their ruling is in the plan doc's
 requirements/rulings section — living text, authoritative. Read it there and
 implement it as part of resolving this review.
 """
 
+# The slice review's dispatch (`_slice_review`): round 1 of a cycle reads
+# every phase no review has read yet — the whole slice the first time —
+# from the diff files the driver wrote (`_write_review_diffs`). `{context}`
+# says what an earlier review already read, empty at the slice's first.
 REVIEWER_PROMPT = """\
-Review the complete branch diff for phase P{phase_id} of slice {slice_name}:
-git diff {merge_base}..HEAD on branch {branch}{where}.
+Review what slice {slice_name}'s phases shipped: {subject}.{context}
 
 {round_line}
 
-The requirements are the phase's section in {plan_path} — its outcome and
-constraints; read the whole plan for context, and treat its
-requirements/rulings section as authoritative on intent — plus the slice's
-acceptance criteria in {verification_path} and this repo's conventions.
-Judge outcomes, not approach. The slice spans multiple phases — only this
-phase's scope is under review; end-to-end testing and prose docs have their
-own later phases, so their absence here is not a finding.
+The requirements are {plan_path} — each phase's section for its outcome and
+constraints, and its requirements/rulings section, authoritative on intent —
+plus the slice's acceptance criteria in {verification_path} and each repo's
+conventions. Judge outcomes, not approach. The test phase verifies the
+slice end to end and the doc phase brings prose docs up to date from the
+shipped diff, both after you, so their absence is not a finding; a doc
+change that is a phase's outcome is reviewed like any other.
 
-{secrets}{review_set}{gate_line}
+{diff_block}{sweep_block}
+
+{target_line}
 {philosophy_line}{skill_line}{close_out_line}
 Write your review to {review_path} and your verdict to {verdict_path}.
 """
 
+# A later round of the cycle: the fix phases landed since the review before
+# it are its subject, the rest of the slice its context.
 REVIEWER_DELTA_PROMPT = """\
-Re-review phase P{phase_id} of slice {slice_name} on branch
-{branch}{where}. Round {prev_round} reviewed the full branch diff and found
-issues: {prev_review}. The executor's response since then is git diff
-{fix_range} — that range is this round's subject; the rest of the branch
-(git diff {merge_base}..HEAD) was reviewed last round and is context, not
-re-review scope.
+Re-review slice {slice_name}: review {prev} found issues ({prev_review}),
+and the driver appended fix phases for them. What they shipped — {subject}
+— is this round's subject; the rest of the slice was reviewed already and
+is context, not re-review scope.
 
 {round_line}
 
 Verify that {verify} actually resolved — re-open the code, do not take the
-executor's word — and review the fix commits themselves for new problems,
-including interactions with the branch code they touch. Advisory findings
-left unfixed are the protocol working, not a gap — they are in the review
-file and the close-out report; do not re-report them.{unfunded_line}
-A finding the fix round refuted — witnessed as unable to fail, per the
+fix phase's word — and review the fix commits themselves for new problems,
+including interactions with the code they touch. Advisory findings left
+unfixed are the protocol working, not a gap — they are in the review file
+and the close-out report; do not re-report them.{unfunded_line}
+A finding a fix phase refuted — witnessed as unable to fail, per the
 refutation record appended to the prior review — is settled by that
 evidence: do not re-raise it unless a fix commit invalidates the
-refutation. Ground the prior round already proved stays proved: re-derive a
-premise (live system state, another repo's behavior) only where a fix commit
-touches it. The requirements are unchanged: the phase's section in
-{plan_path} and the acceptance criteria in {verification_path}.
+refutation. Ground the prior review already proved stays proved: re-derive
+a premise (live system state, another repo's behavior) only where a fix
+commit touches it. The requirements are unchanged: {plan_path} and the
+acceptance criteria in {verification_path}.
 
-{secrets}{review_set}{gate_line}
+{diff_block}{sweep_block}
+
+{target_line}
 {philosophy_line}{skill_line}{close_out_line}
 Write your review to {review_path} and your verdict to {verdict_path}.
 """
 
-# The review set (AIWF-37), between the requirements and the gate paragraph
-# of a reviewer dispatch, built by _review_set_paragraph. A phase may commit
-# its work outside its Target — slice 036 left it as unpushed commits in
-# thirteen /work/scratch clones — and plan.md's `Review:` line names the
-# slice-folder file listing those clones and commits. The reviewer is pointed
-# at the pairs the phase added or changed; a declared set with none, and an
-# empty Target range with no set declared, are stated for the reviewer to
-# report — handed an empty diff in silence, a review reads nothing and signs
-# it off.
-REVIEW_SET_NOTE = """\
-This phase's review set lies outside its Target: plan.md's `Review:` line
-for this phase names `{path}`, and these are the clone and commit pairs it
-added or changed since the phase began — review each as part of this
-phase's diff:
+# REVIEWER_PROMPT's `{context}` from the slice's second review on: what the
+# reviews before this one read.
+REVIEW_CONTEXT_LINE = (" The slice's other phases ({reviewed}) were reviewed "
+                       "already; they are context, not review scope.")
 
-{bullets}\
+# The diff a slice review reads, as the driver wrote it (AIWF-51: a range
+# handed over as a bare `git diff` printed every removed CA key and password
+# into the reviewer's transcript before it knew what the diff held). `{rows}`
+# is one line per repo file, then a line per phase or ledger commit the
+# driver could not diff, `{held_out}` the never-print clause where a phase
+# of the subject has a `Never print:` line.
+REVIEW_DIFF_BLOCK = """\
+The driver wrote the diff out, one file per repo and a section per phase —
+`git diff --stat`, then the phase's own diff over the range it landed, and
+the commits its `Review:` file names outside its Target — with every line
+inside a `kind: Secret`'s `data:` or `stringData:` replaced by a
+`[Secret <name>: N data lines]` stub{held_out}:
+
+{rows}
+
+Read the diff from those files rather than running `git diff` over the
+ranges, and do not open a Secret's block in the files themselves (`cat`,
+`sed -n`, `git show`): its values never reach a transcript. A hunk's wider
+context comes through the redactor:
+`git -C <repo> diff -U<n> <range> -- <path> | python3 {tool} --root <repo> <range>`.
+A row naming a `Review:` line the driver could not diff is yours to settle:
+find the phase's commit (`git -C <clone> log`), review it, and say in your
+review which you took.
+
 """
 
-# A range that changes `kind: Secret` data (AIWF-51), handed to the reviewer
-# as a file the driver wrote with that data stubbed. Dispatched as a bare
-# `git diff`, slice 050's range printed every removed CA key and password
-# into the reviewer's transcript before it knew what the diff held.
+# REVIEW_DIFF_BLOCK's `{held_out}`: the paths the subject's phases mark never
+# to print, held out of the files.
+REVIEW_HELD_OUT = """, and these paths, which plan.md marks never to print,
+held out of it: {paths}. What the review needs of those comes from commands
+that print none of their content — the stat, counts, names — and the context
+command below holds them out too, with `-- . {excludes}` in place of
+`-- <path>` in their repo"""
+
+# A row of REVIEW_DIFF_BLOCK for a phase that changed nothing, in its Target
+# or through a `Review:` file: either its work is elsewhere or it delivered
+# nothing (an Ansible phase's work once sat in 13 scratch clones while its
+# Target's range was empty). A fix phase that refuted every finding it was
+# funded for changes nothing by design and gets no such row.
+REVIEW_EMPTY_ROW = ("- P{phase_id}: changed nothing in {target} and has no "
+                    "commit in a `Review:` file — report it: either its work "
+                    "is somewhere else (find it and name where) or it "
+                    "delivered nothing toward its outcome")
+
+# Closes the sweep block where the subject has commits in repos the sweep
+# did not run in — a `Review:` file's clones (AIWF-37: slice 036's reviewer
+# was told GREEN about a suite its phase never touched, and nothing about
+# the thirteen clones it had committed into).
+REVIEW_UNSWEPT_LINE = """\
+The sweep ran in the slice's Target repos alone: the driver ran no suite in
+{clones}, so their test state is unverified by the driver — say so in your
+review where it bears on a finding, and probe it with targeted runs.\
+"""
+
+# The nudge to a slice reviewer whose funded findings name no Target the
+# driver can route (`_settle_targets`).
+REVIEW_TARGET_NUDGE = """\
+Your verdict's findings {ids} name no Target of the phases you reviewed,
+so the driver cannot append the fix phase for them. Set each one's `target`
+to the `Target:` of the phase whose work it is about — one of {targets},
+as the plan writes it — and write the verdict again to {verdict_path}.
+Change nothing else.\
+"""
+
+# What a slice review's finding names, for the driver to route it to a fix
+# phase (`_route`).
+REVIEW_TARGET_LINE = """\
+Name each finding's Target in the verdict's `target`: the `Target:` of the
+phase whose work it is about, as the plan writes it — here {targets}. The
+driver appends one fix phase per Target for the findings it funds.\
+"""
+
+# The test-fixer on a red phase gate reads the phase's diff, and is handed
+# it redacted, with the phase's never-print paths held out
+# (`_review_secrets`, AIWF-51).
 REVIEW_SECRETS_NOTE = """\
 This range changes `kind: Secret` data, so the driver wrote it out with
 that data stubbed: {path} holds `git diff --stat` and then the diff for
@@ -4371,158 +4423,15 @@ reach a transcript. A hunk's wider context comes through the redactor:
 """
 
 # A phase's `Never print:` line (AIWF-51): paths the plan says never reach a
-# transcript, and the review commands' safe shape over them.
+# transcript, and the diff commands' safe shape over them.
 NEVER_PRINT_NOTE = """\
 plan.md marks {paths} never to print for this phase. Run
 `git -C {root} diff --stat <range>` first; then read the diff only filtered,
 those paths held out and the rest piped through the redactor:
 `git -C {root} diff <range> -- . {excludes} | python3 {tool} --root {root} <range>`,
-where `<range>` is {ranges}. What the review needs of those paths comes
-from commands that print none of their content: the stat, counts, names.
+where `<range>` is {ranges}. What you need of those paths comes from
+commands that print none of their content: the stat, counts, names.
 
-"""
-
-REVIEW_SET_EMPTY_RANGE = """\
-The Target's own range, `git diff {merge_base}..HEAD` in {root}, is empty:
-these pairs are the phase's work.\
-"""
-
-# The review set's lines naming more than one commit for a clone (AIWF-62,
-# slice 055), handed on as no pair: the reviewer finds the phase's commit on
-# each and says which it took.
-REVIEW_SET_AMBIGUOUS_NOTE = """\
-plan.md's `Review:` line for this phase names `{path}`, and these lines the
-phase added or changed there each name more than one commit for one clone.
-A ledger line holds one sha; the driver cannot tell which is the phase's
-commit and which a parent or a base, so it hands none of them on as a range:
-
-{bullets}
-
-Find the phase's commit on each line (`git -C <clone> log`), review it as
-part of this phase's diff, and say in your review which commit you took
-for each line.\
-"""
-
-REVIEW_SET_AMBIGUOUS_EMPTY_RANGE = """\
-The Target's own range, `git diff {merge_base}..HEAD` in {root}, is empty:
-the phase's work is what the lines above name.\
-"""
-
-REVIEW_SET_NONE_NOTE = """\
-plan.md's `Review:` line for this phase declares a review set outside its
-Target, `{path}`, and {state}; the Target's own range,
-`git diff {merge_base}..HEAD` in {root}, is {range_state}. Report it in your
-review: either the phase's work is somewhere else — find it and name where —
-or the phase delivered nothing toward its outcome.\
-"""
-
-REVIEW_EMPTY_RANGE_NOTE = """\
-`git diff {merge_base}..HEAD` in {root} is empty — the phase committed
-nothing to its Target, and plan.md declares no review set outside it (no
-`Review:` line on this phase). Report it in your review: either the phase's
-work is somewhere else — find it and name where — or the phase delivered
-nothing toward its outcome.\
-"""
-
-# Stated in every reviewer dispatch so the review does not spend turns
-# re-running the suite the driver already ran. The green claim is only made
-# when it is backed by this commit (see _gate_line) — a reviewer told "green"
-# about a different commit would be worse than one told nothing. `{gate_cmds}`
-# is the green commands, each in backticks; `{covers}` names the projects they
-# cover (GATE_COVERS_SENTENCE) — a component Target's gate also runs every
-# component its diff touches (AIWF-91: PilotApp's `Target: frontend` phase
-# committed backend code and tests, and its reviewer was told GREEN about
-# frontend's suite alone), `root` included (AIWF-154) — and is empty for a
-# whole-repo Target (a repo path, a GitHub clone) or a phase begun on an older
-# plugin. The green commands include each project's lint
-# that ran clean beside its test (AIWF-105); the paragraph says the lint is
-# clean only where one did (GATE_LINT_WORDS), and names a lint an accept
-# ruling kept from running (GATE_LINT_ACCEPTED_SENTENCE, `{accepted}`).
-GATE_GREEN_LINE = """\
-The deterministic test gate ran green on this exact commit ({green_at}):
-{gate_cmds} in {gate_repo} — with full output in {gate_log}.{covers}{accepted} The tests
-pass{lint_clause}; that is an established input to your review, not
-something to re-derive. Do not re-run {rerun_what} to confirm it.
-Targeted runs remain yours to make where they buy a finding: a single test
-you suspect is vacuous, a case the diff leaves uncovered, a mutation that
-proves a test actually catches the behavior it claims. The green says the
-tests pass, never that they are adequate.\
-"""
-
-# GATE_GREEN_LINE's `{lint_clause}` and `{rerun_what}`, by whether any lint
-# in the gate's record ran clean.
-GATE_LINT_WORDS = {True: (" and the lint is clean", "the suite or the lint"),
-                   False: ("", "the suite")}
-
-GATE_COVERS_SENTENCE = """ It covers
-{covered}: the phase's Target and every project its diff touches."""
-
-# A lint an `accept` ruling covers is not run at the phase gate (AIWF-105):
-# the green names it, so the reviewer does not read the lint as clean there.
-# `{projects}` is backticked names, joined as GATE_COVERS_SENTENCE joins them.
-GATE_LINT_ACCEPTED_SENTENCE = """ The lint of {projects} was not run:
-plan.md's `## Driver rulings` accepts its red."""
-
-# What a spec-repo phase's green says of its spec check (AIWF-68): shape, not
-# content — so the review of what the files say is still the reviewer's.
-GATE_SPEC_CHECK_SENTENCE = """ The spec check proves the shape of what
-the phase changed — whitespace, conflict markers, Markdown tables and code
-fences, JSON syntax — and nothing of what it says."""
-
-# Closes the GREEN paragraph when a project the gate took in is not green: one
-# that ran nothing, or one a gate ruling waived (AIWF-91). A red one never
-# reaches a reviewer — a red gate is a fix round.
-GATE_UNCOVERED_LINE = """\
-The gate does not cover {uncovered}: their test state is unverified by
-the driver — say so in your review where it bears on a finding, and probe
-it with targeted runs.\
-"""
-
-# Why a project in GATE_UNCOVERED_LINE is not covered, by its gate outcome.
-GATE_UNCOVERED_WHY = {
-    "nothing_ran": "defines no tests",
-    "waived": "waived by plan.md's `## Driver rulings`",
-}
-
-GATE_UNVERIFIED_LINE = """\
-No deterministic test gate is recorded green against this commit — the
-branch's test state is unverified: say so in your review where it bears on
-a finding, and probe it with targeted runs; the suite is still not yours to
-run.\
-"""
-
-# The unverified line's reason, when kc itself said why: the gate ran on this
-# commit and found nothing to run (KC_NOTHING_RAN). `{gate_cmd}` is every
-# command that ran nothing, each in backticks — the Target's and those of the
-# components its diff touches (AIWF-91).
-GATE_NOTHING_RAN_LINE = """\
-{gate_cmd} in {gate_repo} ran nothing on this exact commit ({ran_at}):
-the target defines no tests, so the branch's test state is unverified — say
-so in your review where it bears on a finding, and probe it with targeted
-runs.\
-"""
-
-# The unverified line's reason, when the operator gave it: plan.md's
-# `## Driver rulings` waives this target's gate, so the driver ran nothing.
-GATE_WAIVED_LINE = """\
-The driver did not run the test gate on this commit: plan.md's `## Driver
-rulings` waives it for {target}, naming {substitute} as the gate — {why}.
-The branch's test state is unverified by the driver: say so in your review
-where it bears on a finding, and probe it with targeted runs; the suite is
-still not yours to run.\
-"""
-
-# Closes whichever gate paragraph a reviewer dispatch carries when the phase
-# has a review set outside its Target (AIWF-37): the gate ran in the Target's
-# repo alone. Slice 036's reviewer was told GREEN about Ansible's root suite,
-# which its phase never touched, and nothing about the thirteen clones it had
-# committed into. The driver runs no suite in a review set's clones — it only
-# says that it did not.
-GATE_REVIEW_SET_LINE = """\
-That gate is {gate_repo}'s suite alone: the driver ran no suite in the
-review set's repos ({clones}), so their test state is unverified by the
-driver — say so in your review where it bears on a finding, and probe it
-with targeted runs.\
 """
 
 # The review's funding rule, the driver's own: the round and the verdict's
@@ -4533,25 +4442,26 @@ REVIEW_SEVERITIES = frozenset({"blocker", "major", "minor"})
 REVIEW_IMPACTS = frozenset({"blocking", "advisory"})
 REVIEW_ANCHORS = frozenset({"failing-test", "repro-trace", "analyzer",
                             "contradiction", "coverage-gap", "none"})
-# The bar a finding clears to fund a fix round from review round 2 on, in
-# the words the prompts, the question and the close-out entries use.
+# The bar a finding clears to fund a fix phase from round 2 on, in the
+# words the prompts, the question and the close-out entries use.
 REVIEW_BAR = ("a Blocker finding tagged blocking on an anchor other than "
               "`none`")
-# The Consequence of every close-out record of findings that merge
-# unresolved, which the tool labels `unknown` for the wrap-up to look at.
-MERGE_CONSEQUENCE = ("the findings listed above are in the merged tree as the "
-                     "reviewer left them; nothing later in the run acts on "
-                     "them.")
+# The Consequence of every close-out record of findings the slice goes on
+# with unresolved, which the tool labels `unknown` for the wrap-up to look
+# at.
+UNRESOLVED_CONSEQUENCE = ("the findings listed above are in the slice's tree "
+                          "as the reviewer left them; nothing later in the "
+                          "run acts on them.")
 
 
 class ReviewCall(NamedTuple):
-    """What a review round's verdict calls for (`review_call`). `course` is
-    `merge`, `fix` or `ask`. `funded` holds the ids a fix round is funded
-    for, empty where it resolves every finding tagged blocking, as round
-    1's does. `asked` holds the findings an ask names. `unfunded` holds the
-    findings that merge unresolved: every finding where the phase merges,
-    the rest beside `funded` or `asked` where a fix round or an ask names
-    some. `why` is the rule's own sentence, empty for a signoff and for
+    """What a slice review's verdict calls for (`review_call`). `course` is
+    `pass`, `fix` or `ask`. `funded` holds the ids fix phases are funded
+    for, empty where they resolve every finding tagged blocking, as round
+    1's do. `asked` holds the findings an ask names. `unfunded` holds the
+    findings the slice goes on with unresolved: every finding where it
+    passes, the rest beside `funded` or `asked` where fix phases or an ask
+    name some. `why` is the rule's own sentence, empty for a signoff and for
     round 1's fix."""
     course: str
     funded: tuple[str, ...] = ()
@@ -4587,7 +4497,7 @@ def review_findings(verdict: dict) -> list[dict] | None:
 
 
 def clears_review_bar(finding) -> bool:
-    """Whether a finding funds a fix round from review round 2 on: severity
+    """Whether a finding funds a fix phase from round 2 on: severity
     Blocker, impact blocking, an anchor other than `none` (REVIEW_BAR)."""
     tags = _finding_tags(finding)
     return (tags is not None and tags[0] == "blocker"
@@ -4596,29 +4506,29 @@ def clears_review_bar(finding) -> bool:
 
 def finding_ids(findings: Sequence[dict]) -> tuple[str, ...]:
     """The ids of `findings`, in order; empty where any has none, since a
-    fix round funded for some of them cannot be named."""
+    fix phase funded for some of them cannot be named."""
     ids = tuple(str(f.get("id") or "").strip() for f in findings
                 if isinstance(f, dict))
     return ids if ids and len(ids) == len(findings) and all(ids) else ()
 
 
 def review_call(round_: int, verdict: dict) -> ReviewCall:
-    """What review round `round_`'s verdict calls for, from the round and
-    the verdict alone:
+    """What round `round_` of a slice review's cycle calls for, from the
+    round and the verdict alone:
 
-    - `signoff` merges;
+    - `signoff` passes;
     - `critical`, at any round, asks the operator, naming the findings
       tagged blocking, or every finding where none is;
-    - round 1's `issues` funds a fix round for every finding tagged
+    - round 1's `issues` funds fix phases for every finding tagged
       blocking;
     - from round 2 on, findings the driver cannot read (`review_findings`)
       ask the operator; with none that clears the bar
-      (`clears_review_bar`) the phase merges; those that clear it fund a
-      fix round for themselves alone before round REVIEW_ROUND_CAP, and ask
+      (`clears_review_bar`) the review passes; those that clear it fund fix
+      phases for themselves alone before round REVIEW_ROUND_CAP, and ask
       the operator from it on."""
     outcome = verdict.get("outcome")
     if outcome == "signoff":
-        return ReviewCall("merge")
+        return ReviewCall("pass")
     listed = verdict.get("findings")
     listed = ([f for f in listed if isinstance(f, dict)]
               if isinstance(listed, list) else [])
@@ -4627,8 +4537,8 @@ def review_call(round_: int, verdict: dict) -> ReviewCall:
                  if str(f.get("impact") or "").strip().lower() == "blocking"]
         return ReviewCall("ask", asked=tuple(named or listed), why=(
             f"Review round {round_} reported `critical`: problems that put "
-            "the phase's premise or the slice in question, which a fix round "
-            "of the loop's own does not settle."))
+            "the slice or its premise in question, which a fix phase of the "
+            "loop's own does not settle."))
     if round_ <= 1:
         return ReviewCall("fix")
     findings = review_findings(verdict)
@@ -4637,23 +4547,23 @@ def review_call(round_: int, verdict: dict) -> ReviewCall:
             f"Review round {round_} reported `{outcome}` with findings the "
             "driver cannot read, each needing an id, a severity, an impact "
             "and an anchor from the reviewer's vocabulary, so it cannot tell "
-            "which of them fund a fix round."))
+            "which of them fund a fix phase."))
     cleared = tuple(f for f in findings if clears_review_bar(f))
     rest = tuple(f for f in findings if not clears_review_bar(f))
     if not cleared:
-        return ReviewCall("merge", unfunded=tuple(findings), why=(
-            f"From review round 2 on only {REVIEW_BAR} funds a fix round, "
+        return ReviewCall("pass", unfunded=tuple(findings), why=(
+            f"From review round 2 on only {REVIEW_BAR} funds a fix phase, "
             f"and none of round {round_}'s findings is one."))
     names = _join(list(finding_ids(cleared)))
     if round_ < REVIEW_ROUND_CAP:
         return ReviewCall(
             "fix", funded=finding_ids(cleared), unfunded=rest, why=(
-                f"Review round {round_} funded a fix round for {names} "
+                f"Review round {round_} funded fix phases for {names} "
                 f"alone: from round 2 on only {REVIEW_BAR} funds one, and "
                 "these findings are not."))
     return ReviewCall("ask", asked=cleared, unfunded=rest, why=(
         f"Review round {REVIEW_ROUND_CAP} is the last the loop funds a fix "
-        f"round from on its own, and round {round_}'s {names} "
+        f"phase from on its own, and round {round_}'s {names} "
         f"{'clears' if len(cleared) == 1 else 'clear'} the bar: "
         f"{REVIEW_BAR}."))
 
@@ -4662,22 +4572,23 @@ def reviewer_round_line(round_: int) -> str:
     """The reviewer's line on the round it runs: the cap, what its verdict
     sets going, and what happens at the cap."""
     if round_ > REVIEW_ROUND_CAP:
-        return (f"This is review round {round_}, past the loop's "
-                f"{REVIEW_ROUND_CAP}: the operator funded the fix round "
-                f"before it. Here too {REVIEW_BAR} goes to the operator, as "
-                "a `critical` does; without one the phase merges, the rest "
-                "recorded in the close-out report.")
-    return (f"This is review round {round_} of {REVIEW_ROUND_CAP}. Round 1's "
-            "findings tagged blocking fund a fix round; from round 2 on only "
-            f"{REVIEW_BAR} funds one, and the phase merges with the rest "
-            f"recorded in the close-out report. At round {REVIEW_ROUND_CAP} "
-            "such a finding goes to the operator instead of to a fix round, "
-            "and a `critical` goes to the operator at any round.")
+        return (f"This is review round {round_} over this work, past the "
+                f"loop's {REVIEW_ROUND_CAP}: the operator funded the fix "
+                f"round before it. Here too {REVIEW_BAR} goes to the "
+                "operator, as a `critical` does; without one the slice goes "
+                "on, the rest recorded in the close-out report.")
+    return (f"This is review round {round_} of {REVIEW_ROUND_CAP} over this "
+            "work. Round 1's findings tagged blocking fund fix phases; from "
+            f"round 2 on only {REVIEW_BAR} funds one, and the slice goes on "
+            "with the rest recorded in the close-out report. At round "
+            f"{REVIEW_ROUND_CAP} such a finding goes to the operator instead "
+            "of to a fix phase, and a `critical` goes to the operator at any "
+            "round.")
 
 
 def writer_round_line(round_: int) -> str:
-    """The review-fix writer's line on the review round it answers and what
-    happens at the cap."""
+    """The fix phase's line on the review round it answers and what happens
+    at the cap."""
     if round_ >= REVIEW_ROUND_CAP:
         past = (f", past round {REVIEW_ROUND_CAP}"
                 if round_ > REVIEW_ROUND_CAP else "")
@@ -4686,31 +4597,31 @@ def writer_round_line(round_: int) -> str:
                 f"own: {REVIEW_BAR} that the next review still finds goes to "
                 "them again.")
     return (f"Review round {REVIEW_ROUND_CAP} is the last the loop funds a "
-            f"fix round from on its own: {REVIEW_BAR} that it still finds "
+            f"fix phase from on its own: {REVIEW_BAR} that it still finds "
             "goes to the operator.")
 
 
 def writer_resolves(funded: Sequence[str]) -> str:
-    """What a review-fix writer resolves: every finding tagged blocking, or
-    the findings its round is funded for and no other."""
+    """What a fix phase resolves: every finding tagged blocking in its
+    Target, or the findings it is funded for and no other."""
     if not funded:
         return "every finding tagged blocking"
-    return (f"the findings this round is funded for, {_join(list(funded))}, "
-            "and no other. The review's other findings merge with the phase "
-            "as they stand, and the driver records them in the close-out "
-            "report")
+    return (f"the findings this phase is funded for, {_join(list(funded))}, "
+            "and no other: a finding in another Target has a fix phase of "
+            "its own, and one no phase is funded for goes on with the slice "
+            "as it stands, recorded by the driver in the close-out report")
 
 
-def delta_verify(prev_round: int, funded: Sequence[str]) -> tuple[str, str]:
-    """The delta reviewer's subject, and the line on round `prev_round`'s
-    findings its fix round was not funded for (empty where it was funded
-    for every finding tagged blocking)."""
+def delta_verify(prev: int, funded: Sequence[str]) -> tuple[str, str]:
+    """The delta reviewer's subject, and the line on review `prev`'s
+    findings its fix phases were not funded for (empty where they were
+    funded for every finding tagged blocking)."""
     if not funded:
-        return f"every round-{prev_round} finding tagged blocking is", ""
-    return (f"each round-{prev_round} finding the fix round was funded for "
+        return f"every review-{prev} finding tagged blocking is", ""
+    return (f"each review-{prev} finding the fix phases were funded for "
             f"({_join(list(funded))}) is",
-            f" Round {prev_round}'s other findings are not yours to verify "
-            "either: they merge with the phase, and the driver records them "
+            f" Review {prev}'s other findings are not yours to verify "
+            "either: they go on with the slice, and the driver records them "
             "in the close-out report.")
 
 
@@ -4723,8 +4634,8 @@ appended past the last one stops the run for the operator. Append a phase
 only for work the plan owes and no phase delivered — a requirement or
 ruling nothing carried out, an acceptance criterion with no implementing
 work to point at.
-Price it: a phase costs an executor round, a review round and the consult
-this generation forces; a close-out entry costs the operator one word.
+Price it: a phase costs an executor round, a review of its work and the
+consult this generation forces; a close-out entry costs the operator one word.
 Everything else — out of scope, advisory, in scope but not owed — goes in
 the close-out report, never a phase.\
 """,
@@ -4943,6 +4854,24 @@ pushed. A RED row above means this tree does not leave the machine as it
 stands: route the red as a finding (append the fixing phase — a red gate
 is blocking by definition), and push nothing until every gate is green.
 The same holds for any red you find after the rebase.\
+"""
+
+# The slice review's stances: the sweep it runs after is the gate paragraph
+# it reads as fact (AIWF-290). A red that would block the push goes to the
+# completion consult before any review, so a red row here is one the
+# consult has already routed.
+SWEEP_STANCE_REVIEW_GREEN = """\
+{every_row} is GREEN: those commands pass on the slice's merged tree —
+an established input, so do not re-run them to confirm it. A `nothing ran`
+row found nothing to run and proves nothing. Targeted runs remain yours
+where they buy a finding.\
+"""
+
+SWEEP_STANCE_REVIEW_RED = """\
+A RED row above was the completion consult's to route — a fixing phase, a
+flake or the operator's question — and is not a finding of yours. Every
+other row stands as fact: a GREEN row passes on the slice's merged tree,
+and needs no re-run to confirm it.\
 """
 
 # The green stances' subject — which rows the GREEN claim covers. A row a
@@ -6101,15 +6030,16 @@ QUESTION_WHY = "Follows the operator's answer to the question the run stopped on
 ACTION_WHY = "Follows what was pasted back on the action the run stopped on"
 
 # The track a stop with no phase leaves its why for, by the stage it stopped
-# in: the completion check (its sweeps and consults) or the test phase.
-BAIL_TRACKS = {"consult": "check", "test": "test"}
+# in: the slice review, the completion check (its sweeps and consults) or the
+# test phase.
+BAIL_TRACKS = {"review": "review", "consult": "check", "test": "test"}
 
 
 def review_why(verdict: dict, funded: Sequence[str] = ()) -> str:
-    """The why of the fix round a review funds: the one-line summaries of
-    the findings it is funded for (`funded`), or of every finding tagged
-    blocking where it names none, in the review's order; else the loop's
-    words for the review's outcome."""
+    """The why of the review after the fix phases a review funds: the
+    one-line summaries of the findings they are funded for (`funded`), or of
+    every finding tagged blocking where it names none, in the review's
+    order; else the loop's words for the review's outcome."""
     lines = [str(f.get("summary") or "").strip().rstrip(".")
              for f in verdict.get("findings") or []
              if isinstance(f, dict)
@@ -6735,11 +6665,11 @@ class RunLoop:
         defaults = {
             "status": "pending", "stage": None, "branch": None,
             "target": None, "executor_rounds": 0, "gate_fix_rounds": 0,
-            "review_rounds": 0, "gate_runs": 0,
+            "gate_runs": 0,
             "gate_green_commit": None, "gate_green_log": None,
             "gate_nothing_ran_commit": None, "gate_cmd": None,
             "gate_projects": None,
-            "reviewed_head": None, "landed": None, "review_set_start": None,
+            "landed": None, "review_set_start": None,
             "review_set_ambiguous_start": None,
         }
         ps = self.state["phases"].setdefault(phase_id, dict(defaults))
@@ -6756,7 +6686,8 @@ class RunLoop:
         ended; `started_at` when the round or the driver's own work began —
         a dispatched round's from its `dispatch` (`_round_facts`), which
         also gives the `model` and `effort` it ran on and, where it has
-        one, its `kind` or its consult's `site`. A row no agent produced
+        one, its `kind`, its consult's `site` or its slice review's
+        `cycle_round`. A row no agent produced
         has a null model and effort. `plugin_version` is this process's."""
         dispatch = dispatch or {}
         row = {
@@ -6766,7 +6697,7 @@ class RunLoop:
             "started_at": started_at or dispatch.get("started_at"),
             "plugin_version": self._plugin_version,
             "model": dispatch.get("model"), "effort": dispatch.get("effort"),
-            **{key: dispatch[key] for key in ("site", "kind")
+            **{key: dispatch[key] for key in ("site", "kind", "cycle_round")
                if dispatch.get(key)},
             **(extra or {}),
         }
@@ -6777,17 +6708,21 @@ class RunLoop:
     @staticmethod
     def _round_facts(role: str, kind: str | None = None,
                      site: str | None = None,
-                     record: dict | None = None) -> dict:
+                     record: dict | None = None,
+                     cycle: int | None = None) -> dict:
         """What a dispatched round's history row and in-flight record say of
         its dispatch: `started_at` (None until its first session starts),
-        the `model` and `effort` MODELS gives the role, and its `kind` or
-        `site` where it has one. A reattached round's `record` — the
-        in-flight record the interrupted round left — wins for every one it
-        holds: the round began, and was dispatched, there."""
+        the `model` and `effort` MODELS gives the role, and its `kind`,
+        `site` or `cycle_round` where it has one. A reattached round's
+        `record` — the in-flight record the interrupted round left — wins
+        for every one it holds: the round began, and was dispatched,
+        there."""
         model, effort = MODELS[role]
         facts = {"started_at": None, "model": model, "effort": effort}
-        facts.update({k: v for k, v in (("kind", kind), ("site", site)) if v})
-        for key in ("started_at", "model", "effort", "kind", "site"):
+        facts.update({k: v for k, v in (("kind", kind), ("site", site),
+                                        ("cycle_round", cycle)) if v})
+        for key in ("started_at", "model", "effort", "kind", "site",
+                    "cycle_round"):
             if (record or {}).get(key) is not None:
                 facts[key] = record[key]
         return facts
@@ -7413,13 +7348,13 @@ class RunLoop:
     def _rulings(self, text: str
                  ) -> tuple[list[tuple[Ruling, ResolvedTarget]], list[str]]:
         """(each ruling with its resolved target, structure errors) — an
-        unresolvable target is an error, as for a push hold. A `merge`
-        ruling names a phase, which `_load_plan` holds to the plan's
-        phases, and is in neither list (`_merge_ruling` reads it)."""
+        unresolvable target is an error, as for a push hold. A `proceed`
+        ruling names a slice review, not a target, and is in neither list
+        (`_proceed_ruling` reads it)."""
         rulings, errors = parse_rulings(text)
         resolved: list[tuple[Ruling, ResolvedTarget]] = []
         for ruling in rulings:
-            if ruling.kind == "merge":
+            if ruling.kind == "proceed":
                 continue
             try:
                 resolved.append((ruling, self._resolve_target(ruling.target)))
@@ -7437,26 +7372,19 @@ class RunLoop:
             return []
         return self._rulings(text)[0]
 
-    def _merge_ruling(self, phase_id: str) -> Ruling | None:
-        """The `merge` ruling for this phase as the plan stands right now,
-        if any: where its review would ask the operator, it merges instead.
-        Read at every point of use, so the answer the run-slice session
-        writes while the run sits at the question takes effect on resume."""
+    def _proceed_ruling(self, review: int) -> Ruling | None:
+        """The `proceed` ruling for slice review `review` as the plan stands
+        right now, if any: where that review would ask the operator, the
+        slice goes on with its findings recorded instead. Read at every
+        point of use, so the answer the run-slice session writes while the
+        run sits at the question takes effect on resume — and a ruling
+        written before the review ran answers it before it is asked."""
         try:
             text = self.plan_path.read_text()
         except OSError:
             return None
         return next((r for r in parse_rulings(text)[0]
-                     if r.kind == "merge" and r.phase == phase_id), None)
-
-    @staticmethod
-    def _merge_ruling_errors(text: str, phases: list) -> list[str]:
-        """A `merge` ruling naming no phase of the plan: a structure error,
-        as an unresolvable target is."""
-        ids = {p.id for p in phases}
-        return [f"driver ruling `{r.key}`: the plan has no phase {r.target}"
-                for r in parse_rulings(text)[0]
-                if r.kind == "merge" and r.phase not in ids]
+                     if r.kind == "proceed" and r.review == review), None)
 
     @staticmethod
     def _covering(rulings: list[tuple[Ruling, ResolvedTarget]], root,
@@ -7663,7 +7591,6 @@ class RunLoop:
             errors.extend(target_errors)
             errors.extend(self._push_holds(text)[1])
             errors.extend(self._rulings(text)[1])
-            errors.extend(self._merge_ruling_errors(text, phases))
             if not errors:
                 self._track_phases(phases)
                 self._sync_progress(phases)
@@ -8090,16 +8017,16 @@ class RunLoop:
     def _seed_progress(self, phases: list[Phase]) -> None:
         """The whole list as far as it is known, where the state has none —
         a fresh run, or a resume of a run started on an older plugin: each
-        phase's code and review steps in document order, done where the
-        phase is stamped, then the completion check's first gate sweep and
-        first consult, which every run takes (AIWF-199), the test phase and
-        the doc phase where the project runs them, and the wrap-up, which
-        every run reaches. A resume's closing steps follow the stage it
-        stopped in: the sweep and the consult are behind a run that took
-        one already or is past them, the test phase behind a run in the doc
-        phase, the doc writer behind its ladder's later stages, and the
-        wrap-up is where the run is from the doc gate on. A list the state
-        holds is kept as it is."""
+        phase's code step in document order, done where the phase is
+        stamped, then the completion check's first gate sweep, the first
+        slice review and the first consult, which every run takes
+        (AIWF-199), the test phase and the doc phase where the project runs
+        them, and the wrap-up, which every run reaches. A resume's closing
+        steps follow the stage it stopped in: the sweep, the review and the
+        consult are behind a run that took one already or is past them, the
+        test phase behind a run in the doc phase, the doc writer behind its
+        ladder's later stages, and the wrap-up is where the run is from the
+        doc gate on. A list the state holds is kept as it is."""
         if "progress" in self.state:
             return
         steps = []
@@ -8111,6 +8038,10 @@ class RunLoop:
         for code, label, done in (
                 ("sweep", "Gate sweep",
                  past_check or bool(self.state.get("sweep_runs"))),
+                ("review", "Slice review",
+                 past_check
+                 or bool((self.state.get("review") or {}).get("runs"))
+                 or self.state.get("run_phase") == "consult"),
                 ("consult", "Completion consult",
                  past_check or bool(self.state.get("consult_complete"))
                  or self._completion_consults() > 0)):
@@ -8508,11 +8439,13 @@ class RunLoop:
                phase_id: str | None, round_: int,
                agent: str | None = None,
                display: str | None = None, kind: str | None = None,
-               site: str | None = None) -> tuple[dict, str | None]:
+               site: str | None = None,
+               cycle: int | None = None) -> tuple[dict, str | None]:
         """Run one round; return (verdict, session_id). `_dispatch_rounds`
         does the running — this is the ruling on what came back, and the
         round's one history row. `kind` is a code-writer round's kind
-        (`spawn_executor`), `site` a consult's; both ride the row
+        (`spawn_executor`), `site` a consult's, `cycle` a slice review's
+        round over the work it reads (`_slice_review`); each rides the row
         (`_round_facts`).
 
         A round interrupted after it wrote its verdict is never re-run: the
@@ -8535,14 +8468,14 @@ class RunLoop:
             if salvaged is not None:
                 verdict, session_id = salvaged
                 returncode, duration_s, nudged, recoveries = 0, 0, False, 0
-                facts = self._round_facts(role, kind, site, record)
+                facts = self._round_facts(role, kind, site, record, cycle)
                 if session_id and self._add_conversation(session_id):
                     self._save_state()
             else:
                 (returncode, verdict, session_id, duration_s, nudged,
                  recoveries, facts) = self._dispatch_rounds(
                     role, prompt, cwd, verdict_path, phase_id, round_, agent,
-                    shown, label, kind=kind, site=site)
+                    shown, label, kind=kind, site=site, cycle=cycle)
             return self._rule_on_round(
                 role, verdict, verdict_path, cwd, phase_id, round_, label,
                 returncode, session_id, duration_s, nudged, recoveries,
@@ -8552,7 +8485,8 @@ class RunLoop:
                          verdict_path: Path, phase_id: str | None,
                          round_: int, agent: str | None, shown: str,
                          label: str, kind: str | None = None,
-                         site: str | None = None) -> tuple:
+                         site: str | None = None,
+                         cycle: int | None = None) -> tuple:
         """Drive one round to something to rule on; return (returncode,
         verdict, session_id, duration_s, nudged, recoveries, facts) — facts
         being what its history row says of the dispatch (`_round_facts`),
@@ -8572,7 +8506,7 @@ class RunLoop:
         prompt, resume_session = self._resolve_reattach(
             role, phase_id, prompt, verdict_path, label)
         facts = self._round_facts(role, kind, site,
-                                  record if resume_session else None)
+                                  record if resume_session else None, cycle)
         model, effort = MODELS[role]
 
         def _valid(v: dict | None) -> bool:
@@ -9123,7 +9057,7 @@ class RunLoop:
         check = self._spec_check_argv(target, merge_base)
         if argv is None and check is None:
             self.log(f"[P{phase_id}] no deterministic gate for "
-                     f"{target.name} — proceeding (reviewer told unverified)")
+                     f"{target.name} — proceeding unverified")
             return True, None
         ps["gate_runs"] += 1
         n = ps["gate_runs"]
@@ -9258,7 +9192,7 @@ class RunLoop:
                     ", ".join(p["project"] for p in projects
                               if p["outcome"] == "nothing_ran"))
             self.log(f"[P{phase_id}] {what} defines no tests — "
-                     "proceeding as with no gate (reviewer told unverified)")
+                     "proceeding unverified, as with no gate")
         return outcome != "red", log_path
 
     def _gate_target_verb(self, phase_id: str, argv: list[str],
@@ -9986,92 +9920,6 @@ class RunLoop:
                            "log": str(log)})
         self._save_state()
 
-    def _gate_line(self, ps: dict, head: str, target: ResolvedTarget,
-                   review_repos: list[str] | None = None) -> str:
-        """The gate paragraph in a reviewer dispatch. The green claim is made
-        ONLY when the recorded green commit is the commit under review; the
-        waiver whenever plan.md's `## Driver rulings` waives the gate; the
-        nothing-ran reason only when the gate ran nothing on it. Every other
-        case — no gate, a green or an empty run on an earlier commit — is
-        plainly unverified. A gate that ran names the repo it ran in; with a
-        review set outside the Target (`review_repos`, its distinct clones)
-        the paragraph closes on the gate being that repo's suite alone.
-
-        A component Target's gate covers the components its diff touches
-        too (AIWF-91): the green names every green command and the projects
-        they cover — a touched one `covered` among them where the Target's
-        own entry is green, the bare `kc project test` root's gate fell back
-        to having run its suite green (AIWF-154) — and closes on those the
-        gate does not cover — ran nothing, or waived — by name; the
-        nothing-ran reason names every
-        command that ran nothing. No `gate_projects` on record (a phase
-        begun on an older plugin) is the Target's command alone, as before.
-        A spec-repo phase's green names its spec check among the commands,
-        and says what the check proves (AIWF-68). Each project's lint that
-        ran clean is named beside its test (AIWF-105), and the paragraph
-        says the lint is clean only where one did; one that ran nothing is a
-        project with no lint, and is not named at all; one an accept ruling
-        kept from running is named as not run."""
-        gate_cmd = ps.get("gate_cmd") or " ".join(target.gate_argv or [])
-        projects = self._gate_projects(ps)
-        green_at = ps.get("gate_green_commit")
-        gate_log = ps.get("gate_green_log")
-        if green_at and gate_log and green_at == head:
-            green = [p for p in projects if p["outcome"] == "green"]
-            # a touched component's test the bare `kc project test` ran is
-            # covered by the Target's own entry's outcome (AIWF-154)
-            own_green = any(p["project"] == target.name for p in green)
-            # neither the spec check nor the migration check is a project,
-            # and only a component Target's gate takes in the projects its
-            # diff touches
-            covered = [p["project"] for p in projects
-                       if (p["outcome"] == "green"
-                           or (p["outcome"] == "covered" and own_green))
-                       and p["project"] not in (SPEC_CHECK_NAME,
-                                                MIGRATION_CHECK_NAME)]
-            covers = (GATE_COVERS_SENTENCE.format(covered=", ".join(covered))
-                      if covered and self._gates_touched(target) else "")
-            if any(p["project"] == SPEC_CHECK_NAME for p in green):
-                covers = GATE_SPEC_CHECK_SENTENCE + covers
-            lints = {p["project"]: p["lint"]["outcome"] for p in projects
-                     if p.get("lint")}
-            accepted = [f"`{name}`" for name, o in lints.items()
-                        if o == "accepted"]
-            lint_clause, rerun_what = GATE_LINT_WORDS["green" in lints.values()]
-            line = GATE_GREEN_LINE.format(
-                green_at=green_at[:12],
-                gate_cmds=_ticked([cmd for p in projects
-                                   for cmd, o in gate_entry_cmds(p)
-                                   if o == "green"] or [gate_cmd]),
-                covers=covers,
-                accepted=(GATE_LINT_ACCEPTED_SENTENCE.format(
-                    projects=", ".join(accepted)) if accepted else ""),
-                lint_clause=lint_clause, rerun_what=rerun_what,
-                gate_repo=target.gate_cwd, gate_log=gate_log)
-            uncovered = [f"{p['project']} ({GATE_UNCOVERED_WHY[p['outcome']]})"
-                         for p in projects
-                         if p["outcome"] in GATE_UNCOVERED_WHY]
-            if green and uncovered:
-                line += "\n" + GATE_UNCOVERED_LINE.format(
-                    uncovered=", ".join(uncovered))
-        elif (ruling := self._gate_ruling(target)) is not None:
-            line = GATE_WAIVED_LINE.format(
-                target=target.name, why=ruling.why,
-                substitute=(f"`{ruling.substitute}`" if ruling.substitute
-                            else "no substitute"))
-        elif target.gate_argv and ps.get("gate_nothing_ran_commit") == head:
-            empty = [p["cmd"] for p in projects
-                     if p["outcome"] == "nothing_ran"]
-            line = GATE_NOTHING_RAN_LINE.format(
-                gate_cmd=_ticked(empty or [gate_cmd]),
-                gate_repo=target.gate_cwd, ran_at=head[:12])
-        else:
-            line = GATE_UNVERIFIED_LINE
-        if review_repos:
-            line += "\n" + GATE_REVIEW_SET_LINE.format(
-                gate_repo=target.gate_cwd, clones=", ".join(review_repos))
-        return line
-
     @staticmethod
     def _gate_projects(ps: dict) -> list[dict]:
         """The projects the phase's last gate run took in (`gate_projects`),
@@ -10149,109 +9997,26 @@ class RunLoop:
                 and isinstance(e[0], str) and isinstance(e[1], list)
                 and all(isinstance(sha, str) for sha in e[1])}
 
-    def _range_empty(self, merge_base: str, root: Path) -> bool:
-        """Whether the phase's Target range changes nothing — trees compared,
-        not commits, so a range whose commits net to nothing is empty too.
-        A tree git cannot name reads as not empty: the flag is raised only
-        on evidence."""
-        base = self.git("rev-parse", f"{merge_base}^{{tree}}", root=root,
-                        check=False)
-        head = self.git("rev-parse", "HEAD^{tree}", root=root, check=False)
-        return bool(base) and base == head
-
-    def _review_set_paragraph(self, phase: Phase, ps: dict,
-                              target: ResolvedTarget,
-                              merge_base: str) -> tuple[str, list[str]]:
-        """The review-set paragraph of a reviewer dispatch — ending in its
-        blank line, or empty — and the review set's distinct clones, for the
-        gate line. A phase declaring `Review:` is pointed at the pairs its
-        file gained since the phase began (`review_set_start`); a declared
-        set with none, and an undeclared phase whose Target range is empty,
-        are stated for the reviewer to report. The lines it gained naming
-        more than one commit for a clone are handed on as no pair: the
-        reviewer is shown them to find the phase's commit, and their clones
-        join the gate line's. An undeclared phase with work on its Target
-        gets nothing: its dispatch is the one it always was. The range is
-        the phase's working tree's — its worktree's, for a shared repo,
-        whose own HEAD is the base."""
-        root = target.work_root
-        empty = self._range_empty(merge_base, root)
-        if phase.review is None:
-            if not empty:
-                return "", []
-            self.log(f"[P{phase.id}] reviewer told: Target range empty, no "
-                     "review set declared")
-            return REVIEW_EMPTY_RANGE_NOTE.format(
-                merge_base=merge_base, root=root) + "\n\n", []
-        path = self.slice_dir / phase.review
-        listed, ambiguous = self._review_set_now(phase) or ([], [])
-        start = self._review_set_start(ps)
-        pairs = [pair for pair in listed if pair not in start]
-        start_unclear = self._review_set_ambiguous_start(ps)
-        unclear = [line for line in ambiguous if line not in start_unclear]
-        range_note = ", Target range empty" if empty else ""
-        if not pairs and not unclear:
-            missing = not path.exists()
-            self.log(f"[P{phase.id}] reviewer told: review set "
-                     f"{phase.review} "
-                     f"{'does not exist' if missing else 'has no new pair'}"
-                     f"{range_note}")
-            return REVIEW_SET_NONE_NOTE.format(
-                path=path, merge_base=merge_base, root=root,
-                state=("that file does not exist" if missing else
-                       "it holds no clone and commit pair this phase added "
-                       "or changed"),
-                range_state="empty too" if empty else "not empty",
-            ) + "\n\n", []
-        paragraphs: list[str] = []
-        if pairs:
-            self.log(f"[P{phase.id}] reviewer told: review set of "
-                     f"{len(pairs)} pair(s) from {phase.review}{range_note}")
-            paragraphs.append(REVIEW_SET_NOTE.format(
-                path=path, bullets="\n".join(
-                    f"- `git -C {clone} show {sha}`"
-                    for clone, sha in pairs)))
-        if unclear:
-            self.log(f"[P{phase.id}] reviewer told: {phase.review} has "
-                     f"{len(unclear)} line(s) naming more than one commit: "
-                     + "; ".join(f"{clone} ({', '.join(shas)})"
-                                 for clone, shas in unclear)
-                     + ("" if pairs else range_note))
-            paragraphs.append(REVIEW_SET_AMBIGUOUS_NOTE.format(
-                path=path, bullets="\n".join(
-                    f"- `{clone}`: " + ", ".join(f"`{sha}`" for sha in shas)
-                    for clone, shas in unclear)))
-        if empty:
-            paragraphs.append(
-                (REVIEW_SET_AMBIGUOUS_EMPTY_RANGE if unclear
-                 else REVIEW_SET_EMPTY_RANGE).format(
-                    merge_base=merge_base, root=root))
-        clones = [c for c, _ in pairs] + [c for c, _ in unclear]
-        return "\n\n".join(paragraphs) + "\n\n", list(dict.fromkeys(clones))
-
     def _review_secrets(self, phase: Phase, outputs: Path, r: int,
                         root: Path, ranges: list[tuple[str, str]],
-                        stem: str = "review", who: str = "reviewer") -> str:
-        """The Secret and never-print paragraphs of a reviewer dispatch
-        (AIWF-51) — each ending in its blank line — or empty. `ranges` are
-        the ones the prompt names, in its order: the branch, or a delta
-        round's fix range and then the branch. The gate's test-fixer, which
-        reads the phase's diff too, is handed the same (`stem` and `who`
-        name its file and it).
+                        stem: str = "gate_fixer",
+                        who: str = "test-fixer") -> str:
+        """The Secret and never-print paragraphs of the gate's test-fixer
+        dispatch, which reads the phase's diff (AIWF-51) — each ending in
+        its blank line — or empty. `ranges` is the phase's range.
 
-        A range that changes Secret data is written out redacted, a section
-        per range, to `<stem>_r<N>.diff` beside the round's review, and the
-        reviewer reads that instead of running `git diff` — which would
-        print the values before it knew what the diff held. Telling costs a
-        `--name-only` per range: only a range touching a file the redactor
-        examines is diffed and redacted, so a range of code alone costs
-        nothing more. `--no-renames` names both ends of a rename, so a
-        manifest renamed to a suffix the redactor skips is still seen. The
-        phase's never-print paths are held out of every diff the driver
-        takes — not of the stats, whose names are fine to show — and the
-        reviewer is given the commands that print none of their content. A
-        range the redactor cannot redact stops the run here, before the
-        reviewer is spawned."""
+        A range that changes Secret data is written out redacted to
+        `<stem>_r<N>.diff` beside the round's files, and the fixer reads
+        that instead of running `git diff` — which would print the values
+        before it knew what the diff held. Telling costs a `--name-only`:
+        only a range touching a file the redactor examines is diffed and
+        redacted, so a range of code alone costs nothing more.
+        `--no-renames` names both ends of a rename, so a manifest renamed
+        to a suffix the redactor skips is still seen. The phase's
+        never-print paths are held out of every diff the driver takes — not
+        of the stats, whose names are fine to show — and the fixer is given
+        the commands that print none of their content. A range the redactor
+        cannot redact stops the run here, before the fixer is spawned."""
         never = phase.never_print or []
         excludes = [f":(exclude){p}" for p in never]
         spec = ["--", ".", *excludes] if excludes else []
@@ -10267,12 +10032,7 @@ class RunLoop:
                     self.git_raw("diff", f"{base}..{head}", *spec, root=root),
                     base, head, root, phase.id)
                 stubbed += count
-        if len(ranges) == 1:
-            named = f"`{ranges[0][0]}..{ranges[0][1]}`"
-        else:
-            (fix_base, fix_head), (base, head) = ranges
-            named = (f"the fix range `{fix_base}..{fix_head}` and then the "
-                     f"whole branch `{base}..{head}`")
+        named = " and ".join(f"`{base}..{head}`" for base, head in ranges)
         tool = TOOLS_DIR / "redact_secrets.py"
         notes = ""
         if stubbed:
@@ -10474,15 +10234,10 @@ class RunLoop:
     @staticmethod
     def _recorded_commits(ps: dict) -> list[str]:
         """Every commit the driver itself vouched for on this phase's branch:
-        the head the last review read and the gate's last green. A target with
-        no deterministic gate records only the former, a phase with no review
-        yet only the latter, and a fix round that has re-gated but not yet
-        been re-reviewed carries both."""
-        out: list[str] = []
-        for sha in (ps.get("reviewed_head"), ps.get("gate_green_commit")):
-            if sha and sha not in out:
-                out.append(sha)
-        return out
+        the gate's last green. A target with no deterministic gate records
+        none."""
+        sha = ps.get("gate_green_commit")
+        return [sha] if sha else []
 
     def _landed(self) -> tuple[list[tuple[str, dict]], list[str]]:
         """Every merged phase's landed range — (id, {root, base, head}) in
@@ -10552,15 +10307,15 @@ class RunLoop:
                     "Check that no second driver is on this slice (each "
                     "holds run.lock), then either restore the branch or "
                     "clear the phase's record in state.json (status, stage, "
-                    "gate_green_commit, reviewed_head) to run it again from "
-                    "the executor.")
+                    "gate_green_commit) to run it again from the "
+                    "executor.")
 
     def _assert_record_still_on(self, phase_id: str, ps: dict, root: Path,
                                 branch: str) -> None:
         """Every round hands back onto the branch its predecessors built. A
         session that rebuilt that branch — or a second driver that did —
         leaves the record pointing at a commit the tip no longer carries, and
-        the next round would gate and review a tree missing the earlier
+        the next round would gate and merge a tree missing the earlier
         rounds' work — unless the driver itself asked for the rewrite
         (`_take_requested_rebase`)."""
         missing = [sha for sha in self._recorded_commits(ps)
@@ -10580,11 +10335,10 @@ class RunLoop:
         Doing as asked rewrites every commit on the record, so without the
         mark the resume would call the branch lost work — and both remedies
         that offers are lossy: restoring the branch undoes the rebase, and
-        clearing the record throws away a finished review (one was a signoff
-        four rounds in). With the mark, a branch that now carries the base's
-        tip is the rebase: `reviewed_head` follows it, and `reviewed_base`
-        with it, and the gate's green is dropped, the move a clean rebase
-        makes in `_rebase_onto_moved_base` (the merge stage re-gates).
+        clearing the record throws away the phase's finished work. With the
+        mark, a branch that now carries the base's tip is the rebase: the
+        gate's green is dropped, the move a clean rebase makes in
+        `_rebase_onto_moved_base` (the merge stage re-gates).
         Which commits the rebase kept is not checked — the operator was
         asked to carry the phase across, and the re-run gate is the proof
         the driver has. A branch still short of the tip is the same request,
@@ -10600,23 +10354,14 @@ class RunLoop:
                         f"for: {base} in {root} moved under {branch}, and "
                         f"the branch still does not carry {base}'s tip. "
                         f"Rebase {branch} onto {base} (or merge {base} into "
-                        "it), then resume — the review stands and the gate "
-                        "re-runs.")
+                        "it), then resume — the gate re-runs.")
         new_head = self.git("rev-parse", branch, root=root)
-        if ps.get("reviewed_head"):
-            # the review's base follows as its head does (AIWF-104): the
-            # review stands, so the base moved by the rebase asked for does
-            # not make the next review round read the whole range again
-            ps["reviewed_head"] = new_head
-            ps["reviewed_base"] = self._merge_base(phase_id, root, base,
-                                                   branch, quiet=True)
         ps["gate_green_commit"] = None
         ps.pop("rebase_requested", None)
         self._save_state()
         old = str(req.get("from") or "?") if isinstance(req, dict) else "?"
         self.log(f"[P{phase_id}] branch rebased by hand as the driver asked "
-                 f"({old[:12]} → {new_head[:12]}); the review stands, the "
-                 "gate re-runs")
+                 f"({old[:12]} → {new_head[:12]}); the gate re-runs")
         return True
 
     def _reconcile_branch(self, phase_id: str, ps: dict, root: Path,
@@ -10746,6 +10491,8 @@ class RunLoop:
     def _run_phase(self, phase: Phase) -> None:
         phase_id = phase.id
         ps = self._phase_state(phase_id)
+        if ps.get("stage") == "review":
+            self._merge_at_gate(phase_id, ps)
         target = self._resolve_target(phase.target, creates=phase.creates)
         self._report_scratch_clone(target)
         self._refuse_ungated_github(phase_id, target,
@@ -10809,7 +10556,7 @@ class RunLoop:
             else:
                 ps.pop("origin_taken", None)
             # What the phase's review set held before the phase did anything:
-            # the reviewer is pointed at the pairs, and the lines naming more
+            # the slice review reads the pairs, and the lines naming more
             # than one commit, the phase adds or changes.
             if phase.review is None:
                 ps["review_set_start"] = None
@@ -10830,18 +10577,16 @@ class RunLoop:
         def spawn_executor(build_prompt, kind: str) -> dict:
             """build_prompt(verdict_path) → prompt, to which the phase digest
             is appended; `kind` is the round's on its history row — `first`
-            (the phase's opening prompt), `gate-fix`, `review-fix`, or
-            `ruling` (the writer round after the operator ruled on its
-            question in review, or funded one further fix round on the
-            driver's own review question). Every round is a fresh session —
-            fix rounds read their inputs from the digest, the plan and the
-            durable outputs dir, never from the prior round's context. A round a crash
-            interrupted keeps its number: the in-flight record banked it.
-            What a resume set aside rides the first round after it, and is
-            dropped from the state only once that round's session returns:
-            a run that dies mid-dispatch hands it to the next one. A `done`
-            round's handover is kept on the phase for the test-fixer
-            (`_keep_handover`)."""
+            (a phase's opening prompt), `review-fix` (the opening prompt of
+            a fix phase the slice review appended) or `gate-fix`. Every
+            round is a fresh session — fix rounds read their inputs from the
+            digest, the plan and the durable outputs dir, never from the
+            prior round's context. A round a crash interrupted keeps its
+            number: the in-flight record banked it. What a resume set aside
+            rides the first round after it, and is dropped from the state
+            only once that round's session returns: a run that dies
+            mid-dispatch hands it to the next one. A `done` round's handover
+            is kept on the phase for the test-fixer (`_keep_handover`)."""
             pending = self._reattach_round("code-writer", phase_id)
             if pending is None:
                 ps["executor_rounds"] += 1
@@ -10874,19 +10619,29 @@ class RunLoop:
             return verdict
 
         # ---- executor stage ----
-        # Every code-writer dispatch, the gate loop's and review loop's every
-        # pass and the merge each re-take the merge base (`_merge_base`): a
-        # writer may have moved it since the last read.
+        # Every code-writer dispatch, the gate loop's every pass and the
+        # merge each re-take the merge base (`_merge_base`): a writer may
+        # have moved it since the last read. A fix phase the slice review
+        # appended opens on the review-fix contract (`_fix_phase`).
         if ps["stage"] == "executor":
             gate_hint = self._gate_hint(
                 target, self._merge_base(phase_id, root, base, branch))
-            spawn_executor(lambda vp: EXECUTOR_PROMPT.format(
-                phase_id=phase_id, plan_path=self.plan_path,
-                slice_name=self.slice_name, target=phase.target,
-                branch=branch, where=where, gate_hint=gate_hint,
-                verdict_path=vp,
-                pointers=self._pointers(target, phase_id)), "first")
-            self._after_session_plan_check()
+            fix = self._fix_phase(phase_id)
+            if fix is None:
+                spawn_executor(lambda vp: EXECUTOR_PROMPT.format(
+                    phase_id=phase_id, plan_path=self.plan_path,
+                    slice_name=self.slice_name, target=phase.target,
+                    branch=branch, where=where, gate_hint=gate_hint,
+                    verdict_path=vp,
+                    pointers=self._pointers(target, phase_id)), "first")
+                self._after_session_plan_check()
+            else:
+                verdict = spawn_executor(
+                    lambda vp: self._review_fix_prompt(
+                        phase_id, fix, target, branch, where, gate_hint, vp),
+                    "review-fix")
+                self._after_session_plan_check()
+                self._handle_refutations(phase_id, fix, verdict)
             ps["stage"] = "gate"
             self._save_state()
 
@@ -10894,61 +10649,6 @@ class RunLoop:
         if ps["stage"] == "gate":
             self._gate_until_green(phase, ps, outputs, target, base, branch,
                                    where, spawn_executor)
-            ps["stage"] = "review"
-            self._save_state()
-
-        # ---- operator-answered writer question → writer-direct resume ----
-        # A writer that bailed with a question mid-review resumes into a
-        # writer round, not a review of the unchanged branch: job 3 wrote
-        # the ruling into the plan's requirements/rulings, and the driver
-        # tags the round's review report so the fix round carries both. A
-        # writer's `action` resumes the same way, what was pasted back with
-        # its Done the ruling.
-        if ps["stage"] == "review" and (ps.get("operator_question")
-                                        or ps.get("run_action")):
-            action = ps.pop("run_action", None)
-            question = ps.pop("operator_question", None)
-            r = ps["review_rounds"]
-            tag = (RUN_ACTION_TAG.format(round=r, action=action) if action
-                   else OPERATOR_RULING_TAG.format(round=r, question=question))
-            review_path = outputs / f"code_review_r{r}.md"
-            self._save_state()
-            if r and review_path.exists():
-                review_path.write_text(review_path.read_text() + tag)
-                self.log(f"[P{phase_id}] "
-                         + ("the action's paste-back" if action
-                            else "operator ruling")
-                         + f" tagged onto {review_path.name}; dispatching "
-                         "the writer")
-                merge_base = self._merge_base(phase_id, root, base, branch)
-                gate_hint = self._gate_hint(target, merge_base)
-                funded = self._funded_ids(ps, r)
-                fix_verdict = spawn_executor(
-                    lambda vp, _r=r: self._review_fix_prompt(
-                        phase_id, target, outputs, branch, where, merge_base,
-                        gate_hint, _r, funded, vp),
-                    "ruling")
-                self._after_session_plan_check()
-                self._handle_refutations(outputs, phase_id, r, fix_verdict)
-                self._gate_until_green(phase, ps, outputs, target, base,
-                                       branch, where, spawn_executor)
-
-        # ---- the driver's own review question, answered ----
-        # The run asked the operator after a review round (`review_call`'s
-        # `ask`), and the resume acts on the answer without reviewing that
-        # round again: a `merge P<id>` line under the plan's `## Driver
-        # rulings` merges the phase with the round's findings recorded;
-        # without one the answer is one further fix round, its words in the
-        # plan's requirements/rulings for the writer, and the review goes on
-        # at the next round. A slice the operator stopped is not resumed.
-        if ps["stage"] == "review" and ps.get("review_question"):
-            self._answer_review_question(phase, ps, outputs, target, base,
-                                         branch, where, spawn_executor)
-
-        # ---- review loop ----
-        if ps["stage"] == "review":
-            self._review_loop(phase, ps, outputs, target, base, branch, where,
-                              spawn_executor)
             ps["stage"] = "merging"
             self._save_state()
 
@@ -11338,15 +11038,15 @@ class RunLoop:
     def _rebase_onto_moved_base(self, phase_id: str, ps: dict, root: Path,
                                 base: str, branch: str,
                                 behind: str) -> str:
-        """Rebase a reviewed phase branch onto a base that moved under it,
-        and return the branch's new merge base.
+        """Rebase a gated phase branch onto a base that moved under it, and
+        return the branch's new merge base.
 
         A repo of this environment's own merges by `checkout <base>` +
         `merge --ff-only` (a shared repo's phase merges instead —
         `_merge_shared`), so a parallel session landing on the base between
-        the review and the merge makes the fast-forward impossible. Rebasing
-        by hand afterwards is worse: `reviewed_head` and
-        `gate_green_commit` then sit on neither branch nor base, which the
+        the gate and the merge makes the fast-forward impossible. Rebasing
+        by hand afterwards is worse: `gate_green_commit` then sits on
+        neither branch nor base, which the
         resume reads as lost work and the operator resolves by editing
         state.json. Done here, the driver repoints its own record — after
         proving the deliverable survived, by diffing the phase's range before
@@ -11385,7 +11085,7 @@ class RunLoop:
                         f"{branch}, and the branch does not rebase onto it "
                         "cleanly — rebase or merge it yourself, then "
                         "resume; the resume takes the rewritten branch as "
-                        "reviewed and re-runs the gate") from None
+                        "the phase's and re-runs the gate") from None
         new_head = self.git("rev-parse", "HEAD", root=root)
         if deliverable(base, new_head) != before:
             request_rebase()
@@ -11393,16 +11093,13 @@ class RunLoop:
                 "blocked", phase=phase_id,
                 details=f"rebasing {branch} onto the moved {base} changed "
                         "the phase's diff — the branch is left rebased on "
-                        f"{new_head[:12]}; review it, then resume — the "
-                        "resume takes the branch as it then stands as "
-                        "reviewed and re-runs the gate")
+                        f"{new_head[:12]}; check it, then resume — the "
+                        "resume takes the branch as it then stands as the "
+                        "phase's and re-runs the gate")
         # the driver's own move of the merge base, which its line below
-        # narrates — and which the review's base follows as its head does
+        # narrates
         merge_base = self._merge_base(phase_id, root, base, branch,
                                       quiet=True)
-        if ps.get("reviewed_head"):
-            ps["reviewed_head"] = new_head
-            ps["reviewed_base"] = merge_base
         ps["gate_green_commit"] = None
         self._save_state()
         self.log(f"[P{phase_id}] {base} moved by {behind} commit(s) under "
@@ -11417,16 +11114,8 @@ class RunLoop:
         Anything else proceeds. The doc-writer has no `action` (VERDICTS)."""
         outcome = verdict["outcome"]
         if outcome in ("question", "action"):
-            # A review-stage writer question or action marks the phase so
-            # the resume goes straight back to a writer round with the
-            # ruling or the paste-back — executor- and gate-stage resumes
-            # re-dispatch a writer anyway.
-            ps = self.state["phases"].get(phase_id)
-            if ps is not None and ps.get("stage") == "review":
-                key = "operator_question" if outcome == "question" \
-                    else "run_action"
-                ps[key] = verdict.get("summary", "")
-                self._save_state()
+            # The resume re-dispatches a writer at the phase's stage, the
+            # ruling or the paste-back in the plan's requirements/rulings.
             # The renders it lists go with its document (AIWF-167); the doc
             # phase's writer, with no phase, attaches none.
             renders: list[str] = []
@@ -12066,173 +11755,648 @@ class RunLoop:
                            for b in given.get("breaks") or ()]}
         self._save_state()
 
-    def _review_loop(self, phase: Phase, ps: dict, outputs: Path,
-                     target: ResolvedTarget, base: str, branch: str,
-                     where: str, spawn_executor) -> None:
-        """Review rounds until the phase merges — a signoff, a round whose
-        findings fund no fix round (`review_call`), a `merge` ruling where
-        the round would ask, or a fix round that refuted every finding it
-        was funded for — or until a round asks the operator (exit 4).
+    # -- the slice review (AIWF-290) -------------------------------------------
+    #
+    # One review of the whole slice at the loop's tail, in place of one per
+    # phase: the reviewer reads every phase no review has read yet, against
+    # the plan, verification.json and the repos' conventions, with the
+    # sweep's report as the gate's fact. The funding rule is the driver's
+    # (`review_call`); a funded finding becomes a fix phase the driver
+    # appends, one per Target, gated and merged like any phase, and the next
+    # review reads what those phases shipped.
 
-        Every pass re-takes the merge base first (`_merge_base`, AIWF-104),
-        and the round's reviewer prompt, review set, secrets, gate line and
-        the fix round it funds all read that one. A round is a delta review
-        of the fix range only while the merge base has stood still since
-        the last review (`reviewed_base`, banked beside `reviewed_head`): a
-        branch rebased onto a moved base, or merged with it, rewrote every
-        commit the last round read, so the round reads the whole range
-        again. A phase begun before the base was banked has none, and is
-        read as it always was."""
-        phase_id = phase.id
-        root = target.work_root
-        while True:
-            # The round number is proposed here and only BANKED once the
-            # round actually produced a review. A round that died — blocked,
-            # protocol failure, a session-limit window — funds nothing and
-            # reviewed nothing.
-            pending = self._reattach_round("code-reviewer", phase_id)
-            r = ps["review_rounds"] + 1 if pending is None else pending
-            merge_base = self._merge_base(phase_id, target.git_root, base,
-                                          branch)
-            head = self.git("rev-parse", "HEAD", root=root)
-            prev_head = ps.get("reviewed_head")
-            prev_base = ps.get("reviewed_base")
-            review_set, review_repos = self._review_set_paragraph(
-                phase, ps, target, merge_base)
-            gate_line = self._gate_line(ps, head, target, review_repos)
-            delta = bool(r > 1 and prev_head and prev_head != head)
-            if delta and prev_base and prev_base != merge_base:
-                delta = False
-                self.log(f"[P{phase_id}] review round {r} reads the whole "
-                         f"range — the merge base moved since round {r - 1} "
-                         f"({prev_base[:12]} → {merge_base[:12]})")
-            secrets = self._review_secrets(
-                phase, outputs, r, root,
-                [(prev_head, head), (merge_base, head)] if delta
-                else [(merge_base, head)])
-            review_path = outputs / f"code_review_r{r}.md"
-            verdict_path = outputs / f"review_result_r{r}.json"
-            if delta:
-                verify, unfunded_line = delta_verify(
-                    r - 1, self._funded_ids(ps, r - 1))
-                prompt = REVIEWER_DELTA_PROMPT.format(
-                    phase_id=phase_id, slice_name=self.slice_name,
-                    round_line=reviewer_round_line(r), prev_round=r - 1,
-                    verify=verify, unfunded_line=unfunded_line,
-                    branch=branch, where=where,
-                    merge_base=merge_base, fix_range=f"{prev_head}..HEAD",
-                    prev_review=outputs / f"code_review_r{r - 1}.md",
-                    plan_path=self.plan_path,
-                    verification_path=self.verification_path,
-                    review_path=review_path, verdict_path=verdict_path,
-                    secrets=secrets, review_set=review_set,
-                    gate_line=gate_line,
-                    philosophy_line=self._philosophy_line(),
-                    skill_line=self._skill_line(phase_id),
-                    close_out_line=self._close_out_line(relabel=True),
-                )
-            else:
-                prompt = REVIEWER_PROMPT.format(
-                    phase_id=phase_id, slice_name=self.slice_name,
-                    round_line=reviewer_round_line(r), merge_base=merge_base,
-                    branch=branch, where=where, plan_path=self.plan_path,
-                    verification_path=self.verification_path,
-                    review_path=review_path, verdict_path=verdict_path,
-                    secrets=secrets, review_set=review_set,
-                    gate_line=gate_line,
-                    philosophy_line=self._philosophy_line(),
-                    skill_line=self._skill_line(phase_id),
-                    close_out_line=self._close_out_line(relabel=True),
-                )
-            # The funding decision after the round, and the merge with its
-            # rebase and re-gate, are the round's step too.
-            self._progress_start(
-                "review", r,
-                f"P{phase_id} · review" + (f" {r}" if r >= 2 else ""),
-                phase_id, track=f"P{phase_id}", after="code")
-            verdict, _ = self._spawn(
-                "code-reviewer", prompt, self.repo_root, verdict_path,
-                phase_id, r, agent="code-reviewer",
-            )
-            if verdict["outcome"] == "blocked" \
-                    or verdict.get("_protocol_failure"):
-                raise Bailout("blocked", phase=phase_id,
-                              details=verdict.get("summary", ""))
-            # A real verdict: this round is spent, and its HEAD is what the
-            # next round's fix range is measured against — while its merge
-            # base stands.
-            ps["review_rounds"] = r
-            ps["reviewed_head"] = head
-            ps["reviewed_base"] = merge_base
+    @property
+    def review_dir(self) -> Path:
+        return self.slice_dir / "review"
+
+    def _review_state(self) -> dict:
+        """state.json's `review`: the slice review's record. Made where the
+        state has none — a fresh run, or a resume of a run begun on a plugin
+        that reviewed per phase, whose merged phases with a review round on
+        record were reviewed already and are taken as read."""
+        rv = self.state.get("review")
+        if not isinstance(rv, dict):
+            rv = self.state["review"] = {
+                "runs": 0, "cycle": 0, "round": 0,
+                "reviewed": [pid for pid, ps in self.state["phases"].items()
+                             if ps.get("status") == "merged"
+                             and (ps.get("review_rounds") or 0) >= 1],
+                "fix_phases": {}, "unfunded": [], "question": None}
             self._save_state()
-            # The funding decision is the driver's rule, read off the round
-            # and the verdict's findings: no session is asked.
-            call = review_call(r, verdict)
-            if call.course == "ask":
-                if self._merge_ruled(phase_id, ps, outputs, r, verdict, call):
-                    return
-                self._ask_review(phase_id, ps, outputs, r, verdict, call)
-            if call.course == "merge":
-                if call.unfunded:
-                    self._report_unresolved(
-                        phase_id, outputs, r, verdict.get("outcome"),
-                        call.unfunded, call.why,
-                        self._rule_provenance(phase_id, r))
-                self._report_unfunded(phase_id, ps, outputs)
-                if call.why:
-                    self.log(f"[P{phase_id}] review round {r} funds no fix "
-                             f"round — {call.why}")
-                return
-            self._fund(ps, r, verdict.get("outcome"), call.funded,
-                       call.unfunded, call.why)
-            if call.funded:
-                self.log(f"[P{phase_id}] review round {r} funds a fix round "
-                         f"for {_join(list(call.funded))} alone")
-            self._why_next(f"P{phase_id}", review_why(verdict, call.funded))
-            hint = self._gate_hint(target, merge_base)
-            fix_verdict = spawn_executor(
-                lambda vp, _r=r, _mb=merge_base, _hint=hint,
-                _funded=call.funded: self._review_fix_prompt(
-                    phase_id, target, outputs, branch, where, _mb, _hint, _r,
-                    _funded, vp),
-                "review-fix")
-            self._after_session_plan_check()
-            refuted = self._handle_refutations(outputs, phase_id, r,
-                                               fix_verdict)
-            self._gate_until_green(phase, ps, outputs, target, base, branch,
-                                   where, spawn_executor)
-            if self._refutation_settles_review(verdict, refuted, ps, root,
-                                               call.funded):
-                self.log(f"[P{phase_id}] every finding the fix round after "
-                         f"review round {r} was funded for was refuted with "
-                         "no code change — review settled")
-                self._report_unfunded(phase_id, ps, outputs)
-                return
+        return rv
 
-    def _handle_refutations(self, outputs: Path, phase_id: str, r: int,
-                            fix_verdict: dict) -> set[str]:
-        """The refuted-verdict path: a blocking finding the fix round could
-        not make fail is recorded onto the round's review file, where the
-        next round's reviewer reads it, and entered in the close-out report
-        with its refutation evidence for the operator. Returns the refuted
-        finding ids."""
-        entries = fix_verdict.get("refuted")
+    def _unreviewed(self) -> list[str]:
+        """The merged phases no slice review has read, in the order the
+        phases first ran."""
+        reviewed = set(self._review_state()["reviewed"])
+        return [pid for pid, ps in self.state["phases"].items()
+                if ps.get("status") == "merged" and pid not in reviewed]
+
+    def _fix_phase(self, phase_id: str) -> dict | None:
+        """The record of a fix phase the slice review appended, None for any
+        other phase."""
+        rv = self.state.get("review")
+        fixes = rv.get("fix_phases") if isinstance(rv, dict) else None
+        fix = fixes.get(phase_id) if isinstance(fixes, dict) else None
+        return fix if isinstance(fix, dict) else None
+
+    def _merge_at_gate(self, phase_id: str, ps: dict) -> None:
+        """A phase a plugin before 0.10.145 left in its per-phase review: its
+        gate was green, so it goes on to its merge — which re-gates a head
+        the green does not cover — and the slice review reads it at the
+        tail. The round's leftovers are dropped, and so is a session of its
+        that a crash interrupted: the stage it ran in is gone."""
+        for key in ("reviewed_head", "reviewed_base", "review_question",
+                    "operator_question", "run_action", "funded", "unfunded"):
+            ps.pop(key, None)
+        ps["stage"] = "merging"
+        r = self._reattach
+        if r and r.get("phase") == phase_id:
+            self._reattach = None
+        self._save_state()
+        self.log(f"[P{phase_id}] left in its per-phase review by an older "
+                 "plugin — it merges at its gate, and the slice review reads "
+                 "it at the tail")
+
+    def _slice_review(self) -> bool:
+        """The slice review, where a merged phase is still unread. True →
+        loop again: fix phases were appended.
+
+        A question the run stopped on is answered first
+        (`_answer_review_question`). A cycle the fix phases settled by
+        refutation alone closes with no review (`_refutation_settles`).
+        Otherwise the sweep runs where its record no longer describes the
+        tree, and a red no ruling covers waits for the completion consult
+        — its fixing phase, its `flake` or its question — unless a
+        `complete` already stands on the plan as it is: the consult has
+        judged that red. A sweep where nothing ran is unverified, and the
+        review is told so.
+
+        Round 1 of a cycle reads every unread phase; a later round reads the
+        fix phases its cycle appended, which the round before funded. A
+        cycle runs to a pass, a `proceed` ruling or a question: the round's
+        call is `review_call`'s, on the round's number within its cycle.
+        Work that lands after a cycle closed opens a cycle of its own."""
+        rv = self._review_state()
+        self._append_fix_sections(rv)
+        if isinstance(rv.get("question"), dict):
+            self.state["run_phase"] = "review"
+            self._save_state()
+            return self._answer_review_question(rv)
+        subject = self._unreviewed()
+        if not subject:
+            return False
+        self.state["run_phase"] = "review"
+        self._save_state()
+        if self._refutation_settles(rv, subject):
+            return False
+        sweep = self._ensure_gate_sweep()
+        if self._sweep_blocks(sweep):
+            self.log("the slice review waits — the sweep is RED, and the "
+                     "completion consult routes a red first")
+            self._defer_step("review")
+            return False
+        continuing = rv["round"] > 0 and all(
+            (self._fix_phase(pid) or {}).get("cycle") == rv["cycle"]
+            for pid in subject)
+        if rv["round"] > 0 and not continuing:
+            self.log(f"review cycle {rv['cycle']} closes — work it did not "
+                     "fund landed, and a cycle of its own reads it all")
+            self._close_cycle(rv)
+        k = rv["round"] + 1 if continuing else 1
+        pending = self._reattach_round("code-reviewer", None)
+        n = rv["runs"] + 1 if pending is None else pending
+        verdict, session = self._dispatch_review(rv, n, k, subject, sweep)
+        verdict = self._settle_targets(rv, n, k, subject, verdict, session)
+        if k == 1:
+            rv["cycle"] += 1
+        rv.update(runs=n, round=k)
+        rv["reviewed"] = list(dict.fromkeys([*rv["reviewed"], *subject]))
+        self._save_state()
+        call = review_call(k, verdict)
+        routes, unroutable = self._route(verdict, call, subject)
+        if call.course == "fix" and unroutable:
+            # every finding the round funded is asked, so the answer funds
+            # the routed ones with the rest: they go where they were routed
+            call = ReviewCall("ask", asked=tuple(
+                self._funded_findings(verdict, call)),
+                unfunded=call.unfunded, why=(
+                    f"Slice review {n} funded {_join(list(unroutable))}, "
+                    "and its verdict names no Target of the reviewed phases "
+                    "the driver can append a fix phase on for "
+                    + ("it" if len(unroutable) == 1 else "them")
+                    + ". One further fix round puts "
+                    + ("it" if len(unroutable) == 1 else "them")
+                    + " in a fix phase on every one of them."))
+        if call.course == "ask":
+            if self._proceed_ruled(rv, n, k, verdict, call):
+                return False
+            self._ask_review(rv, n, k, verdict, call, subject)
+        if call.course == "pass":
+            if call.unfunded:
+                self._report_unresolved(n, verdict.get("outcome"),
+                                        call.unfunded, call.why,
+                                        self._rule_provenance(n, k))
+            if call.why:
+                self.log(f"slice review {n} funds no fix phase — {call.why}")
+            self._close_cycle(rv)
+            return False
+        self._fund(rv, n, verdict.get("outcome"), call.funded, call.unfunded,
+                   call.why)
+        if call.funded:
+            self.log(f"slice review {n} funds fix phases for "
+                     f"{_join(list(call.funded))} alone")
+        self._why_next("review", review_why(verdict, call.funded))
+        self._append_fix_phases(rv, n, k, routes)
+        return True
+
+    def _sweep_blocks(self, sweep: dict) -> bool:
+        """Whether the sweep holds a red no ruling covers and no `complete`
+        stands on the plan as it is — a red the consult has not judged — or
+        one whose `flake` the test-fixer has not worked through yet, which a
+        resume mid-fixer finishes first."""
+        outcomes = [o for o, _ in self._ruled_rows(sweep.get("results") or [],
+                                                   sweep.get("commits"))]
+        if "red" not in outcomes:
+            return False
+        done = self.state.get("consult_complete")
+        if not (isinstance(done, dict)
+                and done.get("phases") == self.state.get("known_phases")):
+            return True
+        flakes = done.get("flakes") or {}
+        worked = {(rec.get("repo"), rec.get("component"))
+                  for rec in self.state.get("flakes") or []
+                  if rec.get("consult") == done.get("consult")
+                  and rec.get("outcome") is not None}
+        return any((row.get("repo"), row.get("component")) not in worked
+                   for row in flakes.get("rows") or [])
+
+    def _defer_step(self, name: str) -> None:
+        """A seeded step of no phase the run passes over for now, off the
+        list while it is pending: its start puts it back where it is taken,
+        after the steps taken before it."""
+        def drop(steps: list[dict]) -> list[dict]:
+            return [s for s in steps
+                    if not (s.get("code") == name
+                            and s.get("state") == pilot_progress.PENDING)]
+        self._progress(drop)
+
+    def _dispatch_review(self, rv: dict, n: int, k: int, subject: list[str],
+                         sweep: dict) -> tuple[dict, str | None]:
+        """Slice review `n`, round `k` of its cycle, over `subject`: the diff
+        files written (`_write_review_diffs`), the prompt built, the
+        reviewer spawned. A blocked round, or one that handed back no
+        verdict the driver can rule on, stops the run."""
+        self.review_dir.mkdir(exist_ok=True)
+        review_path = self.review_dir / f"code_review_r{n}.md"
+        verdict_path = self.review_dir / f"review_result_r{n}.json"
+        rows, held_out, clones = self._write_review_diffs(n, subject)
+        tool = TOOLS_DIR / "redact_secrets.py"
+        diff_block = REVIEW_DIFF_BLOCK.format(
+            rows="\n".join(rows) or "- (no diff: every phase below changed "
+                                    "nothing the driver could diff)",
+            held_out=held_out, tool=tool)
+        sweep_block = self._sweep_block(sweep, SWEEP_STANCE_REVIEW_GREEN,
+                                        SWEEP_STANCE_REVIEW_RED)
+        if clones:
+            sweep_block += "\n" + REVIEW_UNSWEPT_LINE.format(
+                clones=", ".join(clones))
+        targets = self._subject_targets(subject)
+        common = {
+            "slice_name": self.slice_name, "round_line": reviewer_round_line(k),
+            "plan_path": self.plan_path,
+            "verification_path": self.verification_path,
+            "diff_block": diff_block, "sweep_block": sweep_block,
+            "target_line": REVIEW_TARGET_LINE.format(
+                targets=", ".join(f"`{t}`" for t in targets)),
+            "philosophy_line": self._philosophy_line(),
+            "skill_line": self._review_skill_line(subject),
+            "close_out_line": self._close_out_line(relabel=True),
+            "review_path": review_path, "verdict_path": verdict_path,
+            "subject": self._subject_words(subject)}
+        if k > 1:
+            prev = rv["runs"]
+            verify, unfunded_line = delta_verify(prev, self._funded_ids(rv,
+                                                                        prev))
+            prompt = REVIEWER_DELTA_PROMPT.format(
+                prev=prev, verify=verify, unfunded_line=unfunded_line,
+                prev_review=self.review_dir / f"code_review_r{prev}.md",
+                **common)
+        else:
+            read = [pid for pid in rv["reviewed"] if pid not in subject]
+            earlier = [self.review_dir / f"code_review_r{i}.md"
+                       for i in range(1, rv["runs"] + 1)]
+            context = (REVIEW_CONTEXT_LINE.format(reviewed=", ".join(
+                f"P{pid}" for pid in read)) if read else "")
+            if earlier:
+                context += (" The reviews before this one: "
+                            + ", ".join(str(e) for e in earlier) + ".")
+            prompt = REVIEWER_PROMPT.format(context=context, **common)
+        self._progress_start("review", n,
+                             "Slice review" + (f" {n}" if n >= 2 else ""),
+                             track="review")
+        self.log(f"slice review {n} (round {k} of cycle "
+                 f"{rv['cycle'] + (k == 1)}) reads "
+                 + ", ".join(f"P{pid}" for pid in subject))
+        verdict, session = self._spawn(
+            "code-reviewer", prompt, self.repo_root, verdict_path, None, n,
+            agent="code-reviewer", display="slice review", cycle=k)
+        if verdict["outcome"] == "blocked" or verdict.get("_protocol_failure"):
+            raise Bailout("blocked", details=verdict.get("summary", ""))
+        return verdict, session
+
+    def _subject_targets(self, subject: list[str]) -> list[str]:
+        """The Targets of `subject`'s phases, as the plan wrote them, each
+        once, in phase order."""
+        return list(dict.fromkeys(
+            str(self.state["phases"][pid].get("target") or "?")
+            for pid in subject))
+
+    def _subject_words(self, subject: list[str]) -> str:
+        """`subject` as a prompt names it: the phases per Target — `P1 and
+        P2 in `backend`, P3 in `frontend``."""
+        by_target: dict[str, list[str]] = {}
+        for pid in subject:
+            target = str(self.state["phases"][pid].get("target") or "?")
+            by_target.setdefault(target, []).append(f"P{pid}")
+        return ", ".join(f"{_join(ids)} in `{target}`"
+                         for target, ids in by_target.items())
+
+    def _review_skill_line(self, subject: list[str]) -> str:
+        """The skills the reviewed phases name, and the plan's text outside
+        every phase (SKILL_LINE) — as `_skill_line`, over every phase of
+        the review."""
+        try:
+            plan_text = self.plan_path.read_text()
+        except OSError:
+            return ""
+        skills = resolve_skills("\n".join(phase_scope(plan_text, pid)
+                                          for pid in subject))
+        if skills:
+            self.log(f"[slice review] {skills_named(skills)}")
+        return skill_line(skills, "these phases")
+
+    def _write_review_diffs(self, n: int,
+                            subject: list[str]) -> tuple[list[str], str,
+                                                         list[str]]:
+        """The diff slice review `n` reads, one file per repo under
+        `<slice>/review/diff_r<n>/`, a section per phase of `subject`:
+        `git diff --stat`, then the phase's own diff over the range it
+        landed — never the base branch since the slice began, which in
+        parallel lanes carries the other lanes' merges — and the commits its
+        `Review:` file gained outside its Target (`_doc_ledger_commits`).
+        Every section is redacted (`_redact`, AIWF-51), a phase's `Never
+        print:` paths held out of its sections, and the spec repo's
+        `slices/` tree held out (`_bookkeeping_pathspec`); a section the
+        redactor cannot redact stops the run before the reviewer is
+        spawned. The folder ignores itself, so no `git add -A` commits it.
+
+        Returns the prompt's rows — a file per repo with each section's
+        stat line; a phase that changed nothing the driver could diff, a
+        merged phase with no range on record, a ledger line it cannot diff —
+        the never-print clause, and the ledger clones the sweep did not
+        run in."""
+        out_dir = self.review_dir / f"diff_r{n}"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / ".gitignore").write_text("*\n")
+        try:
+            phases = {p.id: p for p in parse_plan(self.plan_path.read_text())[0]}
+        except OSError:
+            phases = {}
+        ranged, unranged = self._landed()
+        ranged = [(pid, landed) for pid, landed in ranged if pid in subject]
+        never: dict[str, list[str]] = {
+            pid: list(phases[pid].never_print or [])
+            for pid in subject if pid in phases}
+        by_repo: dict[str, list[tuple[str, str, str, str, list[str]]]] = {}
+        named: dict[Path, str] = {}
+        for pid, landed in ranged:
+            by_repo.setdefault(landed["root"], []).append(
+                (f"P{pid}", pid, landed["base"], landed["head"],
+                 never.get(pid, [])))
+            named.setdefault(Path(landed["root"]).resolve(), landed["root"])
+        ledgered, ledger_rows = self._doc_ledger_commits(
+            ranged, only=set(subject), who="slice review")
+        for key, top, pid, review, parent, sha in ledgered:
+            by_repo.setdefault(named.setdefault(key, top), []).append(
+                (f"P{pid}, ledger {review}", pid, parent, sha, []))
+        swept = {Path(root).resolve() for root in self._sweep_targets()}
+        clones = list(dict.fromkeys(top for key, top, *_ in ledgered
+                                    if key not in swept))
+        rows: list[str] = []
+        shown: set[str] = set()
+        used: set[str] = set()
+        for repo, items in by_repo.items():
+            pathspec = self._bookkeeping_pathspec(Path(repo))
+            sections: list[str] = []
+            summaries: list[str] = []
+            for label, pid, base, head, held in items:
+                excludes = [f":(exclude){p}" for p in held]
+                spec = (["--", *(pathspec or ["."]), *excludes]
+                        if pathspec or excludes else [])
+                rng = f"{base}..{head}"
+                stat = self.git("diff", "--stat=100", rng, *spec,
+                                root=Path(repo), check=False)
+                if not stat:
+                    continue
+                shown.add(pid)
+                diff, stubbed = self._redact(
+                    self.git_raw("diff", rng, *spec, root=Path(repo),
+                                 check=False),
+                    base, head, Path(repo), pid)
+                if stubbed:
+                    self.log(f"slice review {n}: {label} in {repo} — "
+                             f"{stubbed} Secret data line(s) stubbed")
+                sections.append(
+                    f"{repo} — {label}: git diff {base[:12]}..{head[:12]}"
+                    f"\n\n{stat}\n\n{diff.rstrip(chr(10))}\n")
+                summaries.append(f"{label}: {stat.splitlines()[-1].strip()}")
+            if not sections:
+                continue
+            name = Path(repo).name or "repo"
+            i = 1
+            while name in used:
+                i += 1
+                name = f"{Path(repo).name or 'repo'}-{i}"
+            used.add(name)
+            path = out_dir / f"{name}.diff"
+            path.write_text("\n".join(sections))
+            rows.append(f"- {repo}: {path} ({'; '.join(summaries)})")
+        rows += ledger_rows
+        for pid in subject:
+            if pid in unranged:
+                rows.append(
+                    f"- P{pid}: merged with no range on record (an earlier "
+                    "plugin version, or a resume past a crash at its merge) "
+                    "— its changes are not in the files above")
+            elif pid not in shown:
+                fix = self._fix_phase(pid) or {}
+                if fix.get("refuted"):
+                    rows.append(
+                        f"- P{pid}: changed nothing — the fix phase refuted "
+                        f"{_join(list(fix['refuted']))} (the refutation is "
+                        f"appended to review {fix.get('review')})")
+                else:
+                    rows.append(REVIEW_EMPTY_ROW.format(
+                        phase_id=pid,
+                        target=self.state["phases"][pid].get("target")))
+        held_paths = list(dict.fromkeys(p for pid in subject
+                                        for p in never.get(pid, [])))
+        held_out = (REVIEW_HELD_OUT.format(
+            paths=", ".join(f"`{p}`" for p in held_paths),
+            excludes=" ".join(shlex.quote(f":(exclude){p}")
+                              for p in held_paths))
+            if held_paths else "")
+        self.log(f"slice review {n}: diff written to {out_dir} "
+                 f"({len(used)} repo file(s))")
+        return rows, held_out, clones
+
+    def _settle_targets(self, rv: dict, n: int, k: int, subject: list[str],
+                        verdict: dict, session: str | None) -> dict:
+        """The verdict, its funded findings each routed to a Target of the
+        reviewed phases where the driver can: where one is not, the
+        reviewer's session is nudged once to name it, and the verdict read
+        again. A verdict the nudge did not change, or one that cannot be
+        read, is the verdict as it stood."""
+        call = review_call(k, verdict)
+        if call.course != "fix" or not session:
+            return verdict
+        _, unroutable = self._route(verdict, call, subject)
+        if not unroutable:
+            return verdict
+        verdict_path = self.review_dir / f"review_result_r{n}.json"
+        targets = self._subject_targets(subject)
+        self.log(f"slice review {n}: findings {', '.join(unroutable)} name "
+                 "no Target the driver can route — nudging the reviewer")
+        self._nudge(
+            REVIEW_TARGET_NUDGE.format(
+                ids=_join(list(unroutable)), verdict_path=verdict_path,
+                targets=", ".join(f"`{t}`" for t in targets)),
+            self.repo_root, session, "[slice review]", "code-reviewer")
+        again = _read_json(verdict_path)
+        if not isinstance(again, dict) or not _verdict_valid("code-reviewer",
+                                                             again):
+            return verdict
+        for row in reversed(self.state.get("history", [])):
+            if row.get("role") == "code-reviewer" and row.get("round") == n \
+                    and row.get("phase") is None:
+                if "findings" in again:
+                    row["findings"] = again["findings"]
+                break
+        self._save_state()
+        return again
+
+    @staticmethod
+    def _funded_findings(verdict: dict, call: ReviewCall) -> list[dict]:
+        """The verdict's findings a fix call funds: those `funded` names, or
+        every finding tagged blocking where it names none."""
+        listed = verdict.get("findings")
+        listed = [f for f in listed if isinstance(f, dict)] \
+            if isinstance(listed, list) else []
+        if call.funded:
+            return [f for f in listed
+                    if str(f.get("id") or "").strip() in call.funded]
+        return [f for f in listed
+                if str(f.get("impact") or "").strip().lower() == "blocking"]
+
+    def _route(self, verdict: dict, call: ReviewCall,
+               subject: list[str]) -> tuple[dict[str, list[str]], list[str]]:
+        """Where a fix call's findings go: ({Target: the ids funded there},
+        the ids the driver cannot route). A finding goes to the Target it
+        names, matched to a reviewed phase's as the plan writes it or as the
+        two resolve; where the reviewed phases share one Target, every
+        finding goes there, and the ids are left empty where a finding has
+        none — the fix phase then resolves every finding tagged blocking.
+        A finding with no id has no route among several Targets."""
+        if call.course != "fix":
+            return {}, []
+        targets = self._subject_targets(subject)
+        findings = self._funded_findings(verdict, call)
+        ids = [str(f.get("id") or "").strip() for f in findings]
+        if len(targets) == 1:
+            return {targets[0]: ids if all(ids) and ids else []}, []
+        routes: dict[str, list[str]] = {}
+        unroutable: list[str] = []
+        for finding, fid in zip(findings, ids, strict=True):
+            target = self._match_target(finding.get("target"), targets)
+            if target is None or not fid:
+                unroutable.append(fid or "(a finding with no id)")
+            else:
+                routes.setdefault(target, []).append(fid)
+        if not findings:
+            unroutable.append("(no finding listed)")
+        return routes, unroutable
+
+    def _match_target(self, named, targets: list[str]) -> str | None:
+        """The Target of `targets` a finding's `target` names: the same
+        text, or the same component in the same repo once both resolve;
+        None where it names none of them."""
+        if not isinstance(named, str) or not named.strip():
+            return None
+        text = named.strip().strip("`").strip()
+        if text in targets:
+            return text
+        try:
+            mine = self._resolve_target(text)
+        except (ValueError, Bailout):
+            return None
+        for target in targets:
+            try:
+                theirs = self._resolve_target(target)
+            except (ValueError, Bailout):
+                continue
+            if theirs.name == mine.name and Path(theirs.git_root).resolve() \
+                    == Path(mine.git_root).resolve():
+                return target
+        return None
+
+    def _append_fix_phases(self, rv: dict, n: int, k: int,
+                           routes: dict[str, list[str]],
+                           broadcast: Sequence[str] = ()) -> None:
+        """One fix phase per Target in `routes`, for the ids routed there:
+        its record put in state.json first (`fix_phases`), then its section
+        appended to the plan (`_append_fix_sections`), so a run killed in
+        between appends it on resume. Its id is the number after the
+        plan's highest. `broadcast` are ids no Target could be named for,
+        funded in every one of them."""
+        try:
+            phases = parse_plan(self.plan_path.read_text())[0]
+        except OSError as e:
+            raise Bailout("plan_unreadable", details=str(e)) from None
+        taken = {p.id for p in phases} | set(rv["fix_phases"])
+        top = max((int(m.group(0)) for p in phases
+                   if (m := re.match(r"\d+", p.id))), default=0)
+        for target, ids in routes.items():
+            top += 1
+            while str(top) in taken:
+                top += 1
+            taken.add(str(top))
+            rv["fix_phases"][str(top)] = {
+                "review": n, "cycle": rv["cycle"], "round": k,
+                "target": target, "ids": list(ids),
+                "broadcast": list(broadcast), "appended": False}
+        self._save_state()
+        self._append_fix_sections(rv)
+
+    def _append_fix_sections(self, rv: dict) -> None:
+        """Every fix phase on record and not yet in the plan, appended after
+        the plan's last phase section and before whatever section follows
+        it, then committed in the spec repo on its base."""
+        pending = [(pid, fix) for pid, fix in rv.get("fix_phases", {}).items()
+                   if isinstance(fix, dict) and not fix.get("appended")]
+        if not pending:
+            return
+        try:
+            text = self.plan_path.read_text()
+        except OSError as e:
+            raise Bailout("plan_unreadable", details=str(e)) from None
+        phases = parse_plan(text)[0]
+        present = {p.id for p in phases}
+        sections = [self._fix_section(pid, fix, text, phases)
+                    for pid, fix in pending if pid not in present]
+        if sections:
+            lines = text.splitlines(keepends=True)
+            last = max((i for i, line in enumerate(lines)
+                        if PHASE_RE.match(line)), default=None)
+            at = len(lines)
+            if last is not None:
+                at = next((i for i in range(last + 1, len(lines))
+                           if SECTION_HEADING_RE.match(lines[i])), len(lines))
+            head = "".join(lines[:at]).rstrip("\n") + "\n\n"
+            tail = "".join(lines[at:])
+            self.plan_path.write_text(
+                head + "\n".join(sections) + ("\n" + tail if tail else ""))
+            self._assert_spec_on_base()
+            self.specs_git("add", str(self.plan_path))
+            ids = ", ".join(f"P{pid}" for pid, _ in pending)
+            self.specs_git("commit", "-m",
+                           f"slice {self.slice_num}: append fix phases {ids} "
+                           f"for slice review {pending[0][1].get('review')}")
+            self.log(f"appended fix phase(s) {ids} to the plan")
+            self._push_spec()
+        for _, fix in pending:
+            fix["appended"] = True
+        self._save_state()
+
+    def _fix_section(self, pid: str, fix: dict, plan_text: str,
+                     phases: list[Phase]) -> str:
+        """A fix phase's section: its heading, its Target, the `Never print:`
+        and `Review:` lines and the skills of the reviewed phases on that
+        Target, and what it resolves."""
+        target = fix["target"]
+        mine = [p for p in phases
+                if (self.state["phases"].get(p.id) or {}).get("target")
+                == target]
+        never = list(dict.fromkeys(path for p in mine
+                                   for path in p.never_print or []))
+        ledger = next((p.review for p in mine if p.review), None)
+        skills = [name for name, _ in resolve_skills("\n".join(
+            phase_section_text(plan_text, p.id) for p in mine))]
+        review = f"review/code_review_r{fix['review']}.md"
+        named = [*fix["ids"], *(fix.get("broadcast") or [])]
+        what = (f"its findings {_join(named)}" if named
+                else "its findings tagged blocking")
+        lines = [f"### P{pid} — Resolve slice review {fix['review']}'s "
+                 f"findings in {target}", "", f"Target: {target}"]
+        if ledger:
+            lines.append(f"Review: {ledger}")
+        if never:
+            lines.append("Never print: " + ", ".join(never))
+        lines += ["", f"The driver appended this phase for slice review "
+                      f"{fix['review']} (`{review}`): resolve {what} in "
+                      f"`{target}`, under the review-fix contract. The next "
+                      "slice review verifies them."]
+        if fix.get("broadcast"):
+            lines.append(f"{_join(list(fix['broadcast']))} named no Target "
+                         "the driver could route, and every fix phase of "
+                         "this review carries them: resolve each where its "
+                         "work is in this Target, and refute it where none "
+                         "of it is.")
+        if skills:
+            lines.append("The phases it fixes name "
+                         + ", ".join(f"`{s}`" for s in skills) + ".")
+        return "\n".join(lines) + "\n"
+
+    def _review_fix_prompt(self, phase_id: str, fix: dict,
+                           target: ResolvedTarget, branch: str, where: str,
+                           gate_hint: str, verdict_path: Path) -> str:
+        """A fix phase's writer prompt: what it resolves (`writer_resolves`)
+        and the cap it runs under (`writer_round_line`)."""
+        ids = list(fix.get("ids") or []) + list(fix.get("broadcast") or [])
+        return EXECUTOR_REVIEW_FIX_PROMPT.format(
+            phase_id=phase_id, slice_name=self.slice_name,
+            review=fix.get("review"), target=fix.get("target"),
+            round_line=writer_round_line(int(fix.get("round") or 1)),
+            resolves=writer_resolves(ids), plan_path=self.plan_path,
+            branch=branch, where=where,
+            review_path=self.review_dir / f"code_review_r{fix.get('review')}.md",
+            gate_hint=gate_hint, verdict_path=verdict_path,
+            pointers=self._pointers(target, phase_id))
+
+    def _handle_refutations(self, phase_id: str, fix: dict,
+                            verdict: dict) -> None:
+        """The refuted-verdict path: a finding the fix phase could not make
+        fail is put on its record (`refuted`), appended to the review file,
+        where the next review reads it, and entered in the close-out report
+        with its refutation evidence."""
+        entries = verdict.get("refuted")
         if not isinstance(entries, list) or not entries:
-            return set()
-        review_path = outputs / f"code_review_r{r}.md"
-        ids: set[str] = set()
+            return
+        n = fix.get("review")
+        review_path = self.review_dir / f"code_review_r{n}.md"
+        ids: list[str] = []
         lines = []
         for e in entries:
             fid = str(e.get("id", "?")) if isinstance(e, dict) else str(e)
             evidence = str(e.get("evidence", "")) if isinstance(e, dict) \
                 else ""
-            ids.add(fid)
+            ids.append(fid)
             lines.append(f"- {fid}: {evidence}" if evidence else f"- {fid}")
-            claim = self._finding_summary(phase_id, r, fid)
+            claim = self._finding_summary(n, fid)
             self._report(
                 "Notable events",
-                f"Fix round after review r{r} of P{phase_id} refuted {fid}",
-                ("The fix round witnessed the claimed failure of the "
+                f"Fix phase P{phase_id} refuted {fid} of slice review {n}",
+                ("The fix phase witnessed the claimed failure of the "
                  f"reviewer's finding {fid}"
                  + (f' — "{claim}" —' if claim else "")
                  + " and could not make it fail: no code changed for it, "
@@ -12244,23 +12408,78 @@ class RunLoop:
                             "further work and no code changed for it; "
                             "recorded so the reviewer's claim is not "
                             "re-filed as open.",
-                provenance=f"witnessed — code-writer P{phase_id}, fix round "
-                           f"after review r{r}; the review verdict's "
-                           "findings list in state.json")
+                provenance=f"witnessed — code-writer P{phase_id}, the fix "
+                           f"phase after slice review {n}; the review "
+                           "verdict's findings list in state.json")
+        fix["refuted"] = list(dict.fromkeys(ids))
+        self._save_state()
         if review_path.exists():
             review_path.write_text(
-                review_path.read_text()
-                + REFUTATION_TAG.format(round=r, entries="\n".join(lines)))
-        self.log(f"[P{phase_id}] fix round refuted "
-                 f"{len(ids)} finding(s): {', '.join(sorted(ids))}")
-        return ids
+                review_path.read_text() + REFUTATION_TAG.format(
+                    phase_id=phase_id, review=n, entries="\n".join(lines)))
+        self.log(f"[P{phase_id}] the fix phase refuted {len(ids)} "
+                 f"finding(s): {', '.join(ids)}")
 
-    def _finding_summary(self, phase_id: str, r: int,
-                         fid: str) -> str | None:
-        """The one-line summary the round-r reviewer reported for finding
-        `fid`, from the history row that persisted its `findings` list."""
+    def _refutation_settles(self, rv: dict, subject: list[str]) -> bool:
+        """True, the cycle closed, where every unread phase is a fix phase
+        of the open cycle that changed nothing in its Target and refuted
+        every finding it was funded for: a review of an unchanged tree would
+        be relitigation by construction. A fix phase funded for every
+        finding tagged blocking — no ids — settles only with the review's
+        findings on record to compare."""
+        if rv["round"] < 1:
+            return False
+        for pid in subject:
+            fix = self._fix_phase(pid)
+            if fix is None or fix.get("cycle") != rv["cycle"]:
+                return False
+            refuted = set(fix.get("refuted") or [])
+            funded = set(fix.get("ids") or []) | set(fix.get("broadcast")
+                                                     or [])
+            if not funded:
+                funded = self._blocking_ids(fix.get("review"))
+            if not refuted or not funded or not funded <= refuted:
+                return False
+            if not self._landed_empty(pid):
+                return False
+        self.log("every finding the fix phases " + ", ".join(
+            f"P{pid}" for pid in subject) + " were funded for was refuted "
+            "with no code change — the review cycle is settled")
+        rv["reviewed"] = list(dict.fromkeys([*rv["reviewed"], *subject]))
+        self._close_cycle(rv)
+        return True
+
+    def _blocking_ids(self, n) -> set[str]:
+        """The ids of slice review `n`'s findings tagged blocking, from its
+        history row; empty where one has none or the row is missing."""
         for row in reversed(self.state.get("history", [])):
-            if (row.get("phase") == phase_id and row.get("round") == r
+            if row.get("role") == "code-reviewer" and row.get("phase") is None \
+                    and row.get("round") == n:
+                ids = {str(f.get("id") or "").strip()
+                       for f in row.get("findings") or []
+                       if isinstance(f, dict)
+                       and str(f.get("impact") or "").lower() == "blocking"}
+                return set() if "" in ids else ids
+        return set()
+
+    def _landed_empty(self, pid: str) -> bool:
+        """Whether phase `pid` landed nothing: a range on record whose
+        trees are the same, the bookkeeping held out. No range on record
+        is not empty — the flag is raised only on evidence."""
+        landed = self.state["phases"].get(pid, {}).get("landed")
+        if not isinstance(landed, dict) or not landed.get("head"):
+            return False
+        pathspec = self._bookkeeping_pathspec(Path(landed["root"]))
+        return not self.git("diff", "--stat",
+                            f"{landed['base']}..{landed['head']}",
+                            *(["--", *pathspec] if pathspec else []),
+                            root=Path(landed["root"]), check=False)
+
+    def _finding_summary(self, n, fid: str) -> str | None:
+        """The one-line summary slice review `n` reported for finding `fid`,
+        from the history row that persisted its `findings` list."""
+        for row in reversed(self.state.get("history", [])):
+            if (row.get("phase") is None and row.get("round") == n
                     and row.get("role") == "code-reviewer"):
                 for f in row.get("findings") or []:
                     if isinstance(f, dict) and str(f.get("id")) == fid:
@@ -12288,221 +12507,173 @@ class RunLoop:
         self.log(f"close-out {eid}: {headline}")
         return eid
 
-    def _refutation_settles_review(self, review_verdict: dict,
-                                   refuted: set[str], ps: dict,
-                                   root: Path,
-                                   funded: Sequence[str] = ()) -> bool:
-        """True when the fix round changed no code and refuted every
-        finding it was funded for — `funded`, or every finding tagged
-        blocking where it names none: re-reviewing the identical diff would
-        be relitigation by construction. Requires the review verdict's
-        machine-readable findings — without them the loop cannot know the
-        blocking set and falls back to another round."""
-        if not refuted:
-            return False
-        if self.git("rev-parse", "HEAD", root=root) != ps.get("reviewed_head"):
-            return False
-        if funded:
-            return set(funded) <= refuted
-        findings = review_verdict.get("findings")
-        if not isinstance(findings, list) or not findings:
-            return False
-        blocking = {str(f.get("id")) for f in findings
-                    if isinstance(f, dict) and f.get("impact") == "blocking"}
-        if not blocking or "None" in blocking:
-            return False
-        return blocking <= refuted
-
-    def _review_fix_prompt(self, phase_id: str, target: ResolvedTarget,
-                           outputs: Path, branch: str, where: str,
-                           merge_base: str, gate_hint: str, r: int,
-                           funded: Sequence[str], verdict_path: Path) -> str:
-        """The writer's prompt for a fix round after review round r: what it
-        resolves (`writer_resolves`) and the cap it runs under
-        (`writer_round_line`)."""
-        return EXECUTOR_REVIEW_FIX_PROMPT.format(
-            phase_id=phase_id, slice_name=self.slice_name, round=r,
-            round_line=writer_round_line(r), resolves=writer_resolves(funded),
-            plan_path=self.plan_path, branch=branch, merge_base=merge_base,
-            where=where, review_path=outputs / f"code_review_r{r}.md",
-            gate_hint=gate_hint, verdict_path=verdict_path,
-            pointers=self._pointers(target, phase_id))
-
     @staticmethod
-    def _funded_ids(ps: dict, r: int) -> tuple[str, ...]:
-        """The ids the fix round after review round r was funded for, as
-        the phase's `funded` record holds them; empty where it was funded
-        for every finding tagged blocking, or where the record is another
-        round's or none (a phase begun before the record)."""
-        funded = ps.get("funded")
-        if not isinstance(funded, dict) or funded.get("round") != r:
+    def _funded_ids(rv: dict, n: int) -> tuple[str, ...]:
+        """The ids the fix phases after slice review `n` were funded for, as
+        the review's `funded` record holds them; empty where they were
+        funded for every finding tagged blocking, or where the record is
+        another review's."""
+        funded = rv.get("funded")
+        if not isinstance(funded, dict) or funded.get("review") != n:
             return ()
         ids = funded.get("ids")
         return tuple(str(i) for i in ids) if isinstance(ids, list) else ()
 
-    def _fund(self, ps: dict, r: int, outcome, funded: Sequence[str],
+    def _fund(self, rv: dict, n: int, outcome, funded: Sequence[str],
               unfunded: Sequence[dict], why: str) -> None:
-        """A fix round funded after review round r, on the phase's record
-        before it is dispatched: the ids it is funded for (`funded`, for
-        the delta review that follows and a resume's ruling round), and the
-        round's findings it was not funded for, which the close-out report
-        receives when the phase merges (`_report_unfunded`)."""
-        if funded:
-            ps["funded"] = {"round": r, "ids": list(funded)}
-        else:
-            ps.pop("funded", None)
+        """Fix phases funded after slice review `n`, on the review's record
+        before they are appended: the ids they are funded for (`funded`,
+        for the delta review that follows), and the review's findings they
+        were not, which the close-out report receives when the cycle closes
+        (`_close_cycle`)."""
+        rv["funded"] = {"review": n, "ids": list(funded)}
         if unfunded:
-            records = [u for u in ps.get("unfunded") or []
-                       if isinstance(u, dict) and u.get("round") != r]
-            ps["unfunded"] = records + [{"round": r, "outcome": outcome,
-                                         "findings": list(unfunded),
-                                         "why": why}]
+            rv["unfunded"] = [u for u in rv.get("unfunded") or []
+                              if isinstance(u, dict) and u.get("review") != n]
+            rv["unfunded"].append({"review": n, "outcome": outcome,
+                                   "findings": list(unfunded), "why": why})
+        self._save_state()
+
+    def _close_cycle(self, rv: dict) -> None:
+        """The review cycle over: the findings its reviews left unfunded
+        while funding others recorded in the close-out report, and the next
+        review opens a cycle of its own."""
+        for rec in rv.get("unfunded") or []:
+            if isinstance(rec, dict) and isinstance(rec.get("review"), int):
+                self._report_unresolved(
+                    rec["review"], rec.get("outcome"),
+                    rec.get("findings") or [], str(rec.get("why") or ""),
+                    self._rule_provenance(rec["review"], None))
+        rv.update(unfunded=[], round=0, question=None)
+        rv.pop("funded", None)
         self._save_state()
 
     @staticmethod
-    def _rule_provenance(phase_id: str, r: int) -> str:
-        return (f"witnessed — the driver's review rule, P{phase_id} r{r}; the "
-                "review verdict's findings list in state.json")
+    def _rule_provenance(n: int, k: int | None) -> str:
+        return (f"witnessed — the driver's review rule, slice review {n}"
+                + (f" (round {k} of its cycle)" if k else "")
+                + "; the review verdict's findings list in state.json")
 
-    def _report_unresolved(self, phase_id: str, outputs: Path, r: int,
-                           outcome, findings: Sequence[dict], why: str,
-                           provenance: str, *, of: bool = False) -> None:
-        """The close-out report's record of review round r's findings that
-        merge unresolved: the rule's sentence (`why`), the findings as the
-        reviewer tagged them, the review file. `of` heads it as the
-        findings of an earlier round, which merge with the phase later."""
-        review_path = outputs / f"code_review_r{r}.md"
+    def _report_unresolved(self, n: int, outcome, findings: Sequence[dict],
+                           why: str, provenance: str) -> None:
+        """The close-out report's record of slice review `n`'s findings the
+        slice goes on with unresolved: the rule's sentence (`why`), the
+        findings as the reviewer tagged them, the review file."""
+        review_path = self.review_dir / f"code_review_r{n}.md"
         listing = "\n".join(
             f"- {f.get('id', '?')} [{f.get('severity', '?')}/"
-            f"{f.get('impact', '?')}]: {f.get('summary', '')}"
+            f"{f.get('impact', '?')}]"
+            + (f" in {f['target']}" if isinstance(f.get("target"), str)
+               and f["target"] else "")
+            + f": {f.get('summary', '')}"
             for f in findings if isinstance(f, dict))
         self._report(
             "Notable events",
-            f"P{phase_id} merged with unresolved review findings "
-            + (f"of r{r}" if of else f"after r{r}"),
-            (f"Review round {r} reported `{outcome}`. {why}"
+            f"The slice goes on with slice review {n}'s findings unresolved",
+            (f"Slice review {n} reported `{outcome}`. {why}"
              + (f"\n\nThe unresolved findings, as the reviewer tagged "
                 f"them:\n{listing}" if listing else "")
              + f"\n\nThe full review is {review_path}."),
-            consequence=MERGE_CONSEQUENCE, provenance=provenance)
+            consequence=UNRESOLVED_CONSEQUENCE, provenance=provenance)
 
-    def _report_unfunded(self, phase_id: str, ps: dict,
-                         outputs: Path) -> None:
-        """The findings earlier review rounds left unfunded while funding
-        others (`_fund`), recorded as the phase's review ends in its
-        merge."""
-        records = ps.get("unfunded")
-        if not records:
-            return
-        for rec in records:
-            if isinstance(rec, dict) and isinstance(rec.get("round"), int):
-                self._report_unresolved(
-                    phase_id, outputs, rec["round"], rec.get("outcome"),
-                    rec.get("findings") or [], str(rec.get("why") or ""),
-                    self._rule_provenance(phase_id, rec["round"]), of=True)
-        ps.pop("unfunded", None)
-        self._save_state()
-
-    def _merge_ruled(self, phase_id: str, ps: dict, outputs: Path, r: int,
-                     verdict: dict, call: ReviewCall) -> bool:
-        """Where review round r would ask the operator: True, with the
-        merge recorded, when a `merge` ruling for the phase stands in the
-        plan (`_merge_ruling`) — the answer the run-slice session writes, or
-        one the operator gave before — and False otherwise."""
-        ruling = self._merge_ruling(phase_id)
+    def _proceed_ruled(self, rv: dict, n: int, k: int, verdict: dict,
+                       call: ReviewCall) -> bool:
+        """Where slice review `n` would ask the operator: True, the cycle
+        closed with its findings recorded, when a `proceed` ruling for it
+        stands in the plan (`_proceed_ruling`) — the answer the run-slice
+        session writes, or one written before the review ran — and False
+        otherwise."""
+        ruling = self._proceed_ruling(n)
         if ruling is None:
             return False
         listed = verdict.get("findings")
         self._report_unresolved(
-            phase_id, outputs, r, verdict.get("outcome"),
+            n, verdict.get("outcome"),
             listed if isinstance(listed, list) else [],
-            f"{call.why} The operator ruled that the phase merges with its "
+            f"{call.why} The operator ruled that the slice goes on with the "
             f"findings: `{ruling.text}` under plan.md's `## Driver rulings`.",
             f"witnessed — plan.md's `## Driver rulings`: `{ruling.text}`, "
-            f"P{phase_id} r{r}")
-        self._report_unfunded(phase_id, ps, outputs)
-        self.log(f"[P{phase_id}] review round {r} merges with its findings, "
-                 f"as `{ruling.text}` rules")
+            f"slice review {n} (round {k} of its cycle)")
+        self._close_cycle(rv)
+        self.log(f"slice review {n} goes on with its findings, as "
+                 f"`{ruling.text}` rules")
         return True
 
-    def _ask_review(self, phase_id: str, ps: dict, outputs: Path, r: int,
-                    verdict: dict, call: ReviewCall) -> None:
-        """Stop the run with the operator question review round r calls for
-        (exit 4): the rule's sentence and the findings it names, the review
-        attached, and three courses — fix once more, merge, stop the slice.
-        The round and its verdict stay on the phase (`review_question`), so
-        the resume acts on the answer without reviewing the round again
+    def _ask_review(self, rv: dict, n: int, k: int, verdict: dict,
+                    call: ReviewCall, subject: list[str]) -> None:
+        """Stop the run with the operator question slice review `n` calls
+        for (exit 4): the rule's sentence and the findings it names, the
+        review attached, and three courses — fix once more, go on, stop the
+        slice. The review and its call stay on record (`question`), so the
+        resume acts on the answer without reviewing again
         (`_answer_review_question`)."""
         listed = verdict.get("findings")
-        ps["review_question"] = {
-            "round": r, "outcome": verdict.get("outcome"),
-            "findings": listed if isinstance(listed, list) else []}
+        rv["question"] = {
+            "review": n, "round": k, "outcome": verdict.get("outcome"),
+            "findings": listed if isinstance(listed, list) else [],
+            "asked": [str(f.get("id") or "").strip() for f in call.asked],
+            "unfunded": list(call.unfunded), "why": call.why,
+            "subject": list(subject)}
         self._save_state()
-        review = outputs / f"code_review_r{r}.md"
+        review = self.review_dir / f"code_review_r{n}.md"
         rel = review.relative_to(self.slice_dir).as_posix()
         attached = review.exists()
         named = "".join(f"\n- {f.get('id', '?')}: {f.get('summary', '')}"
                         for f in call.asked)
-        self.log(f"[P{phase_id}] review round {r} goes to the operator: "
-                 f"{call.why}")
+        self.log(f"slice review {n} goes to the operator: {call.why}")
         raise Bailout(
-            "review_question", phase=phase_id, question=True,
-            details=call.why + named,
-            asks=[review_question_ask(phase_id, r, call, rel, attached)],
+            "review_question", question=True, details=call.why + named,
+            asks=[review_question_ask(n, k, call, rel, attached)],
             attach=[rel] if attached else [])
 
-    def _answer_review_question(self, phase: Phase, ps: dict, outputs: Path,
-                                target: ResolvedTarget, base: str,
-                                branch: str, where: str,
-                                spawn_executor) -> None:
+    def _answer_review_question(self, rv: dict) -> bool:
         """The operator's answer to the review question the run stopped on
-        (`_ask_review`), acted on without reviewing that round again. A
-        `merge` ruling for the phase merges it, the round's findings
-        recorded (`_merge_ruled`), and moves it to its merge. Without one
-        the answer is one further fix round: the review file tagged with
-        the question, the writer dispatched for the findings the question
-        named (every finding tagged blocking where it could name none), and
-        the gate run; the review loop then goes on at the next round, where
-        `review_call` rules again."""
-        phase_id = phase.id
-        asked = ps["review_question"]
-        if not isinstance(asked, dict):
-            asked = {}
-        r = asked.get("round")
-        if not isinstance(r, int) or r < 1:
-            r = ps["review_rounds"]
+        (`_ask_review`), acted on without reviewing again. A `proceed`
+        ruling for the review closes its cycle with its findings recorded
+        (`_proceed_ruled`): False, the slice goes on. Without one the answer
+        is one further fix round: the review file tagged with the question,
+        fix phases appended for the findings the question named — every
+        finding tagged blocking where it named none — and True: the loop
+        runs them, and the cycle's next round reviews them."""
+        asked = rv["question"]
+        n, k = asked.get("review"), asked.get("round")
+        if not isinstance(n, int) or not isinstance(k, int):
+            raise Bailout("blocked", details="state.json's review question "
+                          "names no review — clear `review.question` and "
+                          "resume to review again")
         verdict = {"outcome": asked.get("outcome"),
                    "findings": asked.get("findings")}
-        call = review_call(r, verdict)
-        if self._merge_ruled(phase_id, ps, outputs, r, verdict, call):
-            ps.pop("review_question", None)
-            ps["stage"] = "merging"
-            self._save_state()
-            return
-        funded = finding_ids(call.asked)
-        ps.pop("review_question", None)
-        self._fund(ps, r, verdict["outcome"], funded, call.unfunded, (
-            f"The operator funded one further fix round after review round "
-            f"{r} for {_join(list(funded))} alone, and these findings do not "
+        call = ReviewCall("ask", unfunded=tuple(asked.get("unfunded") or ()),
+                          why=str(asked.get("why") or ""))
+        if self._proceed_ruled(rv, n, k, verdict, call):
+            return False
+        funded = tuple(i for i in asked.get("asked") or () if i)
+        fix_call = ReviewCall("fix", funded=funded)
+        subject = [pid for pid in asked.get("subject") or ()
+                   if pid in self.state["phases"]]
+        routes, unroutable = self._route(verdict, fix_call, subject)
+        broadcast: list[str] = []
+        if unroutable:
+            broadcast = [i for i in unroutable if not i.startswith("(")]
+            for target in self._subject_targets(subject):
+                routes.setdefault(target, [])
+        self._fund(rv, n, verdict["outcome"], funded, call.unfunded, (
+            f"The operator funded one further fix round after slice review "
+            f"{n} for {_join(list(funded))} alone, and these findings do not "
             f"clear the bar: {REVIEW_BAR}.") if funded else "")
-        review_path = outputs / f"code_review_r{r}.md"
+        review_path = self.review_dir / f"code_review_r{n}.md"
         if review_path.exists():
             review_path.write_text(review_path.read_text()
                                    + REVIEW_QUESTION_TAG.format(
-                                       round=r, why=call.why))
-        self.log(f"[P{phase_id}] the operator funded one further fix round "
-                 f"after review round {r}; dispatching the writer")
-        merge_base = self._merge_base(phase_id, target.git_root, base, branch)
-        gate_hint = self._gate_hint(target, merge_base)
-        fix_verdict = spawn_executor(
-            lambda vp: self._review_fix_prompt(
-                phase_id, target, outputs, branch, where, merge_base,
-                gate_hint, r, funded, vp),
-            "ruling")
-        self._after_session_plan_check()
-        self._handle_refutations(outputs, phase_id, r, fix_verdict)
-        self._gate_until_green(phase, ps, outputs, target, base, branch,
-                               where, spawn_executor)
+                                       review=n, why=call.why))
+        rv["question"] = None
+        self._save_state()
+        self.log(f"the operator funded one further fix round after slice "
+                 f"review {n}; appending its fix phases")
+        # the review after them opens with the resume's own why — it
+        # follows the operator's answer — not the findings'
+        self._append_fix_phases(rv, n, k, routes, broadcast)
+        return True
 
     # -- the loop-tail gate sweep ---------------------------------------------
     # Slice 152 reached the completion consult with the manual known-red
@@ -14384,18 +14555,20 @@ class RunLoop:
                      "its changes are not in the diff files")
         return rows + unhandled + unreported
 
-    def _doc_ledger_commits(self, ranged: list[tuple[str, dict]]) -> tuple[
+    def _doc_ledger_commits(self, ranged: list[tuple[str, dict]],
+                            only: set[str] | None = None,
+                            who: str = "doc phase") -> tuple[
             list[tuple[Path, str, str, str, str, str]], list[str]]:
         """The commits merged phases made outside their Targets, for the doc
-        diff files: per phase in state order, the pairs its `Review:` file
-        gained since the phase began — the set its reviewer was handed
-        (`_review_set_paragraph`) — as (resolved root, root, phase id,
-        ledger, parent, sha), in ledger order. A commit one of `ranged`'s
-        ranges in that repo carries is left to that range's section, and one
-        an earlier line named is not repeated. Apart, the dispatch rows of
-        the gained lines the driver cannot diff — no checkout, no such
-        commit, a root commit, or more than one commit on the line — each
-        logged. A plan that cannot be read holds no ledger."""
+        and slice review diff files: per phase in state order — of `only`,
+        where given — the pairs its `Review:` file gained since the phase
+        began, as (resolved root, root, phase id, ledger, parent, sha), in
+        ledger order. A commit one of `ranged`'s ranges in that repo
+        carries is left to that range's section, and one an earlier line
+        named is not repeated. Apart, the dispatch rows of the gained lines
+        the driver cannot diff — no checkout, no such commit, a root commit,
+        or more than one commit on the line — each logged under `who`. A
+        plan that cannot be read holds no ledger."""
         try:
             phases, _ = parse_plan(self.plan_path.read_text())
         except OSError:
@@ -14408,7 +14581,8 @@ class RunLoop:
         seen: set[tuple[Path, str]] = set()
         for pid, ps in self.state["phases"].items():
             phase = by_id.get(pid)
-            if ps.get("status") != "merged" or phase is None:
+            if ps.get("status") != "merged" or phase is None \
+                    or (only is not None and pid not in only):
                 continue
             listed, ambiguous = self._review_set_now(phase) or ([], [])
             start = self._review_set_start(ps)
@@ -14420,7 +14594,7 @@ class RunLoop:
                     rows.append(f"- P{pid}: {clone} {sha} in {phase.review} — "
                                 f"{resolved}, so its changes are not in the "
                                 "files above")
-                    self.log(f"doc phase: P{pid} ledger {phase.review}: "
+                    self.log(f"{who}: P{pid} ledger {phase.review}: "
                              f"{clone} {sha} — {resolved}; its changes are "
                              "not in the diff files")
                     continue
@@ -14445,7 +14619,7 @@ class RunLoop:
                     f"for {clone} on one line ({', '.join(shas)}) — the "
                     "driver cannot tell which is the phase's, so none of "
                     "them is in the files above")
-                self.log(f"doc phase: P{pid} ledger {phase.review} names more "
+                self.log(f"{who}: P{pid} ledger {phase.review} names more "
                          f"than one commit for {clone} on one line "
                          f"({', '.join(shas)}); none of them is in the diff "
                          "files")
@@ -17226,15 +17400,23 @@ class RunLoop:
             self._setup_targets()
 
             if resume_at != "docs":
+                self._review_state()
                 while True:
                     self._run_phases()
+                    # The slice review before the consult; one a red sweep
+                    # held back runs once the consult judged that red.
+                    if self._slice_review():
+                        resume_at = None
+                        continue
                     if resume_at != "test" and self._completion_consult():
                         resume_at = None
                         continue
                     resume_at = None
-                    # The check is behind the run: a seeded sweep or consult
-                    # it never took is done unrun (AIWF-199).
-                    self._finish_unrun("sweep", "consult")
+                    if self._slice_review():
+                        continue
+                    # The check is behind the run: a seeded sweep, review or
+                    # consult it never took is done unrun (AIWF-199).
+                    self._finish_unrun("sweep", "review", "consult")
                     if self._test_phase_under_lock():
                         continue
                     break
@@ -17529,8 +17711,9 @@ class RunLoop:
         for pid, ps in phases.items():
             lines.append(
                 f"  P{pid}: executor×{ps['executor_rounds']} "
-                f"gate×{ps.get('gate_runs', 0)} "
-                f"review×{ps['review_rounds']}")
+                f"gate×{ps.get('gate_runs', 0)}")
+        reviews = (self.state.get("review") or {}).get("runs") or 0
+        lines.append(f"  slice review×{reviews}")
         for line in lines:
             self.log(line)
         self.announce(lines[0])
@@ -18408,15 +18591,11 @@ def cmd_dry_run(loop: RunLoop) -> None:
               f"before it starts{check}: {action['headline']}")
     rulings, ruling_errors = parse_rulings(loop.plan_path.read_text())
     errors.extend(ruling_errors)
-    merge_errors = loop._merge_ruling_errors(loop.plan_path.read_text(),
-                                             phases)
-    errors.extend(merge_errors)
     for ruling in rulings:
-        if ruling.kind == "merge":
-            what = ("INVALID: no such phase" if any(
-                ruling.key in e for e in merge_errors) else
-                "merges with its review findings where its review would ask")
-            print(f"  ruling  {ruling.key}  {what}: {ruling.why}")
+        if ruling.kind == "proceed":
+            print(f"  ruling  {ruling.key}  the slice goes on with slice "
+                  f"review {ruling.review}'s findings where that review "
+                  f"would ask: {ruling.why}")
             continue
         detail = {"gate": f"gate waived, substitute: {ruling.substitute_text}",
                   "accept": f"red {ruling.verb} accepted",
@@ -18468,8 +18647,13 @@ def cmd_status(args) -> None:
         print(f"  P{pid}: {ps['status']}"
               + (f" (stage {ps['stage']})" if ps.get("stage") else "")
               + f"  executor×{ps['executor_rounds']} "
-                f"gate×{ps.get('gate_runs', 0)} "
-                f"review×{ps['review_rounds']}")
+                f"gate×{ps.get('gate_runs', 0)}")
+    rv = state.get("review")
+    if isinstance(rv, dict) and rv.get("runs"):
+        print(f"  slice review: {rv['runs']} review(s), round "
+              f"{rv.get('round')} of its cycle"
+              + (", fix phases open" if rv.get("open") else "")
+              + (", a question open" if rv.get("question") else ""))
     for h in state.get("history", [])[-8:]:
         print(f"  {h['ts']}  {('P' + h['phase']) if h.get('phase') else '-'}"
               f"  {h['role']} r{h['round']} → {h['outcome']}")

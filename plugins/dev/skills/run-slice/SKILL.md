@@ -99,7 +99,7 @@ where the host sets none. Its exit code is a signal, and the lines it prints are
 | The run's exit | The turn |
 |---|---|
 | **0**, complete | [the close-out](#the-close-out) |
-| **4**, a question | `reason: prerun_action` goes to [the actions owed before the run](#the-actions-owed-before-the-run) first. Otherwise, register the `document:` line's file; attach `plan.md`, the phase's review where the bail names a phase, and every file an `attach:` line names; commit `asks/` and those files; end the turn. With no `document:` line, put `bailout.json`'s details as a `question` document first. |
+| **4**, a question | `reason: prerun_action` goes to [the actions owed before the run](#the-actions-owed-before-the-run) first. Otherwise, register the `document:` line's file; attach `plan.md` and every file an `attach:` line names; commit `asks/` and those files; end the turn. With no `document:` line, put `bailout.json`'s details as a `question` document first. |
 | **3**, an error, or **1** | [the diagnosis](#an-error) |
 | **7**, halted | end the turn, its last message the `halted:` line |
 | **130**, interrupted | someone stopped the driver: end the turn saying where; a nudge resumes it |
@@ -177,9 +177,10 @@ ask is read back with `asks.py absorb <document>`, and its ruling lands by what 
   as the ruling says.
 - **The driver's review question** (`reason: review_question`) — `Fix once more`: their words
   into `plan.md`'s requirements and rulings section, as a question's ruling lands, and the
-  resume makes the further fix round. `Merge`: their words there too, and a `- merge P<id> —
-  <their words>` bullet under `## Driver rulings`, which is what the driver reads: without it
-  the resume spends a fix round and asks again. `Stop the slice`: as stop here, below.
+  resume appends the further fix phases. `Go on`: their words there too, and a `- proceed R<n> —
+  <their words>` bullet under `## Driver rulings`, `<n>` the review the question's headline
+  names, which is what the driver reads: without it the resume spends a fix round and asks
+  again. `Stop the slice`: as stop here, below.
 - **A run's action, done** — what was pasted back with its Done, the block's `note`, into
   `plan.md`'s requirements and rulings section, under the action's headline, as a question's
   ruling lands and committed the same way before the resume: the role the run resumes reads it

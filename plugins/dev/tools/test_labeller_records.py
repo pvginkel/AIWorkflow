@@ -530,6 +530,25 @@ def test_occasions_read_from_rows_with_no_kind():
         assert occ["run|P2|code-writer|2"] == f"{K}|run|P2|code-writer|1"
 
 
+def test_a_fix_phase_is_occasioned_by_the_slice_review():
+    """0.10.145: the review is the slice's, a code-reviewer row with no phase, and the fix phase
+    it appended is occasioned by it, as a phase's own fix round was by its phase's review."""
+    with data_folder() as data:
+        history = [row(1, "code-writer", 1, "done", "1", "a", kind="first"),
+                   row(2, "sweep", 1, "green"),
+                   row(3, "code-reviewer", 1, "issues", None, "b", cycle_round=1),
+                   row(4, "code-writer", 1, "done", "2", "c", kind="review-fix"),
+                   row(5, "code-reviewer", 2, "signoff", None, "d", cycle_round=2)]
+        build(data, run=run_state(history, appended_phases=["2"]))
+        records, _ = load(data)
+        occ = {r["key"].split("|", 1)[1]: r["occasioned_by"]
+               for r in records.stage_rows(f"{K}|run") if r["kind"] == "dispatch"}
+        assert occ["run|P2|code-writer|1"] == f"{K}|run|code-reviewer|1"
+        assert occ["run|code-reviewer|2"] is None
+    assert any(rx.search("Review what slice 074_x's phases shipped: P1 in `app`.")
+               and role == "code-reviewer" for rx, _, role in lr.R3_ROLES)
+
+
 def test_an_action_is_a_stop_as_a_question_is():
     """AIWF-266: a code-writer's or a test agent's `action` takes the question's outcome, the
     round the resume starts after it is occasioned by it, and that round is no rework."""

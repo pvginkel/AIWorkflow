@@ -46,7 +46,8 @@ validation.
   role that needs it, as a file: where a phase's section or the plan's text outside every phase
   names `` `<plugin>:<skill>` ``, the driver resolves it through
   `~/.claude/plugins/installed_plugins.json` and puts the installed `SKILL.md`'s path in that
-  phase's executor, fix-round and reviewer dispatches — and the plan loop, from `slice.md` and
+  phase's executor and gate-fix dispatches, in a fix phase's (which carries the skills of the
+  phases it fixes), and in the slice review's for every phase it reads — and the plan loop, from `slice.md` and
   `plan.md`, in the plan-writer's and the plan-reviewer's. A name no installed plugin carries is
   said so, so the role does not search the disk for it. The second keeps the operator's `~/.claude.json`
   servers out of a role's session: their instructions leave the prefix (their tool schemas were
@@ -115,8 +116,8 @@ whenever mechanical turned out to mean judgment.
 
 ## Timeouts
 
-Run-loop sessions: code-writer, doc-writer and wrap-up 7200s, code-reviewer and test-fixer
-3600s, consults 1800s, test-agent 14400s (it waits out a CI build). Plan-loop sessions:
+Run-loop sessions: code-writer, code-reviewer, doc-writer and wrap-up 7200s (the reviewer reads
+the whole slice), test-fixer 3600s, consults 1800s, test-agent 14400s (it waits out a CI build). Plan-loop sessions:
 plan-writer 7200s, plan-reviewer 3600s. Both scripts give a protocol nudge 900s, and the gate
 subprocess 3600s. The doc gate's fix round is sent as a nudge into the doc-writer's session but
 is a fix job, and runs under the doc-writer's 7200s. A timeout is a
@@ -136,9 +137,9 @@ prompt of the role it binds, with what happens at the cap:
 
 - the code-writer's gate-fix round and the test-fixer's first take of a red gate say which
   gate-fix round this is of three, and that a gate still red after the last stops the run;
-- the code-reviewer's dispatch says which review round this is of three, which findings fund a
-  fix round at each, and what goes to the operator; the writer's fix round names the review
-  round it answers and says what a finding still found at the last round comes to;
+- the slice review's dispatch says which round of its cycle this is of three, which findings
+  fund a fix phase at each, and what goes to the operator; a fix phase's writer names the review
+  it answers and says what a finding still found at the last round comes to;
 - the test-agent's dispatch, where the project pushes, says that the driver checks every repo
   the slice committed to is on origin, nudges at most twice, and then stops the run; each push
   nudge says which it is;

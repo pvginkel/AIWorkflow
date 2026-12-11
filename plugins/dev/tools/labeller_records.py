@@ -106,7 +106,8 @@ R3_ROLES = (
     (re.compile(r"Execute phase P?(\w+)|resolving review findings for phase P?(\w+)"),
      "run", "code-writer"),
     (re.compile(r"(?:Re-review phase|Review the complete branch diff for phase) P?(\w+)|"
-                r"Review the complete branch"), "run", "code-reviewer"),
+                r"Review the complete branch|Review what slice|Re-review slice"),
+     "run", "code-reviewer"),
     (re.compile(r"The phases of slice|\bconsult"), "run", "consult"),
 )
 
@@ -933,7 +934,10 @@ class _Units:
                 if kind == "review-fix" or (kind is None and prev is not None
                                             and prev["role"] == "code-reviewer"
                                             and prev["outcome"] == "issues"):
-                    return back(phase, lambda x: x["role"] == "code-reviewer")
+                    # a phase's own review, or the slice review (0.10.145)
+                    # whose fix phase this is
+                    return (back(phase, lambda x: x["role"] == "code-reviewer")
+                            or back(None, lambda x: x["role"] == "code-reviewer"))
                 if kind == "gate-fix" or (kind is None and prev is not None and (
                         (prev["role"] in GATE_ROLES and prev["outcome"] == "red")
                         or prev["role"] == "test-fixer")):

@@ -20,8 +20,9 @@ An entry is
 which groups consecutive entries of one section and counts their rounds:
 both are read off `step`, the code of the step in Progress the dispatch ran
 under (`pilot_progress`), so the sections and their rounds read as Progress
-has them — a phase, named as its first step is labelled, holds its code and
-review rounds and a consult at its review; the completion check its sweeps,
+has them — a phase, named as its first step is labelled, holds its code
+rounds (and, in a run before 0.10.145, its review rounds and a consult at
+its review); the slice review its reviews; the completion check its sweeps,
 its consults and a sweep's test-fixer; the test phase, the doc phase, the
 wrap-up and the plan each one of their own. `role` is the role's name as
 the full debrief shows it, `duration` the dispatch's whole seconds.
@@ -97,6 +98,9 @@ PREPARER = "plan-preparer"
 
 CHECK_SECTION = "Completion check"
 PLAN_SECTION = "The plan"
+# The run's slice review (0.10.145), a step of no phase whose name the
+# plan's review shares: told apart by the role, never by the name.
+REVIEW_SECTION = "Slice review"
 # The section of a step of no phase, by its kind; a phase's is its first
 # step's label.
 SECTIONS = {
@@ -186,17 +190,19 @@ def read(path: Path) -> list[dict]:
 
 def make_entry(entries: list[dict], steps, code: str, role: str,
                duration: int, words: str | None = None,
-               passed: bool | None = None) -> dict:
+               passed: bool | None = None,
+               section: str | None = None) -> dict:
     """The entry of a dispatch that ran under step `code` of the list
-    `steps`, after the file's `entries`: its section and round off the
-    step, and the step's why where no entry before it ran under that step."""
+    `steps`, after the file's `entries`: its section — `section` where the
+    caller names it — and round off the step, and the step's why where no
+    entry before it ran under that step."""
     phase, kind, round_ = pilot_progress.split_code(code)
     listed = {s.get("code"): s for s in steps if isinstance(s, dict)} \
         if isinstance(steps, list) else {}
-    if phase is not None:
+    if section is None and phase is not None:
         first = listed.get(pilot_progress.step_code("code", 1, phase)) or {}
         section = first.get("label") or f"P{phase}"
-    else:
+    elif section is None:
         section = SECTIONS.get(kind) or (listed.get(code) or {}).get("label") \
             or code
     entry = {"section": section, "round": round_, "role": role,
@@ -258,7 +264,9 @@ def record(path: Path, steps, role: str, round_: int, duration: int,
     to `passed`. Returns the entry."""
     code = step_of(steps, role, round_, phase)
     entry = make_entry(read(path), steps, code, role_name(role, phase),
-                       duration, words=words_of(verdict), passed=passed)
+                       duration, words=words_of(verdict), passed=passed,
+                       section=(REVIEW_SECTION if role == "code-reviewer"
+                                and phase is None else None))
     append(path, entry)
     return entry
 
@@ -460,15 +468,30 @@ def run_figures(state: dict) -> list[str]:
     for pid in known:
         record = phases.get(pid) or {}
         own = [h for h in history if h.get("phase") == pid]
+        # a phase an older plugin reviewed on its own has its rounds
+        reviewed = (f"{_n(record.get('review_rounds'), 'review round')}, "
+                    if record.get("review_rounds") else "")
         lines.append(
             f"{labels.get(f'P{pid}.code') or f'P{pid}'}: "
             f"{_n(record.get('executor_rounds'), 'code round')}, "
-            f"{_n(record.get('review_rounds'), 'review round')}, "
-            f"{_took(own)}")
+            f"{reviewed}{_took(own)}")
+    # the slice review (0.10.145); a run before it has none to count
+    reviews = rows("code-reviewer")
+    review = state.get("review") if isinstance(state.get("review"),
+                                               dict) else {}
+    fixes = review.get("fix_phases") or {}
+    if reviews or review:
+        lines.append(f"Slice review: {_n(len(reviews), 'review')}"
+                     + (" (" + ", ".join(str(h.get("outcome"))
+                                         for h in reviews) + ")"
+                        if reviews else "")
+                     + f", {_n(len(fixes), 'fix phase')}, {_took(reviews)}")
     consults = [h for h in history if h.get("role") == "consult"]
     at_review = sum(1 for h in consults if h.get("phase") is not None)
     lines.append(f"Consults: {len(consults)}, {at_review} at a review and "
-                 f"{len(consults) - at_review} at the completion check")
+                 f"{len(consults) - at_review} at the completion check"
+                 if at_review else
+                 f"Consults: {len(consults)} at the completion check")
     sweeps = rows("sweep")
     check = rows("sweep", "consult", "test-fixer")
     lines.append(

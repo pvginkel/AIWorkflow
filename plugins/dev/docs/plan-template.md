@@ -45,7 +45,7 @@ that spec repo, and stops with "run from the code repo" when none or several do.
        - gate <target> — <substitute, or none> — <why>
        - accept <target> <lint|build|test> — <why>
        - prd <target> — <why>
-       - merge P<id> — <why> -->
+       - proceed R<n> — <why> -->
 
 ## Without a criterion
 
@@ -103,10 +103,10 @@ The mechanical rules the parser holds every author to:
   <substitute> — <why>` waives the driver's test gate for that target (`none` for no
   substitute); `- accept <target> <verb> — <why>` makes that red sweep row non-blocking (verb
   `lint`, `build` or `test`); `- prd <target> — <why>` authorizes the test phase to run the
-  promotion pipeline for it (a push needs no ruling, production included); `- merge P<id> —
-  <why>`, the one kind that names a phase and no target, merges that phase with its review's
-  findings recorded where the driver would otherwise ask the operator about them
-  ([run-loop.md](run-loop.md) § The per-phase round). A sibling path or a
+  promotion pipeline for it (a push needs no ruling, production included); `- proceed R<n> —
+  <why>`, the one kind that names a slice review and no target, has the slice go on with review
+  n's findings recorded where the driver would otherwise ask the operator about them
+  ([run-loop.md](run-loop.md) § After the last phase, the slice review). A sibling path or a
   `github:` target covers every component of that repo; a component name covers that component. What each does in the run is [run-loop.md](run-loop.md) § After the last phase.
   A bullet the parser can't read (unknown kind, missing field, duplicate) or whose target
   doesn't resolve is a structure error, as with holds: a ruling missed silently is a gate the
@@ -155,23 +155,24 @@ The mechanical rules the parser holds every author to:
   pair per line, the clone's absolute path and the commit's sha on the same line (a Markdown
   table row does), any other line ignored. **One sha per line:** a parent or base commit beside
   the phase's own makes the line ambiguous, and the driver hands neither on — it shows the line
-  to the reviewer to sort out. The reviewer is handed the pairs the phase added or
-  changed as its review range, and is told that the driver gated the Target alone
-  ([run-loop.md](run-loop.md) § The per-phase round). The name is the plan's; the driver knows
-  no ledger file of its own.
+  to the reviewer to sort out. The slice review's diff carries the commits the phase added or
+  changed in the file, and the review is told that the driver's sweep did not run in those
+  clones ([run-loop.md](run-loop.md) § After the last phase, the slice review). The name is the
+  plan's; the driver knows no ledger file of its own.
 - **`Never print: <paths>` marks material that never reaches a transcript** — an optional line
   under `Target:` for a phase whose diff carries what the slice or a ruling says is never printed:
   a key file, an encrypted key, a Secret holding the password to one. The value is one or more
-  paths relative to the Target's root, comma- or space-separated. The driver holds them out of the
-  review diffs it writes, and the reviewer's dispatch gives it the command shape that prints none
-  of them: `git diff --stat` first, then the diff with those paths held out, piped through
-  `tools/redact_secrets.py`. A `kind: Secret`'s data needs no line: the driver stubs it in every
-  diff it hands an agent ([run-loop.md](run-loop.md) § The per-phase round).
+  paths relative to the Target's root, comma- or space-separated. The driver holds them out of
+  the diffs it writes for the slice review and the gate's test-fixer, and their dispatches give
+  the command shape that prints none of them: the diff with those paths held out, piped through
+  `tools/redact_secrets.py`. A fix phase the slice review appends on that Target carries the line
+  too. A `kind: Secret`'s data needs no line: the driver stubs it in every diff it hands an agent
+  ([run-loop.md](run-loop.md) § After the last phase, the slice review).
 - **A skill the work keeps is named, never restated.** Where a convention a phase must keep is
   a skill's — a host style guide such as `kubecoder:jenkins-pipelines` — the phase names it as
   `` `<plugin>:<skill>` ``, or the requirements/rulings do for every phase. The roles have no
-  skill listing; the driver hands the phase's writer and reviewer, and the plan loop the
-  planners, the installed file for a name the plan carries
+  skill listing; the driver hands the phase's writer and the slice review, and the plan loop
+  the planners, the installed file for a name the plan carries
   ([agent-dispatch.md](agent-dispatch.md) § Spawning). A paraphrase of its rules drifts from it.
 - **Another repository is cited as `github:<owner>/<Repo>`, never by a scratch path.** A
   `/work/scratch/…` or `../scratch/…` path names a clone in the environment that planned the
@@ -183,7 +184,7 @@ The mechanical rules the parser holds every author to:
   name goes, cites no clone ([plan-loop.md](plan-loop.md)). A done-record is not held to the
   rule, because it records the run's own scratch work.
 - **`✅ DONE <date>` on the heading is the driver's stamp.** Only the driver writes it, after
-  review passes and the merge lands. No agent ever stamps, and a done phase is skipped on every
+  the merge lands. No agent ever stamps, and a done phase is skipped on every
   re-parse.
 - **Done-records go under the phase's own heading** — appended below the phase text as plain
   paragraphs or lists, **never a new `###`** — in two parts, the summary first:
@@ -195,23 +196,23 @@ The mechanical rules the parser holds every author to:
   2. the record — the narrative, the witnessed reds, the fix rounds, the tests run — hard cap
      ~25 lines, settlements not narration.
   The run loop's phase digest hands later phases part 1 only; the doc phase's digest and the
-  reviewer read the whole record. A record without the `Later phases:` list rides in later
+  slice review read the whole record. A record without the `Later phases:` list rides in later
   dispatches whole (the driver's log names it), and a phase without the opener hands over its
   whole section.
   A find that affects a later phase is edited *into that phase*, where its reader will trip
   over it, not left in the done-record.
-- **Phases are roughly PR-sized and independently reviewable** — one branch, one gate run over
-  every component the diff touches ([run-loop.md](run-loop.md) § The per-phase round), one
-  reviewable diff. A phase outgrowing that splits, and so does the plan's largest or riskiest phase,
-  where one stands out, unless it says in one line why it must land whole; a phase *section*
-  outgrowing ~a page overflows into `attachments/` (referenced, never inlined). No end-to-end
+- **A phase is the gate, merge and rollback unit** — one branch, one gate run over every
+  component the diff touches ([run-loop.md](run-loop.md) § The per-phase round), one merge,
+  roughly PR-sized, and its size is the plan-writer's call. The review reads the whole slice at
+  the loop's tail, not each phase. A phase *section* outgrowing ~a page overflows into
+  `attachments/` (referenced, never inlined). No end-to-end
   testing phase and no auto-doc phase — the loop owns those; a phase's own tests ride the phase.
 - **A doc task is a phase.** The loop's doc phase is auto docs only — the doc surfaces that
   already describe the changed behavior, brought up to date from the shipped diff — and it
   carries no slice task. So a requirement that *is* a doc change — a decision to close, a
   design fact to record, a page to correct — is a phase like any other work, with its own
-  `Target:` (the spec repo resolves as a sibling, `../<SpecRepo>`), reviewed and merged by the
-  loop. A plan that hands such work to the doc phase is a defect the plan review flags — unless
+  `Target:` (the spec repo resolves as a sibling, `../<SpecRepo>`), gated, merged and reviewed by
+  the loop. A plan that hands such work to the doc phase is a defect the plan review flags — unless
   the project says otherwise: **where the project's slice-doc-plan doc (`.aiworkflowrc`'s
   `[doc_phase] plan`) gives a kind of doc work to the doc phase** — a decision ruled in the slice
   recorded as a row of the project's decision log, say — that kind is the doc phase's, as the doc

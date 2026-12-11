@@ -29,9 +29,10 @@ The slice pipeline: **`/dev:triage` → `/dev:plan-slice` → `/dev:run-slice`**
 `plan-slice` has the plan-preparer ground the slice and put its requirements asks, then
 drives a plan-writer/plan-reviewer round (`plan_loop.py`) to a reviewed **phase queue**;
 `run-slice` launches a kc-native run loop (`run_loop.py`) that takes each phase through a bounded
-loop — fetch → branch → code-writer → test gate + test-fixer → review rounds funded by rule,
-three before the operator is asked → ff-merge → `✅ DONE` — then closes the slice out with a loop-tail gate
-sweep, a completion consult, a test phase, a doc phase and the wrap-up of its close-out report,
+loop — fetch → branch → code-writer → test gate + test-fixer → ff-merge → `✅ DONE` — then closes
+the slice out with a loop-tail gate sweep, one review of the whole slice (its blocking findings
+fixed in phases the driver appends, funded by rule, three rounds before the operator is asked), a
+completion consult, a test phase, a doc phase and the wrap-up of its close-out report,
 spawning every agent as a headless `kc session`; its continuation runs a fixes pass for what the
 operator ruled `fix now`. Both loops run inside the stage's turn and stop at a question with a
 document for the stage to register. The gate is `kc project test` and `lint`, run by the loop
