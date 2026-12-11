@@ -719,6 +719,9 @@ review, not a cost. Then:
   checkout, no such commit, a root commit, more than one commit on the line), is named in the
   dispatch as missing from the files; every
   `kind: Secret`'s data lines stubbed, a section the redactor cannot redact a `redaction` bail;
+  every `Never print:` path of a phase that landed in a repo held out of each section of that
+  repo's file, stat and hunks alike, and named on its row (until 0.10.147 the doc-writer alone
+  got those files in full);
   the folder ignoring itself, so no `git add -A` in the spec repo commits it), read by
   path instead of re-running `git diff`, which past the tool's output limit round-trips through a
   persisted file; the plan **digested whole** — title, rulings sections, every phase's

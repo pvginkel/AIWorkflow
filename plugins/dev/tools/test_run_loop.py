@@ -12009,6 +12009,32 @@ def test_doc_diff_file_carries_a_section_per_phase_in_merge_order():
                 "P2: 1 file changed, 1 insertion(+), 1 deletion(-))") in prompt
 
 
+def test_doc_diffs_hold_a_phases_never_print_paths_out():
+    """A phase's `Never print:` paths are held out of the doc phase's diff
+    file as they are out of the slice review's, and the row says so: until
+    0.10.147 the doc-writer alone was handed those files in full."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp, phases=[(
+            "1", "Keys", PROJECT, False,
+            "Never print: secrets/ca.yaml, `keys/x.pem`\n")])
+        r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
+                                     *TAIL], repo_root=repo)
+        r.fake_git.stat = (" a.py | 2 +-\n"
+                           " 1 file changed, 1 insertion(+), 1 deletion(-)")
+        r.fake_git.diff = "diff --git a/a.py b/a.py\n@@ -1 +1 @@\n-x\n+y"
+        assert run_to_exit(r) == 0
+        assert (slice_dir / "doc_phase" / "repo.diff").exists()
+        excludes = (":(exclude)secrets/ca.yaml", ":(exclude)keys/x.pem")
+        diffs = [c for root, c in r.fake_git.calls
+                 if c[0] == "diff" and "base123..abc123" in c[1:3]
+                 and str(root) == str(repo)]
+        assert diffs, "the landed range was never diffed"
+        assert all(c[-2:] == excludes for c in diffs), diffs
+        prompt = next(p for role, p in r.prompts if role == "doc-writer")
+        assert ("held out of it, because plan.md marks them never to print: "
+                "`secrets/ca.yaml`, `keys/x.pem`.") in " ".join(prompt.split())
+
+
 def test_a_merged_phase_without_a_landed_range_is_named_in_the_rows():
     """A phase merged under a plugin before 0.9.16, or in the crash window
     between the ff-merge and the record, has no range to diff — after a

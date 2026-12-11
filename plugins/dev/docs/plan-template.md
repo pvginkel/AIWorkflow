@@ -163,8 +163,9 @@ The mechanical rules the parser holds every author to:
   under `Target:` for a phase whose diff carries what the slice or a ruling says is never printed:
   a key file, an encrypted key, a Secret holding the password to one. The value is one or more
   paths relative to the Target's root, comma- or space-separated. The driver holds them out of
-  the diffs it writes for the slice review and the gate's test-fixer, and their dispatches give
-  the command shape that prints none of them: the diff with those paths held out, piped through
+  the diffs it writes for the slice review, the gate's test-fixer and the doc phase (there, out
+  of every section of the Target's file), and their dispatches give the command shape that
+  prints none of them: the diff with those paths held out, piped through
   `tools/redact_secrets.py`. A fix phase the slice review appends on that Target carries the line
   too. A `kind: Secret`'s data needs no line: the driver stubs it in every diff it hands an agent
   ([run-loop.md](run-loop.md) § After the last phase, the slice review).

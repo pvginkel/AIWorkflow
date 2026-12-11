@@ -4,6 +4,20 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-11 — The doc phase holds `Never print:` paths out of its diffs (v0.10.147)
+
+A leak older than the slice review, found while building it. The doc phase's diff files took
+their pathspec from the spec repo's `slices/` hold-out alone, so a file a phase marks
+`Never print:` (a key file, an encrypted key, a Secret holding the password to one) went to the
+doc-writer in full. Only its `kind: Secret` data was stubbed. The slice review and the gate's
+test-fixer already held those paths out.
+
+- **Each repo's file now holds out every `Never print:` path of the phases that landed there**,
+  in every section: the landings, the ledger commits and the slice's own reported commits. A
+  later phase, the consult or a test round may touch the same file without the line.
+- **The row names the held-out paths** and tells the writer to print none of them from git or
+  the tree. `plan-template.md` and `run-loop.md` say the doc phase holds them out too.
+
 ## 2026-12-11 — The wrap-up's second looks at closed entries go (v0.10.146, AIWF-290)
 
 The unhobbling read's H7. The close-out table's `check` and `recheck` rows gave an entry the

@@ -5084,6 +5084,12 @@ your verdict to {verdict_path}.
 OWN_COMMITS_HEADER = ("after the phases: the slice's own commits, each "
                       "credited by the sha its maker reported")
 
+# A doc diff row's clause for a repo whose phases name `Never print:` paths
+# (`_doc_never_print`): held out of the file, stat and hunks alike.
+DOC_HELD_OUT = (" — held out of it, because plan.md marks them never to "
+                "print: {paths}. A doc needs nothing of their content, so "
+                "never print them from git or the tree")
+
 DOC_GATE_NUDGE_PROMPT = """\
 The driver's full gate sweep is red after your doc-phase commits:
 `kc project lint` + `build` + `test`, output in {gate_log}. The sweep is
@@ -14404,6 +14410,25 @@ class RunLoop:
                     f"did not rebase them — {why}. Bring {base} up to "
                     f"origin/{base} there and push it by hand, then resume")
 
+    def _doc_never_print(
+            self, ranged: list[tuple[str, dict]]) -> dict[Path, list[str]]:
+        """{a repo, resolved: the `Never print:` paths of every phase that
+        landed there}, in plan order. A path is relative to its phase's
+        Target, so it is held out of that repo's sections alone; held out
+        of all of them, because a later phase, a fix phase, the consult or
+        a test round may touch the same file without the line."""
+        try:
+            phases = {p.id: p for p in parse_plan(self.plan_path.read_text())[0]}
+        except OSError:
+            return {}
+        held: dict[Path, list[str]] = {}
+        for pid, landed in ranged:
+            paths = phases[pid].never_print if pid in phases else None
+            if paths:
+                mine = held.setdefault(Path(landed["root"]).resolve(), [])
+                mine.extend(p for p in paths if p not in mine)
+        return held
+
     def _write_doc_diffs(self) -> list[str]:
         """The slice's shipped diff, one file per repo under
         `<slice>/doc_phase/`, a section per merged phase — `git diff --stat`
@@ -14455,8 +14480,12 @@ class RunLoop:
         Every section is redacted (`_redact`, AIWF-51): slice 050's file
         carried five removed Secrets' CA keys and passwords to the writer.
         A section the redactor cannot redact stops the run before that
-        repo's file is written. The folder ignores itself (`.gitignore`),
-        so no `git add -A` in the spec repo commits a diff."""
+        repo's file is written. Every `Never print:` path a landed phase
+        names is held out of each section of its repo's file, the ledger's
+        and the reported commits' too (`_doc_never_print`): until 0.10.147
+        the doc-writer alone got those files in full. The folder ignores
+        itself (`.gitignore`), so no `git add -A` in the spec repo commits
+        a diff."""
         out_dir = self.slice_dir / "doc_phase"
         out_dir.mkdir(exist_ok=True)
         (out_dir / ".gitignore").write_text("*\n")
@@ -14487,11 +14516,15 @@ class RunLoop:
             by_repo.setdefault(named.setdefault(key, top), []).append(
                 (who, f"{tag} {sha[:12]}", parent, sha, True))
         targets = {Path(key).resolve() for key in self.state.get("bases", {})}
+        held = self._doc_never_print(ranged)
         rows: list[str] = []
         used: set[str] = set()
         for repo, items in by_repo.items():
             pathspec = self._bookkeeping_pathspec(Path(repo))
-            spec = ["--", *pathspec] if pathspec else []
+            excludes = [f":(exclude){p}"
+                        for p in held.get(Path(repo).resolve(), [])]
+            spec = (["--", *(pathspec or ["."]), *excludes]
+                    if pathspec or excludes else [])
             sections: list[str] = []
             blocks: list[str] = []
             summaries: list[str] = []
@@ -14538,6 +14571,9 @@ class RunLoop:
                 self.log(f"doc phase: {stubbed} Secret data line(s) stubbed "
                          f"in {path}")
             row = f"- {repo}: {path} ({'; '.join(summaries)})"
+            if excludes:
+                row += DOC_HELD_OUT.format(paths=", ".join(
+                    f"`{p}`" for p in held[Path(repo).resolve()]))
             if Path(repo).resolve() not in targets:
                 row += (" — no phase's Target: the driver pushes no doc edit "
                         "there, so a doc this needs goes in the close-out "
