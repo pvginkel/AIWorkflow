@@ -21,6 +21,8 @@ Five parts, in this order:
    - **`/dev:refactor` is an ad hoc refactoring run.** It writes a slice with no phases of its
      own and runs it, and the run's own step appends the splits. It is gated, merged, reviewed
      once and closed out like any slice.
+
+   The code-writer is also told the limit, so that a new file arrives under it.
 2. **Pilot does the refusal's fix itself,** with what it already has. A preflight failure reaches
    Pilot as an action, and Pilot can claim an action and give it to a work item. Its part is one
    rule line, with nothing to build in its server.
@@ -48,7 +50,8 @@ What it costs:
   for the rest.
 - **Once switched on, expect the run step to fire on most PilotApp runs.** Since 1 November, 60
   PilotApp files went over 1,000 lines across 45 slices. Each firing costs a writer phase (about
-  $10–15 on PilotApp), plus a review that reads about the split file's length again.
+  $10–15 on PilotApp), plus a review that reads about the split file's length again. Telling
+  the writer the limit should take out the 37 of those 60 that were over it when they arrived.
 - **An ad hoc refactoring run costs a small slice's run,** with its test phase, doc phase and
   wrap-up. Expect one or two a week on PilotApp at first, nearly all for the design pages
   (§ What the refusal will cost).
@@ -99,28 +102,11 @@ Ruled on the review of this plan, the same day:
   - The driver counts again after a split, and asks about a file left whole once.
   - `/dev:refactor` plans one phase per Target.
   - The index files left at the three pages' old paths are watched.
-
-### Open: tell the code-writer the limit
-
-**I recommend one line in the code-writer's dispatch, wherever the table is on: a file it creates
-stays under the limit.** Of the 60 PilotApp files that went over 1,000 lines since 1 November, 37
-were over it when they arrived, new or moved, and 23 grew past it (`crossed.py`). A writer that
-knows the limit writes two files where it would have written one of 1,500 lines, and the run
-spends no split phase on it. The line is guidance, not a gate, so it is not the phase gate of
-§ Rejected alternatives. Left out, the run step splits those files at the run's end, as planned.
-
-Record: none.
-
-### Open: runs in flight when an ad hoc run starts
-
-**I recommend Pilot starts an ad hoc refactoring run only while no run is in flight in the
-project,** which is what the one-time refactor already requires. Pilot gives each stage an
-environment of its own, so a run in flight would merge against files the refactoring run has
-moved. The alternative is to start it at once and leave the conflict to the run that merges
-second. Either way, a planned slice waiting in the queue may cite a file the refactoring run
-moved, and its writer follows the move.
-
-Record: none.
+- **The code-writer is told the limit** wherever the table is on: a file it creates stays under
+  it. The operator: "Yes" (§ The writer is told the limit).
+- **Runs in flight when an ad hoc refactoring run starts are the operator's to arrange:** "I'll
+  take care of that". The plan builds nothing for it. A run in flight would merge against files
+  the refactoring run has moved, since Pilot gives each stage an environment of its own.
 
 ## Why: what the research shows
 
@@ -325,6 +311,19 @@ start, or triggers the additional refactoring phase."
 - **Gap:** a review fix phase, the doc phase or the wrap-up can push a file over the limit after
   the count. The next planning refuses on it, or the next run's step splits it.
 
+### The writer is told the limit
+
+Wherever the table is on, the code-writer's dispatch carries one line: a file it creates stays
+under the limit, with the number.
+
+- **Why.** Of the 60 PilotApp files that went over 1,000 lines since 1 November, 37 were over it
+  when they arrived, new or moved, and 23 grew past it (`crossed.py`). A writer that knows the
+  limit writes two files where it would have written one of 1,500 lines, and the run spends no
+  split phase on it.
+- **It is guidance, not a gate.** Nothing fails a phase over it, so it is not the phase gate of
+  § Rejected alternatives. A file that arrives over the limit anyway is split by the run step.
+- **It speaks of new files only.** A file the phase grows past the limit is the run step's.
+
 ### Why it runs before the review
 
 - **A split is a judgment the suites cannot make.** A suite passes on `test_x_part2.py` just as
@@ -441,7 +440,7 @@ writes from a count is such a variant, and the operator asked for this one direc
   shows it.
 - **`run_loop.py`.** The step, its second count and the close-out entry for a file left whole,
   with suites in `test_run_loop.py`, plus the phase's kind in the state, the debrief and Pilot's
-  progress step.
+  progress step. Also the line in the code-writer's dispatch, with `docs/agent-dispatch.md`.
 - **The `/dev:refactor` skill,** and whatever of `run-slice`'s procedure it shares.
 - **The `plan-slice` skill** does not change.
 - **Docs.** `docs/run-loop.md` (the overview and § After the last phase),
@@ -747,12 +746,14 @@ Nine cards, to be filed when the plan is approved:
 > - **The driver counts again** once the split phase has merged. For a file still over the limit
 >   it appends no second phase. It writes one close-out entry that comes to the operator as a
 >   decision: add an `exclude` for the file, or split it.
+> - **The code-writer's dispatch says** a file it creates stays under the limit, with the
+>   number. It is guidance, and nothing fails a phase over it.
 > - With no table, nothing changes.
 >
 > Done when:
 >
 > - the count, the check and the step are built, with suites;
-> - `run-loop.md`, `project-contract.md` and `preflight.md` describe them;
+> - `run-loop.md`, `project-contract.md`, `preflight.md` and `agent-dispatch.md` describe them;
 > - the labeller has been checked for the new phase kind;
 > - the version is bumped, the changelog written, and the version released.
 
