@@ -10,8 +10,8 @@ Five parts, in this order:
 
 1. **The plugin keeps a project's files under its limit,** wherever a project's `.aiworkflowrc`
    has a `[refactor]` table. The table names the files in the code repo and in the spec repo.
-   Without it, nothing changes. One function counts the files over the limit, and three pieces
-   use it:
+   Without it, nothing changes. One function finds what owes a refactor, today the files over
+   the limit, and three pieces act on what it finds:
    - **A run splits what it grew,** the preferred place. Once the plan's last phase has merged,
      the run loop appends a phase that splits any file over the limit, and the slice review reads
      it with the rest.
@@ -89,8 +89,11 @@ The operator ruled these on 2026-12-12:
 
 Ruled on the review of this plan, the same day:
 
-- **One count.** "The code that does the check needs to be the same whether it refuses the plan
-  start, or triggers the additional refactoring phase" (§ One count).
+- **One check.** "The code that does the check needs to be the same whether it refuses the plan
+  start, or triggers the additional refactoring phase." What it is for: "if I later move to
+  qlty, we have just one piece of logic checking for problems in a project (or set of
+  projects?)" (§ One check).
+- **This plan supersedes the qlty draft** wherever the two differ (§ Qlty).
 - **The one-time refactor is not reviewed as a slice normally is, and it runs in batches:** "I do
   agree that it can't be reviewed normally. Test files tend to be easier to split. We could
   consider having separate batches for the test files and the main code files" (§ Part 4).
@@ -252,22 +255,34 @@ spec_paths = [
   `[[file_classes]]` classes as `generated` are left out too.
 - `max_lines` and `paths` are required; the rest are optional.
 
-### One count
+### One check
 
-The operator: "The code that does the check needs to be the same whether it refuses the plan
-start, or triggers the additional refactoring phase."
+**One function answers what in a repo owes a refactor, and nothing outside it knows how that is
+measured.** The operator first asked that "the code that does the check needs to be the same
+whether it refuses the plan start, or triggers the additional refactoring phase", and then said
+what that is for: "if I later move to qlty, we have just one piece of logic checking for
+problems in a project (or set of projects?)". So a move to qlty changes the inside of this
+function and none of its callers (§ Qlty).
 
-- **One function, in a module of its own** under `plugins/dev/tools/`, with its suite. Given the
-  code repo, it reads the table and returns every file over the limit with its line count: in
-  the repo through `paths` and `exclude`, and in the spec repo through `spec_paths`.
-- **Every caller takes its answer from it:** preflight's refusal, preflight's warning before a
-  run, the run step, and the run step's second count after a split. `/dev:refactor` counts
-  through the run step. None of them counts for itself.
-- **It counts one project:** the repo the stage started in, and that repo's table. A sibling repo
-  a slice also touches is counted in its own project's stages, never in another project's run.
-  So the refusal and the run step cannot differ on which files they mean.
-- **It reads the table when it is called,** not when the run starts. A slice whose last phase
+- **It returns findings.** Each is a file, the kind of problem, the measured value and the bar
+  it is over. Today there is one kind, a file over the line limit: in the repo through `paths`
+  and `exclude`, and in the spec repo through `spec_paths`.
+- **A kind carries its brief.** The split brief of § A run splits what it grew belongs to the
+  kind "file over the line limit", not to the run step. A later kind brings its own.
+- **Every caller acts on findings:** preflight's refusal, preflight's warning before a run, the
+  run step, and the run step's second check after a split. `/dev:refactor` checks through the
+  run step. None of them counts lines for itself. The rest of this plan calls a call of the
+  check "the count", since line counts are all it finds today.
+- **Its unit is one repo with its own config.** A project, or a set of projects, is the same
+  function called once per repo. The logic is already one for every project: the plugin is
+  installed once on the shared home, and a project brings only its table.
+- **Today it is called for the repo the stage started in,** and that repo's spec pages. So the
+  refusal and the run step cannot differ on which files they mean. A sibling repo a slice also
+  touches is checked in its own project's stages. Checking every repo a slice touched, or the
+  fleet on a timer, would be a loop over repos and not a second implementation.
+- **It reads the config when it is called,** not when the run starts. A slice whose last phase
   adds the table is checked by its own run.
+- **It is a module of its own** under `plugins/dev/tools/`, with its suite.
 
 ### A run splits what it grew
 
@@ -351,7 +366,7 @@ under the limit, with the number.
 
 - **Where.** A check of `preflight --for plan`, named `refactor`, which the plan stage runs
   before any planning is spent. It runs after preflight's own sync, so it counts the tree as
-  pulled. It calls the count of § One count.
+  pulled. It calls the check of § One check.
 - **What it is.** An ordinary preflight failure, the project's to fix. Its fact is the files
   over the limit, each with its line count. Its fix is to run `/dev:refactor`.
 - **What the plan stage does with it** is what it does with any preflight failure today, so the
@@ -433,7 +448,7 @@ writes from a count is such a variant, and the operator asked for this one direc
 
 ### The change
 
-- **A new module** for the count of § One count, with its suite.
+- **A new module** for the check of § One check, with its suite.
 - **`project_config.py`.** The `[refactor]` table of § The table, with a suite.
 - **`preflight.py`.** The `refactor` check: a failure under `--for plan`, and under `--for run` a
   warning with the number of files over the limit, so a project switched on before its refactor
@@ -452,10 +467,21 @@ writes from a count is such a variant, and the operator asked for this one direc
 
 ### Qlty
 
-`qlty-plan-2026-10-02.md` puts qlty in two places: a delta at lint time ("the run loop itself
-changes nowhere") and a scheduled sweep skill. This step is a third place, inside the run. The
-table is called `[refactor]` rather than after the line count, so qlty's file-level smells can
-feed the same phase when qlty comes; that is a decision for then.
+**When qlty comes, it goes inside the check of § One check.** This plan supersedes
+`qlty-plan-2026-10-02.md` wherever the two differ. The operator: "The qlty plan is very much a
+draft. Assume our approach supersedes whatever you've read there."
+
+- **Qlty does the measuring,** with its thresholds in each project's `.qlty/qlty.toml`. The line
+  count stays for what qlty does not measure. Markdown and the spec pages are likely that, to
+  check then.
+- **The callers do not change.** A qlty smell is a new kind of finding, with a brief of its own.
+- **That draft's two builds become callers of the check.** Its delta at lint time is the
+  findings at HEAD less the findings at the base. Its scheduled sweep, `/dev:refactor-sweep`, is
+  `/dev:refactor`.
+- **Left for then:** which kinds refuse a plan, and where the delta runs. The draft ran it as a
+  second `lint:` statement of each project, so that "the run loop itself changes nowhere". Under
+  one check it is the plugin's.
+- **The table is called `[refactor]`** rather than after the line count, for this reason.
 
 ## Part 2: Pilot does the refusal's fix
 
@@ -730,10 +756,11 @@ Nine cards, to be filed when the plan is approved:
 > last relative to the spec repo. The plan is
 > `AIWorkflow/docs/research/file-size-plan-2026-12-12.md` § Part 1.
 >
-> - **One function counts,** in a module of its own: every tracked file the table names that is
->   over the limit, with its line count, in the repo and in the spec repo. Files
->   `[[file_classes]]` classes as generated are left out. Every check below takes its answer from
->   it, and none counts for itself.
+> - **One function checks,** in a module of its own, and returns findings: the file, the kind of
+>   problem, the measured value and the bar. Today the one kind is a tracked file the table names
+>   that is over the limit, in the repo or in the spec repo. Files `[[file_classes]]` classes as
+>   generated are left out. Everything below acts on its findings and none counts lines for
+>   itself, so that qlty can later go inside the function and change no caller.
 > - **`preflight --for plan` fails its `refactor` check** while any file is over the limit, after
 >   its sync. The fact is the files and their counts, and the fix is to run `/dev:refactor`. The
 >   plan-slice skill registers it as an action, as it does any preflight failure, and does not
