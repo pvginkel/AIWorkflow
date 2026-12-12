@@ -11,13 +11,14 @@ Five parts, in this order:
 1. **The plugin keeps a project's files under its limit,** wherever a project's `.aiworkflowrc`
    has a `[refactor]` table. The table names the files in the code repo and in the spec repo.
    Without it, nothing changes. Three pieces:
-   - **Planning refuses** while any of those files is over the limit. The refusal lists them and
-     names the skill that fixes them.
+   - **A run splits what it grew,** the preferred place. Once the plan's last phase has merged,
+     the run loop appends a phase that splits any file over the limit, and the slice review reads
+     it with the rest.
+   - **Planning refuses** while any of those files is over the limit, as a stop gap for what
+     grows between runs. The refusal lists them and names the skill that fixes them.
    - **`/dev:refactor` is an ad hoc refactoring run.** It writes a slice whose plan is the
      splits and runs it through the run loop, so it is gated, merged, reviewed once and closed
      out like any slice.
-   - **A run splits what it grew.** Once the plan's last phase has merged, the run loop appends
-     a phase that splits any file over the limit, and the slice review reads it with the rest.
 2. **Pilot does the workflow's chores.** This is one general rule, not a rule about refactoring.
    When a stage ends asking for a chore, Pilot runs the named command as an ad hoc work item, and
    starts the stage again once it is done. The refusal is the first chore.
@@ -63,20 +64,24 @@ The operator ruled these on 2026-12-12:
   all files we care about". Left out, the large docs would regrow through the doc phase.
 - **The spec repo's pages are checked too,** for the same reason. Most of their growth comes
   between runs (§ Who grows the design pages).
-- **Planning refuses while a file is over the limit,** and an ad hoc refactoring run that Pilot
-  schedules fixes it: "I think I would greatly prefer this". It catches what grows between
-  slices.
+- **Runs split the files they grew, and that is the preferred place:** "Absolutely the runs
+  should split files themselves. That's the preferred place. The plan thing is just a stop gap."
+- **Planning refuses, as the stop gap,** while a file is over the limit, and an ad hoc
+  refactoring run that Pilot schedules fixes it. It catches what grows between slices. The
+  operator chose it over handing the list to the plan-writer: "I think I would greatly prefer
+  this".
 - **Pilot's part is one general rule:** "when AI workflow is asking for you to do a chore,
   please do it" (§ Part 2).
 - **This is one check.** A full qlty implementation comes later (§ Qlty).
 
-### Open: keep the run's own split step
+### Open: headroom in the split brief
 
-**I recommend keeping it beside the refusal.** It splits what a run grew, inside that run and
-before its review, for a writer phase of about $10–15. Without it, every slice that pushes a
-file past the limit makes the next planning refuse. That costs a whole ad hoc run, with its
-gates, sweep, review and close-out, plus a round trip through Pilot. The alternative is the
-refusal alone: one mechanism instead of two, and every split happens in an ad hoc run.
+**I recommend the split brief aims for about two thirds of the limit, not just under it.** A
+13,000-line test file cut into fifteen files of about 880 lines would cross again on its first
+edit, and each crossing costs a split phase. 54 PilotApp files already sit between 700 and 900
+lines. Since 1 November, 64 files crossed 900 lines across about 47 PilotApp slices, more than
+one per slice. The alternative is the plain rule, no file over the limit, which leaves the
+headroom to the writer.
 
 Record: none.
 
@@ -151,7 +156,7 @@ From 1 November to 12 December, 168 commits touched `database.md`, `features.md`
 Only the doc phases and the close-out fixes run inside a loop. The rest are chat and Pilot
 sessions between runs, and the plan stage wrote at most two of the 168. A check that runs only
 inside a run sees this growth late, after the next run's writers have read the grown pages. That
-is why planning refuses (§ Part 1).
+is why planning refuses, as a stop gap (§ Part 1).
 
 **Compaction did little harm, so this plan is about reading, not about the cut.** The December
 compactions came from Claude Code's 400k auto-compact default. The eight sessions it cut showed
@@ -203,39 +208,6 @@ spec_paths = ["design/database/**/*.md", "design/features/**/*.md", "design/ui-c
 - **What counts** is the physical lines of every tracked file that matches. Files that
   `[[file_classes]]` classes as `generated` are left out too.
 - `max_lines` and `paths` are required; the rest are optional.
-
-### Planning refuses
-
-- **Where.** In `preflight --for plan`, which the plan stage runs before any planning is spent.
-  It counts the files the primary repo's table names, in the repo and in the spec repo.
-- **What it says.** It writes the files over the limit, each with its line count, to a report
-  in the slice folder. It exits with a refusal of its own kind, so neither the stage nor Pilot
-  mistakes it for an error. The plan stage ends its turn on the chore line of § Part 2:
-  `chore: /dev:refactor — <N> files over <limit> lines (<report path>)`.
-- **Without Pilot,** the operator reads the same line and runs the chore themselves.
-- **The run stage does not refuse.** A planned slice waiting in the queue runs as planned, and
-  the run step splits whatever is over the limit by its end.
-
-### The ad hoc refactoring run: `/dev:refactor`
-
-A stage skill, started by a work item whose brief opens `/dev:refactor`, like `/dev:plan-slice`
-and `/dev:run-slice`.
-
-- **It counts** what the table names, as the refusal did.
-- **It writes a slice:** a `slice.md` saying what is over the limit, a `plan.md` whose phases
-  are the splits, and a `verification.json` with two criteria. No file is over the limit, and
-  every suite is green.
-- **The driver writes the phases.** There is one phase per repo, with the brief of § A run
-  splits what it grew. A repo with many files gets several phases, grouped by directory so that
-  each stays a writer's size.
-- **There is no plan loop:** the count is the plan.
-- **It runs the slice through the run loop** as `/dev:run-slice` does: gated, merged, reviewed
-  once and closed out.
-
-Record: `CLAUDE.md` § Settled rulings, "No lanes, literal-edit bundles or no-research plan
-variant in the plugin … 'if I need this again, I'll ask for it directly'". A plan the driver
-writes from a count is such a variant, and the operator asked for this one directly on
-2026-12-12.
 
 ### A run splits what it grew
 
@@ -293,6 +265,39 @@ writes from a count is such a variant, and the operator asked for this one direc
 - **Anthropic's measurement.** Their harness article put mandatory delegation to a specialist at
   +55 %, on a toy benchmark (`unhobbling-read-2026-12-11.md`, R3).
 - **A split is code work the writer already does.**
+
+### Planning refuses: the stop gap
+
+- **Where.** In `preflight --for plan`, which the plan stage runs before any planning is spent.
+  It counts the files the primary repo's table names, in the repo and in the spec repo.
+- **What it says.** It writes the files over the limit, each with its line count, to a report
+  in the slice folder. It exits with a refusal of its own kind, so neither the stage nor Pilot
+  mistakes it for an error. The plan stage ends its turn on the chore line of § Part 2:
+  `chore: /dev:refactor — <N> files over <limit> lines (<report path>)`.
+- **Without Pilot,** the operator reads the same line and runs the chore themselves.
+- **The run stage does not refuse.** A planned slice waiting in the queue runs as planned, and
+  the run step splits whatever is over the limit by its end.
+
+### The ad hoc refactoring run: `/dev:refactor`
+
+A stage skill, started by a work item whose brief opens `/dev:refactor`, like `/dev:plan-slice`
+and `/dev:run-slice`.
+
+- **It counts** what the table names, as the refusal did.
+- **It writes a slice:** a `slice.md` saying what is over the limit, a `plan.md` whose phases
+  are the splits, and a `verification.json` with two criteria. No file is over the limit, and
+  every suite is green.
+- **The driver writes the phases.** There is one phase per repo, with the brief of § A run
+  splits what it grew. A repo with many files gets several phases, grouped by directory so that
+  each stays a writer's size.
+- **There is no plan loop:** the count is the plan.
+- **It runs the slice through the run loop** as `/dev:run-slice` does: gated, merged, reviewed
+  once and closed out.
+
+Record: `CLAUDE.md` § Settled rulings, "No lanes, literal-edit bundles or no-research plan
+variant in the plugin … 'if I need this again, I'll ask for it directly'". A plan the driver
+writes from a count is such a variant, and the operator asked for this one directly on
+2026-12-12.
 
 ### Rejected alternatives
 
@@ -534,9 +539,8 @@ Six cards, to be filed when the plan is approved, in this order:
 - **Card 5** waits for cards 2, 3 and 4.
 - **Card 6** waits for card 2, and for card 4 if Pilot runs KubeCoder.
 
-If the open ask is ruled the other way, card 1 drops its run-loop step.
 
-### 1. AIWF: dev: planning refuses over a project's line limit, and a run splits what it grew
+### 1. AIWF: dev: a run splits the files it grew past a project's line limit, and planning refuses over it
 
 > When a code repo's `.aiworkflowrc` has a `[refactor]` table, two checks hold the files it
 > names to its limit. The table has `max_lines` and `paths`, with optional `exclude` and
