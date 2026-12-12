@@ -129,11 +129,34 @@ These are for the rest of AIWF-299's read. None calls for a change on three slic
   does, it is a slice-sizing question for triage, not a review one.
 
 **Sessions running out of context.**
-- Compaction hit three writers and the doc writer in 079, and two writers in 078. Before the
-  batch it hit two writers in 074 (0.10.136), and none in 069–073 or 077.
-- It started before EPIC-16, so the batch is not its cause.
-- It is worth a read of its own if it keeps rising: what fills a writer's context on a
-  13,000-test backend.
+- **The cause was a Claude Code default, and it is now off.** Claude Code 2.1.334 set the
+  auto-compact window of a model with a 1M context to about 400k, which cuts a session at about
+  367k tokens. The cut first shows here on 4 December, on 2.1.336. Before that no run session
+  compacted, and writers ran to 531k uncut. On 2026-12-12 the operator set `"autoCompactWindow":
+  1000000` in the home's settings, which gives every new session the model's full window again.
+- **Large sessions are not more frequent.** From 1 November to 3 December, 37 of 635 code-writer
+  sessions (6 %) went past 367k. Since 4 December, 7 of 113 (6 %) have been cut.
+- **The eight cuts did no real harm.** Each came in the second half of its session, most of
+  them after the phase's code was written, and each session would have fit in 373k to 496k. The
+  summaries kept the brief's rules, the files and the pending steps; what they lost was reasons,
+  not facts. Re-orienting took between 10 seconds and 2 minutes. Every review finding on these
+  sessions is on work done before the cut.
+- **One cost may be compaction's.** 074 P2's summary kept "re-run the full backend suite" but
+  dropped why: 63 test files use the fixture the writer had moved. The writer ran only the files
+  it touched, the gate went red on 44 tests in six files, and a test-fixer round took about 40
+  minutes. Writers no longer run the full suite, so this may have happened uncut too.
+- **What to read: how big a writer's context gets.**
+  - Code-writers' median peak context has about doubled since September, from about 100k to
+    180k–220k through November.
+  - About 60 % of a writer's growth is tool output, most of it reads of large files.
+  - PilotApp's largest files are growing fast. From 1 November to now, its session-start
+    service went from 95 KB to 122 KB, and that service's tests from 303 KB to 473 KB, about
+    120k tokens.
+  - The operator reads this as files grown too large, which means refactoring in PilotApp
+    (2026-12-12).
+  - Two habits the briefs already ask for were skipped. Code-writers re-read `plan.md` whole,
+    and skipping that alone would have spared 078 P17, which went over by 6k. 079's doc writer
+    read whole pages instead of surveying them with Explore agents.
 
 **The close-out's size.**
 - 078's report had 30 entries, the most in PilotApp's month; 079's had 16; Intercom 008's had 8.
@@ -176,4 +199,10 @@ it first, filed B6 and pointed the event at it.
   cloned into scratch to count lines and read the slice folder.
 - **Review findings** are each review's `review_result_r<N>.json`, phase reviews and slice
   reviews alike, across every PilotApp and Intercom slice on this pod.
+- **Compaction and peak context** cover every session the run records name, across every
+  project: each session's `compact_boundary` records and its largest prompt (input plus cache).
+  A cut session's uncut need is its context at the cut plus its growth after it; no session
+  re-read after the cut a file it had read before. Two Opus readers judged each cut's harm from
+  the transcript, the gate in `log.txt` and the review files. The scripts are `sweep.py`,
+  `weekly.py`, `needed.py` and `reread.py`.
 - **Scripts and data:** `docs/research/archive/scripts/epic16-first-slices-2026-12-12/`.
