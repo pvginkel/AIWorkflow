@@ -49,17 +49,9 @@ The operator ruled these on 2026-12-12:
   now, and moving them into PilotApp waits for version 2.0 (§ At 2.0).
 - **The data-modelling skill is fixed first.** The operator: "it's a bug in the skill that we got
   to this place".
+- **Markdown stays in the standing check** after the one-time refactor: "we need to auto check
+  all files we care about". Left out, the large docs would regrow through the doc phase.
 - **This is one check.** A full qlty implementation comes later (§ Qlty).
-
-### Open: Markdown in the standing check
-
-**I recommend the switched-on tables include `**/*.md`.** The one-time refactor splits each
-repo's large docs, such as PilotApp's `docs/slice-test-plan.md` and KubeCoder's
-`docs/api/controller-api.md`. Left out of the standing check, those docs would regrow, because
-the doc phase writes to them on most slices. The cost is the occasional doc split in a
-code-writer's phase. The alternative is to watch code only and let docs grow.
-
-Record: none.
 
 ## Why: what the research shows
 
@@ -381,7 +373,6 @@ paths = ["**/*.py", "**/*.ts", "**/*.go", "**/*.md"]
 exclude = ["**/*_gen.go", "**/contracts/contracts.d.ts"]
 ```
 
-If the open ask is ruled the other way, `"**/*.md"` comes out of both.
 
 ## At 2.0: moving the record into PilotApp
 
