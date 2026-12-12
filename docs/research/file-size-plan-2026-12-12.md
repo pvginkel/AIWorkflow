@@ -1,4 +1,4 @@
-# Files under 900 lines: a one-time refactor, and a step that keeps them there
+# Files under 900 lines: a one-time refactor, and the checks that keep them there
 
 Plan, 2026-12-12, for PilotApp and KubeCoder. Nothing is built yet. The plan is written to be
 reviewed on its own: it carries the decisions taken, the alternatives rejected, the evidence,
@@ -6,35 +6,45 @@ and the cards to file.
 
 ## The plan
 
-Four parts, in this order:
+Five parts, in this order:
 
-1. **The plugin gets a refactor step.** When a project's `.aiworkflowrc` has a `[refactor]`
-   table, the run loop counts the lines of the configured files once the plan's last phase has
-   merged. For each repo that holds a file over the limit, it appends one phase that splits those
-   files. The code-writer runs that phase, which is gated and merged like any other, and the one
-   slice review reads it with the rest of the slice. Without the table, nothing changes.
-2. **The data-modelling guide and skill are fixed.** They write a whole model down as one
+1. **The plugin keeps a project's files under its limit,** wherever a project's `.aiworkflowrc`
+   has a `[refactor]` table. The table names the files in the code repo and in the spec repo.
+   Without it, nothing changes. Three pieces:
+   - **Planning refuses** while any of those files is over the limit. The refusal lists them and
+     names the skill that fixes them.
+   - **`/dev:refactor` is an ad hoc refactoring run.** It writes a slice whose plan is the
+     splits and runs it through the run loop, so it is gated, merged, reviewed once and closed
+     out like any slice.
+   - **A run splits what it grew.** Once the plan's last phase has merged, the run loop appends
+     a phase that splits any file over the limit, and the slice review reads it with the rest.
+2. **Pilot does the workflow's chores.** This is one general rule, not a rule about refactoring.
+   When a stage ends asking for a chore, Pilot runs the named command as an ad hoc work item, and
+   starts the stage again once it is done. The refusal is the first chore.
+3. **The data-modelling guide and skill are fixed.** They write a whole model down as one
    document, which is how PilotApp's data model reached 12,218 lines. The fix writes a large
    model down per subject area, and keeps its decisions to the current model.
-3. **Each project runs a one-time refactor** as an ordinary slice that splits every file over 900
+4. **Each project runs a one-time refactor** as an ordinary slice that splits every file over 900
    lines. PilotApp's slice also splits three pages of its design record where they are, in
    PilotAppSpecs: the data model (in the fixed guide's form), the scope and feature list, and the
    UI conventions.
-4. **Each refactor slice switches the step on** in its last phase. The step reads the table when
-   it runs, so the run that adds the table checks itself.
+5. **Each refactor slice switches the checks on** in its last phase. The run step reads the
+   table when it runs, so the run that adds the table checks itself.
 
 What it costs:
 
-- **The plugin change** takes one sitting: a driver change with tests, the config schema,
-  preflight, and two contract docs.
+- **The plugin's checks** take one or two sittings: the table, the refusal in preflight, the run
+  step in the driver, the `/dev:refactor` skill, suites, and the contract docs.
+- **Teaching Pilot** is a small PilotApp change: one general rule.
 - **The guide fix** is a page of the guide and the skill's digest of it, plus their version
   bumps.
 - **Each refactor is one large slice.** PilotApp has 106 files over the limit, plus 17,693 lines
   of design record to split; KubeCoder has 58 files.
-- **Once switched on,** the step costs a writer phase when it fires (about $10–15 on PilotApp),
-  plus what the review spends reading it.
+- **Once switched on,** the run step costs a writer phase when it fires (about $10–15 on
+  PilotApp), plus what the review spends reading it. An ad hoc refactoring run costs a small
+  slice's run.
 
-The work is four cards, whose text is in § Cards.
+The work is six cards, whose text is in § Cards.
 
 ### Decided
 
@@ -51,7 +61,24 @@ The operator ruled these on 2026-12-12:
   to this place".
 - **Markdown stays in the standing check** after the one-time refactor: "we need to auto check
   all files we care about". Left out, the large docs would regrow through the doc phase.
+- **The spec repo's pages are checked too,** for the same reason. Most of their growth comes
+  between runs (§ Who grows the design pages).
+- **Planning refuses while a file is over the limit,** and an ad hoc refactoring run that Pilot
+  schedules fixes it: "I think I would greatly prefer this". It catches what grows between
+  slices.
+- **Pilot's part is one general rule:** "when AI workflow is asking for you to do a chore,
+  please do it" (§ Part 2).
 - **This is one check.** A full qlty implementation comes later (§ Qlty).
+
+### Open: keep the run's own split step
+
+**I recommend keeping it beside the refusal.** It splits what a run grew, inside that run and
+before its review, for a writer phase of about $10–15. Without it, every slice that pushes a
+file past the limit makes the next planning refuse. That costs a whole ad hoc run, with its
+gates, sweep, review and close-out, plus a round trip through Pilot. The alternative is the
+refusal alone: one mechanism instead of two, and every split happens in an ad hoc run.
+
+Record: none.
 
 ## Why: what the research shows
 
@@ -107,6 +134,25 @@ of the whole model, in the guide's six parts:
   KubeCoderConfig's `data-modelling` skill is its digest. Neither says where a model's write-up
   lives or how large it may grow.
 
+### Who grows the design pages
+
+From 1 November to 12 December, 168 commits touched `database.md`, `features.md` and
+`ui-conventions.md`, classified by their subjects:
+
+| Who wrote them | Commits |
+|---|---|
+| Proposal absorptions | 42 |
+| Close-out and wrap-up fixes | 37 |
+| Operator rulings written in | 37 |
+| Doc phases | 31 |
+| Corrections | 18 |
+| Triage | 3 |
+
+Only the doc phases and the close-out fixes run inside a loop. The rest are chat and Pilot
+sessions between runs, and the plan stage wrote at most two of the 168. A check that runs only
+inside a run sees this growth late, after the next run's writers have read the grown pages. That
+is why planning refuses (§ Part 1).
+
 **Compaction did little harm, so this plan is about reading, not about the cut.** The December
 compactions came from Claude Code's 400k auto-compact default. The eight sessions it cut showed
 no real harm, and the default has been switched off (the epic16 read, same section).
@@ -136,15 +182,66 @@ the limit. The full histograms in 50-line buckets are `hist-PilotApp.txt` and
 `hist-KubeCoder.txt`, and the full lists are `oversize-PilotApp.txt` and `oversize-KubeCoder.txt`
 (§ Method and data).
 
-## Part 1: the refactor step
+## Part 1: the checks in the plugin
 
-### What it does
+### The table
+
+```toml
+[refactor]
+max_lines = 900
+paths = ["**/*.py", "**/*.ts", "**/*.tsx", "**/*.go", "**/*.md"]
+exclude = ["backend/alembic/**"]
+spec_paths = ["design/database/**/*.md", "design/features/**/*.md", "design/ui-conventions/**/*.md"]
+```
+
+- **`max_lines`** is a positive whole number.
+- **`paths` and `exclude`** are git glob pathspecs relative to the repo root, as
+  `migrations.paths` are.
+- **`spec_paths`** are relative to the spec repo, as `devlock.lease` is: the spec repo has no
+  `.aiworkflowrc` of its own, so the code repo's table names its pages. Its own `spec_exclude`
+  is left out until a project needs one.
+- **What counts** is the physical lines of every tracked file that matches. Files that
+  `[[file_classes]]` classes as `generated` are left out too.
+- `max_lines` and `paths` are required; the rest are optional.
+
+### Planning refuses
+
+- **Where.** In `preflight --for plan`, which the plan stage runs before any planning is spent.
+  It counts the files the primary repo's table names, in the repo and in the spec repo.
+- **What it says.** It writes the files over the limit, each with its line count, to a report
+  in the slice folder. It exits with a refusal of its own kind, so neither the stage nor Pilot
+  mistakes it for an error. The plan stage ends its turn on the chore line of § Part 2:
+  `chore: /dev:refactor — <N> files over <limit> lines (<report path>)`.
+- **Without Pilot,** the operator reads the same line and runs the chore themselves.
+- **The run stage does not refuse.** A planned slice waiting in the queue runs as planned, and
+  the run step splits whatever is over the limit by its end.
+
+### The ad hoc refactoring run: `/dev:refactor`
+
+A stage skill, started by a work item whose brief opens `/dev:refactor`, like `/dev:plan-slice`
+and `/dev:run-slice`.
+
+- **It counts** what the table names, as the refusal did.
+- **It writes a slice:** a `slice.md` saying what is over the limit, a `plan.md` whose phases
+  are the splits, and a `verification.json` with two criteria. No file is over the limit, and
+  every suite is green.
+- **The driver writes the phases.** There is one phase per repo, with the brief of § A run
+  splits what it grew. A repo with many files gets several phases, grouped by directory so that
+  each stays a writer's size.
+- **There is no plan loop:** the count is the plan.
+- **It runs the slice through the run loop** as `/dev:run-slice` does: gated, merged, reviewed
+  once and closed out.
+
+Record: `CLAUDE.md` § Settled rulings, "No lanes, literal-edit bundles or no-research plan
+variant in the plugin … 'if I need this again, I'll ask for it directly'". A plan the driver
+writes from a count is such a variant, and the operator asked for this one directly on
+2026-12-12.
+
+### A run splits what it grew
 
 - **When.** Once per run: after the plan's last phase has merged, before the loop-tail sweep.
-- **What it counts.** The physical lines of every tracked file that matches the table's `paths`
-  and not its `exclude`, in each repo the slice touched (`state.json`'s `bases`) whose own
-  `.aiworkflowrc` has the table. Files that `[[file_classes]]` classes as `generated` are left out
-  too.
+- **What it counts.** What the table names, in each repo the slice touched (`state.json`'s
+  `bases`) whose own `.aiworkflowrc` has the table, and in the spec repo through `spec_paths`.
 - **It reads the table when it runs,** not when the run starts. A slice whose last phase adds the
   table is checked by its own run.
 - **Every file, not only the slice's.** The doc phase, the review's fix phases and the wrap-up
@@ -166,11 +263,14 @@ the limit. The full histograms in 50-line buckets are `hist-PilotApp.txt` and
   suites show behaviour is unchanged. The loop-tail sweep then covers it, and the slice review
   reads it with the rest.
 - **A file that should stay whole**, such as a table that is one unit: the writer splits what it
-  can and writes a close-out entry proposing an `exclude` for that file. Until the operator adds
-  it, every slice's check appends the file again, which keeps the decision in front of the
-  operator.
+  can and says why it left the file whole.
+  - In a run's step, that becomes a close-out entry proposing an `exclude` for the file.
+  - In an ad hoc refactoring run, the run ends on a question to the operator: add the
+    `exclude`, or split the file.
+  - Until the operator rules, planning keeps refusing, which keeps the decision in front of
+    them.
 - **Gap:** a review fix phase, the doc phase or the wrap-up can push a file over the limit after
-  the check. The next slice's check catches it.
+  the check. The next planning refuses on it, or the next run's step splits it.
 
 ### Why it runs before the review
 
@@ -204,20 +304,26 @@ the limit. The full histograms in 50-line buckets are `hist-PilotApp.txt` and
 - **Checking only the files the slice changed.** That misses everything written after the check.
   See § What it does.
 - **A dedicated refactoring role.** See § Why the code-writer and not a new role.
+- **Handing the list to the plan-writer** to place the splits in the feature's plan. The
+  refusal keeps refactoring out of feature slices, and the plan-writer plans against files that
+  are already split.
+- **A line in the project's doc plan** telling the doc phase to split a design page it grows.
+  It covers only the doc phase, a fifth of the pages' writers; `spec_paths` covers them all.
 
 ### The change
 
-- **`project_config.py`.** The `[refactor]` table:
-  - `max_lines`, a positive whole number;
-  - `paths` and `exclude`, git glob pathspecs relative to the repo root, as `migrations.paths`
-    are;
-  - `max_lines` and `paths` are required, `exclude` is optional.
-- **`preflight.py`.** It checks the table, and with the table on it warns with the number of
-  files over the limit. A project switched on before its refactor shows it.
+- **`project_config.py`.** The `[refactor]` table of § The table, with a suite.
+- **`preflight.py`.** It checks the table. Under `--for plan` it refuses, as § Planning refuses
+  says. Under `--for run` it warns with the number of files over the limit, so a project
+  switched on before its refactor shows it.
 - **`run_loop.py`.** The count and the append, with suites in `test_run_loop.py`, plus the
-  phase's kind in the state, the debrief and Pilot's progress step.
+  phase's kind in the state, the debrief and Pilot's progress step. The count is one function
+  that preflight and the skill share.
+- **The `plan-slice` skill.** It ends on the chore line.
+- **The `/dev:refactor` skill,** and whatever of `run-slice`'s procedure it shares.
 - **Docs.** `docs/run-loop.md` (the overview and § After the last phase),
-  `docs/project-contract.md` (the table) and `docs/preflight.md`.
+  `docs/project-contract.md` (the table), `docs/preflight.md` (the refusal), and
+  `docs/pilot.md` (the chore line as a way a stage ends, and `/dev:refactor` as a stage).
 - **The labeller.** If it tells phase kinds apart by title, the new kind needs a label and a
   labeller version bump. Check this when building.
 - **The plugin's version and changelog.**
@@ -229,7 +335,28 @@ changes nowhere") and a scheduled sweep skill. This step is a third place, insid
 table is called `[refactor]` rather than after the line count, so qlty's file-level smells can
 feed the same phase when qlty comes; that is a decision for then.
 
-## Part 2: the data-modelling guide and skill
+## Part 2: Pilot does the workflow's chores
+
+Pilot learns one general rule: when the workflow asks for a chore, Pilot does it. The operator
+wants Pilot's part to stay light: "when AI workflow is asking for you to do a chore, please do
+it".
+
+- **The plugin's side.** `pilot.md` gains one way a stage ends: its turn's last line is
+  `chore: <command> — <why, in a line>`. The stage has not failed and asks the operator
+  nothing, but it cannot go on until the command has run.
+- **Pilot's side.** Pilot runs the command as an ad hoc work item whose brief opens with it.
+  Once that item is done, Pilot starts the stage that asked again, with its first brief. A chore
+  that ends on a question or a halt is handled as any work item is.
+- **Pilot learns nothing about refactoring.** The line names the command, so Pilot keeps no
+  list of which chore fixes what. The refusal is the first chore, and a later check, such as a
+  qlty smell, can ask for its own.
+- **No loop.** A chore that cannot finish ends on a question to the operator, not on "done", so
+  Pilot never runs the same chore twice for nothing (§ A run splits what it grew, on a file that
+  should stay whole).
+
+Pilot is PilotApp, so this is a PilotApp card (§ Cards).
+
+## Part 3: the data-modelling guide and skill
 
 The guide changes first and the skill's digest follows it, since the skill says "The guide is the
 only source". There are two changes, and the guide's own page gets their exact wording:
@@ -249,13 +376,14 @@ not scoped down. Every area keeps all six parts, and a change still runs the opt
 The guide's earlier work was tracked in AIWF (AIWF-81), so the card goes there. PilotApp's
 `database.md` split follows the new form, and its next change keeps it.
 
-## Part 3: the one-time refactor
+## Part 4: the one-time refactor
 
 Each project's refactor is one slice through triage, plan and run, so it is gated and reviewed.
 The plan-writer phases it by area.
 
-- **It runs after the plugin step is released,** so its last phase can switch the step on.
-  PilotApp's also runs after the guide fix.
+- **It runs after the plugin's checks and Pilot's change are released,** so its last phase can
+  switch them on. PilotApp's also runs after the guide fix. Until its table is on, nothing
+  refuses to plan it.
 - **It runs with nothing else in flight in its project,** because it moves files every slice
   edits.
 - **Backlog slices that cite an old path** are grounded again by the plan-preparer at plan time.
@@ -287,7 +415,7 @@ The interaction rulings, `feed-model.md`, are 693 lines and need nothing.
 
 **How they are split.**
 
-- **The data model** is split in the fixed guide's form (§ Part 2): a write-up per subject area,
+- **The data model** is split in the fixed guide's form (§ Part 3): a write-up per subject area,
   an overview, and decisions that state the current model. The dated history in today's part 6
   is not carried over. It stays in git, and in the proposals and slices that made each change.
 - **The other two pages each become a folder of pages** under `design/`, split along their
@@ -304,12 +432,8 @@ The interaction rulings, `feed-model.md`, are 693 lines and need nothing.
 - **The pages that point at them:** PilotApp's `CLAUDE.md`, `docs/change-discipline.md` and
   `docs/slice-doc-plan.md` (which names `features.md` and the ledger), PilotAppSpecs'
   `design/README.md` reading order, and the decision rows that cite a section.
-- **A line in PilotApp's `docs/slice-doc-plan.md`**, because the refactor step reads code repos
-  only and the spec repo has no `.aiworkflowrc`. The doc phase is what grows these pages, and a
-  project's doc plan governs the kinds of doc work it names (the doc-phase ruling in
-  `CLAUDE.md`, 2026-10-24). The line: "A page of the data model, the feature list or the UI
-  conventions that this pass takes past 900 lines is split in the same pass, along its sections,
-  and its index updated."
+- **`spec_paths` in PilotApp's table** watches the split pages from then on, whoever grows
+  them (§ Part 5).
 
 **Left as they are**, by the operator's choice of three parts: the other PilotAppSpecs files
 over 900 lines.
@@ -350,10 +474,12 @@ counts are from KubeCoder's last commit, 2026-12-06.
 - **KubeCoder has no database** (`docs/conventions/no-database.md`).
 - **Its wire contracts already moved in,** on 2026-09-01.
 
-## Part 4: switching it on
+## Part 5: switching it on
 
-The refactor slice's last phase adds the table to the project's `.aiworkflowrc`. The step runs
-after that phase and should find nothing; anything it does find is split in the same run.
+The refactor slice's last phase adds the table to the project's `.aiworkflowrc`. The run step
+runs after that phase and should find nothing; anything it does find is split in the same run.
+From then on, planning refuses while a file is over the limit, and every run splits what it
+grew.
 
 PilotApp:
 
@@ -362,9 +488,10 @@ PilotApp:
 max_lines = 900
 paths = ["**/*.py", "**/*.ts", "**/*.tsx", "**/*.go", "**/*.md"]
 exclude = ["backend/alembic/**"]
+spec_paths = ["design/database/**/*.md", "design/features/**/*.md", "design/ui-conventions/**/*.md"]
 ```
 
-KubeCoder:
+KubeCoder has no spec-repo pages to watch:
 
 ```toml
 [refactor]
@@ -372,7 +499,6 @@ max_lines = 900
 paths = ["**/*.py", "**/*.ts", "**/*.go", "**/*.md"]
 exclude = ["**/*_gen.go", "**/contracts/contracts.d.ts"]
 ```
-
 
 ## At 2.0: moving the record into PilotApp
 
@@ -400,28 +526,66 @@ out, not now.
 
 ## Cards
 
-Four cards, to be filed when the plan is approved. Cards 1 and 2 are independent; card 3 waits
-for both, and card 4 for card 1.
+Six cards, to be filed when the plan is approved, in this order:
 
-### 1. AIWF: dev: the run loop splits files over a project's line limit before the slice review
+- **Cards 1 and 3** can start at once.
+- **Card 2** waits for card 1.
+- **Card 4** waits for card 2.
+- **Card 5** waits for cards 2, 3 and 4.
+- **Card 6** waits for card 2, and for card 4 if Pilot runs KubeCoder.
 
-> When a repo's `.aiworkflowrc` has a `[refactor]` table (`max_lines`, `paths`, optional
-> `exclude`), the run loop counts the lines of every matching tracked file in each repo the slice
-> touched, once the plan's last phase has merged and before the loop-tail sweep. It reads the
-> table at that moment. For each repo holding files over the limit, it appends one phase, `Split
-> the files over <N> lines in <Target>`, listing the files and their line counts, with the brief
-> in `docs/research/file-size-plan-2026-12-12.md` § Part 1. The phase is committed in the spec
-> repo like a review's fix phase, spends no generation, and runs like any phase (code-writer,
-> gate, merge, stamp); the slice review reads it with the rest. Files `[[file_classes]]` classes
-> as generated are left out. Preflight validates the table and, with it on, warns with the number
-> of files over the limit. No table: no change.
+If the open ask is ruled the other way, card 1 drops its run-loop step.
+
+### 1. AIWF: dev: planning refuses over a project's line limit, and a run splits what it grew
+
+> When a code repo's `.aiworkflowrc` has a `[refactor]` table, two checks hold the files it
+> names to its limit. The table has `max_lines` and `paths`, with optional `exclude` and
+> `spec_paths`, the last relative to the spec repo. The plan is `AIWorkflow/docs/research/file-size-plan-2026-12-12.md` § Part 1.
 >
-> Done when: the step is built in `run_loop.py`, `project_config.py` and `preflight.py` with
-> suites; `run-loop.md`, `project-contract.md` and `preflight.md` describe it; the labeller is
-> checked for the new phase kind; the version is bumped, the changelog written, and the version
-> released.
+> - **`preflight --for plan` refuses** while any named file is over the limit. It writes the
+>   files and their line counts to a report in the slice folder and exits with a refusal of its
+>   own kind. The plan-slice stage then ends its turn on the chore line `chore: /dev:refactor —
+>   <N> files over <limit> lines (<report>)`, which `pilot.md` gains as a way a stage ends.
+> - **The run loop splits what a run grew.** Once the plan's last phase has merged, and before
+>   the loop-tail sweep, it counts the named files in each repo the slice touched and in the spec
+>   repo, reading the table at that moment. For each repo with files over the limit it appends
+>   one phase, `Split the files over <N> lines in <Target>`, listing them, with the plan's brief.
+>   The phase is committed like a review's fix phase and spends no generation. It runs like any
+>   phase, and the slice review reads it with the rest.
+> - Files `[[file_classes]]` classes as generated are left out. `preflight --for run` warns
+>   with the count. With no table, nothing changes.
+>
+> Done when:
+>
+> - both checks are built in `project_config.py`, `preflight.py` and `run_loop.py`, with
+>   suites;
+> - the plan-slice skill ends on the chore line;
+> - `run-loop.md`, `project-contract.md`, `preflight.md` and `pilot.md` describe them;
+> - the labeller has been checked for the new phase kind;
+> - the version is bumped, the changelog written, and the version released.
 
-### 2. AIWF: data-modelling: a large model is written down per subject area, and its decisions state the current model
+### 2. AIWF: dev: /dev:refactor, an ad hoc run that splits the files over a project's line limit
+
+> A stage skill, started by a work item whose brief opens `/dev:refactor`. It counts what the
+> project's `[refactor]` table names, with card 1's count, and writes a slice:
+>
+> - a `slice.md`;
+> - a `plan.md` whose phases are the splits: one per repo, or several for a repo with many
+>   files, grouped by directory so each stays a writer's size, each with the split brief;
+> - a `verification.json` with two criteria: no file over the limit, and every suite green.
+>
+> It runs the slice through the run loop as `/dev:run-slice` does: gated, merged, reviewed once
+> and closed out. There is no plan loop. The settled ruling against a no-research plan variant
+> says "if I need this again, I'll ask for it directly", and the operator asked for this one on
+> 2026-12-12. The plan is `AIWorkflow/docs/research/file-size-plan-2026-12-12.md` § Part 1, "The ad hoc refactoring run".
+>
+> Done when:
+>
+> - the skill exists, with suites for the slice it writes;
+> - `pilot.md` names it as a stage;
+> - the version is bumped, the changelog written, and the version released.
+
+### 3. AIWF: data-modelling: a large model is written down per subject area, and its decisions state the current model
 
 > The data-modelling guide (`DevGuidesPrivate/data-modelling/pages/writing-a-model-down.md`) has a
 > model written down as one six-part write-up. Only the diagram splits per subject area (FORM-2),
@@ -433,15 +597,34 @@ for both, and card 4 for card 1.
 > state each choice as it stands now, with its reason, while the history stays in the change's
 > proposal or slice. Then bring KubeCoderConfig's `data-modelling` skill digest in line; the skill
 > names the guide as "the only source". Evidence and the wider plan:
-> `AIWorkflow/docs/research/file-size-plan-2026-12-12.md` § Why and § Part 2.
+> `AIWorkflow/docs/research/file-size-plan-2026-12-12.md` § Why and § Part 3.
 >
 > Done when: the guide page carries both rules with ids, the skill's digest names them, both are
 > released, and the site is rebuilt.
 
-### 3. P: Split every file over 900 lines, and the data model, feature list and UI conventions pages
+### 4. P: Pilot does the chores the workflow asks for
 
-> One slice, run with nothing else in flight in PilotApp, after AIWF cards 1 and 2 are released.
-> The plan is `AIWorkflow/docs/research/file-size-plan-2026-12-12.md` § Part 3 and § Part 4.
+> A dev-plugin stage can now end its turn on `chore: <command> — <why, in a line>` (AIWorkflow
+> `plugins/dev/docs/pilot.md`). The stage has not failed and asks the operator nothing, but it
+> cannot go on until the command has run.
+>
+> - **Pilot runs the command** as an ad hoc work item whose brief opens with it.
+> - **Once that item is done,** Pilot starts the stage that asked again, with its first brief.
+> - **A chore that ends on a question or a halt** is handled as any work item is.
+> - **Pilot learns nothing about any one chore.** The first is `/dev:refactor`, asked for by a
+>   plan stage that refuses while files are over the project's line limit.
+>
+> The operator wants this light, one general rule: "when AI workflow is asking for you to do a
+> chore, please do it". The plan is `AIWorkflow/docs/research/file-size-plan-2026-12-12.md`
+> § Part 2.
+>
+> Done when: Pilot runs a chore on the line and starts the asking stage again after it, with
+> tests.
+
+### 5. P: Split every file over 900 lines, and the data model, feature list and UI conventions pages
+
+> One slice, run with nothing else in flight in PilotApp, after AIWF cards 2 and 3 and P card 4.
+> The plan is `AIWorkflow/docs/research/file-size-plan-2026-12-12.md` § Part 4 and § Part 5.
 >
 > - Split every file in PilotApp over 900 lines (106 on 2026-12-12: 27 source, 76 test, 3 docs;
 >   `oversize.py` beside the plan lists them), behaviour unchanged, along the code's own seams.
@@ -454,26 +637,32 @@ for both, and card 4 for card 1.
 > - Make `design/tools/check_ledger.py` read the new feature pages.
 > - Update what points at the split pages: PilotApp `CLAUDE.md`, `docs/change-discipline.md`,
 >   `docs/slice-doc-plan.md`, `design/README.md`, and the decision rows that cite a section.
-> - Add to `docs/slice-doc-plan.md` the line from the plan that splits a data-model, feature-list
->   or UI-conventions page the doc phase takes past 900 lines.
-> - In the last phase, add the `[refactor]` table to PilotApp's `.aiworkflowrc`.
+> - In the last phase, add the `[refactor]` table to PilotApp's `.aiworkflowrc`, with
+>   `spec_paths` naming the three split pages' folders.
 >
-> Done when: `oversize.py` reports nothing over 900 in PilotApp; the three pages are split;
-> `check_ledger.py` is green; and the step at the run's end appended no phase.
+> Done when:
+>
+> - `oversize.py` reports nothing over 900 in PilotApp;
+> - the three pages are split;
+> - `check_ledger.py` is green;
+> - the run step at the run's end appended no phase.
 
-### 4. KC: Split every file over 900 lines
+### 6. KC: Split every file over 900 lines
 
-> One slice, run with nothing else in flight in KubeCoder, after AIWF card 1 is released. The
-> plan is `AIWorkflow/docs/research/file-size-plan-2026-12-12.md` § Part 3 and § Part 4.
+> One slice, run with nothing else in flight in KubeCoder, after AIWF card 2, and after P card 4
+> if Pilot runs KubeCoder. The plan is `AIWorkflow/docs/research/file-size-plan-2026-12-12.md` § Part 4 and § Part 5.
 >
 > - Split every file in KubeCoder over 900 lines (58 on 2026-12-06: 16 source, 38 test, 4 docs;
 >   the generated `contracts_gen.go` left out; `oversize.py` beside the plan lists them),
->   behaviour unchanged, along the code's own seams. The docs include two wire contracts; decision
->   rows and code comments that cite them follow the split.
+>   behaviour unchanged, along the code's own seams. The docs include two wire contracts;
+>   decision rows and code comments that cite them follow the split.
 > - In the last phase, add the `[refactor]` table to KubeCoder's `.aiworkflowrc`.
 >
-> Done when: `oversize.py` reports nothing over 900 in KubeCoder; the manual's `mkdocs --strict`
-> build is green; and the step at the run's end appended no phase.
+> Done when:
+>
+> - `oversize.py` reports nothing over 900 in KubeCoder;
+> - the manual's `mkdocs --strict` build is green;
+> - the run step at the run's end appended no phase.
 
 ## What to read after
 
@@ -481,8 +670,9 @@ for both, and card 4 for card 1.
   in the epic16 read (`sweep.py`, `weekly.py`). This is the check on the bet.
 - **How often the step fires,** how many files it splits, and what it costs.
 - **What the review finds in split phases.**
-- **Whether the split design pages regrow** past the doc plan's line, and whether the data model
-  keeps the guide's new form.
+- **How often planning refuses,** what an ad hoc refactoring run costs, and who grew the files
+  it split.
+- **Whether the data model keeps the guide's new form.**
 
 ## Method and data
 
