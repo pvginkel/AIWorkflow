@@ -1,75 +1,65 @@
 # Files under 900 lines: a one-time refactor, and a step that keeps them there
 
-Plan, 2026-12-12, for PilotApp and KubeCoder. Nothing is built yet.
+Plan, 2026-12-12, for PilotApp and KubeCoder. Nothing is built yet. The plan is written to be
+reviewed on its own: it carries the decisions taken, the alternatives rejected, the evidence,
+and the cards to file.
 
 ## The plan
 
-Three parts, in this order:
+Four parts, in this order:
 
 1. **The plugin gets a refactor step.** When a project's `.aiworkflowrc` has a `[refactor]`
    table, the run loop counts the lines of the configured files once the plan's last phase has
    merged. For each repo that holds a file over the limit, it appends one phase that splits those
    files. The code-writer runs that phase, which is gated and merged like any other, and the one
    slice review reads it with the rest of the slice. Without the table, nothing changes.
-2. **Each project runs a one-time refactor** as an ordinary slice that splits every file over 900
-   lines. In PilotApp the same slice also moves three parts of the design record from
-   PilotAppSpecs into PilotApp's `docs/`, split the same way: the data model, the scope and
-   feature list, and the binding UI and interaction rulings.
-3. **Each project switches the table on** once its refactor has landed. Switched on earlier, the
-   next slice would get a phase splitting about a hundred files.
+2. **The data-modelling guide and skill are fixed.** They write a whole model down as one
+   document, which is how PilotApp's data model reached 12,218 lines. The fix writes a large
+   model down per subject area, and keeps its decisions to the current model.
+3. **Each project runs a one-time refactor** as an ordinary slice that splits every file over 900
+   lines. PilotApp's slice also splits three pages of its design record where they are, in
+   PilotAppSpecs: the data model (in the fixed guide's form), the scope and feature list, and the
+   UI conventions.
+4. **Each refactor slice switches the step on** in its last phase. The step reads the table when
+   it runs, so the run that adds the table checks itself.
 
 What it costs:
 
 - **The plugin change** takes one sitting: a driver change with tests, the config schema,
   preflight, and two contract docs.
-- **Each refactor is one large slice.** PilotApp has 106 files over the limit, plus 18,386
-  lines of design record to move; KubeCoder has 58 files.
+- **The guide fix** is a page of the guide and the skill's digest of it, plus their version
+  bumps.
+- **Each refactor is one large slice.** PilotApp has 106 files over the limit, plus 17,693 lines
+  of design record to split; KubeCoder has 58 files.
 - **Once switched on,** the step costs a writer phase when it fires (about $10–15 on PilotApp),
   plus what the review spends reading it.
 
-The operator decided the frame on 2026-12-12:
+The work is four cards, whose text is in § Cards.
 
-- the limit is 900 lines;
-- the step runs after the writers and before the review;
-- `.aiworkflowrc` switches it on;
-- it is for PilotApp and KubeCoder;
-- PilotApp's data model, scope and feature list, and UI and interaction rulings move into the
-  app repo.
+### Decided
 
-This is one check. A full qlty implementation comes later (§ Qlty).
+The operator ruled these on 2026-12-12:
 
-### What is yours to rule
+- **The limit** is 900 lines, for source, tests and Markdown alike. The one-time refactor covers
+  "all 900+ line size files including the ones in the three categories".
+- **The step runs after the writers and before the review.**
+- **`.aiworkflowrc` switches it on**, per repo.
+- **It is for PilotApp and KubeCoder.**
+- **PilotApp's three parts of the design record stay in PilotAppSpecs.** They are split in place
+  now, and moving them into PilotApp waits for version 2.0 (§ At 2.0).
+- **The data-modelling skill is fixed first.** The operator: "it's a bug in the skill that we got
+  to this place".
+- **This is one check.** A full qlty implementation comes later (§ Qlty).
 
-1. **PilotApp's rule on where the design record lives changes for the moved pages: I recommend
-   the location changes and the proposal rule still binds.** PilotApp's `CLAUDE.md` says
-   "Version 1 is built from the design record in `../PilotAppSpecs/design/`" and "A change to the
-   plan starts as a proposal, for as long as version 1 is built." I'd change the first to name
-   PilotApp's `docs/` for the data model, the feature list and the UI and interaction rulings. A
-   change to any of them would still start as a proposal in the spec repo, and only where the
-   page lives would change. The alternative is to drop the proposal rule for these pages too, so
-   that a slice edits them as it edits any doc. That is a bigger change to how version 1 is
-   governed, and nothing here needs it.
+### Open: Markdown in the standing check
 
-   Record: PilotApp `CLAUDE.md`, "Version 1 is built from the design record in
-   `../PilotAppSpecs/design/` (start at its README)". The recommendation overrules its location
-   for the three moved parts. The alternative also overrules "A change to the plan starts as a
-   proposal, for as long as version 1 is built".
+**I recommend the switched-on tables include `**/*.md`.** The one-time refactor splits each
+repo's large docs, such as PilotApp's `docs/slice-test-plan.md` and KubeCoder's
+`docs/api/controller-api.md`. Left out of the standing check, those docs would regrow, because
+the doc phase writes to them on most slices. The cost is the occasional doc split in a
+code-writer's phase. The alternative is to watch code only and let docs grow.
 
-2. **What may leave the private repo: I recommend the refactor slice checks every moved page and
-   replaces anything taken from real work with invented examples.** PilotApp is public, and its
-   `CLAUDE.md` says "no excerpt of a real project, chat or decision document goes into a commit
-   here". Nobody has checked the four pages for such excerpts. A page that cannot be cleaned
-   stays in the spec repo, and the slice says so in its close-out. Both KubeCoder repos are
-   private, so this does not arise there.
-
-   Record: none; the recommendation applies PilotApp's rule as written.
-
-3. **Markdown stays under the limit after the refactor too: I recommend the switched-on tables
-   include `**/*.md`.** You put the docs in scope for the one-time refactor. Left out of the
-   standing check, the data-model pages would regrow, and the doc phase writes to them on nearly
-   every slice. The cost is the occasional doc split in a code-writer's phase.
-
-   Record: none.
+Record: none.
 
 ## Why: what the research shows
 
@@ -100,9 +90,34 @@ This is one check. A full qlty implementation comes later (§ Qlty).
 `database.md` is about 230k tokens, so no agent can read it whole any more. It had 99 commits
 between 1 November and 12 December, and `features.md` had 106.
 
+**`database.md` is the data-modelling guide's form, followed to the letter.** It is one write-up
+of the whole model, in the guide's six parts:
+
+| Part | Lines |
+|---|---|
+| 1. Scope | 13 |
+| 2. Entities | 2,772 |
+| 3. Diagram | 1,659 |
+| 4. Assertions | 2,139 |
+| 5. Sample instances | 1,583 |
+| 6. Decisions and open questions | 3,693 |
+| 7. Physical appendix | 340 |
+
+- **The guide never splits the document.** Its "Writing a model down" page wants "Six parts, in
+  order, each under its heading" (FORM-1) per model. FORM-2 splits only the diagram, "one per
+  subject area once a model passes about fifteen entities". Nothing splits the write-up, so every
+  new entity lands in the same file.
+- **The decisions part keeps history.** Part 6 is "the choices the other parts cannot carry".
+  Nothing says a standing model states them as they stand now. PilotApp's holds 98 dated
+  rulings, at about 37 lines each, with what each replaced, for example "(operator, 2026-10-15,
+  in place of the call of 2026-10-14 that minted it…)". That is 30 % of the file.
+- The guide is `DevGuidesPrivate/data-modelling/pages/writing-a-model-down.md`, and
+  KubeCoderConfig's `data-modelling` skill is its digest. Neither says where a model's write-up
+  lives or how large it may grow.
+
 **Compaction did little harm, so this plan is about reading, not about the cut.** The December
-compactions came from Claude Code's 400k auto-compact default, and the eight sessions it cut
-showed no real harm. The default has been switched off (the epic16 read, same section).
+compactions came from Claude Code's 400k auto-compact default. The eight sessions it cut showed
+no real harm, and the default has been switched off (the epic16 read, same section).
 
 **What isn't known.** No read measures a refactor. The session-size read ties a writer's peak
 context to the phase's diff size and how many files it edits, not to file size. That smaller
@@ -110,9 +125,8 @@ files make smaller writer contexts is a bet; § What to read after says how to c
 
 ## The limit
 
-The limit is 900 physical lines for every kind of file in scope: source, tests and Markdown. 900
-lines of Python is roughly 9k tokens, so a writer can read a whole file for a few percent of its
-usual context.
+The limit is 900 physical lines. 900 lines of Python is roughly 9k tokens, so a writer can read a
+whole file for a few percent of its usual context.
 
 Files over a given line count, migrations and generated files included:
 
@@ -127,7 +141,8 @@ Files over a given line count, migrations and generated files included:
 
 With migrations and generated code left out, 106 PilotApp files and 58 KubeCoder files are over
 the limit. The full histograms in 50-line buckets are `hist-PilotApp.txt` and
-`hist-KubeCoder.txt` (§ Method and data).
+`hist-KubeCoder.txt`, and the full lists are `oversize-PilotApp.txt` and `oversize-KubeCoder.txt`
+(§ Method and data).
 
 ## Part 1: the refactor step
 
@@ -138,6 +153,8 @@ the limit. The full histograms in 50-line buckets are `hist-PilotApp.txt` and
   and not its `exclude`, in each repo the slice touched (`state.json`'s `bases`) whose own
   `.aiworkflowrc` has the table. Files that `[[file_classes]]` classes as `generated` are left out
   too.
+- **It reads the table when it runs,** not when the run starts. A slice whose last phase adds the
+  table is checked by its own run.
 - **Every file, not only the slice's.** The doc phase, the review's fix phases and the wrap-up
   all write after the check, so a check of the slice's own diff would never see the files they
   grew. Once a project's refactor has landed, every file over the limit is a recent crossing, so
@@ -160,21 +177,21 @@ the limit. The full histograms in 50-line buckets are `hist-PilotApp.txt` and
   can and writes a close-out entry proposing an `exclude` for that file. Until the operator adds
   it, every slice's check appends the file again, which keeps the decision in front of the
   operator.
+- **Gap:** a review fix phase, the doc phase or the wrap-up can push a file over the limit after
+  the check. The next slice's check catches it.
 
 ### Why it runs before the review
 
 - **A split is a judgment the suites cannot make.** A suite passes on `test_x_part2.py` just as
   it does on a split along the code's seams. The reviewer is what judges it.
-- **The ruling is one review, of the finished slice** (2026-12-11). A split after it would go
-  unreviewed, or need a second review.
+- **The ruling is one review, of the finished slice** (2026-12-11, `CLAUDE.md` § Settled
+  rulings). A split after it would go unreviewed, or need a second review.
 - **A split's usual failure is a known late find of the reviewer's**: "the thing a phase
   deleted or changed is still referred to somewhere outside its diff"
   (`risk-review-2026-08-27.md` § 5).
 - **The review's fix phases then edit files where they will stay.**
 - **Price:** the review also reads the moved code. Once the refactor has landed, that is a few
   hundred lines a slice.
-- **Gap:** a fix phase, the doc phase or the wrap-up can push a file over the limit after the
-  check. The next slice's check catches it.
 
 ### Why the code-writer and not a new role
 
@@ -185,10 +202,16 @@ the limit. The full histograms in 50-line buckets are `hist-PilotApp.txt` and
   +55 %, on a toy benchmark (`unhobbling-read-2026-12-11.md`, R3).
 - **A split is code work the writer already does.**
 
-### Not chosen: the limit as a phase gate
+### Rejected alternatives
 
-A red gate, as with the migrations check, would make every phase that grows a file refactor in
-the middle of its feature. It would also move files that later phases' plan text cites.
+- **After the review.** The split would go unreviewed, or need a second review round. See
+  § Why it runs before the review.
+- **The limit as a phase gate,** as the migrations check is. Every phase that grows a file would
+  have to refactor in the middle of its feature, and it would move files that later phases' plan
+  text cites.
+- **Checking only the files the slice changed.** That misses everything written after the check.
+  See § What it does.
+- **A dedicated refactoring role.** See § Why the code-writer and not a new role.
 
 ### The change
 
@@ -214,18 +237,36 @@ changes nowhere") and a scheduled sweep skill. This step is a third place, insid
 table is called `[refactor]` rather than after the line count, so qlty's file-level smells can
 feed the same phase when qlty comes; that is a decision for then.
 
-## Part 2: the one-time refactor
+## Part 2: the data-modelling guide and skill
+
+The guide changes first and the skill's digest follows it, since the skill says "The guide is the
+only source". There are two changes, and the guide's own page gets their exact wording:
+
+- **A model past about fifteen entities is written down per subject area.** Each area gets a
+  write-up of its own, in a file of its own, with its six parts. An overview names the areas and
+  carries the relationships between them. This extends FORM-2 from the diagram to the whole
+  write-up.
+- **A standing model's decisions state the current model.** Each choice stands as it is now,
+  with its reason. How it got there, and what it replaced, stays in the change's own write-up
+  (the proposal or the slice) and in the project's decision record.
+
+The guide's earlier work was tracked in AIWF (AIWF-81), so the card goes there. PilotApp's
+`database.md` split follows the new form, and its next change keeps it.
+
+## Part 3: the one-time refactor
 
 Each project's refactor is one slice through triage, plan and run, so it is gated and reviewed.
 The plan-writer phases it by area.
 
-It moves files that every slice edits, so it runs with nothing else in flight in its project.
-Backlog slices whose `slice.md` cites an old path are grounded again by the plan-preparer at
-plan time.
+- **It runs after the plugin step is released,** so its last phase can switch the step on.
+  PilotApp's also runs after the guide fix.
+- **It runs with nothing else in flight in its project,** because it moves files every slice
+  edits.
+- **Backlog slices that cite an old path** are grounded again by the plan-preparer at plan time.
 
 ### PilotApp
 
-**106 files over 900 lines:** 27 source, 76 test and 3 docs. The largest:
+**106 files over 900 lines in PilotApp:** 27 source, 76 test and 3 docs. The largest:
 
 | Lines | Kind | File |
 |---|---|---|
@@ -238,33 +279,52 @@ plan time.
 | 1,173 | doc | `docs/slice-test-plan.md` |
 | 1,100 | doc | `docs/work.md` |
 
-**The design record that moves,** from PilotAppSpecs `design/` into PilotApp `docs/`, each
-split under the limit:
+**Three pages split in place in PilotAppSpecs `design/`:**
 
 | Part | File | Lines | Commits since 1 Nov |
 |---|---|---|---|
 | Data model | `database.md` | 12,218 | 99 |
 | Scope and feature list | `features.md` | 4,522 | 106 |
 | UI rulings | `ui-conventions.md` | 953 | 28 |
-| Interaction rulings | `feed-model.md` | 693 | 12 |
 
-The new layout under `docs/` is the plan-writer's call, for example `docs/data-model/`,
-`docs/features/` and `docs/ui/`.
+The interaction rulings, `feed-model.md`, are 693 lines and need nothing.
 
-**What follows the move:**
+**How they are split.**
 
+- **The data model** is split in the fixed guide's form (§ Part 2): a write-up per subject area,
+  an overview, and decisions that state the current model. The dated history in today's part 6
+  is not carried over. It stays in git, and in the proposals and slices that made each change.
+- **The other two pages each become a folder of pages** under `design/`, split along their
+  sections.
+- **The old file stays as a short index** linking the new pages. Every citation of the old path
+  then still lands: 67 of the 333 decision rows point at `design/` pages, and completed slices,
+  plans and code comments cite these files.
+- **Feature ids and section anchors stay as they are.**
+
+**What follows the split:**
+
+- **`design/tools/check_ledger.py`** parses `features.md`'s feature ids against
+  `feature-ledger.md` and the implementation plan's §3. It reads the new feature pages.
 - **The pages that point at them:** PilotApp's `CLAUDE.md`, `docs/change-discipline.md` and
-  `docs/slice-doc-plan.md` (which names `features.md` and the ledger as surfaces), PilotAppSpecs'
-  `design/README.md` reading order, and the decision rows that point at sections.
-- **`design/tools/check_ledger.py`.** It parses `features.md`'s feature ids against
-  `feature-ledger.md` and the implementation plan's §3. The ledger and the plan stay in the spec
-  repo, so the checker reads the feature pages across the two repos.
-- **Feature ids and section anchors.** Slices, code and decisions cite them, so they are kept
-  stable. Each old file leaves a one-line stub in the spec repo naming where it went, for the
-  completed slices that cite it.
-- **The public-repo check** in ask 2.
+  `docs/slice-doc-plan.md` (which names `features.md` and the ledger), PilotAppSpecs'
+  `design/README.md` reading order, and the decision rows that cite a section.
+- **A line in PilotApp's `docs/slice-doc-plan.md`**, because the refactor step reads code repos
+  only and the spec repo has no `.aiworkflowrc`. The doc phase is what grows these pages, and a
+  project's doc plan governs the kinds of doc work it names (the doc-phase ruling in
+  `CLAUDE.md`, 2026-10-24). The line: "A page of the data model, the feature list or the UI
+  conventions that this pass takes past 900 lines is split in the same pass, along its sections,
+  and its index updated."
 
-The mockup and the other design documents stay where they are; they are outside this plan.
+**Left as they are**, by the operator's choice of three parts: the other PilotAppSpecs files
+over 900 lines.
+
+- `design/mockup/README.md`, 3,664 lines
+- `design/server-runtime.md`, 1,638 lines
+- `design/the-brain.md`, 1,360 lines
+- `design/implementation-plan.md`, 1,259 lines
+- `design/data/notes-all.md`, 1,114 lines
+- `design/engine-and-sync.md`, 1,006 lines
+- `design/feature-ledger.md`, 961 lines
 
 ### KubeCoder
 
@@ -282,22 +342,22 @@ The mockup and the other design documents stay where they are; they are outside 
 | 2,240 | source | `bot/src/kubecoder_bot/render.py` |
 | 1,409 | doc | `manual/docs/reference/controller-yaml.md` |
 
-**Nothing moves.**
-
-- **KubeCoderSpecs holds little outside `slices/` and `archive/`:** its README, the decision
-  index (each decision's rationale already lives in a KubeCoder doc), handovers, a flyer and
-  scripts.
-- **KubeCoder has no database** (`docs/conventions/no-database.md`).
-- **Its wire contracts already moved in,** on 2026-09-01.
-
 The four docs are two wire contracts and two manual reference pages. Decision rows and code
 comments cite them by path, and the manual's `mkdocs --strict` build catches a broken link. The
 counts are from KubeCoder's last commit, 2026-12-06.
 
-## Part 3: switching it on
+**Nothing in the design record needs work.**
 
-Each project adds its table once its refactor slice has landed. On the day, preflight's count
-should read 0.
+- **KubeCoderSpecs holds little outside `slices/` and `archive/`:** its README, the decision
+  index (each decision's rationale already lives in a KubeCoder doc), handovers, a flyer and
+  scripts. None of its files is over 900 lines.
+- **KubeCoder has no database** (`docs/conventions/no-database.md`).
+- **Its wire contracts already moved in,** on 2026-09-01.
+
+## Part 4: switching it on
+
+The refactor slice's last phase adds the table to the project's `.aiworkflowrc`. The step runs
+after that phase and should find nothing; anything it does find is split in the same run.
 
 PilotApp:
 
@@ -317,14 +377,117 @@ paths = ["**/*.py", "**/*.ts", "**/*.go", "**/*.md"]
 exclude = ["**/*_gen.go", "**/contracts/contracts.d.ts"]
 ```
 
+If the open ask is ruled the other way, `"**/*.md"` comes out of both.
+
+## At 2.0: moving the record into PilotApp
+
+PilotApp's three parts of the design record move into PilotApp's `docs/` once version 2.0 is
+out, not now.
+
+- **Why later.** PilotApp's `CLAUDE.md` makes `design/` "the plan … for as long as version 1 is
+  built". Once 2.0 ships, the record stops being the plan and becomes product documentation, and
+  the move follows from that.
+- **What it will take then:**
+  - **A public-repo check.** PilotApp is public, and its `CLAUDE.md` says "no excerpt of a real
+    project, chat or decision document goes into a commit here". Each moved page is checked for
+    examples taken from real work.
+  - **The rule change** in PilotApp's `CLAUDE.md`.
+  - **The ledger checker reading across the two repos,** unless the ledger has retired by then.
+- **Why it belongs with the code.** Asked what PilotApp would miss if the spec repo were deleted
+  after 2.0, the read of PilotAppSpecs named three things PilotApp's 33 doc pages don't carry:
+  the data model, the scope and feature list, and the binding UI and interaction rulings. It also
+  named the mockup, which 13 PilotApp files cite as the styling reference. Everything else in the
+  spec repo is process or history.
+- **The decision index is already in good shape.** 227 of its 333 rows point at a PilotApp doc,
+  as KubeCoder's index does, so deleting the spec repo would lose only the lookup table.
+- **The precedent.** KubeCoder moved its wire contracts in from its spec repo on 2026-09-01, "so
+  a contract edit now lands on the same phase branch as the code".
+
+## Cards
+
+Four cards, to be filed when the plan is approved. Cards 1 and 2 are independent; card 3 waits
+for both, and card 4 for card 1.
+
+### 1. AIWF: dev: the run loop splits files over a project's line limit before the slice review
+
+> When a repo's `.aiworkflowrc` has a `[refactor]` table (`max_lines`, `paths`, optional
+> `exclude`), the run loop counts the lines of every matching tracked file in each repo the slice
+> touched, once the plan's last phase has merged and before the loop-tail sweep. It reads the
+> table at that moment. For each repo holding files over the limit, it appends one phase, `Split
+> the files over <N> lines in <Target>`, listing the files and their line counts, with the brief
+> in `docs/research/file-size-plan-2026-12-12.md` § Part 1. The phase is committed in the spec
+> repo like a review's fix phase, spends no generation, and runs like any phase (code-writer,
+> gate, merge, stamp); the slice review reads it with the rest. Files `[[file_classes]]` classes
+> as generated are left out. Preflight validates the table and, with it on, warns with the number
+> of files over the limit. No table: no change.
+>
+> Done when: the step is built in `run_loop.py`, `project_config.py` and `preflight.py` with
+> suites; `run-loop.md`, `project-contract.md` and `preflight.md` describe it; the labeller is
+> checked for the new phase kind; the version is bumped, the changelog written, and the version
+> released.
+
+### 2. AIWF: data-modelling: a large model is written down per subject area, and its decisions state the current model
+
+> The data-modelling guide (`DevGuidesPrivate/data-modelling/pages/writing-a-model-down.md`) has a
+> model written down as one six-part write-up. Only the diagram splits per subject area (FORM-2),
+> and the decisions part says nothing about history. Following it to the letter grew PilotApp's
+> `design/database.md` to 12,218 lines, 30 % of them dated rulings with what each replaced. Change
+> the guide so that a model past about fifteen entities is written down per subject area, each
+> area a write-up of its own in a file of its own with its six parts, under an overview that names
+> the areas and carries the relationships between them. Also make a standing model's decisions
+> state each choice as it stands now, with its reason, while the history stays in the change's
+> proposal or slice. Then bring KubeCoderConfig's `data-modelling` skill digest in line; the skill
+> names the guide as "the only source". Evidence and the wider plan:
+> `AIWorkflow/docs/research/file-size-plan-2026-12-12.md` § Why and § Part 2.
+>
+> Done when: the guide page carries both rules with ids, the skill's digest names them, both are
+> released, and the site is rebuilt.
+
+### 3. P: Split every file over 900 lines, and the data model, feature list and UI conventions pages
+
+> One slice, run with nothing else in flight in PilotApp, after AIWF cards 1 and 2 are released.
+> The plan is `AIWorkflow/docs/research/file-size-plan-2026-12-12.md` § Part 3 and § Part 4.
+>
+> - Split every file in PilotApp over 900 lines (106 on 2026-12-12: 27 source, 76 test, 3 docs;
+>   `oversize.py` beside the plan lists them), behaviour unchanged, along the code's own seams.
+> - In PilotAppSpecs, rewrite `design/database.md` in the data-modelling guide's new form: a
+>   write-up per subject area, an overview, and decisions that state the current model, each file
+>   under 900 lines.
+> - Split `design/features.md` and `design/ui-conventions.md` each into a folder of pages under
+>   900 lines.
+> - Leave each old file as an index, and keep feature ids and section anchors.
+> - Make `design/tools/check_ledger.py` read the new feature pages.
+> - Update what points at the split pages: PilotApp `CLAUDE.md`, `docs/change-discipline.md`,
+>   `docs/slice-doc-plan.md`, `design/README.md`, and the decision rows that cite a section.
+> - Add to `docs/slice-doc-plan.md` the line from the plan that splits a data-model, feature-list
+>   or UI-conventions page the doc phase takes past 900 lines.
+> - In the last phase, add the `[refactor]` table to PilotApp's `.aiworkflowrc`.
+>
+> Done when: `oversize.py` reports nothing over 900 in PilotApp; the three pages are split;
+> `check_ledger.py` is green; and the step at the run's end appended no phase.
+
+### 4. KC: Split every file over 900 lines
+
+> One slice, run with nothing else in flight in KubeCoder, after AIWF card 1 is released. The
+> plan is `AIWorkflow/docs/research/file-size-plan-2026-12-12.md` § Part 3 and § Part 4.
+>
+> - Split every file in KubeCoder over 900 lines (58 on 2026-12-06: 16 source, 38 test, 4 docs;
+>   the generated `contracts_gen.go` left out; `oversize.py` beside the plan lists them),
+>   behaviour unchanged, along the code's own seams. The docs include two wire contracts; decision
+>   rows and code comments that cite them follow the split.
+> - In the last phase, add the `[refactor]` table to KubeCoder's `.aiworkflowrc`.
+>
+> Done when: `oversize.py` reports nothing over 900 in KubeCoder; the manual's `mkdocs --strict`
+> build is green; and the step at the run's end appended no phase.
+
 ## What to read after
 
 - **Writers' peak context per project,** before and after its refactor: the weekly median, as
   in the epic16 read (`sweep.py`, `weekly.py`). This is the check on the bet.
 - **How often the step fires,** how many files it splits, and what it costs.
 - **What the review finds in split phases.**
-- **Whether the moved pages regrow.** With Markdown in `paths`, the step splits them when they
-  do.
+- **Whether the split design pages regrow** past the doc plan's line, and whether the data model
+  keeps the guide's new form.
 
 ## Method and data
 
@@ -334,8 +497,12 @@ Scripts and data are in `docs/research/archive/scripts/file-size-plan-2026-12-12
   generated files left out. `hist.py <repo>` gives the histogram. They were run on PilotApp at
   `7f404468` and KubeCoder at `c5a9a204`, and their output is `oversize-*.txt` and `hist-*.txt`.
 - **Growth.** Sizes at the last commit before 1 November.
-- **The spec repos.** PilotAppSpecs outside `slices/` was read file by file on 2026-12-12:
-  first lines, commits since 1 November, and what cites each file. KubeCoderSpecs was listed.
+- **The spec repos.** PilotAppSpecs outside `slices/` was read file by file on 2026-12-12: first
+  lines, commits since 1 November, and what cites each file. KubeCoderSpecs was listed. The
+  decision rows were counted by the doc each points at.
+- **`database.md`'s parts** were sized by their `##` headings, and part 6's numbered rulings were
+  counted. The guide page and the skill were read as they stand: the skill at KubeCoderConfig
+  0.19.0, and the guide at DevGuidesPrivate's `main`.
 - **The research cited.**
   - `epic16-first-slices-read-2026-12-12.md` § Sessions running out of context
   - `session-size-read-2026-10-27.md`
