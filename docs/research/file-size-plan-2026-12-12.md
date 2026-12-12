@@ -250,6 +250,10 @@ only source". There are two changes, and the guide's own page gets their exact w
   with its reason. How it got there, and what it replaced, stays in the change's own write-up
   (the proposal or the slice) and in the project's decision record.
 
+This does not reopen the ruling of 2026-12-11 that the skill's write-up and options rules are
+not scoped down. Every area keeps all six parts, and a change still runs the options in order
+(NEW-2). What changes is where the write-up lives, and that its decisions describe the present.
+
 The guide's earlier work was tracked in AIWF (AIWF-81), so the card goes there. PilotApp's
 `database.md` split follows the new form, and its next change keeps it.
 
