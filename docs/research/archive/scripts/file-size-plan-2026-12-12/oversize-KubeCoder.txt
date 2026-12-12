@@ -1,4 +1,4 @@
-KubeCoder over 900: {'source': 16, 'test': 38, 'doc': 4} total 58
+KubeCoder over 1000: {'source': 13, 'test': 36, 'doc': 4} total 53
   7530  test    bot/tests/test_dispatcher.py
   6246  test    controller/tests/test_podcomposer.py
   5530  test    vscode-desktop/test/extension.test.ts
@@ -52,8 +52,3 @@ KubeCoder over 900: {'source': 16, 'test': 38, 'doc': 4} total 58
   1028  test    worker/internal/session/manager_test.go
   1025  test    controller/tests/test_fleet_stream.py
   1019  test    vscode-desktop/test/controller.test.ts
-   994  source  controller/src/kubecoder_controller/metadata.py
-   968  source  controller/src/kubecoder_controller/prompt_run.py
-   954  source  vscode-desktop/lib/controller.ts
-   940  test    controller/tests/test_sessions.py
-   918  test    controller/tests/test_change_reconciler.py

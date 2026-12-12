@@ -1,4 +1,4 @@
-PilotApp over 900: {'source': 27, 'test': 76, 'doc': 3} total 106
+PilotApp over 1000: {'source': 26, 'test': 69, 'doc': 2} total 97
  13299  test    backend/tests/services/test_session_start_service.py
   8364  test    backend/tests/engine/test_record.py
   7390  test    backend/tests/services/test_relay_service.py
@@ -96,12 +96,3 @@ PilotApp over 900: {'source': 27, 'test': 76, 'doc': 3} total 106
   1025  test    backend/tests/services/test_halt_file_service.py
   1013  test    backend/tests/services/test_alarm_service.py
   1005  source  backend/packages/pilot-scenario/src/pilot_scenario/builder.py
-   988  source  backend/app/services/step_estimate.py
-   981  test    backend/tests/services/test_chat_close_service.py
-   957  test    backend/tests/services/test_sync_service.py
-   947  test    backend/tests/engine/test_tree.py
-   941  test    backend/tests/services/test_session_stream_service.py
-   941  doc     docs/sessions.md
-   931  test    frontend/tests/projects/create-project.spec.ts
-   916  test    backend/tests/services/test_clarification_service.py
-   903  test    backend/tests/services/test_fleet_consumer.py
