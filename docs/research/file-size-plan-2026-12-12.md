@@ -14,8 +14,8 @@ Five parts, in this order:
    - **A run splits what it grew,** the preferred place. Once the plan's last phase has merged,
      the run loop appends a phase that splits any file over the limit, and the slice review reads
      it with the rest.
-   - **Planning refuses** while any of those files is over the limit, as a stop gap for what
-     grows between runs. The refusal lists them and names the skill that fixes them.
+   - **Planning refuses** while any of those files is over the limit, as the catch-all for what
+     grows outside slice work. The refusal lists them and names the skill that fixes them.
    - **`/dev:refactor` is an ad hoc refactoring run.** It writes a slice whose plan is the
      splits and runs it through the run loop, so it is gated, merged, reviewed once and closed
      out like any slice.
@@ -66,7 +66,7 @@ The operator ruled these on 2026-12-12:
   between runs (§ Who grows the design pages).
 - **Runs split the files they grew, and that is the preferred place:** "Absolutely the runs
   should split files themselves. That's the preferred place. The plan thing is just a stop gap."
-- **Planning refuses, as the stop gap,** while a file is over the limit, and an ad hoc
+- **Planning refuses, as the catch-all,** while a file is over the limit, and an ad hoc
   refactoring run that Pilot schedules fixes it. It catches what grows between slices. The
   operator chose it over handing the list to the plan-writer: "I think I would greatly prefer
   this".
@@ -156,7 +156,7 @@ From 1 November to 12 December, 168 commits touched `database.md`, `features.md`
 Only the doc phases and the close-out fixes run inside a loop. The rest are chat and Pilot
 sessions between runs, and the plan stage wrote at most two of the 168. A check that runs only
 inside a run sees this growth late, after the next run's writers have read the grown pages. That
-is why planning refuses, as a stop gap (§ Part 1).
+is why planning refuses, as the catch-all for what grows outside slice work (§ Part 1).
 
 **Compaction did little harm, so this plan is about reading, not about the cut.** The December
 compactions came from Claude Code's 400k auto-compact default. The eight sessions it cut showed
@@ -266,7 +266,7 @@ spec_paths = ["design/database/**/*.md", "design/features/**/*.md", "design/ui-c
   +55 %, on a toy benchmark (`unhobbling-read-2026-12-11.md`, R3).
 - **A split is code work the writer already does.**
 
-### Planning refuses: the stop gap
+### Planning refuses: the catch-all
 
 - **Where.** In `preflight --for plan`, which the plan stage runs before any planning is spent.
   It counts the files the primary repo's table names, in the repo and in the spec repo.
@@ -318,9 +318,9 @@ writes from a count is such a variant, and the operator asked for this one direc
 ### The change
 
 - **`project_config.py`.** The `[refactor]` table of § The table, with a suite.
-- **`preflight.py`.** It checks the table. Under `--for plan` it refuses, as § Planning refuses
-  says. Under `--for run` it warns with the number of files over the limit, so a project
-  switched on before its refactor shows it.
+- **`preflight.py`.** It checks the table. Under `--for plan` it refuses, as § Planning
+  refuses: the catch-all says. Under `--for run` it warns with the number of files over the
+  limit, so a project switched on before its refactor shows it.
 - **`run_loop.py`.** The count and the append, with suites in `test_run_loop.py`, plus the
   phase's kind in the state, the debrief and Pilot's progress step. The count is one function
   that preflight and the skill share.
