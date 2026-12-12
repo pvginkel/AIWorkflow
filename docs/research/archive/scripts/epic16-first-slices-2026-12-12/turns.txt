@@ -1,0 +1,9 @@
+070_the_collectors_rereads cost/turn 0.0667 avoid 0.032 | writer t 627 tool/t 1.04 batch 13 ctxmean 151376 | reviewer t 273 tool/t 1.14
+073_notifications_reworked cost/turn 0.0607 avoid 0.034 | writer t 496 tool/t 1.08 batch 11 ctxmean 159330 | reviewer t 241 tool/t 1.12
+074_pilots_environments cost/turn 0.0614 avoid 0.047 | writer t 1026 tool/t 1.05 batch 43 ctxmean 191278 | reviewer t 414 tool/t 1.07
+077_the_session_seam cost/turn 0.0643 avoid 0.054 | writer t 641 tool/t 1.05 batch 32 ctxmean 199530 | reviewer t 246 tool/t 1.07
+078_a_start_for_a_person_t cost/turn 0.0648 avoid 0.034 | writer t 1732 tool/t 1.04 batch 38 ctxmean 180959 | reviewer t 141 tool/t 1.03
+079_chats_records_and_its_ cost/turn 0.0586 avoid 0.065 | writer t 1164 tool/t 1.06 batch 62 ctxmean 183458 | reviewer t 170 tool/t 1.03
+004_ambient_player_and_ha_ cost/turn 0.076 avoid 0.013 | writer t 339 tool/t 1.09 batch 0 ctxmean 156382 | reviewer t 165 tool/t 1.17
+006_move_the_voice_assista cost/turn 0.0704 avoid 0.011 | writer t 364 tool/t 1.07 batch 1 ctxmean 173285 | reviewer t 143 tool/t 1.22
+008_track_schemes cost/turn 0.0707 avoid 0.024 | writer t 234 tool/t 1.1 batch 0 ctxmean 181449 | reviewer t 55 tool/t 1.04
