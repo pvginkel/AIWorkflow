@@ -118,16 +118,22 @@ v0.4.5's pair B1 + B4.
 *Stated in:* `agents/code-writer.md` rule 6; `agents/code-reviewer.md` rule 4.
 
 **From round 2 a rule funds the next round, and round 3 is the last.** Round 1's fix is
-automatic; round 2 funds only a Blocker tagged blocking on an anchor; what still clears that bar
-at round 3, and a `critical` at any round, goes to the operator.
+automatic; round 2 funds only a finding tagged blocking on an anchor, whatever its severity; what
+still clears that bar at round 3, and a `critical` at any round, goes to the operator.
 *Origin:* the previous scheme — a cap of 3 extendable by two grants — came from slice 082, where a
 finding raised in the final round had its fix written but never re-reviewed and 4 of the slice's
 11 tasks shipped a real defect (2026-07-16 entry; **measured**). v0.3.0 replaced the grants with
 the consult so the decision to spend is made against the findings, not a counter. 0.10.140 put
 the consult's bar in code: the bar already rose by tier in its prompt, the failure-first fix round
 already refutes a finding that cannot be made to fail, and the consult was a reviewer of the
-reviewer (`docs/research/unhobbling-read-2026-12-11.md`, H2).
-*Stated in:* `run-loop.md` § The per-phase round.
+reviewer (`docs/research/unhobbling-read-2026-12-11.md`, H2). It put round 2 at Blocker, the
+consult's round-3 tier, where the consult's round 2 had funded any blocking finding.
+Reviewers grade almost no finding Blocker: 3 of the 176 blocking findings in PilotApp's
+reviews, 0 of 16 in IntercomServer's. So that rule funded round 1 alone. Slice 079 of PilotApp
+then shipped a defect its own fix phase had introduced, a Major/blocking finding with a failing
+test. 0.10.152 dropped the severity
+(`docs/research/epic16-first-slices-read-2026-12-12.md`; **measured**).
+*Stated in:* `run-loop.md` § After the last phase.
 
 **The generation bar.** The completion consult's first follow-up generation appends only work the
 plan owes and no phase delivered; the second, blocking work only; a third pending generation

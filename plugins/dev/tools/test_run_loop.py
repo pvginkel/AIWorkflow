@@ -4870,8 +4870,8 @@ def test_findings_across_two_targets_get_a_fix_phase_each():
 
 
 # The review's funding rule is the driver's own (`review_call`): round 1's
-# blocking findings fund fix phases; from round 2 on only a Blocker finding
-# tagged blocking on an anchor does, for itself alone; at the last round,
+# blocking findings fund fix phases; from round 2 on only a finding tagged
+# blocking on an anchor does, whatever its severity, for itself alone; at the last round,
 # and on any `critical`, the run asks the operator.
 
 BLOCKER = {"id": "F1", "severity": "Blocker", "impact": "blocking",
@@ -4880,6 +4880,8 @@ BLOCKER = {"id": "F1", "severity": "Blocker", "impact": "blocking",
 MAJOR = {"id": "F2", "severity": "Major", "impact": "blocking",
          "category": "functional", "anchor": "contradiction",
          "summary": "the limit contradicts R3"}
+# A Major the reviewer tagged advisory: below the bar at every round.
+ADVISORY = dict(MAJOR, impact="advisory")
 MINOR = {"id": "F3", "severity": "Minor", "impact": "advisory",
          "category": "comment-prose", "anchor": "none",
          "summary": "stale comment"}
@@ -4924,40 +4926,44 @@ def test_review_call_decides_from_the_round_and_the_findings():
         assert got.course == "ask", findings
         assert "cannot read" in got.why and got.funded == ()
     # none clears the bar: the review passes, every finding recorded
-    sub_bar = [MAJOR, MINOR, dict(BLOCKER, anchor="none"),
+    sub_bar = [ADVISORY, MINOR, dict(BLOCKER, anchor="none"),
                dict(BLOCKER, impact="advisory")]
     for n in (2, cap, cap + 1):
         got = call(n, {"outcome": "issues", "findings": sub_bar})
         assert (got.course, got.unfunded) == ("pass", tuple(sub_bar))
         assert got.why == (
-            "From review round 2 on only a Blocker finding tagged blocking on "
-            "an anchor other than `none` funds a fix phase, and none of "
+            "From review round 2 on only a finding tagged blocking on an "
+            "anchor other than `none` funds a fix phase, and none of "
             f"round {n}'s findings is one.")
-    # round 2: those that clear it fund fix phases for themselves alone
-    second = dict(BLOCKER, id="F4", severity="blocker", impact="BLOCKING",
+    # round 2: those that clear it fund fix phases for themselves alone,
+    # whatever their severity
+    second = dict(MAJOR, id="F4", severity="major", impact="BLOCKING",
                   anchor="failing-test")
     got = call(2, {"outcome": "issues",
-                   "findings": [MAJOR, BLOCKER, MINOR, second]})
+                   "findings": [ADVISORY, BLOCKER, MINOR, second]})
     assert (got.course, got.funded, got.unfunded) == (
-        "fix", ("F1", "F4"), (MAJOR, MINOR))
+        "fix", ("F1", "F4"), (ADVISORY, MINOR))
     assert got.why == (
         "Review round 2 funded fix phases for F1 and F4 alone: from round 2 "
-        "on only a Blocker finding tagged blocking on an anchor other than "
-        "`none` funds one, and these findings are not.")
+        "on only a finding tagged blocking on an anchor other than `none` "
+        "funds one, and these findings are not.")
+    for n in (2, cap - 1):
+        assert call(n, {"outcome": "issues", "findings": [MAJOR]}).funded \
+            == ("F2",)
     # from the last round on they ask the operator
     for n in (cap, cap + 2):
-        got = call(n, {"outcome": "issues", "findings": [MAJOR, BLOCKER]})
+        got = call(n, {"outcome": "issues", "findings": [ADVISORY, BLOCKER]})
         assert (got.course, got.asked, got.unfunded, got.funded) == (
-            "ask", (BLOCKER,), (MAJOR,), ())
+            "ask", (BLOCKER,), (ADVISORY,), ())
         assert got.why == (
             "Review round 3 is the last the loop funds a fix phase from on "
-            f"its own, and round {n}'s F1 clears the bar: a Blocker finding "
-            "tagged blocking on an anchor other than `none`.")
+            f"its own, and round {n}'s F1 clears the bar: a finding tagged "
+            "blocking on an anchor other than `none`.")
 
 
 def test_review_question_ask_offers_the_three_courses():
     call = run_loop.review_call(3, {"outcome": "issues",
-                                    "findings": [BLOCKER, MAJOR]})
+                                    "findings": [BLOCKER, ADVISORY]})
     ask = run_loop.review_question_ask(4, 3, call, "review/code_review_r4.md")
     assert ask["kind"] == "decision" and "recommend" not in ask
     assert ask["headline"] == "How the slice goes on after review 4"
@@ -4996,25 +5002,25 @@ def test_every_review_and_fix_phase_is_told_the_cap_and_what_happens_at_it():
         assert line(n) == (
             f"This is review round {n} of 3 over this work. Round 1's "
             "findings tagged blocking fund fix phases; from round 2 on only a "
-            "Blocker finding tagged blocking on an anchor other than `none` "
+            "finding tagged blocking on an anchor other than `none` "
             "funds one, and the slice goes on with the rest recorded in the "
             "close-out report. At round 3 such a finding goes to the operator "
             "instead of to a fix phase, and a `critical` goes to the operator "
             "at any round.")
     assert line(cap + 1) == (
         "This is review round 4 over this work, past the loop's 3: the "
-        "operator funded the fix round before it. Here too a Blocker finding "
+        "operator funded the fix round before it. Here too a finding "
         "tagged blocking on an anchor other than `none` goes to the "
         "operator, as a `critical` does; without one the slice goes on, the "
         "rest recorded in the close-out report.")
     for n in range(1, cap):
         assert run_loop.writer_round_line(n) == (
             "Review round 3 is the last the loop funds a fix phase from on "
-            "its own: a Blocker finding tagged blocking on an anchor other "
+            "its own: a finding tagged blocking on an anchor other "
             "than `none` that it still finds goes to the operator.")
     assert run_loop.writer_round_line(cap) == (
         "The operator funded this fix round after review round 3, the last "
-        "the loop funds one from on its own: a Blocker finding tagged "
+        "the loop funds one from on its own: a finding tagged "
         "blocking on an anchor other than `none` that the next review still "
         "finds goes to them again.")
     assert run_loop.writer_round_line(cap + 1).startswith(
@@ -5039,7 +5045,8 @@ def test_a_round_whose_findings_clear_no_bar_passes_with_them_recorded():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         script = [V["exec_done"], V["review_issues"], V["exec_done"],
-                  reviewed(*REVIEW_FINDINGS), *TAIL]
+                  reviewed(dict(REVIEW_FINDINGS[0], impact="advisory"),
+                           REVIEW_FINDINGS[1]), *TAIL]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         assert run_to_exit(r) == 0
         assert not r.script
@@ -5053,10 +5060,10 @@ def test_a_round_whose_findings_clear_no_bar_passes_with_them_recorded():
         assert ("### E1 — The slice goes on with slice review 2's findings "
                 "unresolved") in report
         assert ("Slice review 2 reported `issues`. From review round 2 on "
-                "only a Blocker finding tagged blocking on an anchor other "
+                "only a finding tagged blocking on an anchor other "
                 "than `none` funds a fix phase, and none of round 2's "
                 "findings is one.") in flat(report)
-        assert "F1 [Major/blocking]: wrong branch on empty input" in report
+        assert "F1 [Major/advisory]: wrong branch on empty input" in report
         assert "F2 [Minor/advisory]: stale comment" in report
         assert "review/code_review_r2.md" in report
         assert ("**Provenance:** witnessed — the driver's review rule, slice "
@@ -5075,7 +5082,7 @@ def test_round_two_funds_a_fix_phase_for_the_findings_that_clear_the_bar():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         script = [V["exec_done"], V["review_issues"], V["exec_done"],
-                  reviewed(MAJOR, BLOCKER, MINOR), V["exec_done"],
+                  reviewed(ADVISORY, BLOCKER, MINOR), V["exec_done"],
                   V["review_signoff"], *TAIL]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         assert run_to_exit(r) == 0
@@ -5108,7 +5115,7 @@ def test_round_two_funds_a_fix_phase_for_the_findings_that_clear_the_bar():
             in report
         assert ("Slice review 2 reported `issues`. Review round 2 funded fix "
                 "phases for F1 alone") in flat(report)
-        assert "F2 [Major/blocking]: the limit contradicts R3" in report
+        assert "F2 [Major/advisory]: the limit contradicts R3" in report
         assert "F3 [Minor/advisory]: stale comment" in report
         assert "F1 [Blocker" not in report
         log = (slice_dir / "log.txt").read_text()
@@ -5126,7 +5133,7 @@ def test_the_last_round_asks_the_operator_and_fix_once_more_reviews_on():
         cap = run_loop.REVIEW_ROUND_CAP
         script = [V["exec_done"], V["review_issues"], V["exec_done"],
                   reviewed(BLOCKER), V["exec_done"],
-                  (*reviewed(MAJOR, BLOCKER), write_review)]
+                  (*reviewed(ADVISORY, BLOCKER), write_review)]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         assert run_to_exit(r) == 4
         assert not r.script
@@ -5134,8 +5141,8 @@ def test_the_last_round_asks_the_operator_and_fix_once_more_reviews_on():
         assert (rv["runs"], rv["round"]) == (cap, cap)
         assert rv["question"] == {
             "review": 3, "round": 3, "outcome": "issues",
-            "findings": [MAJOR, BLOCKER], "asked": ["F1"],
-            "unfunded": [MAJOR], "why": rv["question"]["why"],
+            "findings": [ADVISORY, BLOCKER], "asked": ["F1"],
+            "unfunded": [ADVISORY], "why": rv["question"]["why"],
             "subject": ["3"]}
         bail = json.loads((slice_dir / "bailout.json").read_text())
         assert (bail["reason"], bail["phase"], bail["question"]) == (
@@ -5194,7 +5201,7 @@ def test_the_last_round_asks_the_operator_and_fix_once_more_reviews_on():
         assert ("The operator funded one further fix round after slice review "
                 "3 for F1 alone, and these findings do not clear the bar") \
             in flat(report)
-        assert "F2 [Major/blocking]: the limit contradicts R3" in report
+        assert "F2 [Major/advisory]: the limit contradicts R3" in report
 
 
 def test_a_proceed_ruling_answers_the_review_question_without_a_review():
@@ -20580,9 +20587,13 @@ def test_a_fix_rounds_why_is_the_findings_that_funded_it():
         slice_dir, repo = make_slice(tmp, phases=[("1", "First")])
         issues = ("code-reviewer", {"outcome": "issues", "summary": "gaps",
                                     "findings": findings})
+        again = ("code-reviewer", {"outcome": "issues", "summary": "gaps",
+                                   "findings": [dict(findings[0],
+                                                     impact="advisory"),
+                                                *findings[1:]]})
         script = [V["exec_done"],
                   issues, V["exec_done"],               # round 1: automatic
-                  issues, V["exec_done"],               # round 2: F3 alone
+                  again, V["exec_done"],                # round 2: F3 alone
                   V["review_signoff"], *TAIL]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         assert run_to_exit(r) == 0

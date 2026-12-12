@@ -25,8 +25,8 @@ never discovered at push time. Then the slice review (AIWF-290): one
 code-reviewer over every phase no review has read — the whole slice the
 first time — whose funded findings become fix phases the driver appends,
 one per Target, run like any phase and read by the cycle's next round
-(round 1's findings tagged blocking fund them; from round 2 only a Blocker
-finding tagged blocking on an anchor does, and at the last round, or on a
+(round 1's findings tagged blocking fund them; from round 2 only a finding
+tagged blocking on an anchor does, and at the last round, or on a
 `critical`, the run asks the operator); a red sweep goes to the consult
 before the review. Then a completion consult (may append phases — the loop
 picks them up, and the review reads them before the next consult), then the
@@ -4444,8 +4444,7 @@ REVIEW_ANCHORS = frozenset({"failing-test", "repro-trace", "analyzer",
                             "contradiction", "coverage-gap", "none"})
 # The bar a finding clears to fund a fix phase from round 2 on, in the
 # words the prompts, the question and the close-out entries use.
-REVIEW_BAR = ("a Blocker finding tagged blocking on an anchor other than "
-              "`none`")
+REVIEW_BAR = "a finding tagged blocking on an anchor other than `none`"
 # The Consequence of every close-out record of findings the slice goes on
 # with unresolved, which the tool labels `unknown` for the wrap-up to look
 # at.
@@ -4497,11 +4496,11 @@ def review_findings(verdict: dict) -> list[dict] | None:
 
 
 def clears_review_bar(finding) -> bool:
-    """Whether a finding funds a fix phase from round 2 on: severity
-    Blocker, impact blocking, an anchor other than `none` (REVIEW_BAR)."""
+    """Whether a finding funds a fix phase from round 2 on: impact
+    blocking and an anchor other than `none`, whatever its severity
+    (REVIEW_BAR)."""
     tags = _finding_tags(finding)
-    return (tags is not None and tags[0] == "blocker"
-            and tags[1] == "blocking" and tags[2] != "none")
+    return tags is not None and tags[1] == "blocking" and tags[2] != "none"
 
 
 def finding_ids(findings: Sequence[dict]) -> tuple[str, ...]:

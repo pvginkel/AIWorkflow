@@ -4,6 +4,30 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-12 — From review round 2, any blocking finding on an anchor funds a fix phase, whatever its severity (v0.10.152, AIWF-299)
+
+The first slices after EPIC-16 showed that 0.10.140's round-2 bar never fires. From round 2 that
+rule funded only a finding graded Blocker. Reviewers grade almost no finding that way: 3 of the
+176 blocking findings in PilotApp's reviews, and 0 of 16 in IntercomServer's. So the loop funded
+round 1 alone. PilotApp slice 079 (0.10.151) showed the cost. Its first fix phase introduced a
+new defect, and review 2 found it as a Major/blocking finding with a failing test. The rule
+left it unfunded, and it shipped to the close-out report as B6. The consult the rule replaced
+applied a blocking-only bar at round 2 and moved to Blocker-only at round 3. 0.10.140 put round
+2 one tier early. The read is `docs/research/epic16-first-slices-read-2026-12-12.md`.
+
+- **The bar (`REVIEW_BAR`, `clears_review_bar`)** is now a finding tagged blocking on an anchor
+  other than `none`, whatever its severity. Round 1 is unchanged: every finding tagged blocking
+  funds a fix phase. Round 2 funds the findings that clear the bar, and those alone.
+- **Round 3 is still the last the loop funds on its own.** A finding that clears the bar there
+  goes to the operator as `review_question`, as before. The bar is now lower, so that question
+  can come where the old rule went on. How often it does is AIWF-299's to watch.
+- The reviewer and the fix phase's writer are told the new bar through the same lines
+  (`reviewer_round_line`, `writer_round_line`). The reviewer's contract already says to tag a
+  finding as what it is, never for where the tag sends it.
+- **`tools/run_loop.py`**, **`tools/test_run_loop.py`**, **`docs/run-loop.md`** (§ After the last
+  phase), and `docs/rationale/principles.md`, whose stale pointer to § The per-phase round now
+  names § After the last phase.
+
 ## 2026-12-11 — A sweep red the flake fixer places in the slice owes a phase, not a card (v0.10.151, AIWF-294)
 
 Ruled 2026-12-11: the measurement wins. AIWF-155 said a red is "the phase's bug until a

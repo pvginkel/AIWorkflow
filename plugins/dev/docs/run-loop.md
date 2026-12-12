@@ -489,8 +489,8 @@ review, not a cost. Then:
   severity, impact, category, anchor — which the driver persists into `state.json`'s history.
   **Which findings fund a fix is the driver's rule** (`review_call`), read off the round and the
   verdict's findings, with no session asked. A review starts a **cycle** at round 1; round 1
-  funds every finding tagged blocking; from round 2 only a finding of severity Blocker, tagged
-  blocking on an anchor other than `none`, funds one, and with none the slice goes on. Round 3 is
+  funds every finding tagged blocking; from round 2 only a finding tagged blocking on an anchor
+  other than `none` funds one, whatever its severity, and with none the slice goes on. Round 3 is
   the last the loop funds from on its own: a finding that clears the bar there goes to the
   operator as a question (`review_question`, exit 4). So does a `critical` verdict at any round,
   and, from round 2, a verdict whose findings the driver cannot read.
