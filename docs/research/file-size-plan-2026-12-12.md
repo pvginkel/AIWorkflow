@@ -471,9 +471,28 @@ writes from a count is such a variant, and the operator asked for this one direc
 `qlty-plan-2026-10-02.md` wherever the two differ. The operator: "The qlty plan is very much a
 draft. Assume our approach supersedes whatever you've read there."
 
-- **Qlty does the measuring,** with its thresholds in each project's `.qlty/qlty.toml`. The line
-  count stays for what qlty does not measure. Markdown and the spec pages are likely that, to
-  check then.
+- **Qlty measures functions and duplicates; the line count stays the measure of every file.**
+  The rule set, read on PilotApp on 2026-12-13 with qlty 0.680.0, is two smells:
+  `function_complexity` at 35 (qlty's default is 18), and `identical_code`. Every other smell is
+  off, and no linter plugin runs:
+  - `function_complexity` at 35: below it a refactor is pedantry (a keyboard handler with a
+    nested ternary scores 30); above it are functions doing two jobs. PilotApp has 37 at 35.
+    Qlty has no exception for one function or file: `[[ignore]]` and `[[triage]]` both leave a
+    smell in place.
+  - `file_complexity`: of its 106 files and the 97 over 1,000 lines, 28 are in both. 27 files
+    were flagged only for the sum of moderate functions, and a split does not simplify those.
+  - `similar_code` matches on shape alone. Of its 31 groups, 25 were thin route handlers and 4
+    were same-shaped schemas or tuples; one was a real copy.
+  - `nested_control_flow`: 10 of its 11 hits lie in functions already over 35.
+    `return_statements` and `boolean_logic` flag early returns and flat condition chains that
+    read fine. `function_parameters` at 12 had one real hit.
+  - Bandit and Ruff's BLE001, through qlty, found only deliberate code.
+- **The plugin manages qlty, and a project keeps no `.qlty/`.** The defaults are the plugin's,
+  and a project overrides one in its `[refactor]` table (`function_complexity = 40`, say). Qlty
+  will not run without `.qlty/qlty.toml` at the repo root and takes no path to one, so the check
+  writes it before each run and keeps `.qlty/` out of git through `.git/info/exclude`, where qlty
+  also puts its log and cache links. Its excludes come from `.aiworkflowrc`: the `generated`
+  file class and the migrations' paths.
 - **The callers do not change.** A qlty smell is a new kind of finding, with a brief of its own.
 - **That draft's two builds become callers of the check.** Its delta at lint time is the
   findings at HEAD less the findings at the base. Its scheduled sweep, `/dev:refactor-sweep`, is
