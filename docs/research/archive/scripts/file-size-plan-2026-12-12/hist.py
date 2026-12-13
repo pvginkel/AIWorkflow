@@ -33,4 +33,5 @@ for i in sorted(buckets):
     a = sum(c.values())
     if i < 40 or a:
         bar = "█" * min(a, 60) + ("…" if a > 60 else "")
-        print(f"{i * 50:>6}–{i * 50 + 49:<6} {c['src']:>4} {c['test']:>4} {c['doc']:>4} {a:>4} {bar}")
+        lo = i * 50
+        print(f"{lo:>6}–{lo + 49:<6} {c['src']:>4} {c['test']:>4} {c['doc']:>4} {a:>4} {bar}")
