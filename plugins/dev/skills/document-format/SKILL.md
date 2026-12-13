@@ -1,6 +1,6 @@
 ---
 name: document-format
-description: The format of a document Pilot, the project manager, reads — its front matter, its decision, question and action blocks and their answer lines, one ask to a section, and what Pilot refuses as a fault. Load it before you write or revise a document you will register with Pilot through its `register_document` tool, and before you write an item, a document or an answer line in Pilot's store. Not for a document nothing registers with Pilot.
+description: The format of a document Pilot, the project manager, reads — its front matter, its decision, question and action blocks and their answer lines, one ask to a section, a thing of its project named by its link, and what Pilot refuses as a fault. Load it before you write or revise a document you will register with Pilot through its `register_document` tool, and before you write an item, a document or an answer line in Pilot's store. Not for a document nothing registers with Pilot.
 argument-hint: "[the document to write or check]"
 ---
 
@@ -153,6 +153,30 @@ to: t6
 **Reading an answer** that came back: a practical answer is steering. "Tomorrow" is not Done and
 asks for no reminder; "I tried and it failed" is evidence to diagnose from, the checked build and
 the original symptom kept; "show me where" is explained.
+
+## References
+
+A thing of your project in Pilot is named by its link, written short: the project's link your
+brief gives (`The project's link: https://<stage>/projects/<folder>/`), then the thing's path with
+its ids alone. With `https://pilot.example.org/projects/newsletter/` as that link:
+
+- a plan task, the document's own `step` among them: `…/newsletter/plan/t4`;
+- an item, whichever folder its file is in: `…/newsletter/items/271`;
+- a block of another item's document: `…/newsletter/items/271/blocks/D2`;
+- the project's own documents: `…/newsletter/handbook`, `project`, `journal`;
+- a plan note: `…/newsletter/plan/notes/n64`; an attachment: `…/newsletter/attachments/2/list.csv`;
+- a block of the document you are writing: `[D2](#D2)`, a Markdown link to its anchor.
+
+**No name beside it**: the app draws the link as the thing's name. **The address is never
+composed**: it is the link your brief gives, and each id is one you were given — in the brief, in
+a link a person pasted, as the `step`. A full link handed to you, the words after its ids included,
+names the same thing and is written as given. A document you registered has a number no one tells
+you, since `register_document` answers an id and not that number, so it is named by its title.
+
+**Where**: in prose and in a block's text values; never in an option's label, which is matched as
+written, nor in a code span, which is drawn as code. The front matter's `step` stays the task's id.
+A card, a commit, a slice number and a run's own ids (`P3 r1 F3`) stay as written. A brief with no
+project's link, a run outside Pilot, names things as it always has.
 
 ## Closed lists
 

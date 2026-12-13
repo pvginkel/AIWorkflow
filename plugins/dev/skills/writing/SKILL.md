@@ -71,7 +71,9 @@ a path and a line range.
 readable cold, and confused or delegated answers rose with every handle leaned on; "I need
 background for this also". Nothing assumes the slice is fresh in the reader's mind:
 
-- no bare id — a decision, a requirement, a card, a finding is named with what it says;
+- no bare id — a decision, a requirement, a card, a finding is named with what it says; in a
+  document Pilot reads, a link of Pilot's is no bare id, since the app draws it as the thing's
+  name (`/dev:document-format` § References);
 - an id of the run (`P3 r1 F3`, `V10`) is provenance, on its own line, never a reference the
   reader has to follow;
 - a citation is a path and a quoted line, never a line number, which moves

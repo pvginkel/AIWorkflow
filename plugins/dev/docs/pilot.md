@@ -216,7 +216,9 @@ The start's message is the work item's brief, which Pilot's brain writes and Pil
 2. The brain's own text: the task in a line, the project's ticket on a line of its own as
    `Ticket: <id>`, and the grants text that Pilot's switch selects.
 3. Pilot's `From Pilot:` lines: the plan task the work item serves, whose id every document
-   registered carries as `step`; whether Auto pilot is on; and the project's handbook, verbatim.
+   registered carries as `step`; whether Auto pilot is on; the project's link, from which a
+   document names a thing of the project (`/dev:document-format` § References); and the project's
+   handbook, verbatim.
 
 The skill reads the slice from the first line, the ticket and the step from the brief, and the
 spec repo from the cwd's `.aiworkflowrc`, as everywhere else. A brief without a ticket files no

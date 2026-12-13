@@ -4,6 +4,29 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-13 — A document Pilot reads names a thing of its project by its link (v0.10.153, AIWF-301)
+
+From PilotApp's slice 081, in production since 2026-12-13, every worker's brief carries the line
+`The project's link: https://<stage>/projects/<folder>/`, and the app draws a link of Pilot's as
+the thing it names. A worker now names a task, an item, a block, a note or an attachment that way,
+as the brain does under PilotProjects' `CLAUDE.md` § Writing. The record is PilotAppSpecs
+`design/proposals/the-ruled-mockups.md` §3.9 and `design/features.md` F185.
+
+- **`/dev:document-format`** gains § References: the project's link the brief gives, then the
+  thing's path with its ids alone, and `[D2](#D2)` for a block of the document being written. No
+  name goes beside it, and the address is never composed. It goes in prose and a block's text
+  values, never in an option's label or a code span. The front matter's `step` stays the task's
+  id. A card, a commit, a slice number and a run's own ids stay as written. A brief with no link
+  names things as before.
+- **`/dev:writing`**'s "no bare id" counts a link of Pilot's as none, in a document Pilot reads.
+- **`docs/pilot.md`** § The brief lists the project's link among Pilot's lines.
+- **Not done: the tools.** `tools/asks.py` writes no reference to another document's block, and
+  `tools/close_out.py` writes one, `fix-now --word`'s `asks/<n>-<slug>.md#<block>`. Its link would
+  be `items/<number>/blocks/<block>`, and no worker is told the number of a document it
+  registered: `register_document` answers the item's UUID, which only an item's address takes.
+  Both tools write what they wrote before. Whether to drop that part or card the server's side is
+  put to the operator.
+
 ## 2026-12-12 — From review round 2, any blocking finding on an anchor funds a fix phase, whatever its severity (v0.10.152, AIWF-299)
 
 The first slices after EPIC-16 showed that 0.10.140's round-2 bar never fires. From round 2 that
