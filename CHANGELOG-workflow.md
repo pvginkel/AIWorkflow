@@ -24,8 +24,8 @@ as the brain does under PilotProjects' `CLAUDE.md` § Writing. The record is Pil
   `tools/close_out.py` writes one, `fix-now --word`'s `asks/<n>-<slug>.md#<block>`. Its link would
   be `items/<number>/blocks/<block>`, and no worker is told the number of a document it
   registered: `register_document` answers the item's UUID, which only an item's address takes.
-  Both tools write what they wrote before. Whether to drop that part or card the server's side is
-  put to the operator.
+  Both tools write what they wrote before. The operator dropped that part on 2026-12-13: the
+  reference shows only in the attached record and in `close_out.py show`.
 
 ## 2026-12-12 — From review round 2, any blocking finding on an anchor funds a fix phase, whatever its severity (v0.10.152, AIWF-299)
 
