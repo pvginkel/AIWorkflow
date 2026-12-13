@@ -1,0 +1,42 @@
+# Growth checks only: complex functions, duplicated code. No linters.
+config_version = "0"
+
+exclude_patterns = [
+  "**/generated/**",               # the OpenAPI client
+  "backend/alembic/versions/**",   # frozen migrations repeat each other on purpose
+]
+
+test_patterns = [
+  "**/tests/**",
+  "**/*.test.*",
+  "**/*.spec.*",
+]
+
+# Off: a file is bounded by its line count; its logic by function_complexity.
+[smells.file_complexity]
+enabled = false
+
+# 35, not qlty's 18: below it a refactor is pedantry; one number for every language.
+[smells.function_complexity]
+enabled = true
+threshold = 35
+
+[smells.identical_code]
+enabled = true
+
+# Off: it matches on shape alone, so every thin route handler (decorators, DI,
+# docstring, one service call) and every same-shaped schema or tuple flags.
+[smells.similar_code]
+enabled = false
+
+[smells.boolean_logic]
+enabled = false
+
+[smells.nested_control_flow]
+enabled = false
+
+[smells.function_parameters]
+enabled = false
+
+[smells.return_statements]
+enabled = false

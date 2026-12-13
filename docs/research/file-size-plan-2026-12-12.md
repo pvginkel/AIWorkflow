@@ -1,8 +1,9 @@
 # Files under 1,000 lines: a one-time refactor, and the checks that keep them there
 
-Plan, 2026-12-12, for PilotApp and KubeCoder, revised the same day after the operator's review.
-Nothing is built yet. The plan is written to be reviewed on its own: it carries the decisions
-taken, the alternatives rejected, the evidence, and the cards to file.
+Plan, 2026-12-12, for PilotApp and KubeCoder, revised the same day after the operator's review,
+and on 2026-12-13: the test batch is a plain work item and no slice, qlty comes in now, and
+KubeCoder waits. Nothing is built yet. The plan is written to be reviewed on its own: it
+carries the decisions taken, the alternatives rejected, the evidence, and the cards to file.
 
 ## The plan
 
@@ -10,8 +11,9 @@ Five parts, in this order:
 
 1. **The plugin keeps a project's files under its limit,** wherever a project's `.aiworkflowrc`
    has a `[refactor]` table. The table names the files in the code repo and in the spec repo.
-   Without it, nothing changes. One function finds what owes a refactor, today the files over
-   the limit, and three pieces act on what it finds:
+   Without it, nothing changes. One function finds what owes a refactor: the files over the
+   limit, and from a card of its own qlty's two smells in the source, a function too complex and
+   identical code (§ Qlty). Three pieces act on what it finds:
    - **A run splits what it grew,** the preferred place. Once the plan's last phase has merged,
      the run loop appends a phase that splits any file over the limit, and the slice review reads
      it with the rest.
@@ -29,12 +31,18 @@ Five parts, in this order:
 3. **The data-modelling guide and skill are fixed.** They write a whole model down as one
    document, which is how PilotApp's data model reached 12,218 lines. The fix writes a large
    model down per subject area, and keeps its decisions to the current model.
-4. **Each project runs a one-time refactor in batches,** each an ordinary slice: the source files
-   and docs first, then the test files. PilotApp has a third batch before those, which splits
-   three pages of its design record where they are, in PilotAppSpecs: the data model (in the
-   fixed guide's form), the scope and feature list, and the UI conventions.
-5. **The last batch switches the checks on** in its last phase. The run step reads the table when
-   it runs, so the run that adds the table checks itself.
+4. **PilotApp runs a one-time refactor in three batches,** with all its other work paused:
+   - **The source files and docs are a slice.** It splits them, then brings the functions and
+     the identical code qlty reports under its bars, in phases of their own.
+   - **The test files are a plain work item, outside the slice pipeline.** The split is
+     mechanical, and every check the plan asks of it is deterministic.
+   - **The design record is a slice** in PilotAppSpecs. It splits three pages where they are:
+     the data model (in the fixed guide's form), the scope and feature list, and the UI
+     conventions.
+5. **A small work item switches the checks on,** once the batches have landed and the plugin's
+   checks are released.
+
+KubeCoder's refactor waits (§ Decided).
 
 What it costs:
 
@@ -44,10 +52,18 @@ What it costs:
 - **Pilot's part** is one rule line in PilotProjects.
 - **The guide fix** is a page of the guide and the skill's digest of it, plus their version
   bumps.
-- **The one-time refactor is five slices, and nothing prices them yet.** PilotApp has 97 files
-  over the limit, holding 225,710 lines, plus 17,693 lines of design record. KubeCoder has 53
-  files, holding 113,221 lines. No read measures a refactor, so the first batch gives the figure
-  for the rest.
+- **A qlty toolchain in KubeCoder's catalog,** and qlty's two kinds of finding inside the
+  check, a card each.
+- **PilotApp's one-time refactor is two slices and a work item, and no read prices a refactor.**
+  PilotApp has 97 files over the limit, holding 225,710 lines, plus 17,693 lines of design
+  record, and 37 functions over qlty's bar. Pilot's own extrapolation from its history of
+  PilotApp slices, on 2026-12-13 (§ Method and data):
+  - the source slice, about $250–500 and one and a half to three days from its go to its
+    close-out;
+  - the design record's slice, about a day of run, and two to five days in all, most of them
+    the operator's read of the rewrite;
+  - the test files' work item, under a day, a guess with no history behind it. As a slice it
+    would have been about $600–1,200 and three to five days.
 - **Once switched on, expect the run step to fire on most PilotApp runs.** Since 1 November, 60
   PilotApp files went over 1,000 lines across 45 slices. Each firing costs a writer phase (about
   $10–15 on PilotApp), plus a review that reads about the split file's length again. Telling
@@ -56,7 +72,7 @@ What it costs:
   wrap-up. Expect one or two a week on PilotApp at first, nearly all for the design pages
   (§ What the refusal will cost).
 
-The work is nine cards, whose text is in § Cards.
+The work is twelve cards, whose text is in § Cards. Two of them are KubeCoder's and wait.
 
 ### Decided
 
@@ -85,8 +101,6 @@ The operator ruled these on 2026-12-12:
   this".
 - **Pilot's part is one general rule:** "when AI workflow is asking for you to do a chore,
   please do it" (§ Part 2).
-- **This is one check.** A full qlty implementation comes later (§ Qlty).
-
 Ruled on the review of this plan, the same day:
 
 - **One check.** "The code that does the check needs to be the same whether it refuses the plan
@@ -110,6 +124,34 @@ Ruled on the review of this plan, the same day:
 - **Runs in flight when an ad hoc refactoring run starts are the operator's to arrange:** "I'll
   take care of that". The plan builds nothing for it. A run in flight would merge against files
   the refactoring run has moved, since Pilot gives each stage an environment of its own.
+
+Ruled on 2026-12-13, when the plan was already a Pilot project with nothing of it filed. The
+operator's "Agreed/yes on everything" answered the three asks this session put to them:
+
+- **The test batch is a plain work item, outside the slice pipeline,** and the switch-on is a
+  second one. The operator's worry: "It feels like this is a very mechanical fix (I mean,
+  actually cutting up the files, especially the test ones) and I'm worried going through the
+  complete workflow is going to create a lot of useless overhead." For these two pieces of work
+  the ruling overrules PilotApp's `CLAUDE.md`, "Code changes go through the `dev` plugin's slice
+  workflow", which Pilot's rules otherwise follow. § Part 4 has the grounds.
+- **Qlty comes in now,** not later: "I'm leaning towards adding enabling qlty to it, because
+  otherwise it'll just go to the back burner again, and we demonstratably have code quality
+  issues". This overrules the first day's "A full qlty implementation comes later". As asked
+  and agreed:
+  - the rule set is § Qlty's two smells, on source only;
+  - every kind of finding is treated alike: a run fixes what it finds and planning refuses on
+    it;
+  - the one-time fix goes into the source slice;
+  - the standing check is a card of its own after the line limit's, so the limit does not wait
+    on qlty.
+- **Reading the first batch's cost gates nothing.** It is a look back after the source slice
+  (§ What to read after).
+- **All other PilotApp work pauses for the project:** "I have no problem pausing all other work
+  while this project does its work." So the three batches need one quiet stretch, not a window
+  each.
+- **KubeCoder waits.** The operator took it out of the Pilot project on 2026-12-12: "PilotApp is
+  already significantly larger and I'm really not done with it yet. The pressure on KubeCoder to
+  fix the code quality is a lot less." Its two cards stay in § Cards, not filed.
 
 ## Why: what the research shows
 
@@ -254,6 +296,7 @@ spec_paths = [
 - **What counts** is the physical lines of every tracked file that matches. Files that
   `[[file_classes]]` classes as `generated` are left out too.
 - `max_lines` and `paths` are required; the rest are optional.
+- **`qlty`** and qlty's bars come with its own card (§ Qlty).
 
 ### One check
 
@@ -261,18 +304,19 @@ spec_paths = [
 measured.** The operator first asked that "the code that does the check needs to be the same
 whether it refuses the plan start, or triggers the additional refactoring phase", and then said
 what that is for: "if I later move to qlty, we have just one piece of logic checking for
-problems in a project (or set of projects?)". So a move to qlty changes the inside of this
-function and none of its callers (§ Qlty).
+problems in a project (or set of projects?)". So qlty goes inside this function and changes
+none of its callers (§ Qlty).
 
 - **It returns findings.** Each is a file, the kind of problem, the measured value and the bar
-  it is over. Today there is one kind, a file over the line limit: in the repo through `paths`
-  and `exclude`, and in the spec repo through `spec_paths`.
+  it is over. The first card builds one kind, a file over the line limit: in the repo through
+  `paths` and `exclude`, and in the spec repo through `spec_paths`. Qlty's two kinds follow in
+  a card of their own.
 - **A kind carries its brief.** The split brief of § A run splits what it grew belongs to the
-  kind "file over the line limit", not to the run step. A later kind brings its own.
+  kind "file over the line limit", not to the run step. Each of qlty's kinds brings its own.
 - **Every caller acts on findings:** preflight's refusal, preflight's warning before a run, the
   run step, and the run step's second check after a split. `/dev:refactor` checks through the
   run step. None of them counts lines for itself. The rest of this plan calls a call of the
-  check "the count", since line counts are all it finds today.
+  check "the count", and a file over the limit stands for any finding.
 - **Its unit is one repo with its own config.** A project, or a set of projects, is the same
   function called once per repo. The logic is already one for every project: the plugin is
   installed once on the shared home, and a project brings only its table.
@@ -464,17 +508,21 @@ writes from a count is such a variant, and the operator asked for this one direc
 - **The labeller.** If it tells phase kinds apart by title, the new kind needs a label and a
   labeller version bump. Check this when building.
 - **The plugin's version and changelog.**
+- **Qlty's two kinds** are a second change, card 11: the check's call of qlty and its config,
+  the two briefs, the table's keys, preflight's check of the toolchain, their suites and docs.
 
 ### Qlty
 
-**When qlty comes, it goes inside the check of § One check.** This plan supersedes
-`qlty-plan-2026-10-02.md` wherever the two differ. The operator: "The qlty plan is very much a
-draft. Assume our approach supersedes whatever you've read there."
+**Qlty goes inside the check of § One check, in a card of its own after the line limit's.** The
+operator ruled it in on 2026-12-13 (§ Decided). This plan supersedes `qlty-plan-2026-10-02.md`
+wherever the two differ. The operator: "The qlty plan is very much a draft. Assume our approach
+supersedes whatever you've read there."
 
 - **Qlty measures functions and duplicates; the line count stays the measure of every file.**
   The rule set, read on PilotApp on 2026-12-13 with qlty 0.680.0, is two smells:
   `function_complexity` at 35 (qlty's default is 18), and `identical_code`. Every other smell is
-  off, and no linter plugin runs:
+  off, and no linter plugin runs. The config of that read is `qlty.toml` beside the plan's
+  scripts (§ Method and data).
   - `function_complexity` at 35: below it a refactor is pedantry (a keyboard handler with a
     nested ternary scores 30); above it are functions doing two jobs. PilotApp has 37 at 35.
     Qlty has no exception for one function or file: `[[ignore]]` and `[[triage]]` both leave a
@@ -487,19 +535,37 @@ draft. Assume our approach supersedes whatever you've read there."
     `return_statements` and `boolean_logic` flag early returns and flat condition chains that
     read fine. `function_parameters` at 12 had one real hit.
   - Bandit and Ruff's BLE001, through qlty, found only deliberate code.
-- **The plugin manages qlty, and a project keeps no `.qlty/`.** The defaults are the plugin's,
-  and a project overrides one in its `[refactor]` table (`function_complexity = 40`, say). Qlty
-  will not run without `.qlty/qlty.toml` at the repo root and takes no path to one, so the check
-  writes it before each run and keeps `.qlty/` out of git through `.git/info/exclude`, where qlty
-  also puts its log and cache links. Its excludes come from `.aiworkflowrc`: the `generated`
-  file class and the migrations' paths.
-- **The callers do not change.** A qlty smell is a new kind of finding, with a brief of its own.
-- **That draft's two builds become callers of the check.** Its delta at lint time is the
-  findings at HEAD less the findings at the base. Its scheduled sweep, `/dev:refactor-sweep`, is
-  `/dev:refactor`.
-- **Left for then:** which kinds refuse a plan, and where the delta runs. The draft ran it as a
-  second `lint:` statement of each project, so that "the run loop itself changes nowhere". Under
-  one check it is the plugin's.
+- **It reads source only.** `qlty smells` leaves out the files its `test_patterns` name unless
+  asked for them, and the rule set names the tests there. So the test batch of § Part 4 stays
+  moved text. This is read from the config and from the October draft's check of the default on
+  0.651.0; that the 37 functions are all source was not counted again.
+- **Every kind is treated alike.** A run fixes a finding of either kind as it splits a file,
+  and planning refuses on one: the bars are absolute, as the line limit is.
+  - No caller changes, and nothing compares a run's findings with its base's. The October
+    draft's delta is not built.
+  - The run step's phase for a Target lists its findings by kind, each kind with its brief.
+  - The brief for a function over the bar: behaviour does not change, the function is cut along
+    the jobs it does, and no test changes but one that names a private helper.
+  - The brief for identical code: one copy stays, and every caller uses it.
+  - The slice review reads these phases as code. They rewrite, where a split moves.
+- **A function the writer leaves whole** is asked about once, as a file left whole is (§ A run
+  splits what it grew). Qlty has no exception for one function, so an allowance is the check's
+  own filter over qlty's findings, keyed by file and function name. Its shape in the table is
+  settled when building.
+- **The plugin manages qlty, and a project keeps no `.qlty/`.** `qlty = true` in the
+  `[refactor]` table switches the two kinds on. The defaults are the plugin's, and a project
+  overrides one in the table (`function_complexity = 40`, say). Qlty will not run without
+  `.qlty/qlty.toml` at the repo root and takes no path to one, so the check writes it before
+  each run and keeps `.qlty/` out of git through `.git/info/exclude`, where qlty also puts its
+  log and cache links. Its excludes come from `.aiworkflowrc`: the `generated` file class and
+  the migrations' paths.
+- **Qlty comes from a toolchain in KubeCoder's catalog,** which a project adds to its
+  `.kubecoder/config.yaml`. `kc catalog` has none today, and no qlty binary is on the pod
+  (both looked for on 2026-12-13, after that day's read). The check calls it through `cexec`.
+  Where the table asks for qlty and the environment has no such toolchain, preflight fails, and
+  its fix names the entry to add.
+- **A qlty that cannot run is a preflight failure,** never a silent pass.
+- **The October draft's scheduled sweep,** `/dev:refactor-sweep`, is `/dev:refactor`.
 - **The table is called `[refactor]`** rather than after the line count, for this reason.
 
 ## Part 2: Pilot does the refusal's fix
@@ -557,42 +623,68 @@ The guide's earlier work was tracked in AIWF (AIWF-81), so the card goes there. 
 
 ## Part 4: the one-time refactor
 
-**Each project's refactor runs in batches, each an ordinary slice** through triage, plan and
-run: the source files and docs first, then the test files. PilotApp has a batch before those for
-its design record. The operator: "I do agree that it can't be reviewed normally. Test files tend
-to be easier to split. We could consider having separate batches for the test files and the main
-code files."
+**PilotApp's refactor is three batches: two slices and a plain work item.** The source files and
+docs are a slice, and so is the design record. The test files are a work item outside the slice
+pipeline. All other PilotApp work is paused while they run (§ Decided), so the order below is
+the only wait between them.
 
-- **Why it cannot be reviewed as a slice normally is.** PilotApp's 97 files hold 225,710 lines,
-  181,159 of them in tests. The review's diff is a plain `git diff`, and a file split into
-  several shows no rename. The whole refactor would put about 450,000 diff lines before one
-  reviewer, which runs under a two-hour timeout.
-- **What checks each batch instead.** Each is a criterion in the slice's `verification.json`,
-  so the test phase checks it and the reviewer reads it as the plan's:
-  - **The source batch.** The test files change only where they name a moved module. Green
-    suites then show the behaviour is unchanged.
-  - **The test batch.** No source file changes. Each component's collected tests are the same
-    set before and after, compared by name with the file left out, and the suites are green. A
-    test dropped in a split leaves a suite green, so the set is what shows none was lost.
-    PilotApp's backend lists its tests with `pytest --collect-only -q`.
-  - **Both.** Text is moved with a tool and never retyped, as in the split brief (§ A run splits
-    what it grew).
-- **What the review still judges** is what a count cannot: the seams, the names, and that
-  nothing was left as a `_part2`. The slice's plan says the moved text is checked by its
-  criteria, so the reviewer does not spend its two hours reading moved lines.
-- **The source goes first,** so that the tests are split to mirror the code as it then stands.
-- **Each batch runs with nothing else in flight in its project,** because it moves files every
-  slice edits.
-- **The last batch runs after the plugin's checks and Pilot's rule are released,** so its last
-  phase can switch them on. The earlier batches need neither. Until a project's table is on,
-  nothing refuses to plan them.
-- **Backlog slices that cite an old path** are grounded again by the plan-preparer at plan time.
+The operator on the first day: "I do agree that it can't be reviewed normally. Test files tend
+to be easier to split. We could consider having separate batches for the test files and the main
+code files." And on 2026-12-13, of the cutting itself: "a very mechanical fix … especially the
+test ones".
+
+### Why the test batch is no slice
+
+- **Everything the plan asks of it is deterministic.** No source file changes, the collected
+  tests are the same set, the suites are green, and no test file is over the limit. A script
+  checks each. Nothing is left for a stage of the pipeline to judge.
+- **As a slice it is almost all overhead.** Pilot's read of it, 2026-12-13: 35 to 70 gated
+  phases; a review that cannot read its diff, about 360,000 lines, since a split shows no
+  rename and the reviewer runs under a two-hour timeout; and a test phase, a doc phase and a
+  wrap-up with nothing to find. Its extrapolation is $600–1,200 and three to five days.
+- **A writer that reads the files is the cost this plan is against, at its worst.** The largest
+  test file is 13,299 lines, more than a writer's whole usual context. The work item cuts from
+  an outline and never reads a file whole (§ The test files).
+- **What a slice would have given, and what stands in for it:**
+  - The review of seams and names: the test files mirror the modules the source slice left, so
+    the seams are already judged there.
+  - The doc phase: the brief has every citation of a moved test path follow the move.
+  - The close-out: what the session finds outside its brief comes back in a document it
+    registers with Pilot.
+  - The debrief: none. The work item's span on Pilot's timeline is its record.
+
+### Why the source batch stays a slice
+
+- **Where a 2,700-line service is cut is a judgment,** and the slice review is what reads it.
+- **Qlty's fixes rewrite code.** A function brought under the bar is new code, which a review
+  has to read as such.
+- **What checks the moved text** is a criterion in the slice's `verification.json`, so the test
+  phase checks it and the reviewer reads it as the plan's: the test files change only where
+  they name a moved module or a private helper, and the suites are green. The slice's plan says
+  so, so the reviewer does not spend its two hours reading moved lines. Its diff is about
+  90,000 lines.
+- **The split phases come first and qlty's phases after them,** never mixed in one phase. In a
+  diff that shows no rename, the reviewer cannot otherwise tell a rewritten line from a moved
+  one. Pilot asked for this, and the plan takes it.
+- **Not `/dev:refactor`.** It would need the table switched on first, which refuses every
+  PilotApp planning until the batch lands.
+
+### The order
+
+1. **The source slice,** card 6. It waits for the qlty toolchain alone (card 10), which its
+   done-when runs. PilotApp selects the toolchain before the slice is planned, since a stage's
+   environment carries what the config held when it started.
+2. **The test files' work item,** card 7, after the source slice has merged, so that the tests
+   mirror the code as it then stands.
+3. **The design record's slice,** card 5, once the guide is fixed (card 3). It touches
+   PilotAppSpecs and a few pages that point into it, so it can run beside the other two.
+4. **The switch-on,** card 12 (§ Part 5).
+
+Backlog slices that cite an old path are grounded again by the plan-preparer at plan time.
 
 ### PilotApp
 
-Three slices, in this order.
-
-**1. The design record.** Three pages are split in place in PilotAppSpecs `design/`:
+**The design record.** Three pages are split in place in PilotAppSpecs `design/`:
 
 | Part | File | Lines | Commits since 1 Nov |
 |---|---|---|---|
@@ -631,6 +723,8 @@ What follows the split:
   `design/README.md` reading order, and the decision rows that cite a section.
 - **`spec_paths` in PilotApp's table** watches the split pages and the three index files from
   the switch-on, whoever grows them (§ Part 5).
+- **PilotApp's `docs/slice-doc-plan.md` gains a line** that has the doc phase split a page it
+  takes past the limit.
 
 Left as they are, by the operator's choice of three parts: the other PilotAppSpecs files over
 1,000 lines.
@@ -642,7 +736,7 @@ Left as they are, by the operator's choice of three parts: the other PilotAppSpe
 - `design/data/notes-all.md`, 1,114 lines
 - `design/engine-and-sync.md`, 1,006 lines
 
-**2. The source files and docs.** 26 source files and 2 docs, 44,551 lines. The largest:
+**The source files and docs.** 26 source files and 2 docs, 44,551 lines. The largest:
 
 | Lines | Kind | File |
 |---|---|---|
@@ -652,7 +746,12 @@ Left as they are, by the operator's choice of three parts: the other PilotAppSpe
 | 1,173 | doc | `docs/slice-test-plan.md` |
 | 1,100 | doc | `docs/work.md` |
 
-**3. The test files, and the switch-on.** 69 test files, 181,159 lines. The largest:
+After the splits, the same slice brings qlty's findings in the source under its bars: the 37
+functions at 35 or over, and the identical code. How many groups of identical code there are
+was not kept from the read; the slice's planning runs qlty for the list.
+
+**The test files.** 69 test files, 181,159 lines: 66 Python in the backend and 3 TypeScript
+specs in the frontend. The largest:
 
 | Lines | File |
 |---|---|
@@ -660,10 +759,31 @@ Left as they are, by the operator's choice of three parts: the other PilotAppSpe
 | 8,364 | `backend/tests/engine/test_record.py` |
 | 7,390 | `backend/tests/services/test_relay_service.py` |
 
-Its last phase adds the table (§ Part 5), and a line to `docs/slice-doc-plan.md` that has the
-doc phase split a page it takes past the limit.
+How the work item splits them:
+
+- **Before the first cut** it lists each component's collected tests. PilotApp's backend lists
+  them with `pytest --collect-only -q`, and the frontend's runner has its own listing.
+- **One session orchestrates,** and a sub-agent takes each group of files that test one area.
+- **A file is cut from its outline,** never read whole: its classes and functions with their
+  line ranges, then a cut list that gives each range a new file, named for the module it tests.
+- **A script moves the ranges,** each piece keeping the file's imports, and ruff then drops the
+  imports a piece does not use. Nothing is retyped. The three TypeScript specs are cut the same
+  way, with the frontend's own lint for the imports.
+- **Fixtures and helpers several pieces share** move to a `conftest.py` or a helper module
+  beside them.
+- **Each piece comes out at about two thirds of the limit,** and no piece is a `_part2`.
+- **One commit per file split.**
+- **It ends on its checks:** the diff from its base names test paths alone, the before and
+  after lists of collected tests are the same by name with the file left out, the suites are
+  green, and `oversize.py` reports no test file. A file left whole is named with the reason.
+
+The cutting script is the work item's own. If it earns its keep, it is the tool the run step's
+split brief asks for, and it moves into the plugin then.
 
 ### KubeCoder
+
+**KubeCoder waits** (§ Decided). What follows is the plan as first written. When it is taken up,
+its test batch becomes a work item as PilotApp's is, and qlty is read on it first.
 
 Two slices.
 
@@ -701,13 +821,16 @@ The counts are from KubeCoder's last commit, 2026-12-06.
 
 ## Part 5: switching it on
 
-The last phase of a project's test batch adds the table to its `.aiworkflowrc`. The run step
-runs after that phase and should find nothing; anything it does find is split in the same run.
-From then on, planning refuses while a file is over the limit, and every run splits what it
-grew.
+**A small work item adds the table to PilotApp's `.aiworkflowrc`,** under the same ruling as the
+test batch (§ Decided). It waits for the three batches, for the plugin's checks with qlty's
+kinds released and installed, for `/dev:refactor`, and for Pilot's rule.
 
-PilotApp, whose `spec_paths` name the split pages' folders and the index files left at the old
-paths. A session that appends to an index out of habit is then caught too:
+- Its check is the plugin's own: `preflight --for plan` passes its `refactor` check with the
+  table in. Anything it finds is split or fixed before the table is committed.
+- From then on, planning refuses while a finding stands, and every run fixes what it grew.
+
+PilotApp's table. Its `spec_paths` name the split pages' folders and the index files left at
+the old paths, so a session that appends to an index out of habit is caught too:
 
 ```toml
 [refactor]
@@ -719,6 +842,7 @@ spec_paths = [
     "design/features.md", "design/features/**/*.md",
     "design/ui-conventions.md", "design/ui-conventions/**/*.md",
 ]
+qlty = true
 ```
 
 KubeCoder has no spec-repo pages to watch, and no `[[file_classes]]` rule for its generated
@@ -757,16 +881,20 @@ out, not now.
 
 ## Cards
 
-Nine cards, to be filed when the plan is approved:
+Twelve cards. Ten are to be filed: 1 to 7 and 10 to 12. Cards 8 and 9 are KubeCoder's and wait
+(§ Decided). The numbers of the first nine are the ones Pilot's project already uses.
 
-- **Cards 1, 3, 6 and 8** can start at once.
+- **Cards 1, 3 and 10** can start at once.
 - **Card 2** waits for card 1.
 - **Card 4** waits for card 2.
 - **Card 5** waits for card 3.
-- **Card 7** waits for cards 2, 4, 5 and 6.
-- **Card 9** waits for cards 2 and 8, and for card 4 if Pilot runs KubeCoder.
-- **Cards 5, 6 and 7** each run with nothing else in flight in PilotApp, and cards 8 and 9 with
-  nothing else in flight in KubeCoder.
+- **Card 6** waits for card 10.
+- **Card 7** waits for card 6.
+- **Card 11** waits for cards 1 and 10.
+- **Card 12** waits for cards 2, 4, 5, 6, 7 and 11.
+- **Cards 5 and 6 are slices.** Cards 7 and 12 are plain work items in PilotApp, by the
+  operator's ruling of 2026-12-13. The rest are work items in their own repositories.
+- **All other PilotApp work is paused** while cards 5, 6, 7 and 12 run.
 
 ### 1. AIWF: dev: one count of the files over a project's line limit, which a run splits and planning refuses on
 
@@ -862,7 +990,7 @@ Nine cards, to be filed when the plan is approved:
 
 ### 5. P: Split the data model, feature list and UI conventions pages of the design record
 
-> One slice in PilotAppSpecs, run with nothing else in flight in PilotApp, after AIWF card 3.
+> One slice in PilotAppSpecs, run with all other PilotApp work paused, after AIWF card 3.
 > The plan is `AIWorkflow/docs/research/file-size-plan-2026-12-12.md` § Part 4.
 >
 > - Rewrite `design/database.md` in the data-modelling guide's new form: a write-up per subject
@@ -874,6 +1002,8 @@ Nine cards, to be filed when the plan is approved:
 > - Make `design/tools/check_ledger.py` read the new feature pages.
 > - Update what points at the split pages: PilotApp `CLAUDE.md`, `docs/change-discipline.md`,
 >   `docs/slice-doc-plan.md`, `design/README.md`, and the decision rows that cite a section.
+> - Add the line to PilotApp's `docs/slice-doc-plan.md` that has the doc phase split a page it
+>   takes past the limit.
 >
 > Done when:
 >
@@ -881,50 +1011,73 @@ Nine cards, to be filed when the plan is approved:
 > - `check_ledger.py` is green;
 > - the operator has read the data model's rewrite in the slice's close-out.
 
-### 6. P: Split every source file and doc over 1,000 lines
+### 6. P: Split every source file and doc over 1,000 lines, and bring qlty's findings under its bars
 
-> One slice, run with nothing else in flight in PilotApp. The plan is
-> `AIWorkflow/docs/research/file-size-plan-2026-12-12.md` § Part 4.
+> One slice, run with all other PilotApp work paused, after KC card 10. The plan is
+> `AIWorkflow/docs/research/file-size-plan-2026-12-12.md` § Part 4 and § Qlty.
 >
 > - Split every source file and doc in PilotApp over 1,000 lines (26 source files and 2 docs on
 >   2026-12-12, 44,551 lines; `oversize.py` beside the plan lists them), along the code's own
 >   seams, each file coming out near two thirds of the limit.
+> - Then, in phases of their own after every split phase, bring qlty's findings in the source
+>   under its bars: every function at cognitive complexity 35 or over (37 on 2026-12-13, with
+>   qlty 0.680.0) is cut along the jobs it does, and identical code keeps one copy that every
+>   caller uses. The rule set is `qlty.toml` beside the plan's scripts. No split phase rewrites
+>   a function, and no qlty phase moves a file.
+> - PilotApp's `.kubecoder/config.yaml` selects the qlty toolchain before this slice is
+>   planned, in a commit of its own, so that the stages' environments carry it. The slice runs
+>   qlty with the plan's rule set as an untracked `.qlty/qlty.toml`: PilotApp keeps no `.qlty/`.
 > - Behaviour does not change. Text is moved with a tool, never retyped.
-> - The test files change only where they name a moved module.
-> - The plan states that the moved text is checked by these criteria, and that the review judges
->   the seams and the names.
+> - The test files change only where they name a moved module or a private helper.
+> - The plan states that the moved text is checked by these criteria, that the review judges
+>   the seams and the names, and that it reads qlty's phases as code.
 >
 > Done when:
 >
 > - `oversize.py` reports no source file or doc over 1,000 in PilotApp;
+> - qlty, with the plan's rule set, reports no smell in PilotApp;
 > - the suites are green, and the slice's diff of the test files holds only lines that name a
->   moved module.
+>   moved module or a private helper.
 
-### 7. P: Split every test file over 1,000 lines, and switch the line limit on
+### 7. P: Split every test file over 1,000 lines, as a work item outside the slice workflow
 
-> One slice, run with nothing else in flight in PilotApp, after AIWF card 2 and P cards 4, 5
-> and 6. The plan is `AIWorkflow/docs/research/file-size-plan-2026-12-12.md` § Part 4 and
-> § Part 5.
+> A plain work item in PilotApp, not a slice, run with all other PilotApp work paused, after
+> P card 6 has merged. The operator ruled it on 2026-12-13: "It feels like this is a very
+> mechanical fix (I mean, actually cutting up the files, especially the test ones) and I'm
+> worried going through the complete workflow is going to create a lot of useless overhead."
+> For this work the ruling overrules PilotApp's `CLAUDE.md`, "Code changes go through the `dev`
+> plugin's slice workflow". The plan is `AIWorkflow/docs/research/file-size-plan-2026-12-12.md`
+> § Part 4.
 >
-> - Split every test file in PilotApp over 1,000 lines (69 on 2026-12-12, 181,159 lines;
->   `oversize.py` beside the plan lists them) to mirror the code as card 6 left it, each file
->   coming out near two thirds of the limit.
-> - No source file changes. Text is moved with a tool, never retyped.
-> - Each component's collected tests are the same set before and after, compared by name with
->   the file left out. The backend lists them with `pytest --collect-only -q`.
-> - The plan states that the moved text is checked by these criteria, and that the review judges
->   the seams and the names.
-> - In the last phase, add the `[refactor]` table to PilotApp's `.aiworkflowrc`, its
->   `spec_paths` naming the three split pages' folders and their index files, and add the line
->   to `docs/slice-doc-plan.md` that has the doc phase split a page it takes past the limit.
+> - Split every test file in PilotApp over 1,000 lines (69 on 2026-12-12, 181,159 lines: 66
+>   Python, 3 TypeScript; `oversize.py` beside the plan lists them) to mirror the modules as
+>   card 6 left them. Each piece comes out near two thirds of the limit, and none is a `_part2`.
+> - Before the first cut, list each component's collected tests (the backend's with
+>   `pytest --collect-only -q`).
+> - The main session orchestrates, and a sub-agent takes each group of files that test one area.
+> - Cut each file from an outline of its classes and functions with their line ranges, never
+>   from a whole read: a cut list gives each range a new file, a script moves the ranges with
+>   the file's imports, and the component's lint drops the imports a piece does not use. Nothing
+>   is retyped.
+> - Fixtures and helpers that several pieces share move to a `conftest.py` or a helper module
+>   beside them.
+> - No source file changes. Every citation of a moved test path, in docs and decision rows,
+>   follows the move.
+> - One commit per file split, pushed to `main`, the build followed.
+> - What the session finds outside this brief goes into a document it registers with Pilot.
 >
-> Done when:
+> Done when, each given in the session's last message with the commit range:
 >
-> - `oversize.py` reports nothing over 1,000 in PilotApp;
-> - the collected tests match and the suites are green;
-> - no file is over the limit at the run's end.
+> - the diff from the base commit names test paths alone, and the citations that followed;
+> - the before and after lists of collected tests are the same, compared by name with the file
+>   left out;
+> - the suites are green;
+> - `oversize.py` reports no test file over 1,000 in PilotApp, or each file left whole is named
+>   with the reason.
 
 ### 8. KC: Split every source file and doc over 1,000 lines
+
+Not filed: KubeCoder waits. The text is the first day's.
 
 > One slice, run with nothing else in flight in KubeCoder. The plan is
 > `AIWorkflow/docs/research/file-size-plan-2026-12-12.md` § Part 4.
@@ -949,6 +1102,9 @@ Nine cards, to be filed when the plan is approved:
 
 ### 9. KC: Split every test file over 1,000 lines, and switch the line limit on
 
+Not filed: KubeCoder waits. The text is the first day's. When it is taken up, it takes the shape
+of cards 7 and 12.
+
 > One slice, run with nothing else in flight in KubeCoder, after AIWF card 2 and KC card 8, and
 > after P card 4 if Pilot runs KubeCoder. The plan is
 > `AIWorkflow/docs/research/file-size-plan-2026-12-12.md` § Part 4 and § Part 5.
@@ -969,10 +1125,73 @@ Nine cards, to be filed when the plan is approved:
 > - the collected tests match and the suites are green;
 > - no file is over the limit at the run's end.
 
+### 10. KC: a qlty toolchain in the catalog
+
+> The dev workflow plugin is to run qlty (https://qlty.sh) for two code smells, a function too
+> complex and identical code, in every project that switches them on. `kc catalog` has no
+> toolchain that carries it. Add one: the `qlty` binary pinned to a version (0.680.0 was the one
+> read on PilotApp on 2026-12-13), telemetry off (`QLTY_TELEMETRY=off`), mounting `/work` as the
+> other toolchains do. `qlty smells` needs no linter runtime and downloads nothing. The installer
+> takes `QLTY_VERSION` and `QLTY_INSTALL_BIN_PATH`, and needs `xz` and `curl`
+> (`AIWorkflow/docs/research/qlty-plan-2026-10-02.md` § 2). The plan is
+> `AIWorkflow/docs/research/file-size-plan-2026-12-12.md` § Qlty.
+>
+> Done when: `kc catalog` lists the toolchain, and in an environment that selects it
+> `cexec qlty qlty smells --all --json` runs on a repository that has a `.qlty/qlty.toml`.
+
+### 11. AIWF: dev: qlty's two smells as kinds of finding inside the refactor check
+
+> After card 1 and KC card 10. Card 1's check returns findings of one kind, a file over the
+> line limit. Add qlty's two, on source only: a function at or over the `function_complexity`
+> bar (35 by default), and `identical_code`. The plan is
+> `AIWorkflow/docs/research/file-size-plan-2026-12-12.md` § Qlty.
+>
+> - **`qlty = true` in the `[refactor]` table switches them on.** The defaults are the plugin's,
+>   the rule set of `qlty.toml` beside the plan's scripts, and a project overrides one in the
+>   table (`function_complexity = 40`).
+> - **The plugin manages qlty, and a project keeps no `.qlty/`.** The check writes
+>   `.qlty/qlty.toml` before each run and keeps `.qlty/` out of git through
+>   `.git/info/exclude`. Its excludes come from `.aiworkflowrc`: the `generated` file class and
+>   the migrations' paths. It calls qlty through `cexec`.
+> - **No caller changes.** A run fixes these findings and planning refuses on them, as for a
+>   file over the limit. The bars are absolute, and nothing compares a run with its base.
+> - **Each kind carries its brief,** and the run step's phase for a Target lists its findings by
+>   kind. A function over the bar: behaviour does not change, the function is cut along the jobs
+>   it does, and no test changes but one that names a private helper. Identical code: one copy
+>   stays, and every caller uses it.
+> - **A function left whole is asked about once,** as a file left whole is. Qlty has no
+>   exception for one function, so the allowance is the check's own filter over qlty's findings,
+>   keyed by file and function name.
+> - **Preflight fails** where the table asks for qlty and the environment has no qlty toolchain,
+>   its fix naming the entry to add, and where qlty cannot run.
+>
+> Done when:
+>
+> - the two kinds are built, with suites that fake qlty;
+> - `run-loop.md`, `project-contract.md` and `preflight.md` describe them;
+> - the version is bumped, the changelog written, and the version released.
+
+### 12. P: Switch the refactor check on in PilotApp
+
+> A plain work item in PilotApp, not a slice, under the operator's ruling of 2026-12-13 that
+> card 7 quotes. After AIWF cards 2 and 11, and P cards 4, 5, 6 and 7. The plan is
+> `AIWorkflow/docs/research/file-size-plan-2026-12-12.md` § Part 5.
+>
+> - Add the `[refactor]` table of § Part 5 to PilotApp's `.aiworkflowrc`: the limit, the paths,
+>   `spec_paths` naming the three split pages' folders and their index files, and `qlty = true`.
+> - Split or fix whatever the check finds before the table is committed.
+>
+> Done when: `preflight --for plan` passes its `refactor` check in PilotApp with the table on
+> `main`.
+
 ## What to read after
 
-- **What the first batch cost,** before the others are started: its run's spend, and what its
-  review did with a diff it could not read whole.
+- **What the source slice cost,** as a look back that gates nothing: its run's spend, and what
+  its review did with a diff it could not read whole. The plugin's debriefs carry no spend
+  since AIWF-242 (Pilot, 2026-12-13), so the spend is read from Pilot's cost dashboard.
+- **What the test files' work item took,** and whether its cutting script is worth moving into
+  the plugin.
+- **How often qlty's kinds fire,** and what a run's fix of a function costs.
 - **How often planning refuses,** what an ad hoc refactoring run costs, who grew the files it
   split, and how long planning waited on its close-out.
 - **Writers' peak context per project,** before and after its refactor: the weekly median, as
@@ -1003,6 +1222,14 @@ Scripts and data are in `docs/research/archive/scripts/file-size-plan-2026-12-12
   against the skill alone.
 - **Pilot's side** was read from `PilotProjects/rules/` and PilotApp `docs/round-trip.md` on
   2026-12-12, not from the server's code.
+- **The qlty read.** The operator's, on PilotApp on 2026-12-13 with qlty 0.680.0. Its config
+  is kept as `qlty.toml`; its output was not kept.
+- **Pilot's figures.** From a conversation with Pilot about its project for this plan, on
+  2026-12-13 (the project's `chat.md` holds it). Its history is about 20 to 27 PilotApp feature
+  slices: a planning's median is 1.0 h active and, over four, about $13; a run's is 7.6 h active
+  and, over four, about $106; from the go to the close-out the median is 18 h. The figures for
+  the refactor batches are its extrapolation from those, since each batch is larger than any
+  slice in the history.
 - **Dropped on review.** Two figures of the first draft had no source in the read they cited and
   are out: a 279k median peak for the first week of December, and one writer's six reads of
   PilotApp's session-start service.
