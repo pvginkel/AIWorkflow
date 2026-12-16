@@ -25,12 +25,21 @@ writer left as it was. There is one kind:
     findings = refactor_check.check(repo_root)    # [] where no table is set
     refactor_check.describe(findings[0])          # "`a.py`: 1,512 lines, ..."
 
+    python3 refactor_check.py [--root <repo>]
+
+The command counts for the repo at `--root`, by default the git toplevel of
+the directory it is run from, and prints one `describe` line per finding.
+It exits 0 when it finds nothing, 1 when it finds something, and 2 when it
+cannot count: a config that does not load, or a CheckError, whose message
+goes to stderr with what git said.
+
 The check reads the config when it is called, not when its caller started: a
 slice whose last phase adds the table is checked by its own run.
 """
 
 from __future__ import annotations
 
+import argparse
 import subprocess
 import sys
 from collections.abc import Callable
@@ -289,3 +298,41 @@ def check(root: Path, *, spec_root: Path | None = None) -> list[Finding]:
         spec_names = _git_files(spec, table.spec_paths, (), "spec_paths")
         findings += _over(spec, sorted(spec_names), table.max_lines, SPEC)
     return findings
+
+
+def _toplevel(start: Path) -> Path:
+    """The git toplevel of `start`; CheckError where it is in no git repo."""
+    result = subprocess.run(["git", "-C", str(start), "rev-parse",
+                             "--show-toplevel"], capture_output=True, text=True)
+    if result.returncode != 0:
+        raise CheckError(f"{start} is in no git repo. Run from the code repo, "
+                         f"or name it with --root.", result.stderr)
+    return Path(result.stdout.strip())
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Print what in a repo owes a refactor, one line per "
+                    "finding, by its `.aiworkflowrc`'s `[refactor]` table.")
+    parser.add_argument("--root", type=Path,
+                        help="the code repo (default: the git toplevel of the "
+                             "current directory)")
+    args = parser.parse_args(argv)
+    try:
+        root = args.root if args.root is not None else _toplevel(Path.cwd())
+        findings = check(root)
+    except project_config.ConfigError as e:
+        print(e, file=sys.stderr)
+        return 2
+    except CheckError as e:
+        print(e, file=sys.stderr)
+        if e.output:
+            print(e.output, file=sys.stderr)
+        return 2
+    for finding in findings:
+        print(describe(finding))
+    return 1 if findings else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -177,6 +177,56 @@ def test_a_finding_left_over_is_a_decision_with_the_waiver_recommended():
         "Exclude the spec repo's `design/x.md`")
 
 
+def cli(*args, cwd):
+    """The check's command, run as a caller runs it: its exit, stdout and
+    stderr."""
+    proc = subprocess.run([sys.executable, str(_HERE / "refactor_check.py"),
+                           *map(str, args)], cwd=cwd, capture_output=True,
+                          text=True)
+    return proc.returncode, proc.stdout, proc.stderr
+
+
+def test_the_command_finding_nothing_prints_nothing_and_exits_0():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = repo(Path(tmp) / "app", {"a.py": 5})
+        config(root, '[refactor]\nmax_lines = 20\npaths = ["*.py"]\n')
+        assert cli(cwd=root) == (0, "", "")
+
+
+def test_the_command_prints_a_line_per_finding_and_exits_1():
+    with tempfile.TemporaryDirectory() as tmp:
+        repo(Path(tmp) / "Specs", {"design/big.md": 30})
+        root = repo(Path(tmp) / "app", {"a.py": 40, "sub/b.py": 25, "c.py": 3})
+        config(root, 'spec_repo = "../Specs"\n[refactor]\nmax_lines = 20\n'
+               'paths = ["**/*.py"]\nspec_paths = ["design/*.md"]\n')
+        # run from a subdirectory: the root is the cwd's git toplevel
+        code, out, err = cli(cwd=root / "sub")
+        assert (code, err) == (1, ""), (code, err)
+        assert out.splitlines() == [
+            "`a.py`: 40 lines, over the limit of 20",
+            "`sub/b.py`: 25 lines, over the limit of 20",
+            "the spec repo's `design/big.md`: 30 lines, over the limit of 20",
+        ], out
+        # --root names the repo wherever the command runs
+        assert cli("--root", root, cwd=tmp)[:2] == (1, out)
+
+
+def test_the_command_that_cannot_count_exits_2_with_the_message():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = repo(Path(tmp) / "app", {"a.py": 40})
+        config(root, '[refactor]\nmax_lines = 0\npaths = ["*.py"]\n')
+        code, out, err = cli(cwd=root)
+        assert (code, out) == (2, ""), (code, out)
+        assert "positive whole number" in err, err
+        config(root, 'spec_repo = "../Missing"\n[refactor]\nmax_lines = 20\n'
+               'paths = ["*.py"]\nspec_paths = ["design/*.md"]\n')
+        code, out, err = cli(cwd=root)
+        assert (code, out) == (2, "") and "no git repo" in err, (code, err)
+        # outside any git repo there is no toplevel to count in
+        code, out, err = cli(cwd=tmp)
+        assert (code, out) == (2, "") and "--root" in err, (code, err)
+
+
 if __name__ == "__main__":
     _tests = [v for k, v in sorted(globals().items())
               if k.startswith("test_") and callable(v)]
