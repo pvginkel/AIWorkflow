@@ -302,6 +302,44 @@ def test_a_component_paths_entry_names_one_component_once_and_its_globs():
                 "array of tables")
 
 
+def test_no_refactor_table_holds_no_file_to_a_limit():
+    with tempfile.TemporaryDirectory() as tmp:
+        assert load(tmp, 'spec_repo = "../S"\n').refactor is None
+
+
+def test_a_refactor_table_reads_back_its_limit_and_its_globs():
+    with tempfile.TemporaryDirectory() as tmp:
+        cfg = load(tmp, 'spec_repo = "../S"\n[refactor]\nmax_lines = 1000\n'
+                   'paths = ["**/*.py", " **/*.md "]\nexclude = ["alembic/**"]\n'
+                   'spec_paths = ["design/database.md"]\n')
+        assert cfg.refactor == project_config.Refactor(
+            max_lines=1000, paths=("**/*.py", "**/*.md"), exclude=("alembic/**",),
+            spec_paths=("design/database.md",))
+        cfg = load(tmp, '[refactor]\nmax_lines = 900\npaths = ["*.py"]\n')
+        assert cfg.refactor == project_config.Refactor(900, ("*.py",))
+
+
+def test_a_refactor_table_needs_a_positive_limit_and_its_paths():
+    with tempfile.TemporaryDirectory() as tmp:
+        refuses(tmp, '[refactor]\npaths = ["*.py"]\n',
+                "needs `max_lines` and `paths`", "no `max_lines`")
+        refuses(tmp, '[refactor]\nmax_lines = 1000\n', "no `paths`")
+        for bad in ("0", "-5", "true", '"1000"', "10.5"):
+            refuses(tmp, f'[refactor]\nmax_lines = {bad}\npaths = ["*.py"]\n',
+                    "`refactor.max_lines`", "positive whole number")
+        refuses(tmp, '[refactor]\nmax_lines = 1\npaths = []\n',
+                "`refactor.paths`", "one or more")
+        refuses(tmp, '[refactor]\nmax_lines = 1\npaths = ["/abs/*.py"]\n',
+                "relative to the repo root")
+        refuses(tmp, '[refactor]\nmax_lines = 1\npaths = ["*.py"]\nexclude = []\n',
+                "`refactor.exclude`")
+        refuses(tmp, '[refactor]\nmax_lines = 1\npaths = ["*.py"]\nlimit = 3\n',
+                "unknown key", "`limit`")
+        refuses(tmp, '[refactor]\nmax_lines = 1\npaths = ["*.py"]\n'
+                'spec_paths = ["design/*.md"]\n',
+                "`refactor.spec_paths`", "`spec_repo` is not set")
+
+
 if __name__ == "__main__":
     _tests = [v for k, v in sorted(globals().items())
               if k.startswith("test_") and callable(v)]

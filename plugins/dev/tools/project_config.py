@@ -35,6 +35,12 @@ TOML, parsed with `tomllib` (read-only, stdlib). Nothing writes this file —
     [progress]
     gate_mark_minutes = 40
 
+    [refactor]
+    max_lines = 1000
+    paths = ["**/*.py", "**/*.ts", "**/*.md"]
+    exclude = ["backend/alembic/**"]
+    spec_paths = ["design/database.md", "design/database/**/*.md"]
+
     [[file_classes]]
     class = "generated"
     paths = ["backend/openapi-cache/**"]
@@ -56,6 +62,16 @@ took origin's commits in over the slice's own migrations, the run loop's phase
 gate runs `check` with `sh -c` from the phase's tree, and any exit but 0 is a
 red gate. The check is the project's — the pipeline names no migration
 tool — and with no table no phase runs one. Both keys, or neither.
+
+`[refactor]` holds the files its `paths` name, less its `exclude`, to its
+`max_lines`, and with them the spec repo's pages its `spec_paths` name:
+`refactor_check.py` counts them, preflight refuses planning on a file over the
+limit and the run loop splits one. `max_lines` is a positive whole number and
+`paths` one or more globs, both required; `exclude` and `spec_paths` are
+optional. `paths` and `exclude` are git glob pathspecs relative to the repo
+root, as `migrations.paths` are; `spec_paths` are relative to the **spec
+repo**, as `devlock.lease` is, since the spec repo has no `.aiworkflowrc` of
+its own. With no table, no file is held to a limit.
 
 `[progress] gate_mark_minutes` is how long a code round's own gate runs may
 take before Pilot shows the round's step marked (`pilot_progress.py`): a
@@ -114,6 +130,7 @@ _TABLES = {
     "push": {"enabled", "deploys"},
     "migrations": {"paths", "check"},
     "progress": {"gate_mark_minutes"},
+    "refactor": {"max_lines", "paths", "exclude", "spec_paths"},
 }
 # A code round's gate minutes past which its step is marked, where the file
 # sets none — pilot_progress.GATE_MARK_MINUTES, the operator's 40 (D3).
@@ -124,6 +141,20 @@ class ConfigError(Exception):
     """The config is missing, unparseable, or names something unknown. Its
     message is operator-facing: what is wrong and the exact line that fixes
     it."""
+
+
+@dataclass(frozen=True)
+class Refactor:
+    """`[refactor]`: the limit and the globs of the files held to it."""
+
+    # the most physical lines a file it names may have
+    max_lines: int
+    # glob pathspecs relative to the repo root: the files held to the limit,
+    # and those of them left out — () where it names none
+    paths: tuple[str, ...]
+    exclude: tuple[str, ...] = ()
+    # glob pathspecs relative to the spec repo: its pages held to the limit
+    spec_paths: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -158,6 +189,9 @@ class ProjectConfig:
     # `[progress] gate_mark_minutes`: the minutes of a code round's own gate
     # runs past which Pilot shows its step marked
     gate_mark_minutes: int = GATE_MARK_MINUTES
+    # `[refactor]`: the line limit and the files held to it — None where the
+    # project holds none
+    refactor: Refactor | None = None
 
 
 def config_path(root: Path) -> Path:
@@ -219,6 +253,30 @@ def _globs(table: dict, key: str, where: str, path: Path) -> tuple[str, ...]:
             + ", ".join(f"`{v}`" for v in absolute)
             + " — its globs are relative to the repo root.")
     return tuple(v.strip() for v in value)
+
+
+def _refactor(table: dict, path: Path) -> Refactor:
+    """`[refactor]`, checked: `max_lines` a positive whole number and `paths`
+    its globs, both required; `exclude` and `spec_paths` globs where given."""
+    missing = [k for k in ("max_lines", "paths") if k not in table]
+    if missing:
+        raise ConfigError(
+            f"`[refactor]` in {path} needs `max_lines` and `paths`, and has no "
+            + " and no ".join(f"`{k}`" for k in missing)
+            + ". Name both, or delete the table — with none, no file is held "
+            "to a limit.")
+    limit = table["max_lines"]
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise ConfigError(
+            f"`refactor.max_lines` in {path} must be a positive whole number "
+            f"of lines (got {limit!r}) — write it as `max_lines = 1000`.")
+    return Refactor(
+        max_lines=limit,
+        paths=_globs(table, "paths", "refactor.paths", path),
+        exclude=(_globs(table, "exclude", "refactor.exclude", path)
+                 if "exclude" in table else ()),
+        spec_paths=(_globs(table, "spec_paths", "refactor.spec_paths", path)
+                    if "spec_paths" in table else ()))
 
 
 def _table(data: dict, name: str, path: Path) -> dict:
@@ -354,6 +412,7 @@ def load(root: Path) -> ProjectConfig:
     push_tbl = _table(data, "push", path)
     migrations_tbl = _table(data, "migrations", path)
     progress_tbl = _table(data, "progress", path)
+    refactor_tbl = _table(data, "refactor", path)
 
     test_on = _bool(test_tbl, "enabled", "test_phase.enabled", path, True)
     doc_on = _bool(doc_tbl, "enabled", "doc_phase.enabled", path, True)
@@ -404,6 +463,14 @@ def load(root: Path) -> ProjectConfig:
     gate_mark = _minutes(progress_tbl, "gate_mark_minutes",
                          "progress.gate_mark_minutes", path, GATE_MARK_MINUTES)
 
+    refactor = _refactor(refactor_tbl, path) if "refactor" in data else None
+    # Like the lease, the spec pages have nowhere to resolve against without
+    # the spec repo: a check that silently counts none of them.
+    if refactor and refactor.spec_paths and not spec_value:
+        raise ConfigError(
+            f"`refactor.spec_paths` in {path} are relative to the spec repo, "
+            f"but `spec_repo` is not set. Add it, or delete `spec_paths`.")
+
     # The lease lives in the spec repo — the shared mount every contending repo
     # can see — so a lease named with nowhere to resolve it against is broken,
     # not a devlock that quietly never engages.
@@ -432,4 +499,5 @@ def load(root: Path) -> ProjectConfig:
         file_classes=file_classes,
         component_paths=component_paths,
         gate_mark_minutes=gate_mark,
+        refactor=refactor,
     )
