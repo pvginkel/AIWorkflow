@@ -66,7 +66,9 @@ kc project lint        # cexec python uv run --with ruff ruff check .
   `.aiworkflowrc` schema and its read), `pilot_progress.py` (a loop's steps as Pilot shows
   them),
   `close_slice.py`, `slice_cards.py` (triage's check that every card a `slice.md` quotes in
-  full matches the dump), `redact_secrets.py` (the `kind: Secret` stubbing of
+  full matches the dump), `refactor_check.py` (what in a repo owes a refactor: the files
+  over its `[refactor]` table's line limit, which preflight refuses planning on and the run
+  loop splits), `redact_secrets.py` (the `kind: Secret` stubbing of
   every diff the driver hands an agent), `spec_check.py` (the spec repo's phase gate),
   `long_run.py` (a long command run detached and waited on in chunks under the prompt cache's
   five minutes),

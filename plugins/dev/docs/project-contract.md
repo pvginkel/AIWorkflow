@@ -59,12 +59,20 @@ paths = ["*/architecture.yaml"]
 [[file_classes]]
 class = "generated"
 paths = ["backend/openapi-cache/**"]
+
+[refactor]
+max_lines = 1000
+paths = ["**/*.py", "**/*.ts", "**/*.md"]
+exclude = ["backend/alembic/**"]
+spec_paths = ["design/database.md", "design/database/**/*.md"]
 ```
 
-Paths are absolute or relative to the repo root, except `devlock.lease` — the one key whose subject
-is the spec repo, because the lease is shared by every code repo contending for the same dev
-instance. Unknown keys are refused rather than ignored: `enable = false` silently running the phase
-the project meant to switch off is the failure this file exists to prevent.
+Paths are absolute or relative to the repo root, except the two keys whose subject is the spec
+repo, which are relative to it: `devlock.lease`, because the lease is shared by every code repo
+contending for the same dev instance, and `refactor.spec_paths`, because the spec repo has no
+`.aiworkflowrc` of its own. Unknown keys are refused rather than ignored: `enable = false`
+silently running the phase the project meant to switch off is the failure this file exists to
+prevent.
 
 - **`spec_repo`** — where slices and each run's `state.json`/`log.txt` live (the separate
   spec/planning repo). `triage` and `plan-slice` cannot allocate or plan a slice with nowhere to
@@ -166,6 +174,24 @@ project's rules go ahead of the labeller's starting list. A rule's shape is chec
 patterns only by the labeller. The labeller reads no checkout, so the plan loop and the run loop
 copy the rules into the run records at their start ([runner-state.md](runner-state.md) § The run
 records), and a changed rule reaches it with the next plan or run.
+
+### Refactor
+
+**`[refactor]`** (default none) holds a project's files to a line limit, in the repo and in its
+spec repo.
+
+- **`max_lines`**, a positive whole number, is the limit. **`paths`** name the files held to it,
+  and **`exclude`** takes files out of them: git glob pathspecs relative to the repo root, as
+  `migrations.paths` are. `max_lines` and `paths` are required.
+- **`spec_paths`** name the spec repo's pages held to the same limit, relative to the spec repo.
+- **What counts** is the physical lines of every tracked file that matches. A file
+  `[[file_classes]]` classes as `generated` is left out; those rules are the code repo's, so they
+  class none of the spec repo's pages.
+- **A run splits what it grew:** once the plan's last phase has merged, the run loop appends a
+  phase that splits every file over the limit ([run-loop.md](run-loop.md)).
+- **Planning refuses** while a file is over the limit, and `/dev:refactor` is the fix; before a
+  run, preflight only warns ([preflight.md](preflight.md) § Notes on the refactor check).
+- With no table, no file is held to a limit and nothing changes.
 
 ## 3. Host conventions (`~/.claude/CLAUDE.md`)
 

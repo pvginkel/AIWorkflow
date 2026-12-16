@@ -13,8 +13,11 @@ targets block; any other repo's refusal is a warning line, and a vanished repo
 or a gone GitHub origin is skipped. Given `--slice`, plan and run fail on a
 pending phase's Target that config.yaml declares and the pod has not cloned,
 and on nothing kc cannot place. Plan, after the sync, refuses a slice whose
-`slice.md` front matter `needs:` a slice that has not completed. The phase
-pointers and the devlock
+`slice.md` front matter `needs:` a slice that has not completed. Plan and
+run, after the sync, act on the refactor check's findings: a file over the
+`[refactor]` limit fails plan and is one warning line under run, a check that
+cannot count fails both, and no table is silent. The phase pointers and the
+devlock
 follow, and the retired spec-tree guard: its removal from the spec repo's git
 dir, over real git. The run baseline runs `kc project setup` before its build,
 from the repo root under the run loop's setup timeout; setup never decides: a
@@ -1180,7 +1183,8 @@ def test_plan_hands_the_sync_its_strict_repos_and_run_hands_it_none():
         quiet = {name: (lambda *a, **k: None) for name in (
             "check_kc", "check_kc_status", "check_manifest", "check_pointer",
             "remove_spec_tree_guard", "check_phase_pointers",
-            "check_devlock", "check_clean_tree", "check_baseline_build")}
+            "check_devlock", "check_clean_tree", "check_refactor",
+            "check_baseline_build")}
         for profile, slice_ in (("plan", "7"), ("plan", None), ("run", None),
                                 ("run", "7")):
             with patched(preflight, repo_root=lambda: app,
@@ -1248,7 +1252,8 @@ def cloning_main(profile, app, cfg, slice_, declares):
     quiet = {name: (lambda *a, **k: None) for name in (
         "check_kc", "check_kc_status", "check_manifest", "check_pointer",
         "remove_spec_tree_guard", "check_phase_pointers", "check_devlock",
-        "check_clean_tree", "check_synced", "check_baseline_build")}
+        "check_clean_tree", "check_synced", "check_refactor",
+        "check_baseline_build")}
     with patched(preflight, repo_root=lambda: app,
                  load_config=lambda root: cfg, **quiet), \
             patched(preflight.run_loop, declared_repo_dirs=declares):
@@ -1469,6 +1474,184 @@ def test_under_plan_a_repo_whose_github_origin_is_gone_is_skipped_with_one_warni
         with synced(subproc, roots=(APP, gone)):
             code, message = refused(preflight.check_synced, APP, None)
     assert code == 2 and "Repository not found" in message
+
+
+# -- check_refactor ----------------------------------------------------------
+
+def a_finding(path, lines, repo="repo"):
+    rc = preflight.refactor_check
+    return rc.Finding(repo=repo, path=path, kind=rc.FILE_LINES, value=lines,
+                      bar=1000)
+
+
+FINDINGS = [a_finding("backend/app.py", 1512),
+            a_finding("design/database.md", 12218, repo="spec")]
+
+
+def counting(answer):
+    """`refactor_check.check` answering `answer` — its findings, or an
+    exception to raise — for any root."""
+    def check(root, **kwargs):
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+    return patched(preflight.refactor_check, check=check)
+
+
+def refactor(planning, root=APP):
+    """check_refactor for `root`: (its Failure or None, what it printed)."""
+    stdout = io.StringIO()
+    with contextlib.redirect_stdout(stdout), \
+            contextlib.redirect_stderr(io.StringIO()):
+        try:
+            preflight.check_refactor(root, planning)
+        except preflight.Failure as failure:
+            return failure, stdout.getvalue()
+    return None, stdout.getvalue()
+
+
+def recording(calls):
+    """Every check main runs stubbed to record its name in `calls` — a
+    pointer by its key, the refactor check as (name, root, planning) — over
+    /work/App and a config with nothing on disk."""
+    def recorder(name):
+        return lambda *a, **k: calls.append(name)
+    stubs = {name: recorder(name) for name in (
+        "check_kc", "check_kc_status", "check_manifest",
+        "remove_spec_tree_guard", "check_phase_pointers", "check_devlock",
+        "check_migrations", "check_component_paths", "check_targets_cloned",
+        "check_clean_tree", "check_synced", "check_ready_to_plan",
+        "check_shared_setup", "check_baseline_build")}
+    stubs.update(
+        repo_root=lambda: APP, load_config=lambda root: a_config(),
+        check_pointer=lambda cfg, key: calls.append(key),
+        check_refactor=lambda root, planning: calls.append(
+            ("check_refactor", root, planning)))
+    return stubs
+
+
+def test_under_plan_a_file_over_the_limit_fails_naming_each_with_its_count():
+    """The catch-all for what grew outside a run: exit 1, a line a file with
+    its count, the spec repo's named as such, and the fix the ad hoc run
+    that splits them."""
+    with counting(FINDINGS):
+        failure, said = refactor(planning=True)
+    assert failure.code == 1 and failure.check == "refactor"
+    assert "no slice is planned while one is" in failure.fact.splitlines()[0]
+    assert failure.fact.splitlines()[1:] == [
+        "- `backend/app.py`: 1,512 lines, over the limit of 1,000",
+        "- the spec repo's `design/database.md`: 12,218 lines, over the "
+        "limit of 1,000"]
+    assert failure.fix == ("Run `/dev:refactor`, the ad hoc refactoring run "
+                           "that splits them, then plan the slice again.")
+    assert failure.output == "" and said == ""
+
+
+def test_under_run_files_over_the_limit_are_one_warning_line_with_the_count():
+    """A planned slice runs as planned, and the run's own split step splits
+    what is over the limit: one line, the count and the limit, and a pass."""
+    with counting([*FINDINGS, a_finding("frontend/page.tsx", 1001)]):
+        failure, said = refactor(planning=False)
+    assert failure is None
+    assert said.count("\n") == 1 and said.startswith("warning: ")
+    assert "files over 1,000 lines: 3" in said
+    assert "the run goes on as planned" in said
+
+
+def test_a_refactor_check_that_cannot_count_fails_plan_and_run():
+    """A glob git refuses, a spec repo that is not there, a config the sync
+    broke: exit 1 under both profiles, never a silent pass — the error's
+    message the fact, what git said the output."""
+    refused_glob = preflight.refactor_check.CheckError(
+        "`git ls-files` in /work/App refused the globs of `paths` or "
+        "`exclude` in `.aiworkflowrc`'s `[refactor]` table. Fix the glob it "
+        "names.", "fatal: bad pathspec\n")
+    broken = preflight.project_config.ConfigError(
+        "`refactor.max_lines` in /work/App/.aiworkflowrc must be a positive "
+        "whole number")
+    for planning in (True, False):
+        with counting(refused_glob):
+            failure, _ = refactor(planning)
+        assert (failure.code, failure.check) == (1, "refactor"), planning
+        assert failure.fact == str(refused_glob)
+        assert failure.output == "fatal: bad pathspec"
+        assert failure.fix.startswith("Correct `.aiworkflowrc`'s `[refactor]` "
+                                      "table")
+        with counting(broken):
+            failure, _ = refactor(planning)
+        assert (failure.code, failure.check) == (1, "refactor"), planning
+        assert failure.fact == str(broken)
+        assert failure.fix == preflight.CONFIG_FIX
+
+
+def test_with_no_refactor_table_the_check_is_silent():
+    """The real count over a real repo: a 1,500-line file with no table is
+    nothing to either profile. The same repo with the table fails plan on
+    it and warns under run."""
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        root = Path(tmp) / "App"
+        root.mkdir()
+        (root / "big.py").write_text("x = 1\n" * 1500)
+        (root / ".aiworkflowrc").write_text("")
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+        subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+        for planning in (True, False):
+            assert refactor(planning, root) == (None, ""), planning
+        (root / ".aiworkflowrc").write_text(
+            '[refactor]\nmax_lines = 1000\npaths = ["**/*.py"]\n')
+        failure, _ = refactor(True, root)
+        assert failure.fact.splitlines()[1:] == [
+            "- `big.py`: 1,500 lines, over the limit of 1,000"]
+        failure, said = refactor(False, root)
+        assert failure is None and "files over 1,000 lines: 1" in said
+
+
+def test_the_refactor_check_runs_after_the_sync_under_plan_and_run_alone():
+    """After the sync, so it counts the tree as pulled: under plan last,
+    after the ready check, refusing; under run straight after the sync,
+    before the baseline, warning. Triage never counts."""
+    plan, run = preflight.PROFILES["plan"], preflight.PROFILES["run"]
+    assert plan.index("refactor") > plan.index("ready_to_plan") \
+        > plan.index("synced")
+    assert run.index("refactor") == run.index("synced") + 1
+    assert "refactor" not in preflight.PROFILES["triage"]
+    for profile in ("triage", "plan", "run"):
+        calls = []
+        with patched(preflight, **recording(calls)):
+            code, message = run_main(profile, fake_subprocess())
+        assert code is None, (profile, message)
+        counted = [c for c in calls if isinstance(c, tuple)]
+        if profile == "triage":
+            assert counted == []
+            continue
+        at = calls.index(counted[0])
+        assert counted == [("check_refactor", APP, profile == "plan")]
+        assert calls[at - 1] == ("check_ready_to_plan" if profile == "plan"
+                                 else "check_synced"), calls
+        assert calls[at + 1:] == ([] if profile == "plan" else
+                                  ["check_shared_setup",
+                                   "check_baseline_build"]), calls
+
+
+def test_under_json_the_refusal_is_a_failure_object_and_the_warning_a_note():
+    stubs = recording([])
+    del stubs["check_refactor"]
+    with patched(preflight, **stubs), counting(FINDINGS):
+        code, report, stderr = run_json("plan", fake_subprocess())
+        assert code == 1 and stderr == ""
+        assert report["result"] == "fail" and report["check"] == "refactor"
+        assert ("- `backend/app.py`: 1,512 lines, over the limit of 1,000"
+                in report["fact"])
+        assert report["fix"].startswith("Run `/dev:refactor`")
+        code, report, stderr = run_json("run", fake_subprocess())
+    assert code is None and stderr == ""
+    assert report["result"] == "pass"
+    [note] = report["notes"]
+    assert note["check"] == "refactor"
+    assert "files over 1,000 lines: 2" in note["note"]
+    assert not note["note"].startswith("warning:")
 
 
 # -- one live call -----------------------------------------------------------

@@ -27,6 +27,7 @@ schema):
 | Clean working tree                                                       |        |      |  x  |
 | Synced with origin (ff / rebase; refuse dirty)                           |        |  x*  |  x  |
 | Every `needs:` slice completed (`--slice` only)                          |        |  x   |     |
+| No file over the `[refactor]` limit, when set (run: a warning only)      |        |  x   |  x  |
 | No kc-`shared` repo's manifest declares a setup (a warning only)         |        |      |  x  |
 | Baseline `kc project setup`, then `kc project build`                     |        |      |  x  |
 
@@ -48,6 +49,13 @@ which triage writes — is not ready to plan until each of them has completed
 (`check_ready_to_plan`, exit 1). It runs after the sync, so a slice that
 completed elsewhere reads as completed here.
 
+The refactor check (`check_refactor`) asks `refactor_check.check` what in the
+repo and its spec repo owes a refactor, by the `[refactor]` table as the sync
+left it, and counts nothing itself. Under plan a finding fails it (exit 1),
+the fix `/dev:refactor`; under run it is one `warning:` line, since a planned
+slice runs as planned and the run splits what is over the limit before it
+ends. A check that cannot count fails both profiles; no table, nothing.
+
 Three steps *act* rather than check. The sync pulls a clean base onto its own
 origin, which destroys nothing, while a repo with uncommitted work is refused,
 never pulled over (docs/preflight.md, "Notes on the sync"). The guard removal
@@ -60,15 +68,15 @@ green (docs/preflight.md, "Notes on the run baseline").
 
 **Silent on success** (exit 0) — but for the notes: a line when it removed that
 hook, a `warning:` line under plan for each repo the sync passed over (*,
-above), and under run one for each kc-`shared` repo whose manifest declares a
-setup, which no phase worktree gets (`check_shared_setup`), and one when the
-baseline's setup was red or timed out and its build green. A failure stops at
-the first check that fails and is data (Failure): the check, the fact it
-found, the fix that makes it pass, and what a command it ran said. On stderr
-they read as one message, the fact before the fix, from which a new repo
-self-onboards; with `--json`, stdout carries one object instead, pass or fail,
-for a stage to render into an `action` document (docs/preflight.md,
-"Output"). Exit codes:
+above), and under run one with what the refactor check found, one for each
+kc-`shared` repo whose manifest declares a setup, which no phase worktree gets
+(`check_shared_setup`), and one when the baseline's setup was red or timed out
+and its build green. A failure stops at the first check that fails and is data
+(Failure): the check, the fact it found, the fix that makes it pass, and what
+a command it ran said. On stderr they read as one message, the fact before the
+fix, from which a new repo self-onboards; with `--json`, stdout carries one
+object instead, pass or fail, for a stage to render into an `action` document
+(docs/preflight.md, "Output"). Exit codes:
 
     0  pass
     1  contract violation (the project must fix something)
@@ -92,11 +100,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import github_target  # noqa: E402
 import project_config  # noqa: E402
+import refactor_check  # noqa: E402
 import run_loop  # noqa: E402
 
 # The project contract, for the pointer in every failure message. Resolved from
 # this script's location (<plugin>/tools/preflight.py), not the cwd.
 CONTRACT_DOC = Path(__file__).resolve().parents[1] / "docs" / "project-contract.md"
+
+# The fix for a `.aiworkflowrc` that does not load.
+CONFIG_FIX = (f"Write `.aiworkflowrc` at the repo root as said, or correct it; "
+              f"the full project contract is {CONTRACT_DOC}.")
 
 # Each pointer the config can carry: what it points at, whether that is a
 # directory, and the TOML that sets it. The `when` field names the switch that
@@ -255,9 +268,7 @@ def load_config(root: Path) -> project_config.ProjectConfig:
     try:
         return project_config.load(root)
     except project_config.ConfigError as e:
-        fail(1, "config", str(e),
-             f"Write `.aiworkflowrc` at the repo root as said, or correct it; "
-             f"the full project contract is {CONTRACT_DOC}.")
+        fail(1, "config", str(e), CONFIG_FIX)
 
 
 def check_pointer(cfg: project_config.ProjectConfig, key: str) -> None:
@@ -824,6 +835,50 @@ def check_ready_to_plan(cfg: project_config.ProjectConfig | None,
              f"{slice_md}.")
 
 
+def check_refactor(root: Path, planning: bool) -> None:
+    """Act on what `refactor_check.check` finds in the repo and its spec
+    repo, by the `[refactor]` table as the sync left it. Nothing here counts:
+    a new kind of finding comes in there and changes nothing here.
+
+    Under plan a finding fails the check (exit 1). A run splits the files it
+    grows; this is the catch-all for what grew outside one, and its fix is
+    `/dev:refactor`, the ad hoc run that splits them. Under run (`planning`
+    false) it is one `warning:` line: a planned slice runs as planned, and
+    the run's own split step splits what is over the limit before it ends.
+    A check that cannot count — a glob git refuses, a spec repo that is not
+    there, a config the sync broke — fails under both, never a silent pass.
+    No table is no finding, and nothing to say."""
+    try:
+        findings = refactor_check.check(root)
+    except refactor_check.CheckError as e:
+        fail(1, "refactor", str(e),
+             "Correct `.aiworkflowrc`'s `[refactor]` table, or the spec repo "
+             "it counts in, as said: a check that cannot count does not pass "
+             f"(the project contract: {CONTRACT_DOC}).",
+             e.output)
+    except project_config.ConfigError as e:
+        fail(1, "refactor", str(e), CONFIG_FIX)
+    if not findings:
+        return
+    if planning:
+        fail(1, "refactor",
+             "Files are over the limit of `.aiworkflowrc`'s `[refactor]` "
+             "table, and no slice is planned while one is — a run splits what "
+             "it grows, and planning refuses what grew outside one:\n"
+             + "\n".join(f"- {refactor_check.describe(f)}" for f in findings),
+             "Run `/dev:refactor`, the ad hoc refactoring run that splits "
+             "them, then plan the slice again.")
+    counts: dict[str, int] = {}
+    for finding in findings:
+        noun = refactor_check.KINDS[finding.kind].noun.format(bar=finding.bar)
+        counts[noun] = counts.get(noun, 0) + 1
+    found = "; ".join(f"{noun[0].lower()}{noun[1:]}: {count}"
+                      for noun, count in counts.items())
+    note("refactor",
+         f"the `[refactor]` table's check finds {found} — the run goes on as "
+         f"planned, and its split step splits them before it ends")
+
+
 # A dirty tree may be another process's pull caught mid-checkout — a sibling
 # is half-applied for a moment, and "commit or stash" would capture that. So a
 # repo found behind and dirty is looked at once more after this wait (seconds).
@@ -1131,11 +1186,13 @@ def check_baseline_build(root: Path) -> None:
 PROFILES = {
     "triage": ["kc", "config", "spec_repo", "spec_tree_guard"],
     "plan": ["kc", "kc_status", "manifest", "config", "spec_repo",
-             "spec_tree_guard", "targets_cloned", "synced", "ready_to_plan"],
+             "spec_tree_guard", "targets_cloned", "synced", "ready_to_plan",
+             "refactor"],
     "run": ["kc", "kc_status", "manifest", "config", "spec_repo",
             "spec_tree_guard", "design_philosophy", "phase_pointers",
             "devlock", "migrations", "component_paths", "targets_cloned",
-            "clean_tree", "synced", "shared_setup", "baseline_build"],
+            "clean_tree", "synced", "refactor", "shared_setup",
+            "baseline_build"],
 }
 
 
@@ -1219,6 +1276,8 @@ def run_profile(args) -> project_config.ProjectConfig | None:
         check_synced(root, cfg, strict)
     if "ready_to_plan" in checks:
         check_ready_to_plan(cfg, args.slice)
+    if "refactor" in checks:
+        check_refactor(root, planning=args.profile == "plan")
     if "shared_setup" in checks:
         check_shared_setup()
     if "baseline_build" in checks:

@@ -10,8 +10,9 @@ project setup` the run baseline runs before its build (§ Notes on the run basel
 
 **Silent on success** — but for its notes: the line saying it removed the spec-tree guard, under
 `plan` a `warning:` line for each repo the sync passed over (§ Notes on the sync), and under
-`run` a `warning:` line for each repo kc marks shared whose manifest declares a setup, which no
-phase worktree gets ([run-loop.md](run-loop.md) § The plan is the queue), and one when
+`run` a `warning:` line with what the refactor check found (§ Notes on the refactor check), one
+for each repo kc marks shared whose manifest declares a setup, which no phase worktree gets
+([run-loop.md](run-loop.md) § The plan is the queue), and one when
 the baseline's setup went red or timed out and its build was green (§ Notes on the run baseline). It stops at the first check that fails, and the failure is data:
 the check, the fact it found and the fix that makes it pass (§ Output). The run loop does **not**
 re-run preflight, so `/dev:run-slice` is the gate.
@@ -73,6 +74,7 @@ documents). The exit code is the same either way.
 | Clean working tree | `clean_tree` | – | – | ✓ |
 | Synced with origin: fetch, then fast-forward or rebase the checked-out branch — the target repo, every checkout beside it, the spec repo; under `plan` only the target repo, the spec repo and the `--slice` plan's Target repos block | `synced` | – | ✓ | ✓ |
 | Ready to plan: every slice the `--slice` slice's `slice.md` names under `needs:` has completed — only with `--slice` | `ready_to_plan` | – | ✓ | – |
+| No file over the `[refactor]` table's limit — under `run` a `warning:` line, never a failure; only when the table is set | `refactor` | – | ✓ | ✓ |
 | No repo kc marks shared declares a setup in its manifest, by `kc project info` — a `warning:` line, never a failure | `shared_setup` | – | – | ✓ |
 | Baseline: `kc project setup`, then `kc project build` (all components) | `baseline_build` | – | – | ✓ |
 
@@ -148,6 +150,27 @@ phase mandatory again. See [`project-contract.md`](project-contract.md) for the 
 - **When it runs.** Under `plan` alone, after the sync, so a slice completed in another
   environment reads as completed. A planned slice keeps its order to the run: nothing re-checks
   it there.
+
+## Notes on the refactor check
+
+- **What it counts.** The files `.aiworkflowrc`'s `[refactor]` table holds to its limit, in the
+  repo and in its spec repo ([`project-contract.md`](project-contract.md) § Refactor). Preflight
+  counts nothing itself: it acts on what `refactor_check.py` finds, the count the run loop's
+  split step acts on too. No table, nothing.
+- **When it runs.** After the sync, under `plan` and `run`, so it counts the tree as pulled and
+  reads the table as the pull left it.
+- **Under `plan` it refuses** (exit 1). A run splits the files it grew
+  ([run-loop.md](run-loop.md)); this is the catch-all for what grew outside one — the doc phase
+  and the wrap-up after a run's count, the sessions between runs. The fact lists each file over
+  the limit with its line count, and the fix is `/dev:refactor`, the ad hoc refactoring run that
+  splits them, before the slice is planned again. The plan stage takes it as it takes any
+  failure.
+- **Under `run` it warns:** one `warning:` line with the count and the limit, and the run goes
+  on. A planned slice runs as planned, and the run's split step splits what is over the limit
+  before the run ends.
+- **A check that cannot count fails both** (exit 1), never a silent pass: a glob git refuses, a
+  spec repo that is not there to count in, a `.aiworkflowrc` the pull broke. What git said is
+  the output.
 
 ## Notes on the sync
 
