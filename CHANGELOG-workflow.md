@@ -4,6 +4,62 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-16 — qlty's two smells as kinds of finding inside the refactor check (v0.10.156, AIWF-305)
+
+The plan's card 11 (`docs/research/file-size-plan-2026-12-12.md` § Qlty). The refactor check
+found one kind, a file over the line limit. With `qlty = true` in the `[refactor]` table it
+finds two more in the repo's source, which qlty measures: a function at or over the
+`function_complexity` bar, and identical code. No caller changed how it acts: a run fixes these
+findings and planning refuses on them, as for a file over the limit.
+
+- **The table's new keys** (`project-contract.md` § Refactor):
+  - `qlty`, default `false`;
+  - `function_complexity`, default 35, qlty's cognitive complexity;
+  - `identical_code`, default `true`;
+  - `test_patterns`, the tests qlty leaves out, by default the rule set's;
+  - `allow`, the allowance.
+
+  The defaults are the rule set of the operator's qlty read (`qlty.toml` beside the plan's
+  scripts). Every other smell is off.
+- **The plugin manages qlty.** Before each count the check writes `.qlty/qlty.toml` from the
+  table, with `/.qlty/` in the repo's info/exclude first, so the tree stays clean. It then runs
+  `cexec qlty qlty smells --all --json --no-snippets --quiet` from the repo root.
+  - The excludes are the migrations' paths and the `generated` file class.
+  - Of qlty's findings the check keeps the files the line count would take: tracked, no
+    migration, not generated.
+  - A group of identical code is one finding, kept while two or more of its copies remain.
+- **It cannot count, and preflight fails,** in three cases:
+  - the environment runs no `qlty` tool container, asked through `kc env describe`. The fix
+    names `- use: qlty` under `tools:` in `.kubecoder/config.yaml`.
+  - qlty exits non-zero or prints no list.
+  - git tracks a `.qlty/`.
+
+  A `CheckError` carries its own `fix` now, which preflight's failure and the run loop's bail
+  both show.
+- **Each kind carries its brief, its words and its decision.**
+  - A Target's split phase lists its findings by kind, each with its brief.
+  - Its title names what the phase does for each kind it holds: "Split the files over 1,000
+    lines, cut the functions at complexity 35 or over and merge the identical code in
+    <Target>".
+  - A function the writer leaves whole, or identical code it leaves, is asked about once, as a
+    file left whole is. Allowing it is recommended, and the waiver names the `allow` entry to
+    add.
+  - A decision's headline carries the line, so two functions of one name in one file, or two
+    groups of copies in the same files, are asked about apart.
+- **`allow` covers identical code too,** which the card left open: an entry names the copies'
+  files, and a copy in another file is a new finding. Without it, keeping one duplicate a writer
+  argued for would take switching `identical_code` off for the whole project.
+- **A finding keeps every field across a resume.** `Finding` gains `function`, `line`, `end` and
+  `others`, and `state.json`'s `refactor` record holds them. The check's `record` and
+  `of_record` write and read the record, and a record of 0.10.155 still reads.
+- **Wording that spoke only of files** now speaks of findings: in preflight's refusal and its
+  warning before a run, the run loop's log lines, the debrief's split-step line, and
+  `/dev:refactor`'s slice, its first requirement included. `slice.md` shows the table's new keys.
+- **The labeller is unchanged:** no file it imports changed.
+- **Docs:** `run-loop.md` § After the last phase, `project-contract.md` § Refactor and
+  `preflight.md` § Notes on the refactor check describe the two kinds. `runner-state.md` gives
+  the record's new keys. `pilot.md`, the `refactor` skill, `README.md` and `CLAUDE.md` follow.
+
 ## 2026-12-16 — `/dev:refactor`, the ad hoc refactoring run, a third stage (v0.10.155, AIWF-303)
 
 The plan's card 2 (`docs/research/file-size-plan-2026-12-12.md` § Part 1, "The ad hoc refactoring

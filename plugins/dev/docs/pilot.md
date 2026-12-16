@@ -2,7 +2,7 @@
 
 Pilot, the project manager, runs the workflow's stages, `/dev:plan-slice`, `/dev:run-slice` and
 `/dev:refactor`, each as a work item of a Pilot project. `/dev:refactor` is the ad hoc refactoring
-run, the fix preflight names when it refuses planning on a file over a project's line limit: it
+run, the fix preflight names when it refuses planning on what is over a project's refactor bars: it
 writes a slice of its own, with no plan loop, and runs it as `/dev:run-slice` does. Pilot starts a
 headless session with a brief whose first line is the stage's command. The skill does the stage's
 work, puts every ask it has into a document it registers with Pilot, and ends its turn. Pilot's pass

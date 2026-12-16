@@ -16,8 +16,9 @@ run takes over.
 **The count is the plan.** The slice has no plan loop, and its `plan.md` has no phases. The run
 loop starts on such a plan where the check finds something. Its split step counts, appends one
 split phase per Target with its kind's brief, runs them like any phase, and counts again once
-they have merged. A file a writer left whole as one unit becomes a decision in the close-out
-(`${CLAUDE_PLUGIN_ROOT}/docs/run-loop.md` § After the last phase). Nothing in this stage counts,
+they have merged. What a writer left as its brief allows, such as a file that is one unit,
+becomes a decision in the close-out (`${CLAUDE_PLUGIN_ROOT}/docs/run-loop.md` § After the last
+phase). Nothing in this stage counts,
 plans or splits, and nothing edits the slice the tool writes: its words are the same for every
 such run.
 

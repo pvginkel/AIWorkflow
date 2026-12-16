@@ -12,7 +12,7 @@ where every agent puts what the loop will not act on is [close-out.md](close-out
 ```
 while phase := next_unfinished_phase(plan.md):   # re-parsed every iteration, document order
     executor session → gate → merge → driver stamps ✅ DONE
-split step          → once: files over the [refactor] limit get a split phase per Target, loop again
+split step          → once: what is over the [refactor] bars gets a split phase per Target, loop again
 loop-tail gate sweep → driver runs lint+build+test per component; report rides the dispatches
 slice review        → every phase no review read; funded findings become fix phases, loop again
 completion consult  → outstanding work? phases appended (rising bar), loop again
@@ -416,35 +416,49 @@ review, not a cost. Then:
 ## After the last phase
 
 - **The split step** — once per run, when the plan's last phase has merged and before the sweep,
-  the driver splits what the run grew. The refactor check (`tools/refactor_check.py`) counts
-  every file the stage repo's `[refactor]` table holds ([project-contract.md](project-contract.md)),
-  in that repo and its spec pages, as the table reads at that moment, not only the slice's diff:
-  the doc phase, the fix phases and the wrap-up all write after the count, so a count of the
-  diff would miss what they grew. A sibling repo's own table is that project's runs' to count.
-  - **A split phase per Target.** Each Target holding a file the check found gets one phase at
-    the end of the plan's phases, `### P<n> — Split the files over <limit> lines in <Target>`,
-    its `Target:` line, and the check's text: the files with their line counts, and the brief
-    the writer splits by. A repo file's Target is the component that holds it, as the gate maps a
-    diff (§ The per-phase round): the first in `kc project list`'s order where several do,
-    `root` where none does. A spec page's is the spec repo, `../<SpecRepo>`. Like a fix phase, it
-    goes on `state.json`'s record first (`refactor`, [runner-state.md](runner-state.md)), then
-    into the plan, committed in the spec repo, and spends no generation. It is no
-    `appended_phases` entry, since a phase there is rework to the labeller.
+  the driver fixes what the run grew. The refactor check (`tools/refactor_check.py`) counts
+  everything the stage repo's `[refactor]` table holds to a bar
+  ([project-contract.md](project-contract.md) § Refactor), as the table reads at that moment, not
+  only the slice's diff: the files over its limit, in that repo and its spec pages, and with
+  `qlty = true` the functions at or over its complexity bar and the identical code, in the
+  repo's source. The doc phase, the fix phases and the wrap-up all write after the count, so a
+  count of the diff would miss what they grew. A sibling repo's own table is that project's
+  runs' to count.
+  - **A split phase per Target.** Each Target holding a finding gets one phase at the end of the
+    plan's phases, its `Target:` line, and the check's text: the findings by kind, each kind with
+    its brief, the check's own (`KINDS`). Behaviour never changes: a file is split along its
+    seams, a function is cut along the jobs it does, and of identical code one copy stays, which
+    every caller uses. The title names what the phase does for each kind it holds, in the check's
+    order: `### P<n> — Split the files over <limit> lines, cut the functions at complexity <bar>
+    or over and merge the identical code in <Target>`.
+
+    A finding's Target is where its file is: a repo file's is the component that holds it, as
+    the gate maps a diff (§ The per-phase round), the first in `kc project list`'s order where
+    several do, `root` where none does. Identical code goes by its first copy's file. A spec
+    page's is the spec repo, `../<SpecRepo>`. Like a fix phase, the split phase goes on
+    `state.json`'s record first (`refactor`, [runner-state.md](runner-state.md)), then into the
+    plan, committed in the spec repo, and spends no generation. It is no `appended_phases`
+    entry, since a phase there is rework to the labeller.
   - **It runs like any phase**: its writer on the first round's contract, the gate, the merge, the
-    stamp. The gate's suites show behaviour unchanged, and the slice review reads the split with
-    the rest. A split is a judgment the suites cannot make (a suite passes on `test_x_part2.py`),
-    and a split after the one review would go unreviewed
-    (`docs/research/file-size-plan-2026-12-12.md` § Why it runs before the review).
+    stamp. The gate's suites show behaviour unchanged, and the slice review reads the phase with
+    the rest: a split moves code, and a cut or a merge rewrites it. Either is a judgment the
+    suites cannot make (a suite passes on `test_x_part2.py`), and a phase after the one review
+    would go unreviewed (`docs/research/file-size-plan-2026-12-12.md` § Why it runs before the
+    review).
   - **The driver counts again** once every split phase has merged, once, and appends no second
-    split phase. A file the count still finds, which its writer left whole as the brief allows
-    for a file that is one unit, is a close-out decision the driver writes: exclude the file
-    from the table, recommended, or split it, each option worded as a `fix now` the fixes pass
-    makes once ruled (§ The fixes pass).
+    split phase. What the count still finds, which its writer left as the brief allows, is a
+    close-out decision the driver writes, each option worded as a `fix now` the fixes pass makes
+    once ruled (§ The fixes pass):
+    - a file left whole as one unit: exclude it from the table, recommended, or split it;
+    - a function left whole as one job: allow it in the table's `allow`, recommended, or cut it;
+    - identical code left as copies that must stay apart: allow it in `allow`, recommended, or
+      merge it.
   - **A check that cannot count is a stop**, never a pass: a `.aiworkflowrc` the run's own work
-    broke, a glob git refuses, no spec repo where `spec_paths` names pages. It bails
-    `protocol_failure`, and the resume counts again.
+    broke, a glob git refuses, no spec repo where `spec_paths` names pages, and with `qlty = true`
+    no `qlty` tool container, a qlty that cannot run, or a tracked `.qlty/`. It bails
+    `protocol_failure` with the check's fix, and the resume counts again.
   - **Once is once across resumes.** A resume appends no split phase the record holds twice,
-    counts again only where the second count has not run, and enters no file twice. A run whose
+    counts again only where the second count has not run, and enters no finding twice. A run whose
     loop tail began before it counted, begun on a plugin without the step, is not counted, since
     its split would land after its review. With no table the count finds nothing and nothing
     changes; the record says only that the step ran.
@@ -889,7 +903,7 @@ run start when planning left none, names the report and `close_out.py` (the only
 it) in every dispatch, with the labels each kind carries and the arguments of `append`, `note`
 and `strike` — and, to the code-reviewer and the consult, `relabel`, for an entry whose labels
 they can show wrong — enters refuted findings, the findings a slice review leaves unresolved,
-a file the split phases left over the limit, and every stop of the run (written by the resume
+a finding the split phases left over its bar, and every stop of the run (written by the resume
 that follows the stop, from `state.json`'s `bailouts`, at that resume's first dispatch), dispatches the wrap-up, and renders the report — before the doc
 phase, after the wrap-up and after the fixes pass, whenever the run stops, and when it completes,
 the run header from `state.json` with it; the launching session

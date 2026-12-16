@@ -65,9 +65,11 @@ the resume acts on the answer without reviewing again. Made at the first review;
 run begun before 0.10.145 makes it with every merged phase its own review read in `reviewed`),
 `refactor` (the split step's record, [run-loop.md](run-loop.md) § After the last phase, made
 when the step first runs, so its presence says the first count was taken: `phases`, per split
-phase the driver appended, its `target`, its `findings` — each `{repo, path, kind, value, bar}`,
-`repo` being `repo` or `spec` — and whether its section is `appended` to the plan yet; and
-`left`, null until the count after the split phases, then the files it found, each a finding
+phase the driver appended, its `target`, its `findings` — each `{repo, path, kind, value, bar,
+function, line, end, others}`, `repo` being `repo` or `spec`, the last four qlty's kinds' (a
+function's name and lines, the other copies of identical code) and absent from a record written
+before 0.10.156 — and whether its section is `appended` to the plan yet; and
+`left`, null until the count after the split phases, then the findings it found, each a finding
 with `reported`, whether its close-out decision is written. Where the first count found
 nothing, no `[refactor]` table among the reasons, or the run's loop tail began before the step,
 it is `{"phases": {}, "left": null}`; absent on a run started before the step and not yet at

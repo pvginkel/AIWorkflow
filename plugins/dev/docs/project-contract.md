@@ -65,6 +65,8 @@ max_lines = 1000
 paths = ["**/*.py", "**/*.ts", "**/*.md"]
 exclude = ["backend/alembic/**"]
 spec_paths = ["design/database.md", "design/database/**/*.md"]
+qlty = true
+allow = [{ path = "backend/app/keys.py", function = "dispatch" }]
 ```
 
 Paths are absolute or relative to the repo root, except the two keys whose subject is the spec
@@ -178,7 +180,8 @@ records), and a changed rule reaches it with the next plan or run.
 ### Refactor
 
 **`[refactor]`** (default none) holds a project's files to a line limit, in the repo and in its
-spec repo.
+spec repo, and with `qlty = true` its source to two bars of qlty, the code-quality CLI. What the
+check finds over any of them is a finding, and every kind of finding is treated alike.
 
 - **`max_lines`**, a positive whole number, is the limit. **`paths`** name the files held to it,
   and **`exclude`** takes files out of them: git glob pathspecs relative to the repo root, as
@@ -187,12 +190,37 @@ spec repo.
 - **What counts** is the physical lines of every tracked file that matches. A file
   `[[file_classes]]` classes as `generated` is left out; those rules are the code repo's, so they
   class none of the spec repo's pages.
-- **A run splits what it grew:** once the plan's last phase has merged, the run loop appends a
-  phase that splits every file over the limit ([run-loop.md](run-loop.md) § After the last
-  phase).
-- **Planning refuses** while a file is over the limit, and `/dev:refactor` is the fix; before a
+- **`qlty = true`** (default `false`) adds two kinds of finding in the repo, which qlty measures:
+  - a function at or over **`function_complexity`**, qlty's cognitive complexity (default 35);
+  - **`identical_code`**, the same code in two or more places (default `true`; `false` turns
+    this kind off).
+
+  They read source only. qlty leaves out the tests that **`test_patterns`** name, qlty globs
+  (default `["**/tests/**", "**/*.test.*", "**/*.spec.*"]`). The check leaves out the
+  migrations' paths, what `[[file_classes]]` classes as `generated`, and every untracked file.
+  `paths`, `exclude` and the spec repo are the line limit's alone. Every other smell of qlty is
+  off, and no linter runs through it.
+- **The plugin manages qlty, and a project keeps no `.qlty/`.** Before each count the check
+  writes qlty's rule set as `.qlty/qlty.toml` at the repo root and keeps `.qlty/` out of git
+  through `.git/info/exclude`. Where git tracks a `.qlty/`, the check cannot count.
+- **qlty comes from the `qlty` toolchain** of KubeCoder's catalog, through `cexec`: the
+  environment's `.kubecoder/config.yaml` selects it with `- use: qlty` under `tools:`. Where the
+  environment runs none, or qlty cannot run, the check cannot count, and preflight fails
+  ([preflight.md](preflight.md) § Notes on the refactor check).
+- **`allow`** lets a finding of qlty's stay, since qlty has no exception for one function. It is
+  the check's own filter over qlty's findings, a list of entries of two shapes:
+  - `{ path = "…", function = "…" }` lets a function stay whole, keyed by its file and its name.
+    qlty gives a method's name without its class, so two methods of one name in one file share
+    an entry.
+  - `{ identical = ["…", "…"] }` lets identical code stay whose copies are in exactly those
+    files.
+
+  The decision a run writes for a finding a writer left names the entry to add.
+- **A run fixes what it grew:** once the plan's last phase has merged, the run loop appends a
+  phase that fixes every finding ([run-loop.md](run-loop.md) § After the last phase).
+- **Planning refuses** while the check finds anything, and `/dev:refactor` is the fix; before a
   run, preflight only warns ([preflight.md](preflight.md) § Notes on the refactor check).
-- With no table, no file is held to a limit and nothing changes.
+- With no table, nothing is held to a bar and nothing changes.
 
 ## 3. Host conventions (`~/.claude/CLAUDE.md`)
 

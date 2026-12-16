@@ -74,7 +74,7 @@ documents). The exit code is the same either way.
 | Clean working tree | `clean_tree` | – | – | ✓ |
 | Synced with origin: fetch, then fast-forward or rebase the checked-out branch — the target repo, every checkout beside it, the spec repo; under `plan` only the target repo, the spec repo and the `--slice` plan's Target repos block | `synced` | – | ✓ | ✓ |
 | Ready to plan: every slice the `--slice` slice's `slice.md` names under `needs:` has completed — only with `--slice` | `ready_to_plan` | – | ✓ | – |
-| No file over the `[refactor]` table's limit — under `run` a `warning:` line, never a failure; only when the table is set | `refactor` | – | ✓ | ✓ |
+| Nothing over the `[refactor]` table's bars: no file over its limit and, with `qlty = true`, no function over its complexity bar and no identical code — under `run` a `warning:` line, never a failure; only when the table is set | `refactor` | – | ✓ | ✓ |
 | No repo kc marks shared declares a setup in its manifest, by `kc project info` — a `warning:` line, never a failure | `shared_setup` | – | – | ✓ |
 | Baseline: `kc project setup`, then `kc project build` (all components) | `baseline_build` | – | – | ✓ |
 
@@ -153,24 +153,31 @@ phase mandatory again. See [`project-contract.md`](project-contract.md) for the 
 
 ## Notes on the refactor check
 
-- **What it counts.** The files `.aiworkflowrc`'s `[refactor]` table holds to its limit, in the
-  repo and in its spec repo ([`project-contract.md`](project-contract.md) § Refactor). Preflight
-  counts nothing itself: it acts on what `refactor_check.py` finds, the count the run loop's
-  split step acts on too. No table, nothing.
+- **What it counts.** What `.aiworkflowrc`'s `[refactor]` table holds to its bars
+  ([`project-contract.md`](project-contract.md) § Refactor): the files over its limit, in the
+  repo and in its spec repo, and with `qlty = true` the functions at or over its complexity bar
+  and the identical code, in the repo's source. Preflight counts nothing itself: it acts on what
+  `refactor_check.py` finds, the count the run loop's split step acts on too. No table, nothing.
 - **When it runs.** After the sync, under `plan` and `run`, so it counts the tree as pulled and
   reads the table as the pull left it.
-- **Under `plan` it refuses** (exit 1). A run splits the files it grew
+- **Under `plan` it refuses** (exit 1). A run fixes what it grew
   ([run-loop.md](run-loop.md) § After the last phase); this is the catch-all for what grew outside
   one — the doc phase and the wrap-up after a run's count, the sessions between runs. The fact
-  lists each file over the limit with its line count, and the fix is `/dev:refactor`, the ad hoc
-  refactoring run that splits them, before the slice is planned again. The plan stage takes it as
-  it takes any failure.
-- **Under `run` it warns:** one `warning:` line with the count and the limit, and the run goes
-  on. A planned slice runs as planned, and the run's split step splits what is over the limit
+  lists each finding with what was measured and its bar, and the fix is `/dev:refactor`, the ad
+  hoc refactoring run that fixes them, before the slice is planned again. The plan stage takes it
+  as it takes any failure.
+- **Under `run` it warns:** one `warning:` line with the count of each kind and its bar, and the
+  run goes on. A planned slice runs as planned, and the run's split step fixes what is over a bar
   before the run ends.
 - **A check that cannot count fails both** (exit 1), never a silent pass: a glob git refuses, a
   spec repo that is not there to count in, a `.aiworkflowrc` the pull broke. What git said is
-  the output.
+  the output. With `qlty = true` there are three more:
+  - **The environment runs no `qlty` tool container.** The fix names the entry to add,
+    `- use: qlty` under `tools:` in the environment's `.kubecoder/config.yaml`, then
+    `kc env restart`.
+  - **qlty cannot run:** it exits non-zero, or prints what is not its findings. What it said is
+    the output, and the fix is to run it the same way in the repo and read its error.
+  - **Git tracks a `.qlty/`,** which the plugin writes itself.
 
 ## Notes on the sync
 
