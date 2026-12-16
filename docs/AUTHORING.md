@@ -91,7 +91,7 @@ keep one operator-only (no autonomous invocation), set `disable-model-invocation
 
 ## Stage skills — the turns Pilot sends
 
-A stage skill is one Pilot runs as a work item: `plan-slice` and `run-slice`. Its contract — the
+A stage skill is one Pilot runs as a work item: `plan-slice`, `run-slice` and `refactor`. Its contract — the
 brief, the four ways a turn opens, the documents, the continuation, the clarification, the nudge,
 the halt file, the cards and the fallback — is
 [`plugins/dev/docs/pilot.md`](../plugins/dev/docs/pilot.md); the skill cites that page and

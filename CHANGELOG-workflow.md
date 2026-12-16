@@ -4,6 +4,43 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-16 — `/dev:refactor`, the ad hoc refactoring run, a third stage (v0.10.155, AIWF-303)
+
+The plan's card 2 (`docs/research/file-size-plan-2026-12-12.md` § Part 1, "The ad hoc refactoring
+run"). Preflight refuses planning while the refactor check finds a file over a project's line
+limit, and names `/dev:refactor` as the fix. From this version the fix exists.
+
+- **`skills/refactor/SKILL.md`, a stage skill.** Its brief's first line is `/dev:refactor` alone,
+  since the stage writes its own slice. It writes the slice, files the slice card as planned, and
+  then loads `/dev:run-slice` and follows it from its start's step 2. Every later turn is
+  run-slice's, unchanged. The skill itself counts, plans and splits nothing.
+- **`tools/refactor_slice.py` writes the slice.** `write` counts through `refactor_check.check`.
+  Where it finds something, it allocates the number and writes `slices/<NNN>_refactor/`:
+  - a `slice.md` with the findings and the table;
+  - a `plan.md` with no phases;
+  - a `verification.json` with the two criteria: nothing over a bar, but a file a writer leaves
+    whole for the operator's decision, and every suite green.
+
+  It adds the README's Pending line and commits by name. A failed write leaves the spec tree as
+  it found it. `issue` writes the card's id into `slice.md`. The words are the same for every such
+  run and take each kind's noun from the check, so qlty's kinds (card 11) change nothing here.
+- **The driver starts on a plan with no phases where the check finds something,** and the split
+  step plans the whole run from its own count. Where the check finds nothing, or cannot count,
+  that plan is refused as before. On such a plan, `--dry-run` prints the split phases the run
+  would append, each with its `target=` line, so run-slice's push ask names their repos. The
+  card's fallback, the skill calling the split step's append before the run, was not taken, for
+  two reasons. The append is `RunLoop`'s private methods. And phases written before the run would
+  count as the plan's own, so the driver's split step would give a file a writer left whole a
+  second split phase before asking about it.
+- **`refactor_check.py` gains a command,** `python3 refactor_check.py [--root <repo>]`, which
+  prints what is over. The first criterion names it, as the test phase's evidence.
+- **The labeller is unchanged.** A refactoring run's session is tied by the run's state file, as
+  any run's is, and no file the labeller imports changed.
+- **Docs:**
+  - `pilot.md` names the stage: its head, the turns, the brief and the cards;
+  - `run-loop.md` § After the last phase and `plan-template.md` describe the plan with no phases;
+  - `README.md`, `docs/AUTHORING.md` and `CLAUDE.md` list the stage.
+
 ## 2026-12-16 — A project's line limit: one check, which a run splits and planning refuses on (v0.10.154, AIWF-302)
 
 The plan's card 1 (`docs/research/file-size-plan-2026-12-12.md` § Part 1). A code repo whose

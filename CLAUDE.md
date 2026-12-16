@@ -7,7 +7,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 AIWorkflow is a **Claude Code plugin marketplace**, not an application — nothing is built or
 deployed from here. It hosts the `dev` plugin (the slice pipeline: `/dev:triage`, the operator's
 chat skill, then `/dev:plan-slice` and `/dev:run-slice`, the stages Pilot runs as work items,
-with the close-out as the run's continuation; plus `/dev:onboard`,
+with the close-out as the run's continuation, and `/dev:refactor`, the third stage, the ad hoc
+refactoring run; plus `/dev:onboard`,
 `/dev:arch-design`, `/dev:document-format`, the format of a document Pilot reads, and
 `/dev:writing`, how what the operator reads is written), and it is the workshop where that
 pipeline is measured and improved. The
@@ -68,7 +69,8 @@ kc project lint        # cexec python uv run --with ruff ruff check .
   `close_slice.py`, `slice_cards.py` (triage's check that every card a `slice.md` quotes in
   full matches the dump), `refactor_check.py` (what in a repo owes a refactor: the files
   over its `[refactor]` table's line limit, which preflight refuses planning on and the run
-  loop splits), `redact_secrets.py` (the `kind: Secret` stubbing of
+  loop splits), `refactor_slice.py` (the slice `/dev:refactor` writes for what that check
+  finds, its plan with no phases), `redact_secrets.py` (the `kind: Secret` stubbing of
   every diff the driver hands an agent), `spec_check.py` (the spec repo's phase gate),
   `long_run.py` (a long command run detached and waited on in chunks under the prompt cache's
   five minutes),
@@ -87,8 +89,8 @@ kc project lint        # cexec python uv run --with ruff ruff check .
   transcript replay and turn classifier the labeller reads), `allocate-next-slice.sh`.
   Suites load their subject via `importlib.util.spec_from_file_location` (`tools/` is not a
   package) and fake sessions, git, `kc` and the gate — no agent is ever spawned by a test.
-- **`plugins/dev/agents/`** (9) and **`plugins/dev/skills/<name>/SKILL.md`** (7) — the dispatched
-  roles; the two stages Pilot runs and the operator's chat skills; `document-format`, which a
+- **`plugins/dev/agents/`** (9) and **`plugins/dev/skills/<name>/SKILL.md`** (8) — the dispatched
+  roles; the three stages Pilot runs and the operator's chat skills; `document-format`, which a
   session loads to write a document Pilot reads; and `writing`, which every writer for the
   operator loads.
 - **`plugins/dev/docs/`** — the **canonical contract** for all of the above: `run-loop.md`,

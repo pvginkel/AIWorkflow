@@ -1,13 +1,15 @@
 # Pilot — a stage of the workflow as a work item
 
-Pilot, the project manager, runs the workflow's stages, `/dev:plan-slice` and `/dev:run-slice`,
-each as a work item of a Pilot project. Pilot starts a headless session with a brief whose first
-line is the stage's command. The skill does the stage's work, puts every ask it has into a
-document it registers with Pilot, and ends its turn. Pilot's pass pre-rules what it can, the
-operator answers the rest in the app, Pilot writes the answers back into the files, and the
-session is continued with a message naming them. Triage is no stage: in Pilot it is the project's
-definition chat, and `/dev:triage` stays the operator's own chat skill, as `/dev:arch-design`
-and `/dev:onboard` do.
+Pilot, the project manager, runs the workflow's stages, `/dev:plan-slice`, `/dev:run-slice` and
+`/dev:refactor`, each as a work item of a Pilot project. `/dev:refactor` is the ad hoc refactoring
+run, the fix preflight names when it refuses planning on a file over a project's line limit: it
+writes a slice of its own, with no plan loop, and runs it as `/dev:run-slice` does. Pilot starts a
+headless session with a brief whose first line is the stage's command. The skill does the stage's
+work, puts every ask it has into a document it registers with Pilot, and ends its turn. Pilot's pass
+pre-rules what it can, the operator answers the rest in the app, Pilot writes the answers back into
+the files, and the session is continued with a message naming them. Triage is no stage: in Pilot it
+is the project's definition chat, and `/dev:triage` stays the operator's own chat skill, as
+`/dev:arch-design` and `/dev:onboard` do.
 
 This page is the one home of that contract. Every stage skill follows it and cites it rather than
 restating it. Pilot's side is PilotApp's `docs/round-trip.md` (the read at the turn's end, the
@@ -20,7 +22,7 @@ Only Pilot speaks to a stage's session, and every turn opens in one of four ways
 
 | The turn opens with | It is | The skill |
 |---|---|---|
-| `/dev:<stage> <slice>` | the start, the brief its arguments | works the stage up to its first documents, its end or a halt |
+| `/dev:<stage> <slice>`, or `/dev:refactor` | the start, the brief its arguments | works the stage up to its first documents, its end or a halt |
 | "Your documents were answered and written back in place: …" | the continuation | reads the answers back, acts on them, goes on |
 | "Pilot asks about <path>:" | a clarification | answers the questions; registers nothing, starts nothing |
 | anything else | a nudge | carries on from where the session stood |
@@ -212,7 +214,8 @@ its steps once, as `wait` does.
 The start's message is the work item's brief, which Pilot's brain writes and Pilot extends:
 
 1. The stage's command and the slice as the first line, `/dev:run-slice 031`, so that the skill
-   loads with the rest of the message as its arguments.
+   loads with the rest of the message as its arguments. `/dev:refactor` stands alone, since that
+   stage writes its slice.
 2. The brain's own text: the task in a line, the project's ticket on a line of its own as
    `Ticket: <id>`, and the grants text that Pilot's switch selects.
 3. Pilot's `From Pilot:` lines: the plan task the work item serves, whose id every document
@@ -323,7 +326,8 @@ loads that convention before its first tracker call. Every card a stage files, a
 card a ruling asks for, is parented to the brief's ticket. The slice card's moves are the
 skills': planned at planning's end, in progress at the run's start, delivered once merged, and
 done by the run's continuation once it has carried out the close-out's answers, which are the
-operator's review of the slice.
+operator's review of the slice. `/dev:refactor` files its slice's card planned, since that slice
+has no triage and no planning.
 
 ## Without Pilot
 

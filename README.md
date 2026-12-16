@@ -21,6 +21,10 @@ The slice pipeline: **`/dev:triage` → `/dev:plan-slice` → `/dev:run-slice`**
   ([`pilot.md`](plugins/dev/docs/pilot.md)). The close-out is the run's continuation, not a
   step of its own. Without Pilot, the skill prints each document's path and the operator answers
   in the file.
+- **`/dev:refactor` is a third stage,** the ad hoc refactoring run. Planning refuses while a
+  file is over the project's line limit, and this stage fixes it: it writes a slice with no plan
+  loop and no phases, and runs it as `/dev:run-slice` does, the run's split step appending the
+  phases from its own count.
 - **Beside them,** `/dev:onboard` brings a repo onto the pipeline, and `/dev:arch-design`
   writes a design with its options.
 - **Two skills are no workflow.** `/dev:document-format` is the format of a document Pilot reads,
