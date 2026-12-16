@@ -81,6 +81,9 @@ The mechanical rules the parser holds every author to:
   `## Driver rulings`. Three more ride verbatim in every code-writer's digest —
   `## Requirements / rulings`, `## Without a criterion` and `## Not in scope` — and the rest it
   ignores.
+- **A plan has phases,** but for `/dev:refactor`'s. That plan has none: the run's split step
+  appends them from its count, and the driver starts on a plan with no phases only where that
+  count finds something ([run-loop.md](run-loop.md) § After the last phase).
 - **Ids are free-form labels; document order is authoritative.** `P3a` inserted between `P3`
   and `P4` runs between them because of *where it sits*, not its name. Ids must be unique.
 - **No phase delivers a change under the spec repo's `slices/**`.** The slice tree is never a

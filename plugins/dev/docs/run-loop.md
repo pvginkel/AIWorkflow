@@ -448,6 +448,12 @@ review, not a cost. Then:
     loop tail began before it counted, begun on a plugin without the step, is not counted, since
     its split would land after its review. With no table the count finds nothing and nothing
     changes; the record says only that the step ran.
+  - **A plan with no phases is the split step's.** `/dev:refactor`, the ad hoc refactoring run,
+    writes such a plan, so the count is its plan. The driver starts on a plan with no phases only
+    where the check finds something, and refuses it, as a plan with no work, where the check finds
+    nothing or cannot count. The step then runs at once and plans the whole run. `--dry-run`
+    prints the split phases it would append, each with its `target=` line, so the start's push
+    ask names their repos.
 - **The loop-tail gate sweep** — before any loop-tail dispatch, the driver itself runs
   `kc project lint` + `build` + `test`, per component so every red is visible (component sets
   re-read at sweep time), across every repo

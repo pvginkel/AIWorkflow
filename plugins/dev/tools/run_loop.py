@@ -11996,6 +11996,19 @@ class RunLoop:
         except (project_config.ConfigError, refactor_check.CheckError) as e:
             raise self._refactor_bail(when, e) from None
 
+    def _start_count(self) -> tuple[list[refactor_check.Finding], str | None]:
+        """The refactor check's count before a run of a plan with no phases,
+        which the split step plans from a count of its own — at the run's
+        preflight and in its dry run: (the findings, None), or ([], what
+        stopped it) where the check cannot count, its message and then what
+        git said. The split step's call (`_refactor_count`)."""
+        try:
+            return refactor_check.check(self.repo_root,
+                                        spec_root=self.spec_root), None
+        except (project_config.ConfigError, refactor_check.CheckError) as e:
+            output = getattr(e, "output", "")
+            return [], str(e) + (f"\n{output}" if output else "")
+
     def _plan_split(self, rf: dict,
                     findings: list[refactor_check.Finding]) -> None:
         """One split phase per Target holding a finding, put on the record:
@@ -17694,9 +17707,24 @@ class RunLoop:
                   + "\n".join(f"  - {e}" for e in errors), file=sys.stderr)
             sys.exit(2)
         if not phases:
-            print(f"Error: {self.plan_path} has no `### P<id> — <title>` "
-                  "phases.", file=sys.stderr)
-            sys.exit(2)
+            # A plan with no phases is the split step's to plan (the
+            # /dev:refactor stage's): the run goes on where the check finds
+            # something, and the step plans it from its own count.
+            findings, failed = self._start_count()
+            none = (f"Error: {self.plan_path} has no `### P<id> — <title>` "
+                    "phases, and the refactor check")
+            if failed is not None:
+                print(f"{none}, whose findings the run's split step would "
+                      "plan, could not count: "
+                      + failed.replace("\n", "\n  "), file=sys.stderr)
+                sys.exit(2)
+            if not findings:
+                print(f"{none} finds nothing for the run's split step to "
+                      "plan.", file=sys.stderr)
+                sys.exit(2)
+            self.log(f"[refactor] the plan has no phases: the refactor check "
+                     f"finds {len(findings)} file(s), which the split step "
+                     "plans")
         if self._worktree_dirty(self.repo_root):
             print("Error: the working tree has uncommitted changes; commit "
                   "or stash before running a slice.", file=sys.stderr)
@@ -18988,10 +19016,74 @@ def _dry_run_code_repo(loop: RunLoop) -> None:
     sys.exit(2)
 
 
+def _dry_run_target(loop: RunLoop, target: ResolvedTarget,
+                    claimer: Phase | None = None) -> tuple[str, bool]:
+    """(the line a dry run prints under a phase the run will dispatch: its
+    Target as resolved, its root and the gate it runs; whether that Target
+    is the spec repo). The phase is a pending one of the plan, or one the
+    split step will append (`_dry_run_split`); `claimer` is the phase whose
+    `Creates:` gives a repo with no manifest its gate."""
+    if target.gate_argv:
+        gate = " ".join(target.gate_argv)
+    elif claimer is not None:
+        gate = (f"{' '.join(REPO_GATE_ARGV)} (gated once "
+                f"P{claimer.id} adds the manifest)")
+    else:
+        gate = None
+    if loop._is_root(target):
+        gate += f" (else {' '.join(REPO_GATE_ARGV)} when it runs nothing)"
+    try:
+        on_spec = loop._is_spec_root(target.git_root)
+    except Bailout:   # a slice folder git cannot place
+        on_spec = False
+    if on_spec:
+        check = (f"python3 {TOOLS_DIR / 'spec_check.py'} --base "
+                 "<the phase's base> <its worktree>")
+        gate = f"{check}, then {gate}" if gate else check
+    gate = gate or "(no deterministic gate)"
+    return (f"        target={target.name} [{target.kind}]  "
+            f"root={target.git_root}  gate: {gate}"), on_spec
+
+
+def _dry_run_split(loop: RunLoop, errors: list[str]) -> None:
+    """A plan with no phases, as the run's split step will plan it: the
+    refactor check's count (`_start_count`, preflight's), and a phase per
+    Target holding a finding (`_split_targets`), with the title the step
+    gives it and the Target line a pending phase gets. Its id is the run's
+    to give, so the line names it `split`. Nothing found, or a count or a
+    grouping that cannot be made, goes in `errors`: preflight refuses that
+    run."""
+    try:
+        findings, failed = loop._start_count()
+        if failed is not None:
+            errors.append("no phases, and the refactor check could not "
+                          "count: " + failed.replace("\n", "\n    "))
+            return
+        if not findings:
+            errors.append("no phases, and the refactor check finds nothing "
+                          "for the split step to plan")
+            return
+        groups = loop._split_targets(findings)
+    except Bailout as bail:
+        errors.append("no phases, and the split step cannot plan: "
+                      + bail.details.replace("\n", "\n    "))
+        return
+    for name, mine in groups.items():
+        line = f"  split  {refactor_check.phase_title(name, mine)}"
+        try:
+            where, _ = _dry_run_target(loop, loop._resolve_target(name))
+        except ValueError as e:
+            errors.append(f"split phase in {name}: {e}")
+            print(f"{line}\n        target=INVALID")
+            continue
+        print(f"{line}\n{where}")
+
+
 def cmd_dry_run(loop: RunLoop) -> None:
     """Parse the plan and resolve every target — no sessions, no branches,
     no push. Exit 0 when the plan is drivable, 2 with the problems
-    otherwise."""
+    otherwise. A plan with no phases lists the phases the split step will
+    append instead (`_dry_run_split`)."""
     loop.dry_run = True
     if not loop.plan_path.is_file():
         print(f"Error: {loop.plan_path} does not exist.", file=sys.stderr)
@@ -19025,26 +19117,8 @@ def cmd_dry_run(loop: RunLoop) -> None:
             claimer = None
             if target.gate_argv is None and is_repo_path(target.name):
                 claimer = manifest_claimer(phases, index, roots.get)
-            if target.gate_argv:
-                gate = " ".join(target.gate_argv)
-            elif claimer is not None:
-                gate = (f"{' '.join(REPO_GATE_ARGV)} (gated once "
-                        f"P{claimer.id} adds the manifest)")
-            else:
-                gate = None
-            if loop._is_root(target):
-                gate += f" (else {' '.join(REPO_GATE_ARGV)} when it runs nothing)"
-            try:
-                on_spec = loop._is_spec_root(target.git_root)
-            except Bailout:   # a slice folder git cannot place
-                on_spec = False
-            if on_spec:
-                check = (f"python3 {TOOLS_DIR / 'spec_check.py'} --base "
-                         "<the phase's base> <its worktree>")
-                gate = f"{check}, then {gate}" if gate else check
-            gate = gate or "(no deterministic gate)"
-            print(f"{line}\n        target={target.name} [{target.kind}]  "
-                  f"root={target.git_root}  gate: {gate}")
+            where, on_spec = _dry_run_target(loop, target, claimer)
+            print(f"{line}\n{where}")
             problem = loop._github_gate_problem(
                 target, claimed=claimer is not None)
             if problem:
@@ -19068,6 +19142,10 @@ def cmd_dry_run(loop: RunLoop) -> None:
                 continue
             errors.append(f"phase P{phase.id}: {false_claim or e}")
             print(f"{line}\n        target=INVALID")
+    # A plan that does not parse is no plan of the split step's: its
+    # problems are the dry run's verdict.
+    if not phases and not errors:
+        _dry_run_split(loop, errors)
     holds, hold_errors = parse_push_holds(loop.plan_path.read_text())
     errors.extend(hold_errors)
     for target, why in holds:

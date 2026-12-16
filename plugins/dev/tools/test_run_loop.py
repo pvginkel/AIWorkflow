@@ -25202,6 +25202,196 @@ def test_the_code_writer_is_told_the_line_limit_read_at_its_dispatch():
                    if role != "code-writer")
         assert len(check.calls) == 1
 
+
+# A plan with no phases — the one /dev:refactor writes — is the split step's
+# to plan: preflight lets it start where the check finds something, and the
+# run reaches the step at once.
+
+NO_PHASES_PLAN = ("# Slice 074 — split what is over the line limit\n\n"
+                  "## Requirements / rulings\n\n"
+                  "- R1: split every file over the line limit\n\n"
+                  "## Not in scope\n\n- anything else\n")
+
+
+def no_phase_slice(tmp, **kw):
+    """make_slice's slice, its plan the one /dev:refactor writes."""
+    slice_dir, repo = make_slice(tmp, **kw)
+    (slice_dir / "plan.md").write_text(NO_PHASES_PLAN)
+    return slice_dir, repo
+
+
+def refused_at_preflight(slice_dir, repo):
+    """A fresh run of the slice: (its exit code, its stderr), the run
+    having spawned nothing and written no state.json."""
+    r = ScriptedLoop(slice_dir, [], repo_root=repo)
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        code = run_to_exit(r)
+    assert r.spawned == [] and not (slice_dir / "state.json").exists()
+    return code, err.getvalue()
+
+
+def test_a_plan_with_no_phases_starts_at_the_split_step():
+    """Preflight counts and, finding a file over the limit, lets the run
+    start, recording nothing; the split step counts for itself and appends
+    its phase, which runs like any phase and merges, the count after it finds
+    nothing left, and the run goes on to its loop tail."""
+    big = over("src/big.py")
+    check = counting([big], [big], [])
+    with tempfile.TemporaryDirectory() as tmp, \
+            patched(run_loop.refactor_check, check=check):
+        slice_dir, repo = no_phase_slice(tmp)
+        r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
+                                     *TAIL], repo_root=repo)
+        kinds = spawn_kinds(r)
+        assert run_to_exit(r) == 0 and not r.script
+        specs = (Path(tmp) / "specs").resolve()
+        assert check.calls == [(repo, specs)] * 3
+        state = load_state(slice_dir)
+        assert state["refactor"] == {
+            "phases": {"1": {"target": PROJECT,
+                             "findings": [run_loop.finding_record(big)],
+                             "appended": True}},
+            "left": []}
+        assert state["known_phases"] == ["1"]
+        assert state["appended_phases"] == [] and state["generation"] == 0
+        assert state["phases"]["1"]["status"] == "merged"
+        plan = (slice_dir / "plan.md").read_text()
+        assert plan.startswith(NO_PHASES_PLAN.rstrip("\n"))
+        section = run_loop.phase_section_text(plan, "1")
+        assert section.startswith(
+            f"### P1 — Split the files over 1,000 lines in {PROJECT} ✅ DONE")
+        assert f"Target: {PROJECT}" in section
+        assert run_loop.refactor_check.phase_text([big]) in section
+        assert ("code-writer", "1", "first") in kinds
+        assert [role for role, *_ in r.spawned] == [
+            "code-writer", "code-reviewer", "consult", "test-agent",
+            "doc-writer"]
+        assert state["review"]["reviewed"] == ["1"]
+        steps = [s["code"] for s in state["progress"]]
+        assert steps.index("P1.code") < steps.index("sweep")
+        log = (slice_dir / "log.txt").read_text()
+        assert ("[refactor] the plan has no phases: the refactor check finds "
+                "1 file(s), which the split step plans") in log
+        assert "appended split phase(s) P1 to the plan" in log
+        assert "counted again after the split phases: nothing left" in log
+
+
+def test_a_plan_with_no_phases_and_nothing_to_split_is_refused():
+    """No `[refactor]` table (the real check), or no file over its limit: a
+    plan with no phases has nothing to run, and preflight says both."""
+    for check in (run_loop.refactor_check.check, counting([])):
+        with tempfile.TemporaryDirectory() as tmp, \
+                patched(run_loop.refactor_check, check=check):
+            slice_dir, repo = no_phase_slice(tmp)
+            code, err = refused_at_preflight(slice_dir, repo)
+            assert code == 2
+            plan = (slice_dir / "plan.md").resolve()
+            assert (f"Error: {plan} has no `### P<id> — <title>` phases, and "
+                    "the refactor check finds nothing for the run's split "
+                    "step to plan.") in err
+
+
+def test_a_plan_with_no_phases_whose_check_cannot_count_is_refused():
+    """A glob git refuses, with what git said, or a table that does not
+    load: preflight refuses with the check's own words, never a pass."""
+    refused = run_loop.refactor_check.CheckError(
+        "`git ls-files` in /repo refused the globs of `paths` in "
+        "`.aiworkflowrc`'s `[refactor]` table. Fix the glob it names.",
+        "fatal: bad pathspec\n")
+    broken = run_loop.project_config.ConfigError(
+        "`refactor.max_lines` must be a positive integer")
+    for answer, said in ((refused, "`git ls-files` in /repo refused the "
+                                   "globs of `paths`"),
+                         (broken, "`refactor.max_lines` must be a positive "
+                                  "integer")):
+        check = counting(answer)
+        with tempfile.TemporaryDirectory() as tmp, \
+                patched(run_loop.refactor_check, check=check):
+            slice_dir, repo = no_phase_slice(tmp)
+            code, err = refused_at_preflight(slice_dir, repo)
+            assert code == 2 and len(check.calls) == 1
+            assert ("phases, and the refactor check, whose findings the run's "
+                    f"split step would plan, could not count: {said}") in err
+            # what git said rides under the message, indented
+            assert ("Fix the glob it names.\n  fatal: bad pathspec" in err) \
+                == (answer is refused)
+
+
+def dry_run_no_phases(tmp, check, components=None):
+    """(exit code, stdout, stderr) of a dry run of a plan with no phases,
+    the check faked by `check`, from a code repo with an `.aiworkflowrc`;
+    and the slice folder."""
+    slice_dir, _ = no_phase_slice(tmp, repo=False)
+    root = dry_run_repo(tmp)
+    (root / ".aiworkflowrc").write_text(rc())
+    loop = RunLoop(slice_dir, resume=False)
+    # the suite's spec tree is no git repo: its root, as git would say it
+    loop._spec_root = (Path(tmp) / "specs").resolve()
+    with patched(run_loop.refactor_check, check=check), \
+            patched(run_loop, load_project_dirs=components
+                    or run_loop.load_project_dirs):
+        return (*dry_run_from(loop, root), slice_dir)
+
+
+def test_a_dry_run_of_a_plan_with_no_phases_lists_the_split_phases():
+    """What `/dev:run-slice` reads the repos a run pushes from: a phase per
+    Target the split step will append, by the check's title, each with the
+    Target line a pending phase gets — and nothing written."""
+    found = [over("README.md"), over("frontend/App.tsx", 1210),
+             over("design/database.md", 2400, repo="spec")]
+    check = counting(found)
+    with tempfile.TemporaryDirectory() as tmp:
+        code, out, err, slice_dir = dry_run_no_phases(
+            tmp, check, components=split_components)
+        root, specs = Path(tmp) / "repo", (Path(tmp) / "specs").resolve()
+        assert code == 0, err
+        assert check.calls == [(root, specs)]
+        assert out.splitlines() == [
+            "slice 074_test_slice: 0 phase(s)",
+            "  split  Split the files over 1,000 lines in root",
+            f"        target=root [project]  root={root}  gate: kc project "
+            "test --project root (else kc project test when it runs "
+            "nothing)",
+            "  split  Split the files over 1,000 lines in frontend",
+            f"        target=frontend [project]  root={root}  gate: kc "
+            "project test --project frontend",
+            "  split  Split the files over 1,000 lines in ../specs",
+            f"        target=../specs [sibling]  root={specs}  gate: python3 "
+            f"{run_loop.TOOLS_DIR / 'spec_check.py'} --base <the phase's "
+            "base> <its worktree>"]
+        assert (slice_dir / "plan.md").read_text() == NO_PHASES_PLAN
+        assert sorted(p.name for p in slice_dir.iterdir()) == [
+            "plan.md", "verification.json"]
+
+
+def test_a_dry_run_of_a_plan_with_no_phases_and_nothing_to_split_fails():
+    """Nothing found, or a count that cannot be made: a plan problem, exit 2,
+    as preflight would refuse the run. A plan with phases is not counted."""
+    refused = run_loop.refactor_check.CheckError(
+        "`git ls-files` in /repo refused the globs of `paths`.",
+        "fatal: bad pathspec\n")
+    for answer, problem in (
+            ([], "  - no phases, and the refactor check finds nothing for "
+                 "the split step to plan"),
+            (refused, "  - no phases, and the refactor check could not "
+                      "count: `git ls-files` in /repo refused the globs of "
+                      "`paths`.\n    fatal: bad pathspec")):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, err, _ = dry_run_no_phases(tmp, counting(answer))
+            assert code == 2
+            assert out == "slice 074_test_slice: 0 phase(s)\n"
+            assert f"plan problems:\n{problem}\n" in err
+    check = counting([over("src/big.py")])
+    with tempfile.TemporaryDirectory() as tmp, \
+            patched(run_loop.refactor_check, check=check):
+        slice_dir, _ = make_slice(tmp, repo=False)
+        code, out, err = dry_run_from(RunLoop(slice_dir, resume=False),
+                                      dry_run_repo(tmp))
+        assert code == 0, err
+        assert check.calls == [] and "split" not in out
+
+
 if __name__ == "__main__":
     _tests = [v for k, v in sorted(globals().items())
               if k.startswith("test_") and callable(v)]
