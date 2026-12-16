@@ -27,7 +27,7 @@ schema):
 | Clean working tree                                                       |        |      |  x  |
 | Synced with origin (ff / rebase; refuse dirty)                           |        |  x*  |  x  |
 | Every `needs:` slice completed (`--slice` only)                          |        |  x   |     |
-| No file over the `[refactor]` limit, when set (run: a warning only)      |        |  x   |  x  |
+| Nothing over the `[refactor]` bars, when set (run: a warning only)       |        |  x   |  x  |
 | No kc-`shared` repo's manifest declares a setup (a warning only)         |        |      |  x  |
 | Baseline `kc project setup`, then `kc project build`                     |        |      |  x  |
 
@@ -53,7 +53,7 @@ The refactor check (`check_refactor`) asks `refactor_check.check` what in the
 repo and its spec repo owes a refactor, by the `[refactor]` table as the sync
 left it, and counts nothing itself. Under plan a finding fails it (exit 1),
 the fix `/dev:refactor`; under run it is one `warning:` line, since a planned
-slice runs as planned and the run splits what is over the limit before it
+slice runs as planned and the run fixes what is over the bars before it
 ends. A check that cannot count fails both profiles; no table, nothing.
 
 Three steps *act* rather than check. The sync pulls a clean base onto its own
@@ -840,21 +840,22 @@ def check_refactor(root: Path, planning: bool) -> None:
     repo, by the `[refactor]` table as the sync left it. Nothing here counts:
     a new kind of finding comes in there and changes nothing here.
 
-    Under plan a finding fails the check (exit 1). A run splits the files it
+    Under plan a finding fails the check (exit 1). A run fixes what it
     grows; this is the catch-all for what grew outside one, and its fix is
-    `/dev:refactor`, the ad hoc run that splits them. Under run (`planning`
+    `/dev:refactor`, the ad hoc run that fixes them. Under run (`planning`
     false) it is one `warning:` line: a planned slice runs as planned, and
-    the run's own split step splits what is over the limit before it ends.
+    the run's own split step fixes what is over the bars before it ends.
     A check that cannot count — a glob git refuses, a spec repo that is not
-    there, a config the sync broke — fails under both, never a silent pass.
-    No table is no finding, and nothing to say."""
+    there, a config the sync broke, a qlty the environment does not run —
+    fails under both, never a silent pass, with the check's own fix where
+    it has one. No table is no finding, and nothing to say."""
     try:
         findings = refactor_check.check(root)
     except refactor_check.CheckError as e:
         fail(1, "refactor", str(e),
-             "Correct `.aiworkflowrc`'s `[refactor]` table, or the spec repo "
-             "it counts in, as said: a check that cannot count does not pass "
-             f"(the project contract: {CONTRACT_DOC}).",
+             e.fix or "Correct `.aiworkflowrc`'s `[refactor]` table, or the "
+             "spec repo it counts in, as said: a check that cannot count does "
+             f"not pass (the project contract: {CONTRACT_DOC}).",
              e.output)
     except project_config.ConfigError as e:
         fail(1, "refactor", str(e), CONFIG_FIX)
@@ -862,11 +863,12 @@ def check_refactor(root: Path, planning: bool) -> None:
         return
     if planning:
         fail(1, "refactor",
-             "Files are over the limit of `.aiworkflowrc`'s `[refactor]` "
-             "table, and no slice is planned while one is — a run splits what "
-             "it grows, and planning refuses what grew outside one:\n"
+             "The refactor check finds what is over the bars of "
+             "`.aiworkflowrc`'s `[refactor]` table, and no slice is planned "
+             "while it does — a run fixes what it grows, and planning refuses "
+             "what grew outside one:\n"
              + "\n".join(f"- {refactor_check.describe(f)}" for f in findings),
-             "Run `/dev:refactor`, the ad hoc refactoring run that splits "
+             "Run `/dev:refactor`, the ad hoc refactoring run that fixes "
              "them, then plan the slice again.")
     counts: dict[str, int] = {}
     for finding in findings:
@@ -876,7 +878,7 @@ def check_refactor(root: Path, planning: bool) -> None:
                       for noun, count in counts.items())
     note("refactor",
          f"the `[refactor]` table's check finds {found} — the run goes on as "
-         f"planned, and its split step splits them before it ends")
+         f"planned, and its split step fixes them before it ends")
 
 
 # A dirty tree may be another process's pull caught mid-checkout — a sibling

@@ -321,7 +321,7 @@ def test_a_runs_split_phases_are_a_figure_of_their_own():
         "Phases: 2",
         "P1 · First: 1 code round, 20m",
         "P2 · Split the files over 1,000 lines in app: 1 code round, 5m",
-        "Split step: P2 appended by the driver, 1 file left for the operator "
+        "Split step: P2 appended by the driver, 1 finding left for the operator "
         "to rule on"]
     counting = dict(state, refactor={"phases": {"2": {}}, "left": None})
     assert debrief.run_figures(counting)[3] == \

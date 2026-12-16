@@ -340,6 +340,76 @@ def test_a_refactor_table_needs_a_positive_limit_and_its_paths():
                 "`refactor.spec_paths`", "`spec_repo` is not set")
 
 
+TABLE = '[refactor]\nmax_lines = 1000\npaths = ["*.py"]\n'
+
+
+def test_the_qlty_keys_default_to_qlty_off_and_its_own_test_patterns():
+    with tempfile.TemporaryDirectory() as tmp:
+        table = load(tmp, TABLE).refactor
+        assert (table.qlty, table.function_complexity, table.identical_code,
+                table.test_patterns, table.allow) == (
+            False, 35, True, ("**/tests/**", "**/*.test.*", "**/*.spec.*"), ())
+
+
+def test_the_qlty_keys_read_back_and_allow_holds_each_entry_by_its_kind():
+    with tempfile.TemporaryDirectory() as tmp:
+        table = load(tmp, TABLE + 'qlty = true\nfunction_complexity = 40\n'
+                     'identical_code = false\ntest_patterns = ["t/**"]\n'
+                     'allow = [\n'
+                     '  { path = "a/b.py", function = "run" },\n'
+                     '  { identical = ["c.py", " a.py ", "c.py"] },\n'
+                     '  { identical = ["one.py"] },\n'
+                     ']\n').refactor
+        assert table == project_config.Refactor(
+            max_lines=1000, paths=("*.py",), qlty=True, function_complexity=40,
+            identical_code=False, test_patterns=("t/**",),
+            allow=(("function", "a/b.py", "run"),
+                   ("identical", ("a.py", "c.py")),
+                   ("identical", ("one.py",))))
+        assert [project_config.allow_toml(e) for e in table.allow] == [
+            '{ path = "a/b.py", function = "run" }',
+            '{ identical = ["a.py", "c.py"] }',
+            '{ identical = ["one.py"] }']
+        # accepted, and inert, while qlty is off
+        assert load(tmp, TABLE + 'function_complexity = 20\n'
+                    'allow = [{ identical = ["a.py"] }]\n').refactor.qlty is False
+
+
+def test_the_qlty_keys_refuse_a_wrong_shape():
+    with tempfile.TemporaryDirectory() as tmp:
+        refuses(tmp, TABLE + 'qlty = "yes"\n', "`refactor.qlty`",
+                "true or false")
+        refuses(tmp, TABLE + 'identical_code = 1\n',
+                "`refactor.identical_code`", "true or false")
+        for bad in ("0", "-1", "true", '"35"', "3.5"):
+            refuses(tmp, TABLE + f'function_complexity = {bad}\n',
+                    "`refactor.function_complexity`", "positive whole number")
+        refuses(tmp, TABLE + 'test_patterns = []\n', "`refactor.test_patterns`",
+                "one or more")
+        refuses(tmp, TABLE + 'test_patterns = [""]\n',
+                "`refactor.test_patterns`")
+        refuses(tmp, TABLE + 'allow = { path = "a.py", function = "f" }\n',
+                "`refactor.allow`", "list of inline tables")
+        for n, entry in (
+                (1, '"a.py"'),
+                (1, '{ path = "a.py" }'),
+                (1, '{ function = "f" }'),
+                (1, '{ path = "a.py", function = "" }'),
+                (1, '{ path = " ", function = "f" }'),
+                (1, '{ path = "a.py", function = "f", why = "x" }'),
+                (1, '{ path = "a.py", identical = ["a.py"] }'),
+                (1, '{ identical = [] }'),
+                (1, '{ identical = "a.py" }'),
+                (1, '{ identical = ["a.py", ""] }'),
+                (1, '{ identical = [1] }'),
+                (1, '{ path = 1, function = "f" }')):
+            refuses(tmp, TABLE + f'allow = [{entry}]\n',
+                    f"Entry {n} of `refactor.allow`", "write it as")
+        refuses(tmp, TABLE + 'allow = [{ identical = ["a.py"] }, '
+                '{ path = "a.py" }]\n', "Entry 2 of `refactor.allow`")
+        refuses(tmp, TABLE + 'qlty_bar = 3\n', "unknown key", "`qlty_bar`")
+
+
 if __name__ == "__main__":
     _tests = [v for k, v in sorted(globals().items())
               if k.startswith("test_") and callable(v)]

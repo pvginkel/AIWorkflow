@@ -25066,7 +25066,7 @@ def test_a_file_the_split_phases_left_over_is_a_decision_for_the_operator():
                                   "repo": repo.name}
         assert [close_out.route(e, close_out.touched_repos(slice_dir))[0]
                 for e in entries] == ["operator:decision"] * 2
-        assert "counted again after the split phases: 2 file(s) left" \
+        assert "counted again after the split phases: 2 finding(s) left" \
             in (slice_dir / "log.txt").read_text()
 
 
@@ -25108,6 +25108,80 @@ def test_a_resume_neither_appends_the_split_phases_nor_counts_twice():
             == ["Exclude `src/big.py` from the line limit, or split it?"]
         assert load_state(slice_dir)["known_phases"] == ["1", "2"]
 
+
+def test_a_function_finding_keeps_its_name_and_lines_across_a_resume():
+    """state.json keeps the check's own record of a finding: a resume
+    appends the phase and enters the decision from it alone, the function's
+    name and lines kept, and the log names the function."""
+    rc_ = run_loop.refactor_check
+    function = Finding(repo="repo", path="src/app.py",
+                       kind=rc_.FUNCTION_COMPLEXITY, value=41, bar=35,
+                       function="handle", line=10, end=90)
+    left = Finding(repo="repo", path="src/app.py",
+                   kind=rc_.FUNCTION_COMPLEXITY, value=38, bar=35,
+                   function="handle", line=12, end=80)
+    check = counting([function], [left])
+    with tempfile.TemporaryDirectory() as tmp, \
+            patched(run_loop.refactor_check, check=check):
+        slice_dir, repo = make_slice(tmp)
+        r = ScriptedLoop(slice_dir, [V["exec_done"]], repo_root=repo)
+        message = ("slice 074: append split phases P2 for the refactor "
+                   "check's findings")
+        r.fake_git.fails.add(("-C", str(slice_dir), "commit", "-m", message))
+        assert run_to_exit(r) == 3
+        [record] = load_state(slice_dir)["refactor"]["phases"]["2"]["findings"]
+        assert (record["function"], record["line"], record["end"]) == (
+            "handle", 10, 90)
+
+        r2 = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
+                                      *TAIL], resume=True, repo_root=repo)
+        assert run_to_exit(r2) == 0 and not r2.script
+        section = run_loop.phase_section_text(
+            (slice_dir / "plan.md").read_text(), "2")
+        assert section.startswith(
+            "### P2 — Cut the functions at complexity 35 or over in ")
+        assert rc_.phase_text([function]) in section
+        assert load_state(slice_dir)["refactor"]["left"] == [
+            {**run_loop.finding_record(left), "reported": True}]
+        entries = json.loads(
+            (slice_dir / "close-out.json").read_text())["entries"]
+        assert [e["headline"] for e in entries if e["kind"] == "decision"] \
+            == ["Allow `handle` in `src/app.py` (line 12) to stay whole, or "
+                "cut it?"]
+        log = (slice_dir / "log.txt").read_text()
+        assert "— `src/app.py` `handle`" in log
+        assert ("1 finding(s) left, each a decision in the close-out report "
+                "— `src/app.py` `handle`") in log
+
+
+def test_a_check_error_with_a_fix_carries_it_to_the_bail_and_the_refusal():
+    """The check's own fix rides under its message: in the bail's details,
+    and in the refusal of a plan with no phases, before what was said."""
+    missing = run_loop.refactor_check.CheckError(
+        "The `[refactor]` table asks for qlty (`qlty = true`), and this "
+        "environment runs no `qlty` tool container.",
+        fix="Add `- use: qlty` under `tools:` in the environment's "
+            "`.kubecoder/config.yaml`, commit it, then `kc env restart`.")
+    with tempfile.TemporaryDirectory() as tmp, \
+            patched(run_loop.refactor_check, check=counting(missing)):
+        slice_dir, repo = make_slice(tmp)
+        r = ScriptedLoop(slice_dir, [V["exec_done"]], repo_root=repo)
+        assert run_to_exit(r) == 3
+        bail = json.loads((slice_dir / "bailout.json").read_text())
+        assert bail["reason"] == "protocol_failure"
+        assert bail["details"] == (
+            "the refactor check could not count after the plan's last phase: "
+            f"{missing} — fix it, then resume\n{missing.fix}")
+    failed = run_loop.refactor_check.CheckError(
+        "qlty could not run in /repo (rc=99).", "Error: no config\n",
+        fix="Run it to see qlty's error.")
+    with tempfile.TemporaryDirectory() as tmp, \
+            patched(run_loop.refactor_check, check=counting(failed)):
+        slice_dir, repo = no_phase_slice(tmp)
+        code, err = refused_at_preflight(slice_dir, repo)
+        assert code == 2
+        assert ("could not count: qlty could not run in /repo (rc=99).\n"
+                "  Run it to see qlty's error.\n  Error: no config") in err
 
 def test_a_count_that_cannot_count_bails_and_the_resume_counts_again():
     """Never a silent pass: a glob git refuses, or a config the run's own
@@ -25272,7 +25346,7 @@ def test_a_plan_with_no_phases_starts_at_the_split_step():
         assert steps.index("P1.code") < steps.index("sweep")
         log = (slice_dir / "log.txt").read_text()
         assert ("[refactor] the plan has no phases: the refactor check finds "
-                "1 file(s), which the split step plans") in log
+                "1 finding(s), which the split step plans") in log
         assert "appended split phase(s) P1 to the plan" in log
         assert "counted again after the split phases: nothing left" in log
 

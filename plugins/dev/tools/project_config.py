@@ -73,6 +73,15 @@ root, as `migrations.paths` are; `spec_paths` are relative to the **spec
 repo**, as `devlock.lease` is, since the spec repo has no `.aiworkflowrc` of
 its own. With no table, no file is held to a limit.
 
+`qlty = true` in `[refactor]` adds qlty's two smells to the check, on the
+repo's source alone: a function at or over `function_complexity` (35 where
+unstated), and identical code in two or more places while `identical_code`
+(true where unstated). `test_patterns`, globs, name the test files qlty leaves
+out (`DEFAULT_TEST_PATTERNS` where unstated), and `allow` the findings it lets
+stand, each an inline table: `{ path = "<file>", function = "<name>" }` for a
+function, `{ identical = ["<file>", ...] }` for identical code in exactly those
+files. The four are accepted, and do nothing, while `qlty` is false.
+
 `[progress] gate_mark_minutes` is how long a code round's own gate runs may
 take before Pilot shows the round's step marked (`pilot_progress.py`): a
 positive whole number of minutes, GATE_MARK_MINUTES where unstated.
@@ -109,6 +118,7 @@ has to exist is per-command and belongs to preflight (see `preflight.md`).
 
 from __future__ import annotations
 
+import json
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -130,11 +140,24 @@ _TABLES = {
     "push": {"enabled", "deploys"},
     "migrations": {"paths", "check"},
     "progress": {"gate_mark_minutes"},
-    "refactor": {"max_lines", "paths", "exclude", "spec_paths"},
+    "refactor": {"max_lines", "paths", "exclude", "spec_paths", "qlty",
+                 "function_complexity", "identical_code", "test_patterns",
+                 "allow"},
 }
 # A code round's gate minutes past which its step is marked, where the file
 # sets none — pilot_progress.GATE_MARK_MINUTES, the operator's 40 (D3).
 GATE_MARK_MINUTES = 40
+# `[refactor]`'s qlty bar where it states none: a function's cognitive
+# complexity at or over it is a finding.
+FUNCTION_COMPLEXITY = 35
+# The files qlty leaves out of its smells as tests, where `[refactor]` names
+# none: qlty's own defaults.
+DEFAULT_TEST_PATTERNS = ("**/tests/**", "**/*.test.*", "**/*.spec.*")
+# The two kinds of `[refactor]`'s `allow` entry, as Refactor.allow holds them:
+# (ALLOW_FUNCTION, path, name) and (ALLOW_IDENTICAL, (file, ...)), the files
+# sorted and each once.
+ALLOW_FUNCTION = "function"
+ALLOW_IDENTICAL = "identical"
 
 
 class ConfigError(Exception):
@@ -155,6 +178,16 @@ class Refactor:
     exclude: tuple[str, ...] = ()
     # glob pathspecs relative to the spec repo: its pages held to the limit
     spec_paths: tuple[str, ...] = ()
+    # whether the check runs qlty's smells too, and their bars: the
+    # complexity a function may not reach, and whether identical code counts
+    qlty: bool = False
+    function_complexity: int = FUNCTION_COMPLEXITY
+    identical_code: bool = True
+    # the globs of the files qlty takes for tests and leaves out
+    test_patterns: tuple[str, ...] = DEFAULT_TEST_PATTERNS
+    # the qlty findings allowed to stand, each (ALLOW_FUNCTION, path, name)
+    # or (ALLOW_IDENTICAL, files) — () where it allows none
+    allow: tuple[tuple, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -255,9 +288,55 @@ def _globs(table: dict, key: str, where: str, path: Path) -> tuple[str, ...]:
     return tuple(v.strip() for v in value)
 
 
+def allow_toml(entry: tuple) -> str:
+    """An entry of Refactor.allow as `.aiworkflowrc` writes it, an inline
+    table."""
+    if entry[0] == ALLOW_FUNCTION:
+        return (f"{{ path = {json.dumps(entry[1])}, function = "
+                f"{json.dumps(entry[2])} }}")
+    return ("{ identical = ["
+            + ", ".join(json.dumps(f) for f in entry[1]) + "] }")
+
+
+def _allow(table: dict, path: Path) -> tuple[tuple, ...]:
+    """`refactor.allow`, checked: a list of inline tables, each exactly a
+    `path` and a `function`, or exactly `identical`, a list of one or more
+    files — every string non-empty."""
+    value = table.get("allow", [])
+    if not isinstance(value, list):
+        raise ConfigError(
+            f"`refactor.allow` in {path} must be a list of inline tables "
+            f"(got {value!r}).")
+    form = ('`{ path = "<file>", function = "<name>" }` or '
+            '`{ identical = ["<file>", "<file>"] }`')
+
+    def text(v) -> bool:
+        return isinstance(v, str) and bool(v.strip())
+
+    entries: list[tuple] = []
+    for n, entry in enumerate(value, 1):
+        keys = set(entry) if isinstance(entry, dict) else None
+        if keys == {"path", "function"} and text(entry["path"]) \
+                and text(entry["function"]):
+            entries.append((ALLOW_FUNCTION, entry["path"].strip(),
+                            entry["function"].strip()))
+        elif keys == {"identical"} and isinstance(entry["identical"], list) \
+                and entry["identical"] and all(map(text, entry["identical"])):
+            files = sorted({f.strip() for f in entry["identical"]})
+            entries.append((ALLOW_IDENTICAL, tuple(files)))
+        else:
+            raise ConfigError(
+                f"Entry {n} of `refactor.allow` in {path} is {entry!r}; write "
+                f"it as {form}, with no other key and no empty string.")
+    return tuple(entries)
+
+
 def _refactor(table: dict, path: Path) -> Refactor:
     """`[refactor]`, checked: `max_lines` a positive whole number and `paths`
-    its globs, both required; `exclude` and `spec_paths` globs where given."""
+    its globs, both required; `exclude` and `spec_paths` globs where given;
+    the qlty keys where given, `function_complexity` a positive whole number,
+    `qlty` and `identical_code` true or false, `test_patterns` globs, and
+    `allow` its entries (`_allow`)."""
     missing = [k for k in ("max_lines", "paths") if k not in table]
     if missing:
         raise ConfigError(
@@ -270,13 +349,27 @@ def _refactor(table: dict, path: Path) -> Refactor:
         raise ConfigError(
             f"`refactor.max_lines` in {path} must be a positive whole number "
             f"of lines (got {limit!r}) — write it as `max_lines = 1000`.")
+    bar = table.get("function_complexity", FUNCTION_COMPLEXITY)
+    if isinstance(bar, bool) or not isinstance(bar, int) or bar < 1:
+        raise ConfigError(
+            f"`refactor.function_complexity` in {path} must be a positive "
+            f"whole number (got {bar!r}) — write it as "
+            f"`function_complexity = {FUNCTION_COMPLEXITY}`.")
     return Refactor(
         max_lines=limit,
         paths=_globs(table, "paths", "refactor.paths", path),
         exclude=(_globs(table, "exclude", "refactor.exclude", path)
                  if "exclude" in table else ()),
         spec_paths=(_globs(table, "spec_paths", "refactor.spec_paths", path)
-                    if "spec_paths" in table else ()))
+                    if "spec_paths" in table else ()),
+        qlty=_bool(table, "qlty", "refactor.qlty", path, False),
+        function_complexity=bar,
+        identical_code=_bool(table, "identical_code", "refactor.identical_code",
+                             path, True),
+        test_patterns=(_globs(table, "test_patterns", "refactor.test_patterns",
+                              path)
+                       if "test_patterns" in table else DEFAULT_TEST_PATTERNS),
+        allow=_allow(table, path))
 
 
 def _table(data: dict, name: str, path: Path) -> dict:

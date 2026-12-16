@@ -64,8 +64,8 @@ SLUG = "refactor"
 # and the criteria's words too.
 REQUIREMENTS = (
     "Nothing the `[refactor]` table holds is over its bar, in the repo or in "
-    "the spec repo, but a file a writer leaves whole as one unit, which the "
-    "run asks the operator about.",
+    "the spec repo, but what a writer leaves as the brief allows, such as a "
+    "file that is one unit, which the run asks the operator about.",
     "Every suite is green.",
 )
 
@@ -131,14 +131,19 @@ def _found(findings: list[refactor_check.Finding]) -> str:
 
 def _table(table: project_config.Refactor | None) -> str:
     """The `[refactor]` table as project_config loaded it, a line per
-    field: globs backticked, an empty set of them `none`."""
+    field: globs backticked, `allow`'s entries as the file writes them, an
+    empty set of either `none`, a switch `true` or `false`."""
     if table is None:
         return "none"
     lines = []
     for field in dataclasses.fields(table):
         value = getattr(table, field.name)
         if isinstance(value, tuple):
-            shown = ", ".join(f"`{v}`" for v in value) or "none"
+            shown = ", ".join(
+                f"`{project_config.allow_toml(v) if isinstance(v, tuple) else v}`"
+                for v in value) or "none"
+        elif isinstance(value, bool):
+            shown = "true" if value else "false"
         else:
             shown = str(value)
         lines.append(f"- `{field.name}`: {shown}")
@@ -149,7 +154,7 @@ def slice_text(findings: list[refactor_check.Finding],
                table: project_config.Refactor | None) -> str:
     return f"""# {title(findings)}
 
-Split what the refactor check finds over the bars of `.aiworkflowrc`'s `[refactor]` table, which preflight refuses planning on while it finds anything. Behaviour does not change.
+Fix what the refactor check finds over the bars of `.aiworkflowrc`'s `[refactor]` table, which preflight refuses planning on while it finds anything. Behaviour does not change.
 
 This is an ad hoc refactoring run, `/dev:refactor`, with no plan loop: its plan has no phases, and the run's split step appends one per Target from its own count when the run starts.
 
@@ -164,7 +169,7 @@ These are the ad hoc refactoring run's own, the same for every such run, and not
 
 {_found(findings)}
 
-The run counts again when it starts, and its phases split what that count finds.
+The run counts again when it starts, and its phases fix what that count finds.
 
 ## The table
 

@@ -130,13 +130,13 @@ def section(text: str, heading: str) -> list[str]:
 
 SLICE_MD = """# Refactor: files over 20 lines
 
-Split what the refactor check finds over the bars of `.aiworkflowrc`'s `[refactor]` table, which preflight refuses planning on while it finds anything. Behaviour does not change.
+Fix what the refactor check finds over the bars of `.aiworkflowrc`'s `[refactor]` table, which preflight refuses planning on while it finds anything. Behaviour does not change.
 
 This is an ad hoc refactoring run, `/dev:refactor`, with no plan loop: its plan has no phases, and the run's split step appends one per Target from its own count when the run starts.
 
 ## Requirements
 
-1. Nothing the `[refactor]` table holds is over its bar, in the repo or in the spec repo, but a file a writer leaves whole as one unit, which the run asks the operator about.
+1. Nothing the `[refactor]` table holds is over its bar, in the repo or in the spec repo, but what a writer leaves as the brief allows, such as a file that is one unit, which the run asks the operator about.
 2. Every suite is green.
 
 These are the ad hoc refactoring run's own, the same for every such run, and not an operator's words.
@@ -149,7 +149,7 @@ Files over 20 lines:
 - `pkg/b.py`: 25 lines, over the limit of 20
 - the spec repo's `design/big.md`: 30 lines, over the limit of 20
 
-The run counts again when it starts, and its phases split what that count finds.
+The run counts again when it starts, and its phases fix what that count finds.
 
 ## The table
 
@@ -157,6 +157,11 @@ The run counts again when it starts, and its phases split what that count finds.
 - `paths`: `**/*.py`
 - `exclude`: `vendor/**`, `gen/*.py`
 - `spec_paths`: `design/*.md`
+- `qlty`: false
+- `function_complexity`: 35
+- `identical_code`: true
+- `test_patterns`: `**/tests/**`, `**/*.test.*`, `**/*.spec.*`
+- `allow`: none
 """  # noqa: E501
 
 PLAN_MD = """# Slice 005 — Refactor: files over 20 lines
@@ -165,7 +170,7 @@ The plan of an ad hoc refactoring run, `/dev:refactor`. It has no phases of its 
 
 ## Requirements / rulings
 
-- R1: Nothing the `[refactor]` table holds is over its bar, in the repo or in the spec repo, but a file a writer leaves whole as one unit, which the run asks the operator about.
+- R1: Nothing the `[refactor]` table holds is over its bar, in the repo or in the spec repo, but what a writer leaves as the brief allows, such as a file that is one unit, which the run asks the operator about.
 - R2: Every suite is green.
 """  # noqa: E501
 
@@ -252,8 +257,9 @@ def test_the_criteria_hold_the_schemas_keys_and_name_the_check():
             ("V01", "refactor"), ("V02", "suites")]
         assert items[0]["description"] == (
             "Nothing the `[refactor]` table holds is over its bar, in the repo "
-            "or in the spec repo, but a file a writer leaves whole as one unit, "
-            "which the run asks the operator about. "
+            "or in the spec repo, but what a writer leaves as the brief allows, "
+            "such as a file that is one unit, which the run asks the operator "
+            "about. "
             f"`python3 {CHECK}`, run from the code repo, prints what is over.")
         assert items[1]["description"] == "Every suite is green."
 
@@ -299,7 +305,7 @@ def test_issue_opens_front_matter_the_run_loop_reads_the_card_from():
         assert run_loop.slice_card_and_title(folder) == {
             "card": "AIWF-9", "title": "Refactor: files over 20 lines"}
         assert run_loop.slice_intent(text).startswith(
-            "Split what the refactor check finds")
+            "Fix what the refactor check finds")
         shown = git(spec, "show", "--name-only", "--format=%s", "HEAD").split()
         assert shown[:4] == ["slice", "005:", "its", "card"], shown
         assert shown[4:] == ["AIWF-9", "slices/005_refactor/slice.md"], shown
@@ -407,7 +413,9 @@ def test_the_words_of_each_kind_come_from_the_check():
     kinds = refactor_check.KINDS
     other = refactor_check.Kind(name="other", noun="Functions over {bar:,} paths",
                                 title="", brief=None, waiver=None,
-                                left_over=None)
+                                left_over=None,
+                                describe=lambda f: f"`{f.path}`: {f.value} paths",
+                                short=None)
     refactor_check.KINDS = {"other": other, **kinds}
     try:
         odd = refactor_check.Finding("repo", "b.py", "other", 30, 25)
@@ -419,6 +427,20 @@ def test_the_words_of_each_kind_come_from_the_check():
                 + refactor_check.describe(lines) + "\n") in text, text
     finally:
         refactor_check.KINDS = kinds
+
+
+def test_the_table_shows_the_qlty_keys_as_the_file_writes_them():
+    table = refactor_slice.project_config.Refactor(
+        max_lines=1000, paths=("**/*.py",), qlty=True, function_complexity=40,
+        identical_code=False, test_patterns=("tests/**",),
+        allow=(("function", "a.py", "run"), ("identical", ("a.py", "b.py"))))
+    assert refactor_slice._table(table).splitlines()[4:] == [
+        "- `qlty`: true",
+        "- `function_complexity`: 40",
+        "- `identical_code`: false",
+        "- `test_patterns`: `tests/**`",
+        '- `allow`: `{ path = "a.py", function = "run" }`, '
+        '`{ identical = ["a.py", "b.py"] }`']
 
 
 if __name__ == "__main__":

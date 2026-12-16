@@ -1533,18 +1533,38 @@ def recording(calls):
 def test_under_plan_a_file_over_the_limit_fails_naming_each_with_its_count():
     """The catch-all for what grew outside a run: exit 1, a line a file with
     its count, the spec repo's named as such, and the fix the ad hoc run
-    that splits them."""
+    that fixes them."""
     with counting(FINDINGS):
         failure, said = refactor(planning=True)
     assert failure.code == 1 and failure.check == "refactor"
-    assert "no slice is planned while one is" in failure.fact.splitlines()[0]
+    assert failure.fact.splitlines()[0] == (
+        "The refactor check finds what is over the bars of `.aiworkflowrc`'s "
+        "`[refactor]` table, and no slice is planned while it does — a run "
+        "fixes what it grows, and planning refuses what grew outside one:")
     assert failure.fact.splitlines()[1:] == [
         "- `backend/app.py`: 1,512 lines, over the limit of 1,000",
         "- the spec repo's `design/database.md`: 12,218 lines, over the "
         "limit of 1,000"]
     assert failure.fix == ("Run `/dev:refactor`, the ad hoc refactoring run "
-                           "that splits them, then plan the slice again.")
+                           "that fixes them, then plan the slice again.")
     assert failure.output == "" and said == ""
+
+
+def test_under_plan_findings_of_every_kind_are_listed_by_their_own_words():
+    """A finding of qlty's kinds is refused as a file over the limit is,
+    each on the line `describe` gives it."""
+    rc = preflight.refactor_check
+    function = rc.Finding("repo", "backend/app.py", rc.FUNCTION_COMPLEXITY, 41,
+                          35, function="handle", line=10, end=90)
+    copies = rc.Finding("repo", "a.py", rc.IDENTICAL_CODE, 28, 15, line=1,
+                        end=28, others=("b.py:3-30",))
+    with counting([FINDINGS[0], function, copies]):
+        failure, _ = refactor(planning=True)
+    assert failure.fact.splitlines()[1:] == [
+        "- `backend/app.py`: 1,512 lines, over the limit of 1,000",
+        "- `backend/app.py`, `handle` (lines 10–90): complexity 41, at or "
+        "over the bar of 35",
+        "- `a.py` lines 1–28: identical to `b.py` lines 3–30"]
 
 
 def test_under_run_files_over_the_limit_are_one_warning_line_with_the_count():
@@ -1556,6 +1576,7 @@ def test_under_run_files_over_the_limit_are_one_warning_line_with_the_count():
     assert said.count("\n") == 1 and said.startswith("warning: ")
     assert "files over 1,000 lines: 3" in said
     assert "the run goes on as planned" in said
+    assert said.rstrip().endswith("its split step fixes them before it ends")
 
 
 def test_a_refactor_check_that_cannot_count_fails_plan_and_run():
@@ -1582,6 +1603,23 @@ def test_a_refactor_check_that_cannot_count_fails_plan_and_run():
         assert (failure.code, failure.check) == (1, "refactor"), planning
         assert failure.fact == str(broken)
         assert failure.fix == preflight.CONFIG_FIX
+
+
+def test_a_check_error_with_its_own_fix_fails_with_that_fix():
+    """A check that cannot count for a cause of its own — qlty asked for and
+    no tool container to run it — fails with the check's fix, not the
+    table's."""
+    missing = preflight.refactor_check.CheckError(
+        "The `[refactor]` table asks for qlty (`qlty = true`), and this "
+        "environment runs no `qlty` tool container.",
+        fix="Add `- use: qlty` under `tools:` in the environment's "
+            "`.kubecoder/config.yaml`, commit it, then `kc env restart`.")
+    for planning in (True, False):
+        with counting(missing):
+            failure, _ = refactor(planning)
+        assert (failure.code, failure.check) == (1, "refactor"), planning
+        assert failure.fact == str(missing)
+        assert failure.fix == missing.fix
 
 
 def test_with_no_refactor_table_the_check_is_silent():

@@ -4001,16 +4001,14 @@ def append_phase_sections(text: str, sections: list[str]) -> str:
 
 # -- the split step: what the run grew, split before the loop tail ------------
 
-# A refactor-check finding as state.json's `refactor` keeps it.
-FINDING_KEYS = ("repo", "path", "kind", "value", "bar")
-
-
 def finding_record(finding: refactor_check.Finding) -> dict:
-    return {key: getattr(finding, key) for key in FINDING_KEYS}
+    """A refactor-check finding as state.json's `refactor` keeps it: the
+    check's own record, so that no field of it is lost across a resume."""
+    return refactor_check.record(finding)
 
 
 def finding_of(record: dict) -> refactor_check.Finding:
-    return refactor_check.Finding(**{key: record[key] for key in FINDING_KEYS})
+    return refactor_check.of_record(record)
 
 
 def split_section(pid: str, target: str,
@@ -11969,22 +11967,26 @@ class RunLoop:
                           for f in left]
             self._save_state()
             self.log("[refactor] counted again after the split phases: "
-                     + (f"{len(left)} file(s) left, each a decision in the "
-                        "close-out report — "
-                        + ", ".join(f"`{f.path}`" for f in left)
+                     + (f"{len(left)} finding(s) left, each a decision in "
+                        "the close-out report — "
+                        + ", ".join(refactor_check.short(f) for f in left)
                         if left else "nothing left"))
         self._report_left_over(rf)
         return False
 
     def _refactor_bail(self, when: str, e: Exception) -> Bailout:
         """A check that cannot count is a stop, never a pass:
-        `protocol_failure`, resumable once the file, the glob or the spec
-        repo is fixed, the resume counting again."""
+        `protocol_failure`, resumable once the file, the glob, the spec
+        repo or the tool container is fixed, the resume counting again. Its
+        details carry the check's fix where it has one, then what git, kc or
+        qlty said."""
         output = getattr(e, "output", "")
+        fix = getattr(e, "fix", "")
         return Bailout(
             "protocol_failure",
             details=f"the refactor check could not count {when}: {e} — fix "
-                    "it, then resume" + (f"\n{output}" if output else ""))
+                    "it, then resume" + (f"\n{fix}" if fix else "")
+                    + (f"\n{output}" if output else ""))
 
     def _refactor_count(self, when: str) -> list[refactor_check.Finding]:
         """The refactor check over the stage repo and its spec pages, by its
@@ -12000,14 +12002,17 @@ class RunLoop:
         """The refactor check's count before a run of a plan with no phases,
         which the split step plans from a count of its own — at the run's
         preflight and in its dry run: (the findings, None), or ([], what
-        stopped it) where the check cannot count, its message and then what
-        git said. The split step's call (`_refactor_count`)."""
+        stopped it) where the check cannot count, its message, its fix where
+        it has one, and then what git, kc or qlty said. The split step's
+        call (`_refactor_count`)."""
         try:
             return refactor_check.check(self.repo_root,
                                         spec_root=self.spec_root), None
         except (project_config.ConfigError, refactor_check.CheckError) as e:
             output = getattr(e, "output", "")
-            return [], str(e) + (f"\n{output}" if output else "")
+            fix = getattr(e, "fix", "")
+            return [], (str(e) + (f"\n{fix}" if fix else "")
+                        + (f"\n{output}" if output else ""))
 
     def _plan_split(self, rf: dict,
                     findings: list[refactor_check.Finding]) -> None:
@@ -12030,7 +12035,7 @@ class RunLoop:
                                  "appended": False}
             self.log(f"[refactor] P{pid}: "
                      f"{refactor_check.phase_title(target, mine)} — "
-                     + ", ".join(f"`{f.path}`" for f in mine))
+                     + ", ".join(refactor_check.short(f) for f in mine))
 
     def _split_targets(self, findings: list[refactor_check.Finding]
                        ) -> dict[str, list[refactor_check.Finding]]:
@@ -17723,7 +17728,7 @@ class RunLoop:
                       "plan.", file=sys.stderr)
                 sys.exit(2)
             self.log(f"[refactor] the plan has no phases: the refactor check "
-                     f"finds {len(findings)} file(s), which the split step "
+                     f"finds {len(findings)} finding(s), which the split step "
                      "plans")
         if self._worktree_dirty(self.repo_root):
             print("Error: the working tree has uncommitted changes; commit "
