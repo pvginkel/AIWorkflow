@@ -304,6 +304,33 @@ def test_a_runs_slice_review_is_a_figure_of_its_own():
         "Consults: 1 at the completion check"]
 
 
+def test_a_runs_split_phases_are_a_figure_of_their_own():
+    """The split step's phases, which the driver appended for the refactor
+    check's findings, with the files its count after them left for the
+    operator; nothing where the run appended none."""
+    state = {
+        "known_phases": ["1", "2"], "appended_phases": [],
+        "phases": {"1": {"executor_rounds": 1}, "2": {"executor_rounds": 1}},
+        "progress": [step("P1.code", "P1 · First"),
+                     step("P2.code", "P2 · Split the files over 1,000 lines "
+                          "in app")],
+        "refactor": {"phases": {"2": {"target": "app"}}, "left": [{}]},
+        "history": [row("code-writer", "1", duration_s=1200),
+                    row("code-writer", "2", duration_s=300)]}
+    assert debrief.run_figures(state)[:4] == [
+        "Phases: 2",
+        "P1 · First: 1 code round, 20m",
+        "P2 · Split the files over 1,000 lines in app: 1 code round, 5m",
+        "Split step: P2 appended by the driver, 1 file left for the operator "
+        "to rule on"]
+    counting = dict(state, refactor={"phases": {"2": {}}, "left": None})
+    assert debrief.run_figures(counting)[3] == \
+        "Split step: P2 appended by the driver"
+    for none in ({"phases": {}, "left": None}, None):
+        assert not any(line.startswith("Split step")
+                       for line in debrief.run_figures(dict(state,
+                                                            refactor=none)))
+
 def test_the_plans_figures_are_its_rounds_and_durations():
     state = {"created_at": "2026-11-14T09:00:00+01:00",
              "updated_at": "2026-11-14T09:25:00+01:00",

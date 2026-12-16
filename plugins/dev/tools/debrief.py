@@ -475,6 +475,17 @@ def run_figures(state: dict) -> list[str]:
             f"{labels.get(f'P{pid}.code') or f'P{pid}'}: "
             f"{_n(record.get('executor_rounds'), 'code round')}, "
             f"{reviewed}{_took(own)}")
+    # the split step's phases, which the driver appended for the refactor
+    # check's findings, and the files its count after them still found
+    split = state.get("refactor") if isinstance(state.get("refactor"),
+                                                dict) else {}
+    if split.get("phases"):
+        left = split.get("left")
+        lines.append("Split step: "
+                     + ", ".join(f"P{p}" for p in split["phases"])
+                     + " appended by the driver"
+                     + (f", {_n(len(left), 'file')} left for the operator "
+                        "to rule on" if isinstance(left, list) else ""))
     # the slice review (0.10.145); a run before it has none to count
     reviews = rows("code-reviewer")
     review = state.get("review") if isinstance(state.get("review"),

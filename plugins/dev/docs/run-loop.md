@@ -12,6 +12,7 @@ where every agent puts what the loop will not act on is [close-out.md](close-out
 ```
 while phase := next_unfinished_phase(plan.md):   # re-parsed every iteration, document order
     executor session → gate → merge → driver stamps ✅ DONE
+split step          → once: files over the [refactor] limit get a split phase per Target, loop again
 loop-tail gate sweep → driver runs lint+build+test per component; report rides the dispatches
 slice review        → every phase no review read; funded findings become fix phases, loop again
 completion consult  → outstanding work? phases appended (rising bar), loop again
@@ -173,10 +174,10 @@ keeps the shared doc parseable:
   `Target:` is **nudged back to the session that produced it** ("fix the plan doc" — the same
   resume mechanism as the verdict nudge), never treated as fatal while a session can fix it;
   broken with nobody to nudge, it is an operator question.
-- New phases appearing mid-run (the slice review's fix phases, consult, test findings, an
-  executor's flaky-test phase, operator edits) are picked up on the next iteration — the plan is
-  re-parsed before every phase. Only a consult's or the test phase's append spends a generation
-  (the generation bar, § After the last phase).
+- New phases appearing mid-run (the split step's, the slice review's fix phases, consult, test
+  findings, an executor's flaky-test phase, operator edits) are picked up on the next iteration —
+  the plan is re-parsed before every phase. Only a consult's or the test phase's append spends a
+  generation (the generation bar, § After the last phase).
 
 ## The per-phase round
 
@@ -414,6 +415,39 @@ review, not a cost. Then:
 
 ## After the last phase
 
+- **The split step** — once per run, when the plan's last phase has merged and before the sweep,
+  the driver splits what the run grew. The refactor check (`tools/refactor_check.py`) counts
+  every file the stage repo's `[refactor]` table holds ([project-contract.md](project-contract.md)),
+  in that repo and its spec pages, as the table reads at that moment, not only the slice's diff:
+  the doc phase, the fix phases and the wrap-up all write after the count, so a count of the
+  diff would miss what they grew. A sibling repo's own table is that project's runs' to count.
+  - **A split phase per Target.** Each Target holding a file the check found gets one phase at
+    the end of the plan's phases, `### P<n> — Split the files over <limit> lines in <Target>`,
+    its `Target:` line, and the check's text: the files with their line counts, and the brief
+    the writer splits by. A repo file's Target is the component that holds it, as the gate maps a
+    diff (§ The per-phase round): the first in `kc project list`'s order where several do,
+    `root` where none does. A spec page's is the spec repo, `../<SpecRepo>`. Like a fix phase, it
+    goes on `state.json`'s record first (`refactor`, [runner-state.md](runner-state.md)), then
+    into the plan, committed in the spec repo, and spends no generation. It is no
+    `appended_phases` entry, since a phase there is rework to the labeller.
+  - **It runs like any phase**: its writer on the first round's contract, the gate, the merge, the
+    stamp. The gate's suites show behaviour unchanged, and the slice review reads the split with
+    the rest. A split is a judgment the suites cannot make (a suite passes on `test_x_part2.py`),
+    and a split after the one review would go unreviewed
+    (`docs/research/file-size-plan-2026-12-12.md` § Why it runs before the review).
+  - **The driver counts again** once every split phase has merged, once, and appends no second
+    split phase. A file the count still finds, which its writer left whole as the brief allows
+    for a file that is one unit, is a close-out decision the driver writes: exclude the file
+    from the table, recommended, or split it, each option worded as a `fix now` the fixes pass
+    makes once ruled (§ The fixes pass).
+  - **A check that cannot count is a stop**, never a pass: a `.aiworkflowrc` the run's own work
+    broke, a glob git refuses, no spec repo where `spec_paths` names pages. It bails
+    `protocol_failure`, and the resume counts again.
+  - **Once is once across resumes.** A resume appends no split phase the record holds twice,
+    counts again only where the second count has not run, and enters no file twice. A run whose
+    loop tail began before it counted, begun on a plugin without the step, is not counted, since
+    its split would land after its review. With no table the count finds nothing and nothing
+    changes; the record says only that the step ran.
 - **The loop-tail gate sweep** — before any loop-tail dispatch, the driver itself runs
   `kc project lint` + `build` + `test`, per component so every red is visible (component sets
   re-read at sweep time), across every repo
@@ -849,8 +883,8 @@ run start when planning left none, names the report and `close_out.py` (the only
 it) in every dispatch, with the labels each kind carries and the arguments of `append`, `note`
 and `strike` — and, to the code-reviewer and the consult, `relabel`, for an entry whose labels
 they can show wrong — enters refuted findings, the findings a slice review leaves unresolved,
-and every stop of the run (written by the resume that follows the stop, from
-`state.json`'s `bailouts`, at that resume's first dispatch), dispatches the wrap-up, and renders the report — before the doc
+a file the split phases left over the limit, and every stop of the run (written by the resume
+that follows the stop, from `state.json`'s `bailouts`, at that resume's first dispatch), dispatches the wrap-up, and renders the report — before the doc
 phase, after the wrap-up and after the fixes pass, whenever the run stops, and when it completes,
 the run header from `state.json` with it; the launching session
 registers the report with Pilot
@@ -977,8 +1011,8 @@ one whose state has none, a run started before 0.10.29, seeds it from where the 
 phase already `✅ DONE` as `done`, the sweep, the review and the consult `done` behind a run that
 took one or is past them, the steps of the stages behind it `done`, and the wrap-up `active` from the doc
 gate on. A list from before 0.10.91, with no sweep or consult in it, is kept as it is, and gains
-them as steps that start. A phase the plan gains, a fix phase, a consult's, the test phase's or
-the operator's, has its step added `pending` at the next parse, before the first pending step
+them as steps that start. A phase the plan gains, a split phase, a fix phase, a consult's, the
+test phase's or the operator's, has its step added `pending` at the next parse, before the first pending step
 of a later phase or of the run's tail, the first sweep's now among them. A step that starts goes
 in before the first pending step, or is the pending one of its code, so the list reads in the
 order the run went, and starting it marks the step before it `done`. A merged phase's steps are

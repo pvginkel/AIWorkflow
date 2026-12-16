@@ -160,11 +160,11 @@ phase mandatory again. See [`project-contract.md`](project-contract.md) for the 
 - **When it runs.** After the sync, under `plan` and `run`, so it counts the tree as pulled and
   reads the table as the pull left it.
 - **Under `plan` it refuses** (exit 1). A run splits the files it grew
-  ([run-loop.md](run-loop.md)); this is the catch-all for what grew outside one — the doc phase
-  and the wrap-up after a run's count, the sessions between runs. The fact lists each file over
-  the limit with its line count, and the fix is `/dev:refactor`, the ad hoc refactoring run that
-  splits them, before the slice is planned again. The plan stage takes it as it takes any
-  failure.
+  ([run-loop.md](run-loop.md) § After the last phase); this is the catch-all for what grew outside
+  one — the doc phase and the wrap-up after a run's count, the sessions between runs. The fact
+  lists each file over the limit with its line count, and the fix is `/dev:refactor`, the ad hoc
+  refactoring run that splits them, before the slice is planned again. The plan stage takes it as
+  it takes any failure.
 - **Under `run` it warns:** one `warning:` line with the count and the limit, and the run goes
   on. A planned slice runs as planned, and the run's split step splits what is over the limit
   before the run ends.

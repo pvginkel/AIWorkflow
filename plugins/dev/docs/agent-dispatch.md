@@ -150,6 +150,17 @@ prompt of the role it binds, with what happens at the cap:
 A single nudge that is itself the repair (a verdict file, a commit, a hand-back) and the
 recovery of a lost wait name no cap: they are no limit a role can plan around.
 
+**The code-writer is also shown the project's line limit**, where the stage repo's
+`.aiworkflowrc` sets a `[refactor]` table ([project-contract.md](project-contract.md)), read at
+each dispatch, first round and fix rounds alike: a file it creates stays within the table's
+`max_lines`. It speaks of new files only, and it is guidance, not a gate: nothing fails a phase
+over it, and a file that lands over the limit, created or grown, is the run's split step's
+([run-loop.md](run-loop.md) § After the last phase). Of the 60 PilotApp files that crossed
+1,000 lines from 1 November, 37 were over it when they arrived
+(`docs/research/file-size-plan-2026-12-12.md` § The writer is told the limit): a writer that
+knows the limit writes two files where it would have written one, and the run spends no split
+phase on it.
+
 ## Account session limits are not an agent outcome
 
 A session killed by the API's "You've hit your session limit · resets …" notice surfaces that

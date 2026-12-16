@@ -63,6 +63,15 @@ cycle closes; and `question`, the driver's own question after a review — its `
 `outcome`, `findings`, the `asked` ids, the `unfunded`, the `why` and the `subject` phases — so
 the resume acts on the answer without reviewing again. Made at the first review; a resume of a
 run begun before 0.10.145 makes it with every merged phase its own review read in `reviewed`),
+`refactor` (the split step's record, [run-loop.md](run-loop.md) § After the last phase, made
+when the step first runs, so its presence says the first count was taken: `phases`, per split
+phase the driver appended, its `target`, its `findings` — each `{repo, path, kind, value, bar}`,
+`repo` being `repo` or `spec` — and whether its section is `appended` to the plan yet; and
+`left`, null until the count after the split phases, then the files it found, each a finding
+with `reported`, whether its close-out decision is written. Where the first count found
+nothing, no `[refactor]` table among the reasons, or the run's loop tail began before the step,
+it is `{"phases": {}, "left": null}`; absent on a run started before the step and not yet at
+its tail),
 `consult_seq`, `consult_complete` (the completion consult's `complete`: the `consult` number,
 the `phases` it judged, as `known_phases`, and the `sweep` run it was handed; after a `flake`,
 also `flakes`, the red rows it judged flaky and its summary, the test-fixer's brief; and its `why`
@@ -128,8 +137,9 @@ for a phase, `check` for the completion check, `test` for the test phase — set
 unsettled or the run stops, and taken off by the step that opens that track's next round; a merged
 phase's goes with it; [run-loop.md](run-loop.md) § The steps Pilot shows),
 `appended_phases`
-(the ids the plan gained after the run started — a consult's, the test phase's, or the
-operator's, as opposed to the phases it began with), `holds_reported` (the repos held by the
+(the ids the plan gained after the run started — a consult's, the test phase's, a fix phase, or
+the operator's, as opposed to the phases it began with; the split step's are in `refactor`
+instead, and read as appended beside these), `holds_reported` (the repos held by the
 plan's `## Push holds` section that the driver has already entered in the close-out report — one
 entry per repo per run), `rulings_reported` (the `## Driver rulings` the driver has entered there,
 once per run each, the first time one changed what it did) and `scratch_clones_reported` (the
@@ -265,8 +275,8 @@ offset-aware, so they remain unambiguous to anything that parses them back.
 not the driver's: created by the loops, written by every agent through `close_out.py`, and
 rendered — with `close-out-record.md`, the record — by the loops at their stages and by
 `/dev:run-slice` once more at the run's end, never on a write. The run header in the record is read
-off this state (`created_at` → `updated_at`, `known_phases` against `appended_phases`,
-`bailouts`, `test_rounds`, `doc_phase.stage`), and so is which repositories the slice touched:
+off this state (`created_at` → `updated_at`, `known_phases` against `appended_phases` and
+`refactor`'s phases, `bailouts`, `test_rounds`, `doc_phase.stage`), and so is which repositories the slice touched:
 the `root` of every landed phase and the `target_roots`. What goes in the report is
 [close-out.md](close-out.md).
 
@@ -338,7 +348,7 @@ Every environment shares the home, so the folder holds every project's slices:
   its first `# ` heading. Both loops write them at their start; `plan` the plan loop at its clean
   end — `phases` as `parse_plan` counts plan.md's, `acceptance_criteria` the items of
   `verification.json` — and the run loop at its start where no plan loop wrote it, less the
-  phases the run appended (`appended_phases`); `close_out` `close_out.py close`, once the report
+  phases the run appended (`appended_phases`, `refactor`'s); `close_out` `close_out.py close`, once the report
   is closed.
 - **The close-out's fates.** Every entry has one, the first that holds: **carded** where its
   strike hands it on, its reason opening `folded into` (a fold into another slice) or `deferred
@@ -458,7 +468,7 @@ document; `wait` prints each as an `attach:` line.
 | `unpushed` | – | a repo the slice touched was still behind `origin/<base>` after the test phase and its push nudges |
 | `redaction` | – | a diff the driver hands an agent — a doc-phase or a slice-review diff file, or a gate test-fixer's range — could not be redacted (`tools/redact_secrets.py`): a manifest's Secret it cannot bound (JSON, flow style, a line that reads as `kind: Secret` but is not a block-style key, a comment included), a diff that does not match its blobs, or a blob it could not read; the details name the file, side and line, never a line of it. No agent is handed that diff |
 | `plugin_version` | – | the installed plugin's version differs from the loop's own, at startup or before a dispatch, and the loop runs from an installed copy, not a `--plugin-dir` checkout; the details name the installed `tools/` path to relaunch from ([run-loop.md](run-loop.md) § Protocol invariants) |
-| `protocol_failure` | – | a git command failed, an agent left uncommitted changes, a consult chose an unoffered action, the worktree was dirty at merge, a shared target's merge failed five times over, the primary repo is shared or `kc env describe` does not answer, a `CLAUDE.md` procedure-doc pointer is missing, `.aiworkflowrc` no longer loads where the driver re-reads `push.enabled`, or a `verification.json` item carries a key outside the schema |
+| `protocol_failure` | – | a git command failed, an agent left uncommitted changes, a consult chose an unoffered action, the worktree was dirty at merge, a shared target's merge failed five times over, the primary repo is shared or `kc env describe` does not answer, a `CLAUDE.md` procedure-doc pointer is missing, `.aiworkflowrc` no longer loads where the driver re-reads `push.enabled`, the refactor check cannot count at the split step (the file does not load, git refuses a glob of its `[refactor]` table, or the spec repo its `spec_paths` name is missing), or a `verification.json` item carries a key outside the schema |
 | `fixes_setup` | – | the fixes pass could not set up a repo it works in: one gone that is no clone of a `github:` target the plan names, a clone of one that failed, or a checkout of its base that failed; nothing was dispatched or carded, and the details give a line per repo with what fixes it ([run-loop.md](run-loop.md) § The fixes pass) |
 | `lost_work` | – | a commit the driver recorded on a phase branch is not on it any more, and the branch is no rewrite of the phase's work onto its base (it does not carry the base's tip, or has no commit of its own over it), or a `pending` phase's branch carries commits the run has no record of |
 

@@ -188,7 +188,8 @@ spec repo.
   `[[file_classes]]` classes as `generated` is left out; those rules are the code repo's, so they
   class none of the spec repo's pages.
 - **A run splits what it grew:** once the plan's last phase has merged, the run loop appends a
-  phase that splits every file over the limit ([run-loop.md](run-loop.md)).
+  phase that splits every file over the limit ([run-loop.md](run-loop.md) § After the last
+  phase).
 - **Planning refuses** while a file is over the limit, and `/dev:refactor` is the fix; before a
   run, preflight only warns ([preflight.md](preflight.md) § Notes on the refactor check).
 - With no table, no file is held to a limit and nothing changes.

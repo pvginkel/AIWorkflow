@@ -4,6 +4,44 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-16 — A project's line limit: one check, which a run splits and planning refuses on (v0.10.154, AIWF-302)
+
+The plan's card 1 (`docs/research/file-size-plan-2026-12-12.md` § Part 1). A code repo whose
+`.aiworkflowrc` has a `[refactor]` table holds the files it names to its limit; with no table,
+nothing changes.
+
+- **`[refactor]`** (`project_config.py`): `max_lines` and `paths`, with optional `exclude` and
+  `spec_paths`, the last relative to the spec repo.
+- **`tools/refactor_check.py`, the one check.** `check(root)` reads the table when called and
+  returns findings: the file, the kind, the measured value and the bar. Its one kind is a tracked
+  file over the limit, in the repo or the spec repo, with the `generated` file class left out.
+  A kind carries its own text: the split phase's title and brief, and the decision on a file left
+  whole. So qlty's kinds (card 11) come in there and change no caller.
+- **Preflight's `refactor` check**, after the sync. Under `plan` a finding fails it, its fact the
+  files with their counts and its fix `/dev:refactor`. Under `run` it is one `warning:` line. A
+  check that cannot count fails both.
+- **The run loop's split step.** Once the plan's last phase has merged, and before the loop-tail
+  sweep, the driver counts.
+  - Each Target holding a file over the limit gets one split phase, committed in the spec repo as
+    a review's fix phase is. It spends no generation and runs like any phase.
+  - Once the split phases have merged, the driver counts again. Each file still over the limit is
+    a close-out decision: exclude it from the table (recommended) or split it, each option a
+    `fix now`.
+  - The step's record is `state.json`'s `refactor`, not `appended_phases`.
+  - A run whose loop tail began on an older plugin is not counted.
+- **The code-writer's dispatch** says that a file it creates stays within the limit. It is
+  guidance, not a gate.
+- **The labeller was checked, and nothing changes there.** A split phase's code-writer rows keep
+  their kinds, `first` and `gate-fix`, and its id stays out of `appended_phases`, which the
+  labeller reads as rework. So the labeller's version stays where it is.
+- **Docs:** `run-loop.md` § After the last phase, `project-contract.md` § Refactor, `preflight.md`
+  § Notes on the refactor check, `agent-dispatch.md`, and `runner-state.md`. `close-out.md` names
+  the driver's decision, and names a picked option whose line opens `Fix now:` among the `fix now`
+  rulings.
+- **Not done: `/dev:refactor`,** which is card 2. Until it ships, the plan refusal's fix names a
+  skill that does not exist yet. The driver still refuses a fresh run on a plan with no phases
+  (`RunLoop.preflight`), which card 2 has to meet.
+
 ## 2026-12-13 — A document Pilot reads names a thing of its project by its link (v0.10.153, AIWF-301)
 
 From PilotApp's slice 081, in production since 2026-12-13, every worker's brief carries the line

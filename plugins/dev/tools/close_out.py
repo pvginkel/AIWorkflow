@@ -4092,7 +4092,12 @@ def run_header(state: dict, slice_dir: Path | str | None = None) -> str:
         bits.append(f"{start} → {end}" if end else start)
     known = list(state.get("known_phases") or [])
     if known:
-        appended = [p for p in state.get("appended_phases") or [] if p in known]
+        # the run's split phases are appended too, kept apart from
+        # `appended_phases` in the split step's record (`refactor`)
+        split = state.get("refactor") if isinstance(state.get("refactor"),
+                                                    dict) else {}
+        appended = [p for p in [*(state.get("appended_phases") or []),
+                                *(split.get("phases") or {})] if p in known]
         phrase = _plural(len(known), "phase")
         if appended:
             phrase += (f" ({len(known) - len(appended)} planned, "

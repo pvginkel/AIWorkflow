@@ -58,7 +58,8 @@ What a timing is, by the rulings it follows (t24, AIWF-196):
   first sweep and the first consult, the test, doc and wrap-up steps, the
   fixes step (its launcher lists it pending, D2), the first slice review,
   and the plan's first write
-  and review; false for an appended phase's steps (`appended_phases`; on a
+  and review; false for an appended phase's steps (`appended_phases` and
+  the split step's `refactor`; on a
   state with none, the phases whose first row follows the run's first
   phase-less one) and for any repeat round.
 - `key` `<spec-repo-folder>/<slice-folder>/<run|plan>/<code>`, unique in the
@@ -178,13 +179,16 @@ class _Steps:
 
 
 def appended_phases(state: dict, rows: list[dict]) -> set[str]:
-    """The phases the run gained after it began: `appended_phases`, or, on a
-    state from before it was kept, the phases whose first row follows the
-    run's first row of no phase (a sweep, a completion consult, the test
-    phase), the point an appended phase can come from."""
+    """The phases the run gained after it began: `appended_phases` and the
+    split step's (`refactor`), or, on a state from before it was kept, the
+    phases whose first row follows the run's first row of no phase (a sweep,
+    a completion consult, the test phase), the point an appended phase can
+    come from."""
     kept = state.get("appended_phases")
     if isinstance(kept, list):
-        return {str(p) for p in kept}
+        split = state.get("refactor") if isinstance(state.get("refactor"),
+                                                    dict) else {}
+        return {str(p) for p in [*kept, *(split.get("phases") or {})]}
     first_tail = next((i for i, r in enumerate(rows)
                        if _phase(r) is None
                        and r.get("role") in ("sweep", "consult", "test-agent")),

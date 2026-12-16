@@ -16,7 +16,11 @@ and on the merge base — then goes to the test-fixer and, where it hands the
 red back, to a fresh executor fix round, capped) → gate-checked merge → the
 driver stamps `✅ DONE <date>` on the phase heading. Only the driver stamps.
 
-After the last phase the driver runs the loop-tail gate sweep — `kc project
+After the plan's last phase the driver splits what the run grew, once: the
+refactor check (refactor_check.py) counts the files the stage repo's
+`[refactor]` table holds, each Target holding one gets a split phase run like
+any phase, and a file the count after them still finds is a decision in the
+close-out report. Then it runs the loop-tail gate sweep — `kc project
 lint` + `build` + `test`, per component, across every touched repo with a kc
 manifest — and the commit-stamped report rides the loop-tail dispatches as
 deterministic fact, under one principle: a branch whose gates are red is not
@@ -218,6 +222,7 @@ import labeller_tools  # noqa: E402
 import long_run  # noqa: E402
 import pilot_progress  # noqa: E402
 import project_config  # noqa: E402
+import refactor_check  # noqa: E402
 from close_out import (  # noqa: E402
     ReportError,
     _join,
@@ -3963,6 +3968,68 @@ def pushing_after(push):
     push()
 
 
+def phase_ids_after(phases: list["Phase"], taken: set[str], n: int) -> list[str]:
+    """`n` ids for phases the driver appends: each the number after the
+    plan's highest, skipping one the plan or `taken` already holds."""
+    held = {p.id for p in phases} | set(taken)
+    top = max((int(m.group(0)) for p in phases
+               if (m := re.match(r"\d+", p.id))), default=0)
+    ids = []
+    for _ in range(n):
+        top += 1
+        while str(top) in held:
+            top += 1
+        held.add(str(top))
+        ids.append(str(top))
+    return ids
+
+
+def append_phase_sections(text: str, sections: list[str]) -> str:
+    """The plan `text` with `sections` after its last phase's section and
+    before whatever section follows it."""
+    lines = text.splitlines(keepends=True)
+    last = max((i for i, line in enumerate(lines)
+                if PHASE_RE.match(line)), default=None)
+    at = len(lines)
+    if last is not None:
+        at = next((i for i in range(last + 1, len(lines))
+                   if SECTION_HEADING_RE.match(lines[i])), len(lines))
+    head = "".join(lines[:at]).rstrip("\n") + "\n\n"
+    tail = "".join(lines[at:])
+    return head + "\n".join(sections) + ("\n" + tail if tail else "")
+
+
+# -- the split step: what the run grew, split before the loop tail ------------
+
+# A refactor-check finding as state.json's `refactor` keeps it.
+FINDING_KEYS = ("repo", "path", "kind", "value", "bar")
+
+
+def finding_record(finding: refactor_check.Finding) -> dict:
+    return {key: getattr(finding, key) for key in FINDING_KEYS}
+
+
+def finding_of(record: dict) -> refactor_check.Finding:
+    return refactor_check.Finding(**{key: record[key] for key in FINDING_KEYS})
+
+
+def split_section(pid: str, target: str,
+                  findings: list[refactor_check.Finding]) -> str:
+    """A split phase's section: the refactor check's title for its
+    findings in `target`, its `Target:` line, and the check's text — the
+    findings and their brief."""
+    return (f"### P{pid} — {refactor_check.phase_title(target, findings)}\n\n"
+            f"Target: {target}\n\n{refactor_check.phase_text(findings)}\n")
+
+
+# The labels of the decision on a file left over the limit: every planning
+# meets the refusal, which says so, and the recommended waiver is one edit to
+# `.aiworkflowrc` (`repo` is added per entry: the stage repo, whose table
+# holds the spec pages too). Its words are the check's (`left_over`).
+LEFT_OVER_LABELS = {"trigger": "normal-use", "impact": "broken",
+                    "signal": "loud", "fix": "one-edit", "area": "plain"}
+
+
 # ---------------------------------------------------------------------------
 # Dispatch prompts. Role contracts live in the agent definitions; prompts
 # carry only instance data. Consults run bare, so their prompt is the
@@ -4002,6 +4069,16 @@ When done:
 PHILOSOPHY_LINE = """
 This project's change-discipline doc is {philosophy} — its rules bind this
 work.
+"""
+
+# Carried by every code-writer dispatch while the stage repo's `.aiworkflowrc`
+# sets a `[refactor]` table, read at the dispatch (`_limit_line`). Guidance
+# for the files the writer creates: nothing fails a phase over it, and a file
+# that lands over the limit anyway is the split step's (`_split_step`).
+LIMIT_LINE = """
+A file you create stays within {max_lines:,} lines, this project's line limit
+(`.aiworkflowrc`'s `[refactor]` table): where one would run longer, write it
+as two or more along its seams.
 """
 
 # Carried by every dispatch: where the slice's close-out report is and that
@@ -6641,7 +6718,9 @@ class RunLoop:
         never holds up the run."""
         try:
             records = self._run_records()
-            size = plan_size(self.slice_dir, self.state.get("appended_phases"))
+            size = plan_size(self.slice_dir,
+                             [*(self.state.get("appended_phases") or ()),
+                              *self._split_ids()])
             keep_slice_facts(records, self.slice_dir,
                              slice_card_and_title(self.slice_dir),
                              if_absent={"plan": size} if size else None)
@@ -7841,12 +7920,16 @@ class RunLoop:
     def _track_phases(self, phases: list[Phase]) -> None:
         known = [p.id for p in phases]
         if known != self.state.get("known_phases"):
+            split = self._split_ids()
             fresh = [pid for pid in known
-                     if pid not in self.state.get("known_phases", [])]
+                     if pid not in self.state.get("known_phases", [])
+                     and pid not in split]
             if fresh and self.state.get("known_phases"):
                 # Phases the plan gained after the run started — appended
                 # by a consult, the test phase, or the operator; the
-                # close-out header reads planned vs appended off this.
+                # close-out header reads planned vs appended off this. A
+                # split phase is the split step's record instead
+                # (`refactor`): a phase here is rework to the labeller.
                 self.log(f"new phase(s) in the plan: {', '.join(fresh)}")
                 self.state.setdefault("appended_phases", []).extend(fresh)
             self.state["known_phases"] = known
@@ -10142,9 +10225,11 @@ class RunLoop:
     def _pointers(self, target: ResolvedTarget, phase_id: str) -> str:
         """What every executor dispatch carries at its tail: the close-out
         report's path and tool, the project's change-discipline doc, plus the
-        gate waiver and the skills the phase names where they apply."""
+        gate waiver, the project's line limit and the skills the phase names
+        where they apply."""
         return (self._gate_waived_note(target) + self._philosophy_line()
-                + self._skill_line(phase_id) + self._close_out_line())
+                + self._limit_line() + self._skill_line(phase_id)
+                + self._close_out_line())
 
     def _close_out_line(self, *, relabel: bool = False) -> str:
         """CLOSE_OUT_LINE; `relabel` offers that verb too — the reviewer's
@@ -10216,6 +10301,17 @@ class RunLoop:
         if not self.cfg.design_philosophy:
             return ""
         return PHILOSOPHY_LINE.format(philosophy=self.cfg.design_philosophy)
+
+    def _limit_line(self) -> str:
+        """LIMIT_LINE with the stage repo's `[refactor]` limit, read from its
+        `.aiworkflowrc` at this dispatch — empty where it sets no table, or
+        where the file does not load: guidance is never a stop, and the
+        split step bails on a file it cannot read."""
+        try:
+            table = project_config.load(self.repo_root).refactor
+        except project_config.ConfigError:
+            return ""
+        return LIMIT_LINE.format(max_lines=table.max_lines) if table else ""
 
     def _gate_hint(self, target: ResolvedTarget, merge_base: str) -> str:
         """What the driver's gate will run once the code-writer's round hands
@@ -11818,6 +11914,242 @@ class RunLoop:
                            for b in given.get("breaks") or ()]}
         self._save_state()
 
+    # -- the split step --------------------------------------------------------
+    #
+    # Once per run, once the plan's last phase has merged and before the
+    # loop-tail sweep, the refactor check (refactor_check.py) counts every
+    # file the stage repo's `[refactor]` table holds, and each Target holding
+    # a finding gets a split phase, run like any phase and read by the slice
+    # review with the rest. Once the split phases have merged the check counts
+    # again, and each file it still finds is a decision in the close-out
+    # report. The driver acts on findings and the check's own text alone:
+    # what is measured, and how a finding is fixed or waived, is the check's.
+
+    def _split_ids(self) -> set[str]:
+        """The ids of the split phases the run appended (state.json's
+        `refactor`)."""
+        rf = self.state.get("refactor")
+        phases = rf.get("phases") if isinstance(rf, dict) else None
+        return set(phases) if isinstance(phases, dict) else set()
+
+    def _split_step(self) -> bool:
+        """The split step, at the loop's turn after `_run_phases`: True →
+        loop again, split phases appended and not run yet.
+
+        The first time — the plan's last phase merged, no sweep run — the
+        check counts (`_refactor_count`), and each Target holding a finding
+        gets one phase (`_plan_split`), on state.json's `refactor` first and
+        then appended and committed (`_append_split_sections`), so a run
+        killed in between appends it on resume. It spends no generation and
+        is no `appended_phases` entry. Once every split phase has merged the
+        check counts again, once, and every file it finds is entered in the
+        close-out report (`_report_left_over`) — never a second split phase.
+        With no `[refactor]` table the count finds nothing, and the record
+        says it ran, so the run never counts at its tail. A run whose loop
+        tail began before it counted — begun on a plugin without the step —
+        is not counted: its split would land after its review."""
+        rf = self.state.get("refactor")
+        if not isinstance(rf, dict):
+            rf = {"phases": {}, "left": None}
+            if self.state.get("sweep_runs"):
+                self.log("[refactor] the loop tail began before this run "
+                         "counted, on a plugin without the split step — no "
+                         "count in this run")
+            else:
+                self._plan_split(rf, self._refactor_count(
+                    "after the plan's last phase"))
+            self.state["refactor"] = rf
+            self._save_state()
+        if any(not ph.get("appended") for ph in rf["phases"].values()):
+            self._append_split_sections(rf)
+            return True
+        if rf["phases"] and rf.get("left") is None:
+            left = self._refactor_count("after the split phases")
+            rf["left"] = [{**finding_record(f), "reported": False}
+                          for f in left]
+            self._save_state()
+            self.log("[refactor] counted again after the split phases: "
+                     + (f"{len(left)} file(s) left, each a decision in the "
+                        "close-out report — "
+                        + ", ".join(f"`{f.path}`" for f in left)
+                        if left else "nothing left"))
+        self._report_left_over(rf)
+        return False
+
+    def _refactor_bail(self, when: str, e: Exception) -> Bailout:
+        """A check that cannot count is a stop, never a pass:
+        `protocol_failure`, resumable once the file, the glob or the spec
+        repo is fixed, the resume counting again."""
+        output = getattr(e, "output", "")
+        return Bailout(
+            "protocol_failure",
+            details=f"the refactor check could not count {when}: {e} — fix "
+                    "it, then resume" + (f"\n{output}" if output else ""))
+
+    def _refactor_count(self, when: str) -> list[refactor_check.Finding]:
+        """The refactor check over the stage repo and its spec pages, by its
+        `.aiworkflowrc` as it reads now — the spec repo the slice folder's,
+        which the driver commits in."""
+        try:
+            return refactor_check.check(self.repo_root,
+                                        spec_root=self.spec_root)
+        except (project_config.ConfigError, refactor_check.CheckError) as e:
+            raise self._refactor_bail(when, e) from None
+
+    def _plan_split(self, rf: dict,
+                    findings: list[refactor_check.Finding]) -> None:
+        """One split phase per Target holding a finding, put on the record:
+        its id the number after the plan's highest, its Target, its
+        findings."""
+        if not findings:
+            return
+        try:
+            phases = parse_plan(self.plan_path.read_text())[0]
+        except OSError as e:
+            raise Bailout("plan_unreadable", details=str(e)) from None
+        groups = self._split_targets(findings)
+        fixes = (self.state.get("review") or {}).get("fix_phases") or {}
+        fresh = phase_ids_after(phases, set(fixes) | set(rf["phases"]),
+                                len(groups))
+        for pid, (target, mine) in zip(fresh, groups.items(), strict=True):
+            rf["phases"][pid] = {"target": target,
+                                 "findings": [finding_record(f) for f in mine],
+                                 "appended": False}
+            self.log(f"[refactor] P{pid}: "
+                     f"{refactor_check.phase_title(target, mine)} — "
+                     + ", ".join(f"`{f.path}`" for f in mine))
+
+    def _split_targets(self, findings: list[refactor_check.Finding]
+                       ) -> dict[str, list[refactor_check.Finding]]:
+        """The findings by the Target that fixes them, in the order of each
+        Target's first. A spec page's is the spec repo as a plan names it
+        (`_spec_target`). A repo file's is the component that holds it, as
+        the phase gate maps a diff (`touched_components`, with the
+        `[[component_paths]]` of the stage repo's `.aiworkflowrc` as it
+        reads now): the first in kc's order where several do, `root` where
+        none does."""
+        paths = [f.path for f in findings if f.repo == refactor_check.REPO]
+        owned = self._component_paths_listed(paths) if paths else {}
+        groups: dict[str, list[refactor_check.Finding]] = {}
+        for f in findings:
+            if f.repo == refactor_check.SPEC:
+                target = self._spec_target()
+            else:
+                holders, _ = touched_components(
+                    self.project_dirs, self.repo_root, f.path, "",
+                    owned=owned)
+                target = holders[0] if holders else ROOT_COMPONENT
+            groups.setdefault(target, []).append(f)
+        return groups
+
+    def _component_paths_listed(self, paths: list[str]
+                                ) -> dict[str, set[str]]:
+        """Each component at the repo root that names its paths in the stage
+        repo's `.aiworkflowrc` → which of `paths` those match, as git lists
+        the tree's files (`touched_components`' `owned`)."""
+        try:
+            entries = project_config.load(self.repo_root).component_paths
+        except project_config.ConfigError as e:
+            raise self._refactor_bail("after the plan's last phase",
+                                      e) from None
+        root = self.repo_root.resolve()
+        owned: dict[str, set[str]] = {}
+        for component, globs in entries:
+            cwd = self.project_dirs.get(component)
+            if cwd is None or Path(cwd).resolve() != root:
+                continue
+            listed = self.git("ls-files", "-z", "--", *glob_pathspecs(globs),
+                              root=self.repo_root)
+            owned[component] = set(paths) & set(listed.split("\0"))
+        return owned
+
+    def _spec_target(self) -> str:
+        """The spec repo as a plan's `Target:` names it: its path from the
+        stage repo, `../<SpecRepo>`."""
+        rel = os.path.relpath(self.spec_root, self.repo_root.resolve())
+        return rel if rel.startswith("../") else str(self.spec_root)
+
+    def _append_split_sections(self, rf: dict) -> None:
+        """Every split phase on record and not yet in the plan, appended
+        after the plan's last phase section and committed in the spec repo
+        on its base, as a review's fix phases are."""
+        pending = [(pid, ph) for pid, ph in rf["phases"].items()
+                   if not ph.get("appended")]
+        try:
+            text = self.plan_path.read_text()
+        except OSError as e:
+            raise Bailout("plan_unreadable", details=str(e)) from None
+        present = {p.id for p in parse_plan(text)[0]}
+        sections = [split_section(pid, ph["target"],
+                                  [finding_of(d) for d in ph["findings"]])
+                    for pid, ph in pending if pid not in present]
+        if sections:
+            self.plan_path.write_text(append_phase_sections(text, sections))
+            self._assert_spec_on_base()
+            self.specs_git("add", str(self.plan_path))
+            ids = ", ".join(f"P{pid}" for pid, _ in pending)
+            self.specs_git("commit", "-m",
+                           f"slice {self.slice_num}: append split phases "
+                           f"{ids} for the refactor check's findings")
+            self.log(f"appended split phase(s) {ids} to the plan")
+            self._push_spec()
+        for _, ph in pending:
+            ph["appended"] = True
+        self._save_state()
+
+    @staticmethod
+    def _split_phase_of(rf: dict, finding: refactor_check.Finding
+                        ) -> str | None:
+        """The split phase whose findings held `finding`'s file; None where
+        none did — a file a split made."""
+        return next((pid for pid, ph in rf["phases"].items()
+                     if any(d.get("repo") == finding.repo
+                            and d.get("path") == finding.path
+                            for d in ph.get("findings") or ())), None)
+
+    def _report_left_over(self, rf: dict) -> None:
+        """Each file the count after the split phases found, entered in the
+        close-out report as the check's decision for the operator
+        (`refactor_check.left_over`) — each option a `fix now` the fixes
+        pass makes. Marked on the record once written, and looked for
+        by its headline first, so neither a resume nor a crash between the
+        two enters a file twice."""
+        for item in rf.get("left") or ():
+            if item.get("reported"):
+                continue
+            finding = finding_of(item)
+            decision = refactor_check.left_over(finding)
+            headline = decision.headline
+            try:
+                found = find_by_headline(self.slice_dir, "decision", headline)
+            except ReportError as e:
+                self.log(f"close-out not searched for {headline!r} ({e})")
+                found = None
+            if found is None:
+                pid = self._split_phase_of(rf, finding)
+                phase, record = (
+                    (f"the split phase P{pid}", f"P{pid}'s done-record")
+                    if pid else
+                    ("the split phases " + _join([f"P{p}" for p in
+                                                  rf["phases"]]),
+                     "their done-records"))
+                self._report(
+                    "decision", headline,
+                    f"After {phase} the count still finds it: "
+                    f"{refactor_check.describe(finding)}. The driver counted "
+                    "again once the split phases had merged, and appends no "
+                    f"second split phase.\n\n{decision.why} Its reason, where "
+                    f"it gave one, is in {record} in `plan.md`.",
+                    consequence=decision.consequence,
+                    provenance="witnessed — the driver's count after the "
+                               "split phases, by `.aiworkflowrc`'s "
+                               "`[refactor]` table",
+                    labels={**LEFT_OVER_LABELS, "repo": self.repo_root.name},
+                    options=decision.options,
+                    recommend=decision.recommend)
+            item["reported"] = True
+            self._save_state()
+
     # -- the slice review (AIWF-290) -------------------------------------------
     #
     # One review of the whole slice at the loop's tail, in place of one per
@@ -12326,15 +12658,9 @@ class RunLoop:
             phases = parse_plan(self.plan_path.read_text())[0]
         except OSError as e:
             raise Bailout("plan_unreadable", details=str(e)) from None
-        taken = {p.id for p in phases} | set(rv["fix_phases"])
-        top = max((int(m.group(0)) for p in phases
-                   if (m := re.match(r"\d+", p.id))), default=0)
-        for target, ids in routes.items():
-            top += 1
-            while str(top) in taken:
-                top += 1
-            taken.add(str(top))
-            rv["fix_phases"][str(top)] = {
+        fresh = phase_ids_after(phases, set(rv["fix_phases"]), len(routes))
+        for pid, (target, ids) in zip(fresh, routes.items(), strict=True):
+            rv["fix_phases"][pid] = {
                 "review": n, "cycle": rv["cycle"], "round": k,
                 "target": target, "ids": list(ids),
                 "broadcast": list(broadcast), "appended": False}
@@ -12358,17 +12684,7 @@ class RunLoop:
         sections = [self._fix_section(pid, fix, text, phases)
                     for pid, fix in pending if pid not in present]
         if sections:
-            lines = text.splitlines(keepends=True)
-            last = max((i for i, line in enumerate(lines)
-                        if PHASE_RE.match(line)), default=None)
-            at = len(lines)
-            if last is not None:
-                at = next((i for i in range(last + 1, len(lines))
-                           if SECTION_HEADING_RE.match(lines[i])), len(lines))
-            head = "".join(lines[:at]).rstrip("\n") + "\n\n"
-            tail = "".join(lines[at:])
-            self.plan_path.write_text(
-                head + "\n".join(sections) + ("\n" + tail if tail else ""))
+            self.plan_path.write_text(append_phase_sections(text, sections))
             self._assert_spec_on_base()
             self.specs_git("add", str(self.plan_path))
             ids = ", ".join(f"P{pid}" for pid, _ in pending)
@@ -12553,17 +12869,21 @@ class RunLoop:
     def _report(self, section: str, headline: str, body: str,
                 consequence: str, provenance: str | None = None,
                 proposal: str | None = None,
-                labels: dict | None = None) -> str | None:
+                labels: dict | None = None, options=None,
+                recommend: str | None = None) -> str | None:
         """The driver's own close-out entries — deterministic events the
         operator should see without reading the log, each with the stock
         consequence line its event carries; `labels` where the kind is one
-        the tool does not label itself. A report an agent removed is
-        logged, never a bail: the run's outcome does not hang on its
-        narrative. Returns the entry's id, None when it was not written."""
+        the tool does not label itself, or where the driver knows better;
+        a decision's `options` and the one it `recommend`s. A report an
+        agent removed is logged, never a bail: the run's outcome does not
+        hang on its narrative. Returns the entry's id, None when it was not
+        written."""
         try:
             eid = append_entry(self.slice_dir, section, headline, body,
                                consequence=consequence, provenance=provenance,
-                               proposal=proposal, labels=labels)
+                               proposal=proposal, labels=labels,
+                               options=options, recommend=recommend)
         except ReportError as e:
             self.log(f"close-out entry not written ({e}): {headline}")
             return None
@@ -17574,6 +17894,11 @@ class RunLoop:
                 self._review_state()
                 while True:
                     self._run_phases()
+                    # What the run grew is split before the loop tail reads
+                    # it, once: its split phases loop like any phase.
+                    if self._split_step():
+                        resume_at = None
+                        continue
                     # The slice review before the consult; one a red sweep
                     # held back runs once the consult judged that red.
                     if self._slice_review():

@@ -3334,6 +3334,14 @@ def test_run_header_says_what_the_wrap_up_did():
     assert text.endswith("· 1 test round · wrap-up landed")
 
 
+def test_run_header_counts_the_split_phases_among_the_appended():
+    """The split step's phases are kept apart from `appended_phases`, in
+    its record, and are appended all the same."""
+    state = dict(STATE, known_phases=[*STATE["known_phases"], "12"],
+                 refactor={"phases": {"12": {"target": "app"}}, "left": []})
+    assert "12 phases (8 planned, P9, P10, P11, P12 appended)" \
+        in close_out.run_header(state)
+
 def test_the_route_follows_the_repositories_the_state_names():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir = make_slice(tmp)

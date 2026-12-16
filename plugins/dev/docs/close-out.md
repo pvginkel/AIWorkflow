@@ -431,7 +431,10 @@ invariants).
   first time it takes effect ([run-loop.md](run-loop.md)), and a scratch clone the driver left for a
   `github:` Target. Two are defects, each a suite's, with labels the driver fixes and a `card:`
   proposal: a sweep's red the test-fixer did not settle, and a phase gate's red older than the
-  phase ([run-loop.md](run-loop.md) § The per-phase round). **Each loop renders when it stops, for
+  phase ([run-loop.md](run-loop.md) § The per-phase round). One is a decision, with labels the
+  driver fixes, its two options and the one it recommends: a file the run's split phases left
+  over the project's line limit, excluded from the table or split ([run-loop.md](run-loop.md)
+  § After the last phase). **Each loop renders when it stops, for
   whatever reason, and when it
   completes**, and the driver once more before it dispatches the doc phase, so that a run that
   stalls there leaves a report that can be read, and once after the wrap-up. The run header is
@@ -557,8 +560,9 @@ there is one), which closes the entry, and closes the report.
   fix are one card. Actions the operator wants carded go together, on one card in their action
   queue: a list they work from, not a card each.
 - **`fix now`** — marked here, made by the run's fixes pass. Which rulings are one is yours to
-  read: an assent to a proposal that opens `fix now:`, an assent to a request for the operator's
-  word, whose section writes the edit out, or the operator's own words asking for the fix. Mark
+  read: an assent to a proposal that opens `fix now:`, a decision's option picked whose line opens
+  `Fix now:`, an assent to a request for the operator's word, whose section writes the edit out,
+  or the operator's own words asking for the fix. Mark
   each, `close_out.py fix-now <id> --by run-slice`, with `--change "<their words>"` where their
   words say the change and the proposal does not. It refuses an entry with no ruling, and one
   struck or carried out. A request for the operator's word whose ruling Pilot chose is made on

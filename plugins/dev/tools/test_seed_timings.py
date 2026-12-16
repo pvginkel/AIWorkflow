@@ -280,6 +280,13 @@ def test_ended_at_is_the_last_rows_ts_with_its_offset_naive_taken_as_utc():
                for t in timings.values())
 
 
+def test_the_split_steps_phases_are_appended_phases():
+    """Kept apart from `appended_phases` in the split step's record, and
+    gained after the run began all the same."""
+    state = {"appended_phases": ["3"], "refactor": {"phases": {"4": {}}}}
+    assert st.appended_phases(state, []) == {"3", "4"}
+    assert st.appended_phases({"appended_phases": []}, []) == set()
+
 def test_listed_ahead_for_the_seeded_list_not_a_repeat_or_an_appended_phase():
     timings = alpha()
 

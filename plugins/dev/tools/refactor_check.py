@@ -9,9 +9,9 @@ findings and never counts for itself, so a new kind of finding comes in here
 and changes no caller.
 
 A finding is a file, the kind of problem, the measured value and the bar it
-is over. A kind carries its own brief, the phase text a writer fixes its
-findings by, and what the operator may rule for a finding a writer left as it
-is. There is one kind:
+is over. A kind carries its own text: the phase a writer fixes its findings
+by, with its brief, and the decision the operator is asked for a finding a
+writer left as it was. There is one kind:
 
 - **`file_lines`**, a file over the line limit of the `[refactor]` table
   (`project_config.py`): a tracked file its `paths` match and its `exclude`
@@ -109,18 +109,53 @@ def _lines_waiver(finding: Finding) -> str:
 
 
 @dataclass(frozen=True)
+class Decision:
+    """The operator's decision on a finding a writer left as it was: its
+    `headline`, the question; `why`, the recommendation and its ground;
+    `consequence`, what is met while it stands; `options`, each a label and
+    its line, a `fix now` the run's fixes pass makes once ruled; and the
+    option it `recommend`s."""
+
+    headline: str
+    why: str
+    consequence: str
+    options: list[tuple[str, str]]
+    recommend: str
+
+
+def _lines_left_over(finding: Finding) -> Decision:
+    where = "the spec repo's " if finding.repo == SPEC else ""
+    keep, split = "Exclude it", "Split it"
+    return Decision(
+        headline=(f"Exclude {where}`{finding.path}` from the line limit, or "
+                  f"split it?"),
+        why=("Excluding it is recommended. The writer that read the file left "
+             "it over the limit, which the split brief allows only for a file "
+             "that is one unit and should stay whole."),
+        consequence=("preflight refuses every planning of this project on the "
+                     "file until it is split or the `[refactor]` table no "
+                     "longer holds it."),
+        options=[(keep, f"Fix now: {_lines_waiver(finding)}. The file stays "
+                        f"whole, and the check no longer counts it."),
+                 (split, "Fix now: the fixes pass splits it under the split "
+                         "brief, gated, with no review of the split.")],
+        recommend=keep)
+
+
+@dataclass(frozen=True)
 class Kind:
     """A kind of finding, with what its callers need of it: `noun`, the
     findings it lists; `title`, the phase that fixes them; `brief`, that
     phase's instructions; `waiver`, the change to the table that stops
-    holding one finding to its bar, offered to the operator against the fix
-    where a writer left the finding as it was."""
+    holding one finding to its bar; `left_over`, the operator's decision on
+    a finding a writer left as it was."""
 
     name: str
     noun: str
     title: str
     brief: Callable[[int], list[str]]
     waiver: Callable[[Finding], str]
+    left_over: Callable[[Finding], Decision]
 
 
 KINDS = {
@@ -130,6 +165,7 @@ KINDS = {
         title="Split the files over {bar:,} lines in {target}",
         brief=_lines_brief,
         waiver=_lines_waiver,
+        left_over=_lines_left_over,
     ),
 }
 
@@ -167,6 +203,12 @@ def phase_text(findings: list[Finding]) -> str:
 def waiver(finding: Finding) -> str:
     """The change to the table that stops holding `finding` to its bar."""
     return KINDS[finding.kind].waiver(finding)
+
+
+def left_over(finding: Finding) -> Decision:
+    """The operator's decision on `finding`, which a writer left as it was
+    after the phase that was to fix it."""
+    return KINDS[finding.kind].left_over(finding)
 
 
 def _git_files(root: Path, include: tuple[str, ...], exclude: tuple[str, ...],

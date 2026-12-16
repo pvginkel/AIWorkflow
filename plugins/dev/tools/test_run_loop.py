@@ -2457,13 +2457,19 @@ def test_a_phase_aiworkflowrc_that_does_not_load_gives_its_gate_no_component_pat
         (loop.repo_root / ".aiworkflowrc").write_text(broken)
 
     def mends(loop):
-        (loop.repo_root / ".aiworkflowrc").write_text(ARCH_RC)
+        # at the phase's stamp, mended before the split step reads the file
+        stamp = loop._stamp_done
+
+        def stamp_and_mend(phase_id):
+            stamp(phase_id)
+            (loop.repo_root / ".aiworkflowrc").write_text(ARCH_RC)
+        loop._stamp_done = stamp_and_mend
 
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo, r, code = touched_gate_run(
-            tmp, [(*V["exec_done"], breaks), (*V["review_signoff"], mends),
-                  *TAIL], [0], [ARCH_YAML], target="git-sync",
-            components=dockerimages_components, config=ARCH_RC)
+            tmp, [(*V["exec_done"], breaks), V["review_signoff"], *TAIL],
+            [0], [ARCH_YAML], target="git-sync",
+            components=dockerimages_components, config=ARCH_RC, setup=mends)
         assert code == 0 and not r.script
         # git-sync holds the file, and architecture, naming no paths now, is
         # not gated for a file a deeper component holds
@@ -14351,13 +14357,14 @@ def test_a_phase_that_switches_push_off_lands_the_docs_locally_and_pushes_nothin
             in (slice_dir / "log.txt").read_text()
 
 
-def test_a_phase_that_breaks_the_config_bails_at_the_push_check_and_resumes():
-    """Not the exit 2 a config broken before the run gives: the slice's own
-    phase broke it, so fixing the file and resuming is the way out."""
+def test_a_config_broken_mid_run_bails_at_the_push_check_and_resumes():
+    """Not the exit 2 a config broken before the run gives: the run's own
+    work broke it — here after the split step read it, which a phase's
+    break stops first — so fixing the file and resuming is the way out."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         broken = rc() + "[push]\nenable = false\n"
-        script = [(*V["exec_done"], rewrites_rc(broken)), V["review_signoff"],
+        script = [V["exec_done"], (*V["review_signoff"], rewrites_rc(broken)),
                   V["consult_complete"], V["test_clean"]]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         assert run_to_exit(r) == 3
@@ -24865,6 +24872,335 @@ def test_a_reader_that_raises_leaves_no_count_and_every_outcome_recorded():
         [entry] = load_state(slice_dir)["phases"]["1"]["gate_projects"]
         assert entry["outcome"] == "green" and "test_counts" not in entry
 
+
+
+# -- the split step: what the run grew, split before the loop tail ------------
+#
+# Once the plan's last phase has merged, the refactor check counts the files
+# the stage repo's `[refactor]` table holds; each Target holding one gets a
+# split phase, and once those merged the check counts again: a file still a
+# finding is a decision for the operator. The check is faked (`counting`)
+# but where a test says otherwise: it has its own suite.
+
+Finding = run_loop.refactor_check.Finding
+
+
+def over(path, value=1512, repo="repo", bar=1000):
+    """A finding of the refactor check: `path` over the line limit."""
+    return Finding(repo=repo, path=path, kind="file_lines", value=value,
+                   bar=bar)
+
+
+def counting(*answers):
+    """`refactor_check.check`, faked: each call takes the next answer — the
+    findings, or an exception it raises — and finds nothing once they are
+    spent; `calls` holds each call's (root, spec_root)."""
+    queue = list(answers)
+
+    def check(root, *, spec_root=None):
+        check.calls.append((Path(root), spec_root))
+        answer = queue.pop(0) if queue else []
+        if isinstance(answer, BaseException):
+            raise answer
+        return list(answer)
+    check.calls = []
+    return check
+
+
+LIMIT_RC = rc() + '[refactor]\nmax_lines = 1000\npaths = ["**/*.py"]\n'
+
+
+def spawn_kinds(loop):
+    """Each dispatch's (role, phase, kind), as `_spawn` is given them."""
+    kinds = []
+    spawn = loop._spawn
+
+    def spy(role, prompt, cwd, verdict_path, phase_id, round_, **kw):
+        kinds.append((role, phase_id, kw.get("kind")))
+        return spawn(role, prompt, cwd, verdict_path, phase_id, round_, **kw)
+    loop._spawn = spy
+    return kinds
+
+
+def test_with_no_refactor_table_a_run_counts_nothing_and_tells_no_limit():
+    """The real check, over a config with no `[refactor]` table: nothing is
+    appended, nothing logged, no writer told a limit — and the record says
+    the step ran, so it never counts later in the run."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
+                                     *TAIL], repo_root=repo)
+        assert run_to_exit(r) == 0 and not r.script
+        state = load_state(slice_dir)
+        assert state["refactor"] == {"phases": {}, "left": None}
+        assert state["known_phases"] == ["1"]
+        assert state["appended_phases"] == []
+        assert not any("split" in " ".join(c) for c in r.fake_git.specs_ops())
+        assert "[refactor]" not in (slice_dir / "log.txt").read_text()
+        assert all("line limit" not in p for _, p in r.prompts)
+
+
+def test_the_files_over_the_limit_get_a_split_phase_per_target():
+    """One phase per Target holding a finding, at the plan's end, from the
+    check's own title and text: a repo file's Target is the component that
+    holds it, as the gate maps a diff, and a spec page's the spec repo as a
+    plan names it. Committed in the spec repo, it spends no generation and
+    is no `appended_phases` entry; it runs like any phase, on the code-writer's
+    first-round contract, and the slice review reads it with the rest."""
+    found = [over("README.md"), over("frontend/App.tsx", 1210),
+             over("frontend/big.ts", 1050),
+             over("design/database.md", 2400, repo="spec")]
+    check = counting(found)
+    with tempfile.TemporaryDirectory() as tmp, \
+            patched(run_loop.refactor_check, check=check), \
+            patched(run_loop, load_project_dirs=split_components):
+        slice_dir, repo = make_slice(
+            tmp, phases=[("1", "First phase", "frontend")])
+        r = ScriptedLoop(slice_dir, [V["exec_done"]] * 4
+                         + [V["review_signoff"], *TAIL], repo_root=repo)
+        kinds = spawn_kinds(r)
+        assert run_to_exit(r) == 0 and not r.script
+        specs = (Path(tmp) / "specs").resolve()
+        assert check.calls == [(repo, specs), (repo, specs)]
+        state = load_state(slice_dir)
+        targets = {"2": ("root", found[:1]), "3": ("frontend", found[1:3]),
+                   "4": ("../specs", found[3:])}
+        assert state["refactor"] == {
+            "phases": {pid: {"target": target,
+                             "findings": [run_loop.finding_record(f)
+                                          for f in mine],
+                             "appended": True}
+                       for pid, (target, mine) in targets.items()},
+            "left": []}
+        plan = (slice_dir / "plan.md").read_text()
+        for pid, (target, mine) in targets.items():
+            section = run_loop.phase_section_text(plan, pid)
+            assert section.startswith(
+                f"### P{pid} — Split the files over 1,000 lines in {target}"
+                " ✅ DONE")
+            assert f"Target: {target}" in section
+            assert run_loop.refactor_check.phase_text(mine) in section
+        assert plan.index("### P1") < plan.index("### P2") \
+            < plan.index("### P3") < plan.index("### P4")
+        assert any(c[2] == "commit" and "append split phases P2, P3, P4 for "
+                   "the refactor check's findings" in c[-1]
+                   for c in r.fake_git.specs_ops())
+        assert "appended split phase(s) P2, P3, P4 to the plan" \
+            in (slice_dir / "log.txt").read_text()
+        assert state["generation"] == 0
+        assert state["appended_phases"] == []
+        assert state["known_phases"] == ["1", "2", "3", "4"]
+        assert all(state["phases"][pid]["status"] == "merged"
+                   for pid in targets)
+        assert ("code-writer", "3", "first") in kinds
+        writers = [p for role, p in r.prompts if role == "code-writer"]
+        assert flat(writers[2]).startswith(
+            "Execute phase P3 of slice 074_test_slice: implement exactly "
+            "that phase. Its Target is frontend;")
+        # before the loop tail: every split phase ran before the sweep, and
+        # the one review read them all
+        assert [role for role, *_ in r.spawned] == [
+            "code-writer"] * 4 + ["code-reviewer", "consult", "test-agent",
+                                  "doc-writer"]
+        assert state["review"]["reviewed"] == ["1", "2", "3", "4"]
+        steps = [s["code"] for s in state["progress"]]
+        assert steps.index("P4.code") < steps.index("sweep")
+        p3 = next(s for s in state["progress"] if s["code"] == "P3.code")
+        assert (p3["label"], p3["kind"]) == (
+            "P3 · Split the files over 1,000 lines in frontend",
+            "code-writer")
+        assert "4 phases (1 planned, P2, P3, P4 appended)" \
+            in close_out.run_header(state)
+
+
+def test_a_file_the_split_phases_left_over_is_a_decision_for_the_operator():
+    """The count after the split phases appends no second phase: each file
+    it still finds is one decision in the close-out report, written by the
+    driver — exclude it, the check's own waiver, or split it — routed to the
+    operator, either answer a `fix now` for the fixes pass."""
+    big, page = over("src/big.py"), over("design/database.md", 2400,
+                                         repo="spec")
+    check = counting([big, page], [over("src/big.py", 1100), page])
+    with tempfile.TemporaryDirectory() as tmp, \
+            patched(run_loop.refactor_check, check=check):
+        slice_dir, repo = make_slice(tmp)
+        r = ScriptedLoop(slice_dir, [V["exec_done"]] * 3
+                         + [V["review_signoff"], *TAIL], repo_root=repo)
+        assert run_to_exit(r) == 0 and not r.script
+        assert len(check.calls) == 2
+        state = load_state(slice_dir)
+        assert state["known_phases"] == ["1", "2", "3"]
+        assert state["refactor"]["left"] == [
+            {**run_loop.finding_record(over("src/big.py", 1100)),
+             "reported": True},
+            {**run_loop.finding_record(page), "reported": True}]
+        entries = json.loads(
+            (slice_dir / "close-out.json").read_text())["entries"]
+        assert [(e["id"], e["kind"]) for e in entries] == [
+            ("D1", "decision"), ("D2", "decision")]
+        mine, spec = entries
+        assert mine["headline"] == \
+            "Exclude `src/big.py` from the line limit, or split it?"
+        assert spec["headline"] == ("Exclude the spec repo's "
+                                    "`design/database.md` from the line "
+                                    "limit, or split it?")
+        assert [o["label"] for o in mine["options"]] == ["Exclude it",
+                                                         "Split it"]
+        assert mine["recommend"] == "Exclude it"
+        assert all(o["line"].startswith("Fix now: ") for o in mine["options"])
+        assert ('add `"src/big.py"` to `exclude` in `.aiworkflowrc`\'s '
+                "`[refactor]` table") in mine["options"][0]["line"]
+        assert ("narrow `spec_paths` in `.aiworkflowrc`'s `[refactor]` table "
+                "so that it no longer names `design/database.md`") \
+            in spec["options"][0]["line"]
+        body = flat(" ".join(mine["body"]))
+        assert body.startswith(
+            "After the split phase P2 the count still finds it: `src/big.py`: "
+            "1,100 lines, over the limit of 1,000.")
+        assert "P2's done-record in `plan.md`" in body
+        assert "the split phase P3" in " ".join(spec["body"])
+        assert mine["consequence"] == run_loop.refactor_check.left_over(
+            over("src/big.py", 1100)).consequence
+        assert mine["evidence"] == "witnessed"
+        assert mine["labels"] == {**run_loop.LEFT_OVER_LABELS,
+                                  "repo": repo.name}
+        assert [close_out.route(e, close_out.touched_repos(slice_dir))[0]
+                for e in entries] == ["operator:decision"] * 2
+        assert "counted again after the split phases: 2 file(s) left" \
+            in (slice_dir / "log.txt").read_text()
+
+
+def test_a_resume_neither_appends_the_split_phases_nor_counts_twice():
+    """A run stopped after the split phases went on record — here at their
+    commit — appends no section twice; a resume after the second count
+    neither counts again nor enters its file twice."""
+    check = counting([over("src/big.py")], [over("src/big.py", 1100)])
+    with tempfile.TemporaryDirectory() as tmp, \
+            patched(run_loop.refactor_check, check=check):
+        slice_dir, repo = make_slice(tmp)
+        r = ScriptedLoop(slice_dir, [V["exec_done"]], repo_root=repo)
+        message = ("slice 074: append split phases P2 for the refactor "
+                   "check's findings")
+        r.fake_git.fails.add(("-C", str(slice_dir), "commit", "-m", message))
+        assert run_to_exit(r) == 3
+        state = load_state(slice_dir)
+        assert state["refactor"]["phases"]["2"]["appended"] is False
+        assert len(check.calls) == 1
+
+        r2 = ScriptedLoop(slice_dir, [
+            V["exec_done"], V["review_signoff"],
+            ("consult", {"outcome": "bail", "summary": "stop"})],
+            resume=True, repo_root=repo)
+        assert run_to_exit(r2) == 3 and not r2.script
+        plan = (slice_dir / "plan.md").read_text()
+        assert plan.count("### P2 — Split the files over 1,000 lines") == 1
+        state = load_state(slice_dir)
+        assert state["refactor"]["phases"]["2"]["appended"] is True
+        assert state["appended_phases"] == []
+        assert len(check.calls) == 2
+
+        r3 = ScriptedLoop(slice_dir, TAIL, resume=True, repo_root=repo)
+        assert run_to_exit(r3) == 0 and not r3.script
+        assert len(check.calls) == 2
+        entries = json.loads(
+            (slice_dir / "close-out.json").read_text())["entries"]
+        assert [e["headline"] for e in entries if e["kind"] == "decision"] \
+            == ["Exclude `src/big.py` from the line limit, or split it?"]
+        assert load_state(slice_dir)["known_phases"] == ["1", "2"]
+
+
+def test_a_count_that_cannot_count_bails_and_the_resume_counts_again():
+    """Never a silent pass: a glob git refuses, or a config the run's own
+    phase broke, stops the run `protocol_failure` with what to fix, and the
+    resume counts again."""
+    refused = run_loop.refactor_check.CheckError(
+        "`git ls-files` in /repo refused the globs of `paths` in "
+        "`.aiworkflowrc`'s `[refactor]` table. Fix the glob it names.",
+        "fatal: bad pathspec\n")
+    check = counting(refused)
+    with tempfile.TemporaryDirectory() as tmp, \
+            patched(run_loop.refactor_check, check=check):
+        slice_dir, repo = make_slice(tmp)
+        r = ScriptedLoop(slice_dir, [V["exec_done"]], repo_root=repo)
+        assert run_to_exit(r) == 3
+        bail = json.loads((slice_dir / "bailout.json").read_text())
+        assert bail["reason"] == "protocol_failure"
+        assert bail["details"].startswith(
+            "the refactor check could not count after the plan's last phase: "
+            "`git ls-files` in /repo refused the globs")
+        assert "fix it, then resume\nfatal: bad pathspec" in bail["details"]
+        assert "refactor" not in load_state(slice_dir)
+
+        r2 = ScriptedLoop(slice_dir, [V["review_signoff"], *TAIL],
+                          resume=True, repo_root=repo)
+        assert run_to_exit(r2) == 0 and not r2.script
+        assert len(check.calls) == 2
+    # the real check, over a config the slice's phase broke
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        broken = rc() + "[refactor]\nmax_lines = 0\npaths = [\"*.py\"]\n"
+        r = ScriptedLoop(slice_dir, [(*V["exec_done"], rewrites_rc(broken))],
+                         repo_root=repo)
+        assert run_to_exit(r) == 3
+        bail = json.loads((slice_dir / "bailout.json").read_text())
+        assert bail["reason"] == "protocol_failure"
+        assert "`refactor.max_lines`" in bail["details"]
+        (repo / ".aiworkflowrc").write_text(rc())
+        r2 = ScriptedLoop(slice_dir, [V["review_signoff"], *TAIL],
+                          resume=True, repo_root=repo)
+        assert run_to_exit(r2) == 0 and not r2.script
+        assert load_state(slice_dir)["refactor"] == {"phases": {},
+                                                     "left": None}
+
+
+def test_a_run_whose_tail_began_before_the_step_counts_nothing():
+    """A run begun on a plugin without the split step, resumed past its
+    sweep, has no `refactor` record: a split now would land after its
+    review, so the step does not count."""
+    check = counting([over("src/big.py")])
+    with tempfile.TemporaryDirectory() as tmp, \
+            patched(run_loop.refactor_check, check=check):
+        slice_dir, repo = make_slice(tmp)
+        r = ScriptedLoop(slice_dir, [
+            V["exec_done"], V["review_signoff"],
+            ("consult", {"outcome": "bail", "summary": "stop"})],
+            repo_root=repo)
+        # the old plugin's run, which had no split step
+        with patched(r, _split_step=lambda: False):
+            assert run_to_exit(r) == 3
+        state = load_state(slice_dir)
+        assert "refactor" not in state and state["sweep_runs"] >= 1
+
+        r2 = ScriptedLoop(slice_dir, TAIL, resume=True, repo_root=repo)
+        assert run_to_exit(r2) == 0 and not r2.script
+        assert check.calls == []
+        assert load_state(slice_dir)["refactor"] == {"phases": {},
+                                                     "left": None}
+        assert "[refactor] the loop tail began before this run counted" \
+            in (slice_dir / "log.txt").read_text()
+
+
+def test_the_code_writer_is_told_the_line_limit_read_at_its_dispatch():
+    """Wherever the stage repo's table is on, as it reads at the dispatch:
+    P1's writer adds the table, so P2's writer is told the limit and P1's
+    was not. Only the code-writer is told: it is guidance for what it
+    writes, and no other role writes code in a phase."""
+    check = counting()
+    with tempfile.TemporaryDirectory() as tmp, \
+            patched(run_loop.refactor_check, check=check):
+        slice_dir, repo = make_slice(tmp, phases=[("1", "First"),
+                                                  ("2", "Second")])
+        r = ScriptedLoop(slice_dir, [(*V["exec_done"], rewrites_rc(LIMIT_RC)),
+                                     V["exec_done"], V["review_signoff"],
+                                     *TAIL], repo_root=repo)
+        assert run_to_exit(r) == 0 and not r.script
+        line = run_loop.LIMIT_LINE.format(max_lines=1000)
+        assert "A file you create stays within 1,000 lines" in line
+        first, second = [p for role, p in r.prompts if role == "code-writer"]
+        assert line not in first and line in second
+        assert all(line not in p for role, p in r.prompts
+                   if role != "code-writer")
+        assert len(check.calls) == 1
 
 if __name__ == "__main__":
     _tests = [v for k, v in sorted(globals().items())

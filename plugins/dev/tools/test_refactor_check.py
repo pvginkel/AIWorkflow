@@ -163,6 +163,20 @@ def test_a_waiver_names_the_key_that_stops_holding_the_file():
     assert "narrow `spec_paths`" in refactor_check.waiver(spec_finding)
 
 
+def test_a_finding_left_over_is_a_decision_with_the_waiver_recommended():
+    finding = refactor_check.Finding("repo", "a/table.py", "file_lines", 1200, 1000)
+    decision = refactor_check.left_over(finding)
+    assert decision.headline == \
+        "Exclude `a/table.py` from the line limit, or split it?"
+    assert [label for label, _ in decision.options] == ["Exclude it", "Split it"]
+    assert decision.recommend == "Exclude it"
+    assert all(line.startswith("Fix now: ") for _, line in decision.options)
+    assert refactor_check.waiver(finding) in decision.options[0][1]
+    spec = refactor_check.Finding("spec", "design/x.md", "file_lines", 1200, 1000)
+    assert refactor_check.left_over(spec).headline.startswith(
+        "Exclude the spec repo's `design/x.md`")
+
+
 if __name__ == "__main__":
     _tests = [v for k, v in sorted(globals().items())
               if k.startswith("test_") and callable(v)]
