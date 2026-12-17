@@ -203,10 +203,10 @@ check finds over any of them is a finding, and every kind of finding is treated 
 - **The plugin manages qlty, and a project keeps no `.qlty/`.** Before each count the check
   writes qlty's rule set as `.qlty/qlty.toml` at the repo root and keeps `.qlty/` out of git
   through `.git/info/exclude`. Where git tracks a `.qlty/`, the check cannot count.
-- **qlty comes from the `qlty` toolchain** of KubeCoder's catalog, through `cexec`: the
-  environment's `.kubecoder/config.yaml` selects it with `- use: qlty` under `tools:`. Where the
-  environment runs none, or qlty cannot run, the check cannot count, and preflight fails
-  ([preflight.md](preflight.md) § Notes on the refactor check).
+- **qlty comes with KubeCoder's dev image,** and the check runs it from the PATH. The project
+  selects nothing for it. No version is pinned or checked: qlty floats with the image, at its
+  latest release. Where `qlty` is not on the PATH, or qlty cannot run, the check cannot count,
+  and preflight fails ([preflight.md](preflight.md) § Notes on the refactor check).
 - **`allow`** lets a finding of qlty's stay, since qlty has no exception for one function. It is
   the check's own filter over qlty's findings, a list of entries of two shapes:
   - `{ path = "…", function = "…" }` lets a function stay whole, keyed by its file and its name.

@@ -4,6 +4,25 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-17 — the refactor check runs qlty from the PATH, not through cexec (v0.10.157, AIWF-306)
+
+The operator ruled on 2026-12-16 that qlty belongs in KubeCoder's dev image, kube-coder-dev, not
+in a catalog toolchain, and that it floats there at its latest release: "I generally tend to
+float these type of tools." A KubeCoder slice puts it into the image and removes the catalog's
+`qlty` toolchain. 0.10.156 called qlty through `cexec qlty qlty …` and failed preflight where the
+environment ran no `qlty` tool container, its fix naming `- use: qlty`.
+
+- **The check runs `qlty smells --all --json --no-snippets --quiet` from the PATH,** from the
+  repo root as before, with no `cexec`. It no longer asks `kc env describe` for the pod's tool
+  containers.
+- **Preflight fails where the `[refactor]` table asks for qlty and `qlty` is not on the PATH.**
+  The fix says that the environment's image lacks qlty: `kc env restart` starts the environment
+  on the image's latest build, and where that lacks qlty too, the image is to get it. Nothing
+  names a toolchain. Where qlty cannot run, preflight fails as before.
+- **No qlty version is pinned or checked.** qlty floats with the image.
+- **The suites fake qlty on the PATH,** or hold a PATH with none. `run-loop.md`,
+  `project-contract.md` and `preflight.md` say where qlty comes from.
+
 ## 2026-12-16 — qlty's two smells as kinds of finding inside the refactor check (v0.10.156, AIWF-305)
 
 The plan's card 11 (`docs/research/file-size-plan-2026-12-12.md` § Qlty). The refactor check

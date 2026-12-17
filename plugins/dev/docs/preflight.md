@@ -172,9 +172,9 @@ phase mandatory again. See [`project-contract.md`](project-contract.md) for the 
 - **A check that cannot count fails both** (exit 1), never a silent pass: a glob git refuses, a
   spec repo that is not there to count in, a `.aiworkflowrc` the pull broke. What git said is
   the output. With `qlty = true` there are three more:
-  - **The environment runs no `qlty` tool container.** The fix names the entry to add,
-    `- use: qlty` under `tools:` in the environment's `.kubecoder/config.yaml`, then
-    `kc env restart`.
+  - **`qlty` is not on the PATH.** qlty comes with KubeCoder's dev image, so the fix says
+    that the environment's image lacks it: `kc env restart` starts the environment on the
+    image's latest build, and where that lacks qlty too, the image is to get it.
   - **qlty cannot run:** it exits non-zero, or prints what is not its findings. What it said is
     the output, and the fix is to run it the same way in the repo and read its error.
   - **Git tracks a `.qlty/`,** which the plugin writes itself.

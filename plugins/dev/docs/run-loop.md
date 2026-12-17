@@ -455,7 +455,7 @@ review, not a cost. Then:
       merge it.
   - **A check that cannot count is a stop**, never a pass: a `.aiworkflowrc` the run's own work
     broke, a glob git refuses, no spec repo where `spec_paths` names pages, and with `qlty = true`
-    no `qlty` tool container, a qlty that cannot run, or a tracked `.qlty/`. It bails
+    no `qlty` on the PATH, a qlty that cannot run, or a tracked `.qlty/`. It bails
     `protocol_failure` with the check's fix, and the resume counts again.
   - **Once is once across resumes.** A resume appends no split phase the record holds twice,
     counts again only where the second count has not run, and enters no finding twice. A run whose
