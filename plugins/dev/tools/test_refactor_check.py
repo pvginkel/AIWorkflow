@@ -1,9 +1,9 @@
 """Tests for the refactor check — what in a repo owes a refactor.
 
 The subject is `refactor_check.check` over real git repos in a temporary
-directory, and the text its callers build a phase and an entry from. qlty and
-kc are faked: the module's `_running_tools` and `_run_qlty` are replaced, or
-a fake `kc` or `cexec` stands first on PATH; neither real one is ever run.
+directory, and the text its callers build a phase and an entry from. qlty is
+faked: the module's `_find_qlty` and `_run_qlty` are replaced, or a fake
+`qlty` stands first on PATH, or a PATH holds none; the real one is never run.
 
 Run: `python3 ${CLAUDE_PLUGIN_ROOT}/tools/test_refactor_check.py` or via pytest.
 """
@@ -12,6 +12,7 @@ import contextlib
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -305,16 +306,16 @@ def answered(issues=(), returncode=0, stderr="", stdout=None):
 
 
 @contextlib.contextmanager
-def qlty(answer=(), tools=("python", "qlty")):
-    """`_running_tools` answering `tools`, and `_run_qlty` answering
-    `answer` — the issues, a CompletedProcess, or an exception it raises.
-    Yields the calls: `kc` for each ask of the tools, and the root of each
-    run of qlty."""
+def qlty(answer=(), present=True):
+    """`_find_qlty` finding qlty on the PATH where `present`, and `_run_qlty`
+    answering `answer` — the issues, a CompletedProcess, or an exception it
+    raises. Yields the calls: `which` for each look on the PATH, and the
+    root of each run of qlty."""
     calls = []
 
-    def running():
-        calls.append("kc")
-        return set(tools)
+    def find():
+        calls.append("which")
+        return "/usr/local/bin/qlty" if present else None
 
     def run(root):
         calls.append(Path(root))
@@ -323,12 +324,12 @@ def qlty(answer=(), tools=("python", "qlty")):
         if isinstance(answer, subprocess.CompletedProcess):
             return answer
         return answered(answer)
-    saved = refactor_check._running_tools, refactor_check._run_qlty
-    refactor_check._running_tools, refactor_check._run_qlty = running, run
+    saved = refactor_check._find_qlty, refactor_check._run_qlty
+    refactor_check._find_qlty, refactor_check._run_qlty = find, run
     try:
         yield calls
     finally:
-        refactor_check._running_tools, refactor_check._run_qlty = saved
+        refactor_check._find_qlty, refactor_check._run_qlty = saved
 
 
 def cannot_count(root):
@@ -351,16 +352,18 @@ def fake_tool(bin_dir: Path, name: str, script: str) -> None:
 
 
 @contextlib.contextmanager
-def on_path(bin_dir: Path):
+def on_path(bin_dir: Path, *, alone: bool = False):
+    """`bin_dir` first on PATH, or, `alone`, the whole of it."""
     saved = os.environ["PATH"]
-    os.environ["PATH"] = f"{bin_dir}{os.pathsep}{saved}"
+    os.environ["PATH"] = (str(bin_dir) if alone
+                          else f"{bin_dir}{os.pathsep}{saved}")
     try:
         yield
     finally:
         os.environ["PATH"] = saved
 
 
-def test_with_qlty_off_neither_kc_nor_qlty_is_asked():
+def test_with_qlty_off_qlty_is_neither_looked_for_nor_run():
     with tempfile.TemporaryDirectory() as tmp:
         root = repo(Path(tmp) / "app", {"a.py": 40})
         config(root, '[refactor]\nmax_lines = 20\npaths = ["*.py"]\n'
@@ -371,68 +374,56 @@ def test_with_qlty_off_neither_kc_nor_qlty_is_asked():
         assert not (root / ".qlty").exists()
 
 
-def test_qlty_asked_for_with_no_tool_container_is_an_error_with_its_fix():
+def test_qlty_asked_for_and_not_on_the_path_is_an_error_with_its_fix():
+    """The fix says the image lacks qlty, and names no tool container."""
     with tempfile.TemporaryDirectory() as tmp:
         root = repo(Path(tmp) / "app", {"a.py": 4})
         config(root, QLTY_RC)
-        with qlty(tools={"python"}) as calls:
+        with qlty(AssertionError("qlty ran"), present=False) as calls:
             e = cannot_count(root)
-        assert calls == ["kc"]
+        assert calls == ["which"]
         assert str(e) == ("The `[refactor]` table asks for qlty (`qlty = "
-                          "true`), and this environment runs no `qlty` tool "
-                          "container.")
-        assert e.fix == ("Add `- use: qlty` under `tools:` in the environment's "
-                         "`.kubecoder/config.yaml`, commit it, then "
-                         "`kc env restart`.")
+                          "true`), and `qlty` is not on this environment's "
+                          "PATH.")
+        assert e.fix == ("This environment's image lacks qlty, which "
+                         "KubeCoder's dev image carries: `kc env restart` "
+                         "starts the environment on the image's latest "
+                         "build. Where that build lacks qlty too, the image "
+                         "is to get it.")
+        assert "use: qlty" not in e.fix and "tool container" not in e.fix
         assert not (root / ".qlty").exists()
 
 
-def test_the_tool_containers_are_kcs_sections_and_a_failing_kc_cannot_tell():
-    """A fake `kc` first on PATH: its `sections` are the tools; a kc that
-    fails, answers no JSON or no `sections` is a CheckError with what it
-    said, never a pass."""
+def test_qlty_is_found_on_the_path_or_not_at_all():
+    """A fake `qlty` on PATH is found there; a PATH that holds none finds
+    none."""
     with tempfile.TemporaryDirectory() as tmp:
-        bin_dir = Path(tmp)
-        described = {"envId": "x", "sections": [
-            {"name": "python"}, {"name": "qlty"}, {"title": "no name"}, "odd"]}
-        fake_tool(bin_dir, "kc", f"cat <<'EOF'\n{json.dumps(described)}\nEOF\n")
-        with on_path(bin_dir):
-            assert refactor_check._running_tools() == {"python", "qlty"}
-        for script, says, output in (
-                ("echo 'kc: no environment' >&2\nexit 3\n", "failed (rc=3)",
-                 "kc: no environment"),
-                ("echo 'not json'\n", "gave no JSON", "not json"),
-                ('echo \'{"sections": {}}\'\n', "no `sections` list",
-                 '{"sections": {}}')):
-            fake_tool(bin_dir, "kc", script)
-            with on_path(bin_dir):
-                try:
-                    refactor_check._running_tools()
-                except refactor_check.CheckError as e:
-                    assert "cannot tell whether this environment runs a " \
-                           "`qlty` tool container" in str(e), e
-                    assert says in str(e), e
-                    assert e.output == output, e.output
-                else:
-                    raise AssertionError(f"kc's {script!r} told the tools")
+        with_qlty, without = Path(tmp) / "with", Path(tmp) / "without"
+        with_qlty.mkdir()
+        without.mkdir()
+        fake_tool(with_qlty, "qlty", "exit 0\n")
+        with on_path(with_qlty, alone=True):
+            assert refactor_check._find_qlty() == str(with_qlty / "qlty")
+        with on_path(without, alone=True):
+            assert refactor_check._find_qlty() is None
 
 
-def test_qlty_is_run_from_the_repo_root_in_its_tool_container():
-    """A fake `cexec` first on PATH: the run is `cexec qlty qlty smells`,
+def test_qlty_is_run_from_the_path_at_the_repo_root():
+    """A fake `qlty` first on PATH: the run is `qlty smells`, no `cexec`,
     from the root, so that its paths are the repo's."""
     with tempfile.TemporaryDirectory() as tmp:
         bin_dir = Path(tmp) / "bin"
         bin_dir.mkdir()
         root = repo(Path(tmp) / "app", {"a.py": 4})
         said = Path(tmp) / "said"
-        fake_tool(bin_dir, "cexec", f'pwd -P > {said}\necho "$@" >> {said}\n'
-                                    'printf "\\n[]\\n"\n')
+        fake_tool(bin_dir, "qlty", f'pwd -P > {said}\necho "$@" >> {said}\n'
+                                   'printf "\\n[]\\n"\n')
         with on_path(bin_dir):
             result = refactor_check._run_qlty(root)
         assert (result.returncode, result.stdout) == (0, "\n[]\n")
         assert said.read_text().splitlines() == [
             str(root.resolve()),
-            "qlty qlty smells --all --json --no-snippets --quiet"]
+            "smells --all --json --no-snippets --quiet"]
 
 
 def test_qlty_that_cannot_run_is_an_error_with_what_it_said():
@@ -443,17 +434,17 @@ def test_qlty_that_cannot_run_is_an_error_with_what_it_said():
                           stderr="Error: No qlty config found\n")
         with qlty(failed) as calls:
             e = cannot_count(root)
-        assert calls == ["kc", root]
+        assert calls == ["which", root]
         assert str(e) == f"qlty could not run in {root} (rc=99)."
         assert e.output == "Error: No qlty config found"
         assert e.fix.startswith(
-            "Run `cexec qlty qlty smells --all --json --no-snippets --quiet` "
+            "Run `qlty smells --all --json --no-snippets --quiet` "
             f"in {root} to see qlty's error")
         assert "a check that cannot count does not pass" in e.fix
         for raised, says in (
                 (subprocess.TimeoutExpired(refactor_check.QLTY_ARGV, 900),
                  "did not finish"),
-                (FileNotFoundError("cexec"), "could not run")):
+                (FileNotFoundError("qlty"), "could not run")):
             with qlty(raised):
                 e = cannot_count(root)
             assert says in str(e) and e.fix, e
@@ -478,7 +469,7 @@ def test_a_qlty_folder_git_tracks_is_an_error():
         config(root, QLTY_RC)
         with qlty() as calls:
             e = cannot_count(root)
-        assert calls == ["kc"]
+        assert calls == ["which"]
         assert "git tracks `.qlty/`" in str(e), e
         assert "git rm -r --cached .qlty" in e.fix
         assert (root / ".qlty/qlty.toml").read_text() == 'config_version = "0"\n'
@@ -503,7 +494,7 @@ def test_the_check_writes_qltys_config_from_the_table_and_git_ignores_it():
         with qlty() as calls:
             assert refactor_check.check(root) == []
             assert refactor_check.check(root) == []
-        assert calls == ["kc", root, "kc", root]
+        assert calls == ["which", root, "which", root]
         assert exclude.read_text() == before + "/.qlty/\n"
         assert git_out(root, "status", "--porcelain") == ""
         assert (root / ".qlty/qlty.toml").read_text().startswith(
@@ -761,22 +752,19 @@ def test_a_finding_keeps_every_field_through_its_record():
 
 
 def test_the_command_that_cannot_count_prints_the_checks_fix():
-    """A fake `kc` whose environment runs no qlty: exit 2, the message and
-    then the fix on stderr."""
+    """A PATH holding git alone, so no qlty: exit 2, the message and then
+    the fix on stderr."""
     with tempfile.TemporaryDirectory() as tmp:
         bin_dir = Path(tmp) / "bin"
         bin_dir.mkdir()
-        fake_tool(bin_dir, "kc", 'echo \'{"sections": [{"name": "python"}]}\'\n')
+        (bin_dir / "git").symlink_to(shutil.which("git"))
         root = repo(Path(tmp) / "app", {"a.py": 4})
         config(root, QLTY_RC)
-        with on_path(bin_dir):
+        with on_path(bin_dir, alone=True):
             code, out, err = cli(cwd=root)
         assert (code, out) == (2, ""), (code, out, err)
-        assert err.splitlines() == [
-            "The `[refactor]` table asks for qlty (`qlty = true`), and this "
-            "environment runs no `qlty` tool container.",
-            "Add `- use: qlty` under `tools:` in the environment's "
-            "`.kubecoder/config.yaml`, commit it, then `kc env restart`."], err
+        assert err.splitlines() == [refactor_check.QLTY_MISSING,
+                                    refactor_check.QLTY_MISSING_FIX], err
 
 if __name__ == "__main__":
     _tests = [v for k, v in sorted(globals().items())

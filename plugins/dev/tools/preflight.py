@@ -846,7 +846,7 @@ def check_refactor(root: Path, planning: bool) -> None:
     false) it is one `warning:` line: a planned slice runs as planned, and
     the run's own split step fixes what is over the bars before it ends.
     A check that cannot count — a glob git refuses, a spec repo that is not
-    there, a config the sync broke, a qlty the environment does not run —
+    there, a config the sync broke, a qlty not on the PATH or that cannot run —
     fails under both, never a silent pass, with the check's own fix where
     it has one. No table is no finding, and nothing to say."""
     try:

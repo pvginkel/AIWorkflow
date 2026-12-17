@@ -25158,10 +25158,8 @@ def test_a_check_error_with_a_fix_carries_it_to_the_bail_and_the_refusal():
     """The check's own fix rides under its message: in the bail's details,
     and in the refusal of a plan with no phases, before what was said."""
     missing = run_loop.refactor_check.CheckError(
-        "The `[refactor]` table asks for qlty (`qlty = true`), and this "
-        "environment runs no `qlty` tool container.",
-        fix="Add `- use: qlty` under `tools:` in the environment's "
-            "`.kubecoder/config.yaml`, commit it, then `kc env restart`.")
+        run_loop.refactor_check.QLTY_MISSING,
+        fix=run_loop.refactor_check.QLTY_MISSING_FIX)
     with tempfile.TemporaryDirectory() as tmp, \
             patched(run_loop.refactor_check, check=counting(missing)):
         slice_dir, repo = make_slice(tmp)

@@ -1607,13 +1607,10 @@ def test_a_refactor_check_that_cannot_count_fails_plan_and_run():
 
 def test_a_check_error_with_its_own_fix_fails_with_that_fix():
     """A check that cannot count for a cause of its own — qlty asked for and
-    no tool container to run it — fails with the check's fix, not the
-    table's."""
+    not on the PATH — fails with the check's fix, not the table's."""
     missing = preflight.refactor_check.CheckError(
-        "The `[refactor]` table asks for qlty (`qlty = true`), and this "
-        "environment runs no `qlty` tool container.",
-        fix="Add `- use: qlty` under `tools:` in the environment's "
-            "`.kubecoder/config.yaml`, commit it, then `kc env restart`.")
+        preflight.refactor_check.QLTY_MISSING,
+        fix=preflight.refactor_check.QLTY_MISSING_FIX)
     for planning in (True, False):
         with counting(missing):
             failure, _ = refactor(planning)

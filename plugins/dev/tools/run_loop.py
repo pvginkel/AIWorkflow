@@ -11977,8 +11977,8 @@ class RunLoop:
     def _refactor_bail(self, when: str, e: Exception) -> Bailout:
         """A check that cannot count is a stop, never a pass:
         `protocol_failure`, resumable once the file, the glob, the spec
-        repo or the tool container is fixed, the resume counting again. Its
-        details carry the check's fix where it has one, then what git, kc or
+        repo or the image's qlty is fixed, the resume counting again. Its
+        details carry the check's fix where it has one, then what git or
         qlty said."""
         output = getattr(e, "output", "")
         fix = getattr(e, "fix", "")
@@ -12003,7 +12003,7 @@ class RunLoop:
         which the split step plans from a count of its own — at the run's
         preflight and in its dry run: (the findings, None), or ([], what
         stopped it) where the check cannot count, its message, its fix where
-        it has one, and then what git, kc or qlty said. The split step's
+        it has one, and then what git or qlty said. The split step's
         call (`_refactor_count`)."""
         try:
             return refactor_check.check(self.repo_root,

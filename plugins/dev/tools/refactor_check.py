@@ -28,12 +28,12 @@ winning, as the labeller tries them; they are the code repo's, so they class
 none of the spec repo's pages.
 
 The last two are qlty's smells, which the check runs only where the table
-sets `qlty = true`, and on the code repo alone. qlty is a KubeCoder tool
-container, `- use: qlty` in the environment's `.kubecoder/config.yaml`; the
-check asks kc whether the pod runs it, writes qlty's config,
+sets `qlty = true`, and on the code repo alone. qlty comes with the
+environment's image, KubeCoder's dev image, at whatever release the image
+carries; the check finds it on the PATH, writes qlty's config,
 `.qlty/qlty.toml`, from the table before each run, with `/.qlty/` in the
-repo's info/exclude so that git ignores it, and runs `qlty smells` through
-`cexec` from the repo root. Of what qlty finds it keeps a file git tracks
+repo's info/exclude so that git ignores it, and runs `qlty smells` from the
+repo root. Of what qlty finds it keeps a file git tracks
 that is no migration and not generated, as the line count does, and drops
 what the table's `allow` allows.
 
@@ -46,7 +46,7 @@ The command counts for the repo at `--root`, by default the git toplevel of
 the directory it is run from, and prints one `describe` line per finding.
 It exits 0 when it finds nothing, 1 when it finds something, and 2 when it
 cannot count: a config that does not load, or a CheckError, whose message
-goes to stderr with what git, kc or qlty said, and its fix where it has one.
+goes to stderr with what git or qlty said, and its fix where it has one.
 
 The check reads the config when it is called, not when its caller started: a
 slice whose last phase adds the table is checked by its own run.
@@ -57,6 +57,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable
@@ -78,14 +79,18 @@ FILE_LINES = "file_lines"
 FUNCTION_COMPLEXITY = "function_complexity"
 IDENTICAL_CODE = "identical_code"
 
-# qlty: the tool container that runs it, how the check asks kc for the pod's
-# tool containers, and the run of its smells, from the repo root.
-QLTY_TOOL = "qlty"
-ENV_DESCRIBE_ARGV = ["kc", "env", "describe", "--output=json"]
-ENV_DESCRIBE_TIMEOUT = 120
-QLTY_ARGV = ["cexec", QLTY_TOOL, "qlty", "smells", "--all", "--json",
-             "--no-snippets", "--quiet"]
+# qlty: the binary, on the PATH, and the run of its smells, from the repo
+# root. No version is pinned or checked: qlty floats with the image.
+QLTY_BIN = "qlty"
+QLTY_ARGV = [QLTY_BIN, "smells", "--all", "--json", "--no-snippets", "--quiet"]
 QLTY_TIMEOUT = 900
+# The CheckError where the table asks for qlty and the PATH has none.
+QLTY_MISSING = ("The `[refactor]` table asks for qlty (`qlty = true`), and "
+                "`qlty` is not on this environment's PATH.")
+QLTY_MISSING_FIX = ("This environment's image lacks qlty, which KubeCoder's "
+                    "dev image carries: `kc env restart` starts the "
+                    "environment on the image's latest build. Where that "
+                    "build lacks qlty too, the image is to get it.")
 # qlty's config, which the check writes, and the info/exclude line that
 # keeps it out of git.
 QLTY_DIR = ".qlty"
@@ -97,14 +102,14 @@ QLTY_IDENTICAL = "identical-code"
 # qlty's other smells, which the check switches off.
 QLTY_OFF = ("file_complexity", "similar_code", "boolean_logic",
             "nested_control_flow", "function_parameters", "return_statements")
-# What the check keeps of what kc or qlty said, for a CheckError's output.
+# What the check keeps of what git or qlty said, for a CheckError's output.
 SAID_LIMIT = 4000
 
 
 class CheckError(Exception):
     """The check could not count: git refused a glob of the table, the spec
-    repo is not there, or qlty could not run. Its message is operator-facing
-    and names the key to fix; `output` is what git, kc or qlty said,
+    repo is not there, or qlty is not there or could not run. Its message is
+    operator-facing and names the key to fix; `output` is what git or qlty said,
     verbatim; `fix`, where set, is what fixes it."""
 
     def __init__(self, message: str, output: str = "", *, fix: str = ""):
@@ -533,40 +538,15 @@ def _over(root: Path, names, bar: int, repo: str) -> list[Finding]:
 # -- qlty's smells ------------------------------------------------------------
 
 def _said(*streams: str) -> str:
-    """What kc or qlty said on `streams`, as a CheckError's output keeps
+    """What git or qlty said on `streams`, as a CheckError's output keeps
     it."""
     text = "\n".join(s.strip() for s in streams if s and s.strip())
     return text if len(text) <= SAID_LIMIT else text[:SAID_LIMIT] + "\n…"
 
 
-def _running_tools() -> set[str]:
-    """The tool containers this pod runs: `kc env describe`'s `sections`,
-    one per sidecar, `name` the tool, as the run loop's `running_tools`
-    reads them. CheckError where kc does not answer that: the check cannot
-    tell, and a check that cannot tell does not pass."""
-    cmd = " ".join(ENV_DESCRIBE_ARGV)
-    cannot = ("The `[refactor]` table asks for qlty (`qlty = true`), and the "
-              "check cannot tell whether this environment runs a `qlty` tool "
-              "container: ")
-    try:
-        result = subprocess.run(ENV_DESCRIBE_ARGV, capture_output=True,
-                                text=True, timeout=ENV_DESCRIBE_TIMEOUT)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        raise CheckError(f"{cannot}`{cmd}` did not run: {e}") from None
-    if result.returncode != 0:
-        raise CheckError(f"{cannot}`{cmd}` failed (rc={result.returncode}).",
-                         _said(result.stderr, result.stdout))
-    try:
-        data = json.loads(result.stdout)
-    except ValueError as e:
-        raise CheckError(f"{cannot}`{cmd}` gave no JSON: {e}.",
-                         _said(result.stderr, result.stdout)) from None
-    sections = data.get("sections") if isinstance(data, dict) else None
-    if not isinstance(sections, list):
-        raise CheckError(f"{cannot}`{cmd}` carries no `sections` list.",
-                         _said(result.stdout))
-    return {s["name"] for s in sections
-            if isinstance(s, dict) and isinstance(s.get("name"), str)}
+def _find_qlty() -> str | None:
+    """Where `qlty` is on the PATH; None where it is not."""
+    return shutil.which(QLTY_BIN)
 
 
 def _git(root: Path, *args: str) -> str:
@@ -651,9 +631,8 @@ def _write_qlty_config(root: Path, cfg: project_config.ProjectConfig) -> None:
 
 
 def _run_qlty(root: Path) -> subprocess.CompletedProcess:
-    """qlty's smells over the repo at `root`, run from it in the `qlty` tool
-    container: qlty walks from the cwd, and names its paths from the
-    repo root."""
+    """qlty's smells over the repo at `root`, run from it: qlty walks from
+    the cwd, and names its paths from the repo root."""
     return subprocess.run(QLTY_ARGV, cwd=root, capture_output=True, text=True,
                           timeout=QLTY_TIMEOUT)
 
@@ -795,12 +774,8 @@ def _smells(root: Path, cfg: project_config.ProjectConfig,
     each in path and line order, of the files the line count would take — a
     file git tracks, no migration, not generated — less what `allow`
     allows."""
-    if QLTY_TOOL not in _running_tools():
-        raise CheckError(
-            "The `[refactor]` table asks for qlty (`qlty = true`), and this "
-            "environment runs no `qlty` tool container.",
-            fix="Add `- use: qlty` under `tools:` in the environment's "
-                "`.kubecoder/config.yaml`, commit it, then `kc env restart`.")
+    if _find_qlty() is None:
+        raise CheckError(QLTY_MISSING, fix=QLTY_MISSING_FIX)
     _write_qlty_config(root, cfg)
     issues = _qlty_issues(root)
     keep = {name for name in _git_files(root, (), cfg.migration_paths,
