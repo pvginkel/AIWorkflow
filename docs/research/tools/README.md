@@ -38,6 +38,13 @@ this folder's own `pyproject.toml`. Run 1's corpus is frozen under `docs/researc
   spec repo's history holds: the status documents as presented and as ruled, every ruling
   classified from committed data, and the operator's side of each session (the 2026-09-29
   triage read, `docs/research/triage-read-2026-09-29.md`).
+- **`phase_replay.py settings|run|world|measure|anchors`** replays a PilotApp code-writer phase
+  from its transcript under a setting — the writer's definition and the dispatch prompt — on
+  scratch clones of the repos as the phase found them, launched as KubeCoder's worker launches a
+  writer, and stops it at its first test run (the PilotAppSpecs `research/phase-cost/
+  replay-plan.md` experiment). Its settings and `runs.csv` live in that folder's
+  `evidence/replay/`. It launches `claude` with the worker's own environment, so it runs on the
+  dev container's `python3` (stdlib and the evidence's `sessions.py`), never through `cexec`.
 - **`turn_class_readout.py scan|report`** replays a corpus of transcripts (a paths file or the
   cost dashboard's `conversations.json`) through `turn_profile` and shows where its classes go:
   what is `other` and why, which edits were only a redirect, what a fumble's failure text was
