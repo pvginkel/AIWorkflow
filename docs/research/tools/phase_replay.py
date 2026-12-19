@@ -355,6 +355,28 @@ def build_world(phase: str, root: Path) -> dict:
 # ---------------------------------------------------------------------------
 
 REAL_REPO_RE = re.compile(r"/work/PilotApp(?:Specs)?(?![\w-])")
+# Inside a heredoc's body only a path into a real repo stops the run: the body is often an edit
+# of the copy whose docstrings or test data name `/work/PilotApp` as the app's own domain text.
+REAL_PATH_RE = re.compile(r"/work/PilotApp(?:Specs)?/[\w.-]")
+HEREDOC_RE = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_]\w*)\1")
+
+
+def split_heredocs(cmd: str) -> tuple[str, str]:
+    """A Bash command's own text and its heredocs' bodies, apart."""
+    own: list[str] = []
+    bodies: list[str] = []
+    lines = cmd.split("\n")
+    i = 0
+    while i < len(lines):
+        own.append(lines[i])
+        delims = [m.group(2) for m in HEREDOC_RE.finditer(lines[i])]
+        i += 1
+        for delim in delims:
+            while i < len(lines) and lines[i].strip() != delim:
+                bodies.append(lines[i])
+                i += 1
+            i += 1
+    return "\n".join(own), "\n".join(bodies)
 OUTWARD = {"mcp__fieldnotes__post", "mcp__fieldnotes__react", "mcp__kubecoder-worker__notification"}
 WRITE_TOOLS = {"Edit", "MultiEdit", "Write", "NotebookEdit"}
 PATH_KEYS = ("file_path", "notebook_path", "path")
@@ -394,7 +416,8 @@ def hook(run: Path) -> None:
         return
     if name == "Bash":
         cmd = inp.get("command") or ""
-        if REAL_REPO_RE.search(cmd):
+        own, bodies = split_heredocs(cmd)
+        if REAL_REPO_RE.search(own) or REAL_PATH_RE.search(bodies):
             _stop(run, "outside", ev, cmd)
         elif is_test(cmd, ev.get("cwd")):
             _stop(run, "test", ev, cmd)
