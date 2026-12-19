@@ -34,11 +34,13 @@ import fcntl
 import hashlib
 import json
 import os
+import queue
 import re
 import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -451,20 +453,28 @@ def launch(run: Path, cwd: Path, settings: Path, plugin: Path, prompt: str, cap:
            idle_after_result: int = 600) -> dict:
     """One session: the prompt as one stream-json user message, stdout read until a result
     with the stop marker in place (or a result followed by `idle_after_result` seconds of
-    silence: a session waiting on nothing), the whole under `cap` seconds."""
+    silence: a session waiting on nothing), the whole under `cap` seconds. Anything else that
+    ends the read — an exception, the cap — kills the session at once."""
     out = (run / "stdout.jsonl").open("w")
     err = (run / "stderr.txt").open("w")
     proc = subprocess.Popen(argv(settings, plugin), cwd=str(cwd), env=worker_env(),
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err,
                             text=True, bufsize=1, start_new_session=True)
+    lines: queue.Queue = queue.Queue()
+
+    def reader() -> None:
+        for ln in proc.stdout:
+            lines.put(ln)
+        lines.put(None)
+
+    threading.Thread(target=reader, daemon=True).start()
     msg = {"type": "user", "message": {"role": "user", "content": prompt}}
     proc.stdin.write(json.dumps(msg) + "\n")
     proc.stdin.flush()
     start = time.monotonic()
     info = {"session": "", "result": None, "timed_out": False}
-    os.set_blocking(proc.stdout.fileno(), False)
-    buf = ""
     last_result_at = None
+    clean = False
     try:
         while True:
             now = time.monotonic()
@@ -473,48 +483,47 @@ def launch(run: Path, cwd: Path, settings: Path, plugin: Path, prompt: str, cap:
                 break
             if last_result_at and ((run / "stop.json").exists()
                                    or now - last_result_at > idle_after_result):
+                clean = True
                 break
-            if proc.poll() is not None and not buf:
-                rest = proc.stdout.read() or ""
-                buf += rest
-                if not rest:
-                    break
-            chunk = proc.stdout.read() or ""
-            if not chunk:
-                time.sleep(0.5)
+            try:
+                line = lines.get(timeout=1)
+            except queue.Empty:
                 continue
-            buf += chunk
-            while "\n" in buf:
-                line, buf = buf.split("\n", 1)
-                try:
-                    o = json.loads(line)
-                except ValueError:
-                    continue
-                t = o.get("type")
-                if t == "stream_event":
-                    continue
-                out.write(line + "\n")
-                if t == "system" and o.get("subtype") == "init":
-                    info["session"] = o.get("session_id") or info["session"]
-                elif t == "result":
-                    info["result"] = {k: o.get(k) for k in
-                                      ("subtype", "is_error", "stop_reason", "num_turns",
-                                       "total_cost_usd", "result")}
-                    last_result_at = time.monotonic()
-                elif t == "assistant":
-                    last_result_at = None
+            if line is None:
+                clean = True
+                break
+            try:
+                o = json.loads(line)
+            except ValueError:
+                continue
+            t = o.get("type")
+            if t == "stream_event":
+                continue
+            out.write(line if line.endswith("\n") else line + "\n")
+            out.flush()
+            if t == "system" and o.get("subtype") == "init":
+                info["session"] = o.get("session_id") or info["session"]
+            elif t == "result":
+                info["result"] = {k: o.get(k) for k in
+                                  ("subtype", "is_error", "stop_reason", "num_turns",
+                                   "total_cost_usd", "result")}
+                last_result_at = time.monotonic()
+            elif t == "assistant":
+                last_result_at = None
     finally:
         with contextlib.suppress(OSError):
             proc.stdin.close()
         try:
-            proc.wait(timeout=60)
+            proc.wait(timeout=60 if clean else 1)
         except subprocess.TimeoutExpired:
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(proc.pid, signal.SIGTERM)
             try:
                 proc.wait(timeout=30)
             except subprocess.TimeoutExpired:
-                os.killpg(proc.pid, signal.SIGKILL)
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
         out.close()
         err.close()
     info["returncode"] = proc.returncode
@@ -597,7 +606,8 @@ def measure(path: Path) -> dict:
 @contextlib.contextmanager
 def locked(path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path.with_suffix(".lock"), "w") as lk:
+    SCRATCH.mkdir(parents=True, exist_ok=True)
+    with open(SCRATCH / f"{path.name}.lock", "w") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
         try:
             yield
