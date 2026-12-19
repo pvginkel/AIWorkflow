@@ -45,6 +45,10 @@ this folder's own `pyproject.toml`. Run 1's corpus is frozen under `docs/researc
   replay-plan.md` experiment). Its settings and `runs.csv` live in that folder's
   `evidence/replay/`. It launches `claude` with the worker's own environment, so it runs on the
   dev container's `python3` (stdlib and the evidence's `sessions.py`), never through `cexec`.
+- **`phase_replay_read.py [--runs N]`** reads `phase_replay.py`'s `runs.csv` by the rule the
+  replay plan set before its results: each setting's mean and runs on both phases against
+  `current`, cost and calls, with the plan's verdict, and the reading measures beside them, as
+  Markdown for the plan's § Results.
 - **`turn_class_readout.py scan|report`** replays a corpus of transcripts (a paths file or the
   cost dashboard's `conversations.json`) through `turn_profile` and shows where its classes go:
   what is `other` and why, which edits were only a redirect, what a fumble's failure text was
