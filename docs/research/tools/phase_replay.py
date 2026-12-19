@@ -32,6 +32,7 @@ import csv
 import datetime as dt
 import fcntl
 import hashlib
+import importlib.util
 import json
 import os
 import queue
@@ -413,10 +414,23 @@ def hook(run: Path) -> None:
 # The launch.
 # ---------------------------------------------------------------------------
 
+def dispatch_env() -> dict[str, str]:
+    """What the installed run loop passes a writer's session with `-e`: SPAWN_ENV (the
+    5-minute cache, no auto-memory, no bundled skills) and LAUNCH_ENV, read from its own
+    module so the replay cannot drift from it."""
+    tools = PLUGIN_CACHE / BASE_PLUGIN / "tools"
+    if str(tools) not in sys.path:
+        sys.path.insert(0, str(tools))
+    spec = importlib.util.spec_from_file_location("installed_run_loop", tools / "run_loop.py")
+    rl = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rl)
+    return {**rl.SPAWN_ENV, **rl.LAUNCH_ENV}
+
+
 def worker_env() -> dict[str, str]:
     """The environment KubeCoder's worker gives a headless claude: its own, read from /proc
     and never printed (it holds secrets), CLAUDECODE stripped, the fleet adapter's endpoint
-    and bearer stripped (`--disable-fleet-admin`), the run loop's NO_ORCHESTRATION added."""
+    and bearer stripped (`--disable-fleet-admin`), the run loop's `-e` pass-through on top."""
     env = None
     for p in Path("/proc").iterdir():
         if not p.name.isdigit():
@@ -433,7 +447,7 @@ def worker_env() -> dict[str, str]:
         raise SystemExit(f"no {WORKER_BIN} process to take the environment from")
     for k in ("CLAUDECODE", "KUBECODER_MCP_URL", "KUBECODER_MCP_TOKEN"):
         env.pop(k, None)
-    env["NO_ORCHESTRATION"] = "1"
+    env.update(dispatch_env())
     return env
 
 
