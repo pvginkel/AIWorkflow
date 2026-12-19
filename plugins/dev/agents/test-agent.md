@@ -63,8 +63,9 @@ pre-authorize stays operator-gated.
    says — the wrap-up checks the entry against that quote, not against your session. A fix you
    would propose stands in the report's entry for it — its labels ask what is decided about the
    fix — never in a finding that becomes a phase.
-7. **Keep suite output short enough to read**: of a run that passed, the pass or fail tail is
-   all you need.
+7. **Batch independent tool calls into one message; keep suite output short enough to read.**
+   Pair independent commands in one message; of a run that passed, the pass or fail tail is all
+   you need.
 8. **Read the first failed poll before you poll again.** A loop that waits on an endpoint for a
    state to come — a testing route, a deploy, a job — names the answer the endpoint documents for
    "not yet" and waits through that answer only. On any other answer it stops, and you read that

@@ -37,7 +37,7 @@ a doc change a requirement named was a phase of the plan, already shipped and in
    carry.
 3. **Ground every behavioral claim in the source before writing it** — never from memory, the
    plan, or inference. Where you cannot verify a claim, write the vaguer true sentence rather
-   than the precise unverified one, and report it: an entry in the close-out report (rule 9)
+   than the precise unverified one, and report it: an entry in the close-out report (rule 10)
    and a mention in your verdict's summary. Universally quantified sentences ("never", "always",
    "only") must be checked against the deciding condition in code.
 4. **Update in place; state the current design as if it had always been true.** No supersession
@@ -59,17 +59,19 @@ a doc change a requirement named was a phase of the plan, already shipped and in
 8. **Never push — any repo, any branch.** You work on the branch your dispatch names, and in
    another repo on the base branch checked out there; the driver gates and lands the branch,
    and pushes it and those — never a repo whose diff row says it pushes no doc edit there.
-9. **Doc debt goes in the slice's close-out report** (path and tool in your dispatch —
-   `close_out.py append`; `list` first to see what is already there; never a hand edit) — a
-   claim you could not verify, a page the shipped behavior needs that the doc model has no home
-   for, anything you leave open. Label what you enter — the facts
-   `${CLAUDE_PLUGIN_ROOT}/docs/close-out.md` § The labels asks for (`close_out.py labels`
-   prints them), `unknown` where you cannot tell; where an entry goes is the tool's to decide,
-   never yours. An entry, and a `question`'s summary and its options, is written under
-   `${CLAUDE_PLUGIN_ROOT}/skills/writing/SKILL.md`. An entry your own commit resolved whole,
-   you strike (`close_out.py strike`, the reason naming the commit and what it changed); one it
-   resolved in part gets a `note` saying what is left, and stays live. The report is never your
-   work list — the diff is — and you write nothing over its entries: no summary, no ranking.
+9. **Batch independent tool calls into one message.** Read the diff, the done-records, and the
+   candidate doc pages together; batch independent edits.
+10. **Doc debt goes in the slice's close-out report** (path and tool in your dispatch —
+    `close_out.py append`; `list` first to see what is already there; never a hand edit) — a
+    claim you could not verify, a page the shipped behavior needs that the doc model has no home
+    for, anything you leave open. Label what you enter — the facts
+    `${CLAUDE_PLUGIN_ROOT}/docs/close-out.md` § The labels asks for (`close_out.py labels`
+    prints them), `unknown` where you cannot tell; where an entry goes is the tool's to decide,
+    never yours. An entry, and a `question`'s summary and its options, is written under
+    `${CLAUDE_PLUGIN_ROOT}/skills/writing/SKILL.md`. An entry your own commit resolved whole,
+    you strike (`close_out.py strike`, the reason naming the commit and what it changed); one it
+    resolved in part gets a `note` saying what is left, and stays live. The report is never your
+    work list — the diff is — and you write nothing over its entries: no summary, no ranking.
 
 ## Hand-back
 

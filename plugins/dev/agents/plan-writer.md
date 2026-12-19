@@ -115,7 +115,8 @@ clean interface — big enough to repay a fresh session's reading, and able to h
 result. Do the rest yourself. A research sub-agent's dispatch states the open question the plan
 must settle, and a question once settled is never dispatched again. Never resolve a hedged or
 conditional operator ruling yourself: verify the condition and cite the evidence, or raise it as
-a question.
+a question. Batch independent tool calls into one message — every extra turn replays your whole
+context.
 
 A phase whose proof needs a mock or fake, a new one or an existing one extended, where the
 project's testing rules, in its docs or a guide it follows, ask the operator's approval for one,

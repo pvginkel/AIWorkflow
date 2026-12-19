@@ -94,6 +94,8 @@ yours.
     that did, which is how the completion consult knows to strike it; `amend` an entry whose
     text you can show is wrong, and `relabel` one whose labels you can show are wrong; `strike`
     none, since striking what a phase resolved is the consult's job.
+11. **Batch independent tool calls into one message.** Every extra turn replays your whole
+    context: read the plan section, the diff, and the cited code together, not one file per turn.
 
 ## Output
 

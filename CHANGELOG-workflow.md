@@ -4,6 +4,45 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-19 — The batching rule comes back to the eight agents it left (v0.10.158, AIWF-299)
+
+0.10.138 took "Batch independent tool calls into one message" out of eight agents as a hypothesis
+to measure: "a rule whose loss shows comes back". Its ground was the unhobbling read's R2, "Opus
+5.5 batches unprompted", against a basis measured on Opus 5.1. The loss shows. PilotApp's writer
+phases took about 26 % more calls from slice 078 on, the first slice on the batch
+(`PilotAppSpecs/research/phase-cost/findings.md`). A replay of two of those phases on Opus 5.5,
+three runs of each setting, put the step on this rule
+(`PilotAppSpecs/research/phase-cost/replay-plan.md` § Results):
+
+- **With the rule back in its definition, the code-writer made 37 % and 25 % fewer calls to its
+  first test run,** every run below every run without it, at 29 % and 17 % less cost. It read
+  more files per call, made its first edit about ten calls sooner, and went from that edit to
+  its first test in far fewer calls.
+- **Nothing else in the batch moved the writer.** The prompt's limit and no-hurry line, the old
+  wording and emphasis, and the review's wording stay as they are.
+
+What changes:
+
+- **The code-writer gets rule 11 back word for word,** the text the replay measured; the commit
+  rule is 12. A shorter form would be unmeasured.
+- **The other seven get their own sentence back where it stood:**
+  - the code-reviewer's rule 11;
+  - the doc-writer's rule 9, with the doc-debt rule now 10;
+  - the test-fixer's rule 9;
+  - the test-agent's rule 7, which opens with it;
+  - a sentence each in the plan-writer's, the plan-reviewer's and the wrap-up's definitions.
+
+  Only the code-writer's was measured. The doc writer and the wrap-up showed the same step, and
+  the rule left all eight together.
+- **What stays out:**
+  - The lint line's "collecting every violation and fixing all of them in one message" was part
+    of the wording the replay found no effect for.
+  - The plan-preparer is newer than the rule and never had it.
+
+The next PilotApp slices are read against 078 to 080 with the findings' `trend_or_step.py` and
+`read_batching.py`. That covers what the replay stopped short of: the rest of each session after
+the first test, and the other roles.
+
 ## 2026-12-17 — the refactor check runs qlty from the PATH, not through cexec (v0.10.157, AIWF-306)
 
 The operator ruled on 2026-12-16 that qlty belongs in KubeCoder's dev image, kube-coder-dev, not

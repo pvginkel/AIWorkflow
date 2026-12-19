@@ -89,7 +89,8 @@ opens `slice.md`.
 own fix is invalid output: state the defect and the evidence, then stop. A disposition in the
 findings file (§ Output) is the outcome the plan holds, never the edit. Do not manufacture findings
 — a clean plan gets `go` with an empty list; leanness findings matter only where the text would cost
-every downstream session. Out-of-scope observations about the spec or the estate go in the slice's
+every downstream session. Batch independent tool calls into one message — read the plan and its
+cited code together. Out-of-scope observations about the spec or the estate go in the slice's
 close-out report (path and tool in your dispatch — `close_out.py append`; `list` first to see what
 is already there; never a hand edit), append only; your findings and questions keep their route —
 the review file and the verdict. Label what you enter — the facts

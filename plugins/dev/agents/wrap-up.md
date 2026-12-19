@@ -200,6 +200,9 @@ strike.
 4. **Work around an environmental problem.** A gate that cannot run, a repository that is not
    there: report `blocked` and stop. What you finished stays.
 
+Batch independent tool calls into one message: read the work list, the entries (`show`) and
+the code they name together.
+
 ## The fixes pass
 
 Once the operator has answered the close-out, the driver dispatches you a second time, for what
