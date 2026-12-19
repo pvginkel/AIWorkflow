@@ -56,6 +56,7 @@ PLUGIN_CACHE = HOME / ".claude/plugins/cache/aiworkflow/dev"
 BASE_PLUGIN = "0.10.157"          # what `current` is: the plugin installed today
 OLD_PLUGIN = "0.10.136"           # the definition before the batch of 2026-12-11
 PROJECTS = HOME / ".claude/projects"
+TMP = Path("/tmp")
 PROMOTED_MCP = HOME / ".claude/aiworkflow-promoted-mcp.json"
 REAL_APP = Path("/work/PilotApp")
 REAL_SPECS = Path("/work/PilotAppSpecs")
@@ -656,6 +657,28 @@ def next_iteration(phase: str, setting: str) -> int:
 # One run.
 # ---------------------------------------------------------------------------
 
+def clear_tmp(transcript: Path, before: set[str]) -> list[str]:
+    """Remove what the run's writer left in /tmp, so the next run of the phase starts without it.
+
+    An entry goes when the session or one of its sub-agents named it and it is new since the run
+    began. Claude Code's own entries (`claude*`) and anything there before are never touched.
+    """
+    named: set[str] = set()
+    for t in [transcript, *sorted((transcript.parent / transcript.stem).glob("subagents/*.jsonl"))]:
+        named |= set(re.findall(r"/tmp/([A-Za-z0-9._-]+)", t.read_text(errors="replace")))
+    gone = []
+    for name in sorted(named - before):
+        p = TMP / name
+        if name.startswith("claude") or name in (".", "..") or not os.path.lexists(p):
+            continue
+        if p.is_dir() and not p.is_symlink():
+            shutil.rmtree(p)
+        else:
+            p.unlink()
+        gone.append(name)
+    return gone
+
+
 def run(phase: str, setting: str, iteration: int | None, cap: int, note: str) -> dict:
     definition, prompt, hsh = load_setting(phase, setting)
     iteration = iteration or next_iteration(phase, setting)
@@ -674,6 +697,7 @@ def run(phase: str, setting: str, iteration: int | None, cap: int, note: str) ->
             "type": "command", "timeout": 60,
             "command": f"python3 {SELF} hook --run-dir {root}"}]}]}}, indent=1))
     started = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
+    tmp_before = {e.name for e in TMP.iterdir()}
     print(f"run {run_id}: world ready, plugin {plugin.name}, launching", flush=True)
     info = launch(root, Path(world["app"]), settings, plugin, text, cap)
     marker = json.loads((root / "stop.json").read_text()) if (root / "stop.json").exists() else {}
@@ -692,8 +716,10 @@ def run(phase: str, setting: str, iteration: int | None, cap: int, note: str) ->
     if info["session"]:
         hits = sorted(PROJECTS.glob(f"*/{info['session']}.jsonl"))
         tpath = hits[0] if hits else None
+    cleared: list[str] = []
     if tpath:
         m = measure(tpath)
+        cleared = clear_tmp(tpath, tmp_before)
     outward = 0
     if (root / "outward.log").exists():
         outward = len((root / "outward.log").read_text().splitlines())
@@ -709,7 +735,8 @@ def run(phase: str, setting: str, iteration: int | None, cap: int, note: str) ->
     }
     append_row(RUNS_CSV, row, RUN_COLUMNS)
     (root / "run.json").write_text(json.dumps({"row": row, "launch": info,
-                                               "transcript": str(tpath or "")}, indent=1))
+                                               "transcript": str(tpath or ""),
+                                               "tmp_cleared": cleared}, indent=1))
     return row
 
 
