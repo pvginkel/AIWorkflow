@@ -333,6 +333,29 @@ review, not a cost. Then:
   What the move adds is a green detected with no model call, and a red measured before anyone edits
   it.
 
+  **A project can have its gates run a selection of its tests** (`[phase_gate] selection` in
+  `.aiworkflowrc`, off by default, AIWF-318), and the full suites once a slice, at the sweep. The
+  switch is read from the phase's own tree, so a sibling repo's gate follows the sibling's file.
+  Where it is on, each `kc project test` of the phase's gate runs with two more variables, each
+  naming a file the driver writes for that gate run beside its log:
+
+  - `DEV_CHANGED_FILES`, `gate_r<N>_changed-files.txt`: the paths of the diff the gate takes its
+    components from, `<merge base>..HEAD`, relative to the repo's root, one per line, a deleted
+    file and both ends of a rename among them.
+  - `DEV_NAMED_TESTS`, `gate_r<N>_named-tests.txt`: the tests the phase's code-writers named in
+    their verdicts' optional `tests`, every round's, one per line, each once. Empty where they
+    named none. A `tests` that is no list of one-line names is logged and adds none; a verdict is
+    never refused for it.
+
+  What runs is the project's own choice ([project-contract.md](project-contract.md)); the driver
+  reads neither a path nor a name. The lint beside the test runs as ever, and an earlier full green
+  on the tree still stands for the test. The merge's re-gate selects as the phase's gate does, by
+  files of its own; no other gate selects. The phase merges on a selection's green, which is no
+  green of the suite: it is never in `gate_greens`, so the sweep, the doc gate and a wrap-up's run
+  the suite. Over 22 of PilotApp's slices, 261 gate runs of both its suites, 23 minutes each under a
+  lock every environment shares, found eight real reds. The price is attribution: a red the
+  selection missed shows at the sweep, not at the phase that made it (§ After the last phase).
+
   **A red gate is measured first.** Each red banks a gate-fix round, before anyone edits. The driver
   runs what went red again on the phase's tree and on the merge base, the commit before the phase's
   work, and the two say whose the red is. It runs the tests that failed alone where the project
@@ -345,8 +368,8 @@ review, not a cost. Then:
   PilotApp slice 072's test-fixer ran its preview-mode Playwright tests against the base's frontend
   (AIWF-283).
 
-  **On the failing tests alone** (AIWF-314). Every `kc project test` of a phase gate, and no other
-  command, runs with `DEV_FAILED_TESTS` naming a file beside the gate's log,
+  **On the failing tests alone** (AIWF-314). Every `kc project test` of a phase gate runs with
+  `DEV_FAILED_TESTS` naming a file beside the gate's log,
   `gate_r<N>_<component>_failed-tests.txt`, where a project that reads the variable lists each test
   that went red ([project-contract.md](project-contract.md)). A red one that listed any runs again
   with `DEV_RERUN_TESTS` naming that list, once on the tree and once on the merge base
@@ -376,7 +399,9 @@ review, not a cost. Then:
   the red gate: *A green the driver ran*, below, and one placed on its failing tests stands red in
   it, not run), then runs each red `kc project` command once on the merge base, into
   `phases/P<id>/measure_r<N>_base.log`. The spec check and the migration check have no run there:
-  what they check is the phase's diff, so their red is the phase's. A worktree that cannot be added
+  what they check is the phase's diff, so their red is the phase's. Where the gate ran a selection,
+  a full run is that selection again: the re-gate and the run on the base are given the red gate's
+  own two files, never beside `DEV_RERUN_TESTS`, and the sentences say so. A worktree that cannot be added
   or set up, a component the base has not got, a missing tool, a service killed for memory or a tool
   container lost is no measurement (`not_run`, `unrunnable`, `oom_killed`), never an older red. The
   sentences say, for each of these commands, how many of its two runs on the tree went red, how it
@@ -424,7 +449,9 @@ review, not a cost. Then:
   **A green the driver ran is not run again on the same tree.** Every gate the driver runs — a
   phase gate, the sweep, the doc gate, a wrap-up gate in a sibling — records each `kc project`
   command that went green or ran nothing with the content hash of the tree it ran on, in
-  `state.json`'s `gate_greens`, and only where the tree is unchanged after the run. A later gate
+  `state.json`'s `gate_greens`, and only where the tree is unchanged after the run. A phase gate's
+  test over a selection is not recorded: it stands in the measurement's re-gate of that very gate,
+  and nowhere else. A later gate
   that finds a record of the same command on its tree takes it in place of running it, and a
   `test` also takes one across a change that runs nothing differently: Markdown files (`.md`),
   and Python files (`.py`) whose parsed tree (`ast.dump`) is the same on both sides, which is a
@@ -572,6 +599,13 @@ review, not a cost. Then:
   "owed to the doc phase" was answered `complete`, pushed by the test phase, and failed
   in CI — a spent test session and a failed build for a fact knowable at loop-tail entry. The
   sweep runs before the devlock is taken, so its minute never extends the hold.
+
+  **A red `test` row in a repo whose phase gates select is put on record** (AIWF-318), and changes
+  nothing else. There the test commands, but not a red one's rerun, run with `DEV_FAILED_TESTS`, the
+  list beside the row's log, and each red one a container's death does not explain is logged and
+  added to `state.json`'s `selection_reds`: its command, the tests it listed, the phase gates that
+  had run that suite over a selection, and its rerun's outcome. It is what the choice to select is
+  judged by.
 - **The slice review** (AIWF-290) — one fresh **code-reviewer** over every merged phase no review
   has read: the whole slice, the first time, after the sweep and before the consult. It replaced
   a review of each phase before its merge: a phase is the gate, merge and rollback unit, and the

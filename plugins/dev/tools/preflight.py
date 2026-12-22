@@ -1234,6 +1234,10 @@ def main() -> None:
             # push that deploys while Pilot's auto pilot is off.
             report["push"] = {"enabled": cfg.push, "deploys": cfg.push_deploys,
                               "deploys_stated": cfg.push_deploys_stated}
+            # That the run's phase gates select their tests; no key where
+            # they run them all.
+            if cfg.gate_selection:
+                report["phase_gate"] = {"selection": True}
         print(json.dumps(report, indent=2))
     finally:
         NOTES = None

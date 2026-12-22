@@ -141,6 +141,25 @@ def test_the_gate_mark_is_a_positive_whole_number_of_minutes():
         refuses(tmp, 'progress = 40\n', "must be a table")
 
 
+def test_a_phase_gate_runs_every_test_unless_the_repo_says_it_selects():
+    """Off by default, unlike the phases: only a project whose test command
+    selects can turn it on."""
+    with tempfile.TemporaryDirectory() as tmp:
+        assert load(tmp, 'spec_repo = "../specs"\n').gate_selection is False
+        assert load(tmp, "[phase_gate]\n").gate_selection is False
+        assert load(tmp, "[phase_gate]\nselection = false\n"
+                    ).gate_selection is False
+        assert load(tmp, "[phase_gate]\nselection = true\n"
+                    ).gate_selection is True
+        for value in ('"yes"', "1", "[]"):
+            refuses(tmp, f"[phase_gate]\nselection = {value}\n",
+                    "`phase_gate.selection`", "must be true or false")
+        refuses(tmp, "[phase_gate]\nselect = true\n", "unknown key",
+                "`select`", "Known keys: `selection`")
+        refuses(tmp, "phase_gate = true\n", "must be a table",
+                "write it as `[phase_gate]`")
+
+
 def test_switches_read_back_as_written():
     with tempfile.TemporaryDirectory() as tmp:
         cfg = load(tmp, 'spec_repo = "../specs"\n'

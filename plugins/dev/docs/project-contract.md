@@ -48,6 +48,42 @@ names as whole lines and reads nothing in them. It sets the variables on a phase
 commands alone, and falls back to the full runs wherever a list is missing, empty on a red, or
 longer than 25 tests, which is a suite broken wholesale.
 
+### A selection at the phase gate (optional)
+
+A project whose suites take long can have each phase's gate run a selection of them, on one
+process, and leave the full suites to the loop-tail sweep, which runs once a slice on the merged
+tree. It trades attribution for time: a red the selection did not run shows at the sweep, not at
+the phase that made it. `[phase_gate] selection = true` in `.aiworkflowrc` turns it on
+([§ 2](#the-switches)), and the project's `test:` statements then read two more variables:
+
+- **`DEV_CHANGED_FILES=<file>`**: the paths the phase changed in this repository, from the commit
+  before the phase to the head the gate runs on, one per line, relative to the repository's
+  root. A deleted file is listed, and a renamed one under both names. Every component's command
+  gets the whole list.
+- **`DEV_NAMED_TESTS=<file>`**: the tests the phase's code-writers named in their verdicts, one
+  name per line, in the names of [the tests that failed](#the-tests-that-failed-optional). Empty
+  where they named none.
+
+A statement that finds `DEV_CHANGED_FILES` set runs its selection instead of the suite: what it
+derives from those paths, the named tests, and whatever fixed set the project wants at every
+gate. What it derives is the project's own business, and the driver reads neither a path nor a
+name. The statement:
+
+- runs on one process;
+- lists its reds in `DEV_FAILED_TESTS`, as any run does;
+- skips a path or a name the tree does not have, since the same two files go to a run on the
+  commit before the phase;
+- passes where it selects nothing.
+
+The driver sets the two variables on every `kc project test` of a phase's gate, the re-gates
+after a fix and the merge's included, and on the runs that measure a red gate whole. It never
+sets them beside `DEV_RERUN_TESTS`, which is a run of the listed tests and nothing else, nor on
+the sweep, the doc gate or the wrap-up's gates, which stay the full suites. A selection's green
+lets the phase merge and stands for no later gate. The sweep's test commands run with
+`DEV_FAILED_TESTS`, and each red there is kept in the run's state as `selection_reds`, with its
+tests and the gates that ran a selection of that suite: how often such a red shows first at the
+sweep is what the choice to select is judged by.
+
 ## 2. `.aiworkflowrc` — everything else the pipeline reads
 
 TOML at the repo root. One file carries every fact about the project the pipeline needs: where its
@@ -166,6 +202,12 @@ every phase and nobody loses one by omission. Each switch is an opt-*out*:
   whole number. The default is the threshold measured on PilotApp's code steps (PilotAppSpecs
   `tools/cost-dashboard/eta.md` § 8, "The second pass"); a project whose gate runs long by nature
   sets it higher.
+
+- **`phase_gate.selection`** (default false) — a phase's gate runs a selection of the project's
+  tests, and the full suites run once a slice, at the loop-tail sweep. This one defaults **off**:
+  it takes a `test:` statement that selects, which [§ 1](#a-selection-at-the-phase-gate-optional)
+  describes, and nothing can check that the statement does. Preflight's `run` pass reports the
+  key where it is on. A sibling repo or a clone follows its own file.
 
 A phase that is off is not checked for anything: preflight requires a procedure doc only for a
 phase that runs, or an optional phase would be mandatory again.

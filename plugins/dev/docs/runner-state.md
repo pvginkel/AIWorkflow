@@ -52,7 +52,14 @@ run: its `repo`, `component` — none for the whole repo's — `verb`, `outcome`
 `tree` it ran on, the `run` it came from, its `log`, and `sweep`, the number of the run's last
 sweep when it ran; what a later gate takes in place of
 running the command, [run-loop.md](run-loop.md) § The per-phase round; `trees` and `sweep` are
-absent on a run begun on a plugin without them, whose tail gates take no green by what changed),
+absent on a run begun on a plugin without them, whose tail gates take no green by what changed; a
+phase gate's `test` over a selection is never among them),
+`selection_reds` (every red `test` row of a sweep in a repo whose phase gates select,
+[run-loop.md](run-loop.md) § After the last phase, one a container's death explains left out: the
+`sweep`'s number, the `repo`, the `cmd`, the `tests` it listed — null where it left no list — the
+`gates` that ran that suite over a selection, as `P1 gate r2`, empty where no phase gate did, and
+the outcome of its `rerun`; a later sweep adds to it and replaces nothing; absent where there is
+none, and where the switch is off),
 `review` (the slice review's record, from 0.10.145, [run-loop.md](run-loop.md) § After the last
 phase: `runs`, the reviews dispatched, which number the files in `review/`; `cycle` and `round`,
 the last cycle opened and its last round, `round` 0 while no cycle is open; `reviewed`, the phase
@@ -217,7 +224,10 @@ phase's next code-writer prompt, and cleared once that session returns; one a te
 read, the `test-results/` copies of the red gate and of the measurement's runs on the tree as
 `copied` (from 0.10.93), and the round's `fixer`, if one ran — its
 `verdict` file, its `outcome` as answered and `as` the driver took it, `summary`, `head_before` and
-how many commits it had `taken_back`), `gate_fix_open` (a banked gate-fix round whose measurement or
+how many commits it had `taken_back`), `named_tests` (the tests the phase's code-writer rounds
+named, each once in the order first named; absent where they named none) and `gate_selection` (the
+last gate's two files as `changed` and `named`), both only in a repo whose phase gates select,
+`gate_fix_open` (a banked gate-fix round whose measurement or
 fixer has not finished, so that a resume redoes it without banking another), `gate_tree` (the
 content hash the last gate began on, set only where the tree was the same at its end — what the
 re-gate takes the greens of), and `landed` — set at
@@ -256,7 +266,9 @@ its commits back) and one per consult: `ts`,
 `phase`, `role`, `round`, `outcome`, `summary`, `session`, `transcript`, `duration_s` (a gate,
 sweep or doc-gate row's outcome is `green`, `red` or `nothing_ran`, and so is a fixes pass's; a
 `wrap-up-gate` or `fixes-gate` row names its `repo`; any gate row that took a command from an
-earlier gate's green has `reused` as a map of each such command to that run). Every row also
+earlier gate's green has `reused` as a map of each such command to that run; a phase gate's row
+whose tests ran over a selection has it as `selection`, the `repo`, the `cmds` that did and the two
+files, `changed` and `named`). Every row also
 records `started_at`, when the round or the driver's own work began (`ts` is when it ended);
 `plugin_version`, the plugin the process that wrote the row runs, which a resume may make a later
 one than the state's own `plugin_version`, the run's first; `model` and `effort`, what the round

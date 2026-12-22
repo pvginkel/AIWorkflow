@@ -75,7 +75,10 @@ failure first, a finding you cannot make fail refuted in your verdict.
    Playwright run in preview mode serves the build on disk and builds nothing: build the tree
    first, the way the gate's test command builds it, or it tests whatever build was left there.
    Hand over in your verdict what a red would need: each behaviour you changed on purpose, with
-   the plan line that asks for it, and each existing test you expect that to break. A red gate
+   the plan line that asks for it, and each existing test you expect that to break. Where your
+   dispatch says the gate runs a selection, your verdict's `tests` is part of what it runs: name
+   there the tests you wrote or changed and every existing test your change can break, one name
+   each, as the project's docs name a test for a run of it alone. A red gate
    goes to the test-fixer first, and what it hands back as issues comes to a fix round, with the
    gate's output and the driver's measurement. A red in the gate is your phase's bug until a
    measurement shows otherwise, however intermittent, and a test older than the slice is no
@@ -118,7 +121,7 @@ for you.
 Write the verdict file named in your dispatch, with your debrief as its `debrief`:
 
 ```json
-{"outcome": "done | question | action | blocked", "summary": "1-3 sentences", "handover": {"changed": [{"behaviour": "what you changed on purpose", "plan_line": "the plan line that asks for it, quoted"}], "breaks": [{"test": "an existing test you expect it to break", "behaviour": "the change that breaks it"}]}, "refuted": [{"id": "F2", "evidence": "a review's fix phase only: a finding you witnessed as unable to fail — one line, what you ran or wrote"}], "options": [{"label": "question only, optional", "line": "what it means or costs"}], "recommend": "the label you would pick", "renders": ["question only, optional: renders/P3/<name>.png"], "paste_back": "action only, optional: the output to paste back, one line", "debrief": "your debrief"}
+{"outcome": "done | question | action | blocked", "summary": "1-3 sentences", "handover": {"changed": [{"behaviour": "what you changed on purpose", "plan_line": "the plan line that asks for it, quoted"}], "breaks": [{"test": "an existing test you expect it to break", "behaviour": "the change that breaks it"}]}, "tests": ["where the gate runs a selection: a test it is to run, as the project names one"], "refuted": [{"id": "F2", "evidence": "a review's fix phase only: a finding you witnessed as unable to fail — one line, what you ran or wrote"}], "options": [{"label": "question only, optional", "line": "what it means or costs"}], "recommend": "the label you would pick", "renders": ["question only, optional: renders/P3/<name>.png"], "paste_back": "action only, optional: the output to paste back, one line", "debrief": "your debrief"}
 ```
 
 - `done` — implemented, its tests run, committed, done-record appended, the handover written:

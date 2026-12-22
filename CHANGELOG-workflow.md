@@ -4,6 +4,31 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-22 — A phase gate can run a selection, the full suites once at the sweep (v0.10.163, AIWF-318)
+
+In PilotApp a phase gate runs both full suites, about 10 and 13 minutes, under a lock every
+environment shares. Over 22 slices, 261 gate runs found eight real reds, seven of them tests that
+still pinned the old behaviour. The operator ruled that a phase may merge on a selection that
+runs on one process, with the full suites once a slice at the sweep.
+
+- **`[phase_gate] selection = true` in `.aiworkflowrc` turns it on.** It is off by default, and
+  off changes nothing: no variable set, no state key, no log line.
+- **The gate's test commands then get two files,** in `project-contract.md` § A selection at the
+  phase gate: `DEV_CHANGED_FILES`, the paths the phase changed, and `DEV_NAMED_TESTS`, the
+  tests its code-writers named. The project's own test statement selects from them.
+- **The code-writer's verdict gains `tests`,** and its dispatch says so where the gate selects:
+  every existing test its change can break, so that it runs at the gate.
+- **A selection's green is no green of the suite.** It lets the phase merge, and is never
+  recorded for the sweep, the doc gate or the wrap-up's gates, which run in full as before.
+- **A red selected gate is measured as it ran:** the failing tests alone, as in 0.10.162, and
+  where that falls back to whole runs, the same selection on the tree and on the merge base.
+- **A sweep red is put on record** in the state's `selection_reds`, with its tests and the gates
+  that ran a selection of that suite. The operator's bar for reopening the choice is a red that
+  shows first at the sweep in more than one slice in three.
+
+Still as it was: what the sweep does with a red. Sending it to the test-fixer before the consult
+is the next step.
+
 ## 2026-12-22 — A red gate is measured on the tests that failed (v0.10.162, AIWF-314)
 
 A red phase gate was measured by two more full runs of the red command, on the tree and on the

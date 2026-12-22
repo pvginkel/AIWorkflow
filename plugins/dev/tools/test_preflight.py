@@ -2029,6 +2029,28 @@ def test_a_run_pass_under_json_says_what_the_runs_pushes_are():
     assert "push" not in report
 
 
+def test_a_run_pass_under_json_says_that_the_phase_gates_select():
+    """Only where they do: the object of a project that leaves the switch off
+    is the one it always was."""
+    for on in (True, False):
+        cfg = a_config(gate_selection=on)
+        with patched(preflight, run_profile=lambda args, cfg=cfg: cfg):
+            _, run, _ = run_json("run", fake_subprocess())
+            _, plan, _ = run_json("plan", fake_subprocess())
+        assert run.get("phase_gate") == ({"selection": True} if on else None)
+        assert ("phase_gate" in run) is on and "phase_gate" not in plan
+
+
+def test_a_phase_gate_table_off_its_shape_fails_the_config_check():
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / ".aiworkflowrc").write_text(
+            '[phase_gate]\nselection = "yes"\n')
+        code, message = refused(preflight.load_config, Path(tmp))
+    assert code == 1
+    assert "`phase_gate.selection`" in message
+    assert "must be true or false (got 'yes')" in message
+
+
 def test_a_repo_planning_passes_over_is_a_note_of_the_sync_under_json():
     subproc = scripted_subprocess(repo_rules("2\t3", first=[
         (("/work/Sib", "rebase", "@{u}"), CONFLICT)]))

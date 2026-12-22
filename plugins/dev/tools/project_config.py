@@ -35,6 +35,9 @@ TOML, parsed with `tomllib` (read-only, stdlib). Nothing writes this file —
     [progress]
     gate_mark_minutes = 40
 
+    [phase_gate]
+    selection = true
+
     [refactor]
     max_lines = 1000
     paths = ["**/*.py", "**/*.ts", "**/*.md"]
@@ -86,6 +89,12 @@ files. The four are accepted, and do nothing, while `qlty` is false.
 take before Pilot shows the round's step marked (`pilot_progress.py`): a
 positive whole number of minutes, GATE_MARK_MINUTES where unstated.
 
+`[phase_gate] selection`, false where unstated, has the run loop's phase gates
+in this repo run a selection of its tests, the full suites once at the sweep:
+the gate's `kc project test` is given the paths the phase changed and the tests
+its writers named (`run_loop.CHANGED_FILES_ENV`, `NAMED_TESTS_ENV`), and the
+project's own statement selects. Nothing here can tell whether it does.
+
 `[[file_classes]]` is the project's own file-class rules, which the loops
 copy into the run records for the labeller (`project-contract.md` § File
 classes has the grammar); this module checks their shape alone, `class` one
@@ -105,8 +114,8 @@ pointers runs every phase: `test_phase.enabled`, `doc_phase.enabled` and
 run's push deploys something — the project's dev stage rolled, a build
 triggered: a push not known to be harmless is taken as one that deploys, which
 Pilot's grants hold back while auto pilot is off (`/dev:run-slice` asks first).
-The devlock is the exception — a lease that is not named cannot be taken, so an
-absent `[devlock]` is off.
+Two are off when unstated: the devlock, since a lease that is not named cannot
+be taken, and `phase_gate.selection`, which takes a test statement that selects.
 
 Unknown keys and tables are rejected rather than ignored, so a typo
 (`enable = false`) fails loudly instead of silently running a phase the project
@@ -140,6 +149,7 @@ _TABLES = {
     "push": {"enabled", "deploys"},
     "migrations": {"paths", "check"},
     "progress": {"gate_mark_minutes"},
+    "phase_gate": {"selection"},
     "refactor": {"max_lines", "paths", "exclude", "spec_paths", "qlty",
                  "function_complexity", "identical_code", "test_patterns",
                  "allow"},
@@ -222,6 +232,9 @@ class ProjectConfig:
     # `[progress] gate_mark_minutes`: the minutes of a code round's own gate
     # runs past which Pilot shows its step marked
     gate_mark_minutes: int = GATE_MARK_MINUTES
+    # `[phase_gate] selection`: whether a phase gate in this repo runs a
+    # selection of its tests, the full suites left to the sweep
+    gate_selection: bool = False
     # `[refactor]`: the line limit and the files held to it — None where the
     # project holds none
     refactor: Refactor | None = None
@@ -505,12 +518,15 @@ def load(root: Path) -> ProjectConfig:
     push_tbl = _table(data, "push", path)
     migrations_tbl = _table(data, "migrations", path)
     progress_tbl = _table(data, "progress", path)
+    gate_tbl = _table(data, "phase_gate", path)
     refactor_tbl = _table(data, "refactor", path)
 
     test_on = _bool(test_tbl, "enabled", "test_phase.enabled", path, True)
     doc_on = _bool(doc_tbl, "enabled", "doc_phase.enabled", path, True)
     push_on = _bool(push_tbl, "enabled", "push.enabled", path, True)
     deploys = _bool(push_tbl, "deploys", "push.deploys", path, True)
+    selection = _bool(gate_tbl, "selection", "phase_gate.selection", path,
+                      False)
     strategy = _string(test_tbl, "strategy", "test_phase.strategy", path)
     doc_plan = _string(doc_tbl, "plan", "doc_phase.plan", path)
     lease = _string(lock_tbl, "lease", "devlock.lease", path)
@@ -592,5 +608,6 @@ def load(root: Path) -> ProjectConfig:
         file_classes=file_classes,
         component_paths=component_paths,
         gate_mark_minutes=gate_mark,
+        gate_selection=selection,
         refactor=refactor,
     )

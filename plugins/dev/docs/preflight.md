@@ -40,7 +40,9 @@ carries one object and stderr nothing, pass or fail:
 A pass is `{"result": "pass", "profile": …, "notes": [{"check": …, "note": …}]}`; the `run`
 profile's adds `"push": {"enabled": …, "deploys": …, "deploys_stated": …}`, the project's
 `[push]` keys as [`project-contract.md`](project-contract.md) reads them, and whether the file
-sets `deploys` or the default stands, for the stage that asks before a push that deploys. A stage runs
+sets `deploys` or the default stands, for the stage that asks before a push that deploys. It adds
+`"phase_gate": {"selection": true}` where the project's phase gates run a selection of its tests
+([run-loop.md](run-loop.md) § The per-phase round), and no such key where they run them all. A stage runs
 `--json` and renders a failure into an `action` document ([pilot.md](pilot.md) § The
 documents). The exit code is the same either way.
 
