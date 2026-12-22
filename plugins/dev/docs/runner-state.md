@@ -209,10 +209,13 @@ phase's next code-writer prompt, and cleared once that session returns; one a te
 `by` `test-fixer`), `handovers` (each code-writer round's handover, keyed by the round as a string:
 `changed`, each `behaviour` with its `plan_line`, and `breaks`, each `test` with its `behaviour`, or
 `null` for a round that gave none or one off that shape — what the test-fixer reads), `measurements`
-(one per gate-fix round the driver measured: its `round`, the `red` commands, each one's outcome on
-the `regate` and on the `base`, `base_sha`, the three `logs`, whether the red is `older` than the
-phase, the `text` the fixer and the executor round read, the `test-results/` copies of the red
-gate and the re-gate as `copied` (from 0.10.93), and the round's `fixer`, if one ran — its
+(one per gate-fix round the driver measured: its `round`, the `red` commands, `reruns` and
+`full_runs`, which of them each measured (below), each one's outcome on the `regate` and on the
+`base` where it ran whole again there, `base_sha`, the `logs` of the `gate`, the `regate` and the
+`base` (null for one that did not run) and, where failing tests ran alone, `rerun_tree` and
+`rerun_base`, whether the red is `older` than the phase, the `text` the fixer and the executor round
+read, the `test-results/` copies of the red gate and of the measurement's runs on the tree as
+`copied` (from 0.10.93), and the round's `fixer`, if one ran — its
 `verdict` file, its `outcome` as answered and `as` the driver took it, `summary`, `head_before` and
 how many commits it had `taken_back`), `gate_fix_open` (a banked gate-fix round whose measurement or
 fixer has not finished, so that a resume redoes it without banking another), `gate_tree` (the
@@ -227,6 +230,13 @@ own commits and nothing else, which is what the executor digest's touched list, 
 review's and the doc phase's diff files read; a phase whose merge landed before its record did
 (the reconcile path) has none, and the slice review and the doc dispatch name it as missing from
 the files.
+
+A measurement's `reruns` holds each red command measured on its failing tests alone, by the command:
+`placed`, `older`, `phase` or `suite_only`, where its red belongs
+([run-loop.md](run-loop.md) § The per-phase round), and `tests`, one entry per test the gate's run
+listed: the `test` as the project named it, `red` or `green` on the `tree` and on the `base`, and
+its own `placed`. `full_runs` holds each other red command with the reason it was measured by full
+runs. Neither key is on a measurement from before 0.10.162, when full runs measured every red.
 
 A phase record from before 0.10.145 may also hold its own review's keys — `review_rounds`,
 `reviewed_head`, `reviewed_base`, `review_question`, `operator_question`, `run_action`, `funded`,
@@ -308,12 +318,17 @@ in the spec repo). A phase gate's `gate_r<N>.log` holds kc's own lines and, belo
 output kc keeps under `/tmp/kc/project`, inlined so the log stands on its own once that file is
 gone — whole up to 1.25 MiB; past that its first 256 KiB and its last 1 MiB, with a line between
 them saying how many bytes were cut (slice 030's backend gate logs ran to 35 MB each, committed
-to the spec repo). A red gate's measurement leaves `measure_r<N>_base.log` beside it (`N` the
-gate-fix round), each red `kc project` command's run on the merge base, and the test-fixer on that
-red its verdict, `gate_fixer_result_r<N>.json`. A gate run's red `kc project test` leaves what its
-suite wrote in a component's `test-results/` as `gate_r<N>_<component>_test-results/`, a folder
-that ignores itself ([run-loop.md](run-loop.md) § The per-phase round). A test-fixer whose
-phase's diff changes Secret data has that diff redacted the same way, as `gate_fixer_r<N>.diff`.
+to the spec repo). Beside it, `gate_r<N>_<component>_failed-tests.txt` lists the tests that went red
+in that component's `kc project test`, `gate_r<N>_failed-tests.txt` those of the bare one: empty
+where none did, absent where the project lists none. A red gate's measurement leaves
+`measure_r<N>_rerun_tree.log` and `measure_r<N>_rerun_base.log` (`N` the gate-fix round), the
+failing tests run alone on the tree and on the merge base, each with its lists beside it the same
+way, and `measure_r<N>_base.log`, each red `kc project` command's full run on the merge base; and the
+test-fixer on that red leaves its verdict, `gate_fixer_result_r<N>.json`. A gate run's red `kc
+project test` leaves what its suite wrote in a component's `test-results/` as
+`gate_r<N>_<component>_test-results/`, a folder that ignores itself ([run-loop.md](run-loop.md) §
+The per-phase round). A test-fixer whose phase's diff changes Secret data has that diff redacted the
+same way, as `gate_fixer_r<N>.diff`.
 What a dead round left uncommitted, set aside by the resume before it resets the tree, is under
 `phases/P<id>/set-aside/` (`r<N>.patch` and `r<N>-untracked/`, a test-fixer's as `fixer-r<N>.patch`,
 unredacted, so that folder ignores itself the same way; [run-loop.md](run-loop.md) § The per-phase
@@ -338,7 +353,8 @@ Every environment shares the home, so the folder holds every project's slices:
 | `runs/<spec-repo>/<NNN_slug>/slice.json` | the slice's facts beyond its state files, for the labeller, which reads no slice folder (below) |
 | `…/gates/P<id>_gate_<n>.json` | every run of the phase's gate, `n` from 1 — the first, the one after a fix round or a `clean` test-fixer, the merge's re-gate: its history row and its log's path |
 | `…/gates/P<id>_regate_<n>.json` | every re-gate of a red by its measurement, the red commands again on the same tree, the same way |
-| `…/gates/P<id>_merge-base_<n>.json` | every run of a red's `kc project` commands on the merge base: the gate-fix `round`, `base_sha`, each command's `outcomes`, `started_at`, `ts`, `duration_s`, `plugin_version` and the `log` |
+| `…/gates/P<id>_merge-base_<n>.json` | every full run of a red's `kc project` commands on the merge base: the gate-fix `round`, `base_sha`, each command's `outcomes`, `started_at`, `ts`, `duration_s`, `plugin_version` and the `log` |
+| `…/gates/P<id>_rerun-tree_<n>.json`, `…/gates/P<id>_rerun-base_<n>.json` | every run of a red's failing tests alone, on the tree and on the merge base, the same way, the tree's with no `base_sha` |
 | `…/gates/<role>_<n>.json` | the `doc-gate`, `fixes-doc-gate`, `wrap-up-gate` and `fixes-gate` runs, as a phase's gate, with `test_counts` over every test it ran, as a sweep row's |
 | `…/sweeps/r<n>.json` | every loop-tail sweep that ran, the record `gate_sweep` holds of the last |
 | `projects/<repo>.json` | a project's file-class rules: `{"repo", "file_classes", "updated_at", "plugin_version"}`, its `.aiworkflowrc`'s `[[file_classes]]` in their order ([project-contract.md](project-contract.md) § File classes), `[]` where it states none; written whole by both loops at their start, so a removed rule reaches the labeller. `<repo>` is the project repository's name, as `<spec-repo>` is the spec repo's |

@@ -43,10 +43,16 @@ failures the suite already found.
    deterministic is yours. Red only on your tree, or far more often there: escalate, naming the
    tests, the two rates and the commit. A measurement you cannot make (no base named, tests
    that will not run in the worktree) is an escalation too, never a guess. On a phase gate your
-   dispatch carries the driver's measurement: the red commands run again on the tree and once
-   on the commit before the phase. Red on that commit too, that is the comparison. Red only on
-   the tree, it is the start, and the failing tests measured alone, as above, are what can place
-   the red before the phase.
+   dispatch carries the driver's measurement. Where the project lists its failing tests, the
+   driver ran those alone on the tree and on the commit before the phase, and names each test
+   with where its red belongs: older than the phase, the phase's, or red only in the whole
+   suite. That is the measurement of those tests, and yours to take, not to repeat. A test red
+   only in the whole suite passes alone on both trees, so more runs of it alone show nothing: its
+   cause is in what runs beside it, which the failed run's own output may show, and where it
+   does not, the red is one you could not measure. Where the project lists none, the driver ran
+   the red commands whole, again on the tree and once on that commit. Red on that commit too,
+   that is the comparison. Red only on the tree, it is the start, and the failing tests measured
+   alone, as above, are what can place the red before the phase.
 5. **An existing test's expectation changes only on a plan line you cite.** What a test asserts
    changes only where the slice's plan says that behaviour changed: quote the line, with its
    path, in your hand-back. On a phase gate, the code-writer's handover names each behaviour it

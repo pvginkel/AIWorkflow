@@ -11,9 +11,10 @@ order: fetch the target repo (nothing else in a run refreshes a
 remote-tracking ref, so an unfetched clone dates an agent's read of
 `origin/<base>` to the day it was cloned) and fast-forward a base with no
 commits of its own → branch → executor session (fresh code-writer) →
-deterministic gate (a red is measured — the red commands again on the tree,
-and on the merge base — then goes to the test-fixer and, where it hands the
-red back, to a fresh executor fix round, capped) → gate-checked merge → the
+deterministic gate (a red is measured — its failing tests alone where the
+project lists them, else the red commands whole, on the tree and on the merge
+base — then goes to the test-fixer and, where it hands the red back, to a
+fresh executor fix round, capped) → gate-checked merge → the
 driver stamps `✅ DONE <date>` on the phase heading. Only the driver stamps.
 
 After the plan's last phase the driver splits what the run grew, once: the
@@ -404,6 +405,27 @@ REPO_LINT_ARGV = ["kc", "project", "lint"]
 # measurement of the red, the test-fixer, and — where it hands the red back —
 # an executor fix round (`_gate_until_green`).
 GATE_FIX_CAP = 3
+
+# The contract with a project's own test command that has a red phase gate
+# measured on its failing tests alone (AIWF-314): two variables the driver
+# sets on `kc project test`, which hands them to the project's statement.
+# FAILED_TESTS_ENV names the file a run that completes writes every test that
+# went red in it to, one name per line, a test that passed on its retry
+# included, and an empty file where none did. RERUN_TESTS_ENV names such a
+# file, and the run then executes the tests in it alone. A project that reads
+# neither writes no file, and its red is measured by full runs. A name is the
+# project's: the driver compares it with other names and reads nothing in it.
+FAILED_TESTS_ENV = "DEV_FAILED_TESTS"
+RERUN_TESTS_ENV = "DEV_RERUN_TESTS"
+
+# The most failing tests a red is measured on alone; over it, full runs
+# measure it. It guards against a suite broken wholesale — its database gone,
+# an import that fails — whose list is hundreds of tests: repeated on one
+# process they outlast the whole suite on all its workers, and the full runs
+# show that one cause as well. A red a phase or a flake made is well under it:
+# the reds counted in PilotApp's gate logs, slices 061 to 082, were 1 to 8
+# tests each.
+RERUN_TESTS_CAP = 25
 # Nudges at the test session over a repo it committed to but never pushed.
 # The driver checks rather than pushes: a slice touching several repos may
 # need an order only the agent running the verification knows.
@@ -3106,15 +3128,165 @@ def measurement_sentence(cmd: str, regate: str | None, base: str | None,
     return f"{tree} and {said}: the phase's red, with no base run to weigh it."
 
 
+def failed_tests_path(log_path: Path, component: str | None) -> Path:
+    """Where a `kc project test` whose output goes to `log_path` lists the
+    tests that went red in it (FAILED_TESTS_ENV): beside that log, a file per
+    command — `component` None for the bare one. Absolute, since the
+    project's statement runs from a directory of its own."""
+    log_path = Path(log_path).absolute()
+    named = f"_{component}" if component else ""
+    return log_path.with_name(f"{log_path.stem}{named}_failed-tests.txt")
+
+
+def failed_tests_env(argv: Sequence[str], log_path: Path,
+                     rerun: Path | None = None) -> dict[str, str] | None:
+    """The variables a `kc project test` whose output goes to `log_path`
+    runs with, over the driver's own: FAILED_TESTS_ENV, its file removed
+    first so that a list read after the run is that run's, and, where it runs
+    the tests listed in `rerun` alone, RERUN_TESTS_ENV. None for any other
+    command."""
+    key = gate_cmd_key(argv)
+    if key is None or key[1] != "test":
+        return None
+    path = failed_tests_path(log_path, key[0])
+    path.unlink(missing_ok=True)
+    env = {FAILED_TESTS_ENV: str(path)}
+    if rerun is not None:
+        env[RERUN_TESTS_ENV] = str(rerun)
+    return env
+
+
+def read_failed_tests(path: Path) -> list[str] | None:
+    """The tests a run listed at `path`, each once, in its order: a line is
+    a name, whole but for trailing whitespace, and a blank line is none. None
+    where the run left no file."""
+    try:
+        text = path.read_text(errors="replace")
+    except OSError:
+        return None
+    names = (line.rstrip() for line in text.split("\n"))
+    return list(dict.fromkeys(name for name in names if name))
+
+
+def red_tests(cmd: str, gate_log: Path | None
+              ) -> tuple[Path | None, list[str], str | None]:
+    """What a red gate command `cmd` can be measured on: the file the gate
+    run logged in `gate_log` listed its failing tests in, those tests, and
+    None — or why full runs measure it instead."""
+    key = gate_cmd_key(cmd.split())
+    if key is None or key[1] != "test":
+        return None, [], "it is no `kc project test`, and lists no tests"
+    path = failed_tests_path(gate_log, key[0]) if gate_log else None
+    names = read_failed_tests(path) if path else None
+    why = None
+    if names is None:
+        why = f"the gate's run left no {FAILED_TESTS_ENV} list"
+    elif not names:
+        why = f"the gate's run went red with an empty {FAILED_TESTS_ENV} list"
+    elif len(names) > RERUN_TESTS_CAP:
+        why = (f"{len(names)} tests went red, over the cap of "
+               f"{RERUN_TESTS_CAP}")
+    return path, names or [], why
+
+
+def rerun_reds(cmd: str, outcome: str | None, log_path: Path,
+               names: list[str]) -> tuple[set[str] | None, str | None]:
+    """Which of `names` went red in `cmd`'s run on them alone, logged in
+    `log_path`, by the list it left; or None and why that run measured
+    nothing: it did not come to a green or a red, it left no list (it broke,
+    or the tree's project does not read the variables and ran the suite
+    whole), or it went red on none of them, so on something its list does not
+    say. A name it lists that it was not given is no part of the
+    measurement."""
+    if outcome not in ("green", "red"):
+        return None, ("came to no result: "
+                      f"{BASE_OUTCOME_LABELS.get(outcome, outcome)}")
+    component = (gate_cmd_key(cmd.split()) or (None, ""))[0]
+    found = read_failed_tests(failed_tests_path(log_path, component))
+    if found is None:
+        return None, f"left no {FAILED_TESTS_ENV} list"
+    reds = set(names) & set(found)
+    if outcome == "red" and not reds:
+        return None, "went red on none of them"
+    return reds, None
+
+
+# Where the runs of a failing test alone, on the phase's tree and on the merge
+# base, place its red, and how the measurement's sentence says it
+# (`rerun_sentence`). A command is placed where the first of these that any of
+# its tests has is (`placed_command`): one red of the phase's makes the
+# command the phase's, and it is older than the phase only where every test
+# is.
+RERUN_PLACED_PHRASES = {
+    "phase": ("{tests} red on the tree and green on the merge base: the "
+              "phase's red (a test the phase added has no run on the base to "
+              "compare, and is the phase's by that alone)"),
+    "suite_only": ("{tests} red in neither: red only in the whole suite, "
+                   "which a pass alone does not make green"),
+    "older": ("{tests} red on the merge base: older than the phase by this "
+              "measurement"),
+}
+
+
+def placed_test(on_tree: bool, on_base: bool) -> str:
+    """Where a failing test's red belongs, by whether it went red run alone
+    on the tree and on the merge base."""
+    return "older" if on_base else "phase" if on_tree else "suite_only"
+
+
+def placed_command(tests: list[dict]) -> str:
+    """Where a command's red belongs, by its tests' placements."""
+    placed = {t["placed"] for t in tests}
+    return next(p for p in RERUN_PLACED_PHRASES if p in placed)
+
+
+def rerun_sentence(cmd: str, rerun: dict, regate: str | None,
+                   base_sha: str) -> str:
+    """One red command as the driver measured it on its failing tests alone
+    (`rerun`, the measurement's record of it): each test under where its red
+    belongs, and how the whole command fared where it ran again after
+    (`regate`)."""
+    tests = rerun["tests"]
+    groups = [phrase.format(tests=_ticked(names))
+              for placed, phrase in RERUN_PLACED_PHRASES.items()
+              if (names := [t["test"] for t in tests
+                            if t["placed"] == placed])]
+    one = len(tests) == 1
+    said = (f"`{cmd}` went red on the gate on {len(tests)} "
+            f"{'test' if one else 'tests'}, which the driver ran again alone "
+            f"on the tree and on the merge base {base_sha[:12]}: "
+            f"{'; '.join(groups)}.")
+    if regate:
+        said += (" The whole command then ran on the tree again and came to "
+                 f"{GATE_OUTCOME_LABELS.get(regate, regate)}.")
+    return said
+
+
+def measurement_sentences(red: list[str], regate: dict, base: dict,
+                          base_sha: str,
+                          reruns: dict | None = None) -> list[str]:
+    """A red gate's measurement, a sentence or two per red command: on its
+    failing tests alone where `reruns` has it (`rerun_sentence`), else by
+    full runs (`measurement_sentence`)."""
+    reruns = reruns or {}
+    return [rerun_sentence(cmd, reruns[cmd], regate.get(cmd), base_sha)
+            if cmd in reruns else
+            measurement_sentence(cmd, regate.get(cmd), base.get(cmd), base_sha)
+            for cmd in red]
+
+
 def measurement_text(red: list[str], regate: dict, base: dict,
-                     base_sha: str, logs: dict) -> str:
+                     base_sha: str, logs: dict,
+                     reruns: dict | None = None) -> str:
     """A red gate's measurement as the test-fixer and the executor's fix
-    round read it: a sentence per red command (`measurement_sentence`),
-    then where each run's output is."""
-    sentences = [measurement_sentence(cmd, regate.get(cmd), base.get(cmd),
-                                      base_sha) for cmd in red]
+    round read it: `measurement_sentences`, then where each run's output
+    is."""
+    sentences = measurement_sentences(red, regate, base, base_sha, reruns)
     where = [f"{whose} in {logs[key]}" for key, whose in (
-        ("gate", "the gate's"), ("regate", "the re-gate's"),
+        ("gate", "the gate's"),
+        ("rerun_tree", "the failing tests' alone on the tree"),
+        ("rerun_base", "theirs on the merge base"),
+        ("regate", "the re-gate's"),
         ("base", "the merge base's")) if logs.get(key)]
     if where:
         sentences.append(f"Their output: {', '.join(where)}.")
@@ -4301,8 +4473,8 @@ GATE_FIXER_LINE = ("The test-fixer took this red first and handed it back as "
 
 # The gate-fix prompts' line naming what the red gate's suites left in their
 # `test-results/` (AIWF-238), copied by the driver before anything ran them
-# again: every later run — the measurement's re-gate, the test-fixer's own —
-# empties that folder. `{paths}` is the measurement's `copied`, comma-joined.
+# again: every later run — the measurement's own, the test-fixer's — empties
+# that folder. `{paths}` is the measurement's `copied`, comma-joined.
 GATE_COPIED_LINE = ("What the red suites left in their test-results/ folders "
                     "was copied before anything ran them again: {paths}. "
                     "Every later run empties test-results/; the copies stay.")
@@ -6895,8 +7067,9 @@ class RunLoop:
         of it — with the log it wrote, as `gates/<stem>_<n>.json`
         (`RunRecords.add`). `stem` says what ran it: `P<id>_gate` for a
         phase's gate, `P<id>_regate` for the measurement's re-gate of a red,
-        `P<id>_merge-base` for its run on the merge base, else the row's
-        role."""
+        `P<id>_merge-base` for its run on the merge base, `P<id>_rerun-tree`
+        and `P<id>_rerun-base` for its runs of the failing tests alone, else
+        the row's role."""
         self._run_records().add("gates", stem, {**row, "log": str(log_path)})
 
     def _record_exit(self, code: int, extra: dict | None = None) -> None:
@@ -8214,12 +8387,13 @@ class RunLoop:
     def _gate_clock(self, phase_id: str):
         """A gate run of the driver's own inside phase `phase_id`'s code
         round — its gate, the re-gate after a fix, the measurement's re-gate
-        and run on the merge base — timed on the round's step (D3): its start
-        on disk before it runs, so a `wait` publishing meanwhile counts it as
-        it runs, and its seconds added to the round's at its end, the mark
-        kept on the step once they pass the repo's `gate_mark_minutes`. A
-        gate run under any other step (the merge's re-gate, in the review's)
-        is no code round's and is not timed."""
+        and its runs on the merge base and of failing tests alone — timed on
+        the round's step (D3): its start on disk before it runs, so a `wait`
+        publishing meanwhile counts it as it runs, and its seconds added to
+        the round's at its end, the mark kept on the step once they pass the
+        repo's `gate_mark_minutes`. A gate run under any other step (the
+        merge's re-gate, in the review's) is no code round's and is not
+        timed."""
         step = pilot_progress.active_step(self.state.get(self._steps_key))
         code = step.get("code") if step else None
         if not isinstance(code, str) or not code \
@@ -9317,7 +9491,10 @@ class RunLoop:
         `gate_greens`, as above; so do its spec check and its migration
         check, which `gate_greens` never records, where they went green in
         that gate on this very tree (`_rerun_green`). So the re-gate runs
-        the red commands alone.
+        the red commands alone. Its `measured` are the red commands the
+        measurement placed on their failing tests alone (AIWF-314): not run
+        whole again, and red here, since those tests passing alone is no
+        green of the suite.
 
         A phase on the spec repo opens its gate with the plugin's spec check
         (AIWF-68, `spec_check_argv`) over what the phase changed since
@@ -9362,7 +9539,7 @@ class RunLoop:
         reused: dict[str, str] = {}
         tree = self._tree_now(target.work_root)
         runner = (self._earlier_runner(phase_id, target, tree, reused, rerun)
-                  if tree else None)
+                  if tree or (rerun and rerun.get("measured")) else None)
         also = (f", and for the components the phase's diff touches: "
                 f"{', '.join(touched)}" if touched else "")
         if migration is not None:
@@ -9550,7 +9727,7 @@ class RunLoop:
         log_file.flush()
 
     def _earlier_runner(self, phase_id: str, target: ResolvedTarget,
-                        tree: str, reused: dict[str, str],
+                        tree: str | None, reused: dict[str, str],
                         rerun: dict | None = None) -> Callable:
         """`_gate_cmd_outcome`'s replay: a command an earlier green of this
         run stands for on `tree` (`_earlier_green`, AIWF-142) — or, at the
@@ -9558,14 +9735,22 @@ class RunLoop:
         re-runs (`rerun`, `_rerun_green`) — is not run; the log and the
         narration say whose green it takes, `reused` maps the command to
         that run, and its exit code is the one that run's outcome reads as.
-        Any other runs as ever."""
-        def run(argv: list[str], log_file) -> int:
+        A command `rerun` names as `measured` stands red the same way. Any
+        other runs as ever, with `env` over the driver's own."""
+        def run(argv: list[str], log_file, env: dict | None = None) -> int:
+            cmd = " ".join(argv)
+            if rerun and cmd in (rerun.get("measured") or ()):
+                reused[cmd] = rerun["run"]
+                said = (f"{GATE_OUTCOME_LABELS['red']} in {rerun['run']}, "
+                        "measured on its failing tests alone")
+                self.log(f"[P{phase_id}] `{cmd}` not run: {said}")
+                log_file.write(f"`{cmd}` not run: {said}\n")
+                return 1
             found = (self._earlier_green(target.git_root, argv, tree,
                                          work_root=target.work_root)
                      or self._rerun_green(argv, tree, rerun))
             if found is None:
-                return self._gate_exec(argv, target.gate_cwd, log_file)
-            cmd = " ".join(argv)
+                return self._gate_exec(argv, target.gate_cwd, log_file, env)
             reused[cmd] = found["run"]
             said = self._earlier_said(found)
             self.log(f"[P{phase_id}] `{cmd}` not run: {said}")
@@ -9837,7 +10022,8 @@ class RunLoop:
                           target: ResolvedTarget, log_file,
                           log_path: Path,
                           replay: Callable | None = None,
-                          kc: bool = True) -> tuple[str, str]:
+                          kc: bool = True,
+                          tests: Path | None = None) -> tuple[str, str]:
         """One phase-gate command run into `log_file`: its gate outcome, and
         the log's last line as kc left it — the history row's summary. A
         timeout bails; so does rc 2, kc's usage error — an unknown
@@ -9865,19 +10051,26 @@ class RunLoop:
         own lines alone: a failing test's output quoting cexec's line is
         not a missing tool.
 
-        `replay(argv, log_file) → rc`, when given, runs the command or
+        `replay(argv, log_file, env) → rc`, when given, runs the command or
         stands in for it (`_earlier_runner`): an earlier green's stand-in
         writes its line into the log and answers green or nothing ran, and
-        everything after classifies it as it would a run. A stand-in is
-        never red, so a red here is a command just run, and only a red asks
-        kc for a kill since `began`, taken just before it ran.
+        everything after classifies it as it would a run. A stand-in is red
+        only at the measurement's re-gate, for a command measured on its
+        failing tests alone; any other red here is a command just run, and
+        only a red asks kc for a kill since `began`, taken just before it
+        ran.
+
+        A `kc project test` runs with FAILED_TESTS_ENV naming a file beside
+        `log_path` for the tests that go red in it (`failed_tests_env`,
+        AIWF-314), and, given `tests`, on the tests that file lists alone
+        (`_rerun_listed`). No other command gets either.
 
         A `kc project test`'s counts, read from its own output before the
         inline (`_test_counts`, D7), go into `_gate_counts` by its command.
         A red one's suites leave their evidence — a failed test's
         error-context.md, its screenshot and logs — under each component's
-        `test-results/`, which the measurement's re-gate and the
-        test-fixer's own runs empty: so what it wrote there is copied into
+        `test-results/`, which the measurement's runs on the tree and the
+        test-fixer's own empty: so what it wrote there is copied into
         the phase's outputs as soon as it is red, before the missing-tool
         and kill checks, so a bail leaves the copies too
         (`_keep_gate_results`, AIWF-238), and the copies go into
@@ -9892,10 +10085,12 @@ class RunLoop:
         key = gate_cmd_key(argv) if kc else None
         snapshot = (self._gate_results_snapshot(phase_id, key[0], target)
                     if key is not None and key[1] == "test" else None)
+        env = failed_tests_env(argv, log_path, tests) if kc else None
         began = datetime.now(UTC)
         try:
-            returncode = (replay(argv, log_file) if replay is not None else
-                          self._gate_exec(argv, target.gate_cwd, log_file))
+            returncode = (replay(argv, log_file, env) if replay is not None
+                          else self._gate_exec(argv, target.gate_cwd,
+                                               log_file, env))
         except subprocess.TimeoutExpired:
             raise Bailout(
                 "timeout", phase=phase_id,
@@ -10074,13 +10269,16 @@ class RunLoop:
         diff touches beside it (`_run_gate`, AIWF-154)."""
         return target.kind == "project" and target.name == ROOT_COMPONENT
 
-    def _gate_exec(self, argv: list[str], cwd: Path, log_file) -> int:
+    def _gate_exec(self, argv: list[str], cwd: Path, log_file,
+                   env: dict[str, str] | None = None) -> int:
         """One gate command's exit code, its output into `log_file` — the
         subprocess seam the phase gate, the sweep and the doc gate share,
-        isolated for tests."""
+        isolated for tests. `env` is this one command's, over the driver's
+        own environment, which it never changes."""
         return subprocess.run(
             argv, cwd=cwd, stdout=log_file, stderr=subprocess.STDOUT,
-            timeout=GATE_TIMEOUT).returncode
+            timeout=GATE_TIMEOUT,
+            env={**os.environ, **env} if env else None).returncode
 
     # -- a green taken from an earlier run (AIWF-142) --------------------------
     #
@@ -11580,17 +11778,18 @@ class RunLoop:
         that ran nothing passes (`_run_gate`): no round can make a target
         without tests go green.
 
-        The round measures the red first (`_measure_red`): the red commands
-        again on the tree, and once on the merge base. A red the re-gate
-        passes that is red on the base as well is older than the phase: the
-        round ends there, the re-gate's green the phase's gate, and the
-        close-out report asks for its card (`_report_older_red`). Any other
-        red goes to the test-fixer (`_gate_fixer`), told what was measured
-        and what the code-writer changed on purpose. Its `clean` is gated
-        again; its `issues` is the round's executor fix round, which reads
-        what it handed back; its `blocked` bails. The fixer is no step of
-        Pilot's of its own — it belongs to the gate, in the code step before
-        it — so only the executor round, its own code step, gets a why.
+        The round measures the red first (`_measure_red`): its failing tests
+        alone, or the red commands whole, on the tree and on the merge base.
+        A red the re-gate passes that is red on the base as well is older
+        than the phase: the round ends there, the re-gate's green the phase's
+        gate, and the close-out report asks for its card
+        (`_report_older_red`). Any other red goes to the test-fixer
+        (`_gate_fixer`), told what was measured and what the code-writer
+        changed on purpose. Its `clean` is gated again; its `issues` is the
+        round's executor fix round, which reads what it handed back; its
+        `blocked` bails. The fixer is no step of Pilot's of its own — it
+        belongs to the gate, in the code step before it — so only the
+        executor round, its own code step, gets a why.
 
         Every pass re-takes the merge base first (`_merge_base`, AIWF-104),
         and the gate, the measurement and the fix round all read that one:
@@ -11680,8 +11879,9 @@ class RunLoop:
     #
     # The writer used to gate itself and fix its own red, and a red that
     # passes once more was taken as fixed. A red is now measured by the
-    # driver before anyone edits — the red commands again on the tree, and
-    # once on the merge base — and goes to the test-fixer with that
+    # driver before anyone edits — the tests that failed alone, on the tree
+    # and on the merge base, or the red commands whole where the project
+    # lists no failing tests — and goes to the test-fixer with that
     # measurement and the code-writer's handover; only what the fixer hands
     # back goes to an executor fix round.
 
@@ -11706,24 +11906,37 @@ class RunLoop:
                      target: ResolvedTarget, merge_base: str, r: int,
                      gate_log: Path | None) -> dict:
         """Gate-fix round `r`'s measurement of the red gate just run, before
-        any fixer: the gate again on the same tree, which takes every
+        any fixer. Each red test command that listed its failing tests is
+        measured on those alone, on the tree and on the merge base
+        (`_measure_failing`, AIWF-314). Every other red command is measured
+        by full runs: the gate again on the same tree, which takes every
         command that did not go red from that gate and so runs the red ones
         alone (`_run_gate`'s `rerun`), then each red `kc project` command
         once on the merge base, in a worktree of its own that leaves the
-        phase's tree as it was (`_base_run`). Recorded in the phase's
-        `measurements` — `round`, `red`, `regate` and `base` (each red
-        command's outcome), `base_sha`, `logs`, `copied` (the folders the
-        red gate's red tests, then the re-gate's, had their `test-results/`
-        copied into, `_keep_gate_results`; the base run copies none),
-        whether the red is `older` than the phase, and its `text`, the
-        sentences the fixer and the executor round read
-        (`measurement_text`) — a round measured again replacing its record.
-        The base run is kept in the run records with its log, its outcomes
-        and when it ran (`_keep_gate`).
+        phase's tree as it was (`_base_run`).
 
-        Older is the re-gate green and every red command red on the base
-        too. A re-gate green where the base was green is still the phase's
-        red: a red that passes once more is no measurement."""
+        Older than the phase is every red command red on the base too and the
+        whole gate green on the tree again. Full runs give that green as they
+        measure. The failing tests alone never do, on two counts: the rest of
+        the suite did not run with them, and a fail-fast command's red kept
+        what stands behind it from running at all. So where they place every
+        red before the phase, the gate runs again whole on the tree for it,
+        and only then; red there, the red goes to the test-fixer with its
+        placement. A re-gate green where the base was green is still the
+        phase's red: a red that passes once more is no measurement.
+
+        Recorded in the phase's `measurements` — `round`, `red`, `reruns`
+        (each command measured on its failing tests, `_measure_failing`),
+        `full_runs` (why each other one was not), `regate` and `base` (the
+        outcomes of the commands that ran whole again there), `base_sha`,
+        `logs`, `copied` (the folders the red gate's red tests, then those of
+        its re-runs on the tree, had their `test-results/` copied into,
+        `_keep_gate_results`; a run on the base copies none), whether the red
+        is `older` than the phase, and its `text`, the sentences the fixer
+        and the executor round read (`measurement_text`) — a round measured
+        again replacing its record. Every run but the re-gate, which is a
+        gate's, is kept in the run records with its log, its outcomes and
+        when it ran (`_keep_measured`)."""
         red = self._red_cmd_list(ps, target)
         rerun = {"tree": ps.get("gate_tree"),
                  "projects": copy.deepcopy(self._gate_projects(ps)),
@@ -11732,47 +11945,185 @@ class RunLoop:
         self.log(f"[P{phase_id}] gate-fix round {r}: the red measured first "
                  f"— {_ticked(red)} again on the tree, then on the merge "
                  f"base {merge_base[:12]}")
-        passed, regate_log = self._phase_gate(phase_id, ps, outputs, target,
-                                              merge_base, rerun=rerun)
-        regate = self._cmd_outcomes(ps, red, passed)
+        reruns, full, rerun_logs, copies = self._measure_failing(
+            phase_id, outputs, target, merge_base, red, r, gate_log)
+        older = not full and all(m["placed"] == "older"
+                                 for m in reruns.values())
+        whole = red if older else list(full)
+        passed, regate, regate_log = False, {}, None
+        if whole:
+            rerun["measured"] = [c for c in red if c not in whole]
+            passed, regate_log = self._phase_gate(
+                phase_id, ps, outputs, target, merge_base, rerun=rerun)
+            regate = self._cmd_outcomes(ps, whole, passed)
         copied = list(dict.fromkeys(
-            path for p in (*rerun["projects"], *self._gate_projects(ps))
-            for path in p.get("artifacts") or ()))
+            [path for p in rerun["projects"]
+             for path in p.get("artifacts") or ()] + copies
+            + [path for p in self._gate_projects(ps)
+               for path in p.get("artifacts") or ()]))
+        base: dict[str, str] = {}
         base_log = outputs / f"measure_r{r}_base.log"
-        started, t0 = _now_iso(), time.monotonic()
-        with self._gate_clock(phase_id):
-            base = self._base_run(phase_id, target, merge_base, red, base_log)
+        if full:
+            started, t0 = _now_iso(), time.monotonic()
+            with self._gate_clock(phase_id):
+                base = self._base_run(phase_id, target, merge_base,
+                                      list(full), base_log)
         if base:
-            self._keep_gate(f"P{phase_id}_merge-base", {
-                "ts": _now_iso(), "phase": phase_id, "round": r,
-                "started_at": started,
-                "duration_s": int(time.monotonic() - t0),
-                "plugin_version": self._plugin_version,
-                "base_sha": merge_base, "outcomes": base}, base_log)
+            self._keep_measured(phase_id, "merge-base", r, started, t0, base,
+                                base_log, base_sha=merge_base)
         logs = {"gate": str(gate_log) if gate_log else None,
                 "regate": str(regate_log) if regate_log else None,
-                "base": str(base_log) if base else None}
-        m = {"round": r, "red": red, "regate": regate, "base": base,
+                "base": str(base_log) if base else None, **rerun_logs}
+        m = {"round": r, "red": red, "reruns": reruns, "full_runs": full,
+             "regate": regate, "base": base,
              "base_sha": merge_base, "logs": logs, "copied": copied,
-             "older": passed and all(base.get(c) == "red" for c in red),
-             "text": measurement_text(red, regate, base, merge_base, logs)}
+             "older": passed and (older or all(base.get(c) == "red"
+                                               for c in red)),
+             "text": measurement_text(red, regate, base, merge_base, logs,
+                                      reruns)}
         kept = ps.setdefault("measurements", [])
         kept[:] = [x for x in kept
                    if not (isinstance(x, dict) and x.get("round") == r)]
         kept.append(m)
         self._save_state()
-        self.log(f"[P{phase_id}] measured: {m['text']}")
+        for said in (measurement_sentences(red, regate, base, merge_base,
+                                           reruns)
+                     if reruns else [m["text"]]):
+            self.log(f"[P{phase_id}] measured: {said}")
         return m
 
+    def _measure_failing(self, phase_id: str, outputs: Path,
+                         target: ResolvedTarget, merge_base: str,
+                         red: list[str], r: int, gate_log: Path | None
+                         ) -> tuple[dict[str, dict], dict[str, str],
+                                    dict[str, str], list[str]]:
+        """The red commands in `red` that gate-fix round `r` can measure on
+        their failing tests alone, measured (AIWF-314): (each one's record,
+        why each other one takes full runs, in `red`'s order, the logs of the
+        runs, the `test-results/` copies they left).
+
+        Whole, a red cost two more runs of the suite, 16 to 25 minutes in
+        PilotApp, and in 5 of 36 the re-run went red on another test than the
+        gate's, which the comparison of two outcomes cannot tell. Here each
+        command that listed its failing tests (`red_tests`) runs on that list
+        alone, on the tree and then on the merge base, and each test is
+        placed by whether it went red in either (`placed_test`). A run that
+        measured nothing (`rerun_reds`) gives its command back to full runs,
+        both of them, so that what is compared is always two runs of one
+        kind. A record is `placed`, where the command's red belongs
+        (`placed_command`), and `tests`, each one's `test`, its outcome on
+        `tree` and on `base`, and its own `placed`.
+
+        No run here is a green of the command: nothing goes into
+        `gate_greens`, and no history row or green commit is recorded."""
+        listed: dict[str, tuple[Path, list[str]]] = {}
+        full: dict[str, str] = {}
+        for cmd in red:
+            path, names, why = red_tests(cmd, gate_log)
+            if why:
+                full[cmd] = why
+            else:
+                listed[cmd] = (path, names)
+        reds: dict[tuple[str, str], set[str]] = {}
+        logs: dict[str, str] = {}
+        copies: list[str] = []
+        for where, place in (("tree", "the tree"), ("base", "the merge base")):
+            if not listed:
+                break
+            log_path = outputs / f"measure_r{r}_rerun_{where}.log"
+            outcomes, kept = self._rerun_listed(
+                phase_id, target, merge_base, where, r,
+                {cmd: path for cmd, (path, _) in listed.items()}, log_path)
+            logs[f"rerun_{where}"] = str(log_path)
+            copies += kept
+            for cmd, (_, names) in list(listed.items()):
+                found, why = rerun_reds(cmd, outcomes.get(cmd), log_path,
+                                        names)
+                if found is None:
+                    del listed[cmd]
+                    full[cmd] = f"its failing tests alone on {place} {why}"
+                else:
+                    reds[cmd, where] = found
+        reruns = {}
+        for cmd, (_, names) in listed.items():
+            on = {w: reds[cmd, w] for w in ("tree", "base")}
+            tests = [{"test": name,
+                      **{w: "red" if name in on[w] else "green" for w in on},
+                      "placed": placed_test(name in on["tree"],
+                                            name in on["base"])}
+                     for name in names]
+            reruns[cmd] = {"placed": placed_command(tests), "tests": tests}
+        full = {cmd: full[cmd] for cmd in red if cmd in full}
+        for cmd, why in full.items():
+            self.log(f"[P{phase_id}] `{cmd}` measured by full runs: {why}")
+        return reruns, full, logs, copies
+
+    def _rerun_listed(self, phase_id: str, target: ResolvedTarget,
+                      merge_base: str, where: str, r: int,
+                      lists: dict[str, Path], log_path: Path
+                      ) -> tuple[dict[str, str], list[str]]:
+        """Each command in `lists` run on the tests its file lists alone, on
+        the phase's tree (`where` "tree") or on the merge base ("base"), into
+        `log_path`: (its outcome, the `test-results/` copies of the red ones
+        on the tree). On the tree a command is read as a gate's is
+        (`_gate_cmd_outcome`), so a missing tool or a service killed for
+        memory bails as it does there; a timeout is the outcome `timeout`,
+        since full runs can still measure the red."""
+        copies: list[str] = []
+        started, t0 = _now_iso(), time.monotonic()
+        with self._gate_clock(phase_id):
+            if where == "base":
+                outcomes = self._base_run(phase_id, target, merge_base,
+                                          list(lists), log_path, lists)
+            else:
+                outcomes = {}
+                self._gate_kept = {}
+                with open(log_path, "w") as log_file:
+                    for cmd, path in lists.items():
+                        log_file.write(f"=== `{cmd}` from {target.gate_cwd}, "
+                                       f"the tests in {path} alone ===\n")
+                        try:
+                            outcomes[cmd], _ = self._gate_cmd_outcome(
+                                phase_id, cmd.split(), target, log_file,
+                                log_path, tests=path)
+                        except Bailout as e:
+                            if e.reason != "timeout":
+                                raise
+                            outcomes[cmd] = "timeout"
+                copies = [p for kept in self._gate_kept.values()
+                          for p in kept]
+                self.log(f"[P{phase_id}] the failing tests alone on the tree: "
+                         + "; ".join(f"`{c}` {BASE_OUTCOME_LABELS.get(o, o)}"
+                                     for c, o in outcomes.items())
+                         + f" ({log_path})")
+        self._keep_measured(phase_id, f"rerun-{where}", r, started, t0,
+                            outcomes, log_path,
+                            **({"base_sha": merge_base} if where == "base"
+                               else {}))
+        return outcomes, copies
+
+    def _keep_measured(self, phase_id: str, what: str, r: int, started: str,
+                       t0: float, outcomes: dict[str, str], log_path: Path,
+                       **extra) -> None:
+        """A run of gate-fix round `r`'s measurement that is no gate, in the
+        run records as `P<id>_<what>` (`_keep_gate`): begun at `started`, `t0`
+        by the clock, each command's outcome and the log."""
+        self._keep_gate(f"P{phase_id}_{what}", {
+            "ts": _now_iso(), "phase": phase_id, "round": r,
+            "started_at": started, "duration_s": int(time.monotonic() - t0),
+            "plugin_version": self._plugin_version, **extra,
+            "outcomes": outcomes}, log_path)
+
     def _base_run(self, phase_id: str, target: ResolvedTarget,
-                  merge_base: str, red: list[str],
-                  log_path: Path) -> dict[str, str]:
+                  merge_base: str, red: list[str], log_path: Path,
+                  lists: dict[str, Path] | None = None) -> dict[str, str]:
         """Each red `kc project` command in `red` — test or lint, the argv
         the gate ran — run once on `merge_base`: {command: outcome}, the
-        output in `log_path`. The spec check and the migration check are
-        never run there: what they check is the phase's diff, so their red
-        is the phase's. Nothing here is recorded in `gate_greens` — no later
-        gate runs on the base.
+        output in `log_path`; a command in `lists` runs on the tests its file
+        there lists alone (`_rerun_listed`). The spec check and the migration
+        check are never run there: what they check is the phase's diff, so
+        their red is the phase's. Nothing here is recorded in `gate_greens` —
+        no later gate runs on the base.
 
         The base runs in a linked worktree of its own, added detached at
         `merge_base` (`_add_base_worktree`), set up (`_base_setup`) and
@@ -11804,11 +12155,14 @@ class RunLoop:
                                              log_file, log_path)):
                     return dict.fromkeys(cmds, "not_run")
                 results = {cmd: self._base_cmd(cmd, path / gate_rel,
-                                               merge_base, log_file, log_path)
+                                               merge_base, log_file, log_path,
+                                               (lists or {}).get(cmd))
                            for cmd in cmds}
             finally:
                 self._remove_worktree(root, path)
-        self.log(f"[P{phase_id}] on the merge base {merge_base[:12]}: "
+        self.log(f"[P{phase_id}] "
+                 + ("the failing tests alone " if lists else "")
+                 + f"on the merge base {merge_base[:12]}: "
                  + "; ".join(f"`{c}` {BASE_OUTCOME_LABELS.get(o, o)}"
                              for c, o in results.items())
                  + f" ({log_path})")
@@ -11890,21 +12244,26 @@ class RunLoop:
             timeout=SETUP_TIMEOUT).returncode
 
     def _base_cmd(self, cmd: str, cwd: Path, merge_base: str, log_file,
-                  log_path: Path) -> str:
+                  log_path: Path, tests: Path | None = None) -> str:
         """One red command's run on the merge base, from `cwd` in its
-        worktree, into the base's log: its outcome. kc's usage error, a
+        worktree, into the base's log: its outcome. Given `tests`, it runs on
+        the tests that file lists alone (`failed_tests_env`). kc's usage error, a
         command that cannot start (a component the base has not got) and a
         red that is a missing tool, a service killed for memory or a tool
         container lost (`killed_containers`, AIWF-259) are no measurement of
         the suite (`not_run`, `unrunnable`, `oom_killed`); a timeout is
         `timeout`."""
         log_file.write(f"=== `{cmd}` from {cwd}, on the merge base "
-                       f"{merge_base} ===\n")
+                       f"{merge_base}"
+                       + (f", the tests in {tests} alone" if tests else "")
+                       + " ===\n")
         log_file.flush()
         start = _file_size(log_path)
+        env = (failed_tests_env(cmd.split(), log_path, tests) if tests
+               else None)
         began = datetime.now(UTC)
         try:
-            rc_ = self._base_exec(cmd.split(), cwd, log_file)
+            rc_ = self._base_exec(cmd.split(), cwd, log_file, env)
         except subprocess.TimeoutExpired:
             outcome = "timeout"
         except OSError as e:
@@ -11924,18 +12283,20 @@ class RunLoop:
         log_file.flush()
         return outcome
 
-    def _base_exec(self, argv: list[str], cwd: Path, log_file) -> int:
+    def _base_exec(self, argv: list[str], cwd: Path, log_file,
+                   env: dict[str, str] | None = None) -> int:
         """A red command's run on the merge base — the gate's own subprocess
         seam (`_gate_exec`), isolated for tests."""
-        return self._gate_exec(argv, cwd, log_file)
+        return self._gate_exec(argv, cwd, log_file, env)
 
     def _report_older_red(self, phase_id: str, target: ResolvedTarget,
                           m: dict) -> None:
         """The close-out entry of a red older than the phase (`_measure_red`),
         one per suite, in `_report_flake`'s shape: a defect of the suite,
         labelled FLAKE_LABELS so the fix table closes it, its `card:`
-        proposal making it a card request instead. Entered once: a phase
-        that meets the same red again says so in the log alone."""
+        proposal making it a card request instead. It names the failing tests
+        where the measurement ran them alone. Entered once: a phase that
+        meets the same red again says so in the log alone."""
         repo = Path(target.git_root).name
         suites: dict[str, list[str]] = {}
         for cmd in m["red"]:
@@ -11943,7 +12304,7 @@ class RunLoop:
             suites.setdefault(f"{repo}/{component}" if component else repo,
                               []).append(cmd)
         r, sha = m["round"], m["base_sha"]
-        logs = m.get("logs") or {}
+        logs, reruns = m.get("logs") or {}, m.get("reruns") or {}
         for suite, cmds in suites.items():
             one = len(cmds) == 1
             headline = (f"{suite}'s tests went red on P{phase_id}'s gate and "
@@ -11953,17 +12314,32 @@ class RunLoop:
                          f"{suite}'s red is older than the phase — no second "
                          "entry")
                 continue
+            tests = [t["test"] for c in cmds
+                     for t in (reruns.get(c) or {}).get("tests") or ()]
+            if tests:
+                lone = len(tests) == 1
+                ran = (f"{'Its' if one else 'Their'} failing "
+                       f"{'test was' if lone else 'tests were'} "
+                       f"{_ticked(tests)}. The driver ran "
+                       f"{'it' if lone else 'them'} alone on the merge base "
+                       f"{sha}, the commit before the phase's work, where "
+                       f"{'it' if lone else 'each'} went red too: the red is "
+                       "older than the phase. The whole gate then went green "
+                       "again on the phase's tree.")
+            else:
+                ran = (f"The driver ran {'it' if one else 'them'} again on "
+                       f"the same tree, where {'it' if one else 'they'} went "
+                       f"green, and once on the merge base {sha}, the commit "
+                       "before the phase's work, where "
+                       f"{'it' if one else 'they'} went red too: the red is "
+                       "older than the phase.")
+            base_log = logs.get("base") or logs.get("rerun_base")
             body = (f"P{phase_id}'s gate went red on {_ticked(cmds)} in "
-                    f"{repo}, in gate-fix round {r}. The driver ran "
-                    f"{'it' if one else 'them'} again on the same tree, where "
-                    f"{'it' if one else 'they'} went green, and once on the "
-                    f"merge base {sha}, the commit before the phase's work, "
-                    f"where {'it' if one else 'they'} went red too: the red "
-                    "is older than the phase. No test-fixer ran, and the "
-                    "phase went on, its re-gate green.\n\n"
+                    f"{repo}, in gate-fix round {r}. {ran} No test-fixer ran, "
+                    "and the phase went on, its re-gate green.\n\n"
                     f"- the gate's run: {logs.get('gate') or '(no log)'}\n"
                     f"- its re-gate: {logs.get('regate') or '(no log)'}\n"
-                    f"- the merge base's run: {logs.get('base') or '(no log)'}")
+                    f"- the merge base's run: {base_log or '(no log)'}")
             self._report(
                 "defect", headline, body,
                 consequence="the suite can go red at random — in a phase "

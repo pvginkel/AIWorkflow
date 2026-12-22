@@ -21,6 +21,33 @@ parses the YAML itself; only `kc` reads it. The manifest also declares the **cur
 
 See `kc`'s own `project-manifest.md` for the manifest schema.
 
+### The tests that failed (optional)
+
+A red phase gate is measured before anyone fixes it: is the red the phase's, or older? Without
+help from the project the driver answers with two more full runs of the red command, on the
+phase's tree and on the commit before the phase. A project whose `test:` statements read two
+environment variables has the red measured on the tests that failed alone, in minutes
+([run-loop.md](run-loop.md) § The per-phase round). The driver sets them on `kc project test`,
+which hands them to the statements; a project that reads neither loses nothing.
+
+- **`DEV_FAILED_TESTS=<file>`**: a run that completes writes every test that went red in it to
+  this file, one name per line. A test that failed and then passed on a retry is listed: a flaky
+  red is what the measurement most often places. A run in which none went red leaves the file
+  empty, and a run that broke before it could tell leaves none. The driver removes the file before
+  the run. Every statement of the command gets the same file, so a statement adds its lines to
+  what another wrote and never truncates it.
+- **`DEV_RERUN_TESTS=<file>`**: the run executes the tests this file lists and no other, on one
+  process, repeated as often as the project finds a flaky test needs, with no retry that would
+  hide a red. It honours `DEV_FAILED_TESTS` as any run does. A listed test the tree does not
+  have is skipped, never an error: the commit before the phase has no test the phase added. A
+  run with nothing left to execute passes.
+
+A name is the project's own: whatever tells one test from another and stays the same from run to
+run and from tree to tree, so a file and a title rather than a line number. The driver compares
+names as whole lines and reads nothing in them. It sets the variables on a phase gate's test
+commands alone, and falls back to the full runs wherever a list is missing, empty on a red, or
+longer than 25 tests, which is a suite broken wholesale.
+
 ## 2. `.aiworkflowrc` — everything else the pipeline reads
 
 TOML at the repo root. One file carries every fact about the project the pipeline needs: where its

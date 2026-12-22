@@ -4,6 +4,36 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-22 — A red gate is measured on the tests that failed (v0.10.162, AIWF-314)
+
+A red phase gate was measured by two more full runs of the red command, on the tree and on the
+commit before the phase. In PilotApp that took 16 to 25 minutes a red and 133 minutes in slice
+082. Of the 36 measurements on record, 21 were over one flaky test, and in 5 the second run went
+red on a different test than the gate's, which made the comparison answer wrongly.
+
+- **Two environment variables are the contract,** in `project-contract.md` § The tests that
+  failed. `DEV_FAILED_TESTS` names a file where a test run lists every test that went red, a
+  flaky one included. `DEV_RERUN_TESTS` names such a list, and the run executes those tests
+  alone, on one process. The driver sets the first on every `kc project test` of a phase gate.
+  A project that reads neither is measured as before. The earlier try at this (0.9.134) stalled
+  on how to hand a project the list, since `kc project test` takes no arguments.
+- **A red test command that listed its failing tests runs on that list alone,** on the tree and
+  then on the merge base. Each test is placed: red on the base is older than the phase; red on
+  the tree alone is the phase's; red in neither is red only in the whole suite, and goes to the
+  test-fixer as any red does. A command is older than the phase only where every one of its
+  tests is.
+- **These runs are never a green.** They record nothing in `gate_greens`. Where they place
+  every red before the phase, the gate runs whole once more on the tree, and only its green
+  ends the round.
+- **Full runs still measure** a red lint, a red with no list or an empty one, a list over 25
+  tests, and a run of the list that timed out, left no list or went red on none of its tests.
+  Each reason is logged and kept in the measurement's `full_runs`; `reruns` holds each test and
+  its placement.
+- **The test-fixer takes the driver's placement of a test** and does not repeat it, and the
+  close-out entry for an older red names the tests.
+
+The sweep's re-run and the test-fixer's own repeats still run as they did.
+
 ## 2026-12-22 — A failed criterion is no clean pass, and the roles' experiments are bounded (v0.10.161, AIWF-315, AIWF-316)
 
 From the read of the loop's roles on Opus 5.6 and Sonnet 5.6 (36 and 2 sessions against 39 on

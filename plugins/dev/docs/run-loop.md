@@ -334,25 +334,60 @@ review, not a cost. Then:
   it.
 
   **A red gate is measured first.** Each red banks a gate-fix round, before anyone edits. The driver
-  gates the tree again, which runs the red commands alone (every other one stands from the red gate:
-  *A green the driver ran*, below), then runs each red `kc project` command once on the merge base —
-  the commit before the phase's work, in a linked worktree of its own under the scratch root, set
-  up with `kc project setup` and removed after, its output and the setup's in
-  `phases/P<id>/measure_r<N>_base.log`. The phase's tree is never checked out to the base: a build
-  the base's run made there outlived the checkout back, and PilotApp slice 072's test-fixer ran
-  its preview-mode Playwright tests against the base's frontend (AIWF-283). The spec check and the
-  migration check have no run there: what they check is the phase's diff, so their red is the
-  phase's. A worktree that cannot be added or set up, a component the base has not got, a missing
-  tool, a service killed for memory or a tool container lost is no measurement (`not_run`,
-  `unrunnable`, `oom_killed`), never an older red. The round's record is in `measurements`, with the sentences the test-fixer and the
-  executor round read: for each red command, how many of its two runs on the tree went red, how it
+  runs what went red again on the phase's tree and on the merge base, the commit before the phase's
+  work, and the two say whose the red is. It runs the tests that failed alone where the project
+  lists them, and the red commands whole where it does not. The round's record is in `measurements`,
+  with the sentences the test-fixer and the executor round read.
+
+  The merge base runs in a linked worktree of its own under the scratch root, set up with `kc project
+  setup` and removed after, its output and the setup's in the run's log. The phase's tree is never
+  checked out to the base: a build the base's run made there outlived the checkout back, and
+  PilotApp slice 072's test-fixer ran its preview-mode Playwright tests against the base's frontend
+  (AIWF-283).
+
+  **On the failing tests alone** (AIWF-314). Every `kc project test` of a phase gate, and no other
+  command, runs with `DEV_FAILED_TESTS` naming a file beside the gate's log,
+  `gate_r<N>_<component>_failed-tests.txt`, where a project that reads the variable lists each test
+  that went red ([project-contract.md](project-contract.md)). A red one that listed any runs again
+  with `DEV_RERUN_TESTS` naming that list, once on the tree and once on the merge base
+  (`measure_r<N>_rerun_tree.log`, `measure_r<N>_rerun_base.log`), and lists its reds again. A name is
+  one line, which the driver compares and never reads. Each test is placed by the two runs:
+
+  - red on the base, `older`: older than the phase, however it went on the tree;
+  - red on the tree and not on the base, `phase`: the phase's, a test the phase added among them;
+  - red in neither, `suite_only`: red only in the whole suite. The test-fixer takes it as it takes
+    any red: a test that passes alone makes no suite green.
+
+  The command is placed where the first of `phase`, `suite_only` and `older` that any of its tests
+  has is, so it is older than the phase only where every one of them is. These runs are no gate: they
+  record no green in `gate_greens`, no green commit and no history row. Until then full runs measured
+  every red, 16 to 25 minutes each in PilotApp and 133 minutes in one slice; 21 of 36 of them were
+  over one flaky test, and in 5 the suite went red again on another test than the gate's, which two
+  outcomes compared cannot tell.
+
+  **By full runs**, where the failing tests cannot measure a red command, each reason logged and on
+  the record (`full_runs`): a lint, which lists no tests, and the spec and migration checks; a gate
+  run that left no list, or an empty one; more than 25 tests (`RERUN_TESTS_CAP`), a suite broken
+  wholesale, whose tests repeated on one process outlast the suite; and a run of the list that timed
+  out, left no list of its own or went red on none of the tests it was given. A merge base from
+  before the project read the variables is one of those: it runs its suite whole and lists nothing.
+  A command that one of its two runs fails goes to full runs for both, so that like is compared with
+  like. The driver gates the tree again, which runs these commands alone (every green one stands from
+  the red gate: *A green the driver ran*, below, and one placed on its failing tests stands red in
+  it, not run), then runs each red `kc project` command once on the merge base, into
+  `phases/P<id>/measure_r<N>_base.log`. The spec check and the migration check have no run there:
+  what they check is the phase's diff, so their red is the phase's. A worktree that cannot be added
+  or set up, a component the base has not got, a missing tool, a service killed for memory or a tool
+  container lost is no measurement (`not_run`, `unrunnable`, `oom_killed`), never an older red. The
+  sentences say, for each of these commands, how many of its two runs on the tree went red, how it
   fared on the base, and whose red that makes it.
 
   **A red gate run keeps what its failing tests left.** Every later run empties a component's
-  `test-results/`: the measurement's re-gate, then the test-fixer's own runs. So right after a
+  `test-results/`: the measurement's runs on the tree, then the test-fixer's own. So right after a
   gate run's `kc project test` goes red, the re-gate's included, the driver copies what that run
   wrote there into `phases/P<id>/gate_r<N>_<component>_test-results/`, a bare `kc project test`
-  every component's. The copy works as the sweep's does (§ After the last phase, the loop-tail
+  every component's; a red run of the failing tests alone leaves its copy beside its own log the
+  same way. The copy works as the sweep's does (§ After the last phase, the loop-tail
   gate sweep): a failed test's folder first, under the same cap, in a folder that ignores itself.
   A copy that fails is logged and changes no outcome. The run on the merge base keeps no copy. The
   measurement's `copied` lists the copies, and both gate-fix dispatches name them.
@@ -360,24 +395,31 @@ review, not a cost. Then:
   **A red the re-gate passes that is red on the base too is older than the phase.** The round ends
   there: no fixer runs, the re-gate's green is the phase's gate, and the close-out report gets an
   entry per suite, labelled as the sweep's unsettled flake is (*A `flake` is a `complete`*, below),
-  with a card request to make the suite deterministic. A green on the base is the phase's red, a red
-  the re-gate passed included: a red that passes once more is no measurement.
+  with a card request to make the suite deterministic, which names the failing tests where they were
+  measured alone. A green on the base is the phase's red, a red the re-gate passed included: a red
+  that passes once more is no measurement.
+
+  Where every red command was placed `older` on its failing tests, the phase still has no green gate:
+  the suite has not run whole since the red, and what stands behind a fail-fast command's first
+  failing statement never ran. So in that case alone the driver then gates the tree again, the red
+  commands whole. Green, the round ends as above; red, the red goes to the test-fixer, told that its
+  tests are older than the phase.
 
   **Any other red goes to the test-fixer**, on Sonnet, in the phase's tree on its branch. Its
-  dispatch carries the red commands and the gate's log, the measurement, the phase's own section of
-  the plan, every code-writer round's handover, the phase's diff and the merge base it measures
-  against. It runs the failing tests and never the gate: the driver gates after it. Its verdict is
-  held against its commits. A `clean` that committed nothing is `issues` — a re-run to green is no
-  fix — and so is a `clean` that left the tree dirty after the commit nudge, one that left the
-  phase's branch (which is checked back out), and a session with no valid verdict. Whatever is not
-  `clean` leaves no commit and no edit: what it committed is reset away (`taken_back` on its row)
-  and what it left uncommitted is discarded, ignored files kept. A `clean` is gated again, and
-  spends no executor round; an `issues` is the round's executor fix round, which reads the
-  measurement and the fixer's summary; a `blocked` bails `blocked` with its summary. The fixer
-  belongs to the gate: it is no step of Pilot's of its own, and only the executor round, at its own
-  code step, gets a why. A crash in the measurement or the fixer is resumed by gating again and
-  measuring afresh (`gate_fix_open`): a fixer's session is never reattached, and what it left
-  uncommitted is set aside under its own name.
+  dispatch carries the red commands and the gate's log, the measurement, with each failing test and
+  its placement where they ran alone, the phase's own section of the plan, every code-writer round's
+  handover, the phase's diff and the merge base it measures against. It runs the failing tests and
+  never the gate: the driver gates after it. Its verdict is held against its commits. A `clean` that
+  committed nothing is `issues` — a re-run to green is no fix — and so is a `clean` that left the
+  tree dirty after the commit nudge, one that left the phase's branch (which is checked back out),
+  and a session with no valid verdict. Whatever is not `clean` leaves no commit and no edit: what it
+  committed is reset away (`taken_back` on its row) and what it left uncommitted is discarded,
+  ignored files kept. A `clean` is gated again, and spends no executor round; an `issues` is the
+  round's executor fix round, which reads the measurement and the fixer's summary; a `blocked` bails
+  `blocked` with its summary. The fixer belongs to the gate: it is no step of Pilot's of its own,
+  and only the executor round, at its own code step, gets a why. A crash in the measurement or the
+  fixer is resumed by gating again and measuring afresh (`gate_fix_open`): a fixer's session is
+  never reattached, and what it left uncommitted is set aside under its own name.
 
   **A green the driver ran is not run again on the same tree.** Every gate the driver runs — a
   phase gate, the sweep, the doc gate, a wrap-up gate in a sibling — records each `kc project`
@@ -1142,14 +1184,14 @@ test-fixer's, a sub-agent's work being its session's. A sweep spawns no session 
 They are kept as noted and sent clipped as pilot.md § The progress says.
 
 **The gate mark.** The driver's own gate runs inside a phase's code round, its gate, the re-gate
-after a fix and the measurement's re-gate and run on the merge base, are timed on that round's
-step: `gate_started` on disk before the run, so a `wait` meanwhile counts it as it runs, and its
-seconds added to `gate_s` at its end. Once they pass the repo's `[progress] gate_mark_minutes`
-([project-contract.md](project-contract.md)), 40 by default, `wait` publishes the step `marked`,
-and the step keeps `marked` to its end (the operator, 2026-11-20). A gate run under another step,
-is no code round's and is not timed. `wait` reads the setting
-from the `.aiworkflowrc` of the repo it runs in, a missing or broken one taken as the default, so
-a publication is never refused over it.
+after a fix and the measurement's re-gate, its runs on the merge base and those of the failing tests
+alone, are timed on that round's step: `gate_started` on disk before the run, so a `wait` meanwhile
+counts it as it runs, and its seconds added to `gate_s` at its end. Once they pass the repo's
+`[progress] gate_mark_minutes` ([project-contract.md](project-contract.md)), 40 by default, `wait`
+publishes the step `marked`, and the step keeps `marked` to its end (the operator, 2026-11-20). A
+gate run under another step, is no code round's and is not timed. `wait` reads the setting from the
+`.aiworkflowrc` of the repo it runs in, a missing or broken one taken as the default, so a
+publication is never refused over it.
 
 **The close-out's steps** are the continuation's, a work item of its own, never the run's:
 `state.json`'s `close_out_progress`, beside `progress`, which stays the run's record as the run
@@ -1388,7 +1430,8 @@ command began, and reads the command's own output for cexec's line.
   mid-run`. The completion consult and the test phase are told that it is no test failure and
   that the memory is the operator's. `flake` is not offered.
 - **On the merge base**, in a red gate's measurement, a kill makes that run no measurement
-  (`oom_killed`) rather than a bail.
+  (`oom_killed`) rather than a bail. On the tree, a run of the failing tests alone bails as the gate
+  does.
 
 A kill older than the command counts for nothing: `lastTermination` outlives the restart that
 follows it. A red is checked whatever its log says, because a dropped connection reads

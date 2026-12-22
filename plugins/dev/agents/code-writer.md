@@ -81,8 +81,9 @@ failure first, a finding you cannot make fail refuted in your verdict.
    measurement shows otherwise, however intermittent, and a test older than the slice is no
    exception. A run that went green after it, or the test passing on its own, is not that
    measurement: a full suite adds concurrency, and your phase's code may be what does not
-   survive it. The measurement is the driver's, which a fix round carries — the red commands run
-   again on your tree and once on the commit your phase branch started from — or the failing
+   survive it. The measurement is the driver's, which a fix round carries — the failing tests
+   run alone on your tree and on the commit your phase branch started from, or the red commands
+   whole where the project lists no failing tests — or the failing
    tests run as often on that commit as on your tree, their red rates compared, or a cause the
    failed run's own output shows: the server's log, the test's results. A red you put down to
    load or to a flake names that evidence in your done-record. Only a red the measurement places

@@ -676,7 +676,7 @@ class ScriptedLoop(RunLoop):
         log_file.write(f"{' '.join(argv)}: exit {rc_}\n")
         return rc_
 
-    def _base_exec(self, argv, cwd, log_file):
+    def _base_exec(self, argv, cwd, log_file, env=None):
         green = self.base_gates.pop(0) if self.base_gates else True
         self.base_runs.append((list(argv), Path(cwd)))
         log_file.write(f"{' '.join(argv)} on the base\n")
@@ -1951,7 +1951,7 @@ class KcExitLoop(ScriptedLoop):
         finally:
             self._sweeping = False
 
-    def _gate_exec(self, argv, cwd, log_file):
+    def _gate_exec(self, argv, cwd, log_file, env=None):
         lint = argv[:3] == ["kc", "project", "lint"]
         if self._sweeping:
             rc_ = self.sweep_rcs.get((argv[4], argv[2]), 0)
@@ -3778,8 +3778,8 @@ class KcFullOutputLoop(KcExitLoop):
         super().__init__(slice_dir, script, **kw)
         self.full_outputs = list(full_outputs)
 
-    def _gate_exec(self, argv, cwd, log_file):
-        rc_ = super()._gate_exec(argv, cwd, log_file)
+    def _gate_exec(self, argv, cwd, log_file, env=None):
+        rc_ = super()._gate_exec(argv, cwd, log_file, env)
         if not self._sweeping and self.full_outputs:
             log_file.write(f"full output: {self.full_outputs.pop(0)}\n")
         return rc_
@@ -4494,9 +4494,9 @@ def watching_the_base(loop):
     setup, run = loop._base_setup_exec, loop._base_exec
 
     def watched(what, real):
-        def call(argv, cwd, log_file):
+        def call(argv, cwd, log_file, *env):
             seen.append((what, Path(cwd), (Path(cwd) / ".git").is_file()))
-            return real(argv, cwd, log_file)
+            return real(argv, cwd, log_file, *env)
         return call
 
     loop._base_setup_exec = watched("setup", setup)
@@ -4550,7 +4550,7 @@ def test_the_merge_base_worktree_is_removed_when_its_command_times_out():
                          repo_root=repo, gates=[False, True])
         stood = []
 
-        def hangs(argv, cwd, log_file):
+        def hangs(argv, cwd, log_file, env=None):
             stood.append((Path(cwd) / ".git").is_file())
             raise subprocess.TimeoutExpired(argv, run_loop.GATE_TIMEOUT)
 
@@ -4567,7 +4567,7 @@ def test_the_merge_base_worktree_is_removed_when_its_command_times_out():
         target = types.SimpleNamespace(git_root=repo, work_root=repo,
                                        gate_cwd=repo)
 
-        def breaks(argv, cwd, log_file):
+        def breaks(argv, cwd, log_file, env=None):
             raise RuntimeError("the driver killed mid-run")
 
         r._base_exec = breaks
@@ -4667,9 +4667,9 @@ def test_a_leftover_merge_base_worktree_is_removed_before_the_add():
         stale = []
         run = r._base_exec
 
-        def looks(argv, cwd, log_file):
+        def looks(argv, cwd, log_file, env=None):
             stale.append((Path(cwd) / "stale").exists())
-            return run(argv, cwd, log_file)
+            return run(argv, cwd, log_file, env)
 
         r._base_exec = looks
         assert run_to_exit(r) == 0 and not r.script
@@ -4739,7 +4739,7 @@ def test_a_merge_base_measurement_leaves_no_build_output_of_the_base_in_the_tree
         r = RealGitLoop(slice_dir, [], repo_root=repo)
         ran_on = []
 
-        def builds(argv, cwd, log_file):
+        def builds(argv, cwd, log_file, env=None):
             ran_on.append(sh(cwd, "rev-parse", "HEAD"))
             (Path(cwd) / "dist").mkdir(exist_ok=True)
             (Path(cwd) / "dist" / "marker").write_text(ran_on[-1])
@@ -4765,6 +4765,666 @@ def test_a_merge_base_measurement_leaves_no_build_output_of_the_base_in_the_tree
                   if line.startswith("worktree ")]
         assert listed == [f"worktree {repo.resolve()}"]
         assert not base_tree(r).exists()
+
+
+# -- a red measured on its failing tests alone (AIWF-314) --------------------
+#
+# Two more full runs measured every red, 16 to 25 minutes each in PilotApp,
+# most of them over one flaky test, and in 5 of 36 the re-run went red on
+# another test than the gate's. A project whose test command reads two
+# variables lists the tests that went red and runs a list alone; the driver
+# then measures on those tests, and by full runs wherever it cannot.
+
+class ListingLoop(KcExitLoop):
+    """KcExitLoop over a project whose `kc project test` reads the driver's
+    two variables. `suites` holds each command's runs in order, by (component
+    — None for the bare command — and where it ran): `gate`, the whole suite
+    on the tree, `tree` and `base`, a list alone there, `whole base`, the
+    whole suite on the merge base. A step is (exit code, the tests it lists —
+    None: no file), or a callable returning one; green with an empty list
+    once spent. `test_runs` is every one of them: (component, where, the
+    tests it was given)."""
+
+    def __init__(self, slice_dir, script, suites=None, **kw):
+        super().__init__(slice_dir, script, **kw)
+        self.suites = {key: list(steps)
+                       for key, steps in (suites or {}).items()}
+        self.test_runs = []
+        self.envs = []   # (argv, the variables it ran with)
+        # this suite may itself be a gate's, run with one of them set
+        self.outside = self._outside()
+
+    @staticmethod
+    def _outside():
+        return [os.environ.get(name) for name in (run_loop.FAILED_TESTS_ENV,
+                                                  run_loop.RERUN_TESTS_ENV)]
+
+    def _runs(self, where, argv, cwd, log_file, env):
+        self.envs.append((list(argv), env))
+        assert self._outside() == self.outside
+        if argv[:3] != ["kc", "project", "test"] or self._sweeping:
+            assert not env, f"{argv} was given {env}"
+            return None
+        env = env or {}
+        given = env.get(run_loop.RERUN_TESTS_ENV)
+        listed = env.get(run_loop.FAILED_TESTS_ENV)
+        where = {("tree", True): "tree", ("tree", False): "gate",
+                 ("base", True): "base", ("base", False): "whole base",
+                 }[where, bool(given)]
+        component = argv[4] if len(argv) > 3 else None
+        self.test_runs.append(
+            (component, where, Path(given).read_text().split("\n")[:-1]
+             if given else None))
+        # a list an earlier run left is never there when a run begins
+        assert not listed or not Path(listed).exists()
+        steps = self.suites.get((component, where)) or []
+        step = steps.pop(0) if steps else (0, [])
+        rc_, names = step() if callable(step) else step
+        if names is not None and listed:
+            Path(listed).write_text("".join(f"{n}\n" for n in names))
+        log_file.write(f"{' '.join(argv)} ({where}): exit {rc_}\n")
+        return rc_
+
+    def _gate_exec(self, argv, cwd, log_file, env=None):
+        rc_ = self._runs("tree", argv, cwd, log_file, env)
+        return (super()._gate_exec(argv, cwd, log_file, env) if rc_ is None
+                else rc_)
+
+    def _base_exec(self, argv, cwd, log_file, env=None):
+        assert (Path(cwd) / ".git").is_file(), "not in a worktree"
+        self.base_runs.append((list(argv), Path(cwd)))
+        rc_ = self._runs("base", argv, cwd, log_file, env)
+        return (super()._base_exec(argv, cwd, log_file, env) if rc_ is None
+                else rc_)
+
+
+APP_TEST = f"kc project test --project {PROJECT}"
+T_SORT, T_RACE, T_OLD = ("tests/test_list.py::test_sort[a b]",
+                         "e2e/chat.spec.ts › sends a message  twice",
+                         "tests/test_old.py::test_clock")
+
+
+def listing_run(tmp, script, touched=(), target=PROJECT, components=None,
+                setup=None, tree=TREE, **kw):
+    """One phase gated by the driver's own gate over a ListingLoop."""
+    slice_dir, repo = make_slice(tmp, phases=[("1", "First phase", target)])
+    r = ListingLoop(slice_dir, script, repo_root=repo, **kw)
+    r.fake_git.diff_files = "\n".join(touched)
+    if setup is not None:
+        setup(r)
+    with patched(run_loop, **(
+            {"load_project_dirs": components} if components else {})), \
+            tree_is(tree):
+        code = run_to_exit(r)
+    return slice_dir, r, code
+
+
+def one_suite(gate, tree=(), base=(), whole_base=(), component=PROJECT):
+    return {(component, "gate"): list(gate), (component, "tree"): list(tree),
+            (component, "base"): list(base),
+            (component, "whole base"): list(whole_base)}
+
+
+def measurement(slice_dir):
+    [m] = load_state(slice_dir)["phases"]["1"]["measurements"]
+    return m
+
+
+def placements(m, cmd=APP_TEST):
+    return [(t["test"], t["tree"], t["base"], t["placed"])
+            for t in m["reruns"][cmd]["tests"]]
+
+
+FIXED = [V["exec_done"], FIXER_FIXES, V["review_signoff"], *TAIL]
+
+
+def test_a_red_gate_is_measured_on_its_failing_tests_alone():
+    """The suite runs whole at the gate and at the gate after the fix, never
+    for the measurement: the failing test runs alone on the tree and on the
+    merge base, red on the tree alone is the phase's, and the fixer is told
+    which test and where it was placed."""
+    greens = []
+    fixes = ("test-fixer", FIXER_FIXES[1], lambda loop: (
+        greens.extend(loop.state.get("gate_greens") or ()),
+        FIXER_FIXES[2](loop)))
+    with tempfile.TemporaryDirectory() as tmp, records_in(tmp) as rec:
+        slice_dir, r, code = listing_run(
+            tmp, [V["exec_done"], fixes, V["review_signoff"], *TAIL],
+            suites=one_suite([(1, [T_SORT])], tree=[(1, [T_SORT])]))
+        assert code == 0 and not r.script
+        assert r.test_runs == [(PROJECT, "gate", None),
+                               (PROJECT, "tree", [T_SORT]),
+                               (PROJECT, "base", [T_SORT]),
+                               (PROJECT, "gate", None)]
+        assert [h["outcome"] for h in gate_rows(slice_dir)] == ["red", "green"]
+        assert "test" not in [g["verb"] for g in greens]
+        outputs = outputs_of(r)
+        m = measurement(slice_dir)
+        assert m["red"] == [APP_TEST] and m["older"] is False
+        assert m["full_runs"] == m["regate"] == m["base"] == {}
+        assert m["reruns"] == {APP_TEST: {"placed": "phase", "tests": [
+            {"test": T_SORT, "tree": "red", "base": "green",
+             "placed": "phase"}]}}
+        tree_log = outputs / "measure_r1_rerun_tree.log"
+        base_log = outputs / "measure_r1_rerun_base.log"
+        assert m["logs"] == {"gate": str(outputs / "gate_r1.log"),
+                             "regate": None, "base": None,
+                             "rerun_tree": str(tree_log),
+                             "rerun_base": str(base_log)}
+        assert f"{APP_TEST} (tree): exit 1\n" in tree_log.read_text()
+        assert f"{APP_TEST} (base): exit 0\n" in base_log.read_text()
+        assert not (outputs / "measure_r1_base.log").exists()
+        # the base's run in its worktree, set up and removed after
+        assert r.base_runs == [(component_argv(PROJECT), base_tree(r))]
+        assert r.base_setups == [(["kc", "project", "setup"], base_tree(r))]
+        assert not base_tree(r).exists() and not r.fake_git.worktrees
+        # each run lists beside its own log, and is given the gate's list
+        tests = [env for argv, env in r.envs
+                 if argv == component_argv(PROJECT) and env]
+        given = str(outputs / f"gate_r1_{PROJECT}_failed-tests.txt")
+        assert tests == [
+            {"DEV_FAILED_TESTS": given},
+            {"DEV_FAILED_TESTS": str(
+                outputs / f"measure_r1_rerun_tree_{PROJECT}_failed-tests.txt"),
+             "DEV_RERUN_TESTS": given},
+            {"DEV_FAILED_TESTS": str(
+                outputs / f"measure_r1_rerun_base_{PROJECT}_failed-tests.txt"),
+             "DEV_RERUN_TESTS": given},
+            {"DEV_FAILED_TESTS": str(
+                outputs / f"gate_r2_{PROJECT}_failed-tests.txt")}]
+        said = (f"`{APP_TEST}` went red on the gate on 1 test, which the "
+                "driver ran again alone on the tree and on the merge base "
+                f"base123: `{T_SORT}` red on the tree and green on the merge "
+                "base: the phase's red (a test the phase added has no run on "
+                "the base to compare, and is the phase's by that alone).")
+        assert m["text"] == (
+            f"{said} Their output: the gate's in {outputs / 'gate_r1.log'}, "
+            f"the failing tests' alone on the tree in {tree_log}, theirs on "
+            f"the merge base in {base_log}.")
+        assert f"- The driver's measurement: {m['text']}\n" in fixer_prompt(r)
+        log = (slice_dir / "log.txt").read_text()
+        assert f"[P1] measured: {said}\n" in log
+        assert "measured by full runs" not in log
+        # both runs in the run records, the base's with its commit
+        gates = rec.of(slice_dir) / "gates"
+        assert sorted(p.name for p in gates.iterdir()) == [
+            "P1_gate_1.json", "P1_gate_2.json", "P1_rerun-base_1.json",
+            "P1_rerun-tree_1.json"]
+        kept = json.loads((gates / "P1_rerun-tree_1.json").read_text())
+        assert (kept["outcomes"], kept["round"], kept["log"]) == (
+            {APP_TEST: "red"}, 1, str(tree_log)) and "base_sha" not in kept
+        kept = json.loads((gates / "P1_rerun-base_1.json").read_text())
+        assert (kept["outcomes"], kept["base_sha"]) == (
+            {APP_TEST: "green"}, "base123")
+
+
+def test_a_red_in_neither_run_alone_goes_to_the_fixer_and_is_no_green():
+    """Red only in the whole suite: the fixer takes it, and the green the
+    tests came to alone is recorded nowhere, so the gate after the fixer runs
+    the suite whole again on the very same tree."""
+    greens = []
+    fixes = ("test-fixer", FIXER_FIXES[1], lambda loop: (
+        greens.append((copy.deepcopy(loop.state.get("gate_greens") or []),
+                       loop.state["phases"]["1"].get("gate_green_commit"))),
+        FIXER_FIXES[2](loop)))
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, r, code = listing_run(
+            tmp, [V["exec_done"], fixes, V["review_signoff"], *TAIL],
+            suites=one_suite([(1, [T_RACE])]))
+        assert code == 0 and not r.script
+        assert r.test_runs == [(PROJECT, "gate", None),
+                               (PROJECT, "tree", [T_RACE]),
+                               (PROJECT, "base", [T_RACE]),
+                               (PROJECT, "gate", None)]
+        [(recorded, commit)] = greens
+        assert [g["verb"] for g in recorded] == ["lint"] and commit is None
+        m = measurement(slice_dir)
+        assert m["reruns"][APP_TEST]["placed"] == "suite_only"
+        assert placements(m) == [(T_RACE, "green", "green", "suite_only")]
+        assert m["older"] is False and m["fixer"]["as"] == "clean"
+        assert (f"`{T_RACE}` red in neither: red only in the whole suite, "
+                "which a pass alone does not make green.") in fixer_prompt(r)
+
+
+def test_a_red_whose_every_test_is_older_gates_whole_once_for_the_phase():
+    """Red on the merge base, whichever way it went on the tree: the suite
+    runs whole once more, and its green is the phase's gate, no fixer
+    dispatched, the close-out entry naming the test."""
+    for tree in ((0, []), (1, [T_OLD])):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, r, code = listing_run(
+                tmp, [V["exec_done"], V["review_signoff"], *TAIL],
+                suites=one_suite([(1, [T_OLD])], tree=[tree],
+                                 base=[(1, [T_OLD])]))
+            assert code == 0 and not r.script
+            assert [run[1] for run in r.test_runs] == ["gate", "tree", "base",
+                                                       "gate"]
+            m = measurement(slice_dir)
+            assert m["older"] is True and "fixer" not in m
+            assert m["reruns"][APP_TEST]["placed"] == "older"
+            assert placements(m) == [
+                (T_OLD, "red" if tree[0] else "green", "red", "older")]
+            assert m["regate"] == {APP_TEST: "green"} and m["base"] == {}
+            ps = load_state(slice_dir)["phases"]["1"]
+            assert ps["gate_green_commit"] == r.fake_git.head
+            # the phase's green is the whole suite's
+            assert ps["gate_green_log"] == str(outputs_of(r) / "gate_r2.log")
+            [green] = [g for g in load_state(slice_dir)["gate_greens"]
+                       if g["verb"] == "test"]
+            assert green["run"] == "P1 gate r2"
+            entry, route = flake_entry(slice_dir)
+            assert route == "card:author" and entry["headline"] == (
+                f"repo/{PROJECT}'s tests went red on P1's gate and on the "
+                "merge base alike, and green on its re-gate")
+            shown = flat(entries_in_full(slice_dir))
+            assert (f"Its failing test was `{T_OLD}`. The driver ran it alone "
+                    "on the merge base base123, the commit before the phase's "
+                    "work, where it went red too: the red is older than the "
+                    "phase. The whole gate then went green again on the "
+                    "phase's tree. No test-fixer ran") in shown
+            assert ("the merge base's run: "
+                    f"{outputs_of(r) / 'measure_r1_rerun_base.log'}") in shown
+
+
+def test_an_older_red_whose_whole_gate_is_red_again_goes_to_the_fixer():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, r, code = listing_run(
+            tmp, FIXED, suites=one_suite(
+                [(1, [T_OLD]), (1, [T_OLD])], base=[(1, [T_OLD])]))
+        assert code == 0 and not r.script
+        assert [run[1] for run in r.test_runs] == ["gate", "tree", "base",
+                                                   "gate", "gate"]
+        m = measurement(slice_dir)
+        assert m["older"] is False and m["regate"] == {APP_TEST: "red"}
+        assert m["reruns"][APP_TEST]["placed"] == "older"
+        prompt = fixer_prompt(r)
+        assert (f"`{T_OLD}` red on the merge base: older than the phase by "
+                "this measurement. The whole command then ran on the tree "
+                "again and came to RED.") in prompt
+        assert f"the re-gate's in {outputs_of(r) / 'gate_r2.log'}" in prompt
+
+
+def test_a_mixed_list_places_each_test_and_the_command_by_the_first():
+    """One test of the phase's makes the command the phase's; without one, a
+    test red only in the whole suite makes it that; the fixer and the writer
+    after it read where each was placed."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, r, code = listing_run(
+            tmp, [V["exec_done"], FIXER_ISSUES, V["exec_done"],
+                  V["review_signoff"], *TAIL],
+            suites=one_suite([(1, [T_OLD, T_SORT, T_RACE])],
+                             tree=[(1, [T_SORT, T_OLD])],
+                             base=[(1, [T_OLD])]))
+        assert code == 0 and not r.script
+        m = measurement(slice_dir)
+        assert m["reruns"][APP_TEST]["placed"] == "phase"
+        assert placements(m) == [
+            (T_OLD, "red", "red", "older"),
+            (T_SORT, "red", "green", "phase"),
+            (T_RACE, "green", "green", "suite_only")]
+        # not older as a whole, so no whole gate before the fixer
+        assert m["older"] is False and m["regate"] == {}
+        assert [run[1] for run in r.test_runs] == ["gate", "tree", "base",
+                                                   "gate"]
+        [fix] = gate_fix_prompts(r)
+        for prompt in (fixer_prompt(r), fix):
+            assert "went red on the gate on 3 tests, which" in prompt
+            order = [prompt.index(f"`{T_SORT}` red on the tree and green on"),
+                     prompt.index(f"`{T_RACE}` red in neither"),
+                     prompt.index(f"`{T_OLD}` red on the merge base: older")]
+            assert order == sorted(order)
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, r, code = listing_run(
+            tmp, FIXED, suites=one_suite([(1, [T_OLD, T_RACE])],
+                                         base=[(1, [T_OLD])]))
+        assert code == 0 and not r.script
+        m = measurement(slice_dir)
+        assert m["reruns"][APP_TEST]["placed"] == "suite_only"
+        assert m["older"] is False and m["regate"] == {}
+
+
+def full_run_text(slice_dir, base="green"):
+    """The text a measurement by full runs has, red on the tree again."""
+    outputs = slice_dir / "phases" / "P1"
+    return run_loop.measurement_text(
+        [APP_TEST], {APP_TEST: "red"}, {APP_TEST: base}, "base123",
+        {"gate": outputs / "gate_r1.log"}).split(" Their output:")[0]
+
+
+def test_a_red_the_failing_tests_cannot_measure_takes_the_full_runs():
+    """No list, an empty one, one over the cap, and a run of the list that
+    measured nothing, on the tree or on the merge base: the suite whole
+    again on the tree and once on the base, as ever, the reason on record
+    and in the log."""
+    one, cap = [T_SORT], run_loop.RERUN_TESTS_CAP
+    many = [f"t{n}" for n in range(cap + 1)]
+    red, whole = (1, one), ["gate", "whole base"]
+
+    def times_out():
+        raise subprocess.TimeoutExpired("kc", run_loop.GATE_TIMEOUT)
+
+    left = "left no DEV_FAILED_TESTS list"
+    on_tree = "its failing tests alone on the tree "
+    on_base = "its failing tests alone on the merge base "
+    for gate, tree, base, alone, why in (
+            ((1, None), (), (), [], f"the gate's run {left}"),
+            ((1, []), (), (), [], "the gate's run went red with an empty "
+                                  "DEV_FAILED_TESTS list"),
+            ((1, many), (), (), [],
+             f"{cap + 1} tests went red, over the cap of {cap}"),
+            (red, [(1, None)], (), ["tree"], on_tree + left),
+            (red, [(0, None)], (), ["tree"], on_tree + left),
+            (red, [(1, [])], (), ["tree"], on_tree + "went red on none of "
+                                                     "them"),
+            (red, [(1, [T_OLD])], (), ["tree"],
+             on_tree + "went red on none of them"),
+            (red, [(3, None)], (), ["tree"],
+             on_tree + "came to no result: nothing ran"),
+            (red, [times_out], (), ["tree"],
+             on_tree + "came to no result: timed out"),
+            (red, [red], [(0, None)], ["tree", "base"], on_base + left),
+            (red, [red], [(1, None)], ["tree", "base"], on_base + left),
+            (red, [red], [(1, [T_OLD])], ["tree", "base"],
+             on_base + "went red on none of them"),
+            (red, [red], [times_out], ["tree", "base"],
+             on_base + "came to no result: timed out")):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, r, code = listing_run(
+                tmp, FIXED, suites=one_suite([gate, (1, one)], tree=tree,
+                                             base=base))
+            assert code == 0 and not r.script, why
+            assert [run[1] for run in r.test_runs] == [
+                "gate", *alone, *whole, "gate"], why
+            m = measurement(slice_dir)
+            assert m["reruns"] == {} and m["full_runs"] == {APP_TEST: why}
+            assert m["regate"] == {APP_TEST: "red"}, why
+            assert m["base"] == {APP_TEST: "green"}, why
+            assert m["text"].startswith(full_run_text(slice_dir) + " Their")
+            assert (f"[P1] `{APP_TEST}` measured by full runs: {why}\n"
+                    in (slice_dir / "log.txt").read_text()), why
+            assert not base_tree(r).exists() and not r.fake_git.worktrees
+    # a list at the cap is still measured alone
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, r, code = listing_run(
+            tmp, FIXED, suites=one_suite([(1, many[:-1])]))
+        assert code == 0 and not r.script
+        assert [run[1] for run in r.test_runs] == ["gate", "tree", "base",
+                                                   "gate"]
+        assert len(measurement(slice_dir)["reruns"][APP_TEST]["tests"]) == cap
+
+
+def test_a_base_that_cannot_be_set_up_takes_the_full_runs():
+    """The merge base's worktree not set up: no failing test ran there, so
+    the red is measured whole, as before, its base run `not_run` where the
+    setup is red again."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, r, code = listing_run(
+            tmp, FIXED, base_setup_rcs=[1, 1],
+            suites=one_suite([(1, [T_SORT]), (1, [T_SORT])],
+                             tree=[(1, [T_SORT])]))
+        assert code == 0 and not r.script
+        m = measurement(slice_dir)
+        assert m["full_runs"] == {
+            APP_TEST: "its failing tests alone on the merge base came to no "
+                      "result: not run"}
+        assert m["base"] == {APP_TEST: "not_run"} and m["older"] is False
+        assert r.base_runs == []
+
+
+def test_a_red_lint_beside_a_red_test_is_the_one_run_whole_again():
+    """The lint is measured by its full runs; the test, placed on its failing
+    tests alone, stands red in the re-gate, which runs its suite no second
+    time and takes no green of it."""
+    lint = f"kc project lint --project {PROJECT}"
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, r, code = listing_run(
+            tmp, FIXED, lint_rcs=[1, 1, 0],
+            suites=one_suite([(1, [T_OLD])], base=[(1, [T_OLD])]))
+        assert code == 0 and not r.script
+        assert [run[1] for run in r.test_runs] == ["gate", "tree", "base",
+                                                   "gate"]
+        m = measurement(slice_dir)
+        assert m["red"] == [APP_TEST, lint]
+        assert m["full_runs"] == {
+            lint: "it is no `kc project test`, and lists no tests"}
+        assert m["regate"] == {lint: "red"} and m["base"] == {lint: "green"}
+        assert placements(m) == [(T_OLD, "green", "red", "older")]
+        assert m["older"] is False
+        assert f"`{lint}` went red in 2 of 2 runs on the tree" in m["text"]
+        regate = gate_rows(slice_dir)[1]
+        assert regate["outcome"] == "red"
+        assert regate["reused"] == {APP_TEST: "P1 gate r1"}
+        outputs = outputs_of(r)
+        assert (f"`{APP_TEST}` not run: RED in P1 gate r1, measured on its "
+                "failing tests alone\n") \
+            in (outputs / "gate_r2.log").read_text()
+        # one line in the log per command
+        log = (slice_dir / "log.txt").read_text()
+        assert log.count("[P1] measured: ") == 2
+    # the lint alone red: the test's green on that tree stands, whole. And
+    # a tree git cannot hash, where no green stands: the red test does
+    for tree, tests, runs in ((TREE, (0, []), ["gate"]),
+                              (None, (1, [T_OLD]),
+                               ["gate", "tree", "base", "gate"])):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, r, code = listing_run(
+                tmp, FIXED, lint_rcs=[1, 1, 0], tree=tree,
+                suites=one_suite([tests]))
+            assert code == 0 and not r.script
+            assert [run[1] for run in r.test_runs] == runs
+            assert measurement(slice_dir)["regate"] == {lint: "red"}
+
+
+def test_two_red_components_are_each_measured_on_their_own_list():
+    """A list per command beside the gate's log, the bare command's without a
+    component's name; one that lists none takes the full runs alone."""
+    front, back = (" ".join(component_argv(c)) for c in ("frontend",
+                                                         "backend"))
+    touched = ["frontend/src/App.tsx", "backend/app/api.py"]
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, r, code = listing_run(
+            tmp, FIXED, touched, "frontend", split_components, suites={
+                **one_suite([(1, [T_RACE])], tree=[(1, [T_RACE])],
+                            component="frontend"),
+                **one_suite([(1, [T_SORT])], base=[(1, [T_SORT])],
+                            component="backend")})
+        assert code == 0 and not r.script
+        assert r.test_runs[:6] == [
+            ("frontend", "gate", None), ("backend", "gate", None),
+            ("frontend", "tree", [T_RACE]), ("backend", "tree", [T_SORT]),
+            ("frontend", "base", [T_RACE]), ("backend", "base", [T_SORT])]
+        assert len(r.base_setups) == 1
+        m = measurement(slice_dir)
+        assert {c: x["placed"] for c, x in m["reruns"].items()} == {
+            front: "phase", back: "older"}
+        assert m["older"] is False and m["regate"] == {}
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, r, code = listing_run(
+            tmp, FIXED, touched, "frontend", split_components, suites={
+                **one_suite([(1, [T_RACE])], component="frontend"),
+                **one_suite([(1, None), (0, [])], component="backend",
+                            whole_base=[(1, None)])})
+        assert code == 0 and not r.script
+        assert [run[:2] for run in r.test_runs[2:6]] == [
+            ("frontend", "tree"), ("frontend", "base"), ("backend", "gate"),
+            ("backend", "whole base")]
+        m = measurement(slice_dir)
+        assert list(m["reruns"]) == [front] and list(m["full_runs"]) == [back]
+        assert m["regate"] == {back: "green"} and m["base"] == {back: "red"}
+        assert m["older"] is False
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, r, code = listing_run(
+            tmp, FIXED, target="root", components=root_components, suites={
+                **one_suite([(3, None)] * 2, component="root"),
+                **one_suite([(1, [T_SORT])], component=None)})
+        assert code == 0 and not r.script
+        assert r.test_runs[:4] == [("root", "gate", None),
+                                   (None, "gate", None),
+                                   (None, "tree", [T_SORT]),
+                                   (None, "base", [T_SORT])]
+        assert (outputs_of(r) / "gate_r1_failed-tests.txt").is_file()
+
+
+def test_a_stale_list_of_failed_tests_is_never_read():
+    """A file standing where a run is to list its reds is gone before the
+    run, at the gate and on the failing tests alone: a run that lists none
+    leaves none."""
+    def stale(*names):
+        def write(loop):
+            outputs = outputs_of(loop)
+            outputs.mkdir(parents=True, exist_ok=True)
+            for name in names:
+                (outputs / f"{name}_{PROJECT}_failed-tests.txt").write_text(
+                    f"{T_OLD}\n")
+        return write
+
+    left = "left no DEV_FAILED_TESTS list"
+    for stood, gate, tree, why in (
+            ("gate_r1", (1, None), (), f"the gate's run {left}"),
+            ("measure_r1_rerun_tree", (1, [T_OLD]), [(1, None)],
+             f"its failing tests alone on the tree {left}"),
+            ("measure_r1_rerun_base", (1, [T_OLD]), [(1, [T_OLD])],
+             f"its failing tests alone on the merge base {left}")):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, r, code = listing_run(
+                tmp, FIXED, setup=stale(stood), suites=one_suite(
+                    [gate, (1, [T_OLD])], tree=tree, base=[(1, None)]))
+            assert code == 0 and not r.script
+            assert measurement(slice_dir)["full_runs"] == {APP_TEST: why}
+
+
+def test_a_project_that_reads_neither_variable_is_measured_as_before():
+    """KcExitLoop's project leaves no list: the same commands, rows, base
+    run, sentences and older red as before the variables."""
+    cmd = APP_TEST
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r = KcExitLoop(slice_dir, FIXED, repo_root=repo, gate_rcs=[1, 1, 0])
+        assert run_to_exit(r) == 0 and not r.script
+        assert [argv for argv, _, _ in r.phase_gate_runs] \
+            == [component_argv(PROJECT)] * 3
+        assert r.base_runs == [(component_argv(PROJECT), base_tree(r))]
+        assert [h["outcome"] for h in gate_rows(slice_dir)] == ["red", "red",
+                                                                "green"]
+        outputs, m = outputs_of(r), measurement(slice_dir)
+        m.pop("fixer")
+        assert m == {
+            "round": 1, "red": [cmd], "reruns": {},
+            "full_runs": {cmd: "the gate's run left no DEV_FAILED_TESTS list"},
+            "regate": {cmd: "red"}, "base": {cmd: "green"},
+            "base_sha": "base123", "copied": [], "older": False,
+            "logs": {"gate": str(outputs / "gate_r1.log"),
+                     "regate": str(outputs / "gate_r2.log"),
+                     "base": str(outputs / "measure_r1_base.log")},
+            "text": full_run_text(slice_dir) + " Their output: the gate's in "
+                    f"{outputs / 'gate_r1.log'}, the re-gate's in "
+                    f"{outputs / 'gate_r2.log'}, the merge base's in "
+                    f"{outputs / 'measure_r1_base.log'}."}
+        assert not list(outputs.glob("*failed-tests*"))
+        assert not list(outputs.glob("*rerun*"))
+        assert f"[P1] measured: {m['text']}\n" \
+            in (slice_dir / "log.txt").read_text()
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r = KcExitLoop(slice_dir, [V["exec_done"], V["review_signoff"],
+                                   *TAIL],
+                       repo_root=repo, gate_rcs=[1, 0], base_gates=[False])
+        assert run_to_exit(r) == 0 and not r.script
+        assert measurement(slice_dir)["older"] is True
+        assert ("The driver ran it again on the same tree, where it went "
+                "green, and once on the merge base base123, the commit before "
+                "the phase's work, where it went red too: the red is older "
+                "than the phase. No test-fixer ran") \
+            in flat(entries_in_full(slice_dir))
+
+
+def test_the_failing_tests_alone_on_the_tree_keep_what_they_left():
+    """What the red run of the list wrote in test-results/ is copied beside
+    its log and named to the fixer after the gate's copies."""
+    with tempfile.TemporaryDirectory() as tmp:
+        spec = (Path(tmp) / "repo" / "frontend" / run_loop.TEST_RESULTS_DIR
+                / "a-spec" / "error-context.md")
+
+        def writes(text):
+            return lambda: (suite_writes(1, {spec: text})(), [T_RACE])
+
+        slice_dir, r, code = listing_run(
+            tmp, FIXED, target="frontend", components=split_components,
+            suites=one_suite([writes("gate")], tree=[writes("alone")],
+                             component="frontend"))
+        assert code == 0 and not r.script
+        kept = [outputs_of(r) / f"{stem}_frontend_test-results"
+                for stem in ("gate_r1", "measure_r1_rerun_tree")]
+        assert [(k / "a-spec" / "error-context.md").read_text()
+                for k in kept] == ["gate", "alone"]
+        assert measurement(slice_dir)["copied"] == [str(k) for k in kept]
+        assert run_loop.GATE_COPIED_LINE.format(
+            paths=f"{kept[0]}, {kept[1]}") in fixer_prompt(r)
+
+
+def test_a_missing_tool_met_by_the_failing_tests_bails_as_the_re_gate_does():
+    class Lost(ListingLoop):
+        def _runs(self, where, argv, cwd, log_file, env):
+            rc_ = super()._runs(where, argv, cwd, log_file, env)
+            if self.test_runs and self.test_runs[-1][1] == "tree":
+                log_file.write(CEXEC_MISSING)
+            return rc_
+
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r = Lost(slice_dir, [V["exec_done"]], repo_root=repo,
+                 suites=one_suite([(1, [T_SORT])], tree=[(1, None)]))
+        assert run_to_exit(r) == 4 and not r.script
+        bail = json.loads((slice_dir / "bailout.json").read_text())
+        assert bail["reason"] == "missing_tools"
+        assert r.base_runs == []
+
+
+def test_the_variables_reach_one_command_and_never_the_drivers_environment():
+    """The real subprocess seam: `env` is over the driver's own environment
+    for the command it is given with, and the next one has none of it."""
+    show = ["sh", "-c", 'echo "[$DEV_FAILED_TESTS|$DEV_RERUN_TESTS|$HOME]"']
+    # what the next command has of them: the driver's own, where this suite
+    # is itself a gate's run
+    own, given = (os.environ.get(name, "") for name in (
+        run_loop.FAILED_TESTS_ENV, run_loop.RERUN_TESTS_ENV))
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r = RunLoop(slice_dir, resume=False)
+        log_path = Path(tmp) / "gate_r1.log"
+        env = run_loop.failed_tests_env(component_argv(PROJECT), log_path,
+                                        Path("/lists/one.txt"))
+        before, home = dict(os.environ), os.environ.get("HOME", "")
+        with open(log_path, "w") as log_file:
+            assert r._gate_exec(show, repo, log_file, env) == 0
+            assert r._gate_exec(show, repo, log_file) == 0
+            assert r._base_exec(show, repo, log_file, env) == 0
+        assert dict(os.environ) == before
+        listed = Path(tmp).absolute() / f"gate_r1_{PROJECT}_failed-tests.txt"
+        assert log_path.read_text() == (
+            f"[{listed}|/lists/one.txt|{home}]\n"
+            f"[{own}|{given}|{home}]\n"
+            f"[{listed}|/lists/one.txt|{home}]\n")
+    for argv in (lint_argv(PROJECT), BARE_LINT_ARGV,
+                 ["kc", "project", "build"], MIGRATION_ARGV):
+        assert run_loop.failed_tests_env(argv, log_path) is None
+
+
+def test_a_listed_test_is_an_opaque_line():
+    """Trailing whitespace and blank lines go, a name twice is one test, and
+    nothing else of a line is read: leading spaces, separators and what looks
+    like a line end to Python's splitlines are the name's."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "list.txt"
+        assert run_loop.read_failed_tests(path) is None
+        path.write_text("")
+        assert run_loop.read_failed_tests(path) == []
+        path.write_bytes("  a › b, c\t\r\n\n   \nx\x0cy\u2028z \n  a › b, c\n"
+                         "last".encode())
+        assert run_loop.read_failed_tests(path) == [
+            "  a › b, c", "x\x0cy\u2028z", "last"]
+        path.write_bytes(b"caf\xe9\n")
+        assert len(run_loop.read_failed_tests(path)) == 1
 
 
 def test_a_resume_during_the_fixer_gates_again_and_redoes_the_round():
@@ -9851,9 +10511,9 @@ class SweepRunLoop(KcExitLoop):
         self.sweep_steps = {k: list(v) for k, v in (sweep_steps or {}).items()}
         self.sweep_argvs = []
 
-    def _gate_exec(self, argv, cwd, log_file):
+    def _gate_exec(self, argv, cwd, log_file, env=None):
         if not self._sweeping:
-            return super()._gate_exec(argv, cwd, log_file)
+            return super()._gate_exec(argv, cwd, log_file, env)
         steps = self.sweep_steps.get((argv[4], argv[2]), [])
         step = steps.pop(0) if steps else 0
         self.sweep_argvs.append(list(argv))
@@ -10234,16 +10894,16 @@ class GateWritesLoop(KcExitLoop):
     for the suite (`suite_writes`): it does on disk what the suite would and
     returns the exit code."""
 
-    def _gate_exec(self, argv, cwd, log_file):
+    def _gate_exec(self, argv, cwd, log_file, env=None):
         if not self._sweeping and argv[:3] != ["kc", "project", "lint"] \
                 and self.gate_rcs and callable(self.gate_rcs[0]):
             self.gate_rcs[0] = self.gate_rcs[0]()
-        return super()._gate_exec(argv, cwd, log_file)
+        return super()._gate_exec(argv, cwd, log_file, env)
 
-    def _base_exec(self, argv, cwd, log_file):
+    def _base_exec(self, argv, cwd, log_file, env=None):
         if self.base_gates and callable(self.base_gates[0]):
             self.base_gates[0] = self.base_gates[0]()
-        return super()._base_exec(argv, cwd, log_file)
+        return super()._base_exec(argv, cwd, log_file, env)
 
 
 def kept_gate_run(tmp, script, gate_rcs, touched=(), target="frontend",
@@ -18676,8 +19336,8 @@ def test_a_dry_run_lists_the_missing_tools_as_a_plan_problem():
 class MissingToolLoop(KcExitLoop):
     """KcExitLoop whose red kc runs print cexec's missing-tool line."""
 
-    def _gate_exec(self, argv, cwd, log_file):
-        rc_ = super()._gate_exec(argv, cwd, log_file)
+    def _gate_exec(self, argv, cwd, log_file, env=None):
+        rc_ = super()._gate_exec(argv, cwd, log_file, env)
         if rc_ == 1:
             log_file.write(CEXEC_MISSING)
         return rc_
@@ -19383,8 +20043,8 @@ class OomKillLoop(KcExitLoop):
         self.kill_reds = kill_reds
         self.services = list(services)
 
-    def _gate_exec(self, argv, cwd, log_file):
-        rc_ = super()._gate_exec(argv, cwd, log_file)
+    def _gate_exec(self, argv, cwd, log_file, env=None):
+        rc_ = super()._gate_exec(argv, cwd, log_file, env)
         if rc_ == 1 and self.kill_reds and not self._sweeping:
             self.services = [oom_entry(kc_time(datetime.now(run_loop.UTC)))]
             log_file.write("psycopg.OperationalError: server closed the "
@@ -19540,14 +20200,15 @@ def test_the_drivers_gate_command_asks_for_an_oom_kill_only_on_a_kc_red():
             for rc_, kc in ((1, False), (0, True), (3, True)):
                 outcome, _ = r._gate_cmd_outcome(
                     "1", ["kc", "project", "test"], target, log_file,
-                    log_path, replay=lambda argv, f, _rc=rc_: _rc, kc=kc)
+                    log_path, replay=lambda argv, f, env, _rc=rc_: _rc,
+                    kc=kc)
                 assert outcome == run_loop.kc_outcome(rc_)
             assert asked == []
             before = datetime.now(run_loop.UTC)
             try:
                 r._gate_cmd_outcome("1", ["kc", "project", "test"], target,
                                     log_file, log_path,
-                                    replay=lambda argv, f: 1)
+                                    replay=lambda argv, f, env: 1)
             except Bailout as e:
                 assert e.reason == "service_oom_killed" and e.question
             else:
@@ -19687,8 +20348,8 @@ class LostToolLoop(KcExitLoop):
     """KcExitLoop whose red phase-gate commands end on cexec's line for the
     modern-app tool container, lost while they ran."""
 
-    def _gate_exec(self, argv, cwd, log_file):
-        rc_ = super()._gate_exec(argv, cwd, log_file)
+    def _gate_exec(self, argv, cwd, log_file, env=None):
+        rc_ = super()._gate_exec(argv, cwd, log_file, env)
         if rc_ == 1 and not self._sweeping:
             log_file.write(LOST_LINE)
         return rc_
@@ -19729,7 +20390,7 @@ def test_a_lost_tool_on_the_merge_base_is_no_measurement():
         r = ScriptedLoop(slice_dir, [], repo_root=repo)
         log_path = Path(tmp) / "base.log"
 
-        def lost(argv, cwd, log_file):
+        def lost(argv, cwd, log_file, env=None):
             log_file.write(LOST_LINE)
             return 1
 
@@ -19739,7 +20400,7 @@ def test_a_lost_tool_on_the_merge_base_is_no_measurement():
                                log_path) == "oom_killed"
         assert ("on the merge base: cut short by a service killed for memory "
                 "or a tool container lost") in log_path.read_text()
-        r._base_exec = lambda argv, cwd, log_file: 1
+        r._base_exec = lambda argv, cwd, log_file, env=None: 1
         with open(log_path, "w") as log_file:
             assert r._base_cmd("kc project test", repo, "abc123", log_file,
                                log_path) == "red"
@@ -19755,8 +20416,8 @@ class SweepPrintsLoop(SweepRunLoop):
         self.prints = dict(prints or {})
         self.services = []
 
-    def _gate_exec(self, argv, cwd, log_file):
-        rc_ = super()._gate_exec(argv, cwd, log_file)
+    def _gate_exec(self, argv, cwd, log_file, env=None):
+        rc_ = super()._gate_exec(argv, cwd, log_file, env)
         if self._sweeping and (text := self.prints.get((argv[4], argv[2]))):
             log_file.write(text)
         return rc_
@@ -25441,8 +26102,8 @@ class KcCountsLoop(SweepRunLoop):
         super().__init__(slice_dir, script, **kw)
         self.outputs = dict(outputs or {})
 
-    def _gate_exec(self, argv, cwd, log_file):
-        rc_ = super()._gate_exec(argv, cwd, log_file)
+    def _gate_exec(self, argv, cwd, log_file, env=None):
+        rc_ = super()._gate_exec(argv, cwd, log_file, env)
         text = self.outputs.get(run_loop.gate_cmd_key(argv))
         if text:
             log_file.write(text)
