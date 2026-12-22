@@ -4,6 +4,37 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-22 — Where the phase gates select, a sweep's red goes to the test-fixer first (v0.10.164, AIWF-318)
+
+With the full suites run once a slice, the sweep is where a test that still asserts the old
+behaviour first goes red. That was seven of the eight real reds over 22 PilotApp slices. Until
+now the completion consult could only append a phase for it, about half an hour for an edit to
+one test. Nothing changes in a repo whose `[phase_gate] selection` is off.
+
+- **A sweep `test` row that its re-run reproduced goes to the test-fixer before any consult.**
+  It works in the row's repo on the base branch the sweep ran on, and gets the red command, both
+  runs' logs, the tests the run listed, every phase's handover and the range each phase landed.
+- **Its dispatch says what each placement comes to.** A test that still asserts what the slice
+  changed on purpose is the fixer's to bring along, on the plan line it quotes. A red no plan
+  line asks for is the slice's bug: `issues`, nothing edited.
+- **`clean` with a commit has the sweep run again,** before the review and the consult. No
+  phase is appended and no generation spent.
+- **`issues` goes on to the consult as before,** which reads the fixer's summary under the red
+  row. What the fixer committed is taken back first, and the log keeps the tip.
+- **`blocked` stops the run.** The resume sweeps again, and a suite still red there has its
+  round then.
+- **One round a suite a run.** A suite red again after its fix is the consult's.
+- **A stop inside the round is finished first by the resume,** under the same round number: its
+  session is reattached or its verdict taken, and a round already ruled on is not run again.
+- **The record:** a `test-fixer` entry in the state's `base_dispatches`, so the doc phase's diff
+  credits its commits, and `fixer` on the red's entry in `selection_reds`.
+
+Unchanged: a flaky red (its re-run passed), a killed or timed-out row, a lint or a build, and
+every red in a shared repo, where taking a commit back would take other sessions' work too.
+
+Known limit: the slice review reads the phases' ranges, so it does not yet read a commit this
+fixer made. The doc phase's diff does.
+
 ## 2026-12-22 — A phase gate can run a selection, the full suites once at the sweep (v0.10.163, AIWF-318)
 
 In PilotApp a phase gate runs both full suites, about 10 and 13 minutes, under a lock every

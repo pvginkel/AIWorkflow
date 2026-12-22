@@ -47,7 +47,8 @@ or `tool` — and `memoryLimit`, null for a tool, AIWF-259) — the
 sweep's own `outcome` (red on any red row, else green on any green row, else `nothing_ran`) and
 `green`, and the exact `commits` it ran on — reused while every swept HEAD matches, re-run
 otherwise — with the content-hash tree of each repo as `trees`, from which the tail's gates tell
-what changed since), `gate_greens` (each `kc project` command a driver gate ran green or with nothing
+what changed since; null until the first sweep, and again after a test-fixer on a sweep's red
+stopped the run `blocked`, so that the resume sweeps again), `gate_greens` (each `kc project` command a driver gate ran green or with nothing
 run: its `repo`, `component` — none for the whole repo's — `verb`, `outcome`, the content-hash
 `tree` it ran on, the `run` it came from, its `log`, and `sweep`, the number of the run's last
 sweep when it ran; what a later gate takes in place of
@@ -58,8 +59,9 @@ phase gate's `test` over a selection is never among them),
 [run-loop.md](run-loop.md) § After the last phase, one a container's death explains left out: the
 `sweep`'s number, the `repo`, the `cmd`, the `tests` it listed — null where it left no list — the
 `gates` that ran that suite over a selection, as `P1 gate r2`, empty where no phase gate did, and
-the outcome of its `rerun`; a later sweep adds to it and replaces nothing; absent where there is
-none, and where the switch is off),
+the outcome of its `rerun`, and, where the test-fixer took it before the consult, as `fixer` that
+round's outcome as the driver took it, `clean`, `issues` or `blocked`; a later sweep adds to it and
+replaces nothing; absent where there is none, and where the switch is off),
 `review` (the slice review's record, from 0.10.145, [run-loop.md](run-loop.md) § After the last
 phase: `runs`, the reviews dispatched, which number the files in `review/`; `cycle` and `round`,
 the last cycle opened and its last round, `round` 0 while no cycle is open; `reviewed`, the phase
@@ -100,13 +102,23 @@ was dispatched; absent before 0.10.151 — `settled`, the repo's HEAD before the
 `entry` that asks for its card when it was not settled and not placed `in_slice`. An `in_slice`
 record drops the consult's `consult_complete`, so a fresh consult is handed the red, and keeps
 `flake` from being offered on that suite for the rest of the run; [run-loop.md](run-loop.md) §
-After the last phase), `test_fixer_rounds` (the test-fixer's rounds the run has dispatched on a sweep
-flake; a phase gate's fixer is numbered by its gate-fix round), `base_dispatches` (one record
-per completion consult and test-agent round, in dispatch order: its `role` — `consult` or
-`test-agent` — its `round`, the consult's number or the test round's, written before the
+After the last phase), `test_fixer_rounds` (the test-fixer's rounds the run has dispatched on a
+sweep's rows, a red before the consult and a flake after it in one count, which numbers their
+verdict files, `test_fixer_result_r<N>.json`; a phase gate's fixer is numbered by its gate-fix
+round), `base_dispatches` (one record
+per completion consult, test-agent round and test-fixer round on a sweep's red, in dispatch order:
+its `role` — `consult`, `test-agent` or `test-fixer` — its `round`, the consult's number, the test
+round's or `test_fixer_rounds`', written before the
 spawn, and the `commits` its verdict reported, each `{repo, sha}`, set once a verdict is read
 and, for a test round, again once its push check is over; a reattached round keeps its record,
-and a round that handed back no verdict has no `commits`. The doc phase's diff file gives these
+and a round that handed back no verdict has no `commits`. A `test-fixer` record is one suite's one
+round before the consult, in a repo whose phase gates select ([run-loop.md](run-loop.md) § After the
+last phase): from before the spawn also the `sweep`'s number, the `repo` and `component`, the
+`tests` the sweep's run listed and `head_before`; once the round is over what a measurement's
+`fixer` holds, its `verdict` file, `outcome` as answered and `as` the driver took it, `summary` and
+`taken_back`, with `commits` empty for any `as` but `clean`. One with no `as` is a round a stop
+left open, which the resume finishes first, and one whose `as` is `blocked` does not count as its
+suite's round. The doc phase's diff file gives these
 commits, and a `flakes` record's, its closing section, and credits a role with no other
 (AIWF-260, AIWF-285, [run-loop.md](run-loop.md) § After the last phase); absent on a run older
 than 0.10.114, and a record from before 0.10.136 holds `before` and `after` HEADs instead of
@@ -259,10 +271,10 @@ it.
 loop-tail sweep (role `sweep`), one per doc gate (role `doc-gate`), one per gate on a wrap-up
 branch outside the primary repo (role `wrap-up-gate`), and in the fixes pass one per gate of a
 fixes branch outside it (role `fixes-gate`) and per doc gate on it (role `fixes-doc-gate`), one per
-test-fixer round on a sweep flake
-(role `test-fixer`), one per test-fixer on a phase gate's red (role `test-fixer`, its `round` the
-gate-fix round, with `head_before`, and `as` and `taken_back` where the driver overrode it or took
-its commits back) and one per consult: `ts`,
+test-fixer round on a sweep's red or flake
+(role `test-fixer`, no phase), one per test-fixer on a phase gate's red (role `test-fixer`, its
+`round` the gate-fix round) — that one's, and a sweep's red's, with `head_before`, and `as` and
+`taken_back` where the driver overrode it or took its commits back — and one per consult: `ts`,
 `phase`, `role`, `round`, `outcome`, `summary`, `session`, `transcript`, `duration_s` (a gate,
 sweep or doc-gate row's outcome is `green`, `red` or `nothing_ran`, and so is a fixes pass's; a
 `wrap-up-gate` or `fixes-gate` row names its `repo`; any gate row that took a command from an
@@ -344,7 +356,9 @@ same way, as `gate_fixer_r<N>.diff`.
 What a dead round left uncommitted, set aside by the resume before it resets the tree, is under
 `phases/P<id>/set-aside/` (`r<N>.patch` and `r<N>-untracked/`, a test-fixer's as `fixer-r<N>.patch`,
 unredacted, so that folder ignores itself the same way; [run-loop.md](run-loop.md) § The per-phase
-round). Executor inputs come from `plan.md`, never from copies.
+round). A test-fixer on a sweep's red whose slice changed Secret data in that repo has the phases'
+ranges redacted as `sweeps/r<N>/test_fixer_r<N>.diff`, by the sweep's number and the fixer's.
+Executor inputs come from `plan.md`, never from copies.
 
 ## The run records
 
@@ -434,8 +448,9 @@ Every role the run dispatches is asked at its hand-back, in the operator's words
 hand back, add a debrief: a few lines, in your own words, on how you feel this went for you.",
 and gives it as its verdict's `debrief`; nothing else primes it or labels it. The ask is in the
 hand-back of the code-writer, the code-reviewer, the test agent, the doc writer and the
-wrap-up, in `CONSULT_PROMPT`, and in the driver's two dispatches of the test-fixer, a phase
-gate's red's (`GATE_FIXER_PROMPT`) and a sweep flake's (`FLAKE_FIX_PROMPT`), never in
+wrap-up, in `CONSULT_PROMPT`, and in the driver's three dispatches of the test-fixer, a phase
+gate's red's (`GATE_FIXER_PROMPT`), a sweep's red's (`SWEEP_FIXER_PROMPT`) and a sweep flake's
+(`FLAKE_FIX_PROMPT`), never in
 `test-fixer.md`: the test and doc phases dispatch the test-fixer as a sub-agent, and a role's
 own sub-agents give none.
 
