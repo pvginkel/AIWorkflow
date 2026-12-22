@@ -212,9 +212,37 @@ def test_the_cli_starts_and_waits():
         assert code == 0, err
         assert out.splitlines()[0] == ("started: sh -c 'echo cli -n' in "
                                        f"{os.getcwd()}, at most 5s")
-        code, out, err = cli("wait", tmp, "--for", "10")
+        code, out, err = cli("wait", tmp)
         assert code == 0, err
         assert out.splitlines()[3:] == ["cli -n"]
+
+
+def test_wait_refuses_a_short_for_while_the_command_runs():
+    """AIWF-316: as the loops' waits do since AIWF-312, under a floor of its
+    own below the 240-second default. The refusal comes at once and hands
+    back the wait to run; at the floor, and on a command that ended, `--for`
+    is taken as given."""
+    assert long_run.FLOOR == 180 < long_run.CHUNK == 240
+    with tempfile.TemporaryDirectory() as tmp:
+        job = Path(tmp)
+        start(job, "sh", "-c", "sleep 1; echo done")
+        for seconds in ("0", "10", "179.5"):
+            code, out, err = cli("wait", tmp, "--for", seconds)
+            assert (code, out) == (2, "")
+            assert err.startswith(
+                f"long_run: --for {seconds} is too short. ")
+            assert err.splitlines()[-1] == long_run.wait_line(job)
+        assert long_run.lock_held(job / long_run.LOCK), "refused at once"
+        floor = long_run.FLOOR
+        long_run.FLOOR = 0.1
+        try:
+            assert cli("wait", tmp, "--for", "0.1")[0] \
+                == long_run.WAIT_RUNNING
+        finally:
+            long_run.FLOOR = floor
+        assert ended(job)[3:] == ["done"]
+        code, out, err = cli("wait", tmp, "--for", "10")
+        assert (code, err) == (0, "") and out.startswith("ended: exit 0 ")
 
 
 def test_a_span_reads_as_minutes_and_seconds():

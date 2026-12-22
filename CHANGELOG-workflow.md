@@ -4,6 +4,47 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-22 — A failed criterion is no clean pass, and the roles' experiments are bounded (v0.10.161, AIWF-315, AIWF-316)
+
+From the read of the loop's roles on Opus 5.6 and Sonnet 5.6 (36 and 2 sessions against 39 on
+5.5). Two answers went through that contradicted themselves, and a few habits cost wall time or
+left something behind.
+
+- **A test round is not clean while a criterion is `fail`.** PilotApp slice 094's test round
+  ruled two criteria `fail`, left them as close-out entries, answered `clean`, and the slice went
+  on. The driver now refuses that answer: the round's session is nudged once, with the failed
+  criteria and their rationales. A phase it appends takes the findings route; an `action` or a
+  `blocked` stops the run; a verdict it corrects lets the round go on, as does a criterion it
+  rewords to a ruling the plan already holds, entered in the close-out report. Still `fail`
+  after the nudge, the run bails `unverified` and the stage puts it to the operator. The
+  dispatch and the test agent's rules say that a failed criterion clears the generation bar in
+  every generation. The round's history row gains `failed_criteria`. With no test phase the
+  completion consult's `fail` is not checked this way yet.
+- **A Major or a Blocker on `failing-test` or `coverage-gap` counts as tagged blocking,** whatever
+  its tag, at every round and under a `signoff`, unless its category is `comment-prose`. The
+  same slice's reviewer anchored a Major on a test it saw fail and tagged it advisory, so no fix
+  round was funded; of that project's 64 Majors on the anchor, 60 were tagged blocking. The
+  review file keeps the reviewer's tag, and the review's history row gains `raised`. The
+  `contradiction` anchor is left to the reviewer's tag.
+- **The test-fixer's repeats have a ceiling.** "Five times or more" let one fixer run a flaky test
+  150 times on each of three trees until its limit killed it. Now five a tree on one process,
+  up to twenty where five show no red, and a red that twenty do not show is one it could not
+  measure.
+- **The reviewer does not repeat the writer's mutations.** The writer lists the mutations it ran
+  in its done-record, and the reviewer spends its own on what that list leaves out.
+- **An experiment is bounded and leaves nothing behind,** in the code-writer, the reviewer, the
+  test agent and the wrap-up: on one process, a handful, under `timeout(1)`; what it started is
+  stopped and what it made is removed, and a stop the environment refuses is not worked round.
+  Three sessions had left processes, databases or a file.
+- **Three lines on Bash calls in every role's dispatch:** one wait a message; a foreground
+  command's Bash `timeout` set past its own limit, so that the call does not fall to the
+  background; and the tool shows about 30,000 characters of an output, so a long one is sized
+  first.
+- **`long_run.py wait` refuses a `--for` under 180 seconds while its command runs,** with exit 2
+  and the line to run instead, as the loops' `wait` does since 0.10.159. Its default stays 240
+  seconds, short on purpose for the five-minute cache. Both stage skills now list exit 2 among
+  `wait`'s signals.
+
 ## 2026-12-22 — A slice's tail runs each suite once (v0.10.160, AIWF-313)
 
 The step after the doc phase, the wrap-up with the gate behind it, took a median of 45 minutes

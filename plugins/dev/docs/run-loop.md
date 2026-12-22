@@ -572,6 +572,17 @@ review, not a cost. Then:
   operator as a question (`review_question`, exit 4). So does a `critical` verdict at any round,
   and, from round 2, a verdict whose findings the driver cannot read.
 
+  **A Major or a Blocker on the anchor `failing-test` or `coverage-gap` counts as tagged blocking,
+  whatever its tag** (AIWF-315), at every round and under a `signoff` too, unless its category is
+  `comment-prose`: comment wording drives no round. Those two anchors name a failing test and a
+  criterion the diff leaves uncovered. `contradiction` does not say whether it names a criterion
+  or a line of the plan, so the reviewer's tag stands there. PilotApp slice 094's reviewer
+  anchored a Major on a failing test, wrote that it departed from a criterion and tagged it
+  advisory, and no fix round was funded; of that project's 64 Majors on the anchor, 60 were tagged
+  blocking. The review file and its findings on record keep the reviewer's tag. The driver's
+  reading stands beside them, `raised` on the review's history row, and in `log.txt`, the fix
+  phase's section, its writer's dispatch, the next review's and the question.
+
   **A funded finding becomes a fix phase.** The driver appends one phase per Target holding a
   funded finding, at the end of the plan's phases — the next number after the plan's highest,
   `### P<n> — Resolve slice review <N>'s findings in <Target>`, its `Target:` line, the
@@ -694,7 +705,8 @@ review, not a cost. Then:
   has more than one stage, unless its deploy-operations doc says the stages are separate
   environments with nothing promoted between them — except for a target a `prd` ruling names
   (below).
-  Blocking findings come back as appended phases; sub-bar findings go in the close-out report;
+  Blocking findings come back as appended phases, a criterion the slice falls short of among them
+  in every generation; sub-bar findings go in the close-out report;
   `verification.json` is checked off, which the driver checks (the verdict check, below). An act outside the run that the procedure waits on comes
   back as `action` and stops the run as an executor's does (§ The per-phase round); the resume
   runs the test phase again. The dispatch lists each repo's commit before the slice,
@@ -716,10 +728,26 @@ review, not a cost. Then:
   left no phase, before the `complete` is recorded. A criterion without its verdict goes back
   to that round's session once, named with what it lacks, under the role's own timeout, since
   recording a verdict can mean verifying the criterion. Still without one, or with no session
-  to nudge, the run bails `unverified`, and the resume runs the round again. The check is of
-  completeness, not of the outcome: a `fail` is a verdict, and what its author did with it —
-  a phase, or a close-out entry under the generation bar — is theirs. A resume past the check,
+  to nudge, the run bails `unverified`, and the resume runs the round again. This check is of
+  completeness, not of the outcome: a `fail` is a verdict. A resume past the check,
   into the doc phase or onto a recorded `complete`, is not checked again.
+- **No clean test pass over a failed criterion** (AIWF-315). Right after the verdict check, a test
+  round about to go on as clean with a criterion ruled `fail` is a contradiction the driver
+  refuses: the criterion is a finding, or its verdict is wrong. PilotApp slice 094's round ruled
+  two `fail`, left them as close-out entries and answered `clean`, and the slice went on to its
+  doc phase. The driver cannot make the finding itself, since a phase needs a Target and an
+  outcome and a criterion names neither, so the round's session is nudged once, the failed
+  criteria and their rationales named, under the role's own timeout. What it corrects decides:
+  - a phase appended for the criterion takes the findings route and spends a generation;
+  - an `action` or a `blocked`, for a failure outside the slice's work, stops the run as from a
+    first answer;
+  - a verdict it corrects lets the round go on, and so does a criterion reworded to a ruling in the
+    plan that already accepts what it failed on, as the completion consult rewords one.
+
+  A criterion still `fail` with no phase, or no session to nudge, bails `unverified`. The
+  run-slice session puts that to the operator as its diagnosis, their ruling lands in the plan,
+  and the resume runs the test phase again. An `owed` criterion is no failure. With no test phase
+  the completion consult's `fail` is not refused here: its prompt makes it outstanding work.
 - **The push check** — nothing in the driver pushes a code phase (`_run_phase` ff-merges into the
   base branch locally, primary repo and siblings alike), so pushing what the slice committed is
   the test phase's job **when there is one**. Before the doc phase the driver verifies it

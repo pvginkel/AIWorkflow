@@ -31,16 +31,20 @@ first time — whose funded findings become fix phases the driver appends,
 one per Target, run like any phase and read by the cycle's next round
 (round 1's findings tagged blocking fund them; from round 2 only a finding
 tagged blocking on an anchor does, and at the last round, or on a
-`critical`, the run asks the operator); a red sweep goes to the consult
-before the review. Then a completion consult (may append phases — the loop
+`critical`, the run asks the operator; a Major or a Blocker on a failing
+test or an uncovered criterion counts as tagged blocking, whatever its tag);
+a red sweep goes to the consult before the review. Then a completion consult
+(may append phases — the loop
 picks them up, and the review reads them before the next consult), then the
 test phase ("read the
 slice-testing-strategy doc and execute" — the driver holds the devlock;
 under that hold pushing and rolling dev for verification is pre-authorized;
-a clean pass is checked for a verdict on every acceptance criterion, one
-nudge then a bail, and one that left any repo the slice touched behind its
+a clean pass is checked for a verdict on every acceptance criterion, then
+for none of them ruled `fail`, each one nudge then a bail, and one that left
+any repo the slice touched behind its
 origin is nudged, capped, then bails; with no test phase the completion
-consult records the verdicts and its `complete` is checked the same way),
+consult records the verdicts and its `complete` is checked for their being
+there),
 then the doc phase ("read the slice-doc-plan
 doc and execute", diff-based, single writer, gated by the driver's own
 lint+build+test sweep) — and between its writer and that sweep the wrap-up:
@@ -1344,6 +1348,18 @@ def verdict_gaps(path: Path) -> list[str]:
         if missing:
             gaps.append(f"{vid}: `{verdict}` with " + " and ".join(missing))
     return gaps
+
+
+def failed_criteria(path: Path) -> list[tuple[str, str]]:
+    """The criteria the verification.json at `path` rules `fail`, in order:
+    each its id and its rationale on one line."""
+    data = _read_json(path)
+    items = data.get("items") if isinstance(data, dict) else None
+    return [(str(item.get("id") or f"item {i}"),
+             " ".join(str(item.get("rationale") or "").split()))
+            for i, item in enumerate(items if isinstance(items, list) else [],
+                                     1)
+            if isinstance(item, dict) and item.get("verdict") == "fail"]
 
 
 def verdict_counts(path: Path) -> str:
@@ -3288,8 +3304,14 @@ call goes to the background. While that says
 `running`, run the same line again at once, reading nothing in between;
 `ended` brings the command's output and its exit. That line is the
 waiter: never background such a command and end your turn on it,
-never sleep, tail its log or build a waiter of your own. A shorter command
-runs in the foreground under `timeout(1)`. A `kc project test` its timeout
+never sleep, tail its log or build a waiter of your own. One wait a
+message: the same `next:` line twice in one message waits no shorter and
+pays for your context twice. A shorter command runs in the foreground under
+`timeout(1)`, the Bash call's own `timeout` set past that limit, since a
+call that outlasts the tool's goes to the background. The Bash tool shows
+about 30,000 characters of a command's output and saves the rest to a file
+you then read again: size a long output first, and take the part you need.
+A `kc project test` its timeout
 killed printed nothing: the newest log under /tmp/kc/project says how far
 it got, and a run that ran no test, only waited, is run again, never
 fixed.\
@@ -4347,7 +4369,7 @@ the findings of slice review {review} that land in {target}. {round_line}
 The plan: {plan_path}, digested below. Work on branch {branch}{where}, cut
 from the base the slice's phases merged into.
 
-Read {review_path} and resolve {resolves}. The reviewer describes problems;
+Read {review_path} and resolve {resolves}.{raised_line} The reviewer describes problems;
 the fix design is yours. Resolve each finding failure-first. If its anchor
 is executable — a failing test, a repro trace, analyzer output — witness the
 failure before changing code: write the failing test or run the claimed
@@ -4567,6 +4589,23 @@ REVIEW_ANCHORS = frozenset({"failing-test", "repro-trace", "analyzer",
 # The bar a finding clears to fund a fix phase from round 2 on, in the
 # words the prompts, the question and the close-out entries use.
 REVIEW_BAR = "a finding tagged blocking on an anchor other than `none`"
+# The findings that count as tagged blocking although the reviewer tagged
+# them advisory (`raised_finding`, AIWF-315): PilotApp slice 094's reviewer
+# wrote that a Major finding, on a test it had seen fail, departed from a
+# criterion, and tagged it advisory, where 60 of its project's 64 on that
+# anchor were blocking. Of the anchors, `failing-test` names a failing test
+# and `coverage-gap` a criterion the diff leaves uncovered. `contradiction`
+# does not say whether it names a criterion or a line of the plan, and is
+# left to the reviewer's tag.
+RAISED_SEVERITIES = frozenset({"blocker", "major"})
+RAISED_ANCHORS = frozenset({"failing-test", "coverage-gap"})
+# Comment wording never drives a round, whatever its severity.
+UNRAISED_CATEGORIES = frozenset({"comment-prose"})
+# The rule in the words the reviewer's dispatch, the fix phase, the question
+# and the log use: said once, every "tagged blocking" beside it holds.
+RAISE_RULE = ("a Major or a Blocker on the anchor `failing-test` or "
+              "`coverage-gap` counts as tagged blocking, whatever its tag, "
+              "unless its category is `comment-prose`")
 # The Consequence of every close-out record of findings the slice goes on
 # with unresolved, which the tool labels `unknown` for the wrap-up to look
 # at.
@@ -4583,12 +4622,14 @@ class ReviewCall(NamedTuple):
     findings the slice goes on with unresolved: every finding where it
     passes, the rest beside `funded` or `asked` where fix phases or an ask
     name some. `why` is the rule's own sentence, empty for a signoff and for
-    round 1's fix."""
+    round 1's fix. `raised` holds the ids the driver counts as tagged
+    blocking where the reviewer tagged them advisory (`raised_finding`)."""
     course: str
     funded: tuple[str, ...] = ()
     asked: tuple[dict, ...] = ()
     unfunded: tuple[dict, ...] = ()
     why: str = ""
+    raised: tuple[str, ...] = ()
 
 
 def _finding_tags(finding) -> tuple[str, str, str] | None:
@@ -4617,12 +4658,41 @@ def review_findings(verdict: dict) -> list[dict] | None:
     return findings
 
 
+def raised_finding(finding) -> bool:
+    """Whether the driver counts a finding the reviewer tagged advisory as
+    tagged blocking (RAISE_RULE), read off its fields alone."""
+    tags = _finding_tags(finding)
+    return (tags is not None and tags[1] == "advisory"
+            and tags[0] in RAISED_SEVERITIES and tags[2] in RAISED_ANCHORS
+            and str(finding.get("category") or "").strip().lower()
+            not in UNRAISED_CATEGORIES)
+
+
+def counts_blocking(finding) -> bool:
+    """Whether a finding is tagged blocking, or counts as it
+    (`raised_finding`)."""
+    return isinstance(finding, dict) and (
+        str(finding.get("impact") or "").strip().lower() == "blocking"
+        or raised_finding(finding))
+
+
+def raised_line(raised: Sequence[str]) -> str:
+    """The sentence, after a space, that names the findings the driver
+    counts as tagged blocking and the rule it does so by; empty with none."""
+    if not raised:
+        return ""
+    return (f" The driver counts {_join(list(raised))} as tagged blocking, "
+            f"though the review tags {'it' if len(raised) == 1 else 'them'} "
+            f"advisory: {RAISE_RULE}.")
+
+
 def clears_review_bar(finding) -> bool:
     """Whether a finding funds a fix phase from round 2 on: impact
-    blocking and an anchor other than `none`, whatever its severity
-    (REVIEW_BAR)."""
+    blocking, or counted as it, and an anchor other than `none`, whatever
+    its severity (REVIEW_BAR)."""
     tags = _finding_tags(finding)
-    return tags is not None and tags[1] == "blocking" and tags[2] != "none"
+    return (tags is not None and counts_blocking(finding)
+            and tags[2] != "none")
 
 
 def finding_ids(findings: Sequence[dict]) -> tuple[str, ...]:
@@ -4635,34 +4705,39 @@ def finding_ids(findings: Sequence[dict]) -> tuple[str, ...]:
 
 def review_call(round_: int, verdict: dict) -> ReviewCall:
     """What round `round_` of a slice review's cycle calls for, from the
-    round and the verdict alone:
+    round and the verdict alone. A finding the driver raises
+    (`raised_finding`) counts as tagged blocking throughout:
 
-    - `signoff` passes;
+    - `signoff` passes, unless the driver raises a finding of it: then it is
+      ruled on as `issues` is;
     - `critical`, at any round, asks the operator, naming the findings
       tagged blocking, or every finding where none is;
     - round 1's `issues` funds fix phases for every finding tagged
       blocking;
     - from round 2 on, findings the driver cannot read (`review_findings`)
-      ask the operator; with none that clears the bar
-      (`clears_review_bar`) the review passes; those that clear it fund fix
-      phases for themselves alone before round REVIEW_ROUND_CAP, and ask
-      the operator from it on."""
+      ask the operator, save a signoff's, whose raised ones it can read;
+      with none that clears the bar (`clears_review_bar`) the review passes;
+      those that clear it fund fix phases for themselves alone before round
+      REVIEW_ROUND_CAP, and ask the operator from it on."""
     outcome = verdict.get("outcome")
-    if outcome == "signoff":
-        return ReviewCall("pass")
     listed = verdict.get("findings")
     listed = ([f for f in listed if isinstance(f, dict)]
               if isinstance(listed, list) else [])
+    raised = finding_ids([f for f in listed if raised_finding(f)])
+    if outcome == "signoff" and not raised:
+        return ReviewCall("pass")
     if outcome == "critical":
-        named = [f for f in listed
-                 if str(f.get("impact") or "").strip().lower() == "blocking"]
-        return ReviewCall("ask", asked=tuple(named or listed), why=(
+        named = [f for f in listed if counts_blocking(f)]
+        return ReviewCall("ask", asked=tuple(named or listed), raised=raised,
+                          why=(
             f"Review round {round_} reported `critical`: problems that put "
             "the slice or its premise in question, which a fix phase of the "
-            "loop's own does not settle."))
+            "loop's own does not settle." + raised_line(raised)))
     if round_ <= 1:
-        return ReviewCall("fix")
+        return ReviewCall("fix", raised=raised)
     findings = review_findings(verdict)
+    if findings is None and outcome == "signoff":
+        findings = listed
     if findings is None:
         return ReviewCall("ask", asked=tuple(listed), why=(
             f"Review round {round_} reported `{outcome}` with findings the "
@@ -4678,33 +4753,35 @@ def review_call(round_: int, verdict: dict) -> ReviewCall:
     names = _join(list(finding_ids(cleared)))
     if round_ < REVIEW_ROUND_CAP:
         return ReviewCall(
-            "fix", funded=finding_ids(cleared), unfunded=rest, why=(
-                f"Review round {round_} funded fix phases for {names} "
-                f"alone: from round 2 on only {REVIEW_BAR} funds one, and "
-                "these findings are not."))
-    return ReviewCall("ask", asked=cleared, unfunded=rest, why=(
+            "fix", funded=finding_ids(cleared), unfunded=rest, raised=raised,
+            why=(f"Review round {round_} funded fix phases for {names} "
+                 f"alone: from round 2 on only {REVIEW_BAR} funds one, and "
+                 "these findings are not." + raised_line(raised)))
+    return ReviewCall("ask", asked=cleared, unfunded=rest, raised=raised, why=(
         f"Review round {REVIEW_ROUND_CAP} is the last the loop funds a fix "
         f"phase from on its own, and round {round_}'s {names} "
         f"{'clears' if len(cleared) == 1 else 'clear'} the bar: "
-        f"{REVIEW_BAR}."))
+        f"{REVIEW_BAR}." + raised_line(raised)))
 
 
 def reviewer_round_line(round_: int) -> str:
     """The reviewer's line on the round it runs: the cap, what its verdict
-    sets going, and what happens at the cap."""
+    sets going, what happens at the cap, and what counts as tagged
+    blocking."""
+    counts = f" Here {RAISE_RULE}."
     if round_ > REVIEW_ROUND_CAP:
         return (f"This is review round {round_} over this work, past the "
                 f"loop's {REVIEW_ROUND_CAP}: the operator funded the fix "
                 f"round before it. Here too {REVIEW_BAR} goes to the "
                 "operator, as a `critical` does; without one the slice goes "
-                "on, the rest recorded in the close-out report.")
+                "on, the rest recorded in the close-out report." + counts)
     return (f"This is review round {round_} of {REVIEW_ROUND_CAP} over this "
             "work. Round 1's findings tagged blocking fund fix phases; from "
             f"round 2 on only {REVIEW_BAR} funds one, and the slice goes on "
             "with the rest recorded in the close-out report. At round "
             f"{REVIEW_ROUND_CAP} such a finding goes to the operator instead "
             "of to a fix phase, and a `critical` goes to the operator at any "
-            "round.")
+            "round." + counts)
 
 
 def writer_round_line(round_: int) -> str:
@@ -4733,17 +4810,20 @@ def writer_resolves(funded: Sequence[str]) -> str:
             "as it stands, recorded by the driver in the close-out report")
 
 
-def delta_verify(prev: int, funded: Sequence[str]) -> tuple[str, str]:
-    """The delta reviewer's subject, and the line on review `prev`'s
-    findings its fix phases were not funded for (empty where they were
-    funded for every finding tagged blocking)."""
+def delta_verify(prev: int, funded: Sequence[str],
+                 raised: Sequence[str] = ()) -> tuple[str, str]:
+    """The delta reviewer's subject, and the lines on review `prev`'s
+    findings its fix phases were not funded for (none where they were
+    funded for every finding tagged blocking) and on those the driver
+    `raised`, which the review itself tags advisory."""
     if not funded:
-        return f"every review-{prev} finding tagged blocking is", ""
+        return (f"every review-{prev} finding tagged blocking is",
+                raised_line(raised))
     return (f"each review-{prev} finding the fix phases were funded for "
             f"({_join(list(funded))}) is",
             f" Review {prev}'s other findings are not yours to verify "
             "either: they go on with the slice, and the driver records them "
-            "in the close-out report.")
+            "in the close-out report." + raised_line(raised))
 
 
 # The generation bar on appended work (completion consult + test phase).
@@ -5179,8 +5259,10 @@ Findings route through a generation bar, stated for this pass:
 A finding that clears the bar becomes a new phase appended to the plan
 (`### P<id> — <title>` + `Target:` line); report `findings` so the loop
 re-enters. A finding that does not clear it goes in the close-out report. A
-clean pass reports `clean`. Commit what you write (specs files staged
-by name), then write your verdict to {verdict_path}.
+criterion the slice falls short of clears it in every generation, whether or
+not a phase delivered its work: the driver takes no clean pass over a
+criterion ruled `fail`. A clean pass reports `clean`. Commit what you write
+(specs files staged by name), then write your verdict to {verdict_path}.
 """
 
 DOC_PHASE_PROMPT = """\
@@ -5470,6 +5552,39 @@ one `evidence` entry, or `owed` for a criterion marked `owed_after`, with a
 `rationale`. Record the verdict your work shows for each, and commit the
 file, staged by name. Do not start other work. This is the one nudge: a
 criterion still without its verdict after it stops the run.
+"""
+
+# The one nudge to a test agent whose clean pass left a criterion `fail`
+# (`_settle_failed`). A finding becomes a phase, and a phase needs a Target
+# and an outcome, so the session that ruled the criterion makes it: the
+# driver could only guess both.
+FAILED_CRITERIA_NUDGE_PROMPT = """\
+Your round goes on as a clean pass, and {verification_path} rules these
+acceptance criteria `fail`:
+
+{failed}
+
+The driver takes no clean pass over a failed criterion: each is a finding,
+or its verdict is wrong. Correct one or the other, for each:
+
+- The slice falls short of it: that is a finding, and it clears the
+  generation bar whatever else the bar holds back. Append a phase for it to
+  {plan_path} (`### P<id> — <title>` + `Target:` line) that names the
+  criterion, and answer `findings`. A close-out entry does not stand in for
+  the phase: where one describes the gap, `note` the phase on it.
+- What fails is outside the slice's work, and no phase could earn it: answer
+  `action` where an act outside the run settles it, `blocked` where the
+  environment is broken.
+- Your work shows it met: its verdict is `pass`, or `owed` where only its
+  `owed_after` half is left.
+- A ruling in the plan already accepts what it fails on: reword the
+  criterion to what the ruling requires and no further, since a reword never
+  asks less than the plan does, and rule on that wording, its rationale
+  quoting the ruling. Enter the reword in the close-out report.
+
+Commit what you change, staged by name, and write your verdict again to
+{verdict_path}. Do not start other work. This is the one nudge: a clean pass
+still over a failed criterion after it stops the run.
 """
 
 # The completion consult's prompt, the one consult the run dispatches. Its
@@ -6207,7 +6322,7 @@ def review_why(verdict: dict, funded: Sequence[str] = ()) -> str:
              for f in verdict.get("findings") or []
              if isinstance(f, dict)
              and (str(f.get("id")) in funded if funded
-                  else f.get("impact") == "blocking")]
+                  else counts_blocking(f))]
     lines = [line for line in lines if line]
     if lines:
         return "; ".join(lines)
@@ -12436,22 +12551,24 @@ class RunLoop:
             rv["cycle"] += 1
         rv.update(runs=n, round=k)
         rv["reviewed"] = list(dict.fromkeys([*rv["reviewed"], *subject]))
-        self._save_state()
         call = review_call(k, verdict)
+        self._record_raised(n, call.raised)
+        self._save_state()
         routes, unroutable = self._route(verdict, call, subject)
         if call.course == "fix" and unroutable:
             # every finding the round funded is asked, so the answer funds
             # the routed ones with the rest: they go where they were routed
             call = ReviewCall("ask", asked=tuple(
                 self._funded_findings(verdict, call)),
-                unfunded=call.unfunded, why=(
+                unfunded=call.unfunded, raised=call.raised, why=(
                     f"Slice review {n} funded {_join(list(unroutable))}, "
                     "and its verdict names no Target of the reviewed phases "
                     "the driver can append a fix phase on for "
                     + ("it" if len(unroutable) == 1 else "them")
                     + ". One further fix round puts "
                     + ("it" if len(unroutable) == 1 else "them")
-                    + " in a fix phase on every one of them."))
+                    + " in a fix phase on every one of them."
+                    + raised_line(call.raised)))
         if call.course == "ask":
             if self._proceed_ruled(rv, n, k, verdict, call):
                 return False
@@ -12540,8 +12657,8 @@ class RunLoop:
             "subject": self._subject_words(subject)}
         if k > 1:
             prev = rv["runs"]
-            verify, unfunded_line = delta_verify(prev, self._funded_ids(rv,
-                                                                        prev))
+            verify, unfunded_line = delta_verify(
+                prev, self._funded_ids(rv, prev), self._raised_ids(prev))
             prompt = REVIEWER_DELTA_PROMPT.format(
                 prev=prev, verify=verify, unfunded_line=unfunded_line,
                 prev_review=self.review_dir / f"code_review_r{prev}.md",
@@ -12741,14 +12858,37 @@ class RunLoop:
         if not isinstance(again, dict) or not _verdict_valid("code-reviewer",
                                                              again):
             return verdict
-        for row in reversed(self.state.get("history", [])):
-            if row.get("role") == "code-reviewer" and row.get("round") == n \
-                    and row.get("phase") is None:
-                if "findings" in again:
-                    row["findings"] = again["findings"]
-                break
+        row = self._review_row(n)
+        if row is not None and "findings" in again:
+            row["findings"] = again["findings"]
         self._save_state()
         return again
+
+    def _review_row(self, n) -> dict | None:
+        """Slice review `n`'s history row; None where the state has none."""
+        return next((row for row in reversed(self.state.get("history", []))
+                     if row.get("role") == "code-reviewer"
+                     and row.get("phase") is None
+                     and row.get("round") == n), None)
+
+    def _record_raised(self, n: int, raised: Sequence[str]) -> None:
+        """The findings of slice review `n` the driver counts as tagged
+        blocking, on the review's history row (`raised`) beside its
+        `findings`, which stay as the reviewer tagged them, and in the
+        log."""
+        if not raised:
+            return
+        row = self._review_row(n)
+        if row is not None:
+            row["raised"] = list(raised)
+        self.log(f"slice review {n}:{raised_line(raised)}")
+
+    def _raised_ids(self, n) -> tuple[str, ...]:
+        """The ids of slice review `n`'s findings the driver counted as
+        tagged blocking, from its history row."""
+        raised = (self._review_row(n) or {}).get("raised")
+        return tuple(str(i) for i in raised) if isinstance(raised, list) \
+            else ()
 
     @staticmethod
     def _funded_findings(verdict: dict, call: ReviewCall) -> list[dict]:
@@ -12760,8 +12900,7 @@ class RunLoop:
         if call.funded:
             return [f for f in listed
                     if str(f.get("id") or "").strip() in call.funded]
-        return [f for f in listed
-                if str(f.get("impact") or "").strip().lower() == "blocking"]
+        return [f for f in listed if counts_blocking(f)]
 
     def _route(self, verdict: dict, call: ReviewCall,
                subject: list[str]) -> tuple[dict[str, list[str]], list[str]]:
@@ -12893,7 +13032,8 @@ class RunLoop:
         lines += ["", f"The driver appended this phase for slice review "
                       f"{fix['review']} (`{review}`): resolve {what} in "
                       f"`{target}`, under the review-fix contract. The next "
-                      "slice review verifies them."]
+                      "slice review verifies them."
+                      + raised_line(self._raised_in(fix))]
         if fix.get("broadcast"):
             lines.append(f"{_join(list(fix['broadcast']))} named no Target "
                          "the driver could route, and every fix phase of "
@@ -12905,6 +13045,14 @@ class RunLoop:
                          + ", ".join(f"`{s}`" for s in skills) + ".")
         return "\n".join(lines) + "\n"
 
+    def _raised_in(self, fix: dict) -> list[str]:
+        """The findings a fix phase resolves that the driver counted as
+        tagged blocking: those of its ids, or every one of its review's
+        where it names none."""
+        ids = [*(fix.get("ids") or []), *(fix.get("broadcast") or [])]
+        return [i for i in self._raised_ids(fix.get("review"))
+                if not ids or i in ids]
+
     def _review_fix_prompt(self, phase_id: str, fix: dict,
                            target: ResolvedTarget, branch: str, where: str,
                            gate_hint: str, verdict_path: Path) -> str:
@@ -12915,7 +13063,9 @@ class RunLoop:
             phase_id=phase_id, slice_name=self.slice_name,
             review=fix.get("review"), target=fix.get("target"),
             round_line=writer_round_line(int(fix.get("round") or 1)),
-            resolves=writer_resolves(ids), plan_path=self.plan_path,
+            resolves=writer_resolves(ids),
+            raised_line=raised_line(self._raised_in(fix)),
+            plan_path=self.plan_path,
             branch=branch, where=where,
             review_path=self.review_dir / f"code_review_r{fix.get('review')}.md",
             gate_hint=gate_hint, verdict_path=verdict_path,
@@ -12998,17 +13148,14 @@ class RunLoop:
         return True
 
     def _blocking_ids(self, n) -> set[str]:
-        """The ids of slice review `n`'s findings tagged blocking, from its
-        history row; empty where one has none or the row is missing."""
-        for row in reversed(self.state.get("history", [])):
-            if row.get("role") == "code-reviewer" and row.get("phase") is None \
-                    and row.get("round") == n:
-                ids = {str(f.get("id") or "").strip()
-                       for f in row.get("findings") or []
-                       if isinstance(f, dict)
-                       and str(f.get("impact") or "").lower() == "blocking"}
-                return set() if "" in ids else ids
-        return set()
+        """The ids of slice review `n`'s findings tagged blocking, and of
+        those the driver counted as it, from its history row; empty where
+        one has none or the row is missing."""
+        ids = {str(f.get("id") or "").strip()
+               for f in (self._review_row(n) or {}).get("findings") or []
+               if isinstance(f, dict)
+               and str(f.get("impact") or "").lower() == "blocking"}
+        return set() if "" in ids else ids | set(self._raised_ids(n))
 
     def _landed_empty(self, pid: str) -> bool:
         """Whether phase `pid` landed nothing: a range on record whose
@@ -14427,35 +14574,27 @@ class RunLoop:
             display="test-phase",
         )
         self._record_commits(record, verdict)
-        if verdict["outcome"] == "blocked":
-            raise Bailout("blocked", details=verdict.get("summary", ""))
-        # An act outside the run, the operator's (exit 4): the resume
-        # re-runs the test phase, as after a `blocked`.
-        if verdict["outcome"] == "action":
-            raise Bailout("run_action", question=True,
-                          details=verdict.get("summary", ""),
-                          asks=[run_action_ask(verdict, "test agent")])
-        if verdict["outcome"] == "clean":
-            # the same re-parse the findings path gets: the push check reads
-            # the plan's holds, so a malformed edit is nudged back while the
-            # session that made it is still resumable
-            self._after_session_plan_check()
-            self._assert_verdicts(session, "test-agent", "[test-phase]",
-                                  "the test phase")
-            self._pushed_and_recorded(session, verdict_path, record, verdict)
-            self._progress_done()
-            return False
-        # findings → blocking phases were appended
+        self._stop_on_test_verdict(verdict)
+        # Of a clean pass too: the push check reads the plan's holds, so a
+        # malformed edit is nudged back while the session that made it is
+        # still resumable.
         self._after_session_plan_check()
-        if not self._has_unfinished_phase():
-            self.log("test phase reported `findings` but appended no phase "
-                     "— its findings are in the close-out report; treating "
-                     "as clean")
+        # findings → blocking phases were appended
+        clean = verdict["outcome"] == "clean"
+        if clean or not self._has_unfinished_phase():
+            if not clean:
+                self.log("test phase reported `findings` but appended no "
+                         "phase — its findings are in the close-out report; "
+                         "treating as clean")
             self._assert_verdicts(session, "test-agent", "[test-phase]",
                                   "the test phase")
-            self._pushed_and_recorded(session, verdict_path, record, verdict)
-            self._progress_done()
-            return False
+            verdict, appended = self._settle_failed(session, verdict_path, r,
+                                                    record, verdict)
+            if not appended:
+                self._pushed_and_recorded(session, verdict_path, record,
+                                          verdict)
+                self._progress_done()
+                return False
         # The checks again and the next test round both follow these
         # findings.
         why = pilot_progress.clip_why(verdict.get("why")) or (
@@ -14465,6 +14604,89 @@ class RunLoop:
         self._spend_generation("the test phase")
         self._progress_done()
         return True
+
+    @staticmethod
+    def _stop_on_test_verdict(verdict: dict) -> None:
+        """The test agent's two answers that stop the run: `blocked`, and
+        `action`, an act outside the run, the operator's (exit 4). The
+        resume runs the test phase again after either."""
+        if verdict["outcome"] == "blocked":
+            raise Bailout("blocked", details=verdict.get("summary", ""))
+        if verdict["outcome"] == "action":
+            raise Bailout("run_action", question=True,
+                          details=verdict.get("summary", ""),
+                          asks=[run_action_ask(verdict, "test agent")])
+
+    def _settle_failed(self, session: str | None, verdict_path: Path, r: int,
+                       record: dict, verdict: dict) -> tuple[dict, bool]:
+        """Test round `r`, about to go on as clean, where verification.json
+        rules a criterion `fail` (AIWF-315): PilotApp slice 094's round
+        ruled two so, answered `clean`, and the slice went on. The round's
+        session is nudged once to correct the answer or the verdict
+        (FAILED_CRITERIA_NUDGE_PROMPT), under the role's own timeout, as in
+        `_assert_verdicts`. Returns the verdict as it then stands and
+        whether the plan gained a phase, which is the findings route. An
+        `action` or a `blocked` stops the run as from a first answer. A
+        criterion still `fail` with no phase for it, or no session to nudge,
+        bails `unverified`: the run-slice session puts it to the operator,
+        and the resume runs the test phase again.
+
+        The round's history row keeps the criteria the answer was refused
+        over (`failed_criteria`) and takes the corrected answer."""
+        failed = failed_criteria(self.verification_path)
+        if not failed:
+            return verdict, False
+        self.log("[test-phase] a clean pass over failed criteria is refused: "
+                 + ", ".join(vid for vid, _ in failed))
+        row = next((h for h in reversed(self.state.get("history", []))
+                    if h.get("role") == "test-agent" and h.get("round") == r),
+                   {})
+        row["failed_criteria"] = [vid for vid, _ in failed]
+        self._save_state()
+        gaps: list[str] = []
+        if session:
+            self._nudge(
+                FAILED_CRITERIA_NUDGE_PROMPT.format(
+                    verification_path=self.verification_path,
+                    plan_path=self.plan_path, verdict_path=verdict_path,
+                    failed="\n".join(f"- {vid}: {why}"
+                                     for vid, why in failed)),
+                self.repo_root, session, "[test-phase]", "test-agent",
+                timeout=TIMEOUTS["test-agent"])
+            fresh = _read_json(verdict_path)
+            if _verdict_valid("test-agent", fresh):
+                verdict = fresh
+                row.update(outcome=verdict["outcome"],
+                           summary=verdict.get("summary", ""))
+                self.log(f"[test-phase] → {verdict['outcome']}: "
+                         f"{str(verdict.get('summary', ''))[:160]}")
+                self._record_commits(record, verdict)
+            self._save_state()
+            self._stop_on_test_verdict(verdict)
+            self._after_session_plan_check()
+            if self._has_unfinished_phase():
+                self.log("[test-phase] the failed criteria come back as "
+                         + self._unfinished_ids())
+                return verdict, True
+            failed = failed_criteria(self.verification_path)
+            gaps = verdict_gaps(self.verification_path)
+        if failed or gaps:
+            raise Bailout(
+                "unverified",
+                details="the test phase handed back a clean pass over "
+                        "criteria without a passing verdict"
+                        + (" after a nudge" if session
+                           else "; no session to nudge")
+                        + " — " + "; ".join(
+                            [f"{vid}: `fail`, {why.rstrip('.')}"
+                             for vid, why in failed] + gaps)
+                        + ". A failed criterion is a finding, which becomes "
+                        "a phase, or its verdict is wrong; a ruling in the "
+                        "plan that accepts what it fails on rewords the "
+                        "criterion. The resume runs the test phase again.")
+        self.log("[test-phase] no criterion is ruled `fail` after the nudge "
+                 f"({verdict_counts(self.verification_path)})")
+        return verdict, False
 
     def _pushed_and_recorded(self, session: str | None, verdict_path: Path,
                              record: dict, verdict: dict) -> None:
@@ -14495,9 +14717,8 @@ class RunLoop:
         A gap goes back to that session once, under its role's own timeout,
         since recording a verdict can mean verifying the criterion; still
         there, or with no session to nudge, the run bails `unverified`,
-        naming each. A `fail` is a verdict and passes the check: the
-        criterion the slice did not earn is a finding its author routed
-        through the generation bar, a phase or a close-out entry. The bail
+        naming each. A `fail` is a verdict and passes this check; the test
+        phase's then meets `_settle_failed`. The bail
         leaves `run_phase` at the stage that stopped, so the resume runs
         that round again and meets the check again; a resume past it — into
         the doc phase, or onto a consult's `complete` on record — is not

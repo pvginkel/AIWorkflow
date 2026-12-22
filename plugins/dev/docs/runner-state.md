@@ -264,7 +264,11 @@ reattached round's row takes all of them from the interrupted round's `in_flight
 before 0.10.80 has none of them. A wrap-up row carries the id lists of its
 verdict. A code-reviewer row additionally carries the verdict's `findings` list (id, severity,
 impact, category, anchor per finding — the review contract's telemetry) and a review-fix executor
-row its `refuted` list, exactly as the agent reported them. The
+row its `refuted` list, exactly as the agent reported them; `raised` on a code-reviewer row lists
+the ids of those the driver counted as tagged blocking though the reviewer tagged them advisory
+([run-loop.md](run-loop.md) § After the last phase), absent where none was. A test-agent row whose
+clean pass the driver refused has `failed_criteria`, the ids that stood `fail`, and the `outcome`
+and `summary` of the answer after the nudge. The
 **transcript path** points at that session's conversation JSONL under
 `~/.claude/projects/`, with its own sub-agents beside it under `<session-id>/subagents/`, so any
 later session can research exactly what an agent saw and did. That is why `/dev:run-slice` commits
@@ -469,7 +473,7 @@ document; `wait` prints each as an `attach:` line.
 | `consult_bail` | – | any consult chose `bail` |
 | `devlock_timeout` | – | the dev occupancy lease stayed held past the wait cap |
 | `timeout` | – | a driver-run gate or sweep command exceeded its limit, or an agent session did with no usable verdict on disk |
-| `unverified` | – | a criterion in `verification.json` was still without a verdict the driver accepts — `pass` or `fail` with a rationale and evidence, or `owed` with `owed_after` and a rationale — after the one nudge to the round whose answer goes on to the push: the test phase's, or with none the completion consult's ([run-loop.md](run-loop.md) § After the last phase, the verdict check) |
+| `unverified` | – | a criterion in `verification.json` was still without a verdict the driver accepts — `pass` or `fail` with a rationale and evidence, or `owed` with `owed_after` and a rationale — after the one nudge to the round whose answer goes on to the push: the test phase's, or with none the completion consult's ([run-loop.md](run-loop.md) § After the last phase, the verdict check); or a criterion was still ruled `fail`, with no phase appended for it, after the one nudge to a test round that went on as clean |
 | `unpushed` | – | a repo the slice touched was still behind `origin/<base>` after the test phase and its push nudges |
 | `redaction` | – | a diff the driver hands an agent — a doc-phase or a slice-review diff file, or a gate test-fixer's range — could not be redacted (`tools/redact_secrets.py`): a manifest's Secret it cannot bound (JSON, flow style, a line that reads as `kind: Secret` but is not a block-style key, a comment included), a diff that does not match its blobs, or a blob it could not read; the details name the file, side and line, never a line of it. No agent is handed that diff |
 | `plugin_version` | – | the installed plugin's version differs from the loop's own, at startup or before a dispatch, and the loop runs from an installed copy, not a `--plugin-dir` checkout; the details name the installed `tools/` path to relaunch from ([run-loop.md](run-loop.md) § Protocol invariants) |

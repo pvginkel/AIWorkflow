@@ -5048,6 +5048,9 @@ def test_review_question_ask_offers_the_three_courses():
 def test_every_review_and_fix_phase_is_told_the_cap_and_what_happens_at_it():
     cap = run_loop.REVIEW_ROUND_CAP
     line = run_loop.reviewer_round_line
+    counts = (" Here a Major or a Blocker on the anchor `failing-test` or "
+              "`coverage-gap` counts as tagged blocking, whatever its tag, "
+              "unless its category is `comment-prose`.")
     for n in range(1, cap + 1):
         assert line(n) == (
             f"This is review round {n} of 3 over this work. Round 1's "
@@ -5056,13 +5059,13 @@ def test_every_review_and_fix_phase_is_told_the_cap_and_what_happens_at_it():
             "funds one, and the slice goes on with the rest recorded in the "
             "close-out report. At round 3 such a finding goes to the operator "
             "instead of to a fix phase, and a `critical` goes to the operator "
-            "at any round.")
+            "at any round." + counts)
     assert line(cap + 1) == (
         "This is review round 4 over this work, past the loop's 3: the "
         "operator funded the fix round before it. Here too a finding "
         "tagged blocking on an anchor other than `none` goes to the "
         "operator, as a `critical` does; without one the slice goes on, the "
-        "rest recorded in the close-out report.")
+        "rest recorded in the close-out report." + counts)
     for n in range(1, cap):
         assert run_loop.writer_round_line(n) == (
             "Review round 3 is the last the loop funds a fix phase from on "
@@ -5089,6 +5092,142 @@ def test_every_review_and_fix_phase_is_told_the_cap_and_what_happens_at_it():
         " Review 2's other findings are not yours to verify either: they go "
         "on with the slice, and the driver records them in the close-out "
         "report.")
+
+
+# AIWF-315: a Major the reviewer tagged advisory although it anchored it on a
+# test it saw fail, or on a criterion the diff leaves uncovered, counts as
+# tagged blocking (`raised_finding`).
+RAISED = {"id": "F1", "severity": "Major", "impact": "advisory",
+          "category": "functional", "anchor": "failing-test",
+          "summary": "the reopened chat lacks its list"}
+RAISED_SAID = (
+    " The driver counts F1 as tagged blocking, though the review tags it "
+    "advisory: a Major or a Blocker on the anchor `failing-test` or "
+    "`coverage-gap` counts as tagged blocking, whatever its tag, unless its "
+    "category is `comment-prose`.")
+
+
+def test_a_major_on_a_failing_test_or_a_criterion_counts_as_blocking():
+    raised = run_loop.raised_finding
+    for finding in (RAISED, dict(RAISED, severity="blocker"),
+                    dict(RAISED, anchor="Coverage-Gap"),
+                    dict(RAISED, category=None)):
+        assert raised(finding) and run_loop.counts_blocking(finding)
+        assert run_loop.clears_review_bar(finding)
+    # by its fields alone: a Minor, an anchor that names neither, comment
+    # wording and a finding the driver cannot read stay as tagged
+    for finding in (dict(RAISED, severity="Minor"),
+                    dict(RAISED, anchor="contradiction"),
+                    dict(RAISED, anchor="repro-trace"),
+                    dict(RAISED, anchor="analyzer"),
+                    dict(RAISED, anchor="none"),
+                    dict(RAISED, category="comment-prose"),
+                    dict(RAISED, id=""), dict(RAISED, impact="low"), "F1"):
+        assert not raised(finding)
+        assert not run_loop.counts_blocking(finding)
+    # one tagged blocking is the reviewer's own, not raised
+    assert not raised(dict(RAISED, impact="blocking"))
+    assert run_loop.counts_blocking(dict(RAISED, impact="blocking"))
+    assert run_loop.raised_line(()) == ""
+    assert run_loop.raised_line(("F1",)) == RAISED_SAID
+    assert "counts F1 and F4 as" in run_loop.raised_line(("F1", "F4"))
+    assert "tags them advisory" in run_loop.raised_line(("F1", "F4"))
+
+
+def test_review_call_rules_on_a_raised_finding_as_one_tagged_blocking():
+    call = run_loop.review_call
+    cap = run_loop.REVIEW_ROUND_CAP
+    # a signoff over one is no pass; round 1 funds it with the rest
+    for outcome in ("signoff", "issues"):
+        assert call(1, {"outcome": outcome, "findings": [RAISED, MINOR]}) \
+            == run_loop.ReviewCall("fix", raised=("F1",))
+    # round 2 funds it alone, a finding the driver cannot read beside it in
+    # a signoff or not
+    for findings in ([RAISED, MINOR], [RAISED, {"summary": "x"}]):
+        got = call(2, {"outcome": "signoff", "findings": findings})
+        assert (got.course, got.funded, got.unfunded, got.raised) == (
+            "fix", ("F1",), (findings[1],), ("F1",))
+        assert got.why.endswith("these findings are not." + RAISED_SAID)
+    # the last round asks the operator, saying who counted it
+    got = call(cap, {"outcome": "signoff", "findings": [RAISED]})
+    assert (got.course, got.asked) == ("ask", (RAISED,))
+    assert got.why.endswith("on an anchor other than `none`." + RAISED_SAID)
+    # a critical names it beside those tagged blocking
+    assert call(1, {"outcome": "critical", "findings": [
+        RAISED, MINOR, dict(MAJOR, id="F4")]}).asked \
+        == (RAISED, dict(MAJOR, id="F4"))
+    # advisory findings the driver does not raise leave a signoff a pass
+    assert call(1, {"outcome": "signoff", "findings": [ADVISORY, MINOR]}) \
+        == run_loop.ReviewCall("pass")
+
+
+def test_a_signoff_over_a_raised_finding_funds_its_fix_phase():
+    """AIWF-315, PilotApp slice 094: the reviewer signed off with a Major on
+    a failing test tagged advisory. The driver funds a fix phase for it, says
+    so to the writer, the next review and the log, and leaves the review's
+    own record as the reviewer wrote it."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r = ScriptedLoop(slice_dir, [
+            V["exec_done"], reviewed(RAISED, MINOR, outcome="signoff"),
+            V["exec_done"], V["review_signoff"], *TAIL], repo_root=repo)
+        assert run_to_exit(r) == 0 and not r.script
+        state = load_state(slice_dir)
+        fix = state["review"]["fix_phases"]["2"]
+        assert (fix["ids"], fix["review"]) == (["F1"], 1)
+        first, second = (h for h in state["history"]
+                         if h["role"] == "code-reviewer")
+        assert first["outcome"] == "signoff"
+        assert first["findings"] == [RAISED, MINOR]
+        assert first["raised"] == ["F1"] and "raised" not in second
+        section = flat(run_loop.phase_section_text(
+            (slice_dir / "plan.md").read_text(), "2"))
+        assert "resolve its findings F1 in `app`" in section
+        assert "slice review verifies them." + RAISED_SAID in section
+        writer = flat([p for role, p in r.prompts if role == "code-writer"][1])
+        assert ("in the close-out report." + RAISED_SAID
+                + " The reviewer describes problems;") in writer
+        delta = flat(reviews_of(r)[1])
+        assert ("Verify that every review-1 finding tagged blocking is "
+                "actually resolved") in delta
+        assert "do not re-report them." + RAISED_SAID in delta
+        assert whys(state)["review-2"] == "the reopened chat lacks its list"
+        assert ("slice review 1:" + RAISED_SAID) in (
+            slice_dir / "log.txt").read_text()
+
+
+def test_a_raised_finding_no_target_takes_and_one_refuted_go_the_blocking_way():
+    """The nudge for a Target, the question and the refutation read a raised
+    finding as they read one tagged blocking."""
+    with tempfile.TemporaryDirectory() as tmp, \
+            patched(run_loop, load_project_dirs=lambda cwd: {
+                "app": Path(cwd), "web": Path(cwd)}):
+        slice_dir, repo = make_slice(tmp, phases=[
+            ("1", "Backend", "app"), ("2", "Frontend", "web")])
+        r = ScriptedLoop(slice_dir, [
+            V["exec_done"], V["exec_done"],
+            reviewed(RAISED, outcome="signoff")], repo_root=repo)
+        nudged = []
+        r._nudge = lambda prompt, *a, **kw: nudged.append(flat(prompt))
+        assert run_to_exit(r) == 4
+        assert len(nudged) == 1 and "findings F1 name no Target" in nudged[0]
+        question = load_state(slice_dir)["review"]["question"]
+        assert question["asked"] == ["F1"]
+        assert question["why"].endswith(RAISED_SAID)
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r = ScriptedLoop(slice_dir, [
+            V["exec_done"],
+            (*reviewed(RAISED, outcome="signoff"), write_review_file()),
+            ("code-writer", {"outcome": "done", "summary": "refuted",
+                             "refuted": [{"id": "F1",
+                                          "evidence": "cannot fail"}]}),
+            *TAIL], repo_root=repo)
+        assert run_to_exit(r) == 0 and not r.script
+        assert load_state(slice_dir)["review"]["runs"] == 1
+        # a fix phase funded for every finding tagged blocking, with no ids,
+        # settles on the raised one as well
+        assert r._blocking_ids(1) == {"F1"}
 
 
 def test_a_round_whose_findings_clear_no_bar_passes_with_them_recorded():
@@ -11611,10 +11750,8 @@ def test_verdict_gaps_names_each_criterion_without_a_verdict_the_driver_accepts(
 def test_a_clean_test_round_is_nudged_once_for_its_missing_verdicts_before_the_push_check():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo, sib = sibling_phase_slice(tmp)
-        write_criteria(slice_dir, PASSED,
-                       {"verdict": "fail", "rationale": "Short of it.",
-                        "evidence": ["make test: 1 failed"]},
-                       {}, {"owed_after": "../HelmCharts"})
+        write_criteria(slice_dir, PASSED, PASSED, {},
+                       {"owed_after": "../HelmCharts"})
         r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
                                      *TAIL], repo_root=repo)
         r.fake_git.unpushed[str(sib)] = "1"
@@ -11648,7 +11785,7 @@ def test_a_clean_test_round_is_nudged_once_for_its_missing_verdicts_before_the_p
         assert ("[test-phase] criteria without a verdict the driver accepts: "
                 "V03: no verdict; V04: no verdict") in log
         assert ("[test-phase] every criterion in verification.json has its "
-                "verdict (2 pass, 1 fail, 1 owed)") in log
+                "verdict (3 pass, 1 owed)") in log
 
 
 def test_criteria_still_without_a_verdict_stop_the_run_before_the_push_check():
@@ -11710,6 +11847,176 @@ def test_a_test_round_that_appends_a_phase_is_not_checked_and_one_that_appends_n
         log = (slice_dir / "log.txt").read_text()
         assert log.index("appended no phase") < log.index(
             "[test-phase] criteria without a verdict")
+
+
+# A clean pass over a criterion ruled `fail` is a contradiction
+# (`_settle_failed`, AIWF-315): one nudge to the round's session, then the
+# findings route, the stop its corrected answer asks for, or `unverified`.
+
+FAILED = {"verdict": "fail", "rationale": "A first message sent again is\n"
+                                          "not counted.",
+          "evidence": ["what_changed.py: `Turn.seq >= printed[0].turn`"]}
+
+
+def failed_round(slice_dir, repo, *then, answer="clean", correct=None):
+    """A slice whose test round answers `answer` over V02 ruled `fail`; the
+    nudge does `correct(loop, verdict_path)`. Returns (the loop, the nudges
+    as (prompt, session, label, role, kw))."""
+    write_criteria(slice_dir, PASSED, FAILED,
+                   {"owed_after": "../HelmCharts", "verdict": "owed",
+                    "rationale": "The offline half is shown."})
+    r = ScriptedLoop(slice_dir, [
+        V["exec_done"], V["review_signoff"], V["consult_complete"],
+        ("test-agent", {"outcome": answer, "summary": "18 pass, 1 fail"}),
+        *then], repo_root=repo)
+    nudges = []
+
+    def fake_nudge(prompt, cwd, session_id, label, role, **kw):
+        nudges.append((prompt, session_id, label, role, kw))
+        if correct:
+            correct(r, slice_dir / "test_phase_result_r1.json")
+
+    r._nudge = fake_nudge
+    return r, nudges
+
+
+def test_failed_criteria_names_each_with_its_rationale_on_a_line():
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "verification.json"
+        write_criteria(Path(tmp), PASSED, FAILED, {},
+                       {"id": None, "verdict": "fail"})
+        assert run_loop.failed_criteria(path) == [
+            ("V02", "A first message sent again is not counted."),
+            ("item 4", "")]
+        path.write_text("{not json")
+        assert run_loop.failed_criteria(path) == []
+
+
+def test_a_clean_test_round_over_a_failed_criterion_comes_back_as_findings():
+    """AIWF-315, PilotApp slice 094: V04 and V20 were `fail` behind a
+    `clean`, and the slice went on. The round's session is told to correct
+    one or the other; the phase it appends re-enters the loop as any
+    finding's does, spending a generation."""
+    commit = {"repo": "/work/Specs", "sha": "a" * 40}
+
+    def append(r, verdict_path):
+        append_phase("2", "Count the message sent again")(r)
+        verdict_path.write_text(json.dumps({
+            "outcome": "findings", "summary": "V02 is short",
+            "why": "V02 fails on a message sent again", "commits": [commit]}))
+
+    for answer in ("clean", "findings"):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, repo = make_slice(tmp)
+            r, nudges = failed_round(
+                slice_dir, repo, V["exec_done"], V["review_signoff"],
+                *VERDICT_TAIL, answer=answer, correct=append)
+            assert run_to_exit(r) == 0 and not r.script
+            [(prompt, session_id, label, role, kw)] = nudges
+            assert (session_id, label, role) == (
+                "sess-test", "[test-phase]", "test-agent")
+            assert kw == {"timeout": run_loop.TIMEOUTS["test-agent"]}
+            assert prompt == run_loop.FAILED_CRITERIA_NUDGE_PROMPT.format(
+                verification_path=slice_dir / "verification.json",
+                plan_path=slice_dir / "plan.md",
+                verdict_path=slice_dir / "test_phase_result_r1.json",
+                failed="- V02: A first message sent again is not counted.")
+            state = load_state(slice_dir)
+            assert state["generation"] == 1 and state["test_rounds"] == 2
+            assert state["phases"]["2"]["status"] == "merged"
+            assert whys(state)["test-2"] == "V02 fails on a message sent again"
+            row = next(h for h in state["history"]
+                       if h["role"] == "test-agent")
+            assert (row["outcome"], row["summary"],
+                    row["failed_criteria"]) == (
+                "findings", "V02 is short", ["V02"])
+            assert state["base_dispatches"][1]["commits"] == [commit]
+            log = (slice_dir / "log.txt").read_text()
+            assert ("[test-phase] a clean pass over failed criteria is "
+                    "refused: V02") in log
+            assert ("[test-phase] the failed criteria come back as P2") in log
+
+
+def test_a_failed_criterion_whose_verdict_was_wrong_goes_on_as_clean():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r, nudges = failed_round(slice_dir, repo, V["doc_done"],
+                                 correct=lambda r, _: records_verdicts(r))
+        assert run_to_exit(r) == 0 and not r.script
+        assert len(nudges) == 1
+        state = load_state(slice_dir)
+        assert state["test_rounds"] == 1 and state["generation"] == 0
+        assert ("[test-phase] no criterion is ruled `fail` after the nudge "
+                "(3 pass)") in (slice_dir / "log.txt").read_text()
+
+
+def test_a_criterion_still_failed_after_the_nudge_stops_the_run_before_the_push_check():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r, nudges = failed_round(slice_dir, repo)
+        assert run_to_exit(r) == 3
+        assert len(nudges) == 1
+        bail = json.loads((slice_dir / "bailout.json").read_text())
+        assert bail["reason"] == "unverified" and bail["question"] is False
+        assert bail["details"] == (
+            "the test phase handed back a clean pass over criteria without a "
+            "passing verdict after a nudge — V02: `fail`, A first message "
+            "sent again is not counted. A failed criterion is a finding, "
+            "which becomes a phase, or its verdict is wrong; a ruling in the "
+            "plan that accepts what it fails on rewords the criterion. The "
+            "resume runs the test phase again.")
+        assert load_state(slice_dir)["run_phase"] == "test"
+        assert not any(role == "doc-writer" for role, *_ in r.spawned)
+        try:       # no session to nudge: no second word to wait for
+            r._settle_failed(None, slice_dir / "test_phase_result_r1.json", 1,
+                             {}, {"outcome": "clean"})
+            raise AssertionError("went on")
+        except run_loop.Bailout as e:
+            assert "; no session to nudge — V02: `fail`" in e.details
+        assert len(nudges) == 1
+        r = ScriptedLoop(slice_dir, [(*V["test_clean"], records_verdicts),
+                                     V["doc_done"]],
+                         resume=True, repo_root=repo)
+        assert run_to_exit(r) == 0
+        assert load_state(slice_dir)["test_rounds"] == 2
+
+
+def test_a_nudge_over_a_failed_criterion_may_answer_with_a_stop_or_a_gap():
+    """An `action` or a `blocked` stops the run as a first answer's would; a
+    verdict corrected into one the driver does not accept is no way out."""
+    def answers(outcome):
+        return lambda r, path: path.write_text(json.dumps(
+            {"outcome": outcome, "summary": "log in on the dev stage"}))
+
+    def unproven(r, _):
+        write_criteria(r.slice_dir, PASSED,
+                       dict(FAILED, verdict="owed"), PASSED)
+
+    for correct, code, reason in ((answers("action"), 4, "run_action"),
+                                  (answers("blocked"), 3, "blocked"),
+                                  (unproven, 3, "unverified")):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, repo = make_slice(tmp)
+            r, _ = failed_round(slice_dir, repo, correct=correct)
+            assert run_to_exit(r) == code, reason
+            bail = json.loads((slice_dir / "bailout.json").read_text())
+            assert bail["reason"] == reason
+            if reason == "unverified":
+                assert "V02: `owed` with no `owed_after`" in bail["details"]
+
+
+def test_the_test_phase_is_told_a_criterion_it_fails_becomes_a_phase():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
+                                     *TAIL], repo_root=repo)
+        assert run_to_exit(r) == 0
+        prompt = flat(next(p for role, p in r.prompts
+                           if role == "test-agent"))
+        assert ("A criterion the slice falls short of clears it in every "
+                "generation, whether or not a phase delivered its work: the "
+                "driver takes no clean pass over a criterion ruled `fail`."
+                ) in prompt
 
 
 def test_with_no_test_phase_the_consult_records_the_verdicts_and_its_complete_is_checked():

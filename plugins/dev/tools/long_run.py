@@ -26,7 +26,7 @@ supervisor holds the lock, so a `wait` straight after never finds it free.
 signal: its state line first, since the Bash tool previews the head of a
 long output — `running` with the `next:` line to run again, `ended` with
 the command's exit and its whole output, or `gone` when the supervisor left
-no exit record.
+no exit record. A --for under FLOOR is refused while the command runs.
 
 Usage:
     long_run.py start [--timeout SECONDS] [--dir DIR] -- COMMAND [ARG...]
@@ -37,7 +37,7 @@ lines) · 2 refused: no command, or a job still running in DIR · 1 the
 supervisor died before it started (DIR/supervisor.log says why).
 Exit codes of wait, its own and not the command's: 0 the command ended (its
 code is in the output) · 5 still running at --for · 6 gone, no exit record ·
-2 DIR holds no job.
+2 DIR holds no job, or a --for under FLOOR on a command that still runs.
 """
 
 import argparse
@@ -58,6 +58,7 @@ from pathlib import Path
 LONG_RUN = Path(__file__).resolve()
 
 CHUNK = 240                 # wait's default: under the cache's five minutes
+FLOOR = 180                 # the shortest --for wait takes on a live command
 DEFAULT_TIMEOUT = 3600      # start's default, in seconds
 KILL_GRACE = 10             # seconds between SIGTERM and SIGKILL at timeout
 POLL = 1.0                  # seconds between lock probes
@@ -405,7 +406,27 @@ def cmd_start(args) -> int:
     return code
 
 
+def short_wait_refusal(job_dir: Path | str, for_seconds: float) -> str | None:
+    """Why `wait` refuses `for_seconds` on the job in `job_dir`, with the
+    wait to run instead: it is under FLOOR and the command still runs. None
+    where it is taken, any on a command that ended. As run_loop's `wait`
+    refuses one (AIWF-312), and not raised for the same reason: the caller
+    sized its Bash call's `timeout` to the short wait. FLOOR is under CHUNK,
+    which the prompt cache keeps far shorter than the loops' waits."""
+    job_dir = Path(os.path.abspath(job_dir))
+    if for_seconds >= FLOOR or not lock_held(job_dir / LOCK):
+        return None
+    return (f"long_run: --for {_secs(for_seconds)} is too short. The command "
+            "runs on its own, so a shorter wait finishes nothing sooner, and "
+            "each return costs the session a call. Run the wait as it stands "
+            f"here, with no --for:\n{wait_line(job_dir)}")
+
+
 def cmd_wait(args) -> int:
+    refusal = short_wait_refusal(args.dir, args.for_seconds)
+    if refusal is not None:
+        _print(refusal, True)
+        return 2
     code, text = wait_job(args.dir, args.for_seconds)
     _print(text, code == 2)
     return code
@@ -433,12 +454,13 @@ def main(argv: list[str] | None = None) -> int:
     start_p.set_defaults(func=cmd_start)
     wait_p = sub.add_parser(
         "wait", help="wait on a job; exit 0 ended, 5 still running at --for, "
-                     "6 gone, 2 no job")
+                     "6 gone, 2 no job or --for refused")
     wait_p.add_argument("dir", help="the job dir `start` named")
     wait_p.add_argument("--for", dest="for_seconds", type=float,
                         default=CHUNK, metavar="SECONDS",
                         help=f"give up waiting after this long (default "
-                             f"{CHUNK})")
+                             f"{CHUNK}); refused under {FLOOR} while the "
+                             "command runs")
     wait_p.set_defaults(func=cmd_wait)
     args = parser.parse_args(argv)
     return args.func(args)

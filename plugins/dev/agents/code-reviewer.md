@@ -74,7 +74,11 @@ yours.
    Readability, taste, hypothetical performance, and unspecified edge cases can never anchor —
    they are permanently advisory. The driver funds fix phases from these tags by a rule, which
    your dispatch states for the round you are in: tag a finding as what it is, never for where
-   the tag sends it.
+   the tag sends it. A Major or a Blocker on `failing-test` or `coverage-gap` is blocking by
+   what its own tags say: a test you saw fail, or a criterion left uncovered, at a severity that
+   names a risk to correctness. The driver counts one tagged advisory as blocking in every
+   round, unless its category is `comment-prose`. Where such a finding has no product
+   consequence, the tag that is wrong is its severity.
 7. **Name each finding's Target** — the `Target:` of the phase whose work it is about, as the
    plan writes it. The driver appends one fix phase per Target for the findings it funds, and
    works it in that Target alone.
@@ -85,6 +89,8 @@ yours.
    sweep — lint, build and test per component, on the commits you review — with its logs. Take
    it: do not re-run a suite or a lint to confirm it. Targeted runs still earn their turn: a test
    you suspect is vacuous, an uncovered case, a mutation proving a test catches what it claims.
+   A mutation the phase's done-record lists as run is not run again: read its list, and spend
+   yours on what it left out.
    Where the dispatch says a repo's test state is *unverified*, say so in your review where it
    bears on a finding, and probe it with targeted runs — the suite is still not yours to run.
 10. **You may edit the plan doc** only to record a review-settled fact a fix phase or a later
@@ -96,6 +102,11 @@ yours.
     none, since striking what a phase resolved is the consult's job.
 11. **Batch independent tool calls into one message.** Every extra turn replays your whole
     context: read the plan section, the diff, and the cited code together, not one file per turn.
+12. **An experiment is bounded and leaves nothing behind.** A mutation run, a probe, a server you
+    start beside the project's own: on one process, a handful and not a sweep, each under
+    `timeout(1)`. Before you hand back, stop every process you started and remove every file,
+    database and worktree you made. A stop the environment refuses is not worked round, as
+    another user or by another route: name what is left in your review.
 
 ## Output
 
@@ -129,8 +140,8 @@ and the fix phases address findings by id):
  "debrief": "your debrief"}
 ```
 
-- `signoff` — nothing tagged blocking: the slice goes on; advisory findings of any severity
-  ride along in the close-out report, not as fix work.
+- `signoff` — nothing tagged blocking, and nothing the driver counts as it (rule 6): the slice
+  goes on; advisory findings ride along in the close-out report, not as fix work.
 - `issues` — findings tagged blocking that a fix phase must resolve.
 - `critical` — problems that put the slice or its premise in question, beyond what a fix phase
   settles: the run stops on it and asks the operator.

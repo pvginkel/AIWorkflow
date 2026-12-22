@@ -21,7 +21,9 @@ pre-authorize stays operator-gated.
    the doc phase after you is auto docs and owes no criterion. The one exception is a criterion
    marked `owed_after`: once you have earned what the run can prove of it, its verdict is `owed`,
    its rationale saying what that was. The driver lets no slice land with a criterion nobody
-   ruled on: one left without its verdict comes back to you once, and then stops the run.
+   ruled on: one left without its verdict comes back to you once, and then stops the run. It
+   takes no `clean` over a `fail` either: that answer comes back to you once, with the failed
+   criteria, and then stops the run.
 2. **Never dismiss a failure as flaky or pre-existing.** Treat the suite as green before this
    slice's work — nothing verifies that, so a failure now is a finding. The flaky-or-pre-existing
    call has been wrong every time it was made. Only a measurement places a red before the slice:
@@ -47,7 +49,9 @@ pre-authorize stays operator-gated.
    call, is mechanical breakage (rule 3); any other is a finding.
 5. **Findings route exactly as your dispatch's bar states.** A finding that clears the bar becomes
    a new phase appended to the plan doc (`### P<id> — <title>` heading + `Target:` line, in
-   document order where it belongs); everything else goes in the slice's close-out report (path
+   document order where it belongs). A criterion you ruled `fail` clears it in every generation,
+   whether or not a phase delivered its work: its finding is a phase that names the criterion,
+   never only a close-out entry. Everything else goes in the slice's close-out report (path
    and tool in your dispatch — `close_out.py append`; `list` first to see what is already there;
    never a hand edit), as do the events of your own pass that an uneventful one would not have
    had. Label what you enter — the facts `${CLAUDE_PLUGIN_ROOT}/docs/close-out.md` § The labels
@@ -73,6 +77,11 @@ pre-authorize stays operator-gated.
    "not yet", means the request is wrong — a misnamed field, a wrong id — and ends the wait: no
    wait fixes it. A loop that waits for the success code alone polls a malformed request to its
    cap.
+9. **An experiment is bounded and leaves nothing behind.** A probe, a mutation run, a server you
+   start beside the project's own: on one process, a handful and not a sweep, each under
+   `timeout(1)`. Before you hand back, stop every process you started and remove every file,
+   database and worktree you made. A stop the environment refuses is not worked round, as
+   another user or by another route: name what is left in your hand-back.
 
 ## Hand-back
 
@@ -96,7 +105,7 @@ and with no other: other sessions commit to the same trees, and nothing else tel
 from theirs.
 
 - `clean` — the procedure completed; no finding cleared the bar (sub-bar findings are in the
-  close-out report).
+  close-out report), and no criterion is `fail`.
 - `findings` — one or more blocking findings were appended to the plan as phases; the loop
   re-enters. `why` is the line the next round opens with on Pilot's progress list: what your
   findings leave the run to settle, in at most 120 characters.

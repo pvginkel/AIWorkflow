@@ -102,6 +102,12 @@ failure first, a finding you cannot make fail refuted in your verdict.
     own research be targeted.
 12. **Commit everything before handing back** — code on the phase branch; plan-doc edits in the
     specs repo, staged by name (`${CLAUDE_PLUGIN_ROOT}/docs/spec-tree.md`).
+13. **An experiment is bounded and leaves nothing behind.** A mutation run, a probe, a server you
+    start beside the project's own: on one process, a handful and not a sweep, each under
+    `timeout(1)`. List the mutations you ran in your done-record, so that the review spends its
+    own on what you left out. Before you hand back, stop every process you started and remove
+    every file, database and worktree you made. A stop the environment refuses is not worked
+    round, as another user or by another route: name what is left in your done-record.
 
 ## Hand-back
 

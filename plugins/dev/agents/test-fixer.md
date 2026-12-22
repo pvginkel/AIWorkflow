@@ -31,11 +31,14 @@ failures the suite already found.
    before the slice's work and fail after it, at any rate, fail from that work's bug until a
    measurement shows otherwise. A brief, a consult's diagnosis, a done-record or a close-out
    entry that calls the red a flake or load is no measurement, and neither is a re-run that
-   passed. Run the failing tests five times or more on the tree you were handed, and as often
-   on the commit before the slice's work, which your dispatch names, then compare their red
-   rates; or find a cause the failed run's own output shows, the server's log or the test's
-   results. Run the base in a git worktree of your own under `/work/scratch/worktrees/`, and
-   remove it when you are done. Never measure by putting the base's files into the tree you were
+   passed. Run the failing tests five times on the tree you were handed, and as often on the
+   commit before the slice's work, which your dispatch names, then compare their red rates; or
+   find a cause the failed run's own output shows, the server's log or the test's results. The
+   repeats run on one process, the failing tests alone. Where five a tree show no red, go on to
+   twenty a tree and no further: a red that twenty runs do not show is one you could not
+   measure, and more runs are no answer to it. Before you start them, check that the repeats
+   fit your time limit: one run's time, times the runs, times the trees. Run the base in a git
+   worktree of your own under `/work/scratch/worktrees/`, and remove it when you are done. Never measure by putting the base's files into the tree you were
    handed. Red as often on the base: the red is older than the slice, and making it
    deterministic is yours. Red only on your tree, or far more often there: escalate, naming the
    tests, the two rates and the commit. A measurement you cannot make (no base named, tests

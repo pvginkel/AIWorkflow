@@ -194,6 +194,12 @@ strike.
 Batch independent tool calls into one message: read the work list, the entries (`show`) and
 the code they name together.
 
+An experiment is bounded and leaves nothing behind. A probe, a mutation run, a server you start
+beside the project's own: on one process, a handful and not a sweep, each under `timeout(1)`.
+Before you hand back, stop every process you started and remove every file, database and
+worktree you made. A stop the environment refuses is not worked round, as another user or by
+another route: name what is left in your hand-back.
+
 ## The fixes pass
 
 Once the operator has answered the close-out, the driver dispatches you a second time, for what

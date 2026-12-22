@@ -102,6 +102,8 @@ stands, with no `--for` and no shorter `timeout`, however often a reminder comes
   state, no word to anyone.
 - **6, gone** — the driver died with no exit recorded (a host restart, a kill): run the `next:`
   relaunch, with `--spec-push` added where the brief grants it, then wait again.
+- **2, refused** — the wait took nothing: its `--for` was too short for a loop that still runs.
+  Run the `next:` line the refusal prints, as it stands, under the `timeout:` it names.
 - **0, ended** — act on `ended: exit <n>`:
 
 | The run's exit | The turn |
