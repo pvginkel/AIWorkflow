@@ -306,6 +306,8 @@ one, the ruling is rewritten to the new decision, never kept beside it with an e
   suite did not run. The ruling is kc's, not the plugin's (the operator, 2026-11-04): inside a
   run the driver takes any green an earlier gate of the run recorded on the same tree, a `test`
   across a change of Markdown alone too (AIWF-142), or of Python comments and formatting
-  (AIWF-223); the writer's own run of a phase gate, which
+  (AIWF-223), or of docstrings in another component's files, and at the tail (the doc gate, the
+  wrap-up's and the fixes pass's) any green of a component none of whose files changed since
+  the last sweep (AIWF-313); the writer's own run of a phase gate, which
   it took from AIWF-93 on, went with the gate's move out of the writer (AIWF-204). A flake that passes there is an accepted risk, not a cost to design for: a second
   run can pass it just the same, and CI catches it.

@@ -67,34 +67,25 @@ the record shows it under yours.
      folder there to make a read fail: the gate went red on it, and a safe fix was taken back.
    - **A test that states the old behaviour as wanted** puts the fix beyond your bar: a card
      request where the problem is likely, a `note --left` where it is not, either naming the
-     test. Make no edit and run no gate.
+     test. Make no edit and run no check.
 
-   Verify the edit by its targeted test, and commit: one commit for the entry, its id in the
-   subject. Then run the gate your dispatch
-   names for what you changed, and strike, naming the commit (`strike --commit`). That gate may
-   run once over the stack of one-commit-per-entry fixes in one component, each first verified
-   by its targeted test, rather than once per entry; a red there is then every stacked fix's
-   until step 4 says otherwise.
-4. **A gate that goes red on your fix** means the fix was not yours to make. Take it back, so
-   that the branch stands where it stood, and treat the entry as one beyond your bar: a card
-   request where the problem is likely, a `note --left` where it is not — either says that the
-   gate went red, and on what. **Two reds take no fix back**, each on a test outside every
-   file the fixes on that gate touched:
-   - **A test the close-out already records as flaky**, green when its spec runs alone. The fix
-     stays, and its strike names that test, the entry that records it and the run alone.
-   - **A test no close-out records yet**, whose spec file goes green when you run it again with
-     the gate's own worker count. The fixes stay. Record the test as a flake event
-     (`append --kind event`): the test, the gate's red, the rerun's green. Label it as what it
-     is, a fault that corrects itself, met on an ordinary condition, that a red gate announces,
-     with its fix open (`ordinary-condition`, `degraded`, `loud`, `design`, `sensitive`), which
-     closes it into the record. Each strike names that event. A later red on the same test is
-     then the first kind.
-
-   **A red that persists is gated per entry**, not charged to the whole stack: reset the stack
-   to where the branch stood, put the fixes back one at a time with the gate after each, and
-   take back only the fix whose gate goes red. The others stay, struck as step 3 says. These
-   exceptions are the wrap-up's only: they do not change the code-writer's rule that a test
-   passing on its own is no proof of a flake.
+   Verify the edit by its targeted test, in one process, and commit: one commit for the entry,
+   its id in the subject. Where the fix changes what another component's suite exercises, an
+   endpoint a screen reads, run that suite's tests of it too, the same way. Then run the checks
+   your dispatch names for what you changed, and strike, naming the commit (`strike --commit`).
+   Those checks may run once over the stack of one-commit-per-entry fixes in one component,
+   rather than once per entry. **No suite is yours to run.** The driver runs each changed
+   component's once, after your hand-back, and a suite of your own before it is the same run
+   twice.
+4. **A check that goes red on your fix**, its targeted test or one your dispatch names, means
+   the fix was not yours to make. Take it back, so that the branch stands where it stood, and
+   treat the entry as one beyond your bar: a card request where the problem is likely, a
+   `note --left` where it is not — either says what went red, and on what. Where the checks
+   ran over a stack, a red is charged to no fix until you know whose it is: put the fixes back
+   one at a time with the checks after each, and take back only the fix whose check goes red.
+   The others stay, struck as step 3 says. The driver's gate is not yours to read: it runs a
+   red once more on the same tree, and after a second red it lands nothing of the stack and
+   asks the operator for each fix as a `fix now`.
 
 **In the spec tree**, stage by name (`${CLAUDE_PLUGIN_ROOT}/docs/spec-tree.md`); another
 writer's uncommitted hunk in a file you commit rides your commit, which is accepted.
@@ -197,7 +188,7 @@ strike.
    other than to check it. What stays closed stays in the report until the operator closes it.
 3. **Push** — any repository, any branch. You work on the branch your dispatch names, in the
    repositories it names.
-4. **Work around an environmental problem.** A gate that cannot run, a repository that is not
+4. **Work around an environmental problem.** A check that cannot run, a repository that is not
    there: report `blocked` and stop. What you finished stays.
 
 Batch independent tool calls into one message: read the work list, the entries (`show`) and
@@ -218,19 +209,16 @@ what you meet making it.
   `CLAUDE.md` says where it keeps one and how; in PilotApp, a `decisions.md` row and the
   passage's `(→ Dnnn)` mark. The doc phase has already run, so a record change left for later
   leaves the record contradicting the code. One commit per entry, its id in the subject,
-  verified by its targeted test; then the gate your dispatch names, once over the stack of fixes
-  in a component, as step 3 above allows.
+  verified by its targeted test; then the checks your dispatch names, once over the stack of
+  fixes in a component, as step 3 above allows.
 - **Strike nothing.** The driver records each fix once it has landed, with its commit as the
   upstream holds it.
 - **A fix you cannot make as ruled, you take back**, so that the branch stands where it stood:
-  one whose gate goes red, as step 4 reads a red, or one that reaches past what the ruling saw,
+  one whose check goes red, as step 4 reads a red, or one that reaches past what the ruling saw,
   into a wire contract, stored data or a deploy to prove it. Restate the entry as a card request
   (above): what the ruling asked, what you tried, and what went red or where it reached. Then
   give it the line Agree files it on (`propose --card`). That is its mark; the continuation files
-  the card, and no second document asks the operator again. A red step 4 lets the fixes keep
-  over a test no close-out records yet is named in your report — the test, the red, the
-  rerun's green — and appended nowhere: the report is rendered, and this pass writes only card
-  requests to it.
+  the card, and no second document asks the operator again.
 - **Nothing else of the report is yours in this pass**: no labelling, no vetting, no other entry.
 
 ## Hand-back

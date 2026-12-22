@@ -2477,8 +2477,8 @@ def test_a_phase_aiworkflowrc_that_does_not_load_gives_its_gate_no_component_pat
             component_argv("git-sync")]
         assert not any("--" in args and ARCH_SPEC in args
                        for _, args in r.fake_git.calls)
-        assert ("[P1] the .aiworkflowrc in the phase's tree does not load, so "
-                "its gate takes no `[[component_paths]]`: `[[component_paths]]` "
+        assert ("[P1] the .aiworkflowrc in the gate's tree does not load, so "
+                "the gate takes no `[[component_paths]]`: `[[component_paths]]` "
                 f"2 in {repo / '.aiworkflowrc'} names `root`") \
             in (slice_dir / "log.txt").read_text()
 
@@ -3076,6 +3076,50 @@ def test_behaviour_unchanged_is_markdown_and_python_comments_and_formatting():
         # no change at all is none of these; git that cannot say is no
         assert not unchanged(repo, base, base)
         assert not unchanged(Path(tmp) / "gone", base, docs)
+
+
+def test_text_changes_names_the_files_whose_docstrings_changed():
+    """AIWF-313: a change of docstrings, beside Markdown, comments and
+    formatting, is one of text, and names the files that hold them; any
+    code in it, and it is none."""
+    code = ('"""The api."""\n\n\nclass Api:\n    """Answers."""\n\n'
+            '    async def get(self):\n        """One, by id."""\n'
+            '        return "doc"\n')
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        repo, _ = split_repo(tmp)
+        api, job = repo / "backend" / "api.py", repo / "backend/worker/job.py"
+        api.write_text(code)
+        job.write_text("run = 1\n")
+        sh(repo, "commit", "-qam", "real python")
+        base = sh(repo, "rev-parse", "HEAD^{tree}")
+
+        def changes(api_text, job_text="run = 1\n"):
+            api.write_text(api_text)
+            job.write_text(job_text)
+            return run_loop.text_changes(repo, base, run_loop.content_tree(repo))
+
+        # the module's, a class's, an async method's, each re-wrapped or
+        # reworded, and one taken out
+        for old, new in (('"""The api."""', '"""The\napi."""'),
+                         ('"""Answers."""', '"""Answers a read."""'),
+                         ('"""One, by id."""', '"""One,\n        by id."""'),
+                         ('    """Answers."""\n\n', "")):
+            assert changes(code.replace(old, new)) == ("backend/api.py",), new
+        # a comment elsewhere names no file; both files, where both changed
+        assert changes(code.replace("The api", "An api"),
+                       "run = 1  # once\n") == ("backend/api.py",)
+        assert changes(code, "run = 1  # once\n") == ()
+        (repo / "README.md").write_text("more\n")
+        assert changes(code.replace("The api", "An api")) == ("backend/api.py",)
+        # a string that is no docstring, a docstring beside code, and code in
+        # another file
+        assert changes(code.replace('return "doc"', 'return "docs"')) is None
+        assert changes(code.replace("The api", "An api").replace(
+            "get(self)", "get(self, x)")) is None
+        assert changes(code.replace("The api", "An api"), "run = 2\n") is None
+        # no change at all, and git that cannot say
+        assert run_loop.text_changes(repo, base, base) is None
+        assert run_loop.text_changes(Path(tmp) / "gone", base, base) is None
 
 
 # -- the lint beside the test (AIWF-105) ---------------------------------------
@@ -10443,8 +10487,9 @@ def test_sweep_rows_recorded_before_reruns_still_render():
 
 
 def test_doc_gate_sweeps_lint_build_test_fail_fast():
-    """The doc gate carries the same three verbs, whole-repo and fail-fast:
-    it exists to go green or hand one red log to the fixer, not to report."""
+    """The doc gate carries the same three verbs, per component as the sweep
+    runs them (AIWF-313), and fail-fast: it exists to go green or hand one
+    red log to the fixer, not to report."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         loop = RunLoop(slice_dir, resume=False)
@@ -10463,8 +10508,8 @@ def test_doc_gate_sweeps_lint_build_test_fail_fast():
         assert not green
         assert calls == ["lint", "build"], "fail-fast: test never ran"
         text = log_path.read_text()
-        assert "$ kc project lint" in text
-        assert "$ kc project build" in text
+        assert f"$ kc project lint --project {PROJECT}" in text
+        assert f"$ kc project build --project {PROJECT}" in text
         assert "$ kc project test" not in text
 
         calls.clear()
@@ -10489,7 +10534,7 @@ def test_doc_gate_goes_on_past_a_verb_that_ran_nothing():
         ds = {"gate_runs": 0}
         passed, log_path = loop._run_doc_gate(ds)
         assert passed and calls == ["lint", "build", "test"]
-        assert "nothing ran: no component defines a lint statement" \
+        assert f"nothing ran: {PROJECT} defines no lint statement" \
             in log_path.read_text()
         assert loop.state["history"][-1]["outcome"] == "green"
         rcs.update(build=3, test=3)
@@ -10530,6 +10575,8 @@ def doc_gate_runs(loop):
 
 
 def test_a_doc_gate_over_docs_alone_after_a_green_sweep_reruns_no_suite():
+    lint, build, test = (f"kc project {verb} --project {PROJECT}"
+                         for verb in ("lint", "build", "test"))
     with tempfile.TemporaryDirectory() as tmp, plain_git():
         slice_dir, repo = greens_repo(tmp)
         r = SweepRunLoop(slice_dir, [], repo_root=repo)
@@ -10543,42 +10590,38 @@ def test_a_doc_gate_over_docs_alone_after_a_green_sweep_reruns_no_suite():
         green, log_path = RunLoop._run_doc_gate(r, ds)
         # a docs build or a Markdown lint reads the page: those run; the
         # suites are the sweep's
-        assert green and calls == ["kc project lint", "kc project build"]
+        assert green and calls == [lint, build]
         row = r.state["history"][-1]
         assert (row["role"], row["outcome"]) == ("doc-gate", "green")
-        assert row["reused"] == {"kc project test": "sweep r1"}
-        assert ("$ kc project test → not run: GREEN in sweep r1, each "
-                "component's own, only Markdown, or Python comments and "
-                "formatting, changed since\n") in log_path.read_text()
-        assert ("— not run, an earlier green standing: `kc project test` "
-                "(sweep r1)") in (slice_dir / "log.txt").read_text()
+        assert row["reused"] == {test: "sweep r1"}
+        said = (f"$ {test} → not run: GREEN in sweep r1, only Markdown, or "
+                "Python comments and formatting, changed since (its output: ")
+        assert said in log_path.read_text()
+        assert (f" — {PROJECT} lint, {PROJECT} build → GREEN; not run, an "
+                f"earlier green standing: {PROJECT} test (sweep r1)\n") \
+            in (slice_dir / "log.txt").read_text()
         # the same tree once more — the wrap-up stage's re-run, the gate
         # stage after it: nothing runs
         calls.clear()
         green, _ = RunLoop._run_doc_gate(r, ds)
         assert green and calls == []
         assert r.state["history"][-1]["reused"] == {
-            "kc project lint": "doc-gate r1", "kc project build": "doc-gate r1",
-            "kc project test": "sweep r1"}
+            lint: "doc-gate r1", build: "doc-gate r1", test: "sweep r1"}
         # a Python comment leaves the parsed tree as it was: lint and build
         # read it, the suites are still the sweep's
         (repo / "app.py").write_text("# the app\nprint('app')\n")
         sh(repo, "commit", "-qam", "a comment")
         calls.clear()
         green, log_path = RunLoop._run_doc_gate(r, ds)
-        assert green and calls == ["kc project lint", "kc project build"]
-        assert r.state["history"][-1]["reused"] == {
-            "kc project test": "sweep r1"}
-        assert ("$ kc project test → not run: GREEN in sweep r1, each "
-                "component's own, only Markdown, or Python comments and "
-                "formatting, changed since\n") in log_path.read_text()
+        assert green and calls == [lint, build]
+        assert r.state["history"][-1]["reused"] == {test: "sweep r1"}
+        assert said in log_path.read_text()
         # a change to code: everything runs
         (repo / "app.py").write_text("# the app\nprint('the app')\n")
         sh(repo, "commit", "-qam", "code")
         calls.clear()
         green, _ = RunLoop._run_doc_gate(r, ds)
-        assert green and calls == ["kc project lint", "kc project build",
-                                   "kc project test"]
+        assert green and calls == [lint, build, test]
         assert "reused" not in r.state["history"][-1]
 
 
@@ -10650,6 +10693,312 @@ def test_a_sweep_takes_an_earlier_green_and_never_a_red():
         r.sweep_argvs.clear()
         run_sweep(r, repo)
         assert r.sweep_argvs == [lint, build, test]
+
+
+# -- only what changed is run again (AIWF-313) ----------------------------------
+#
+# PilotApp slices 075–094: the doc gate ran the bare verbs, so the backend's
+# suite ran for 10 minutes behind a commit to the frontend, and the sweep after
+# a consult's two re-wrapped docstrings ran every suite for 34.
+
+API = ('def get(x):\n    """Return x, doubled."""\n    return x * 2\n')
+
+
+def tail_repo(tmp, **kw):
+    """A slice and its repo under real git, laid out as split_components
+    lists it, swept green once: (the loop, the repo)."""
+    slice_dir, repo = make_slice(tmp, **{k: v for k, v in kw.items()
+                                         if k == "config"})
+    for rel, text in (("frontend/App.tsx", "app\n"), ("backend/api.py", API),
+                      ("backend/worker/job.py", "run = 1\n"),
+                      ("docs/page.md", "page\n")):
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(text)
+    sh(repo, "init", "-q", "-b", "main")
+    sh(repo, "add", "-A")
+    sh(repo, "commit", "-qm", "init")
+    r = SweepRunLoop(slice_dir, [], repo_root=repo,
+                     sweep_steps=kw.get("sweep_steps"))
+    run_sweep(r, repo, split_components(repo))
+    return r, repo
+
+
+def edit(repo, rel, text):
+    (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+    (repo / rel).write_text(text)
+    sh(repo, "add", "-A")
+    sh(repo, "commit", "-qm", f"edit {rel}")
+
+
+def tail_gate(r, ds, components=split_components, red=()):
+    """One run of the driver's doc gate: (green, the commands it ran as
+    `<component> <verb>`), the ones in `red` red."""
+    calls = []
+
+    def fake_exec(argv, log_file):
+        calls.append(f"{argv[4]} {argv[2]}")
+        return 1 if calls[-1] in red else 0
+
+    r._doc_gate_exec = fake_exec
+    with patched(run_loop, load_project_dirs=components):
+        green, _ = RunLoop._run_doc_gate(r, ds)
+    return green, calls
+
+
+def verbs(*components):
+    return [f"{c} {v}" for v in ("lint", "build", "test") for c in components]
+
+
+EVERY = verbs("root", "frontend", "backend", "worker")
+
+
+def test_a_sweep_over_a_docstring_runs_the_suite_that_holds_it_alone():
+    """The sweep after a consult's commit of formatting: a docstring can be
+    what a test of its own component reads, so that suite runs, and no other
+    does. Lint and build read every file and run as before."""
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        r, repo = tail_repo(tmp)
+        edit(repo, "backend/api.py", API.replace(
+            '"""Return x, doubled."""', '"""Return x,\n    doubled."""'))
+        edit(repo, "docs/page.md", "page, edited\n")
+        r.sweep_argvs.clear()
+        sweep, _ = run_sweep(r, repo, split_components(repo))
+        ran = [(argv[4], argv[2]) for argv in r.sweep_argvs]
+        assert [c for c, verb in ran if verb == "test"] == ["backend"]
+        assert len([c for c, verb in ran if verb != "test"]) == 8
+        assert sweep["outcome"] == "green"
+        assert sweep_row(sweep, "frontend")["reused"] == "sweep r1"
+        assert ("[sweep] repo/frontend test → not run: GREEN in sweep r1, only "
+                "Markdown, Python comments and formatting, and docstrings "
+                "outside frontend, changed since") \
+            in (r.slice_dir / "log.txt").read_text()
+        # code in one component: every suite runs, since the sweep is what
+        # shows what one component's change does to another
+        edit(repo, "backend/api.py", API.replace("x * 2", "x + x"))
+        r.sweep_argvs.clear()
+        run_sweep(r, repo, split_components(repo))
+        assert [argv[4] for argv in r.sweep_argvs if argv[2] == "test"] == [
+            "root", "frontend", "backend", "worker"]
+
+
+def test_a_tail_gate_runs_only_the_components_changed_since_their_green():
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        r, repo = tail_repo(tmp)
+        ds = {"gate_runs": 0}
+        # a doc page is root's, and no suite reads it; the wrap-up's fix is
+        # the frontend's
+        edit(repo, "docs/page.md", "page, edited\n")
+        edit(repo, "frontend/App.tsx", "app, fixed\n")
+        green, calls = tail_gate(r, ds)
+        assert green and calls == ["root lint", "frontend lint", "root build",
+                                   "frontend build", "frontend test"]
+        row = r.state["history"][-1]
+        assert row["reused"] == {
+            f"kc project {verb} --project {c}": "sweep r1"
+            for verb, c in (("lint", "backend"), ("lint", "worker"),
+                            ("build", "backend"), ("build", "worker"),
+                            ("test", "root"), ("test", "backend"),
+                            ("test", "worker"))}
+        log = (r.slice_dir / "doc_gate_r1.log").read_text()
+        assert ("$ kc project test --project backend → not run: GREEN in sweep "
+                "r1, nothing of backend changed since (its output: ") in log
+        assert (" — root lint, frontend lint, root build, frontend build, "
+                "frontend test → GREEN; not run, an earlier green standing: "
+                "backend lint, worker lint, backend build, worker build, root "
+                "test, backend test, worker test (sweep r1)\n") \
+            in (r.slice_dir / "log.txt").read_text()
+        # a later change is held against that gate's greens too: the
+        # frontend's is this gate's now, and only the worker, nested in the
+        # backend's directory, has a file that changed
+        edit(repo, "backend/worker/job.py", "run = 2\n")
+        green, calls = tail_gate(r, ds)
+        assert green and calls == verbs("worker")
+        assert r.state["history"][-1]["reused"][
+            "kc project test --project frontend"] == "doc-gate r1"
+        # the same tree again: nothing
+        assert tail_gate(r, ds) == (True, [])
+
+
+def test_a_tail_gate_re_run_after_a_red_runs_what_was_not_green():
+    """Fail-fast, and each command a record of its own: the wrap-up stage's
+    second run on the same tree (AIWF-143) is of the red and of what the
+    first never reached."""
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        r, repo = tail_repo(tmp)
+        ds = {"gate_runs": 0}
+        edit(repo, "frontend/App.tsx", "app, fixed\n")
+        edit(repo, "backend/api.py", API.replace("x * 2", "x + x"))
+        green, calls = tail_gate(r, ds, red={"frontend test"})
+        assert not green and calls == [
+            "frontend lint", "backend lint", "frontend build", "backend build",
+            "frontend test"]
+        green, calls = tail_gate(r, ds)
+        assert green and calls == ["frontend test", "backend test"]
+        # the commits taken back: the tree is the sweep's, and nothing runs
+        sh(repo, "revert", "--no-edit", "HEAD", "HEAD~1")
+        assert tail_gate(r, ds) == (True, [])
+
+
+def test_a_tail_gate_stopped_by_a_timeout_keeps_what_went_green():
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        r, repo = tail_repo(tmp)
+        ds = {"gate_runs": 0}
+        edit(repo, "frontend/App.tsx", "app, fixed\n")
+
+        def late(argv, log_file):
+            if argv[2] == "test":
+                raise subprocess.TimeoutExpired(argv, run_loop.GATE_TIMEOUT)
+            return 0
+
+        r._doc_gate_exec = late
+        with patched(run_loop, load_project_dirs=split_components):
+            green, _, timed_out = RunLoop._wrap_up_doc_gate(
+                types.SimpleNamespace(
+                    _run_doc_gate=lambda *a: RunLoop._run_doc_gate(r, *a),
+                    log=r.log, slice_dir=r.slice_dir), ds)
+        assert (green, timed_out) == (False, True)
+        assert tail_gate(r, ds) == (True, ["frontend test"])
+
+
+def test_a_tail_gate_runs_in_full_what_it_cannot_attribute():
+    # no sweep before it
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        r, repo = tail_repo(tmp)
+        r.state.pop("gate_sweep")
+        edit(repo, "frontend/App.tsx", "app, fixed\n")
+        assert tail_gate(r, {"gate_runs": 0}) == (True, EVERY)
+    # the manifest, which holds every component's commands
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        r, repo = tail_repo(tmp)
+        edit(repo, ".kubecoder/project.yaml", "projects: {a: {}}\n")
+        assert tail_gate(r, {"gate_runs": 0}) == (True, EVERY)
+    # a file no component takes: kc lists no root
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        r, repo = tail_repo(tmp)
+
+        def rootless(cwd):
+            return {c: d for c, d in split_components(cwd).items()
+                    if c != "root"}
+
+        edit(repo, "Makefile", "all:\n")
+        rest = verbs("frontend", "backend", "worker")
+        assert tail_gate(r, {"gate_runs": 0}, rootless) == (True, rest)
+        # and a component whose directory is outside the repo
+        edit(repo, "backend/api.py", API.replace("x * 2", "x + x"))
+
+        def outside(cwd):
+            return {**rootless(cwd), "frontend": Path(tmp) / "elsewhere"}
+
+        assert tail_gate(r, {"gate_runs": 1}, outside) == (
+            True, verbs("frontend", "backend"))
+    # a tree git no longer has
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        r, repo = tail_repo(tmp)
+        for g in r.state["gate_greens"]:
+            g["tree"] = "0" * 40
+        r.state["gate_sweep"]["trees"] = {str(repo.resolve()): "0" * 40}
+        edit(repo, "frontend/App.tsx", "app, fixed\n")
+        assert tail_gate(r, {"gate_runs": 0}) == (True, EVERY)
+
+
+def test_a_repo_of_one_component_is_gated_whole_on_any_change():
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        slice_dir, repo = greens_repo(tmp)
+        r = SweepRunLoop(slice_dir, [], repo_root=repo)
+        run_sweep(r, repo)
+        edit(repo, "app.py", "print('the app')\n")
+        one = {PROJECT: repo}
+        assert tail_gate(r, {"gate_runs": 0}, lambda cwd: dict(one)) == (
+            True, verbs(PROJECT))
+
+
+def test_a_green_older_than_the_last_sweep_counts_only_as_that_sweep_took_it():
+    """A component's own green says nothing of what another's change does to
+    it: the sweep does. A suite the last sweep left red is run again at the
+    tail whatever its phase's gate said before, though none of its files
+    changed since."""
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        # sweep r1 green; the backend's code changes; sweep r2 leaves the
+        # frontend's suite red, a flake the consult let stand
+        r, repo = tail_repo(tmp)
+        edit(repo, "backend/api.py", API.replace("x * 2", "x + x"))
+        r.sweep_steps[("frontend", "test")] = [1, 0]
+        sweep, _ = run_sweep(r, repo, split_components(repo))
+        assert sweep["outcome"] == "red"
+        edit(repo, "docs/page.md", "page, edited\n")
+        ds = {"gate_runs": 0}
+        green, calls = tail_gate(r, ds)
+        assert green and calls == ["root lint", "root build", "frontend test"]
+        # that gate's green is the frontend's from here on
+        edit(repo, "backend/api.py", API.replace("x * 2", "2 * x"))
+        green, calls = tail_gate(r, ds)
+        assert green and calls == verbs("backend")
+
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        # sweep r2 takes the suites across a change of Markdown, so its green
+        # is sweep r1's: still the last sweep's word on them
+        r, repo = tail_repo(tmp)
+        edit(repo, "docs/page.md", "page, edited\n")
+        run_sweep(r, repo, split_components(repo))
+        assert {g["run"] for g in r.state["gate_greens"]
+                if g["verb"] == "test"} == {"sweep r1"}
+        edit(repo, "frontend/App.tsx", "app, fixed\n")
+        green, calls = tail_gate(r, {"gate_runs": 0})
+        assert green and calls == verbs("frontend")
+        assert r.state["history"][-1]["reused"][
+            "kc project test --project backend"] == "sweep r1"
+
+
+def test_a_tail_gate_reads_the_paths_a_component_names():
+    """`[[component_paths]]`, as at a phase gate: a component at the repo
+    root takes the files its paths match, and no other of the root's."""
+    config = rc() + ('\n[[component_paths]]\ncomponent = "manual"\n'
+                     'paths = ["docs/**"]\n')
+
+    def listed(cwd):
+        return {**split_components(cwd), "manual": Path(cwd)}
+
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        r, repo = tail_repo(tmp, config=config)
+        r.git = types.MethodType(RunLoop.git, r)
+        run_sweep(r, repo, listed(repo))
+        edit(repo, "notes.txt", "a note\n")
+        ds = {"gate_runs": 0}
+        assert tail_gate(r, ds, listed) == (True, verbs("root"))
+        edit(repo, "docs/page.md", "page, edited\n")
+        assert tail_gate(r, ds, listed) == (
+            True, ["root lint", "manual lint", "root build", "manual build"])
+
+
+def test_a_sibling_gate_runs_only_the_components_the_wrap_up_changed():
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        r, repo = tail_repo(tmp)
+        r.git = types.MethodType(RunLoop.git, r)
+        # `repo` stands for a sibling: the primary is elsewhere
+        r.repo_root = Path(tmp) / "primary"
+        sh(repo, "checkout", "-q", "-b", WRAP)
+        edit(repo, "backend/api.py", API.replace("x * 2", "x + x"))
+        edit(repo, "docs/page.md", "page, edited\n")
+        sh(repo, "checkout", "-q", "main")
+        with patched(run_loop, load_project_dirs=split_components):
+            green, where = r._wrap_up_sibling_gate(repo, WRAP, "main")
+            assert green and [argv for argv, _ in r.wrap_gate_calls] == [
+                component_argv("backend")]
+            row = r.state["history"][-1]
+            assert (row["role"], row["outcome"], row["repo"]) == (
+                "wrap-up-gate", "green", str(repo))
+            assert row["reused"] == {
+                " ".join(component_argv(c)): "sweep r1"
+                for c in ("root", "frontend", "worker")}
+            assert ("$ kc project test --project frontend → not run: GREEN in "
+                    "sweep r1, nothing of frontend changed since") \
+                in Path(where).read_text()
+            # its green stands for the fixes pass's gate on the same tree
+            r.wrap_gate_calls.clear()
+            assert r._wrap_up_sibling_gate(repo, WRAP, "main",
+                                           role="fixes-gate")[0]
+            assert r.wrap_gate_calls == []
+        assert sh(repo, "rev-parse", "--abbrev-ref", "HEAD") == "main"
 
 
 # -- the fetch: nobody reads a remote-tracking ref as old as the clone --------
@@ -13087,8 +13436,9 @@ def test_a_doc_gate_fix_round_runs_under_the_doc_writers_timeout():
         assert [(t, sid) for _, t, sid in sends] == \
             [(run_loop.TIMEOUTS["doc-writer"], "sess-test")] * 2
         for n, (prompt, _, _) in enumerate(sends, 1):
-            assert prompt.startswith("The driver's full gate sweep is red")
-            assert (f"This is doc-gate fix round {n} of {cap}: a sweep still "
+            assert prompt.startswith("The driver's gate is red after your "
+                                     "doc-phase commits")
+            assert (f"This is doc-gate fix round {n} of {cap}: a gate still "
                     f"red after round {cap} stops the run.") in flat(prompt), n
             assert "{" not in prompt
 
@@ -13528,10 +13878,15 @@ def test_a_green_wrap_up_lands_with_the_doc_phase():
         assert ("- What waits for you, as `worklist` prints it now:\n"
                 "  1 entry waits for the wrap-up\n"
                 "  B1 · label — give it its labels from its text\n") in prompt
-        assert (f"  - {repo} — branch {WRAP} — gate: `kc project lint`, "
-                "`kc project build` and `kc project test`") in prompt
-        assert (f"  - {sib} — branch {WRAP} — gate: `kc project test` from "
-                f"{sib}") in prompt
+        for root in (repo, sib):
+            assert (f"  - {root} — branch {WRAP} — check: the targeted tests "
+                    "of what you changed, in one process, then `kc project "
+                    f"lint` and `kc project build` from {root}, each with "
+                    "`--project <component>`") in prompt
+        # the suites are the driver's alone (AIWF-313)
+        assert prompt.count("`kc project test`") == 2 == prompt.count(
+            "Not `kc project test`: the driver runs the suites once, after "
+            "your hand-back.")
         # every row naming a `--project <component>` gate says what exit 3 is
         assert prompt.count(run_loop.NOTHING_RAN_HINT) == 2
         verbs = "\n".join("  " + v for v in close_out.verb_usage(
@@ -13549,7 +13904,7 @@ def test_a_green_wrap_up_lands_with_the_doc_phase():
             in prompt
         # gated: the sibling with a whole-repo phase's gate, the primary with
         # the doc gate on the wrap-up branch — once; the gate stage took it
-        assert r.wrap_gate_calls == [(["kc", "project", "test"], str(sib))]
+        assert r.wrap_gate_calls == [(component_argv(PROJECT), str(sib))]
         assert r.doc_gate_calls == [True]
         # landed: the doc branch moved up and landed, the sibling's base
         # fast-forwarded and pushed with the doc phase's siblings
@@ -13777,7 +14132,7 @@ def test_a_sibling_gate_red_once_and_green_on_its_rerun_lands_the_wrap_up():
                          wrap_ups=[(WRAP_DONE, wrap_up_fixes(repo, sib))],
                          wrap_gates=[False, True])
         assert run_to_exit(r) == 0
-        assert r.wrap_gate_calls == [(["kc", "project", "test"], str(sib))] * 2
+        assert r.wrap_gate_calls == [(component_argv(PROJECT), str(sib))] * 2
         assert r.fake_git.refs[str(sib)]["main"] == "sw1"
         assert r.fake_git.refs[str(repo)]["main"] == "w1"
         state = load_state(slice_dir)
@@ -17347,10 +17702,11 @@ def test_doc_gate_runs_ruled_verbs_per_component():
                 "app": Path(cwd), "web": Path(cwd)}):
             green, log_path = loop._run_doc_gate(ds)
             assert green
-            # lint and test are ruled on here, so they run per component;
-            # build is not, so it runs whole-repo as before
+            # a ruling holds for its component alone, the verb still run in
+            # the other
             assert calls == ["lint --project app", "lint --project web",
-                             "build", "test --project web"]
+                             "build --project app", "build --project web",
+                             "test --project web"]
             text = log_path.read_text()
             assert ("$ kc project test --project app → waived by plan.md's "
                     "`## Driver rulings`") in text
@@ -17377,7 +17733,8 @@ def test_doc_gate_ignores_rulings_on_another_repo():
         loop._doc_gate_exec = lambda argv, log_file: calls.append(
             " ".join(argv[2:])) or 0
         green, _ = loop._run_doc_gate({"gate_runs": 0})
-        assert green and calls == ["lint", "build", "test"]
+        assert green and calls == [
+            f"{verb} --project {PROJECT}" for verb in ("lint", "build", "test")]
 
 
 def test_prd_is_authorized_only_by_a_prd_ruling():
@@ -19276,11 +19633,11 @@ def test_a_doc_gate_red_whose_container_was_killed_bails_for_the_operator():
             assert (bail.reason, bail.phase, bail.question) \
                 == ("service_oom_killed", None, True)
             log_path = slice_dir / "doc_gate_r1.log"
-            assert f"during `kc project test` (output in {log_path})" \
-                in bail.details
+            cmd = f"kc project test --project {PROJECT}"
+            assert f"during `{cmd}` (output in {log_path})" in bail.details
             said = ("modern-app tool container lost mid-run" if kill == "tool"
                     else "postgres OOMKilled at 1Gi")
-            assert (f"[doc-phase] {said} while `kc project test` ran — the "
+            assert (f"[doc-phase] {said} while `{cmd}` ran — the "
                     "environment's, not the docs': the run stops for the "
                     "operator") in (slice_dir / "log.txt").read_text()
             assert f"→ RED: {said} — " in log_path.read_text()
@@ -19322,7 +19679,8 @@ class RealDocGateLoop(ScriptedLoop):
         return self.doc_exec(argv, log_file) if self.doc_exec else 0
 
 
-ALL_DOC_GATE = ["kc project lint", "kc project build", "kc project test"]
+ALL_DOC_GATE = [f"kc project {verb} --project {PROJECT}"
+                for verb in ("lint", "build", "test")]
 
 
 def test_a_killed_doc_gate_bails_with_no_nudge_and_the_resume_runs_it_again():
@@ -19401,7 +19759,8 @@ def test_a_killed_wrap_up_sibling_gate_bails_and_the_resume_starts_it_over():
                              wrap_gates=[False])
         assert run_to_exit(r) == 4
         bail = assert_stopped_in_the_wrap_up(slice_dir)
-        assert (f"lost mid-run, during `kc project test` in {sib} (output in "
+        assert (f"lost mid-run, during `kc project test --project {PROJECT}` "
+                f"in {sib} (output in "
                 f"{slice_dir / 'wrap_up_gate_r1.log'})") in bail["details"]
         # one run, no second: the same tree meets the same limit; the
         # sibling's tree back on its base, nothing landed
@@ -19412,7 +19771,8 @@ def test_a_killed_wrap_up_sibling_gate_bails_and_the_resume_starts_it_over():
         assert r.fake_git.refs[str(sib)]["main"] == "s0"
         assert r.fake_git.refs[str(repo)]["main"] == "m0"
         assert ("[wrap-up] modern-app tool container lost mid-run while `kc "
-                "project test` ran in Sibling — the environment's, not the "
+                f"project test --project {PROJECT}` ran in Sibling — the "
+                "environment's, not the "
                 "commits': the run stops for the operator") \
             in (slice_dir / "log.txt").read_text()
 
@@ -19473,7 +19833,8 @@ def test_a_killed_fixes_pass_gate_leaves_the_fixes_out_with_the_kill():
         reason = " ".join(fx["reason"].split())
         assert reason.startswith("the gate went red while a tool container "
                                  "this environment runs was lost mid-run, "
-                                 "during `kc project test`"), reason
+                                 "during `kc project test --project "
+                                 f"{PROJECT}`"), reason
         assert "Give modern-app more memory" in reason
         assert not (w.slice_dir / "bailout.json").exists()
 
@@ -23205,8 +23566,9 @@ def test_two_fixes_gated_green_are_landed_pushed_and_ruled_with_upstream_hashes(
                 "'say ready', the operator\n") in prompt
         assert ("  B2 · fix now — as the proposal the ruling agreed to says: "
                 "fix now: the chart pins the old tag\n") in prompt
-        assert f"  - {w.repo} — branch {FIXES} — gate: `kc project lint`" in prompt
-        assert f"  - {w.sib} — branch {FIXES} — gate: `kc project test`" in prompt
+        for root in (w.repo, w.sib):
+            assert (f"  - {root} — branch {FIXES} — check: the targeted tests "
+                    "of what you changed, in one process") in prompt
         assert "Strike nothing, and never push" in flat
         assert (f"Write your verdict to {w.slice_dir / 'fixes_result.json'}: "
                 "`fixed`") in flat

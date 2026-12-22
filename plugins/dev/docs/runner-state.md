@@ -46,10 +46,13 @@ red one a container's death explains has `killed` instead of a re-run (`name`, `
 or `tool` — and `memoryLimit`, null for a tool, AIWF-259) — the
 sweep's own `outcome` (red on any red row, else green on any green row, else `nothing_ran`) and
 `green`, and the exact `commits` it ran on — reused while every swept HEAD matches, re-run
-otherwise), `gate_greens` (each `kc project` command a driver gate ran green or with nothing
+otherwise — with the content-hash tree of each repo as `trees`, from which the tail's gates tell
+what changed since), `gate_greens` (each `kc project` command a driver gate ran green or with nothing
 run: its `repo`, `component` — none for the whole repo's — `verb`, `outcome`, the content-hash
-`tree` it ran on, the `run` it came from and its `log`; what a later gate takes in place of
-running the command, [run-loop.md](run-loop.md) § The per-phase round),
+`tree` it ran on, the `run` it came from, its `log`, and `sweep`, the number of the run's last
+sweep when it ran; what a later gate takes in place of
+running the command, [run-loop.md](run-loop.md) § The per-phase round; `trees` and `sweep` are
+absent on a run begun on a plugin without them, whose tail gates take no green by what changed),
 `review` (the slice review's record, from 0.10.145, [run-loop.md](run-loop.md) § After the last
 phase: `runs`, the reviews dispatched, which number the files in `review/`; `cycle` and `round`,
 the last cycle opened and its last round, `round` 0 while no cycle is open; `reviewed`, the phase

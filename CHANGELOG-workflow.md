@@ -4,6 +4,46 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-22 — A slice's tail runs each suite once (v0.10.160, AIWF-313)
+
+The step after the doc phase, the wrap-up with the gate behind it, took a median of 45 minutes
+in the 13 PilotApp runs of 2026-12-06 to 12-22 whose wrap-up changed code, and 130 in slice 082.
+Three repeats in the tail were the plugin's.
+
+- **The wrap-up and the fixes pass run no suite.** In 13 of 13 wrap-ups the session ran a
+  component's whole gate, 13 to 21 minutes, and the driver then ran the suites again. Its own
+  gate went red twice, each time on one flaky test, never on a fix. The dispatch now names the
+  targeted tests of what a fix changed, in one process, and `kc project lint` and `build`; the
+  driver's gate after the hand-back is the one full run. What that gate does with a red is as
+  it was: once more on the same tree, and after a second red nothing of the stack lands and an
+  event asks the operator for each fix as a `fix now`. What went with the session's own gate:
+  it no longer tells a flake from its fix's red or gates a persisting red per entry, so one bad
+  fix takes the stack out. None of the 13 had one.
+- **The doc gate, and the gate on a wrap-up's or the fixes pass's commits, run what changed.**
+  They ran the bare verbs, whose green stood for the same tree of the whole repository alone:
+  slice 082's ran the backend in full after three commits to the frontend. They now run a
+  command per component, and a component none of whose files changed since the last sweep, or
+  since a gate after it, keeps that green, for every verb. Files are mapped as a phase gate maps
+  them, `[[component_paths]]` included. What the driver cannot attribute runs in full: a change
+  to the manifest, a file no component takes, a component outside the repo, a tail no sweep
+  came before. A re-run after a red or a timeout takes the commands that were green. The
+  gate's closing log line lists what ran and whose green stood for the rest.
+- **A docstring runs its own component's suite alone.** A consult's formatting commit started a
+  second full sweep in 7 of 14 slices; slice 088 swept every suite for 34 minutes over two
+  re-wrapped docstrings. A docstring stays a change, since an endpoint's is its OpenAPI text
+  and a test pins it, but only for the component that holds the file. This holds at a phase
+  gate too. A TypeScript comment still runs every suite.
+
+**What it gives up.** A fix in one component is no longer run against another component's
+suite before it lands: a backend fix by the wrap-up does not run a frontend suite that boots
+that backend. A phase gate has the same reach, with the sweep behind it; the tail has the
+project's CI behind it. `wrap-up.md` has the session run the other suite's tests of what it
+changed where a fix reaches across.
+
+State: `gate_sweep.trees`, the tree of each repository a sweep took in, and `gate_greens[].sweep`,
+the sweep a green was recorded at or after. A run resumed across the upgrade has neither, so
+its tail runs in full.
+
 ## 2026-12-22 — A stage's session keeps its long waits (v0.10.159, AIWF-312)
 
 Claude Code 2.1.354, which came with Opus 5.6, tells a session after a long command to "make slow

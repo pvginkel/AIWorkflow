@@ -390,13 +390,35 @@ review, not a cost. Then:
   Markdown lint, a `# noqa`), so it takes one on the same tree only. A red is never recorded,
   so never taken; the spec check always runs. The row's `reused` maps each command taken to the
   run it came from. Slice 034's doc gate ran lint, build and test for 575 s over a diff of docs
-  alone, minutes after the sweep had run them green. Each of these is still a change: a
-  docstring, since it can be what a test reads (a PilotApp endpoint's docstring is its OpenAPI
-  text, which a test holds to a committed copy), so slice 060's second sweep over a consult's
-  docstring re-wrap still runs the suites; a Python file added, deleted, changed in mode or not parsed
-  by the driver's Python; and a comment in any other language, which would take a parser per
-  language. Left out: a suite that reads Markdown files or comments, a fixture or a docs test,
-  is not run again after a change to them alone.
+  alone, minutes after the sweep had run them green.
+
+  **A docstring is a change to the component that holds it, and to no other** (AIWF-313). It can
+  be what a test reads (a PilotApp endpoint's docstring is its OpenAPI text, which a test holds
+  to a committed copy), so where nothing but docstrings, Markdown, comments and formatting
+  changed, the suite of each component holding a changed docstring runs, and the others' greens
+  are taken; whose a file is, the gate maps as it maps a phase's diff (*The gate covers what the
+  diff touches*, above). Slice 088's second sweep, over a consult's two re-wrapped docstrings in
+  the backend, ran every suite for 34 minutes.
+
+  Each of these is still a change for every suite: a Python file added, deleted, changed in mode
+  or not parsed by the driver's Python; and a comment in any other language, which would take a
+  parser per language. Left out: a suite that reads Markdown files or comments, a fixture or a
+  docs test, is not run again after a change to them alone.
+
+  **At the tail, a gate runs only the components that changed** (AIWF-313): the doc gate, and
+  the gate on a wrap-up's or the fixes pass's commits, in the primary repo or a sibling. There
+  every verb, `lint` and `build` too, takes a component's green across any change that touches
+  none of its files, mapped as a phase gate maps its diff. A change of text alone (Markdown,
+  Python comments and formatting) still counts for no `test`. A component's own green says
+  nothing of what another component's change does to it; the sweep says that, since it runs
+  them all on one tree and never takes a green by this rule. So a green counts here from the
+  run's last sweep on: one that sweep ran or took, or one a gate after it ran. A suite that sweep
+  left red is run again. What the driver cannot attribute runs in full: a change to the repo's
+  `.kubecoder/project.yaml`, a file no component takes, a component whose directory is outside the
+  repo, a tree git no longer has, a run with no sweep. Left out: a suite that exercises another
+  component, as PilotApp's Playwright suite boots its backend, is not run at the tail after a
+  change to that component alone; PilotApp's CI runs it on the push. Before 0.10.160 the doc gate ran the bare
+  verbs, and slice 082's ran the backend's suite in full after three commits to the frontend.
 - **Merge** — straight after a green gate: no review stands between the gate and the merge, and
   the slice review reads the phase at the tail (§ After the last phase). Worktree clean; a base
   that moved under the branch has the branch rebased onto it first, the diff proven unchanged
@@ -476,7 +498,8 @@ review, not a cost. Then:
   while every swept HEAD is exactly the swept commit — any movement (a consult committing
   mechanical residue, an appended phase merging) sweeps again, so the report a dispatch carries
   always describes the tree that dispatch sees; that sweep takes, row by row, a green an
-  earlier gate recorded on the row's tree (§ The per-phase round). A command kc says ran nothing (exit 3, no statement
+  earlier gate recorded that stands on the row's tree (§ The per-phase round, *A green the driver
+  ran*). A command kc says ran nothing (exit 3, no statement
   for that verb) is its own row, `nothing ran`: it neither reds the sweep nor holds the push,
   and the green stance claims only the rows that ran. A sweep in which nothing ran at all is
   unverified, not green. Rows a `gate` or `accept` ruling covers are shown as waived or
@@ -732,7 +755,7 @@ review, not a cost. Then:
     it covers runs no gate and so gets no fix round. The sweep's report the slice review reads
     shows the target's rows waived, with the substitute the ruling names, and the executor is
     told a red suite there is not its to fix. The target's `test` rows drop out of the sweep (its lint and
-    build rows still run), and so does its test verb in the doc gate. A phase whose Target is a
+    build rows still run), and so does its test in the doc gate. A phase whose Target is a
     whole repo is covered by any gate ruling in that repo, because its gate can't leave one
     component out.
   - An **`accept`** ruling turns one red sweep row (target plus verb) non-blocking. It is
@@ -808,9 +831,11 @@ review, not a cost. Then:
   spec repo's HEAD at the writer's first dispatch (`doc_phase.spec_base`). That tree holds
   other runs' files and the run's own record, and a check over all of it never came back
   clean during a run (AIWF-249, AnsibleSpecs slices 066, 071 and 073). The driver then runs the
-  full gate sweep — `kc project lint` + `build` + `test`, fail-fast (red is nudged back, under the doc-writer's own timeout, to the
-  writer's session; a verb that ran nothing is not red; a verb a ruling touches in this repo runs
-  per component, leaving out what the rulings cover) — checks local `<base>` against
+  **doc gate** — `kc project lint` + `build` + `test`, a command per component, over the
+  components changed since their last green (§ The per-phase round, *At the tail, a gate runs only
+  the components that changed*), fail-fast (red is nudged back, under the doc-writer's own
+  timeout, to the writer's session; a command that ran nothing is not red; what a ruling covers is
+  left out for its component alone) — checks local `<base>` against
   `origin/<base>` (the branch rebases onto
   origin but ff-merges into local, so a local-ahead base bails `blocked` before anything is
   mutated), rebase-merges the branch onto the base branch and pushes; the dev
@@ -829,13 +854,13 @@ review, not a cost. Then:
   fails as git's own error, and a resume runs the stage again. **The devlock is taken again here,
   for the pushes alone** — before the fetch, so nothing another driver pushes lands between the
   rebase target and the push, and let go once the last push is out. The writer's session and the
-  gate sweep, the slow part of the phase, run outside it: after test-complete the slice's dev
+  doc gate, the slow part of the phase, run outside it: after test-complete the slice's dev
   occupancy is over, and another slice's verification proceeds while this one's docs are written.
   With a test phase, this landing is the only place the driver pushes the primary repo, so it
   is where a hold on the *primary* repo lands: the branch rebases onto the local base instead
   (a held repo's origin is behind by everything the slice did, which is what the local-ahead
   check exists to catch) and the landing stops at the merge.
-- **Wrap-up** — after the doc-writer's session and before the gate sweep, so that one landing
+- **Wrap-up** — after the doc-writer's session and before the doc gate, so that one landing
   carries both. One `dev:wrap-up` session works on what the close-out report's table gave the
   wrap-up ([close-out.md](close-out.md#the-wrap-up)) and vets what comes to the operator:
   `close_out.py worklist` names it, and when it names nothing the stage is skipped. It has no switch, and a project that runs no doc
@@ -845,10 +870,14 @@ review, not a cost. Then:
   the primary repo cut from the doc branch, elsewhere from the base branch. In the spec repo it
   commits as every agent does, on the branch checked out there: the store, a fold into another
   slice, and prose of the spec repo where a phase targeted it. Its dispatch carries the report
-  and the tool, and per repository the path, the branch and the gate it runs on its own fixes.
-  When the session has ended the driver gates what it committed — the primary repo in the doc
-  phase's sweep, run on the wrap-up branch; every other repo it committed to with the gate a
-  phase in that repo gets. Green, the doc branch moves up to the wrap-up branch and the landing
+  and the tool, and per repository the path, the branch and what it checks its own fixes with:
+  the targeted tests of what it changed, and the `lint` and the `build` of the component. It runs
+  no suite: the driver's gate behind it is the one full run (AIWF-313). In PilotApp's slices 075
+  to 094 the session ran a component's whole gate in all 13 wrap-ups that changed code, 13 to 21
+  minutes, then the driver ran the suites again, and neither of its two reds was a fix's.
+  When the session has ended the driver gates what it committed — the primary repo with the doc
+  gate, run on the wrap-up branch; every other repo it committed to with `kc project test`, a
+  component at a time, over those it changed. Green, the doc branch moves up to the wrap-up branch and the landing
   carries both; the other repos' branches are fast-forwarded into their base and pushed with
   the doc phase's siblings. The driver renders the report when the stage is over.
 
@@ -874,7 +903,8 @@ review, not a cost. Then:
   anything is dispatched. A gate that goes red or times out with its commits, in the primary repo
   or a sibling, is run once more on the same tree before the landing is left out, and green there
   keeps it: PilotApp slice 031's doc gate went red on one test of 497, a timeout, and one sample
-  dropped five fixes the continuation then redid, about 55 minutes. Red twice, the
+  dropped five fixes the continuation then redid, about 55 minutes. That second run is of the
+  commands the first left red or never reached. Red twice, the
   primary repo's gate is run once more without the commits: red there too, it is the doc phase's red and goes to the doc-writer as
   before — and in a project that runs no doc phase, which would have completed over that red
   without a wrap-up, the run completes. An account session limit is waited out and the session
@@ -956,8 +986,8 @@ command as `next:`.
   back it restates as a card request. When the session has ended, the trees are settled as after
   the first wrap-up's.
 - **The gate, once over the stack**, as the first wrap-up's: each other repo with a commit on its
-  branch gets the gate a phase there gets, and the primary repo the doc gate's full sweep. Each
-  is run once more on the same tree on a red or a timeout. A fix in the spec repo has no gate.
+  branch gets its tests run, and the primary repo the doc gate, both over the components
+  that changed. Each is run once more on the same tree on a red or a timeout. A fix in the spec repo has no gate.
 - **The landing.** Each branch is fast-forwarded into its base and pushed under the run's
   grants, holds and devlock; a moved origin is taken by a rebase onto it. A landing that fails
   stops there, and what landed before it stays landed.

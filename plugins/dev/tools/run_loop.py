@@ -189,6 +189,7 @@ import ast
 import contextlib
 import copy
 import fcntl
+import functools
 import json
 import os
 import re
@@ -206,7 +207,7 @@ import threading
 import time
 import traceback
 import warnings
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
@@ -2883,70 +2884,116 @@ def _git_bytes(root: Path, *args: str) -> bytes:
     return result.stdout
 
 
-def _python_tree(root: Path, blob: bytes) -> str | None:
-    """The parsed tree of the Python blob `blob` as `ast.dump` writes it:
-    no line numbers, no type comments. None where it does not parse. A
-    warning the parse raises (an invalid escape) is no concern of a gate's,
-    so none reaches the driver's output."""
-    source = _git_bytes(root, "cat-file", "blob", blob.decode())
+def _without_docstrings(tree: ast.Module) -> ast.Module:
+    """`tree` with every docstring taken out of it, the module's own, a
+    class's and a function's."""
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef,
+                             ast.AsyncFunctionDef)) \
+                and ast.get_docstring(node, clean=False) is not None:
+            del node.body[0]
+    return tree
+
+
+def _python_change(root: Path, old_blob: bytes, new_blob: bytes) -> str:
+    """What changed between two Python blobs, by their parsed trees as
+    `ast.dump` writes them, with no line numbers and no type comments:
+    `text`, the same tree; `docstring`, the same but for what docstrings
+    say; else `code`, a blob that does not parse among it. A warning the
+    parse raises (an invalid escape) is no concern of a gate's, so none
+    reaches the driver's output."""
+    old, new = (_git_bytes(root, "cat-file", "blob", blob.decode())
+                for blob in (old_blob, new_blob))
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            return ast.dump(ast.parse(source))
+            before, after = ast.parse(old), ast.parse(new)
+            if ast.dump(before) == ast.dump(after):
+                return "text"
+            same = (ast.dump(_without_docstrings(before))
+                    == ast.dump(_without_docstrings(after)))
+            return "docstring" if same else "code"
     except (SyntaxError, ValueError, RecursionError):
-        return None
+        return "code"
 
 
-# behaviour_unchanged's answers: a pair of trees never changes, so neither
-# does it.
-_BEHAVIOUR_UNCHANGED: dict[tuple[str, str, str], bool] = {}
+def changed_files(root: Path, old: str, new: str
+                  ) -> Iterator[tuple[str, str]]:
+    """The files that differ between the trees `old` and `new` of the repo
+    at `root`, each with what a suite could make of the change: `text` for
+    a Markdown file (`.md`) and for a Python file (`.py`) whose parsed tree
+    is the same, `docstring` for one that differs in docstrings alone,
+    `code` for anything else (a `.py` added, deleted, changed in mode or not
+    parsing, a TypeScript comment). Both ends of a rename are named, so a
+    file renamed to Markdown is a change. The `code` its modes and its name
+    tell come first, before any blob is read, so that a caller who stops at
+    the first pays for no parse. ValueError where git cannot say."""
+    # raw, NUL-separated: `:<mode> <mode> <blob> <blob> <status>`, the path
+    fields = _git_bytes(root, "diff-tree", "-r", "-z", "--no-renames",
+                        old, new).split(b"\0")
+    text, python = [], []
+    for meta, path in zip(fields[0::2], fields[1::2], strict=False):
+        old_mode, new_mode, old_blob, new_blob, _ = meta.lstrip(b":").split()
+        name = os.fsdecode(path)
+        if path.endswith(b".md"):
+            text.append(name)
+        elif (path.endswith(b".py") and old_mode == new_mode
+                and old_mode.startswith(b"100")):
+            python.append((name, old_blob, new_blob))
+        else:
+            yield name, "code"
+    for name, old_blob, new_blob in python:
+        yield name, _python_change(root, old_blob, new_blob)
+    for name in text:
+        yield name, "text"
+
+
+@functools.cache
+def every_changed_file(root: Path, old: str, new: str
+                       ) -> tuple[tuple[str, str], ...]:
+    """`changed_files`, whole, and read once: a pair of trees never changes,
+    and a gate asks it for every component and verb. A ValueError is not
+    kept."""
+    return tuple(changed_files(root, old, new))
+
+
+# text_changes' answers: a pair of trees never changes, so neither does it.
+_TEXT_CHANGES: dict[tuple[str, str, str], tuple[str, ...] | None] = {}
+
+
+def text_changes(root: Path | str, old: str, new: str
+                 ) -> tuple[str, ...] | None:
+    """The change between the trees `old` and `new` of the repo at `root`
+    where it is one of text alone (`changed_files`): the Python files whose
+    docstrings it changed, none for Markdown and for Python comments and
+    formatting. None where it changes anything else, where nothing changed
+    at all, and where git cannot say."""
+    key = (str(root), old, new)
+    if key not in _TEXT_CHANGES:
+        docstrings: list[str] = []
+        kind = None
+        try:
+            for name, kind in changed_files(Path(root), old, new):
+                if kind == "code":
+                    break
+                if kind == "docstring":
+                    docstrings.append(name)
+        except ValueError:
+            return None
+        _TEXT_CHANGES[key] = (None if kind in (None, "code")
+                              else tuple(docstrings))
+    return _TEXT_CHANGES[key]
 
 
 def behaviour_unchanged(root: Path | str, old: str, new: str) -> bool:
     """Whether nothing a suite runs differs between the trees `old` and
     `new` of the repo at `root`: the change across which a gate takes an
-    earlier green `test` (AIWF-142, AIWF-223). A Markdown file (`.md`)
-    passes. So does a Python file (`.py`) on both sides, a regular file of
-    the same mode, whose parsed tree is the same: a comment, a blank line,
-    a line broken inside brackets. Anything else is a change. A docstring
-    is one: it is a string in the parsed tree, and it can be behaviour, as
-    an endpoint's is its OpenAPI description. So are a `.py` added,
-    deleted or not parsing on either side, a change of mode, and any other
-    file, a TypeScript comment too. Both ends of a rename are named, so a file
-    renamed to Markdown is a change. No change at all is none of these.
-    False where git cannot say."""
-    key = (str(root), old, new)
-    if key not in _BEHAVIOUR_UNCHANGED:
-        try:
-            _BEHAVIOUR_UNCHANGED[key] = _behaviour_unchanged(Path(root), old,
-                                                             new)
-        except ValueError:
-            return False
-    return _BEHAVIOUR_UNCHANGED[key]
-
-
-def _behaviour_unchanged(root: Path, old: str, new: str) -> bool:
-    """`behaviour_unchanged`, uncached. Every path is judged on its modes
-    before any blob is read, and the first change ends it. ValueError where
-    git cannot say."""
-    # raw, NUL-separated: `:<mode> <mode> <blob> <blob> <status>`, the path
-    fields = _git_bytes(root, "diff-tree", "-r", "-z", "--no-renames",
-                        old, new).split(b"\0")
-    entries = list(zip(fields[0::2], fields[1::2], strict=False))
-    python = []
-    for meta, path in entries:
-        old_mode, new_mode, old_blob, new_blob, _ = meta.lstrip(b":").split()
-        if path.endswith(b".md"):
-            continue
-        if not (path.endswith(b".py") and old_mode == new_mode
-                and old_mode.startswith(b"100")):
-            return False
-        python.append((old_blob, new_blob))
-    for old_blob, new_blob in python:
-        before = _python_tree(root, old_blob)
-        if before is None or before != _python_tree(root, new_blob):
-            return False
-    return bool(entries)
+    earlier green `test` whatever it touches (AIWF-142, AIWF-223), Markdown,
+    and Python comments and formatting. A docstring is a change: it is a
+    string in the parsed tree, and it can be behaviour, as an endpoint's is
+    its OpenAPI description. So a green stands across one only for the
+    components that do not hold it (`RunLoop._green_of`)."""
+    return text_changes(root, old, new) == ()
 
 
 def sweep_row_outcome(row: dict) -> str:
@@ -5173,8 +5220,8 @@ Deterministic facts from the driver:
   (a diff row above names it, and does not say the driver pushes no doc
   edit there) is committed on the base branch checked out there,
   never on a new branch; the driver pushes it after the landing.
-  Never push — any repo, any branch. After your hand-back the driver runs
-  the full gate sweep —
+  Never push — any repo, any branch. After your hand-back the driver gates
+  the components changed since the last sweep —
   `kc project lint` + `build` + `test` (a red comes back to this session) —
   rebase-merges the branch onto {base_branch} and pushes; the dev roll that
   push triggers is left to land on its own.
@@ -5200,13 +5247,14 @@ DOC_HELD_OUT = (" — held out of it, because plan.md marks them never to "
                 "never print them from git or the tree")
 
 DOC_GATE_NUDGE_PROMPT = """\
-The driver's full gate sweep is red after your doc-phase commits:
-`kc project lint` + `build` + `test`, output in {gate_log}. The sweep is
-fail-fast, so the log ends at the first failing statement — there may be more
-behind it. Fix what broke on branch {branch}
+The driver's gate is red after your doc-phase commits:
+`kc project lint` + `build` + `test` over the components changed since the
+last sweep, output in {gate_log}. The gate is fail-fast, so the log ends at
+the first failing command — there may be more behind it. Fix what broke on
+branch {branch}
 without weakening any gate — mechanical suite breakage may go to the
 `dev:test-fixer` sub-agent — commit, and do not push. Do not start other work.
-This is doc-gate fix round {round} of {cap}: a sweep still red after round
+This is doc-gate fix round {round} of {cap}: a gate still red after round
 {cap} stops the run.
 """
 
@@ -5253,7 +5301,7 @@ Deterministic facts from the driver:
 - What waits for you, as `worklist` prints it now:
 {worklist}
 - The repositories this slice touched, the branch your commits go on in
-  each, and the gate you run on a fix there. A repository that is not in
+  each, and what you check a fix with there. A repository that is not in
   this list is not yours to change:
 {repo_rows}
 - The spec repo is {spec_root}. What you commit there — the report's store,
@@ -5328,7 +5376,7 @@ Deterministic facts from the driver:
   change with each:
 {worklist}
 - The repositories this slice touched, the branch your commits go on in
-  each, and the gate you run on a fix there. A repository that is not in
+  each, and what you check a fix with there. A repository that is not in
   this list is not yours to change:
 {repo_rows}
 - The spec repo is {spec_root}. A fix there — a decision record, a page —
@@ -9560,8 +9608,9 @@ class RunLoop:
         components = load_project_dirs(target.gate_cwd)
         changed = self.git("diff", "--name-only", "--no-renames",
                            f"{merge_base}..HEAD", root=target.work_root)
-        owned = self._component_paths_owned(phase_id, target, components,
-                                            merge_base)
+        owned = self._component_paths_owned(
+            f"[P{phase_id}]", Path(target.work_root), components,
+            f"{merge_base}..HEAD")
         touched, uncovered = touched_components(
             components, target.work_root, changed, target.name, owned=owned)
         if uncovered:
@@ -9570,18 +9619,18 @@ class RunLoop:
                      "covers them")
         return touched
 
-    def _component_paths_owned(self, phase_id: str, target: ResolvedTarget,
-                               components: dict[str, Path], merge_base: str
+    def _component_paths_owned(self, label: str, work: Path,
+                               components: dict[str, Path], *between: str
                                ) -> dict[str, set[str]]:
         """Each component that names its paths in the `.aiworkflowrc` of the
-        phase's tree → the files of the phase's diff, `<merge_base>..HEAD`,
-        those paths match (AIWF-243): read from the tree the phase wrote, as
-        kc's list is. An entry counts only for a component `components`
-        lists at the repo root; preflight refuses any other. Where the tree
-        has no `.aiworkflowrc`, no component names its paths; where its file
-        does not load, none does either, and one log line says why — the
-        gate goes on without them, never bails."""
-        work = Path(target.work_root)
+        tree at `work` → the files of a diff there, `between` as git takes
+        it (a phase's `<merge_base>..HEAD`, two trees), those paths match
+        (AIWF-243): read from the tree the gate runs on, as kc's list is. An
+        entry counts only for a component `components` lists at the repo
+        root; preflight refuses any other. Where the tree has no
+        `.aiworkflowrc`, no component names its paths; where its file does
+        not load, none does either, and one log line, headed `label`, says
+        why — the gate goes on without them, never bails."""
         if not project_config.config_path(work).is_file():
             return {}
         try:
@@ -9589,9 +9638,9 @@ class RunLoop:
         except project_config.ConfigError as e:
             first = next((line.strip() for line in str(e).splitlines()
                           if line.strip()), type(e).__name__)
-            self.log(f"[P{phase_id}] the .aiworkflowrc in the phase's tree "
-                     "does not load, so its gate takes no "
-                     f"`[[component_paths]]`: {first}")
+            self.log(f"{label} the .aiworkflowrc in the gate's tree does not "
+                     "load, so the gate takes no `[[component_paths]]`: "
+                     f"{first}")
             return {}
         owned: dict[str, set[str]] = {}
         for component, globs in entries:
@@ -9600,9 +9649,9 @@ class RunLoop:
                 continue
             owned[component] = {
                 name.strip() for name in self.git(
-                    "diff", "--name-only", "--no-renames",
-                    f"{merge_base}..HEAD", "--", *glob_pathspecs(globs),
-                    root=target.work_root).splitlines() if name.strip()}
+                    "diff", "--name-only", "--no-renames", *between, "--",
+                    *glob_pathspecs(globs), root=work).splitlines()
+                if name.strip()}
         return owned
 
     def _gate_touched_component(self, phase_id: str, component: str,
@@ -9938,12 +9987,30 @@ class RunLoop:
             return None
 
     def _green_of(self, root: Path, component: str | None, verb: str,
-                  tree: str) -> dict | None:
+                  tree: str, work_root: Path | None = None,
+                  tail: bool = False) -> dict | None:
         """The latest record of `kc project <verb>` for `component` (None:
-        the whole repo's command) at `root` that stands on `tree` — run on
-        it, or, for a `test`, on a tree from which only Markdown, or Python
-        comments and formatting, have changed (`behaviour_unchanged`) —
-        with `why` it stands; else None."""
+        the whole repo's command) at `root` that stands on `tree`, with
+        `why` it stands; else None. It stands:
+
+        - on the tree it ran on;
+        - for a `test`, across a change of Markdown, or of Python comments
+          and formatting, alone (`behaviour_unchanged`);
+        - for a `test`, across a change of those and of docstrings, where no
+          file whose docstring changed is `component`'s: what a suite reads
+          of a docstring, it reads of its own component's (AIWF-313: slice
+          088's second sweep ran every suite for 34 minutes over two
+          re-wrapped docstrings of the backend's);
+        - at the tail (`tail`: the doc gate, and a wrap-up's or the fixes
+          pass's gate), across any change that touches none of
+          `component`'s files, for every verb (AIWF-313).
+
+        The tail's rule is a phase gate's, which runs the components its
+        diff touches: a component's green says nothing of what another
+        component's change does to it. What says that is the sweep, which
+        runs them all on one tree, so a green counts here from the last
+        sweep on alone: one that sweep took or ran, or one a gate after it
+        ran (`_since_sweep`)."""
         repo = str(Path(root).resolve())
         rows = [g for g in reversed(self.state.get("gate_greens") or [])
                 if (g.get("repo"), g.get("component"), g.get("verb"))
@@ -9956,47 +10023,128 @@ class RunLoop:
                 if behaviour_unchanged(repo, g.get("tree") or "", tree):
                     return {**g, "why": "only Markdown, or Python comments "
                                         "and formatting, changed since"}
+        if component is None:
+            return None
+        if verb == "test":
+            for g in rows:
+                old = g.get("tree") or ""
+                docstrings = text_changes(repo, old, tree)
+                if docstrings and self._not_in(component, repo, docstrings,
+                                               old, tree, work_root):
+                    return {**g, "why": "only Markdown, Python comments and "
+                                        "formatting, and docstrings outside "
+                                        f"{component}, changed since"}
+        if tail:
+            for old, g in self._since_sweep(repo, component, verb, rows):
+                if self._component_same(component, verb, repo, old, tree,
+                                        work_root):
+                    return {**g, "why": f"nothing of {component} changed "
+                                        "since"}
         return None
 
+    def _since_sweep(self, repo: str, component: str, verb: str,
+                     rows: list[dict]) -> Iterator[tuple[str, dict]]:
+        """The greens among `rows` — `component`'s `verb`, the latest first
+        — that count from the run's last sweep on, each with the tree it
+        stands on: those that sweep or a later gate ran, on their own, then
+        the one the sweep took from an earlier gate, on the sweep's. Nothing
+        where no sweep of this run took the repo in, nor for a command it
+        left red, which no gate has run green since."""
+        sweep = self.state.get("gate_sweep") or {}
+        swept = (sweep.get("trees") or {}).get(repo)
+        if not swept:
+            return
+        for g in rows:
+            if g.get("sweep") == sweep.get("run"):
+                yield g["tree"], g
+        taken = self._green_of(Path(repo), component, verb, swept)
+        if taken is not None:
+            yield swept, taken
+
+    def _component_same(self, component: str, verb: str, repo: str, old: str,
+                        new: str, work_root: Path | None = None) -> bool:
+        """Whether none of `component`'s files changed between the trees
+        `old` and `new` of `repo` — for a `test`, none but for text
+        (`changed_files`), which it takes a green across in any
+        component."""
+        try:
+            files = [name for name, kind
+                     in every_changed_file(Path(repo), old, new)
+                     if verb != "test" or kind != "text"]
+        except ValueError:
+            return False
+        return self._not_in(component, repo, files, old, new, work_root)
+
+    def _not_in(self, component: str, repo: str, files: Sequence[str],
+                old: str, new: str, work_root: Path | None = None) -> bool:
+        """Whether none of `files`, among those that differ between the trees
+        `old` and `new` of `repo`, is `component`'s, as the phase gate maps
+        a diff (`touched_components`, `[[component_paths]]` included). False
+        wherever the driver cannot tell whose a file is, so that a gate runs
+        what it cannot attribute: the repo's manifest, which holds every
+        component's commands; a file no component takes; a component whose
+        directory is not in the repo; a list kc cannot give. `work_root` is
+        where the tree `new` is, when that is not the repo's own checkout."""
+        work = Path(work_root or repo)
+        if not files:
+            return True
+        if str(MANIFEST_REL) in files:
+            return False
+        try:
+            components = load_project_dirs(work)
+        except Exception:   # kc cannot list them
+            return False
+        cwd = components.get(component)
+        if cwd is None or not Path(cwd).resolve().is_relative_to(
+                work.resolve()):
+            return False
+        touched, uncovered = touched_components(
+            components, work, "\n".join(files), "",
+            owned=self._component_paths_owned("[gate]", work, components,
+                                              old, new))
+        return not uncovered and component not in touched
+
     def _earlier_green(self, root: Path, argv: list[str], tree: str | None,
-                       work_root: Path | None = None) -> dict | None:
+                       work_root: Path | None = None,
+                       tail: bool = False) -> dict | None:
         """What stands for the gate command `argv` at `root` on `tree`: a
         green — or a "nothing ran" — of the same command recorded earlier in
-        this run, on the same tree; for a `test`, also on a tree from which
-        only Markdown, or Python comments and formatting, have changed. A
-        `lint` or `build` reads those (a docs build, a Markdown lint, a
-        formatter's check), so it is taken on the same tree alone. The whole
-        repo's command (`kc project <verb>`, bare) is every component's: it
-        is taken from a run of it, or else from each component's own, where
-        every one stands. A red is never recorded, so never taken. None
-        where nothing stands, and without a tree. The record: `outcome`, the
-        `run` it came from, its `log` (None for each component's own) and
-        `why` it stands. `root` is the repo's own checkout, which names it
-        whatever tree the gate runs in; `work_root`, where that tree is when
-        it is elsewhere (a shared repo's worktree), lists its components."""
+        this run, where `_green_of` says it stands, by the tail's rule too
+        where the gate is one of the tail's (`tail`). A `lint` or `build`
+        reads Markdown, comments and formatting (a docs build, a Markdown
+        lint, a formatter's check), so but for the tail's rule it is taken
+        on the same tree alone. The whole repo's command (`kc project
+        <verb>`, bare) is every component's: it is taken from a run of it,
+        or else from each component's own, where every one stands. A red is
+        never recorded, so never taken. None where nothing stands, and
+        without a tree. The record: `outcome`, the `run` it came from, its
+        `log` (None for each component's own) and `why` it stands. `root` is
+        the repo's own checkout, which names it whatever tree the gate runs
+        in; `work_root`, where that tree is when it is elsewhere (a shared
+        repo's worktree), lists its components."""
         key = gate_cmd_key(argv)
         if key is None or not tree:
             return None
         component, verb = key
-        found = self._green_of(root, component, verb, tree)
+        found = self._green_of(root, component, verb, tree, work_root, tail)
         if found is not None or component is not None:
             return found
         try:
             components = list(load_project_dirs(Path(work_root or root)))
         except Exception:   # kc cannot list them: nothing stands
             return None
-        parts = [self._green_of(root, c, verb, tree) for c in components]
+        parts = [self._green_of(root, c, verb, tree, work_root, tail)
+                 for c in components]
         if not parts or None in parts:
             return None
-        same = all(p["why"] == "on the same tree" for p in parts)
+        whys = list(dict.fromkeys(p["why"] for p in parts))
+        if len(whys) > 1 and "on the same tree" in whys:
+            whys.remove("on the same tree")
         return {"outcome": ("green" if any(p["outcome"] == "green"
                                            for p in parts) else "nothing_ran"),
                 "run": ", ".join(dict.fromkeys(p["run"] for p in parts)),
                 "log": None,
-                "why": ("each component's own, "
-                        + ("on the same tree" if same
-                           else "only Markdown, or Python comments and "
-                                "formatting, changed since"))}
+                "why": "each component's own, " + "; ".join(whys)}
 
     @staticmethod
     def _earlier_said(found: dict) -> str:
@@ -10013,7 +10161,9 @@ class RunLoop:
         went green or ran nothing on `tree`, the tree of the repo at `root`
         (in `work_root`, where it is elsewhere) when the run began, as
         `run`'s (the history row's role and round, as the narration names
-        it), for a later gate to take (`_earlier_green`). Only where the
+        it), for a later gate to take (`_earlier_green`), with the number of
+        the run's last sweep as `sweep`: that sweep's own, or run since it
+        (`_since_sweep`). Only where the
         tree is still `tree` — `ended`, where the caller has just hashed
         it: a suite that changed it ran on a tree that is not there any
         more. A command an earlier run stood for is not in `ran`; a red is
@@ -10035,7 +10185,8 @@ class RunLoop:
                              g.get("tree")) != (repo, component, verb, tree)]
             greens.append({"repo": repo, "component": component, "verb": verb,
                            "tree": tree, "outcome": outcome, "run": run,
-                           "log": str(log)})
+                           "log": str(log),
+                           "sweep": self.state.get("sweep_runs", 0)})
         self._save_state()
 
     @staticmethod
@@ -13156,6 +13307,7 @@ class RunLoop:
                       f"{len(targets)} repo(s))")
         t0 = time.monotonic()
         results = []
+        trees: dict[str, str] = {}
         gates = [(r, t) for r, t in self._current_rulings()
                  if r.kind == "gate"]
         for root in targets:
@@ -13166,6 +13318,8 @@ class RunLoop:
             # A command a green of this run stands for is not run again
             # (AIWF-142): the sweep after a consult's commit, above all.
             tree = self._tree_now(root)
+            if tree:
+                trees[str(Path(root).resolve())] = tree
             ran: list[tuple[list[str], str, str]] = []
             for component, component_dir in components.items():
                 for verb in SWEEP_VERBS:
@@ -13196,7 +13350,7 @@ class RunLoop:
         self.state["gate_sweep"] = {
             "run": n, "commits": heads, "outcome": outcome,
             "green": outcome == "green", "ran_at": _now_iso(),
-            "results": results,
+            "trees": trees, "results": results,
         }
         self._run_records().write(f"sweeps/r{n}.json",
                                   self.state["gate_sweep"])
@@ -14623,7 +14777,7 @@ class RunLoop:
         the whole slice, on its own branch — the writer never pushes. The
         writer and the gate run outside the devlock; the landing takes it
         for the pushes and lets it go after the last. The driver gates the
-        result with the full lint+build+test sweep (red is nudged back to
+        result with lint+build+test over what changed (red is nudged back to
         the writer's session), then rebase-merges the branch onto the base
         branch and pushes, then pushes the doc commits the writer made in
         the slice's other repos (`_push_doc_siblings`). The dev roll that
@@ -15288,14 +15442,14 @@ class RunLoop:
         return out
 
     def _doc_gate_until_green(self, ds: dict, branch: str) -> None:
-        """The driver's own full-sweep gate on the doc branch. Red is
+        """The driver's own gate on the doc branch (`_run_doc_gate`). Red is
         nudged back to the writer's session (a fix in place, committed,
         never pushed), capped; still red at the cap bails.
 
         The wrap-up stage may already have run this gate on the very commit
         the doc branch now stands at (`gate_last`): green on its own
         commits, or on the doc branch without them. That run stands for the
-        first one here — a full sweep is the slowest step of the phase, and
+        first one here — the gate is the slowest step of the phase, and
         running it twice on one commit proves nothing more. A red one is the
         doc phase's red, and goes straight to the writer's nudge. Taken once:
         the next round runs the gate as ever."""
@@ -15339,29 +15493,34 @@ class RunLoop:
     def _run_doc_gate(self, ds: dict, stem: str = "doc_gate",
                       role: str = "doc-gate",
                       label: str = "[doc-phase]") -> tuple[bool, Path]:
-        """The full cross-component sweep — `kc project lint` + `build` +
-        `test`, fail-fast across the verbs — run by the driver as the doc
-        phase's deterministic gate. Fail-fast rather than per-component:
-        this gate exists to go green or hand ONE red log to the fixer, not
-        to produce a report. Output goes to doc_gate_r<N>.log in the slice
-        folder. A verb no component defines a statement for ran nothing
-        (KC_NOTHING_RAN): not red, so never nudged back to the writer, and
-        the gate goes on to the next verb.
+        """The doc phase's deterministic gate, run by the driver: `kc
+        project lint` + `build` + `test`, a command per component, over the
+        components changed since the run last had them green, fail-fast.
+        Fail-fast rather than every red: this gate exists to go green or hand
+        ONE red log to the fixer, not to produce a report. Output goes to
+        doc_gate_r<N>.log in the slice folder. A command its component
+        defines no statement for ran nothing (KC_NOTHING_RAN): not red, so
+        never nudged back to the writer, and the gate goes on.
 
-        A verb plan.md's `## Driver rulings` rule on for a component of this
-        repo (a gate ruling's `test`, an accept ruling's verb) runs per
-        component instead, so the ruling can be honoured for its component
-        alone: a waived `test` is skipped, an accepted red is not red. Still
-        fail-fast, on the first red no ruling covers.
+        **What it runs is what changed** (AIWF-313). A command an earlier
+        green of this run stands for is not run (`_earlier_green`, by the
+        tail's rule): a component none of whose files changed since the last
+        sweep, or since a gate after it, keeps that green, as a phase gate
+        runs the components its diff touches and no other. Until then the
+        gate ran the bare verbs, whose green stood on the same tree of the
+        whole repo alone, so slice 082's ran the backend in full, 10 minutes
+        and a wait for its lock, after three commits to the frontend. What
+        the driver cannot attribute runs in full. So does a gate no sweep
+        came before, and every command is a record of its own: after a red,
+        the re-run takes the commands that were green. Its line in the log
+        names the run a command is taken from, and the history row's
+        `reused` maps the command to it. The row's `test_counts` is what
+        each `test` that ran counted in its own output, where any counted
+        (D7).
 
-        A command an earlier green of this run stands for is not run
-        (`_earlier_green`, AIWF-142 — slice 034's doc gate ran for 575 s
-        what the sweep had run green minutes before, over a diff of docs
-        alone): on the same tree, or, for `test`, with only Markdown, or
-        Python comments and formatting, changed since. Its line in the log
-        names that run, and the history row's `reused` maps the command to
-        it. The row's `test_counts` is what each `test` that ran counted in
-        its own output, where any counted (D7).
+        plan.md's `## Driver rulings` hold for their component alone: a
+        `test` a gate ruling waives is skipped, a red an accept ruling
+        covers is not red.
 
         The fixes pass runs it too, on its own branch: `stem`, `role` and
         `label` name its log files, its history rows and its log lines, and
@@ -15377,35 +15536,32 @@ class RunLoop:
         rulings = [(r, t) for r, t in self._current_rulings()
                    if r.kind in ("gate", "accept")
                    and self._covering([(r, t)], self.repo_root, None)]
-        ruled_verbs = [v for v in SWEEP_VERBS
-                       if any(r.verb == v for r, _ in rulings)]
-        components = (list(load_project_dirs(self.repo_root))
-                      if ruled_verbs else [])
         self.log(f"{label} gate #{n} running "
-                 f"(kc project {' + '.join(SWEEP_VERBS)}"
-                 + (f"; {', '.join(ruled_verbs)} per component, by ruling"
-                    if ruled_verbs else "") + ")")
+                 f"(kc project {' + '.join(SWEEP_VERBS)}, over what changed "
+                 "since each component's last green)")
         t0 = time.monotonic()
         outcomes: dict[str, str] = {}
         counts: list[dict] = []
-        with open(log_path, "w") as log_file:
-            for verb in SWEEP_VERBS:
-                if verb in ruled_verbs:
-                    commands = [(f"{c} {verb}",
-                                 ["kc", "project", verb, "--project", c], c)
-                                for c in components]
-                else:
-                    commands = [(verb, ["kc", "project", verb], None)]
-                for label, argv, component in commands:
-                    outcomes[label] = self._doc_gate_cmd(
+        # Read at the gate, as the sweep reads it: a phase may have
+        # registered a component since the run started.
+        components = load_project_dirs(self.repo_root)
+        try:
+            with open(log_path, "w") as log_file:
+                for verb, component in ((v, c) for v in SWEEP_VERBS
+                                        for c in components):
+                    argv = ["kc", "project", verb, "--project", component]
+                    cmd = " ".join(argv)
+                    outcomes[cmd] = self._doc_gate_cmd(
                         argv, verb, component, rulings, log_file, log_path,
                         tree=tree, reused=reused, counts=counts)
-                    if " ".join(argv) not in reused:
-                        ran.append((argv, outcomes[label], str(log_path)))
-                    if outcomes[label] == "red":
+                    if cmd not in reused:
+                        ran.append((argv, outcomes[cmd], str(log_path)))
+                    if outcomes[cmd] == "red":
                         break
-                if "red" in outcomes.values():
-                    break
+        finally:
+            # On a stop too, a timeout or a kill: the gate that runs next
+            # on this tree takes what went green before it.
+            self._note_greens(self.repo_root, tree, ran, f"{role} r{n}")
         seen = set(outcomes.values())
         outcome = ("red" if "red" in seen
                    else "green" if "green" in seen else "nothing_ran")
@@ -15417,28 +15573,32 @@ class RunLoop:
             tail = lines[-1] if lines else ""
         except OSError:
             pass
-        self._note_greens(self.repo_root, tree, ran, f"{role} r{n}")
         extra = {**({"reused": reused} if reused else {}),
                  **({"test_counts": counts} if counts else {})}
         row = self._record(None, role, n, outcome, tail, None, duration_s,
                            extra=extra or None, started_at=started)
         self._keep_gate(role, row, log_path)
-        empty = [verb for verb, o in outcomes.items() if o == "nothing_ran"]
-        unrunnable = [verb for verb, o in outcomes.items()
-                      if o == "unrunnable"]
+        # Each command by its outcome, then the runs whose greens stood for
+        # the others: the line that shows what the gate left out.
+        by_outcome: dict[str, list[str]] = {}
+        for argv, o, _ in ran:
+            by_outcome.setdefault(o, []).append(f"{argv[4]} {argv[2]}")
+        by_run: dict[str, list[str]] = {}
+        for cmd, run in reused.items():
+            _, _, verb, _, component = cmd.split()
+            by_run.setdefault(run, []).append(f"{component} {verb}")
         self.log(f"{label} gate #{n} → {GATE_OUTCOME_LABELS[outcome]} "
-                 f"({duration_s}s) {tail[:120]}"
-                 + (f" — {', '.join(empty)} ran nothing" if empty else "")
-                 + (f" — {', '.join(unrunnable)} unrunnable (tool missing)"
-                    if unrunnable else "")
-                 + (" — not run, an earlier green standing: "
-                    + "; ".join(f"`{cmd}` ({run})"
-                                for cmd, run in reused.items())
-                    if reused else ""))
+                 f"({duration_s}s) — "
+                 + "; ".join(
+                     [f"{', '.join(names)} → {GATE_OUTCOME_LABELS.get(o, o)}"
+                      for o, names in by_outcome.items()]
+                     + (["not run, an earlier green standing: "
+                         + "; ".join(f"{', '.join(names)} ({run})"
+                                     for run, names in by_run.items())]
+                        if reused else [])))
         return outcome != "red", log_path
 
-    def _doc_gate_cmd(self, argv: list[str], verb: str,
-                      component: str | None,
+    def _doc_gate_cmd(self, argv: list[str], verb: str, component: str,
                       rulings: list[tuple[Ruling, ResolvedTarget]],
                       log_file, log_path: Path, tree: str | None = None,
                       reused: dict[str, str] | None = None,
@@ -15453,11 +15613,11 @@ class RunLoop:
         `service_oom_killed`, as the phase gate's does: no nudge of the
         writer can fix it, and the memory is the operator's. The bail leaves
         the stage where it is, so the resume runs this gate again. One an
-        earlier green of this run stands for on `tree` (`_earlier_green`)
-        is not run either: its outcome is that run's, and `reused` maps the
-        command to the run. A `test` that ran adds to `counts` what its own
-        output counted (`_test_counts`, D7)."""
-        if component is not None and verb == "test":
+        earlier green of this run stands for on `tree` (`_earlier_green`,
+        the tail's rule) is not run either: its outcome is that run's, and
+        `reused` maps the command to the run. A `test` that ran adds to
+        `counts` what its own output counted (`_test_counts`, D7)."""
+        if verb == "test":
             waiver = self._covering([(r, t) for r, t in rulings
                                      if r.kind == "gate"],
                                     self.repo_root, component)
@@ -15467,7 +15627,7 @@ class RunLoop:
                                f"{waiver.substitute_text})\n")
                 self._report_ruling(waiver, "doc gate")
                 return "waived"
-        found = self._earlier_green(self.repo_root, argv, tree)
+        found = self._earlier_green(self.repo_root, argv, tree, tail=True)
         if found is not None:
             log_file.write(f"$ {' '.join(argv)} → not run: "
                            f"{self._earlier_said(found)}\n")
@@ -15501,11 +15661,9 @@ class RunLoop:
                          f"tool `{tool}` is not in this environment")
                 return "unrunnable"
         if outcome == "nothing_ran":
-            log_file.write("→ nothing ran: "
-                           + (f"{component} defines no" if component
-                              else "no component defines a")
-                           + f" {verb} statement\n")
-        if outcome == "red" and component is not None:
+            log_file.write(f"→ nothing ran: {component} defines no {verb} "
+                           "statement\n")
+        if outcome == "red":
             accept = self._covering([(r, t) for r, t in rulings
                                      if r.kind == "accept" and r.verb == verb],
                                     self.repo_root, component)
@@ -16005,29 +16163,34 @@ class RunLoop:
         return out
 
     def _wrap_up_gate_text(self, root: Path) -> str:
-        """A repo row's gate, as the wrap-up runs it on a fix: the command
-        the driver itself runs there afterwards, written for the component
-        the fix changed."""
-        if self._is_primary(root):
-            return ("`kc project lint`, `kc project build` and `kc project "
-                    f"test` from {root} (the doc phase's gate) — each with "
-                    "`--project <component>` for the component you changed. "
-                    f"{NOTHING_RAN_HINT}.")
-        target = self._repo_path_target(str(root), root)
-        ruling = self._gate_ruling(target)
-        if ruling is not None:
-            return ("none the driver runs — waived by plan.md's `## Driver "
-                    f"rulings` (substitute: {ruling.substitute_text})")
-        if target.gate_argv is None:
-            return (f"none the driver runs — {root} has no kc manifest; gate "
-                    "a fix there per that repo's own conventions")
-        return (f"`kc project test` from {root} — with `--project "
-                "<component>` for the component you changed. "
-                f"{NOTHING_RAN_HINT}.")
+        """What the wrap-up checks its fixes with in `root`: the targeted
+        tests of what it changed, and the verbs that are cheap by nature,
+        written for the component it changed; never the suites, which the
+        driver's gate after its hand-back runs, once (AIWF-313: in 13 of 13
+        wrap-ups that changed code the session ran a component's whole gate,
+        13 to 21 minutes, and the driver ran the suites again behind it; no
+        red it met was a fix's). A repo whose gate a ruling waives, or with
+        no manifest, has none of the driver's behind it, and says so."""
+        if not self._is_primary(root):
+            target = self._repo_path_target(str(root), root)
+            ruling = self._gate_ruling(target)
+            if ruling is not None:
+                return ("the driver gates nothing there — waived by plan.md's "
+                        "`## Driver rulings` (substitute: "
+                        f"{ruling.substitute_text})")
+            if target.gate_argv is None:
+                return (f"the driver gates nothing there — {root} has no kc "
+                        "manifest; check a fix per that repo's own "
+                        "conventions")
+        return ("the targeted tests of what you changed, in one process, then "
+                f"`kc project lint` and `kc project build` from {root}, each "
+                "with `--project <component>` for the component you changed. "
+                f"{NOTHING_RAN_HINT}. Not `kc project test`: the driver runs "
+                "the suites once, after your hand-back.")
 
     def _wrap_up_prompt(self, repos: list[tuple[Path, str]], branch: str,
                         verdict_path: Path) -> str:
-        rows = [f"  - {root} — branch {branch} — gate: "
+        rows = [f"  - {root} — branch {branch} — check: "
                 f"{self._wrap_up_gate_text(root)}" for root, _ in repos]
         spec_prose = (", prose of the spec repo"
                       if any(self._is_spec_root(root)
@@ -16246,22 +16409,24 @@ class RunLoop:
     def _wrap_up_sibling_gate(self, root: Path, branch: str, base: str,
                               role: str = "wrap-up-gate",
                               label: str = "[wrap-up]") -> tuple[bool, str]:
-        """The gate a phase whose Target is this whole repo gets, run by the
-        driver on the wrap-up branch: (passed, where its output is). A repo
-        with no manifest, or one a gate ruling waives, passes unrun, as such
-        a phase does. The run leaves a `wrap-up-gate` history row, and one
-        thing in it bails: a red a container's kill cut short — a service kc
-        says was OOM-killed since the command began, a tool container its
-        output says cexec lost (`killed_containers`, AIWF-259) — bails
-        `service_oom_killed` with no phase, as the phase gate's does, and
-        leaves no row: the memory is the operator's, and its red says
-        nothing of the commits. The tree is back on `base` either way. A gate
-        that times out is red. An earlier green
-        of this run that stands for the command on the branch's tree
-        (`_earlier_green`, AIWF-142) is taken in place of running it, the
-        row's `reused` naming its run; one that ran keeps what its log
-        counted as `test_counts`, where it counted any (D7). The fixes
-        pass's run is a `role` of its own, its log lines `label`'s."""
+        """The tests a phase whose Target is this whole repo is gated on, run
+        by the driver on the wrap-up branch, a component at a time: (passed,
+        where its output is). A repo with no manifest, or one a gate ruling
+        waives, passes unrun, as such a phase does. A component whose test
+        an earlier green of this run stands for on the branch's tree
+        (`_earlier_green`, by the tail's rule: none of its files changed
+        since the last sweep, AIWF-313) is not run, the row's `reused`
+        naming the run; the first red ends the gate, as kc ends a bare
+        `kc project test`, and a component that times out is red. The run
+        leaves a `wrap-up-gate` history row, and one thing in it bails: a red
+        a container's kill cut short — a service kc says was OOM-killed since
+        the command began, a tool container its output says cexec lost
+        (`killed_containers`, AIWF-259) — bails `service_oom_killed` with no
+        phase, as the phase gate's does, and leaves no row: the memory is
+        the operator's, and its red says nothing of the commits. The tree is
+        back on `base` either way. What each test that ran counted in its
+        own output is the row's `test_counts`, where any counted (D7). The
+        fixes pass's run is a `role` of its own, its log lines `label`'s."""
         target = self._repo_path_target(str(root), root)
         ruling = self._gate_ruling(target)
         if ruling is not None:
@@ -16278,44 +16443,56 @@ class RunLoop:
                     if row.get("role") == role)
         started = _now_iso()
         log_path = self.slice_dir / f"{role.replace('-', '_')}_r{n}.log"
-        argv = target.gate_argv
         self.log(f"{label} gate #{n} running in {root.name} on {branch} "
-                 f"({' '.join(argv)})")
+                 f"({' '.join(target.gate_argv)}, over what changed since "
+                 "each component's last green)")
         self.git("checkout", branch, root=root)
         t0 = time.monotonic()
-        found = None
+        reused: dict[str, str] = {}
+        ran: list[tuple[list[str], str, str]] = []
+        outcomes: list[str] = []
+        counts: list[dict] = []
+        tree = None
         try:
             tree = self._tree_now(root)
-            found = self._earlier_green(root, argv, tree)
-            began = datetime.now(UTC)
             with open(log_path, "w") as log_file:
-                if found is not None:
-                    log_file.write(f"`{' '.join(argv)}` not run: "
-                                   f"{self._earlier_said(found)}\n")
-                    returncode = (0 if found["outcome"] == "green"
-                                  else KC_NOTHING_RAN)
-                else:
+                for component in load_project_dirs(target.gate_cwd):
+                    argv = component_gate_argv(component)
+                    cmd = " ".join(argv)
+                    found = self._earlier_green(root, argv, tree, tail=True)
+                    if found is not None:
+                        log_file.write(f"$ {cmd} → not run: "
+                                       f"{self._earlier_said(found)}\n")
+                        reused[cmd] = found["run"]
+                        outcomes.append(found["outcome"])
+                        continue
+                    log_file.write(f"$ {cmd}\n")
+                    log_file.flush()
+                    start, began = _file_size(log_path), datetime.now(UTC)
                     try:
-                        returncode = self._wrap_up_gate_exec(
-                            argv, target.gate_cwd, log_file)
+                        outcome = kc_outcome(self._wrap_up_gate_exec(
+                            argv, target.gate_cwd, log_file))
                     except subprocess.TimeoutExpired:
                         log_file.write(f"→ timed out after {GATE_TIMEOUT}s\n")
-                        returncode = None
-            if returncode is not None and kc_outcome(returncode) == "red":
-                self._wrap_up_kill_check(root, argv, began, log_path, label)
-            key = gate_cmd_key(argv)
-            counts = (_test_counts(log_path, component=key and key[0],
-                                   repo=root.name)
-                      if found is None else None)
-            if found is None and returncode is not None:
-                self._note_greens(root, tree,
-                                  [(argv, kc_outcome(returncode),
-                                    str(log_path))],
-                                  f"{role} r{n}")
+                        outcomes.append("red")
+                        break
+                    log_file.flush()
+                    if outcome == "red":
+                        self._wrap_up_kill_check(root, argv, began, log_path,
+                                                 label, start)
+                    counts += _test_counts(log_path, start,
+                                           _file_size(log_path), component,
+                                           root.name) or []
+                    ran.append((argv, outcome, str(log_path)))
+                    outcomes.append(outcome)
+                    if outcome == "red":
+                        break
         finally:
+            self._note_greens(root, tree, ran, f"{role} r{n}")
             self.git("checkout", base, root=root)
         duration_s = int(time.monotonic() - t0)
-        outcome = "red" if returncode is None else kc_outcome(returncode)
+        outcome = ("red" if "red" in outcomes
+                   else "green" if "green" in outcomes else "nothing_ran")
         try:
             lines = [ln for ln in log_path.read_text().splitlines()
                      if ln.strip()]
@@ -16324,8 +16501,7 @@ class RunLoop:
         tail = lines[-1] if lines else ""
         row = self._record(None, role, n, outcome, tail, None, duration_s,
                            extra={"repo": str(root),
-                                  **({"reused": {" ".join(argv): found["run"]}}
-                                     if found is not None else {}),
+                                  **({"reused": reused} if reused else {}),
                                   **({"test_counts": counts} if counts else {})},
                            started_at=started)
         self._keep_gate(role, row, log_path)
@@ -16334,14 +16510,15 @@ class RunLoop:
         return outcome != "red", str(log_path)
 
     def _wrap_up_kill_check(self, root: Path, argv: list[str], since: datetime,
-                            log_path: Path, label: str) -> None:
+                            log_path: Path, label: str, start: int) -> None:
         """Bail `service_oom_killed`, with no phase, where a container's kill
         cut the red wrap-up gate command `argv` in `root` short — begun at
-        `since`, its output in `log_path` (`killed_containers`, AIWF-259).
+        `since`, its output in the gate's log `log_path` from byte `start`
+        on (`killed_containers`, AIWF-259).
         kc not answering is a warning, and only the log is read."""
         cmd = " ".join(argv)
         kills = killed_containers(
-            since, log_path,
+            since, log_path, start,
             warn=lambda why: self.log(
                 f"warning: {label} the red `{cmd}` in {root.name} not checked "
                 f"for a service killed for memory — {why}"))
@@ -17139,7 +17316,7 @@ class RunLoop:
 
     def _fixes_prompt(self, repos: list[tuple[Path, str]], branch: str,
                       verdict_path: Path) -> str:
-        rows = [f"  - {root} — branch {branch} — gate: "
+        rows = [f"  - {root} — branch {branch} — check: "
                 f"{self._wrap_up_gate_text(root)}" for root, _ in repos]
         return FIXES_PROMPT.format(
             slice_name=self.slice_name,
@@ -17253,7 +17430,7 @@ class RunLoop:
                     branch: str) -> None:
         """The gate once over the stack, as the first wrap-up's: every other
         repo with a commit on its branch with the gate a phase there gets,
-        then the primary with the doc gate's full sweep — each run once more
+        then the primary with the doc gate — each run once more
         on the same tree on a red or a timeout before nothing of
         the pass lands."""
         label = "[fixes]"
@@ -17289,7 +17466,7 @@ class RunLoop:
             self._fixes_primary_gate(fx, branch, primary[1])
 
     def _fixes_primary_gate(self, fx: dict, branch: str, home: str) -> None:
-        """The doc gate's full sweep on the fixes branch in the primary repo,
+        """The doc gate on the fixes branch in the primary repo,
         run once more on a red or a timeout; red twice, nothing lands."""
         primary = self.repo_root
         self.log(f"[fixes] the doc gate on {branch}, with the fixes")
