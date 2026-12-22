@@ -433,8 +433,10 @@ review, not a cost. Then:
   **Any other red goes to the test-fixer**, on Sonnet, in the phase's tree on its branch. Its
   dispatch carries the red commands and the gate's log, the measurement, with each failing test and
   its placement where they ran alone, the phase's own section of the plan, every code-writer round's
-  handover, the phase's diff and the merge base it measures against. It runs the failing tests and
-  never the gate: the driver gates after it. Its verdict is held against its commits. A `clean` that
+  handover, the phase's diff and the merge base it measures against. Where the driver ran a red
+  command's list on the phase's tree and it measured (`lists`), which proves the project takes
+  `DEV_RERUN_TESTS` there, the dispatch says how to run one the same way and names the driver's
+  file. It runs the failing tests and never the gate: the driver gates after it. Its verdict is held against its commits. A `clean` that
   committed nothing is `issues` — a re-run to green is no fix — and so is a `clean` that left the
   tree dirty after the commit nudge, one that left the phase's branch (which is checked back out),
   and a session with no valid verdict. Whatever is not `clean` leaves no commit and no edit: what it
@@ -581,13 +583,11 @@ review, not a cost. Then:
   50 MB cap, a failed test's folder first — one holding Playwright's `error-context.md` — then
   the rest, each smallest first: a passing test's logs once filled the cap and left the failing
   test's `backend.log` out; the folder ignores itself, so none of it reaches the spec repo),
-  then reruns the same `kc project test --project <c>` once, into `…_test_rerun.log`, and
-  keeps that run's files the same way. The row stays red either way and is marked `RED
-  (reproduced)` or `RED (flaky: passed on re-run)` — a flaky row is reported, never dropped: one
-  apparent flake was a real bug in a template's test setup. kc takes no extra arguments,
-  so the rerun is the whole component, not `--lf` or `--last-failed`; a rerun that times out is
-  its outcome, not a bail. Lint, build and waived rows are not rerun, and neither is a red that a
-  container's death explains: its row names the container (§ Protocol invariants). The
+  then reruns the row's failing tests alone where its run listed them, and the same
+  `kc project test --project <c>` whole where that reproduced nothing (below), and keeps that run's
+  files the same way. The row stays red either way and is marked `RED (reproduced)` or `RED (flaky: passed on re-run)` — a flaky row is reported, never dropped: one
+  apparent flake was a real bug in a template's test setup. Lint, build and waived rows are not
+  rerun, and neither is a red that a container's death explains: its row names the container (§ Protocol invariants). The
   completion consult and the test phase both receive
   it as deterministic fact — green suites are not re-run by agents — under one principle, stated
   in both dispatches with no special cases: **a branch whose gates are red is not pushed**. A
@@ -600,11 +600,44 @@ review, not a cost. Then:
   in CI — a spent test session and a failed build for a fact knowable at loop-tail entry. The
   sweep runs before the devlock is taken, so its minute never extends the hold.
 
-  **A red `test` row in a repo whose phase gates select is put on record** (AIWF-318). There the
-  test commands, but not a red one's rerun, run with `DEV_FAILED_TESTS`, the list beside the row's
-  log, and each red one a container's death does not explain is logged and added to `state.json`'s
-  `selection_reds`: its command, the tests it listed, the phase gates that had run that suite over a
-  selection, its rerun's outcome, and what the test-fixer made of it (below). It is what the choice
+  **A red row's rerun is its failing tests alone** (AIWF-314), as a red phase gate's measurement is
+  (§ The per-phase round). Every `test` command of the sweep runs with `DEV_FAILED_TESTS`, the list
+  beside the row's log. Where the red run listed 1 to 25 tests, the driver runs the same command on
+  the same tree with `DEV_RERUN_TESTS` naming that list, into `…_test_rerun_tree.log`. One listed
+  test red again makes the rerun `red`, reproduced, whatever the command exited with, and the whole
+  suite does not run again. Until then the rerun was always the whole suite: 14 of them took
+  PilotApp 121 minutes.
+
+  Where one went red again, the same list then runs on the commit the repo stood at before the
+  slice's first phase merged there, as a red gate's runs on the merge base: in a linked worktree set
+  up and removed after (`<NNN>-sweep-base`), into `…_test_rerun_base.log`. Each test is placed by
+  the two runs as the gate's are, `phase` here meaning the slice's work. The row's mark counts the
+  tests red again and those of each placement, the lines under it name them, and where every one is
+  older than the slice the stance says so. With no landing of the slice in that repo on record, or a
+  run there that measured nothing, nothing is placed and the tree's result stands: the whole suite
+  never runs there. None of these runs is a green of the command.
+
+  **Where none of the listed tests went red again, the whole suite runs again**, once, into
+  `…_test_rerun.log` and with `DEV_FAILED_TESTS` as it first ran, and its outcome is the rerun's:
+  green is the flaky mark, red `reproduced in the whole suite`. A test may pass alone and go red in the suite every
+  time, from what runs beside it, and a `flake` answer can end the run with the suite never green on
+  the tree, so a pass of the tests alone is never the rerun. It stays on the row beside it, each
+  test `suite_only`, and the mark and the lines say both. Nothing runs on the commit before the
+  slice then. The whole suite runs again the same way where the run left no list, an empty one or
+  one of more than 25 tests, and where the run of the list measured nothing, by the gate's own
+  rules: it timed out, left no list, went red on none of its tests, or lost a tool or a container.
+  The reason is logged, but for a project that lists nothing. A whole rerun that times out is its
+  outcome, not a bail.
+
+  A suite can go red again on another test than the first time: 5 of the 36 full re-gates counted
+  for the phase gate's measurement did. So where both whole runs left a list, the mark, the lines
+  under the row and the test-fixer's dispatch say which of the first run's tests were red again and
+  which are new in the rerun. Only a test red in both and green alone is said to pass alone and fail
+  in the suite.
+
+  **A red `test` row in a repo whose phase gates select is put on record** (AIWF-318). Each red one
+  a container's death does not explain is logged and added to `state.json`'s `selection_reds`: its
+  command, the tests it listed, the phase gates that had run that suite over a selection, its rerun's outcome, and what the test-fixer made of it (below). It is what the choice
   to select is judged by.
 
   **In such a repo a red its rerun reproduced goes to the test-fixer before the consult**
@@ -617,8 +650,9 @@ review, not a cost. Then:
   to the consult as ever, and so does every red in a shared repo, whose tree holds other sessions'
   work that taking a fixer's commit back would take too.
 
-  Its dispatch carries the command, both runs' logs and copies, the tests the run listed, that the
-  phase gates ran a selection and which of them ran that suite, every merged phase's handover, the
+  Its dispatch carries the command, the runs' logs, lists and copies, the tests the run listed, what
+  the driver's runs of those alone came to and how to run a list the same way (neither where no list
+  ran), that the phase gates ran a selection and which of them ran that suite, every merged phase's handover, the
   range each phase landed in that repo (its Secret data and `Never print:` paths handled as the
   phase gate's fixer's), and the commit before the slice. It says what each placement of the red
   comes to: a test that still asserts what the slice changed on purpose is the fixer's to bring
@@ -787,7 +821,9 @@ review, not a cost. Then:
   sweep ran on, inside the consult's step. The consult's summary is its brief and no
   measurement: the dispatch names the commit the branch stood at before the slice's first phase
   merged in that repo, and the fixer runs the failing tests on both trees before it edits,
-  the old one in a worktree of its own. PilotApp slice 039's consult ruled a product regression
+  the old one in a worktree of its own. Where the driver ran the row's failing tests alone, the
+  dispatch says what each came to and how to run a list the same way, and the tests it placed by the
+  commit before the slice are measured already. PilotApp slice 039's consult ruled a product regression
   "a flake or a test race"; the fixer edited after 13 seconds of reading, raised one spec's
   waits from 10 to 30 seconds, failed again, named the product side and handed back `issues`,
   and its commit stayed on main. It commits only a fix that holds, and a hand-back that is not
@@ -1502,7 +1538,8 @@ command began, and reads the command's own output for cexec's line.
 - **In the loop-tail sweep** the row stays red, is not re-run — the same tree meets the same
   limit — and reads `RED: <name> OOMKilled at <limit>` or `RED: <tool> tool container lost
   mid-run`. The completion consult and the test phase are told that it is no test failure and
-  that the memory is the operator's. `flake` is not offered.
+  that the memory is the operator's. `flake` is not offered. A kill during a red row's rerun of its
+  failing tests alone makes that run no measurement, and the whole suite runs again.
 - **On the merge base**, in a red gate's measurement, a kill makes that run no measurement
   (`oom_killed`) rather than a bail. On the tree, a run of the failing tests alone bails as the gate
   does.

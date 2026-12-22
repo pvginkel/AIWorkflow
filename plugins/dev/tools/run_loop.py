@@ -420,15 +420,16 @@ REPO_LINT_ARGV = ["kc", "project", "lint"]
 # an executor fix round (`_gate_until_green`).
 GATE_FIX_CAP = 3
 
-# The contract with a project's own test command that has a red phase gate
-# measured on its failing tests alone (AIWF-314): two variables the driver
-# sets on `kc project test`, which hands them to the project's statement.
-# FAILED_TESTS_ENV names the file a run that completes writes every test that
-# went red in it to, one name per line, a test that passed on its retry
-# included, and an empty file where none did. RERUN_TESTS_ENV names such a
-# file, and the run then executes the tests in it alone. A project that reads
-# neither writes no file, and its red is measured by full runs. A name is the
-# project's: the driver compares it with other names and reads nothing in it.
+# The contract with a project's own test command that has a red phase gate,
+# and a red suite of the loop-tail sweep, measured on its failing tests alone
+# (AIWF-314): two variables the driver sets on `kc project test`, which hands
+# them to the project's statement. FAILED_TESTS_ENV names the file a run that
+# completes writes every test that went red in it to, one name per line, a
+# test that passed on its retry included, and an empty file where none did.
+# RERUN_TESTS_ENV names such a file, and the run then executes the tests in it
+# alone. A project that reads neither writes no file, and its red is measured
+# by full runs. A name is the project's: the driver compares it with other
+# names and reads nothing in it.
 FAILED_TESTS_ENV = "DEV_FAILED_TESTS"
 RERUN_TESTS_ENV = "DEV_RERUN_TESTS"
 
@@ -3068,13 +3069,24 @@ def sweep_row_outcome(row: dict) -> str:
 # A red sweep `test` row's mark from its one re-run, by the re-run's outcome:
 # in the dispatch label as `RED (<mark>)` and — in the short form where one
 # exists — in the sweep's history summary and announce line. Whatever the
-# mark, the row is red.
+# mark, the row is red. A re-run of the row's failing tests alone says so
+# behind it (`rerun_mark`).
 RERUN_MARKS = {"red": "reproduced",
                "green": "flaky: passed on re-run",
                "nothing_ran": "re-run ran nothing",
                "unrunnable": "re-run unrunnable: tool missing",
                "timeout": "re-run timed out"}
 RERUN_SHORT_MARKS = {"green": "flaky"}
+# The mark of a whole re-run red after the row's failing tests passed alone:
+# reproduced, and in the suite only.
+RERUN_SUITE_MARK = "reproduced in the whole suite"
+
+# Where the failing tests of a red sweep row belong (`placed_test`), as its
+# mark counts them: by their runs alone on the swept tree and on the commit
+# before the slice. `phase` is the slice's work, no one phase's.
+SWEEP_PLACED_MARKS = {"phase": "the slice's",
+                      "suite_only": "red only in the whole suite",
+                      "older": "older than the slice"}
 
 # The labels of the driver's close-out entry for a sweep flake the test-fixer
 # could not settle (AIWF-141), `repo` added per entry: a defect of the suite,
@@ -3085,16 +3097,62 @@ FLAKE_LABELS = {"trigger": "ordinary-condition", "impact": "degraded",
                 "signal": "loud", "fix": "unknown", "area": "plain"}
 
 
+def suite_runs(rerun: dict) -> list[dict] | None:
+    """The tests a red sweep row's two runs of the whole suite listed as red,
+    each with the `runs` it was red in: `both`, the `first` alone, or the
+    re-run alone, `new`. None where either list is missing, and where the
+    re-run passed and listed none: its mark says that."""
+    first = ([t["test"] for t in rerun.get("tests") or ()]
+             or rerun.get("first"))
+    again = rerun.get("reds")
+    if first is None or again is None \
+            or (not again and rerun.get("outcome") == "green"):
+        return None
+    return ([{"test": test, "runs": "both" if test in again else "first"}
+             for test in first]
+            + [{"test": test, "runs": "new"} for test in again
+               if test not in first])
+
+
 def rerun_mark(row: dict, short: bool = False) -> str | None:
     """A sweep row's re-run mark, None for a row with no `rerun` — lint and
-    build, a row that was not red, one recorded before red rows re-ran."""
+    build, a row that was not red, one recorded before red rows re-ran.
+    Where the row's failing tests ran alone, it says so: how many of them
+    went red again and, but in the short form, how many belong where, once a
+    run on the commit before the slice placed them. Where none went red
+    again, the mark is that of the whole suite's re-run after it (`alone`).
+    A re-run of the whole suite says how many of the first run's tests it
+    listed again and how many others, where both listed theirs
+    (`suite_runs`)."""
     rerun = row.get("rerun")
     if not rerun:
         return None
     outcome = rerun.get("outcome")
-    if short and outcome in RERUN_SHORT_MARKS:
-        return RERUN_SHORT_MARKS[outcome]
-    return RERUN_MARKS.get(outcome, f"re-run {outcome}")
+    mark = RERUN_MARKS.get(outcome, f"re-run {outcome}")
+    if short:
+        mark = RERUN_SHORT_MARKS.get(outcome, mark)
+    tests = rerun.get("tests")
+    if not short:
+        if rerun.get("alone") and outcome == "red":
+            mark = RERUN_SUITE_MARK
+        both, first, new = (sum(t["runs"] == run
+                                for t in suite_runs(rerun) or ())
+                            for run in ("both", "first", "new"))
+        if both or first:
+            mark += f", {both} of {both + first} tests red again"
+        if new:
+            mark += f", {new} new"
+    if not tests:
+        return mark
+    red = sum(t["tree"] == "red" for t in tests)
+    if short:
+        return f"{mark}, {red} of {len(tests)} failing tests alone"
+    if rerun.get("alone"):
+        return f"{mark}; the failing tests alone: 0 of {len(tests)} red again"
+    placed = [f"{n} {said}" for where, said in SWEEP_PLACED_MARKS.items()
+              if (n := sum(t.get("placed") == where for t in tests))]
+    return (f"{mark}, the failing tests alone: {red} of {len(tests)} red "
+            "again" + (f"; {', '.join(placed)}" if placed else ""))
 
 
 # A red command's outcome on the merge base, as the measurement of a red
@@ -3215,11 +3273,12 @@ def read_failed_tests(path: Path) -> list[str] | None:
     return list(dict.fromkeys(name for name in names if name))
 
 
-def red_tests(cmd: str, gate_log: Path | None
+def red_tests(cmd: str, gate_log: Path | None, whose: str = "the gate's run"
               ) -> tuple[Path | None, list[str], str | None]:
     """What a red gate command `cmd` can be measured on: the file the gate
     run logged in `gate_log` listed its failing tests in, those tests, and
-    None — or why full runs measure it instead."""
+    None — or why full runs measure it instead, `whose` that run is: the
+    gate's, or the sweep's."""
     key = gate_cmd_key(cmd.split())
     if key is None or key[1] != "test":
         return None, [], "it is no `kc project test`, and lists no tests"
@@ -3227,9 +3286,9 @@ def red_tests(cmd: str, gate_log: Path | None
     names = read_failed_tests(path) if path else None
     why = None
     if names is None:
-        why = f"the gate's run left no {FAILED_TESTS_ENV} list"
+        why = f"{whose} left no {FAILED_TESTS_ENV} list"
     elif not names:
-        why = f"the gate's run went red with an empty {FAILED_TESTS_ENV} list"
+        why = f"{whose} went red with an empty {FAILED_TESTS_ENV} list"
     elif len(names) > RERUN_TESTS_CAP:
         why = (f"{len(names)} tests went red, over the cap of "
                f"{RERUN_TESTS_CAP}")
@@ -3287,6 +3346,25 @@ def placed_command(tests: list[dict]) -> str:
     return next(p for p in RERUN_PLACED_PHRASES if p in placed)
 
 
+def _ticked_some(names: Sequence[str]) -> str:
+    """Tests as a dispatch names them (`_ticked`), the first RERUN_TESTS_CAP
+    where there are more: a suite broken wholesale is not listed whole, and
+    its file has the rest."""
+    more = len(names) - RERUN_TESTS_CAP
+    return (_ticked(names[:RERUN_TESTS_CAP])
+            + (f" and {more} more" if more > 0 else ""))
+
+
+def tests_by(tests: list[dict], phrases: dict[str, str],
+             key: str = "placed") -> str:
+    """A measurement's `tests`, each under its `key`'s phrase of `phrases`, in
+    their order."""
+    return "; ".join(phrase.format(tests=_ticked_some(names))
+                     for value, phrase in phrases.items()
+                     if (names := [t["test"] for t in tests
+                                   if t[key] == value]))
+
+
 def rerun_sentence(cmd: str, rerun: dict, regate: str | None,
                    base_sha: str) -> str:
     """One red command as the driver measured it on its failing tests alone
@@ -3294,19 +3372,109 @@ def rerun_sentence(cmd: str, rerun: dict, regate: str | None,
     belongs, and how the whole command fared where it ran again after
     (`regate`)."""
     tests = rerun["tests"]
-    groups = [phrase.format(tests=_ticked(names))
-              for placed, phrase in RERUN_PLACED_PHRASES.items()
-              if (names := [t["test"] for t in tests
-                            if t["placed"] == placed])]
-    one = len(tests) == 1
     said = (f"`{cmd}` went red on the gate on {len(tests)} "
-            f"{'test' if one else 'tests'}, which the driver ran again alone "
-            f"on the tree and on the merge base {base_sha[:12]}: "
-            f"{'; '.join(groups)}.")
+            f"{'test' if len(tests) == 1 else 'tests'}, which the driver ran "
+            f"again alone on the tree and on the merge base {base_sha[:12]}: "
+            f"{tests_by(tests, RERUN_PLACED_PHRASES)}.")
     if regate:
         said += (" The whole command then ran on the tree again and came to "
                  f"{GATE_OUTCOME_LABELS.get(regate, regate)}.")
     return said
+
+
+# The same for a red suite of the loop-tail sweep, whose failing tests ran
+# alone on the swept tree and on the commit before the slice
+# (`RunLoop._place_sweep_red`), which the words around name.
+SWEEP_PLACED_PHRASES = {
+    "phase": ("{tests} red on the tree and green on that commit: the slice's "
+              "red (a test the slice added has no run there to compare, and "
+              "is the slice's by that alone)"),
+    "suite_only": ("{tests} red in neither: red only in the whole suite, "
+                   "which a pass alone does not make green"),
+    "older": ("{tests} red on that commit: older than the slice by this "
+              "measurement"),
+}
+
+# And where no run on that commit placed them: by their run on the tree.
+SWEEP_ALONE_PHRASES = {"red": "{tests} red again",
+                       "green": "{tests} green alone"}
+
+# And by the row's two runs of the whole suite (`suite_runs`).
+SWEEP_RUNS_PHRASES = {"both": "{tests} red in both whole runs",
+                      "first": "{tests} red in the first only",
+                      "new": "{tests} red in the re-run only"}
+
+
+def sweep_tests_said(rerun: dict) -> str:
+    """A red sweep row's failing tests by what their runs alone came to:
+    where each red belongs, or, where nothing placed them, which of them went
+    red again on the tree."""
+    if rerun.get("base"):
+        return tests_by(rerun["tests"], SWEEP_PLACED_PHRASES)
+    return tests_by(rerun["tests"], SWEEP_ALONE_PHRASES, "tree")
+
+
+def older_red(row: dict) -> bool:
+    """Whether the driver's runs of a red sweep row's failing tests alone
+    placed every one of them before the slice: false where the re-run was
+    whole, and where no run on the commit before the slice placed them."""
+    tests = (row.get("rerun") or {}).get("tests")
+    return bool(tests) and all(t.get("placed") == "older" for t in tests)
+
+
+def sweep_measurement_line(cmd: str, row: dict) -> str:
+    """What the test-fixer on a red sweep `row` of `cmd` is told of the
+    driver's own runs of it (SWEEP_MEASUREMENT_LINE): its failing tests alone,
+    where a list of them ran, and which tests the whole suite's re-run
+    listed, where one ran and both whole runs listed theirs (`suite_runs`).
+    Empty where there is neither. A test is said to pass alone and fail in
+    the suite only where it was red in both whole runs."""
+    rerun = row.get("rerun") or {}
+    tests, base = rerun.get("tests"), rerun.get("base")
+    alone, runs = rerun.get("alone"), suite_runs(rerun)
+    if not tests and not runs:
+        return ""
+    n = len(tests or [t for t in runs if t["runs"] != "new"])
+    said = f"`{cmd}` went red in the sweep " + (
+        f"on {n} {'test' if n == 1 else 'tests'}" if n else "and listed none")
+    if tests:
+        said += (", which the driver ran again alone on the same tree"
+                 + (f" and on {base['sha'][:12]}, the commit before the slice"
+                    if base else "") + f": {sweep_tests_said(rerun)}")
+    said += ". "
+    if alone or runs:
+        outcome = rerun.get("outcome")
+        said += (f"The whole suite then ran again: "
+                 f"{BASE_OUTCOME_LABELS.get(outcome, outcome)}"
+                 + (f", {tests_by(runs, SWEEP_RUNS_PHRASES, 'runs')}" if runs
+                    else "") + ". ")
+    suite = [t["test"] for t in runs or () if alone and t["runs"] == "both"]
+    rest = [t["test"] for t in runs or () if t["test"] not in suite]
+    if base:
+        said += SWEEP_MEASURED
+    elif suite:
+        said += SWEEP_SUITE_ONLY.format(tests=_ticked_some(suite))
+        if rest:
+            said += " " + SWEEP_NOT_PLACED.format(tests=_ticked_some(rest))
+    else:
+        said += SWEEP_NOT_PLACED.format(tests="them")
+    return SWEEP_MEASUREMENT_LINE.format(text=said)
+
+
+def rerun_list_line(lists: dict[str, str], cwd: Path) -> str:
+    """How a test-fixer runs a list of tests itself (RERUN_LIST_LINE), by the
+    commands the driver ran a list of on the tree, run from `cwd`, each with
+    that list's file (`lists`); empty where it ran none that measured, which
+    is no proof that the project takes RERUN_TESTS_ENV."""
+    if not lists:
+        return ""
+    one = len(lists) == 1
+    return RERUN_LIST_LINE.format(
+        runs=" and ".join(f"`{RERUN_TESTS_ENV}=<file> {cmd}`"
+                          for cmd in lists),
+        verb="runs" if one else "each run", cwd=cwd,
+        lists="; ".join(path if one else f"{path} for `{cmd}`"
+                        for cmd, path in lists.items()))
 
 
 def measurement_sentences(red: list[str], regate: dict, base: dict,
@@ -4534,12 +4702,25 @@ GATE_COPIED_LINE = ("What the red suites left in their test-results/ folders "
                     "was copied before anything ran them again: {paths}. "
                     "Every later run empties test-results/; the copies stay.")
 
+# The bullet of all three of the driver's test-fixer dispatches
+# (GATE_FIXER_PROMPT, SWEEP_FIXER_PROMPT, FLAKE_FIX_PROMPT) that says how to
+# run a list of tests, where the driver ran one of the red command itself and
+# it measured (`rerun_list_line`), so that the fixer's repeats are the
+# project's own and not the whole suite. `{runs}` is each such command with
+# the variable, `{verb}` `runs` or `each run`, `{cwd}` the directory they run
+# from and `{lists}` the driver's file, or files, each with its command.
+RERUN_LIST_LINE = """
+- {runs}, run from {cwd}, {verb} only the tests named in `<file>`, repeated on
+  one process. The driver's own list is {lists}. A list of yours is written the
+  same way: one name a line, as that file has them."""
+
 # The test-fixer's dispatch on a red phase gate, before any executor round:
 # it takes the red the driver measured (`_measure_red`), the phase's own
 # section and the code-writer's handovers (`handover_text`), so that a test
 # the phase's change broke on purpose is told from one it broke by mistake.
-# `{measurement}` is the measurement's sentences, `{phase_text}` the phase's
-# section and `{handover}` the handovers, both indented under their bullet,
+# `{measurement}` is the measurement's sentences, `{listing}` RERUN_LIST_LINE
+# over the round's own runs of a list, `{phase_text}` the phase's section and
+# `{handover}` the handovers, both indented under their bullet,
 # and `{secrets}` the Secret and never-print paragraphs where the phase's
 # diff calls for them (`_review_secrets`), indented the same way.
 # `{services}` is the executor round's services hint (`_unrun_services_hint`)
@@ -4553,7 +4734,7 @@ a gate still red after round {cap} stops the run. The plan: {plan_path}.
 
 - The gate went red on {red_cmds}; its output is in {gate_log}. Each command
   is fail-fast and terse, so its output ends at its first failing statement.{services}{copied}
-- The driver's measurement: {measurement}
+- The driver's measurement: {measurement}{listing}
 - The phase's section of the plan:
 {phase_text}
 - The code-writer's handover — each behaviour it changed on purpose, with
@@ -5358,6 +5539,32 @@ what each run left (`{results_name}`, Playwright's `{results_dir}/`), taken
 before anything else ran: read the failure there.\
 """
 
+# Appended after it where a row's failing tests ran alone (AIWF-314): what was
+# re-run then, and what a red the tests alone do not show is.
+SWEEP_LISTED_NOTE = """\
+Where a mark says `the failing tests alone`, the driver ran the tests that
+row's run listed as red again by themselves, each repeated on one process,
+and the mark counts those that went red again. Where one did, that run was
+the row's re-run. Where none did, the whole suite ran again as well, and the
+mark first gives what that came to: how many of those tests it listed again,
+and how many others, as `new`. A test red in both whole runs and green alone
+fails only with other tests beside it. That is no flake.\
+"""
+
+# Appended to the stance when the driver's own runs placed every failing test
+# of a RED row before the slice (`older_red`), so the consult neither looks
+# for the phase that caused it nor measures it again.
+SWEEP_OLDER_NOTE = """\
+A RED row whose failing tests are all `older than the slice` was red before
+this slice: the driver ran those tests alone on this tree and on the commit
+before the slice, and each went red on that commit too. That is a
+measurement, so no phase of this slice caused the red, and none is appended
+to look for its cause. Where the tests themselves are at fault, by their
+timing, their order or the state they share, `flake` has them made sound, and
+this measurement is the evidence that answer names. It is a RED row all the
+same.\
+"""
+
 # Appended to the stance when a row is a flake the test-fixer could not
 # settle (AIWF-141), so the consult and the test phase read it as the noted
 # flake it is — the card request is its route — never as a red owing a phase.
@@ -5411,7 +5618,9 @@ lint/build/test state as unverified.\
 # after 13 seconds, raised one spec's waits from 10 to 30 seconds and left
 # the commit on the base branch when it handed back `issues`. Its verdict's
 # `placed` routes the red (`_settle_flake`, AIWF-294). `{before}` is
-# FLAKE_BEFORE_KNOWN or FLAKE_BEFORE_UNKNOWN.
+# FLAKE_BEFORE_KNOWN or FLAKE_BEFORE_UNKNOWN, `{measurement}`
+# SWEEP_MEASUREMENT_LINE and `{listing}` RERUN_LIST_LINE, both over the row's
+# re-run and both empty where its failing tests never ran alone.
 FLAKE_FIX_PROMPT = """\
 The loop-tail gate sweep of slice {slice_name} is red on one test suite, and
 the completion consult judged the red a flake or a test race in the tests,
@@ -5422,7 +5631,7 @@ measurement, and a consult's has been wrong before:
 
 The failing command is `{command}`, run in {root} on {base_branch}. What its
 runs left, copied before anything else ran:
-{evidence}
+{evidence}{measurement}{listing}
 
 Measure before you edit: the failing tests on {base_branch} as it stands,
 and as often on {before}, in a worktree of your own. The measurement places
@@ -5477,18 +5686,36 @@ FLAKE_BEFORE_UNKNOWN = ("the commit {base_branch} stood at before this "
                         "slice's first phase merged there, which no landing "
                         "on record names: find it in `git log`")
 
+# The two sweep dispatches' `{measurement}`, the driver's own runs of the row's
+# suite (`sweep_measurement_line`): `{text}` says what each failing test came
+# to alone and in the whole suite's re-run. It closes on SWEEP_MEASURED where
+# a run on the commit before the slice placed them; else on SWEEP_SUITE_ONLY,
+# whose `{tests}` are those green alone and red in both whole runs, and on
+# SWEEP_NOT_PLACED, whose `{tests}` are the others, or `them` for all.
+SWEEP_MEASUREMENT_LINE = "\n- The driver's measurement: {text}"
+SWEEP_MEASURED = ("That is the measurement of those tests asked for below: "
+                  "take it, and do not repeat it.")
+SWEEP_SUITE_ONLY = ("Passing alone and failing in the suite: {tests}. More "
+                    "runs of those alone show nothing: look for the cause in "
+                    "what runs beside them, from what the two whole runs "
+                    "left.")
+SWEEP_NOT_PLACED = ("No run on the commit before the slice places {tests}: "
+                    "that is yours to measure.")
+
 # The test-fixer's dispatch on a sweep `test` row its re-run reproduced, in a
 # repo whose phase gates run a selection of its tests (AIWF-318), before any
 # completion consult: one round per suite per run (`_fix_sweep_reds`). There a
 # test that still pins what the slice changed on purpose first goes red at
 # the sweep: seven of the eight real reds over 22 PilotApp slices, each a
-# whole phase had the consult appended one. `{evidence}` is the row's logs and
-# kept files (`_flake_evidence`), `{tests}` the tests its run listed, the
-# first RERUN_TESTS_CAP and the file with the rest, or SWEEP_UNLISTED,
-# `{gates}` the phase gates that ran that suite over a selection, or that
-# none did, `{handovers}` every merged phase's
-# (`handover_text`) and `{work}` each one's landed range in the row's repo
-# (`_landed_here`), all three indented under their bullet; `{secrets}` as
+# whole phase had the consult appended one. `{again}` is what went red again,
+# the command (`it`) or its failing tests alone, `{evidence}` the row's
+# logs and kept files (`_flake_evidence`), `{measurement}` and `{listing}` as
+# in FLAKE_FIX_PROMPT, `{tests}` the tests its run listed, the first
+# RERUN_TESTS_CAP and the file with the rest, or SWEEP_UNLISTED, `{gates}` the
+# phase gates that ran that suite over a selection, or that none did,
+# `{handovers}` every merged phase's (`handover_text`) and `{work}` each one's
+# landed range in the row's repo (`_landed_here`), the evidence, the handovers
+# and the work indented under their bullet; `{secrets}` as
 # GATE_FIXER_PROMPT's, over those ranges, and `{before}` FLAKE_BEFORE_KNOWN or
 # FLAKE_BEFORE_UNKNOWN. The rules it cites are the test-fixer's own.
 SWEEP_FIXER_PROMPT = """\
@@ -5496,9 +5723,9 @@ The loop-tail gate sweep of slice {slice_name} is red on one test suite, and
 you take it first, before the completion consult. The plan: {plan_path}.
 
 - `{command}`, run in {root} on {base_branch}, went red in the sweep, and red
-  again when the driver ran it once more on the same tree. What the two runs
-  left, copied before anything else ran:
-{evidence}
+  again when the driver ran {again} once more on the same tree. What the two
+  runs left, copied before anything else ran:
+{evidence}{measurement}{listing}
 - The tests the sweep's run listed as red: {tests}.
 - This slice's phase gates ran a selection of the project's tests, never its
   whole suites: {gates}. So this sweep is most likely the first run of these
@@ -11618,19 +11845,22 @@ class RunLoop:
     def _worktree_path(self, root: Path, phase_id: str) -> Path:
         return WORKTREE_ROOT / Path(root).name / f"{self.slice_num}-P{phase_id}"
 
-    def _base_worktree_path(self, root: Path, phase_id: str) -> Path:
-        """Where a red phase gate's merge base is measured (`_base_run`):
-        `WORKTREE_ROOT/<repo>/<NNN>-P<id>-merge-base`, beside a shared
-        repo's phase worktree, never it."""
+    def _base_worktree_path(self, root: Path, phase_id: str | None) -> Path:
+        """Where a red is measured on the commit before the work it is red on
+        (`_base_run`): `WORKTREE_ROOT/<repo>/<NNN>-P<id>-merge-base` for a
+        phase gate's, beside a shared repo's phase worktree, never it, and
+        `…/<NNN>-sweep-base` for the loop-tail sweep's (`phase_id` None)."""
         return (WORKTREE_ROOT / Path(root).name
-                / f"{self.slice_num}-P{phase_id}-merge-base")
+                / (f"{self.slice_num}-P{phase_id}-merge-base" if phase_id
+                   else f"{self.slice_num}-sweep-base"))
 
-    def _lock_reason(self, phase_id: str, what: str = "") -> str:
+    def _lock_reason(self, phase_id: str | None, what: str = "") -> str:
         """The lock reason of a worktree the driver adds (`_ensure_worktree`
-        says why it is locked): the slice and phase, `what` the worktree is
-        where it is not the phase's own, and the environment, host and pid
-        that added it."""
-        return (f"slice {self.slice_num} P{phase_id}{what}: "
+        says why it is locked): the slice and phase, or the sweep where that
+        is None, `what` the worktree is where it is not the phase's own, and
+        the environment, host and pid that added it."""
+        return (f"slice {self.slice_num} "
+                f"{f'P{phase_id}' if phase_id else 'sweep'}{what}: "
                 f"{os.environ.get('KUBECODER_ENVIRONMENT_ID') or '?'} "
                 f"{socket.gethostname()} pid {os.getpid()}")
 
@@ -12180,16 +12410,19 @@ class RunLoop:
 
         Recorded in the phase's `measurements` — `round`, `red`, `reruns`
         (each command measured on its failing tests, `_measure_failing`),
-        `full_runs` (why each other one was not), `regate` and `base` (the
-        outcomes of the commands that ran whole again there), `base_sha`,
-        `logs`, `copied` (the folders the red gate's red tests, then those of
-        its re-runs on the tree, had their `test-results/` copied into,
-        `_keep_gate_results`; a run on the base copies none), whether the red
-        is `older` than the phase, and its `text`, the sentences the fixer
-        and the executor round read (`measurement_text`) — a round measured
-        again replacing its record. Every run but the re-gate, which is a
-        gate's, is kept in the run records with its log, its outcomes and
-        when it ran (`_keep_measured`)."""
+        `lists` (the list of each command whose run on it alone on the tree
+        measured, the ones the base then failed among them; absent where
+        there is none), `full_runs` (why each command not in `reruns` was
+        not), `regate` and `base` (the outcomes of the commands that ran
+        whole again there), `base_sha`, `logs`, `copied` (the folders the red
+        gate's red tests, then those of its re-runs on the tree, had their
+        `test-results/` copied into, `_keep_gate_results`; a run on the base
+        copies none), whether the red is `older` than the phase, and its
+        `text`, the sentences the fixer and the executor round read
+        (`measurement_text`) — a round measured again replacing its record.
+        Every run but the re-gate, which is a gate's, is kept in the run
+        records with its log, its outcomes and when it ran
+        (`_keep_measured`)."""
         red = self._red_cmd_list(ps, target)
         rerun = {"tree": ps.get("gate_tree"),
                  "projects": copy.deepcopy(self._gate_projects(ps)),
@@ -12199,7 +12432,7 @@ class RunLoop:
         self.log(f"[P{phase_id}] gate-fix round {r}: the red measured first "
                  f"— {_ticked(red)} again on the tree, then on the merge "
                  f"base {merge_base[:12]}")
-        reruns, full, rerun_logs, copies = self._measure_failing(
+        reruns, full, rerun_logs, copies, lists = self._measure_failing(
             phase_id, outputs, target, merge_base, red, r, gate_log)
         older = not full and all(m["placed"] == "older"
                                  for m in reruns.values())
@@ -12229,7 +12462,8 @@ class RunLoop:
         logs = {"gate": str(gate_log) if gate_log else None,
                 "regate": str(regate_log) if regate_log else None,
                 "base": str(base_log) if base else None, **rerun_logs}
-        m = {"round": r, "red": red, "reruns": reruns, "full_runs": full,
+        m = {"round": r, "red": red, "reruns": reruns,
+             **({"lists": lists} if lists else {}), "full_runs": full,
              "regate": regate, "base": base,
              "base_sha": merge_base, "logs": logs, "copied": copied,
              "older": passed and (older or all(base.get(c) == "red"
@@ -12251,11 +12485,14 @@ class RunLoop:
                          target: ResolvedTarget, merge_base: str,
                          red: list[str], r: int, gate_log: Path | None
                          ) -> tuple[dict[str, dict], dict[str, str],
-                                    dict[str, str], list[str]]:
+                                    dict[str, str], list[str],
+                                    dict[str, str]]:
         """The red commands in `red` that gate-fix round `r` can measure on
         their failing tests alone, measured (AIWF-314): (each one's record,
         why each other one takes full runs, in `red`'s order, the logs of the
-        runs, the `test-results/` copies they left).
+        runs, the `test-results/` copies they left, the list of each command
+        whose run on the tree measured, whatever the base's came to: the
+        project takes RERUN_TESTS_ENV there, as its fixer is told).
 
         Whole, a red cost two more runs of the suite, 16 to 25 minutes in
         PilotApp, and in 5 of 36 the re-run went red on another test than the
@@ -12282,6 +12519,7 @@ class RunLoop:
         reds: dict[tuple[str, str], set[str]] = {}
         logs: dict[str, str] = {}
         copies: list[str] = []
+        lists: dict[str, str] = {}
         for where, place in (("tree", "the tree"), ("base", "the merge base")):
             if not listed:
                 break
@@ -12291,7 +12529,7 @@ class RunLoop:
                 {cmd: path for cmd, (path, _) in listed.items()}, log_path)
             logs[f"rerun_{where}"] = str(log_path)
             copies += kept
-            for cmd, (_, names) in list(listed.items()):
+            for cmd, (path, names) in list(listed.items()):
                 found, why = rerun_reds(cmd, outcomes.get(cmd), log_path,
                                         names)
                 if found is None:
@@ -12299,6 +12537,7 @@ class RunLoop:
                     full[cmd] = f"its failing tests alone on {place} {why}"
                 else:
                     reds[cmd, where] = found
+                    lists[cmd] = str(path)
         reruns = {}
         for cmd, (_, names) in listed.items():
             on = {w: reds[cmd, w] for w in ("tree", "base")}
@@ -12311,7 +12550,7 @@ class RunLoop:
         full = {cmd: full[cmd] for cmd in red if cmd in full}
         for cmd, why in full.items():
             self.log(f"[P{phase_id}] `{cmd}` measured by full runs: {why}")
-        return reruns, full, logs, copies
+        return reruns, full, logs, copies, lists
 
     def _rerun_listed(self, phase_id: str, target: ResolvedTarget,
                       merge_base: str, where: str, r: int,
@@ -12369,19 +12608,29 @@ class RunLoop:
             "plugin_version": self._plugin_version, **extra,
             "outcomes": outcomes}, log_path)
 
-    def _base_run(self, phase_id: str, target: ResolvedTarget,
+    @staticmethod
+    def _base_names(phase_id: str | None) -> tuple[str, str]:
+        """How a run on the commit before the work a red is on names whose
+        red that is and the commit: a phase gate's on the merge base, or, with
+        no phase, the sweep's on the commit before the slice
+        (`_place_sweep_red`)."""
+        return ((f"[P{phase_id}]", "the merge base") if phase_id
+                else ("[sweep]", "the commit before the slice"))
+
+    def _base_run(self, phase_id: str | None, target: ResolvedTarget,
                   merge_base: str, red: list[str], log_path: Path,
                   lists: dict[str, Path] | None = None,
                   selection: dict | None = None) -> dict[str, str]:
         """Each red `kc project` command in `red` — test or lint, the argv
-        the gate ran — run once on `merge_base`: {command: outcome}, the
-        output in `log_path`; a command in `lists` runs on the tests its file
-        there lists alone (`_rerun_listed`), and any other test over the
-        gate's `selection`, where it ran one: a path or a named test the base
-        has not got is the project's to skip. The spec check and the migration
-        check are never run there: what they check is the phase's diff, so
-        their red is the phase's. Nothing here is recorded in `gate_greens` —
-        no later gate runs on the base.
+        the gate ran — run once on `merge_base`, which for a sweep's red
+        (`phase_id` None) is the commit before the slice (`_place_sweep_red`):
+        {command: outcome}, the output in `log_path`; a command in `lists`
+        runs on the tests its file there lists alone (`_rerun_listed`), and
+        any other test over the gate's `selection`, where it ran one: a path
+        or a named test the base has not got is the project's to skip. The
+        spec check and the migration check are never run there: what they
+        check is the phase's diff, so their red is the phase's. Nothing here
+        is recorded in `gate_greens` — no later gate runs on the base.
 
         The base runs in a linked worktree of its own, added detached at
         `merge_base` (`_add_base_worktree`), set up (`_base_setup`) and
@@ -12400,6 +12649,7 @@ class RunLoop:
             return {}
         root = Path(target.git_root)
         path = self._base_worktree_path(root, phase_id)
+        label, base = self._base_names(phase_id)
         try:
             gate_rel = Path(target.gate_cwd).resolve().relative_to(
                 Path(target.work_root).resolve())
@@ -12415,19 +12665,19 @@ class RunLoop:
                 results = {cmd: self._base_cmd(cmd, path / gate_rel,
                                                merge_base, log_file, log_path,
                                                (lists or {}).get(cmd),
-                                               selection)
+                                               selection, base)
                            for cmd in cmds}
             finally:
                 self._remove_worktree(root, path)
-        self.log(f"[P{phase_id}] "
+        self.log(f"{label} "
                  + ("the failing tests alone " if lists else "")
-                 + f"on the merge base {merge_base[:12]}: "
+                 + f"on {base} {merge_base[:12]}: "
                  + "; ".join(f"`{c}` {BASE_OUTCOME_LABELS.get(o, o)}"
                              for c, o in results.items())
                  + f" ({log_path})")
         return results
 
-    def _add_base_worktree(self, phase_id: str, target: ResolvedTarget,
+    def _add_base_worktree(self, phase_id: str | None, target: ResolvedTarget,
                            merge_base: str, path: Path, cmds: list[str],
                            log_file) -> bool:
         """The merge base's worktree added at `path`, detached and locked —
@@ -12437,26 +12687,29 @@ class RunLoop:
         registration with it. False where git refuses the add: logged, and
         said in the base's log."""
         root = Path(target.git_root)
+        label, base = self._base_names(phase_id)
         if path.exists() or path.is_symlink() or any(
                 Path(w.get("worktree", "")).resolve() == path.resolve()
                 for w in self._worktrees(root)):
             self._remove_worktree(root, path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        reason = self._lock_reason(phase_id, ", its merge base's measurement")
+        reason = self._lock_reason(phase_id, (
+            ", its merge base's measurement" if phase_id else
+            f", its red measured on {base}"))
         try:
             self.git("worktree", "add", "--detach", "--lock", "--reason",
                      reason, str(path), merge_base, root=target.work_root)
         except Bailout as e:
             why = " ".join(e.details.split())[:300]
-            self.log(f"[P{phase_id}] the merge base {merge_base[:12]} not "
+            self.log(f"{label} {base} {merge_base[:12]} not "
                      f"checked out in a worktree at {path} — {why}; "
                      f"{_ticked(cmds)} not run on it")
-            log_file.write(f"=== the merge base {merge_base} could not be "
+            log_file.write(f"=== {base} {merge_base} could not be "
                            f"checked out in a worktree at {path}: {why} ===\n")
             return False
         return True
 
-    def _base_setup(self, phase_id: str, path: Path, merge_base: str,
+    def _base_setup(self, phase_id: str | None, path: Path, merge_base: str,
                     cmds: list[str], log_file, log_path: Path) -> bool:
         """`kc project setup` in the merge base's worktree at `path`, its
         output into the base's log: whether the commands go on. Bare, the
@@ -12468,7 +12721,8 @@ class RunLoop:
         (SETUP_TIMEOUT) or a setup that cannot start is logged and runs no
         command."""
         argv = ["kc", "project", "setup"]
-        log_file.write(f"=== `{' '.join(argv)}` in {path}, the merge base "
+        label, base = self._base_names(phase_id)
+        log_file.write(f"=== `{' '.join(argv)}` in {path}, {base} "
                        f"{merge_base}'s worktree ===\n")
         log_file.flush()
         try:
@@ -12486,10 +12740,10 @@ class RunLoop:
                 log_file.flush()
                 return True
             why = f"RED (exit {rc_})"
-        log_file.write(f"\n=== setup {why}: no command run on the merge base "
+        log_file.write(f"\n=== setup {why}: no command run on {base} "
                        "===\n\n")
         log_file.flush()
-        self.log(f"[P{phase_id}] `{' '.join(argv)}` {why} in the merge base "
+        self.log(f"{label} `{' '.join(argv)}` {why} in {base} "
                  f"{merge_base[:12]}'s worktree {path} (output in {log_path}); "
                  f"{_ticked(cmds)} not run on it")
         return False
@@ -12504,17 +12758,18 @@ class RunLoop:
 
     def _base_cmd(self, cmd: str, cwd: Path, merge_base: str, log_file,
                   log_path: Path, tests: Path | None = None,
-                  selection: dict | None = None) -> str:
-        """One red command's run on the merge base, from `cwd` in its
-        worktree, into the base's log: its outcome. Given `tests`, it runs on
-        the tests that file lists alone, and given `selection`, over the
-        gate's (`failed_tests_env`). kc's usage error, a
-        command that cannot start (a component the base has not got) and a
-        red that is a missing tool, a service killed for memory or a tool
-        container lost (`killed_containers`, AIWF-259) are no measurement of
-        the suite (`not_run`, `unrunnable`, `oom_killed`); a timeout is
-        `timeout`."""
-        log_file.write(f"=== `{cmd}` from {cwd}, on the merge base "
+                  selection: dict | None = None,
+                  base: str = "the merge base") -> str:
+        """One red command's run on `merge_base`, which its log names as
+        `base` does (`_base_names`), from `cwd` in its worktree, into the
+        base's log: its outcome. Given `tests`, it runs on the tests that
+        file lists alone, and given `selection`, over the gate's
+        (`failed_tests_env`). kc's usage error, a command that cannot start
+        (a component the base has not got) and a red that is a missing tool,
+        a service killed for memory or a tool container lost
+        (`killed_containers`, AIWF-259) are no measurement of the suite
+        (`not_run`, `unrunnable`, `oom_killed`); a timeout is `timeout`."""
+        log_file.write(f"=== `{cmd}` from {cwd}, on {base} "
                        f"{merge_base}"
                        + (f", the tests in {tests} alone" if tests else "")
                        + " ===\n")
@@ -12539,7 +12794,7 @@ class RunLoop:
                                                         start):
                 outcome = "oom_killed"
             _inline_kc_full_output(log_file, log_path, start)
-        log_file.write(f"\n=== on the merge base: "
+        log_file.write(f"\n=== on {base}: "
                        f"{BASE_OUTCOME_LABELS.get(outcome, outcome)} ===\n\n")
         log_file.flush()
         return outcome
@@ -12651,6 +12906,7 @@ class RunLoop:
             red_cmds=_ticked(m["red"]),
             gate_log=m["logs"].get("gate") or "(no log)",
             measurement=m["text"],
+            listing=rerun_list_line(m.get("lists") or {}, target.gate_cwd),
             phase_text=textwrap.indent(section, "  "),
             handover=textwrap.indent(handover_text(ps.get("handovers")),
                                      "  "),
@@ -14287,10 +14543,11 @@ class RunLoop:
         (`_keep_test_artifacts`, AIWF-94), and a red one re-runs once, as
         `rerun` (`_rerun_sweep_test`); lint and build are deterministic and
         do neither. A `test` row's `test_counts` is what its log counted
-        (`_test_counts`, D7), where it counted any. In a repo whose phase
-        gates select, it runs with FAILED_TESTS_ENV and nothing else of a
-        phase gate's: the whole suite, listing its reds
-        (`_note_selection_red`, AIWF-318); its re-run has not even that.
+        (`_test_counts`, D7), where it counted any. It runs with
+        FAILED_TESTS_ENV and nothing else of a phase gate's: the whole suite,
+        listing its reds, which are what its re-run runs (AIWF-314) and, in a
+        repo whose phase gates select, what goes on record
+        (`_note_selection_red`, AIWF-318).
         `component_dir` is the component's directory as kc lists it — where
         the suite's own files are looked for first.
 
@@ -14303,12 +14560,11 @@ class RunLoop:
         log_path = out_dir / f"{root.name}_{component}_{verb}.log"
         snapshot = (self._results_snapshot(root, component_dir)
                     if verb == "test" else None)
-        env = (failed_tests_env(argv, log_path) if self._gate_selects(root)
-               else None)
         t0 = time.monotonic()
         began = datetime.now(UTC)
         try:
-            outcome, tool = self._sweep_exec(argv, root, log_path, env)
+            outcome, tool = self._sweep_exec(argv, root, log_path,
+                                             failed_tests_env(argv, log_path))
         except subprocess.TimeoutExpired:
             raise Bailout(
                 "timeout",
@@ -14341,8 +14597,12 @@ class RunLoop:
             snapshot, root, component, component_dir, out_dir,
             red=outcome == "red")
         if outcome == "red" and not killed:
-            row["rerun"] = self._rerun_sweep_test(argv, root, component,
-                                                  component_dir, out_dir)
+            listed = self._rerun_sweep_listed(
+                argv, root, component, component_dir, out_dir, log_path)
+            row["rerun"] = (
+                listed if listed and listed["outcome"] == "red" else
+                self._rerun_sweep_test(argv, root, component, component_dir,
+                                       out_dir, log_path, listed))
         return row
 
     def _sweep_killed(self, name: str, since: datetime,
@@ -14380,12 +14640,26 @@ class RunLoop:
         return ("unrunnable" if tool is not None else outcome), tool
 
     def _rerun_sweep_test(self, argv: list[str], root: Path, component: str,
-                          component_dir: Path | None, out_dir: Path) -> dict:
-        """A red sweep `test` row's one re-run (AIWF-94): the same command,
-        the whole component again — `kc project test` takes no argument
-        that narrows it to the failures, and the driver never reads the
-        manifest to build one. Its outcome marks the row (`rerun_mark`);
-        the row stays red whatever it is, since a flake can be a real bug.
+                          component_dir: Path | None, out_dir: Path,
+                          red_log: Path, listed: dict | None = None) -> dict:
+        """A red sweep `test` row's re-run of the whole component (AIWF-94),
+        where its failing tests alone reproduced nothing
+        (`_rerun_sweep_listed`): the same command again, as it first ran.
+        Its outcome marks the row (`rerun_mark`); the row stays red whatever
+        it is, since a flake can be a real bug. The tests it listed as red
+        are its `reds`, null where a run that came to no green or red or a
+        project that lists none left no list. A suite can go red again on
+        another test, so they are held against the first run's
+        (`suite_runs`): those in `tests`, or, where no list ran alone, the
+        ones the run logged in `red_log` left, as `first`.
+
+        `listed` is the run of those tests in which none went red again,
+        which the record keeps beside its own: the `list`, the `tests`, and
+        as `alone` that run's `log` and `duration_s`. Such a run is never the
+        row's re-run: the red may show only with the other tests beside it,
+        and a flake settled on it could leave a tree on which the suite never
+        went green.
+
         A re-run that times out records that as its outcome and bails
         nothing — the first run's red already stands; its rc 2 is the
         driver bug it always is."""
@@ -14394,14 +14668,25 @@ class RunLoop:
         t0 = time.monotonic()
         tool = None
         try:
-            outcome, tool = self._sweep_exec(argv, root, log_path)
+            outcome, tool = self._sweep_exec(argv, root, log_path,
+                                             failed_tests_env(argv, log_path))
         except subprocess.TimeoutExpired:
             outcome = "timeout"
         duration_s = int(time.monotonic() - t0)
+        first, reds = (read_failed_tests(failed_tests_path(log, component))
+                       for log in (red_log, log_path))
+        if outcome not in ("green", "red"):
+            reds = None
         rerun = {"outcome": outcome, "log": str(log_path),
-                 "duration_s": duration_s}
+                 "duration_s": duration_s, "reds": reds}
         if tool is not None:
             rerun["tool"] = tool
+        if listed:
+            rerun.update(list=listed["list"], tests=listed["tests"],
+                         alone={"log": listed["log"],
+                                "duration_s": listed["duration_s"]})
+        elif first is not None and reds is not None:
+            rerun["first"] = first
         self.log(f"[sweep] {root.name}/{component} test → RED "
                  f"({rerun_mark({'rerun': rerun})}) after its re-run "
                  f"({duration_s}s)"
@@ -14411,6 +14696,106 @@ class RunLoop:
             snapshot, root, component, component_dir, out_dir,
             red=outcome == "red", suffix="_rerun")
         return rerun
+
+    def _rerun_sweep_listed(self, argv: list[str], root: Path, component: str,
+                            component_dir: Path | None, out_dir: Path,
+                            red_log: Path) -> dict | None:
+        """A red sweep `test` row's failing tests run alone (AIWF-314), where
+        the run logged in `red_log` listed them: the same command on the same
+        tree, given that list (`red_tests`), read as the red gate's is
+        (`rerun_reds`). None where that says nothing: no list, an empty one,
+        one over RERUN_TESTS_CAP, or a run of it that measured nothing, a
+        container's kill among the reasons. Each is logged but the missing
+        list, which is a project that reads no variable of the driver's.
+
+        Its `outcome` is `red` where one of the tests at least went red
+        again, whatever the command came to. That is the row's re-run, and
+        the whole suite does not run again: 14 whole re-runs took PilotApp
+        121 minutes. It is `green` where none did, and then, as where it is
+        None, the whole suite's re-run is the row's (`_rerun_sweep_test`).
+        Beside that one's keys it has the `list` it ran, and in `tests` each
+        `test` of it with its outcome on the `tree`; then, where a test went
+        red again, what the commit before the slice says of them
+        (`_place_sweep_red`), and where none did, each `placed` `suite_only`,
+        with no run there. It is no green of the command, whose row is
+        red."""
+        cmd = " ".join(argv)
+        name = f"{root.name}/{component} test"
+        path, names, why = red_tests(cmd, red_log, "the sweep's run")
+        if why:
+            if path is not None and path.is_file():
+                self.log(f"[sweep] {name}: its whole suite runs again: {why}")
+            return None
+        log_path = out_dir / f"{root.name}_{component}_test_rerun_tree.log"
+        snapshot = self._results_snapshot(root, component_dir)
+        t0, began = time.monotonic(), datetime.now(UTC)
+        try:
+            outcome, _ = self._sweep_exec(
+                argv, root, log_path, failed_tests_env(argv, log_path, path))
+        except subprocess.TimeoutExpired:
+            outcome = "timeout"
+        duration_s = int(time.monotonic() - t0)
+        if outcome == "red" and self._sweep_killed(name, began, log_path):
+            outcome = "oom_killed"
+        reds, why = rerun_reds(cmd, outcome, log_path, names)
+        if reds is None:
+            self.log(f"[sweep] {name}: its whole suite runs again: its "
+                     f"failing tests alone {why} ({duration_s}s, {log_path})")
+            return None
+        rerun = {"outcome": "red" if reds else "green", "log": str(log_path),
+                 "duration_s": duration_s, "list": str(path),
+                 "tests": [{"test": test,
+                            "tree": "red" if test in reds else "green"}
+                           for test in names]}
+        if not reds:
+            for test in rerun["tests"]:
+                test["placed"] = placed_test(False, False)
+            self.log(f"[sweep] {name}: its whole suite runs again: none of "
+                     f"its {len(names)} failing tests red again alone "
+                     f"({duration_s}s, {log_path})")
+            return rerun
+        rerun["artifacts"] = self._keep_test_artifacts(
+            snapshot, root, component, component_dir, out_dir, red=True,
+            suffix="_rerun_tree")
+        self._place_sweep_red(argv, root, component, out_dir, rerun)
+        self.log(f"[sweep] {name} → RED ({rerun_mark({'rerun': rerun})}) "
+                 f"after its re-run ({duration_s}s)")
+        return rerun
+
+    def _place_sweep_red(self, argv: list[str], root: Path, component: str,
+                         out_dir: Path, rerun: dict) -> None:
+        """Where the failing tests of a red sweep row belong, `rerun` its
+        re-run on them alone in which one at least went red again: the same
+        list run on the commit before the slice (`_slice_start`), in a
+        worktree of its own, as a red gate's is on the merge base
+        (`_base_run`). Each of its `tests` gets its outcome there as `base`
+        and, by the two, its `placed` (`placed_test`; `phase` is the slice's
+        work), and `rerun` a `base`: that commit's `sha`, the run's `log` and
+        its `duration_s`, the worktree's setup in it. None of them where no
+        landing in the repo is on record, or that run measured nothing: what
+        the tree said stands, and the whole suite never runs there."""
+        start = self._slice_start(root)
+        if start is None:
+            return
+        cmd = " ".join(argv)
+        log_path = out_dir / f"{root.name}_{component}_test_rerun_base.log"
+        t0 = time.monotonic()
+        outcomes = self._base_run(
+            None, ResolvedTarget(component, "project", root, argv, root),
+            start, [cmd], log_path, {cmd: Path(rerun["list"])})
+        reds, why = rerun_reds(cmd, outcomes.get(cmd), log_path,
+                               [t["test"] for t in rerun["tests"]])
+        if reds is None:
+            self.log(f"[sweep] {root.name}/{component} test: its red not "
+                     "placed: its failing tests alone on the commit before "
+                     f"the slice {why} ({log_path})")
+            return
+        for test in rerun["tests"]:
+            on_base = test["test"] in reds
+            test["base"] = "red" if on_base else "green"
+            test["placed"] = placed_test(test["tree"] == "red", on_base)
+        rerun["base"] = {"sha": start, "log": str(log_path),
+                         "duration_s": int(time.monotonic() - t0)}
 
     @staticmethod
     def _results_snapshot(root: Path, component_dir: Path | None) -> dict:
@@ -14611,16 +14996,32 @@ class RunLoop:
                 + (f" ({mark})" if mark else ""))
 
     def _kept_lines(self, row: dict) -> list[str]:
-        """A RED row's sub-lines in the sweep block: its re-run's log and
-        the copies both runs kept — none for a row recorded without them —
-        and the test-fixer's measurement where it placed the suite's red in
-        the slice (`_placed_in_slice`), or its hand-back where it took the
-        suite's red before a consult (`_fixed_first`)."""
+        """A RED row's sub-lines in the sweep block: its re-run's log — and,
+        where its failing tests ran alone, that run's, theirs on the commit
+        before the slice and what each test came to; where the whole suite
+        ran again, which tests were red in which run — and the copies
+        both runs kept, none for a row recorded without them; and the
+        test-fixer's measurement where it placed the suite's red in the slice
+        (`_placed_in_slice`), or its hand-back where it took the suite's red
+        before a consult (`_fixed_first`)."""
         rerun = row.get("rerun") or {}
         kept = [*(row.get("artifacts") or []), *(rerun.get("artifacts") or [])]
         lines = []
-        if rerun.get("log"):
+        alone = rerun.get("alone")
+        if alone:
+            lines.append(f"    - re-run, the whole suite: {rerun['log']}")
+        if rerun.get("tests"):
+            lines.append("    - re-run, the failing tests alone, as listed in "
+                         f"{rerun['list']}: {(alone or rerun)['log']}")
+            if base := rerun.get("base"):
+                lines.append("    - the same tests on the commit before the "
+                             f"slice, {base['sha'][:12]}: {base['log']}")
+            lines.append(f"    - the tests: {sweep_tests_said(rerun)}")
+        elif rerun.get("log"):
             lines.append(f"    - re-run: {rerun['log']}")
+        if runs := suite_runs(rerun):
+            lines.append("    - the whole suite's two runs: "
+                         + tests_by(runs, SWEEP_RUNS_PHRASES, "runs"))
         if kept:
             lines.append(f"    - copied: {', '.join(kept)}")
         rec = self._placed_in_slice(row) if row["verb"] == "test" else None
@@ -14683,6 +15084,12 @@ class RunLoop:
                 stance += "\n\n" + SWEEP_RERUN_NOTE.format(
                     results_name=TEST_RESULTS_NAME,
                     results_dir=TEST_RESULTS_DIR)
+            if any(o == "red" and (r.get("rerun") or {}).get("tests")
+                   for r, (o, _) in zip(sweep["results"], ruled, strict=True)):
+                stance += "\n\n" + SWEEP_LISTED_NOTE
+            if any(o == "red" and older_red(r)
+                   for r, (o, _) in zip(sweep["results"], ruled, strict=True)):
+                stance += "\n\n" + SWEEP_OLDER_NOTE
             if ruled_any:
                 stance += "\n\n" + SWEEP_RULINGS_NOTE
             if flake_any:
@@ -15250,12 +15657,18 @@ class RunLoop:
         if len(tests) > RERUN_TESTS_CAP:
             whole = failed_tests_path(Path(row["log"]), row["component"])
             listed += f" and {len(tests) - RERUN_TESTS_CAP} more, all in {whole}"
+        command = " ".join(component_gate_argv(row["component"]))
+        rerun = row.get("rerun") or {}
         return SWEEP_FIXER_PROMPT.format(
             slice_name=self.slice_name, plan_path=self.plan_path,
-            command=" ".join(component_gate_argv(row["component"])),
-            root=root, base_branch=base,
+            command=command, root=root, base_branch=base,
+            again=("its failing tests alone"
+                   if rerun.get("tests") and not rerun.get("alone")
+                   else "it"),
             evidence=textwrap.indent("\n".join(self._flake_evidence(row)),
                                      "  "),
+            measurement=sweep_measurement_line(command, row),
+            listing=self._sweep_listing(command, row),
             tests=listed,
             gates=(f"{_join(gates)} ran part of this one" if gates
                    else "none of them ran this one"),
@@ -15267,6 +15680,15 @@ class RunLoop:
                     if start else
                     FLAKE_BEFORE_UNKNOWN.format(base_branch=base)),
             verdict_path=verdict_path)
+
+    @staticmethod
+    def _sweep_listing(command: str, row: dict) -> str:
+        """RERUN_LIST_LINE for the test-fixer on a sweep `row` of `command`:
+        the list the driver's re-run of it was on, none where that ran the
+        whole suite."""
+        path = (row.get("rerun") or {}).get("list")
+        return rerun_list_line({command: path} if path else {},
+                               Path(row["repo"]))
 
     def _landed_here(self, root: Path
                      ) -> tuple[list[tuple[str, str]], list[str]]:
@@ -15444,14 +15866,17 @@ class RunLoop:
         start = self._slice_start(root)
         before = (FLAKE_BEFORE_KNOWN.format(sha=start, base_branch=base)
                   if start else FLAKE_BEFORE_UNKNOWN.format(base_branch=base))
+        command = " ".join(component_gate_argv(row["component"]))
         verdict, session = self._spawn(
             "test-fixer",
             FLAKE_FIX_PROMPT.format(
                 slice_name=self.slice_name,
                 diagnosis=diagnosis.strip() or "(the consult gave none)",
-                command=f"kc project test --project {row['component']}",
+                command=command,
                 root=root, base_branch=base, before=before,
                 evidence="\n".join(self._flake_evidence(row)),
+                measurement=sweep_measurement_line(command, row),
+                listing=self._sweep_listing(command, row),
                 verdict_path=verdict_path),
             root, verdict_path, None, r, agent="test-fixer",
             display="test-fixer")
@@ -15461,11 +15886,30 @@ class RunLoop:
     @staticmethod
     def _flake_evidence(row: dict) -> list[str]:
         """A sweep row's logs and kept files, as the test-fixer's dispatch
-        and the close-out entry list them."""
+        and the close-out entry list them, with the lists of failing tests
+        its runs left; where those tests ran alone, those runs' logs too."""
         rerun = row.get("rerun") or {}
         lines = [f"- the sweep's run: {row.get('log')}"]
+        alone = rerun.get("alone")
+
+        def listed(log: str) -> Path:
+            return failed_tests_path(Path(log), row["component"])
+
+        if rerun.get("tests") or rerun.get("first"):
+            lines.append("- the tests it listed as red: "
+                         f"{rerun.get('list') or listed(row['log'])}")
+        if alone:
+            lines.append("- those tests alone, none red again: "
+                         f"{alone['log']}")
         if rerun.get("log"):
-            lines.append(f"- its re-run ({rerun_mark(row)}): {rerun['log']}")
+            lines.append(f"- its re-run ({rerun_mark(row)}): {rerun['log']}"
+                         + (f", its reds in {listed(rerun['log'])}"
+                            if rerun.get("reds")
+                            or (rerun.get("tests") and not alone) else ""))
+        if base := rerun.get("base"):
+            lines.append("- the same tests on the commit before the slice, "
+                         f"{base['sha']}: {base['log']}, its reds in "
+                         f"{listed(base['log'])}")
         kept = [*(row.get("artifacts") or []), *(rerun.get("artifacts") or [])]
         if kept:
             lines.append(f"- copied: {', '.join(kept)}")
@@ -20142,13 +20586,15 @@ def wait_default(environ=None) -> int:
 
 
 def wait_floor(environ=None) -> int:
-    """The shortest `--for` a `wait` on a live driver takes: WAIT_DEFAULT, or
-    the default itself where the cap makes that shorter. Claude Code 2.1.354
+    """The shortest `--for` a `wait` on a live driver takes: the default
+    itself (`wait_default`), so the full wait or none. Claude Code 2.1.354
     tells a session on Opus 5.6 after a long command to "make slow commands
     finish sooner", and two stage sessions took their waits down to
     `--for 10`, over 850 calls each, every one a read of the whole
-    conversation (AIWF-312)."""
-    return min(WAIT_DEFAULT, wait_default(environ))
+    conversation (AIWF-312). The floor was nine minutes at first, which a
+    hurried session could still settle on: six waits where one does
+    (AIWF-317). No skill passes `--for`."""
+    return wait_default(environ)
 
 
 def wait_timeout_line(environ=None) -> str:

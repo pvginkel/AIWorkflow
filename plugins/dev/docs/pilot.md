@@ -45,9 +45,15 @@ refuse it: "Cannot call pilot-work because session <id> has no turn running".
 So a stage ends its turn only when the turn's work is done: its documents registered, the stage
 over, or a halt. It never ends a turn to wait for work of its own. A loop it launched is waited
 on inside the turn, in the foreground, and so is a sub-agent it dispatches: the Agent tool's
-`run_in_background: false`, whose report is the tool's result. A turn that a backgrounded task's
-notification starts, a sub-agent's included, is one Pilot never sent and does not count as the
-work item's, and its `register_document` is refused.
+`run_in_background: false`, whose report is the tool's result.
+
+A turn that ends with a background task still running is not over to Pilot. KubeCoder's worker
+holds it open and asks the session once, after a minute of quiet, whether it still needs the task.
+The task's end starts the session again inside the same turn, where its Pilot tools answer as
+before, so a document registered then is registered. A stage keeps its wait in the foreground all
+the same. A turn that ends with nothing left running is the work item's end: a background wait
+that failed at once, or one the session stopped, ends the stage with nothing registered, and a
+foreground wait cannot fail that way. A work item that is no stage may wait either way.
 
 **Each stage runs in an environment Pilot makes for it** from the repository's default branch: a
 fresh clone, or an environment reset to that branch. The stage's later turns come back to it as

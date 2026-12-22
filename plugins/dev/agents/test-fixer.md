@@ -42,7 +42,9 @@ failures the suite already found.
    handed. Red as often on the base: the red is older than the slice, and making it
    deterministic is yours. Red only on your tree, or far more often there: escalate, naming the
    tests, the two rates and the commit. A measurement you cannot make (no base named, tests
-   that will not run in the worktree) is an escalation too, never a guess. On a phase gate your
+   that will not run in the worktree) is an escalation too, never a guess. Where your dispatch
+   says how the project runs a list of tests, your repeats go that way: the listed tests alone
+   on one process, on either tree. On a phase gate your
    dispatch carries the driver's measurement. Where the project lists its failing tests, the
    driver ran those alone on the tree and on the commit before the phase, and names each test
    with where its red belongs: older than the phase, the phase's, or red only in the whole
@@ -52,7 +54,11 @@ failures the suite already found.
    does not, the red is one you could not measure. Where the project lists none, the driver ran
    the red commands whole, again on the tree and once on that commit. Red on that commit too,
    that is the comparison. Red only on the tree, it is the start, and the failing tests measured
-   alone, as above, are what can place the red before the phase.
+   alone, as above, are what can place the red before the phase. On a sweep's red your dispatch
+   may carry the driver's measurement too: the failing tests alone on the swept tree and, where
+   one went red again, on the commit before the slice. Where it places the tests it is yours to
+   take as a phase gate's is. Where it says it placed none, the measurement is still yours to
+   make.
 5. **An existing test's expectation changes only on a plan line you cite.** What a test asserts
    changes only where the slice's plan says that behaviour changed: quote the line, with its
    path, in your hand-back. On a phase gate, the code-writer's handover names each behaviour it

@@ -41,7 +41,9 @@ row that ran also lists the files it kept (`artifacts`) and the tests its log co
 runner's count, read with the labeller's `kc_test_counts`; absent where none did, and on a row
 kept before 0.10.84, when the driver began counting them, t17-labeller-2.md D7), and a red one its single re-run
 (`rerun`: `outcome` — `green`, `red`, `nothing_ran`, `unrunnable` or `timeout` — `log`,
-`duration_s`, `artifacts`), which marks it reproduced or flaky and never changes its outcome; a
+`duration_s`, `artifacts`, for one of the whole suite the `reds` it listed, and where its failing
+tests ran alone what they came to, below),
+which marks it reproduced or flaky and never changes its outcome; a
 red one a container's death explains has `killed` instead of a re-run (`name`, `kind` — `service`
 or `tool` — and `memoryLimit`, null for a tool, AIWF-259) — the
 sweep's own `outcome` (red on any red row, else green on any green row, else `nothing_ran`) and
@@ -229,8 +231,9 @@ phase's next code-writer prompt, and cleared once that session returns; one a te
 `changed`, each `behaviour` with its `plan_line`, and `breaks`, each `test` with its `behaviour`, or
 `null` for a round that gave none or one off that shape — what the test-fixer reads), `measurements`
 (one per gate-fix round the driver measured: its `round`, the `red` commands, `reruns` and
-`full_runs`, which of them each measured (below), each one's outcome on the `regate` and on the
-`base` where it ran whole again there, `base_sha`, the `logs` of the `gate`, the `regate` and the
+`full_runs`, which of them each measured (below), `lists`, the file of failing tests of each
+command whose run of it on the tree measured (absent where none did, and before 0.10.165), each
+one's outcome on the `regate` and on the `base` where it ran whole again there, `base_sha`, the `logs` of the `gate`, the `regate` and the
 `base` (null for one that did not run) and, where failing tests ran alone, `rerun_tree` and
 `rerun_base`, whether the red is `older` than the phase, the `text` the fixer and the executor round
 read, the `test-results/` copies of the red gate and of the measurement's runs on the tree as
@@ -259,6 +262,20 @@ A measurement's `reruns` holds each red command measured on its failing tests al
 listed: the `test` as the project named it, `red` or `green` on the `tree` and on the `base`, and
 its own `placed`. `full_runs` holds each other red command with the reason it was measured by full
 runs. Neither key is on a measurement from before 0.10.162, when full runs measured every red.
+
+A sweep row whose failing tests ran alone has in its `rerun`, beside the other keys, the `list` that
+run was given, the file the row's run listed them in, and `tests`, one entry per test as above, with
+its outcome on the `tree`. Where one of them went red again, that run is the `rerun`, its `outcome`
+`red`. Where they then ran on the commit before the slice too, each test has its outcome there as
+`base` and its own `placed` (`phase` is the slice's work, no one phase's), and the `rerun` a `base`
+of its own: that commit's `sha`, the run's `log` and its `duration_s`. Where none went red again,
+each is `placed` `suite_only`, the `rerun`'s `outcome`, `log`, `duration_s` and `artifacts` are the
+whole suite's that ran after them, and `alone` holds their own run's `log` and `duration_s`. A
+`rerun` without `tests` was of the whole suite alone, as every one was before 0.10.165.
+
+A `rerun` of the whole suite has as `reds` the tests it listed, null where it left no list or came
+to no green or red, and absent before 0.10.165. Where no list ran alone and both whole runs left
+one, `first` holds the tests the row's own run listed, which `tests` names otherwise.
 
 A phase record from before 0.10.145 may also hold its own review's keys — `review_rounds`,
 `reviewed_head`, `reviewed_base`, `review_question`, `operator_question`, `run_action`, `funded`,
@@ -333,8 +350,10 @@ the slice root for the consult/test/doc stages, the wrap-up (`wrap_up_result.jso
 `wrap_up_gate_r<N>.log`) and the fixes pass (`fixes_result.json`, `fixes_gate_r<N>.log`,
 `fixes_doc_gate_r<N>.log`); the run-start `kc project setup` logs under `<slice>/setup/` (one
 `<repo>.log` per Target repo, rewritten at every start); the loop-tail sweep's logs live under
-`<slice>/sweeps/r<N>/`; the doc phase's diff files under `<slice>/doc_phase/` (one `<repo>.diff`
-per repo a phase merged or committed into, a section per merged phase over its `landed` range and
+`<slice>/sweeps/r<N>/`, a red test row's whole re-run as `<Repo>_<component>_test_rerun.log`, the
+runs of its failing tests alone as `…_test_rerun_tree.log` and, on the commit before the slice,
+`…_test_rerun_base.log`, each beside its list of failing tests as a gate's is; the doc phase's diff
+files under `<slice>/doc_phase/` (one `<repo>.diff` per repo a phase merged or committed into, a section per merged phase over its `landed` range and
 one per commit its `Review:` ledger gained past `review_set_start`, rewritten at
 every doc-writer dispatch — git's answer written down, not an agent's copy, with every `kind:
 Secret`'s data lines stubbed; the folder's own `.gitignore`, `*`, keeps it out of any `git add -A`
@@ -542,8 +561,8 @@ foreground: by default a minute under the Bash tool's cap on a foreground call,
 `BASH_MAX_TIMEOUT_MS`, which the host's settings put in the session's environment, and at most
 3300 s; 540 s, inside the tool's own ten minutes, where no cap is set. Each return costs the
 session a model call, so the call is as long as the cap lets it be. While the driver runs, a
-`--for` under 540 s, or under the default where that is shorter, is refused with exit 2 and the
-`next:` wait to run instead. The stage's session waits
+`--for` under that default is refused with exit 2 and the `next:` wait to run instead: the full
+wait or none. The stage's session waits
 inside its turn, since a turn's end is the work item's ([pilot.md](pilot.md) § A turn's end is
 the run's end). It is a signal, not a report, and answers **0** the run ended (`ended: exit
 <n>`, then for a halt where it stopped, for a bail its `reason:`, the `document:` to register

@@ -4803,8 +4803,11 @@ class ListingLoop(KcExitLoop):
     def _runs(self, where, argv, cwd, log_file, env):
         self.envs.append((list(argv), env))
         assert self._outside() == self.outside
-        if argv[:3] != ["kc", "project", "test"] or self._sweeping:
+        if argv[:3] != ["kc", "project", "test"]:
             assert not env, f"{argv} was given {env}"
+            return None
+        if self._sweeping:
+            assert list(env or ()) == [run_loop.FAILED_TESTS_ENV], env
             return None
         env = env or {}
         given = env.get(run_loop.RERUN_TESTS_ENV)
@@ -5443,18 +5446,23 @@ SELECTION_ENVS = (run_loop.CHANGED_FILES_ENV, run_loop.NAMED_TESTS_ENV)
 
 class SelectingLoop(ListingLoop):
     """ListingLoop whose sweep's suites are scripted too, under (component,
-    "sweep") and, for the red one's re-run, (component, "sweep again"), and
+    "sweep") and, for the red one's re-run, (component, "sweep alone"), its
+    failing tests alone, (component, "sweep base"), those on the commit
+    before the slice, and (component, "sweep again"), the whole suite; and
     which reads the selection's variables. `selections` is every `kc project
     test` in order: (component, where, the paths and the names its two files
     held as it ran — None where it was given neither). `kc_envs` is every kc
     command with the variables it ran with, the gate's and the sweep's, and
-    `swept_envs` the sweep's tests: (its repo's name, component, them)."""
+    `swept_envs` the sweep's tests: (its repo's name, component, them).
+    `swept_lists` is every list the sweep ran alone: (component, where, the
+    tests it was given)."""
 
     def __init__(self, slice_dir, script, **kw):
         super().__init__(slice_dir, script, **kw)
         self.selections = []
         self.kc_envs = []
         self.swept_envs = []
+        self.swept_lists = []
 
     def _runs(self, where, argv, cwd, log_file, env):
         self.kc_envs.append((list(argv), env))
@@ -5466,14 +5474,25 @@ class SelectingLoop(ListingLoop):
         assert files[0] is None or run_loop.RERUN_TESTS_ENV not in given
         component = argv[4] if len(argv) > 3 else None
         if self._sweeping:
-            again = log_file.name.endswith("_rerun.log")
-            where = "sweep again" if again else "sweep"
+            alone = given.get(run_loop.RERUN_TESTS_ENV)
+            where = ("sweep base" if where == "base" else
+                     "sweep alone" if alone else
+                     "sweep again" if log_file.name.endswith("_rerun.log")
+                     else "sweep")
+            assert bool(alone) is (where in ("sweep base", "sweep alone"))
+            assert given
             self.swept_envs.append((Path(cwd).name, component, env))
+            if alone:
+                self.swept_lists.append((
+                    component, where, Path(alone).read_text().split("\n")[:-1]))
+            listed = given.get(run_loop.FAILED_TESTS_ENV)
+            assert not listed or not Path(listed).exists()
             steps = self.suites.get((component, where)) or []
-            rc_, names = steps.pop(0) if steps else (0, [])
-            if given and names is not None:
-                Path(given[run_loop.FAILED_TESTS_ENV]).write_text(
-                    "".join(f"{n}\n" for n in names))
+            step = steps.pop(0) if steps else (0, [])
+            rc_, names = step() if callable(step) else step
+            if listed and names is not None:
+                Path(listed).write_text("".join(f"{n}\n" for n in names))
+            log_file.write(f"{' '.join(argv)} ({where}): exit {rc_}\n")
         else:
             rc_ = super()._runs(where, argv, cwd, log_file, given)
             where = self.test_runs[-1][1]
@@ -5523,7 +5542,8 @@ def test_the_gate_hint_of_a_repo_that_selects_asks_for_the_tests():
 def test_a_gate_that_selects_nothing_is_as_it_was():
     """The switch off, unstated or stated: no variable, no file, no state key
     and no log line of a selection, whatever the writer's verdict names, over
-    a red measured whole and a red sweep; and a gate's green is the sweep's."""
+    a red measured whole and a red sweep, which lists its reds and runs them
+    alone as in any repo; and a gate's green is the sweep's."""
     off = rc() + "\n[phase_gate]\nselection = false\n"
     logs = []
     for config in (rc(), off):
@@ -5544,13 +5564,15 @@ def test_a_gate_that_selects_nothing_is_as_it_was():
                     ("frontend", "gate"), ("frontend", "whole base"),
                     ("frontend", "gate"),
                     ("root", "sweep"), ("worker", "sweep"),
-                    ("worker", "sweep again")]
+                    ("worker", "sweep alone"), ("worker", "sweep again")]
                 assert not any(selected for *_, selected in r.selections)
-                allowed = {run_loop.FAILED_TESTS_ENV}
-                assert all(set(env or ()) <= allowed for _, env in r.kc_envs)
+                listing = {run_loop.FAILED_TESTS_ENV}
+                alone = {*listing, run_loop.RERUN_TESTS_ENV}
+                assert all(set(env or ()) <= alone for _, env in r.kc_envs)
                 assert not any(env for argv, env in r.kc_envs
                                if argv[2] != "test")
-                assert [bool(env) for *_, env in r.swept_envs] == [False] * 3
+                assert [set(env) for *_, env in r.swept_envs] == [
+                    listing, listing, alone, listing]
                 state = load_state(slice_dir)
                 text = json.dumps(state)
                 for key in ("gate_selection", "named_tests",
@@ -5558,7 +5580,6 @@ def test_a_gate_that_selects_nothing_is_as_it_was():
                     assert key not in text, key
                 assert not [p for p in slice_dir.rglob("*") if p.name.endswith(
                     ("_changed-files.txt", "_named-tests.txt"))]
-                assert not list((slice_dir / "sweeps").rglob("*failed-tests*"))
                 log = (slice_dir / "log.txt").read_text()
                 assert "selection" not in log and "named no tests" not in log
                 [m] = state["phases"]["1"]["measurements"]
@@ -5857,16 +5878,16 @@ def test_the_switch_is_the_gates_own_trees():
                                       *TAIL], repo_root=repo)
         assert run_to_exit(r) == 0 and not r.script
         assert r.selections[0] == (None, "gate", None)
-        # and the sweep has the tests of the one that selects list their reds
-        assert {(where, bool(env)) for where, _, env in r.swept_envs} == {
-            ("repo", True), ("Sib", False)}
+        # the sweep has the tests of both list their reds
+        assert {(where, *env) for where, _, env in r.swept_envs} == {
+            ("repo", "DEV_FAILED_TESTS"), ("Sib", "DEV_FAILED_TESTS")}
 
 
 def test_a_red_sweep_after_gates_that_selected_is_on_record():
     """The command, its tests, the gates that ran it over a selection and its
-    re-run's outcome; the re-run, the row and the marks as ever. A suite no
-    phase gate ran says so, one that lists nothing has no tests, and a sweep
-    again adds to the record."""
+    re-run's outcome, which is its failing tests' alone where it listed any. A
+    suite no phase gate ran says so, one that lists nothing has no tests, and
+    a sweep again adds to the record."""
     touched = ["frontend/a.ts", "backend/b.py"]
     front, back, worker = (" ".join(component_argv(c)) for c in (
         "frontend", "backend", "worker"))
@@ -5875,7 +5896,7 @@ def test_a_red_sweep_after_gates_that_selected_is_on_record():
             tmp, [V["exec_done"], FIXER_ISSUES, *RED_TAIL], touched,
             target="frontend", components=split_components, suites={
                 ("frontend", "sweep"): [(1, [T_RACE, T_SORT])],
-                ("frontend", "sweep again"): [(1, [T_RACE])],
+                ("frontend", "sweep alone"): [(1, [T_RACE])],
                 ("backend", "sweep"): [(1, None)],
                 ("worker", "sweep"): [(1, [T_OLD])]},
             sweep_rcs={("root", "lint"): 1})
@@ -5890,13 +5911,19 @@ def test_a_red_sweep_after_gates_that_selected_is_on_record():
              "gates": ["P1 gate r1"], "rerun": "green"},
             {"sweep": 1, "repo": repo, "cmd": worker, "tests": [T_OLD],
              "gates": [], "rerun": "green"}]
-        # the first run lists its reds beside its log and is given no more;
-        # the re-run is the one it always was
+        # the first run lists its reds beside its log and is given no more,
+        # and so does the whole re-run of a suite that listed none
         sweeps = slice_dir / "sweeps" / "r1"
-        runs = [env for argv, env in r.kc_envs[2:]
-                if argv == component_argv("frontend")]
-        assert runs == [{"DEV_FAILED_TESTS": str(
-            sweeps / "repo_frontend_test_frontend_failed-tests.txt")}, None]
+        first = [next(env for argv, env in r.kc_envs[4:]
+                      if argv == component_argv(c))
+                 for c in ("frontend", "backend")]
+        assert first == [{"DEV_FAILED_TESTS": str(
+            sweeps / f"repo_{c}_test_{c}_failed-tests.txt")}
+            for c in ("frontend", "backend")]
+        assert [env for argv, env in r.kc_envs[4:]
+                if argv == component_argv("backend")][1:] == [
+            {"DEV_FAILED_TESTS": str(sweeps / "repo_backend_test_rerun_"
+                                              "backend_failed-tests.txt")}]
         assert not [env for argv, env in r.kc_envs if argv[2] != "test" and env]
         row = sweep_row(load_state(slice_dir)["gate_sweep"], "frontend")
         assert row["outcome"] == "red" and row["rerun"]["outcome"] == "red"
@@ -5938,7 +5965,10 @@ def test_a_sweep_row_that_is_no_test_gone_red_is_not_on_record():
 # suite per run, and what it hands back is the consult's as before.
 
 SWEEP_RED = {(PROJECT, "sweep"): [(1, [T_SORT])],
-             (PROJECT, "sweep again"): [(1, None)]}
+             (PROJECT, "sweep alone"): [(1, [T_SORT])]}
+# its re-run's mark, once the commit before the slice placed it
+SWEEP_RED_MARK = ("reproduced, the failing tests alone: 1 of 1 red again; 1 "
+                  "the slice's")
 
 
 def sweep_fix(sha="f1" * 20, head="fixer1", repo=None):
@@ -6049,9 +6079,21 @@ def test_the_sweeps_fixer_is_told_the_red_and_what_the_slice_changed():
             "test suite, and you take it first, before the completion "
             f"consult. The plan: {slice_dir / 'plan.md'}.")
         assert f"- `{APP_TEST}`, run in {repo} on main, went red" in text
-        assert (f"  - the sweep's run: {sweeps / f'repo_{PROJECT}_test.log'}\n"
-                "  - its re-run (reproduced): "
-                f"{sweeps / f'repo_{PROJECT}_test_rerun.log'}\n") in prompt
+        listed = sweeps / f"repo_{PROJECT}_test_{PROJECT}_failed-tests.txt"
+        alone, before = (sweeps / f"repo_{PROJECT}_test_rerun_{where}"
+                         for where in ("tree", "base"))
+        assert ("What the two runs left, copied before anything else ran:\n"
+                f"  - the sweep's run: {sweeps / f'repo_{PROJECT}_test.log'}\n"
+                f"  - the tests it listed as red: {listed}\n"
+                f"  - its re-run ({SWEEP_RED_MARK}): {alone}.log, its reds in "
+                f"{alone}_{PROJECT}_failed-tests.txt\n"
+                "  - the same tests on the commit before the slice, base123: "
+                f"{before}.log, its reds in "
+                f"{before}_{PROJECT}_failed-tests.txt\n"
+                "- The driver's measurement: ") in prompt.replace(
+                    "What the two\n  runs", "What the two runs")
+        assert ("red again when the driver ran its failing tests alone once "
+                "more on the same tree.") in text
         assert f"The tests the sweep's run listed as red: `{T_SORT}`." in text
         assert ("ran a selection of the project's tests, never its whole "
                 "suites: P1 gate r1 ran part of this one. So this sweep is "
@@ -6181,7 +6223,8 @@ def test_a_red_the_sweeps_fixer_does_not_settle_goes_to_the_consult():
             assert ("leaves no commit (their tip was fixer2)" in (
                 slice_dir / "log.txt").read_text()) is bool(taken)
             consult = next(p for role, p in r.prompts if role == "consult")
-            assert (f"  - {PROJECT} test → RED (reproduced) — ") in consult
+            assert (f"  - {PROJECT} test → RED ({SWEEP_RED_MARK}) — ") \
+                in consult
             assert ("    - the test-fixer had its round on this suite, at "
                     f"gate sweep r1 (r1, "
                     f"{slice_dir / 'test_fixer_result_r1.json'}): `issues` — "
@@ -6296,9 +6339,9 @@ def test_a_suite_red_again_after_its_fix_goes_to_the_consult_and_another_has_its
                   *RED_TAIL],
             target="frontend", components=split_components, suites={
                 ("frontend", "sweep"): [(1, [T_SORT]), (1, [T_RACE])],
-                ("frontend", "sweep again"): [(1, None), (1, None)],
+                ("frontend", "sweep alone"): [(1, [T_SORT]), (1, [T_RACE])],
                 ("backend", "sweep"): [(0, []), (1, [T_OLD])],
-                ("backend", "sweep again"): [(1, None)]},
+                ("backend", "sweep alone"): [(1, [T_OLD])]},
             touched=["frontend/a.ts"], tree=None)
         assert code == 0 and not r.script
         state = load_state(slice_dir)
@@ -6325,7 +6368,7 @@ def test_two_reds_of_one_sweep_have_a_round_each_and_one_sweep_after_them():
             target="frontend", components=split_components, suites={
                 (name, where): [(1, [T_SORT])]
                 for name in ("frontend", "backend")
-                for where in ("sweep", "sweep again")},
+                for where in ("sweep", "sweep alone")},
             touched=["frontend/a.ts"])
         assert code == 0 and not r.script
         state = load_state(slice_dir)
@@ -6368,7 +6411,7 @@ def test_a_flaky_red_where_the_gates_select_goes_to_the_consult_and_its_flake():
             tmp, [V["exec_done"], FLAKE, sweep_fix(), V["review_signoff"],
                   V["test_clean"], V["doc_done"]],
             suites={(PROJECT, "sweep"): [(1, [T_RACE])],
-                    (PROJECT, "sweep again"): [(0, None)]})
+                    (PROJECT, "sweep alone"): [(0, [])]})
         assert code == 0 and not r.script
         state = load_state(slice_dir)
         assert sweep_fixer_records(state) == []
@@ -7645,6 +7688,706 @@ def test_executor_question_bails_as_operator_question():
         assert bail["reason"] == "operator_question"
         assert bail["question"] is True
         assert "which auth scheme?" in bail["details"]
+
+
+# -- a red suite of the sweep, on its failing tests alone (AIWF-314) ----------
+#
+# A red sweep test row was re-run whole, 14 times and 121 minutes in PilotApp.
+# Where its run lists the tests that went red, those run alone, on the swept
+# tree and, where one goes red again, on the commit before the slice. Where
+# none does, the red may be the whole suite's alone, which then runs again.
+
+def suite_steps(sweep, alone=(), base=(), again=(), component=PROJECT):
+    """SelectingLoop's `suites` for one suite of the sweep."""
+    return {(component, "sweep"): [sweep], (component, "sweep alone"): [*alone],
+            (component, "sweep base"): [*base],
+            (component, "sweep again"): [*again]}
+
+
+def swept(tmp, suites, landed=True, components=None, loop=SelectingLoop,
+          config=None, **kw):
+    """One gate sweep outside a run, over a slice whose one phase merged
+    base123..abc123, or left no range on record: (the slice's folder, the
+    loop, its sweep's record, what it announced)."""
+    slice_dir, repo = make_slice(tmp, config=config)
+    r = loop(slice_dir, [], repo_root=repo, suites=suites, **kw)
+    r.state["phases"] = {"1": {
+        "status": "merged", "target": PROJECT,
+        **(landed_in(repo, "base123", "abc123") if landed else {})}}
+    with patched(run_loop, WORKTREE_ROOT=r.worktree_root), tree_is(TREE):
+        sweep, out = run_sweep(r, repo, components)
+    return slice_dir, r, sweep, out
+
+
+def sweep_block_of(r, sweep):
+    return r._sweep_block(sweep, "GREEN-STANCE", "RED-STANCE")
+
+
+def sweep_base_tree(loop):
+    return loop.worktree_root / "repo" / "074-sweep-base"
+
+
+def test_a_red_suite_of_the_sweep_runs_its_failing_tests_alone():
+    """In a repo whose gates select nothing: the suite whole once, its red
+    test alone on the same tree, then on the commit before the slice in a
+    worktree of the sweep's own. The row says what ran and where the red
+    belongs, and no run of the list is a green of the command."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, r, sweep, out = swept(tmp, suite_steps(
+            (1, [T_SORT]), alone=[(1, [T_SORT, "a test it was not given"])]))
+        runs = [s[:2] for s in r.selections]
+        assert runs == [(PROJECT, "sweep"), (PROJECT, "sweep alone"),
+                        (PROJECT, "sweep base")], "never whole again"
+        assert r.swept_lists == [(PROJECT, "sweep alone", [T_SORT]),
+                                 (PROJECT, "sweep base", [T_SORT])]
+        out_dir = slice_dir / "sweeps" / "r1"
+        listed, tree_list, base_list = (
+            str(out_dir / f"repo_{PROJECT}_test{of}_{PROJECT}_failed-tests.txt")
+            for of in ("", "_rerun_tree", "_rerun_base"))
+        assert [env for *_, env in r.swept_envs] == [
+            {"DEV_FAILED_TESTS": listed},
+            {"DEV_FAILED_TESTS": tree_list, "DEV_RERUN_TESTS": listed},
+            {"DEV_FAILED_TESTS": base_list, "DEV_RERUN_TESTS": listed}]
+        row = sweep_row(sweep, PROJECT)
+        assert row["outcome"] == "red" and sweep["outcome"] == "red"
+        tree_log, base_log = (out_dir / f"repo_{PROJECT}_test_rerun_{w}.log"
+                              for w in ("tree", "base"))
+        rerun = row["rerun"]
+        assert isinstance(rerun.pop("duration_s"), int)
+        assert isinstance(rerun["base"].pop("duration_s"), int)
+        assert rerun == {
+            "outcome": "red", "log": str(tree_log), "artifacts": [],
+            "list": listed, "tests": [
+                {"test": T_SORT, "tree": "red", "base": "green",
+                 "placed": "phase"}],
+            "base": {"sha": "base123", "log": str(base_log)}}
+        rerun["duration_s"] = 0
+        assert "(sweep alone): exit 1" in tree_log.read_text()
+        assert "(sweep base): exit 0" in base_log.read_text()
+        assert not (out_dir / f"repo_{PROJECT}_test_rerun.log").exists()
+        # the base in a worktree of its own, set up and removed after
+        work = sweep_base_tree(r)
+        assert r.base_runs == [(component_argv(PROJECT), work)]
+        assert r.base_setups == [(["kc", "project", "setup"], work)]
+        [(root, add)] = [c for c in r.fake_git.mutations("worktree")
+                         if c[1][1] == "add"]
+        assert root == r.repo_root and add[-2:] == (str(work), "base123")
+        [reason] = r.fake_git.lock_reasons
+        assert reason.startswith("slice 074 sweep, its red measured on the "
+                                 "commit before the slice: ")
+        assert not work.exists() and not r.fake_git.worktrees
+        assert (f"=== `{APP_TEST}` from {work}, on the commit before the slice "
+                f"base123, the tests in {listed} alone ===\n") \
+            in base_log.read_text()
+        # no green of the suite: another sweep of the tree runs it whole
+        assert {g["verb"] for g in r.state["gate_greens"]} == {"lint", "build"}
+        # what the operator, the log and a dispatch read
+        assert f"RED (repo/{PROJECT} test (reproduced, 1 of 1 failing tests " \
+               "alone))" in out
+        log = (slice_dir / "log.txt").read_text()
+        assert (f"[sweep] the failing tests alone on the commit before the "
+                f"slice base123: `{APP_TEST}` GREEN ({base_log})\n") in log
+        assert (f"[sweep] repo/{PROJECT} test → RED ({SWEEP_RED_MARK}) after "
+                "its re-run (") in log
+        assert "whole suite runs again" not in log
+        block = sweep_block_of(r, sweep)
+        assert (f"  - {PROJECT} test → RED ({SWEEP_RED_MARK}) — {row['log']}\n"
+                f"    - re-run, the failing tests alone, as listed in {listed}"
+                f": {tree_log}\n"
+                "    - the same tests on the commit before the slice, base123: "
+                f"{base_log}\n"
+                f"    - the tests: `{T_SORT}` red on the tree and green on "
+                "that commit: the slice's red (a test the slice added has no "
+                "run there to compare, and is the slice's by that alone)\n"
+                ) in block
+        assert run_loop.SWEEP_LISTED_NOTE in block
+        assert run_loop.SWEEP_OLDER_NOTE not in block
+        assert r._flake_rows(sweep) == [row], "`flake` offered as before"
+
+
+def test_a_red_no_test_shows_alone_has_the_whole_suites_re_run():
+    """None of the listed tests red again: the whole suite runs again, listing
+    its reds, and its outcome is the row's, flaky, reproduced or none. What
+    the tests came to alone and which were red again in the suite is kept
+    beside it, and nothing runs on the commit before the slice."""
+    def times_out(listed=None):
+        if listed:
+            Path(listed).write_text(f"{T_RACE}\n")
+        raise subprocess.TimeoutExpired("kc", run_loop.GATE_TIMEOUT)
+
+    flaky, reproduced = ("flaky: passed on re-run",
+                         "reproduced in the whole suite")
+    both = "    - the whole suite's two runs: "
+    for again, outcome, reds, mark, short, runs in (
+            ((0, []), "green", [], flaky, "flaky", None),
+            ((0, None), "green", None, flaky, "flaky", None),
+            # one that passed on its retry is listed, and the suite green
+            ((0, [T_SORT]), "green", [T_SORT],
+             flaky + ", 1 of 2 tests red again", "flaky",
+             f"`{T_SORT}` red in both whole runs; `{T_RACE}` red in the first "
+             "only"),
+            ((1, [T_OLD, T_RACE]), "red", [T_OLD, T_RACE],
+             reproduced + ", 1 of 2 tests red again, 1 new", "reproduced",
+             f"`{T_RACE}` red in both whole runs; `{T_SORT}` red in the first "
+             f"only; `{T_OLD}` red in the re-run only"),
+            ((1, [T_SORT, T_RACE]), "red", [T_SORT, T_RACE],
+             reproduced + ", 2 of 2 tests red again", "reproduced",
+             f"`{T_RACE}`, `{T_SORT}` red in both whole runs"),
+            # the suite's outcome is the command's, whatever it listed
+            ((1, []), "red", [], reproduced + ", 0 of 2 tests red again",
+             "reproduced", f"`{T_RACE}`, `{T_SORT}` red in the first only"),
+            ((1, None), "red", None, reproduced, "reproduced", None),
+            (times_out, "timeout", None, "re-run timed out",
+             "re-run timed out", None)):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, r, sweep, out = swept(tmp, suite_steps(
+                (1, [T_RACE, T_SORT]), alone=[(0, [])], again=[again]),
+                config=SELECTING_RC)
+            assert r.swept_lists == [
+                (PROJECT, "sweep alone", [T_RACE, T_SORT])]
+            assert r.base_runs == r.base_setups == []
+            out_dir = slice_dir / "sweeps" / "r1"
+            listed, again_list = (
+                out_dir / f"repo_{PROJECT}_test{of}_{PROJECT}_failed-tests.txt"
+                for of in ("", "_rerun"))
+            assert len(r.swept_envs) == 3
+            assert r.swept_envs[-1][2] == {"DEV_FAILED_TESTS": str(again_list)}
+            whole, alone = (out_dir / f"repo_{PROJECT}_test_rerun{of}.log"
+                            for of in ("", "_tree"))
+            row = sweep_row(sweep, PROJECT)
+            assert row["outcome"] == "red"
+            assert row["rerun"] == {
+                "outcome": outcome, "log": str(whole), "duration_s": 0,
+                "reds": reds, "artifacts": [], "list": str(listed),
+                "tests": [{"test": name, "tree": "green",
+                           "placed": "suite_only"}
+                          for name in (T_RACE, T_SORT)],
+                "alone": {"log": str(alone), "duration_s": 0}}
+            block = sweep_block_of(r, sweep)
+            assert (f"  - {PROJECT} test → RED ({mark}; the failing tests "
+                    f"alone: 0 of 2 red again) — {row['log']}\n"
+                    f"    - re-run, the whole suite: {whole}\n"
+                    "    - re-run, the failing tests alone, as listed in "
+                    f"{listed}: {alone}\n"
+                    f"    - the tests: `{T_RACE}`, `{T_SORT}` green alone\n"
+                    + (f"{both}{runs}\n" if runs else "")) in block, mark
+            assert (both in block) is bool(runs)
+            assert run_loop.SWEEP_LISTED_NOTE in block
+            assert run_loop.SWEEP_OLDER_NOTE not in block
+            assert (f"(repo/{PROJECT} test ({short}, 0 of 2 failing tests "
+                    "alone))") in out
+            log = (slice_dir / "log.txt").read_text()
+            assert (f"[sweep] repo/{PROJECT} test: its whole suite runs again: "
+                    "none of its 2 failing tests red again alone (0s, "
+                    f"{alone})\n") in log
+            assert (f"[sweep] repo/{PROJECT} test → RED ({mark}; the failing "
+                    "tests alone: 0 of 2 red again) after its re-run (") in log
+            # what the whole re-run came to is what everything after reads
+            assert r._flake_rows(sweep) == [row]
+            assert r._fixer_takes(row, "red") is (outcome == "red")
+            assert r.state["selection_reds"][0]["rerun"] == outcome
+            # the tests' green is not the suite's: no gate may take it
+            assert {g["verb"] for g in r.state["gate_greens"]} == {"lint",
+                                                                  "build"}
+    # a list a run left before it was stopped is no run's reds
+    with tempfile.TemporaryDirectory() as tmp:
+        listed = (Path(tmp) / "specs" / "slices" / "074_test_slice" / "sweeps"
+                  / "r1" / f"repo_{PROJECT}_test_rerun_{PROJECT}_"
+                           "failed-tests.txt")
+        _, _, sweep, _ = swept(tmp, suite_steps(
+            (1, [T_RACE]), alone=[(0, [])],
+            again=[lambda: times_out(listed)]))
+        assert listed.read_text() == f"{T_RACE}\n"
+        assert sweep_row(sweep, PROJECT)["rerun"]["reds"] is None
+
+
+def test_a_red_of_the_whole_suite_alone_goes_to_the_test_fixer_first():
+    """Reproduced by the whole re-run, in a repo whose gates select: the
+    fixer before any consult, told that the tests pass alone."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, r, code = selecting_run(
+            tmp, [V["exec_done"], sweep_fix(), V["review_signoff"], *TAIL],
+            suites=suite_steps((1, [T_RACE]), again=[(1, [T_RACE])]))
+        assert code == 0 and not r.script
+        assert [role for role, *_ in r.spawned][:3] == [
+            "code-writer", "test-fixer", "code-reviewer"]
+        assert load_state(slice_dir)["selection_reds"][0]["fixer"] == "clean"
+        prompt = flat(fixer_prompt(r))
+        assert "red again when the driver ran it once more on the same" \
+            in prompt
+        assert flat(f"`{T_RACE}` green alone.") in prompt
+        assert flat(run_loop.SWEEP_SUITE_ONLY.format(tests=f"`{T_RACE}`")) \
+            in prompt
+
+
+def test_a_list_the_sweep_cannot_run_alone_takes_the_whole_re_run():
+    """No list, an empty one, one over the cap, and a run of the list that
+    measured nothing, a container's kill and a missing tool among them: the
+    whole suite again as ever, listing its reds, the reason logged but for a
+    project that lists nothing. A project whose re-run lists none has the
+    marks and the lines it always had."""
+    cap = run_loop.RERUN_TESTS_CAP
+    many = [f"t{n}" for n in range(cap + 1)]
+    red = (1, [T_SORT])
+
+    def times_out():
+        raise subprocess.TimeoutExpired("kc", run_loop.GATE_TIMEOUT)
+
+    class Prints(SelectingLoop):
+        says = ""
+
+        def _runs(self, where, argv, cwd, log_file, env):
+            rc_ = super()._runs(where, argv, cwd, log_file, env)
+            if env and run_loop.RERUN_TESTS_ENV in env:
+                log_file.write(self.says)
+            return rc_
+
+    alone = "its failing tests alone "
+    for first, listed, says, why in (
+            ((1, None), None, "", None),
+            ((1, []), None, "", "the sweep's run went red with an empty "
+                                "DEV_FAILED_TESTS list"),
+            ((1, many), None, "",
+             f"{cap + 1} tests went red, over the cap of {cap}"),
+            (red, times_out, "", alone + "came to no result: timed out ("),
+            (red, (1, None), "", alone + "left no DEV_FAILED_TESTS list ("),
+            (red, (0, None), "", alone + "left no DEV_FAILED_TESTS list ("),
+            (red, (1, [T_OLD]), "", alone + "went red on none of them ("),
+            (red, (3, None), "", alone + "came to no result: nothing ran ("),
+            (red, red, LOST_LINE,
+             alone + "came to no result: cut short by a service killed for "
+                     "memory or a tool container lost ("),
+            (red, red, CEXEC_MISSING,
+             alone + "came to no result: unrunnable (tool missing) (")):
+        for rc_, mark in ((1, "reproduced"), (0, "flaky: passed on re-run")):
+            with tempfile.TemporaryDirectory() as tmp, \
+                    patched(Prints, says=says):
+                slice_dir, r, sweep, out = swept(
+                    tmp, suite_steps(first, alone=[listed] if listed else (),
+                                     again=[(rc_, None)]), loop=Prints)
+                assert [where for _, where, _ in r.swept_lists] == (
+                    ["sweep alone"] if listed else []), why
+                assert r.selections[-1][1] == "sweep again"
+                assert [list(env) for *_, env in r.swept_envs] == [
+                    ["DEV_FAILED_TESTS"],
+                    *([["DEV_FAILED_TESTS", "DEV_RERUN_TESTS"]]
+                      if listed else []), ["DEV_FAILED_TESTS"]]
+                assert r.base_runs == []
+                row = sweep_row(sweep, PROJECT)
+                log_path = (slice_dir / "sweeps" / "r1"
+                            / f"repo_{PROJECT}_test_rerun.log")
+                assert row["rerun"] == {
+                    "outcome": "red" if rc_ else "green", "duration_s": 0,
+                    "log": str(log_path), "reds": None, "artifacts": []}, why
+                block = sweep_block_of(r, sweep)
+                assert "two runs: " not in block
+                assert (f"  - {PROJECT} test → RED ({mark}) — {row['log']}\n"
+                        f"    - re-run: {log_path}\n") in block
+                assert run_loop.SWEEP_LISTED_NOTE not in block
+                log = (slice_dir / "log.txt").read_text()
+                said = f"[sweep] repo/{PROJECT} test: its whole suite runs " \
+                       "again: "
+                assert (said in log) is (why is not None)
+                assert why is None or said + why in log, why
+    # a list at the cap runs alone
+    with tempfile.TemporaryDirectory() as tmp:
+        _, r, sweep, _ = swept(tmp, suite_steps(
+            (1, many[:-1]), alone=[(1, many[:1])]))
+        assert [s[1] for s in r.selections] == [
+            "sweep", "sweep alone", "sweep base"]
+        assert len(sweep_row(sweep, PROJECT)["rerun"]["tests"]) == cap
+
+
+def test_the_whole_re_runs_reds_are_held_against_the_first_runs():
+    """Where no list ran alone and both whole runs listed theirs: the mark,
+    the lines and the fixers say which were red again and which are new, the
+    first tests of a suite broken wholesale by name and the rest by their
+    number, and no test is said to pass alone."""
+    cap = run_loop.RERUN_TESTS_CAP
+    many = [f"t{n:02}" for n in range(cap + 3)]
+    named = ", ".join(f"`{name}`" for name in many[:cap])
+    timed_out = [(1, None)]    # the list run alone left none of its own
+    for first, alone, reds, mark, runs, went in (
+            (many, (), [*many, T_OLD],
+             f"{cap + 3} of {cap + 3} tests red again, 1 new",
+             f"{named} and 3 more red in both whole runs; `{T_OLD}` red in "
+             "the re-run only", f"on {cap + 3} tests"),
+            ([], (), [T_OLD], "1 new", f"`{T_OLD}` red in the re-run only",
+             "and listed none"),
+            ([T_SORT], timed_out, [T_OLD], "0 of 1 tests red again, 1 new",
+             f"`{T_SORT}` red in the first only; `{T_OLD}` red in the re-run "
+             "only", "on 1 test")):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, r, sweep, _ = swept(tmp, suite_steps(
+                (1, first), alone=alone, again=[(1, reds)]))
+            row = sweep_row(sweep, PROJECT)
+            assert (row["rerun"]["first"], row["rerun"]["reds"]) == (first,
+                                                                     reds)
+            assert "tests" not in row["rerun"] and "list" not in row["rerun"]
+            block = sweep_block_of(r, sweep)
+            assert (f"  - {PROJECT} test → RED (reproduced, {mark}) — "
+                    f"{row['log']}\n    - re-run: {row['rerun']['log']}\n"
+                    f"    - the whole suite's two runs: {runs}\n") in block
+            assert run_loop.SWEEP_LISTED_NOTE not in block
+            out_dir = slice_dir / "sweeps" / "r1"
+            listed, again = (
+                out_dir / f"repo_{PROJECT}_test{of}_{PROJECT}_failed-tests.txt"
+                for of in ("", "_rerun"))
+            evidence = "\n".join(r._flake_evidence(row))
+            assert (f"- the tests it listed as red: {listed}\n" in evidence) \
+                is bool(first)
+            assert f"{row['rerun']['log']}, its reds in {again}" in evidence
+        with tempfile.TemporaryDirectory() as tmp:
+            prompts, _ = sweep_fixer_prompts(tmp, {"rerun": row["rerun"]})
+            for prompt in prompts:
+                assert flat(
+                    f"- The driver's measurement: `{APP_TEST}` went red in "
+                    f"the sweep {went}. The whole suite then ran again: RED, "
+                    f"{runs}. " + run_loop.SWEEP_NOT_PLACED.format(
+                        tests="them")) in prompt
+                assert "Passing alone" not in prompt
+                assert "DEV_RERUN_TESTS" not in prompt
+
+
+def test_a_sweeps_red_the_base_cannot_place_stands_as_the_tree_said():
+    """No landing on record, a worktree that cannot be set up, a run there
+    that timed out, left no list or went red on none of the tests: no
+    placement, and the suite never runs whole there."""
+    def times_out():
+        raise subprocess.TimeoutExpired("kc", run_loop.GATE_TIMEOUT)
+
+    left = "left no DEV_FAILED_TESTS list"
+    for landed, setup, base, why in (
+            (False, 0, None, None),
+            (True, 1, None, "came to no result: not run"),
+            (True, 0, times_out, "came to no result: timed out"),
+            (True, 0, (0, None), left), (True, 0, (1, None), left),
+            (True, 0, (1, [T_OLD]), "went red on none of them")):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, r, sweep, _ = swept(
+                tmp, suite_steps((1, [T_SORT, T_RACE]), alone=[(1, [T_SORT])],
+                                 base=[base] if base else ()),
+                landed=landed, base_setup_rcs=[setup])
+            assert [where for _, where, _ in r.swept_lists] == [
+                "sweep alone", *(["sweep base"] if base else [])]
+            assert len(r.swept_envs) == 1 + len(r.swept_lists)
+            assert bool(r.base_setups) is landed
+            rerun = sweep_row(sweep, PROJECT)["rerun"]
+            assert rerun["outcome"] == "red" and "base" not in rerun
+            assert rerun["tests"] == [{"test": T_SORT, "tree": "red"},
+                                      {"test": T_RACE, "tree": "green"}]
+            block = sweep_block_of(r, sweep)
+            assert (f"{PROJECT} test → RED (reproduced, the failing tests "
+                    "alone: 1 of 2 red again) — ") in block
+            assert (f"    - the tests: `{T_SORT}` red again; `{T_RACE}` green "
+                    "alone\n") in block
+            log = (slice_dir / "log.txt").read_text()
+            said = (f"[sweep] repo/{PROJECT} test: its red not placed: its "
+                    "failing tests alone on the commit before the slice ")
+            assert (said in log) is (why is not None)
+            assert why is None or said + why in log, why
+            assert not sweep_base_tree(r).exists()
+            assert not r.fake_git.worktrees
+
+
+def test_the_sweeps_reds_are_placed_each_and_the_consult_told_of_an_older_one():
+    """Each test by its two runs, whichever way the command's exit codes
+    went; the stance says a red is older than the slice only where every one
+    of its tests is."""
+    order = [T_OLD, T_SORT, T_RACE]
+    with tempfile.TemporaryDirectory() as tmp:
+        # red by the list, the command green: a test that passed on a retry
+        _, r, sweep, _ = swept(tmp, suite_steps(
+            (1, order), alone=[(0, [T_SORT, T_OLD])], base=[(0, [T_OLD])]))
+        rerun = sweep_row(sweep, PROJECT)["rerun"]
+        assert rerun["outcome"] == "red"
+        assert [(x["test"], x["tree"], x["base"], x["placed"])
+                for x in rerun["tests"]] == [
+            (T_OLD, "red", "red", "older"), (T_SORT, "red", "green", "phase"),
+            (T_RACE, "green", "green", "suite_only")]
+        block = sweep_block_of(r, sweep)
+        assert ("RED (reproduced, the failing tests alone: 2 of 3 red again; "
+                "1 the slice's, 1 red only in the whole suite, 1 older than "
+                "the slice) — ") in block
+        assert (f"    - the tests: `{T_SORT}` red on the tree and green on "
+                "that commit: the slice's red (a test the slice added has no "
+                "run there to compare, and is the slice's by that alone); "
+                f"`{T_RACE}` red in neither: red only in the whole suite, "
+                "which a pass alone does not make green; "
+                f"`{T_OLD}` red on that commit: older than the slice by this "
+                "measurement\n") in block
+        assert run_loop.SWEEP_OLDER_NOTE not in block
+    for alone in ([T_OLD, T_RACE], [T_RACE]):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, r, sweep, _ = swept(tmp, suite_steps(
+                (1, [T_OLD, T_RACE]), alone=[(1, alone)],
+                base=[(1, [T_RACE, T_OLD])]))
+            block = sweep_block_of(r, sweep)
+            assert (f"the failing tests alone: {len(alone)} of 2 red again; 2 "
+                    "older than the slice) — ") in block
+            assert block.endswith(run_loop.SWEEP_LISTED_NOTE + "\n\n"
+                                  + run_loop.SWEEP_OLDER_NOTE)
+            # under a ruling the row is no red of the consult's
+            row = sweep_row(sweep, PROJECT)
+            r._ruled_rows = lambda results, commits=None, row=row: [
+                ("accepted" if x is row else "green",
+                 types.SimpleNamespace(why="w") if x is row else None)
+                for x in results]
+            r._report_ruling = lambda ruling, where: None
+            block = sweep_block_of(r, sweep)
+            assert "older than the slice), accepted by ruling (w) — " in block
+            assert run_loop.SWEEP_OLDER_NOTE not in block
+            assert run_loop.SWEEP_LISTED_NOTE not in block
+
+
+def test_the_sweeps_failing_tests_alone_keep_what_they_left():
+    """The copies of the run on the tree, under a name of their own; the run
+    on the commit before the slice keeps none."""
+    with tempfile.TemporaryDirectory() as tmp:
+        front = Path(tmp) / "repo" / "frontend"
+        spec = (front / run_loop.TEST_RESULTS_DIR / "a-spec"
+                / "error-context.md")
+
+        def writes(text):
+            return lambda: (suite_writes(1, {spec: text})(), [T_RACE])
+
+        slice_dir, _, sweep, _ = swept(tmp, suite_steps(
+            writes("the suite"), alone=[writes("alone")],
+            base=[writes("on the base")],
+            component="frontend"), components={"frontend": front})
+        row = sweep_row(sweep, "frontend")
+        out_dir = slice_dir / "sweeps" / "r1"
+        kept = [out_dir / f"repo_frontend_test-results{of}"
+                for of in ("", "_rerun_tree")]
+        assert (row["artifacts"], row["rerun"]["artifacts"]) == (
+            [str(kept[0])], [str(kept[1])])
+        assert [(k / "a-spec" / "error-context.md").read_text()
+                for k in kept] == ["the suite", "alone"]
+        assert not list(out_dir.glob("*rerun_base*results*"))
+    # none red alone: the copies are the whole re-run's, under its old name
+    with tempfile.TemporaryDirectory() as tmp:
+        front = Path(tmp) / "repo" / "frontend"
+        spec = (front / run_loop.TEST_RESULTS_DIR / "a-spec"
+                / "error-context.md")
+        slice_dir, _, sweep, _ = swept(tmp, suite_steps(
+            writes("the suite"), again=[writes("the suite again")],
+            component="frontend"), components={"frontend": front})
+        kept = (slice_dir / "sweeps" / "r1"
+                / "repo_frontend_test-results_rerun")
+        assert sweep_row(sweep, "frontend")["rerun"]["artifacts"] == [
+            str(kept)]
+        assert (kept / "a-spec" / "error-context.md").read_text() \
+            == "the suite again"
+
+
+def sweep_fixer_prompts(tmp, row):
+    """What the two test-fixers on sweep row `row` are told, flat: the one
+    before a consult, and the one on a consult's `flake`."""
+    slice_dir, repo = make_slice(tmp, config=SELECTING_RC)
+    row = {"repo": str(repo), "component": PROJECT, "verb": "test",
+           "outcome": "red", "log": "/s/t.log", **row}
+    r = SelectingLoop(slice_dir, [], repo_root=repo)
+    r.state = {"phases": {"1": {"status": "merged", "target": PROJECT,
+                                **landed_in(repo, "base123", "abc123")}}}
+    prompts = [r._sweep_fixer_prompt(1, 1, row, "main", {"tests": [T_SORT]},
+                                     Path(tmp) / "v.json")]
+    r._spawn = lambda role, prompt, *a, **kw: (prompts.append(prompt),
+                                               ({"outcome": "issues"}, None))[1]
+    r._test_fixer_round(row, 2, "a race")
+    return [flat(p) for p in prompts], repo
+
+
+def test_both_sweep_fixers_are_told_what_the_driver_ran_alone():
+    """Where each test's red belongs, or that nothing placed it; how to run a
+    list of their own; the runs' logs and lists."""
+    base = {"sha": "base123", "log": "/s/t_rerun_base.log", "duration_s": 3}
+    placed = [{"test": T_SORT, "tree": "red", "base": "red",
+               "placed": "older"}]
+    alone = [{"test": T_SORT, "tree": "red"}, {"test": T_RACE, "tree": "green"}]
+    for tests, extra, said in (
+            (placed, {"base": base},
+             "1 test, which the driver ran again alone on the same tree and on "
+             f"base123, the commit before the slice: `{T_SORT}` red on that "
+             "commit: older than the slice by this measurement. "
+             + run_loop.SWEEP_MEASURED),
+            (alone, {},
+             f"2 tests, which the driver ran again alone on the same tree: "
+             f"`{T_SORT}` red again; `{T_RACE}` green alone. "
+             + run_loop.SWEEP_NOT_PLACED.format(tests="them"))):
+        with tempfile.TemporaryDirectory() as tmp:
+            prompts, repo = sweep_fixer_prompts(tmp, {"rerun": {
+                "outcome": "red", "log": "/s/t_rerun_tree.log",
+                "duration_s": 3, "artifacts": [], "list": "/s/list.txt",
+                "tests": tests, **extra}})
+            for prompt in prompts:
+                assert (f" - The driver's measurement: `{APP_TEST}` went red "
+                        f"in the sweep on {flat(said)} - "
+                        "`DEV_RERUN_TESTS=<file> "
+                        f"{APP_TEST}`, run from {repo}, runs only the tests "
+                        "named in `<file>`, repeated on one process. The "
+                        "driver's own list is /s/list.txt. A list of yours is "
+                        "written the same way: one name a line, as that file "
+                        "has them. ") in prompt
+                assert "- the tests it listed as red: /s/list.txt " in prompt
+                assert (f"/s/t_rerun_tree.log, its reds in /s/t_rerun_tree_"
+                        f"{PROJECT}_failed-tests.txt") in prompt
+                assert ("- the same tests on the commit before the slice, "
+                        "base123: /s/t_rerun_base.log, its reds in "
+                        f"/s/t_rerun_base_{PROJECT}_failed-tests.txt"
+                        in prompt) is bool(extra)
+            assert "when the driver ran its failing tests alone once more" \
+                in prompts[0]
+
+
+def test_both_sweep_fixers_are_told_what_the_suite_did_after_its_tests_passed():
+    """The whole re-run after a list with no red: only a test red in both
+    whole runs passes alone and fails in the suite; the others, and all where
+    the re-run says nothing of them, nothing placed. The list is theirs to
+    run either way."""
+    tests = [{"test": name, "tree": "green", "placed": "suite_only"}
+             for name in (T_SORT, T_OLD)]
+    none = run_loop.SWEEP_NOT_PLACED.format(tests="them")
+    for outcome, reds, said in (
+            ("red", [T_SORT, T_OLD],
+             f"RED, `{T_SORT}`, `{T_OLD}` red in both whole runs. "
+             + run_loop.SWEEP_SUITE_ONLY.format(
+                 tests=f"`{T_SORT}`, `{T_OLD}`")),
+            ("red", ["new one", T_OLD],
+             f"RED, `{T_OLD}` red in both whole runs; `{T_SORT}` red in the "
+             "first only; `new one` red in the re-run only. "
+             + run_loop.SWEEP_SUITE_ONLY.format(tests=f"`{T_OLD}`") + " "
+             + run_loop.SWEEP_NOT_PLACED.format(
+                 tests=f"`{T_SORT}`, `new one`")),
+            ("red", ["new one"],
+             f"RED, `{T_SORT}`, `{T_OLD}` red in the first only; `new one` "
+             "red in the re-run only. " + none),
+            ("red", None, "RED. " + none),
+            ("green", [], "GREEN. " + none),
+            ("timeout", None, "timed out. " + none)):
+        with tempfile.TemporaryDirectory() as tmp:
+            row = {"rerun": {
+                "outcome": outcome, "log": "/s/t_rerun.log", "duration_s": 3,
+                "reds": reds, "artifacts": [], "list": "/s/list.txt",
+                "tests": tests,
+                "alone": {"log": "/s/t_rerun_tree.log", "duration_s": 1}}}
+            prompts, repo = sweep_fixer_prompts(tmp, row)
+            again = (f", its reds in /s/t_rerun_{PROJECT}_failed-tests.txt"
+                     if reds else "")
+            for prompt in prompts:
+                assert (" - the sweep's run: /s/t.log - the tests it listed "
+                        "as red: /s/list.txt - those tests alone, none red "
+                        "again: /s/t_rerun_tree.log - its re-run "
+                        f"({run_loop.rerun_mark(row)}): /s/t_rerun.log{again}"
+                        f" - The driver's measurement: `{APP_TEST}` went red "
+                        "in the sweep on 2 tests, which the driver ran again "
+                        f"alone on the same tree: `{T_SORT}`, `{T_OLD}` green "
+                        f"alone. The whole suite then ran again: {said} - "
+                        f"`DEV_RERUN_TESTS=<file> {APP_TEST}`, run from {repo}"
+                        ", runs only") in prompt, (outcome, reds)
+                assert "The driver's own list is /s/list.txt." in prompt
+            assert "when the driver ran it once more on the same tree" \
+                in prompts[0]
+
+
+def test_a_whole_re_runs_row_reads_as_it_did_before_the_lists():
+    """A row a run on 0.10.164 recorded, and one whose suite lists nothing: in
+    the marks, the block and both fixers' prompts a re-run is the suite's."""
+    row = {"rerun": {"outcome": "red", "log": "/s/t_rerun.log",
+                     "duration_s": 3, "artifacts": ["/s/kept"]}}
+    assert run_loop.rerun_mark(row) == "reproduced"
+    assert run_loop.rerun_mark(row, short=True) == "reproduced"
+    assert not run_loop.older_red(row) and not run_loop.older_red({})
+    with tempfile.TemporaryDirectory() as tmp:
+        (first, flake), repo = sweep_fixer_prompts(tmp, row)
+        evidence = ("- the sweep's run: /s/t.log {0}- its re-run "
+                    "(reproduced): /s/t_rerun.log {0}- copied: /s/kept")
+        assert ("red again when the driver ran it once more on the same tree. "
+                "What the two runs left, copied before anything else ran: "
+                f"{evidence.format('')} - The tests the sweep's run listed as "
+                f"red: `{T_SORT}`.") in first
+        assert ("What its runs left, copied before anything else ran: "
+                f"{evidence.format('')} Measure before you edit") in flake
+        for prompt in (first, flake):
+            assert "The driver's measurement" not in prompt
+            assert "DEV_RERUN_TESTS" not in prompt
+        r = SweepRunLoop(slice_dir := Path(tmp) / "specs" / "slices"
+                         / "074_test_slice", [], repo_root=repo)
+        assert slice_dir.is_dir()
+        kept = r._kept_lines({"repo": str(repo), "component": PROJECT,
+                              "verb": "test", "outcome": "red",
+                              "log": "/s/t.log", **row})
+        assert kept == ["    - re-run: /s/t_rerun.log",
+                        "    - copied: /s/kept"]
+
+
+def test_a_resume_takes_a_whole_re_run_an_older_plugin_recorded():
+    """0.10.164 swept and was stopped before the fixer: its row has a re-run
+    of the whole suite, and the fixer takes it as that."""
+    with tempfile.TemporaryDirectory() as tmp:
+        def killed(*args):
+            raise KeyboardInterrupt
+
+        slice_dir, repo = make_slice(tmp, config=SELECTING_RC)
+        with tree_is(TREE), contextlib.redirect_stderr(io.StringIO()):
+            r = SelectingLoop(slice_dir, [V["exec_done"]], repo_root=repo,
+                              suites=suite_steps((1, [T_SORT]),
+                                                 alone=[(1, None)],
+                                                 again=[(1, None)]))
+            r._fix_sweep_reds = killed
+            assert run_to_exit(r) == 130
+            state = load_state(slice_dir)
+            rerun = sweep_row(state["gate_sweep"], PROJECT)["rerun"]
+            assert rerun.pop("reds") is None
+            assert set(rerun) == {"outcome", "log", "duration_s", "artifacts"}
+            (slice_dir / "state.json").write_text(json.dumps(state))
+            r = SelectingLoop(slice_dir, [sweep_fix(), V["review_signoff"],
+                                          *TAIL], repo_root=repo, resume=True)
+            assert run_to_exit(r) == 0 and not r.script
+        prompt = flat(fixer_prompt(r))
+        assert "when the driver ran it once more on the same tree" in prompt
+        assert "its re-run (reproduced): " in prompt
+        assert "The driver's measurement" not in prompt
+
+
+def test_the_gates_fixer_is_told_how_to_run_a_list_where_the_driver_ran_one():
+    """By the run on the phase's tree, whatever the merge base's came to: a
+    base from before the project read the variable proves nothing against it.
+    Nothing where that run measured nothing, or no list was run."""
+    lint = f"kc project lint --project {PROJECT}"
+    red = (1, [T_SORT])
+    # a full measurement gates the tree again, red, before the fixer
+    for gates, tree, base, worked in (
+            ([red], [red], (), True), ([red], (), (), True),
+            ([red, red], [red], [(1, None)], True),
+            ([red, red], [(1, None)], (), False),
+            ([(1, None), red], (), (), False)):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, r, code = listing_run(
+                tmp, FIXED, suites=one_suite(gates, tree=tree, base=base))
+            assert code == 0 and not r.script
+            m, prompt = measurement(slice_dir), flat(fixer_prompt(r))
+            path = str(outputs_of(r) / f"gate_r1_{PROJECT}_failed-tests.txt")
+            assert m.get("lists") == ({APP_TEST: path} if worked else None)
+            assert ("DEV_RERUN_TESTS" in prompt) is worked
+            assert (f" - `DEV_RERUN_TESTS=<file> {APP_TEST}`, run from "
+                    f"{r.repo_root}, runs only the tests named in `<file>`, "
+                    "repeated on one process. The driver's own list is "
+                    f"{path}. A list of yours is written the same way: one "
+                    "name a line, as that file has them. - The phase's "
+                    "section of the plan:" in prompt) is worked
+    # the lint's own fixer: no command that takes a list went red
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, r, code = listing_run(tmp, FIXED, lint_rcs=[1, 1, 0])
+        assert code == 0 and measurement(slice_dir)["red"] == [lint]
+        assert "DEV_RERUN_TESTS" not in fixer_prompt(r)
+    # two suites: each command with the list that is its own
+    assert flat(run_loop.rerun_list_line({"a b": "/1", "c": "/2"}, "/w")) == (
+        "- `DEV_RERUN_TESTS=<file> a b` and `DEV_RERUN_TESTS=<file> c`, run "
+        "from /w, each run only the tests named in `<file>`, repeated on one "
+        "process. The driver's own list is /1 for `a b`; /2 for `c`. A list "
+        "of yours is written the same way: one name a line, as that file has "
+        "them.")
+    assert run_loop.rerun_list_line({}, "/w") == ""
 
 
 # -- the close-out report -----------------------------------------------------
@@ -11756,7 +12499,8 @@ def test_a_sweep_recorded_before_rows_had_an_outcome_still_renders():
 # re-run deleted Playwright's test-results/ minutes after; and nothing said
 # whether a red reproduced — a flake got a phase appended, and another
 # "flake" was a real bug. Every test row now keeps the files its run wrote,
-# and a red one re-runs once, whole, and stays red either way.
+# and a red one re-runs once and stays red either way: whole here, where the
+# suite lists no failing tests.
 
 LONG_AGO = 1_600_000_000   # an mtime from 2020: a file no run here wrote
 
@@ -22853,13 +23597,18 @@ def test_wait_with_no_for_waits_the_default_this_environment_gives():
         assert code == run_loop.WAIT_RUNNING
 
 
-def test_wait_floor_is_nine_minutes_or_the_shorter_default():
+def test_wait_floor_is_the_default_wait_itself():
+    """AIWF-317: under a nine-minute floor a hurried session could still take
+    six waits where one does."""
     def floor(cap):
         return run_loop.wait_floor({"BASH_MAX_TIMEOUT_MS": cap})
 
     assert run_loop.wait_floor({}) == run_loop.WAIT_DEFAULT == 540
     assert [floor("3600000"), floor("600000"), floor("120000")] \
-        == [540, 540, 60]
+        == [3300, 540, 60]
+    for cap in ("3600000", "600000", "120000"):
+        assert floor(cap) == run_loop.wait_default(
+            {"BASH_MAX_TIMEOUT_MS": cap})
 
 
 def test_wait_refuses_a_short_for_while_the_driver_runs():
@@ -23767,11 +24516,14 @@ def test_the_wrap_ups_session_is_on_its_step_while_it_runs():
 def test_a_usage_halts_sleep_is_no_time_of_the_step_it_falls_in():
     """AIWF-198: the step's clock stands paused through the session-limit
     sleep and runs again for the redispatch; its duration is the two
-    sessions' time alone."""
+    sessions' time alone. The limit resets three hours from now, not at a
+    fixed hour: the sleep to it is by the real clock."""
+    resets = (datetime.now() + timedelta(hours=3)).strftime("%I:%M%p")
+    limit = f"You've hit your session limit · resets {resets}"
     with tempfile.TemporaryDirectory() as tmp, fake_clock() as clock:
         slice_dir, repo = make_slice(tmp)
         script = [
-            ("code-writer", SESSION_LIMIT_TEXT, advancing(clock, 60)),
+            ("code-writer", limit, advancing(clock, 60)),
             ("code-writer", {"outcome": "done", "summary": "built"},
              advancing(clock, 300)),
             ("code-reviewer", {"outcome": "signoff", "summary": "ok"},

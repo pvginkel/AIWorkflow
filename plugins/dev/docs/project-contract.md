@@ -27,8 +27,10 @@ A red phase gate is measured before anyone fixes it: is the red the phase's, or 
 help from the project the driver answers with two more full runs of the red command, on the
 phase's tree and on the commit before the phase. A project whose `test:` statements read two
 environment variables has the red measured on the tests that failed alone, in minutes
-([run-loop.md](run-loop.md) § The per-phase round). The driver sets them on `kc project test`,
-which hands them to the statements; a project that reads neither loses nothing.
+([run-loop.md](run-loop.md) § The per-phase round). A red `test` row of the loop-tail sweep is
+run again the same way: its failing tests alone first, and where one of them goes red again, on
+the commit before the slice too (§ After the last phase). The driver sets them on
+`kc project test`, which hands them to the statements; a project that reads neither loses nothing.
 
 - **`DEV_FAILED_TESTS=<file>`**: a run that completes writes every test that went red in it to
   this file, one name per line. A test that failed and then passed on a retry is listed: a flaky
@@ -39,14 +41,15 @@ which hands them to the statements; a project that reads neither loses nothing.
 - **`DEV_RERUN_TESTS=<file>`**: the run executes the tests this file lists and no other, on one
   process, repeated as often as the project finds a flaky test needs, with no retry that would
   hide a red. It honours `DEV_FAILED_TESTS` as any run does. A listed test the tree does not
-  have is skipped, never an error: the commit before the phase has no test the phase added. A
-  run with nothing left to execute passes.
+  have is skipped, never an error: the commit before the phase, or before the slice, has no test
+  added since. A run with nothing left to execute passes.
 
 A name is the project's own: whatever tells one test from another and stays the same from run to
 run and from tree to tree, so a file and a title rather than a line number. The driver compares
-names as whole lines and reads nothing in them. It sets the variables on a phase gate's test
-commands alone, and falls back to the full runs wherever a list is missing, empty on a red, or
-longer than 25 tests, which is a suite broken wholesale.
+names as whole lines and reads nothing in them. It sets `DEV_FAILED_TESTS` on the test commands
+of a phase gate and of the sweep, and `DEV_RERUN_TESTS` on the runs that measure a red of either,
+on the tree and on the commit it is compared with. It falls back to the full runs wherever a list
+is missing, empty on a red, or longer than 25 tests, which is a suite broken wholesale.
 
 ### A selection at the phase gate (optional)
 
@@ -79,10 +82,9 @@ The driver sets the two variables on every `kc project test` of a phase's gate, 
 after a fix and the merge's included, and on the runs that measure a red gate whole. It never
 sets them beside `DEV_RERUN_TESTS`, which is a run of the listed tests and nothing else, nor on
 the sweep, the doc gate or the wrap-up's gates, which stay the full suites. A selection's green
-lets the phase merge and stands for no later gate. The sweep's test commands run with
-`DEV_FAILED_TESTS`, and each red there is kept in the run's state as `selection_reds`, with its
-tests and the gates that ran a selection of that suite: how often such a red shows first at the
-sweep is what the choice to select is judged by.
+lets the phase merge and stands for no later gate. Each red of the sweep is kept in the run's
+state as `selection_reds`, with the tests it listed and the gates that ran a selection of that
+suite: how often such a red shows first at the sweep is what the choice to select is judged by.
 
 ## 2. `.aiworkflowrc` — everything else the pipeline reads
 

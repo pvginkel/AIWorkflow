@@ -4,6 +4,43 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-22 — The sweep re-runs a red suite's failing tests alone, and a stage's wait is the full wait or none (v0.10.165, AIWF-314, AIWF-317)
+
+A red suite at the loop-tail sweep was run again whole, to tell a flake from a red that
+reproduces: 14 such re-runs took 121 minutes in PilotApp. A project that lists its failing tests
+(`project-contract.md` § The tests that failed) now has them run alone first. A project that
+lists none is re-run whole as before.
+
+- **Every sweep `test` command runs with `DEV_FAILED_TESTS`,** in every repo, as a phase gate's
+  does.
+- **A red one with 1 to 25 listed tests runs those alone,** with `DEV_RERUN_TESTS`, on the same
+  tree. Where one goes red again, that is the row's re-run, and the whole suite does not run
+  again.
+- **Those tests then run on the commit before the slice,** in a worktree of its own. Each is
+  placed: red there too (older than the slice), red on the tree alone (the slice's), or red in
+  neither. The consult is told where every test of a red row is older than the slice.
+- **Where none goes red alone, the whole suite still runs again,** and its outcome marks the
+  row as before. A pass of the tests alone is never the row's re-run: a red can show only with
+  the other tests beside it, and a flake settled on that pass could leave a tree on which the
+  suite never went green.
+- **The whole re-run lists its reds too.** A suite can go red again on another test, so the
+  mark and the row's lines say which tests were red in both runs, in the first only, or only in
+  the re-run.
+- **The test-fixer gets the driver's measurement at the sweep** as it does on a phase gate, in
+  both of its sweep dispatches, and takes a placement the driver made without repeating it
+  (`test-fixer.md` rule 4).
+- **All three test-fixer dispatches say how to run a list of tests,** where the driver's own
+  run of one worked: `DEV_RERUN_TESTS=<file>` before the command. Its repeats go that way.
+
+**A stage's `wait` takes the full wait or none** (AIWF-317). `run_loop.py wait` and
+`plan_loop.py wait` refused a `--for` under nine minutes while the loop runs. They now refuse
+one under the default wait, 55 minutes where the host sets the cap for it, so a session a
+reminder hurries cannot settle on six short waits in place of one. No skill passes `--for`.
+The background wait AIWF-317 first proposed is not built: a turn that ends with nothing left
+running is the work item's end. `pilot.md` § A turn's end is the run's end no longer says that
+a document registered after a background task's notification is refused. KubeCoder's worker
+holds such a turn open.
+
 ## 2026-12-22 — Where the phase gates select, a sweep's red goes to the test-fixer first (v0.10.164, AIWF-318)
 
 With the full suites run once a slice, the sweep is where a test that still asserts the old
