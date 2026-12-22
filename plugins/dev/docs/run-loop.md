@@ -701,6 +701,21 @@ review, not a cost. Then:
     its sections, the dispatch giving the context command's shape over them. A section the
     redactor cannot redact bails `redaction` before the reviewer is spawned
     ([runner-state.md](runner-state.md));
+  - **what the run's own rounds committed on the base branches**, closing each repo's file as it
+    closes the doc phase's (below, the same section and the same rule of credit): every commit
+    the completion consult, a test-agent round or the test-fixer on a sweep's red or flake
+    reported before the review is dispatched and no earlier review was handed. No phase's range
+    carries them, and the test-fixer's on a sweep's red, which can change what an existing test
+    asserts, is there before the first review. A repo with such commits and no phase's section
+    gets its file for them. A commit a phase's range or its ledger carries is left to that
+    section. The `Never print:` paths of every phase that landed in the repo are held out of the
+    section. A reported commit the driver cannot diff is a row in the dispatch, as it is in the
+    doc phase's; a round that reported no list of commits is not. `review.own_commits` records
+    which commits a review was handed, before its session: a later review gets the new ones
+    alone, and a review dispatched again under its number, by a resume or after a `blocked`, the
+    same ones again. **Such commits start no review**: with no unread phase none runs. The doc
+    phase's start logs one line that names those no review was handed, and nothing else is done
+    for them;
   - **the sweep's report as fact**, the gate paragraph the review used to get from each phase's
     gate: green rows are not re-run; red rows were the consult's to route and are no finding; a
     ledger clone the sweep did not run in is named unverified;

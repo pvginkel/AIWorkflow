@@ -16339,6 +16339,369 @@ def test_the_completion_consult_is_asked_for_the_commits_it_made():
                                                ("test-agent", 1)]
 
 
+# -- the run's own commits in the slice review's diff --------------------------
+#
+# No phase's range carries what the completion consult, a test round or a
+# sweep's test-fixer commits on a base branch, and the slice review read the
+# phases' ranges alone. The fixer's on a sweep's red comes before the first
+# review and changes what a test asserts. A review's files now close as the
+# doc phase's do, with those of these commits no earlier review was handed.
+
+OWN_LINE = flat(run_loop.REVIEW_OWN_COMMITS)
+UNREAD = "no slice review read these commits"
+
+
+def rounds_commit(loop, *shas):
+    """The fake git of a run whose rounds report `shas` in its repo: each a
+    commit with a parent, and every diff the one line."""
+    g = loop.fake_git
+    g.toplevels[str(loop.repo_root)] = str(loop.repo_root)
+    g.parents.update({sha: sha[:2] * 20 for sha in shas})
+    g.stat = f" a.py | 2 +-\n {LEDGER_SUMMARY}"
+    g.diff = one_line_diff("a.py")
+
+
+def consulted(outcome, commits, *effect):
+    """A completion consult that reports `commits`."""
+    return ("consult", {"outcome": outcome, "summary": "one gap",
+                        "commits": commits}, *effect)
+
+
+def review_diff(slice_dir, n, name="repo"):
+    return (slice_dir / "review" / f"diff_r{n}" / f"{name}.diff").read_text()
+
+
+def handed(slice_dir):
+    """The run's own commits on the review's record: (review, repo, sha)."""
+    return [(rec["review"], rec["repo"], rec["sha"])
+            for rec in load_state(slice_dir)["review"].get("own_commits", [])]
+
+
+def unread_lines(slice_dir):
+    return [line.partition("] ")[2] for line in
+            (slice_dir / "log.txt").read_text().splitlines()
+            if UNREAD in line]
+
+
+def test_the_first_review_reads_what_the_sweeps_fixer_committed():
+    """The fixer's commit on the first sweep's red is on the base before any
+    review: the first review's file closes with it as the doc phase's does,
+    its row and one sentence name it, and the record says it was handed."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, r, code = selecting_run(
+            tmp, [V["exec_done"], sweep_fix(SHA_A), V["review_signoff"],
+                  *TAIL], suites=SWEEP_RED,
+            setup=lambda loop: rounds_commit(loop, SHA_A))
+        assert code == 0 and not r.script
+        repo, g = r.repo_root, r.fake_git
+        text = review_diff(slice_dir, 1)
+        closing = own_commits(repo, (
+            SHA_A, "the test-fixer on a sweep's red (r1)", g.stat, g.diff))
+        assert text == (f"{repo} — P1: git diff base123..abc123\n\n{g.stat}"
+                        f"\n\n{g.diff}\n\n{closing}")
+        assert (slice_dir / "doc_phase" / "repo.diff").read_text() == text
+        [prompt] = reviews_of(r)
+        path = slice_dir / "review" / "diff_r1" / "repo.diff"
+        assert (f"\n\n- {repo}: {path} (P1: {LEDGER_SUMMARY}; test-fixer r1 "
+                f"{SHA_A[:12]}: {LEDGER_SUMMARY})\n"
+                f"{run_loop.REVIEW_OWN_COMMITS}\n"
+                "Read the diff from those files") in prompt
+        assert "\n\n\n" not in prompt
+        assert handed(slice_dir) == [(1, str(repo), SHA_A)]
+        assert unread_lines(slice_dir) == []
+
+
+def test_a_later_review_is_handed_only_the_commits_no_earlier_one_was():
+    """A review of fix phases gets none of what the first one had, and one
+    of a phase the consult appended gets that consult's commit alone. The
+    commits after the last review start no review: the doc phase's start
+    names them in one line, and its diff file holds them all as ever."""
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp) / "repo"
+        slice_dir, r, code = selecting_run(
+            tmp, [V["exec_done"], sweep_fix(SHA_A), V["review_issues"],
+                  V["exec_done"], V["review_signoff"],
+                  consulted("appended", reported(repo, SHA_B),
+                            append_phase("3", "More")),
+                  V["exec_done"], V["review_signoff"],
+                  consulted("complete", reported(repo, SHA_C)),
+                  ("test-agent", {"outcome": "clean", "summary": "ok",
+                                  "commits": reported(repo, SHA_D)}),
+                  V["doc_done"]], suites=SWEEP_RED,
+            setup=lambda loop: rounds_commit(loop, SHA_A, SHA_B, SHA_C,
+                                             SHA_D))
+        assert code == 0 and not r.script
+        texts = [review_diff(slice_dir, n) for n in (1, 2, 3)]
+        assert [[sha for sha in (SHA_A, SHA_B, SHA_C, SHA_D)
+                 if f"commit {sha[:12]}, made by" in text]
+                for text in texts] == [[SHA_A], [], [SHA_B]]
+        assert [OWN in text for text in texts] == [True, False, True]
+        assert [OWN_LINE in flat(prompt) for prompt in reviews_of(r)] == [
+            True, False, True]
+        assert handed(slice_dir) == [(1, str(repo), SHA_A),
+                                     (3, str(repo), SHA_B)]
+        assert unread_lines(slice_dir) == [
+            f"{UNREAD} the run made after the phases it reviewed: consult 2: "
+            f"{repo} {SHA_C}; test phase r1: {repo} {SHA_D}"]
+        text = (slice_dir / "doc_phase" / "repo.diff").read_text()
+        assert text.count(", made by ") == 4
+
+
+def test_a_review_dispatched_again_is_handed_the_same_commits():
+    """A review that answered `blocked`, and one its run was killed in, are
+    dispatched again under their number by the resume, with the commits the
+    first dispatch was handed — on record once."""
+    def killed(loop):
+        raise KeyboardInterrupt
+
+    for step, code in (
+            (("code-reviewer", {"outcome": "blocked", "summary": "stuck"}), 3),
+            ((*V["review_signoff"], killed), 130)):
+        with tempfile.TemporaryDirectory() as tmp:
+            with contextlib.redirect_stderr(io.StringIO()):
+                slice_dir, r, stopped = selecting_run(
+                    tmp, [V["exec_done"], sweep_fix(SHA_A), step],
+                    suites=SWEEP_RED,
+                    setup=lambda loop: rounds_commit(loop, SHA_A))
+            assert stopped == code
+            repo, first = r.repo_root, review_diff(slice_dir, 1)
+            assert f"commit {SHA_A[:12]}, made by" in first
+            assert handed(slice_dir) == [(1, str(repo), SHA_A)]
+            shutil.rmtree(slice_dir / "review" / "diff_r1")
+            r = SelectingLoop(slice_dir, [V["review_signoff"], *TAIL],
+                              repo_root=repo, resume=True)
+            rounds_commit(r, SHA_A)
+            r.fake_git.head = "fixer1"
+            with tree_is(TREE):
+                assert run_to_exit(r) == 0 and not r.script
+            assert review_diff(slice_dir, 1) == first
+            [prompt] = reviews_of(r)
+            assert f"; test-fixer r1 {SHA_A[:12]}: " in prompt
+            assert OWN_LINE in flat(prompt)
+            assert handed(slice_dir) == [(1, str(repo), SHA_A)]
+            assert unread_lines(slice_dir) == []
+
+
+def test_a_repo_with_the_rounds_commits_alone_gets_a_file_and_a_lost_one_a_row():
+    """The consult commits in the spec repo, which no phase targets: its file
+    holds the closing section alone, `slices/` held out. A commit the repo
+    lacks, a path that is no checkout and an entry that names no commit are a
+    row each, logged under the review; the two that name one are handed with
+    their row and not named to the next review."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        specs, gone = (Path(tmp) / "specs").resolve(), Path(tmp) / "gone"
+        lost = [*reported(repo, SHA_B), *reported(gone, SHA_C)]
+        r = ScriptedLoop(slice_dir, [
+            V["exec_done"], V["review_signoff"],
+            consulted("appended", [*lost, "abc", *reported(specs, SHA_A)],
+                      append_phase("2", "Second")),
+            V["exec_done"], V["review_signoff"],
+            consulted("appended", [], append_phase("3", "Third")),
+            V["exec_done"], V["review_signoff"], *TAIL], repo_root=repo)
+        g = r.fake_git
+        rounds_commit(r, SHA_A)
+        g.fails.add(("rev-parse", "--verify", "--quiet", f"{SHA_B}^{{commit}}"))
+        assert run_to_exit(r) == 0 and not r.script
+        out = slice_dir / "review" / "diff_r2"
+        assert sorted(f.name for f in out.glob("*.diff")) == [
+            "repo.diff", "specs.diff"]
+        assert review_diff(slice_dir, 2, "specs") == own_commits(specs, (
+            SHA_A, "the completion consult (consult 1)", g.stat, g.diff))
+        assert ("diff", f"{'96' * 20}..{SHA_A}", "--", ".",
+                ":(exclude)slices") in [c for _, c in g.calls]
+        first, second, third = reviews_of(r)
+        tail = "so its changes are not in the files above\n"
+        assert (f"- {repo}: {out / 'repo.diff'} (P2: {LEDGER_SUMMARY})\n"
+                f"- {specs}: {out / 'specs.diff'} (consult 1 {SHA_A[:12]}: "
+                f"{LEDGER_SUMMARY})\n"
+                f"- consult 1: {repo} {SHA_B} — no such commit there, {tail}"
+                f"- consult 1: {gone} {SHA_C} — not a git checkout, {tail}"
+                "- consult 1: \"abc\" — unreadable: not a repo's path and a "
+                f"commit's sha, {tail}{run_loop.REVIEW_OWN_COMMITS}") in second
+        for sha in (SHA_A, SHA_B, SHA_C):
+            assert sha[:12] not in first and sha[:12] not in third
+        assert handed(slice_dir) == [
+            (2, str(repo), SHA_B), (2, str(gone), SHA_C),
+            (2, str(specs), SHA_A)]
+        log = (slice_dir / "log.txt").read_text()
+        assert (f"slice review 2: consult 1: {gone} {SHA_C} — not a git "
+                "checkout; its changes are not in the diff files\n") in log
+        assert unread_lines(slice_dir) == []
+
+
+def test_a_landed_phases_never_print_paths_are_out_of_the_closing_section():
+    """P1's `Never print:` line, reviewed before the consult committed,
+    holds its paths out of that commit's block, and the second review's
+    dispatch names them; P2's own section is as it was."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp, phases=[
+            ("1", "Keys", PROJECT, False, "Never print: keys/x.pem\n")])
+        r = ScriptedLoop(slice_dir, [
+            V["exec_done"], V["review_signoff"],
+            consulted("appended", reported(repo, SHA_A),
+                      append_phase("2", "Second")),
+            V["exec_done"], V["review_signoff"], *TAIL], repo_root=repo)
+        rounds_commit(r, SHA_A)
+        assert run_to_exit(r) == 0 and not r.script
+        first, second = reviews_of(r)
+        for prompt in (first, second):
+            assert ("which plan.md marks never to print, held out of it: "
+                    "`keys/x.pem`.") in flat(prompt)
+            assert "with `-- . ':(exclude)keys/x.pem'` in place" \
+                in flat(prompt)
+        calls = [c for _, c in r.fake_git.calls if c[0] == "diff"]
+        mine = [c for c in calls if f"{'96' * 20}..{SHA_A}" in c]
+        # a stat and a diff for the review, and for the doc phase
+        assert len(mine) == 4
+        assert all(c[-3:] == ("--", ".", ":(exclude)keys/x.pem") for c in mine)
+        assert ("diff", "base123..abc123") in calls
+
+
+def test_the_rounds_commits_reach_the_reviewer_redacted_or_not_at_all():
+    """A Secret's data in the consult's commit is stubbed over the commit and
+    its parent. One the redactor cannot redact stops the run before the
+    reviewer, the repo's file unwritten and nothing on record as handed."""
+    flow = ("apiVersion: v1\nkind: Secret\nmetadata:\n  name: ca-key\n"
+            "data: {password: aHVudGVyMg==}\n")
+    changed, old, new = secret_change("S3CRETKEYVALUE", "N3WKEYVALUE00")
+    parent = "96" * 20
+    for diff, blobs in (
+            (changed, {(parent, SECRET_PATH): old, (SHA_A, SECRET_PATH): new}),
+            (secret_removal(flow), {(parent, SECRET_PATH): flow})):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, repo = make_slice(tmp)
+            r = ScriptedLoop(slice_dir, [
+                V["exec_done"], V["review_signoff"],
+                consulted("appended", reported(repo, SHA_A),
+                          append_phase("2", "Second")),
+                V["exec_done"], V["review_signoff"], *TAIL], repo_root=repo)
+            rounds_commit(r, SHA_A)
+            # P1 to its review; P2 and the consult's commit to theirs
+            r.fake_git.diffs = [one_line_diff("a.py"), one_line_diff("a.py"),
+                                diff]
+            r.fake_git.blobs = blobs
+            code = run_to_exit(r)
+            assert_no_secret_on_disk(slice_dir)
+            log = (slice_dir / "log.txt").read_text()
+            if diff is changed:
+                assert code == 0
+                assert review_diff(slice_dir, 2).splitlines()[-3:] == [
+                    "-[Secret ca-key: 1 data line]",
+                    "+[Secret ca-key: 1 data line]",
+                    " [Secret ca-key: 1 data line]"]
+                assert (f"slice review 2: the slice's own commits in {repo} — "
+                        "3 Secret data line(s) stubbed\n") in log
+                continue
+            assert code == 3
+            bail = json.loads((slice_dir / "bailout.json").read_text())
+            assert (bail["reason"], bail["phase"]) == ("redaction", None)
+            assert f"in {parent}..{SHA_A} of {repo}; the driver" \
+                in bail["details"]
+            assert len(reviews_of(r)) == 1
+            assert not (slice_dir / "review" / "diff_r2" / "repo.diff").exists()
+            assert handed(slice_dir) == []
+
+
+def test_a_review_leaves_a_commit_it_reads_elsewhere_to_that_section():
+    """A commit P1's range carries was read with P1, and one P1's ledger
+    lists is in its ledger section: neither gets a block, a sentence or a
+    line at the doc phase's start, and the ledger's is on record."""
+    with tempfile.TemporaryDirectory() as tmp:
+        listed = Path(tmp) / "specs/slices/074_test_slice/ledger.md"
+        slice_dir, repo = review_set_slice(tmp)
+        r = ScriptedLoop(slice_dir, [
+            (*V["exec_done"], writes(listed, ledger(("App", str(repo),
+                                                     SHA_A)))),
+            V["review_signoff"],
+            consulted("appended", reported(repo, SHA_C),
+                      append_phase("2", "Second")),
+            V["exec_done"], V["review_signoff"], *TAIL], repo_root=repo)
+        g = r.fake_git
+        rounds_commit(r, SHA_A, SHA_C)
+        dispatch = r._dispatch_review
+
+        def as_dispatched(rv, n, *args):
+            if n == 1:      # a round reported what P1's ledger lists
+                r.state["base_dispatches"] = [
+                    {"role": "test-fixer", "round": 1, "as": "clean",
+                     "commits": reported(repo, SHA_A)}]
+            else:           # P2 landed on P1's head
+                r.state["phases"]["2"]["landed"].update(base="abc123",
+                                                        head="def456")
+            return dispatch(rv, n, *args)
+
+        r._dispatch_review = as_dispatched
+        # P1's range alone carries SHA_C
+        g.merged.add(SHA_C)
+        g.not_in.add((SHA_C, "base123"))
+        assert run_to_exit(r) == 0 and not r.script
+        text = review_diff(slice_dir, 1)
+        assert [line for line in text.splitlines()
+                if line.startswith(f"{repo} — ")] == [
+            f"{repo} — P1: git diff base123..abc123",
+            f"{repo} — P1, ledger ledger.md: git diff {'96' * 6}.."
+            f"{SHA_A[:12]}"]
+        assert OWN not in review_diff(slice_dir, 2)
+        assert not [p for p in reviews_of(r) if OWN_LINE in flat(p)]
+        assert handed(slice_dir) == [(1, str(repo), SHA_A)]
+        assert unread_lines(slice_dir) == []
+
+
+def test_a_run_whose_rounds_made_no_such_commit_is_as_it_was():
+    """A commit to the spec repo's `slices/` tree alone comes out empty, and
+    a consult or a test round that reported no list names none: no section,
+    no sentence, no row, no key and no line."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        specs = (Path(tmp) / "specs").resolve()
+        r = ScriptedLoop(slice_dir, [
+            V["exec_done"], V["review_signoff"],
+            consulted("appended", reported(specs, SHA_A),
+                      append_phase("2", "Second")),
+            V["exec_done"], V["review_signoff"],
+            ("consult", {"outcome": "appended", "summary": "one gap"},
+             append_phase("3", "Third")),
+            V["exec_done"], V["review_signoff"], *TAIL], repo_root=repo)
+        rounds_commit(r, SHA_A)
+        r.fake_git.stats = {f"{'96' * 20}..{SHA_A}": ""}
+        assert run_to_exit(r) == 0 and not r.script
+        for n, prompt in enumerate(reviews_of(r), 1):
+            out = slice_dir / "review" / f"diff_r{n}"
+            assert [f.name for f in out.glob("*.diff")] == ["repo.diff"]
+            assert OWN not in review_diff(slice_dir, n)
+            assert (f"\n\n- {repo}: {out / 'repo.diff'} (P{n}: "
+                    f"{LEDGER_SUMMARY})\n\nRead the diff from") in prompt
+        assert set(load_state(slice_dir)["review"]) == {
+            "runs", "cycle", "round", "reviewed", "fix_phases", "unfunded",
+            "question"}
+        assert unread_lines(slice_dir) == []
+
+
+def test_the_unread_commits_are_named_once_with_or_without_a_doc_phase():
+    """A project that runs no doc phase gets the line where its ladder would
+    start, and a resume into the doc phase does not log it again."""
+    for config, last in ((rc(doc=False), []), (None, [
+            ("doc-writer", {"outcome": "blocked", "summary": "stuck"})])):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, repo = make_slice(tmp, config=config)
+            r = ScriptedLoop(slice_dir, [
+                V["exec_done"], V["review_signoff"],
+                consulted("complete", reported(repo, SHA_A)),
+                V["test_clean"], *last], repo_root=repo)
+            rounds_commit(r, SHA_A)
+            assert run_to_exit(r) == (3 if last else 0) and not r.script
+            unread = [f"{UNREAD} the run made after the phases it reviewed: "
+                      f"consult 1: {repo} {SHA_A}"]
+            assert unread_lines(slice_dir) == unread
+            if last:
+                r = ScriptedLoop(slice_dir, [V["doc_done"]], resume=True,
+                                 repo_root=repo)
+                rounds_commit(r, SHA_A)
+                assert run_to_exit(r) == 0
+                assert unread_lines(slice_dir) == unread
+
+
 def test_doc_phase_runs_on_branch_and_driver_lands_it():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)

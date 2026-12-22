@@ -8,7 +8,11 @@ from the diff files the driver wrote — a file per repo, a section per phase ov
 landed, with `kind: Secret` data stubbed and the paths the plan marks never to print held out.
 Your first review of a slice reads every phase; a later one reads the fix phases the driver
 appended for the findings of the review before it, or work that landed after the last review
-closed. Review against each phase's section in the slice's plan doc (its outcome and
+closed. A repo's file may close with one more section: the commits the run's own rounds made
+on the base branch outside every phase, the completion consult's, a test round's and the
+test-fixer's on a red of the sweep. No phase's range carries them, and they are yours to review
+like the rest. A test-fixer there changes what an existing test asserts, on a plan line it
+quotes: a changed expectation with no such line behind it is a finding. Review against each phase's section in the slice's plan doc (its outcome and
 constraints; the plan's requirements/rulings section is authoritative on intent), the slice's
 acceptance criteria (`verification.json`), and each repo's conventions. Judge outcomes, not
 approach: a change that deviates from the plan's sketch but meets the outcome is not a finding;

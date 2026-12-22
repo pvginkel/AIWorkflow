@@ -75,7 +75,12 @@ phases from round 2 on are funded for; `unfunded`, the findings of a review that
 each with its `review`, `outcome`, `findings` and `why`, entered in the close-out report when the
 cycle closes; and `question`, the driver's own question after a review — its `review`, `round`,
 `outcome`, `findings`, the `asked` ids, the `unfunded`, the `why` and the `subject` phases — so
-the resume acts on the answer without reviewing again. Made at the first review; a resume of a
+the resume acts on the answer without reviewing again. `own_commits` holds the commits of the
+run's own rounds on the base branches (`base_dispatches`, `flakes`) that a review was handed
+beside the phases, each `{repo, sha, review}`: the repo's git root and the full sha, or both as
+the round reported them where the driver could not diff the commit, and the number of the review.
+It is written before that review's session, a review dispatched again under its number replaces
+its own, and the key is absent while no review was handed any. Made at the first review; a resume of a
 run begun before 0.10.145 makes it with every merged phase its own review read in `reviewed`),
 `refactor` (the split step's record, [run-loop.md](run-loop.md) § After the last phase, made
 when the step first runs, so its presence says the first count was taken: `phases`, per split
@@ -121,7 +126,8 @@ last phase): from before the spawn also the `sweep`'s number, the `repo` and `co
 `taken_back`, with `commits` empty for any `as` but `clean`. One with no `as` is a round a stop
 left open, which the resume finishes first, and one whose `as` is `blocked` does not count as its
 suite's round. The doc phase's diff file gives these
-commits, and a `flakes` record's, its closing section, and credits a role with no other
+commits, and a `flakes` record's, its closing section, a slice review's those no earlier review
+was handed (`review.own_commits`), and both credit a role with no other
 (AIWF-260, AIWF-285, [run-loop.md](run-loop.md) § After the last phase); absent on a run older
 than 0.10.114, and a record from before 0.10.136 holds `before` and `after` HEADs instead of
 `commits`), `in_flight`, `exit` (how the run

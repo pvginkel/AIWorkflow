@@ -4,6 +4,30 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-22 — The slice review reads the commits the run made outside its phases (v0.10.166, AIWF-318)
+
+A run commits on the base branches outside its phases: the completion consult, a test round, and
+the test-fixer on a red of the sweep. The slice review read the phases' ranges and none of these.
+Since 0.10.164 the test-fixer can change what a test asserts before the first review runs, and
+only the doc phase's diff showed that commit.
+
+- **A review's diff files close with the run's own commits,** as the doc phase's do: a block
+  per commit, headed by the commit and its maker, redacted and with the `Never print:` paths
+  held out. A repo with such commits and no phase section gets a file for them.
+- **Each review gets those no earlier review was handed.** The run keeps them on the review's
+  record as `own_commits`. A review dispatched again under its number gets the same ones.
+- **The reviewer is told what the section is** (`code-reviewer.md`, the dispatch): its commits
+  are reviewed like the phases' work, and a test-fixer's changed expectation is held against
+  the plan line it rests on.
+- **Such commits alone start no review.** Where one stays unread, because the consult or a test
+  round committed after the last review, the log names it as the doc phase starts.
+- **A reported commit the driver cannot diff is a row saying so,** as in the doc phase's files.
+
+Unchanged: the doc phase's diff files, and everything in a run that made no such commit.
+
+Known limit: a finding on such a commit is funded into a fix phase of a reviewed phase's
+Target, also where the commit is in another repo.
+
 ## 2026-12-22 — The sweep re-runs a red suite's failing tests alone, and a stage's wait is the full wait or none (v0.10.165, AIWF-314, AIWF-317)
 
 A red suite at the loop-tail sweep was run again whole, to tell a flake from a red that

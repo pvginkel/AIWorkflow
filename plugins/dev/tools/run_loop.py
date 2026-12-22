@@ -1861,6 +1861,24 @@ def _commit_entry(entry: object) -> bool:
             and re.fullmatch(r"[0-9a-fA-F]{7,64}", entry["sha"]) is not None)
 
 
+class OwnCommit(NamedTuple):
+    """A commit one of the run's own rounds on the base branches reported
+    making (`_own_commits`). `who` is its maker as its block in a diff file
+    is headed, `tag` as a row names it. `repo` is its repo's git root, `sha`
+    its full sha and `parent` the commit it is diffed over; `name` is the
+    two of them as a row or a log line gives them. `lost` says why the
+    driver cannot diff it, empty where it can: `repo` and `sha` are then as
+    reported, or both empty for an entry that names no commit, whose text
+    `name` is."""
+    who: str
+    tag: str
+    repo: str
+    sha: str
+    name: str
+    parent: str = ""
+    lost: str = ""
+
+
 def session_limit_notice(result) -> str | None:
     """The API's session-limit notice in a session's final text, or None."""
     text = getattr(result, "result_text", "") or ""
@@ -4890,9 +4908,11 @@ REVIEW_CONTEXT_LINE = (" The slice's other phases ({reviewed}) were reviewed "
 # The diff a slice review reads, as the driver wrote it (AIWF-51: a range
 # handed over as a bare `git diff` printed every removed CA key and password
 # into the reviewer's transcript before it knew what the diff held). `{rows}`
-# is one line per repo file, then a line per phase or ledger commit the
-# driver could not diff, `{held_out}` the never-print clause where a phase
-# of the subject has a `Never print:` line.
+# is one line per repo file, then a line per phase, ledger commit or commit of
+# the run's own rounds the driver could not diff, `{held_out}` the never-print
+# clause where a phase of the subject, or one that landed in a repo whose file
+# has the closing section, has a `Never print:` line, and `{own_commits}`
+# REVIEW_OWN_COMMITS, empty where the review is handed no such commit.
 REVIEW_DIFF_BLOCK = """\
 The driver wrote the diff out, one file per repo and a section per phase —
 `git diff --stat`, then the phase's own diff over the range it landed, and
@@ -4901,7 +4921,7 @@ inside a `kind: Secret`'s `data:` or `stringData:` replaced by a
 `[Secret <name>: N data lines]` stub{held_out}:
 
 {rows}
-
+{own_commits}
 Read the diff from those files rather than running `git diff` over the
 ranges, and do not open a Secret's block in the files themselves (`cat`,
 `sed -n`, `git show`): its values never reach a transcript. A hunk's wider
@@ -4920,6 +4940,21 @@ held out of it: {paths}. What the review needs of those comes from commands
 that print none of their content — the stat, counts, names — and the context
 command below holds them out too, with `-- . {excludes}` in place of
 `-- <path>` in their repo"""
+
+# REVIEW_DIFF_BLOCK's `{own_commits}`, with no placeholder of its own: what the
+# section that closes a repo's file holds (`_own_commits_section`), and the row
+# of such a commit the driver could not diff. No phase's range carries these
+# commits, the test-fixer's on a sweep's red before the first review among
+# them, which changes what a test asserts.
+REVIEW_OWN_COMMITS = """
+A repo's file may close with a section of the run's own commits: those a
+round outside every phase made on the base branch, named in its row as
+`consult <n>`, `test phase r<n>` or `test-fixer r<n>`, each block headed by
+the commit and its maker. No review has read them, and they are this review's
+to judge as the phases' work is. A test-fixer's commit changes what an
+existing test asserts: hold each such change against the plan line it rests
+on.
+"""
 
 # A row of REVIEW_DIFF_BLOCK for a phase that changed nothing, in its Target
 # or through a `Review:` file: either its work is elsewhere or it delivered
@@ -5864,8 +5899,8 @@ your verdict to {verdict_path}.
 """
 
 # The header, after its repo, of the section that closes each doc diff file
-# (`_write_doc_diffs`): a block per commit the slice's own rounds reported
-# after its phases (AIWF-285).
+# and a slice review's (`_own_commits_section`): a block per commit the
+# slice's own rounds reported after its phases (AIWF-285).
 OWN_COMMITS_HEADER = ("after the phases: the slice's own commits, each "
                       "credited by the sha its maker reported")
 
@@ -9654,7 +9689,7 @@ class RunLoop:
         (`_assert_verdicts`). `site` names the decision point in log lines.
         The one consult is the completion check's: its session works on the base
         branches, so its prompt asks it for the commits it made, and the
-        round is recorded with them for the doc diff (`_base_dispatch`,
+        round is recorded with them for the diff files (`_base_dispatch`,
         `_record_commits`) — whatever it answered, a bail included."""
         # Before its number is drawn: a consult never reattaches, so a halt
         # any later would leave a number nothing answered.
@@ -9696,8 +9731,9 @@ class RunLoop:
         branches — the completion consult's, a test-agent round, the
         test-fixer's on a sweep's red, which adds `facts` of its own
         (`_fix_sweep_red`) — in `state["base_dispatches"]` as {role, round,
-        commits}, for the doc diff's section of the slice's own commits after
-        its phases (`_doc_dispatch_commits`). PilotApp slice 066: the completion
+        commits}, for the section of the slice's own commits after its phases
+        that closes the doc phase's diff files and a slice review's
+        (`_own_commits`). PilotApp slice 066: the completion
         consult's reword on main was in no section, and the doc-writer
         found it by `git log`.
 
@@ -9728,9 +9764,9 @@ class RunLoop:
 
     def _record_commits(self, rec: dict, verdict: dict | None) -> None:
         """`rec`'s `commits`: the verdict's, as it stands — None where it
-        carries none. A doc-diff input, never a field the run turns on, so
-        no verdict is refused for it, and `_doc_dispatch_commits` makes a
-        row of what it cannot read. A round that handed back no verdict
+        carries none. An input of the diff files, never a field the run turns
+        on, so no verdict is refused for it, and what `_own_commits` cannot
+        read becomes a row. A round that handed back no verdict
         (`_protocol_failure`) records nothing."""
         if not isinstance(verdict, dict) or verdict.get("_protocol_failure"):
             return
@@ -13448,7 +13484,12 @@ class RunLoop:
         fix phases its cycle appended, which the round before funded. A
         cycle runs to a pass, a `proceed` ruling or a question: the round's
         call is `review_call`'s, on the round's number within its cycle.
-        Work that lands after a cycle closed opens a cycle of its own."""
+        Work that lands after a cycle closed opens a cycle of its own.
+
+        A review also reads what the run's own rounds committed on the base
+        branches since the one before (`_review_own_commits`). Such commits
+        alone start none: with no unread phase nothing runs here, and the
+        doc phase's start logs those left unread (`_log_unread_commits`)."""
         rv = self._review_state()
         self._append_fix_sections(rv)
         if isinstance(rv.get("question"), dict):
@@ -13564,12 +13605,13 @@ class RunLoop:
         self.review_dir.mkdir(exist_ok=True)
         review_path = self.review_dir / f"code_review_r{n}.md"
         verdict_path = self.review_dir / f"review_result_r{n}.json"
-        rows, held_out, clones = self._write_review_diffs(n, subject)
+        rows, held_out, own_commits, clones = self._write_review_diffs(
+            n, subject)
         tool = TOOLS_DIR / "redact_secrets.py"
         diff_block = REVIEW_DIFF_BLOCK.format(
             rows="\n".join(rows) or "- (no diff: every phase below changed "
                                     "nothing the driver could diff)",
-            held_out=held_out, tool=tool)
+            held_out=held_out, own_commits=own_commits, tool=tool)
         sweep_block = self._sweep_block(sweep, SWEEP_STANCE_REVIEW_GREEN,
                                         SWEEP_STANCE_REVIEW_RED)
         if clones:
@@ -13651,7 +13693,7 @@ class RunLoop:
         return skill_line(skills, "these phases")
 
     def _write_review_diffs(self, n: int,
-                            subject: list[str]) -> tuple[list[str], str,
+                            subject: list[str]) -> tuple[list[str], str, str,
                                                          list[str]]:
         """The diff slice review `n` reads, one file per repo under
         `<slice>/review/diff_r<n>/`, a section per phase of `subject`:
@@ -13665,11 +13707,18 @@ class RunLoop:
         redactor cannot redact stops the run before the reviewer is
         spawned. The folder ignores itself, so no `git add -A` commits it.
 
+        A repo's file closes, as the doc phase's does, with the commits the
+        run's own rounds made on its base branch and no earlier review was
+        handed (`_review_own_commits`, `_own_commits_section`), and a repo
+        with those alone gets a file for them. What the review is handed of
+        them goes on its record once the files are written (`_note_handed`).
+
         Returns the prompt's rows — a file per repo with each section's
         stat line; a phase that changed nothing the driver could diff, a
-        merged phase with no range on record, a ledger line it cannot diff —
-        the never-print clause, and the ledger clones the sweep did not
-        run in."""
+        merged phase with no range on record, a ledger line or a reported
+        commit it cannot diff — the never-print clause, the line on the
+        closing sections, empty where the review is handed no such commit,
+        and the ledger clones the sweep did not run in."""
         out_dir = self.review_dir / f"diff_r{n}"
         out_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / ".gitignore").write_text("*\n")
@@ -13677,8 +13726,8 @@ class RunLoop:
             phases = {p.id: p for p in parse_plan(self.plan_path.read_text())[0]}
         except OSError:
             phases = {}
-        ranged, unranged = self._landed()
-        ranged = [(pid, landed) for pid, landed in ranged if pid in subject]
+        merged, unranged = self._landed()
+        ranged = [(pid, landed) for pid, landed in merged if pid in subject]
         never: dict[str, list[str]] = {
             pid: list(phases[pid].never_print or [])
             for pid in subject if pid in phases}
@@ -13697,34 +13746,46 @@ class RunLoop:
         swept = {Path(root).resolve() for root in self._sweep_targets()}
         clones = list(dict.fromkeys(top for key, top, *_ in ledgered
                                     if key not in swept))
+        # after the ledger's: a commit both name stays in the ledger's section
+        reported, handed, own_rows = self._review_own_commits(
+            n, merged, ledgered)
+        own = self._under_repos(reported, named)
+        for repo in own:
+            by_repo.setdefault(repo, [])
+        held_there = self._doc_never_print(merged) if own else {}
+        held_paths = [p for pid in subject for p in never.get(pid, [])]
         rows: list[str] = []
         shown: set[str] = set()
         used: set[str] = set()
+        closed = False
         for repo, items in by_repo.items():
-            pathspec = self._bookkeeping_pathspec(Path(repo))
             sections: list[str] = []
             summaries: list[str] = []
             for label, pid, base, head, held in items:
-                excludes = [f":(exclude){p}" for p in held]
-                spec = (["--", *(pathspec or ["."]), *excludes]
-                        if pathspec or excludes else [])
-                rng = f"{base}..{head}"
-                stat = self.git("diff", "--stat=100", rng, *spec,
-                                root=Path(repo), check=False)
+                stat, diff, stubbed = self._section_diff(repo, base, head,
+                                                         held, pid)
                 if not stat:
                     continue
                 shown.add(pid)
-                diff, stubbed = self._redact(
-                    self.git_raw("diff", rng, *spec, root=Path(repo),
-                                 check=False),
-                    base, head, Path(repo), pid)
                 if stubbed:
                     self.log(f"slice review {n}: {label} in {repo} — "
                              f"{stubbed} Secret data line(s) stubbed")
                 sections.append(
                     f"{repo} — {label}: git diff {base[:12]}..{head[:12]}"
-                    f"\n\n{stat}\n\n{diff.rstrip(chr(10))}\n")
+                    f"\n\n{stat}\n\n{diff}\n")
                 summaries.append(f"{label}: {stat.splitlines()[-1].strip()}")
+            held = held_there.get(Path(repo).resolve(), [])
+            closing, blocks, stubbed = self._own_commits_section(
+                repo, own.get(repo, []), held)
+            if closing:
+                if stubbed:
+                    self.log(f"slice review {n}: the slice's own commits in "
+                             f"{repo} — {stubbed} Secret data line(s) stubbed")
+                closed = True
+                sections.append(closing)
+                summaries += blocks.values()
+                handed += list(blocks)
+                held_paths += held
             if not sections:
                 continue
             name = Path(repo).name or "repo"
@@ -13736,7 +13797,7 @@ class RunLoop:
             path = out_dir / f"{name}.diff"
             path.write_text("\n".join(sections))
             rows.append(f"- {repo}: {path} ({'; '.join(summaries)})")
-        rows += ledger_rows
+        rows += ledger_rows + own_rows
         for pid in subject:
             if pid in unranged:
                 rows.append(
@@ -13754,16 +13815,90 @@ class RunLoop:
                     rows.append(REVIEW_EMPTY_ROW.format(
                         phase_id=pid,
                         target=self.state["phases"][pid].get("target")))
-        held_paths = list(dict.fromkeys(p for pid in subject
-                                        for p in never.get(pid, [])))
+        held_paths = list(dict.fromkeys(held_paths))
         held_out = (REVIEW_HELD_OUT.format(
             paths=", ".join(f"`{p}`" for p in held_paths),
             excludes=" ".join(shlex.quote(f":(exclude){p}")
                               for p in held_paths))
             if held_paths else "")
+        self._note_handed(n, handed)
         self.log(f"slice review {n}: diff written to {out_dir} "
                  f"({len(used)} repo file(s))")
-        return rows, held_out, clones
+        return (rows, held_out,
+                REVIEW_OWN_COMMITS if closed or own_rows else "", clones)
+
+    def _review_own_commits(
+            self, n: int, merged: list[tuple[str, dict]],
+            ledgered: list[tuple[Path, str, str, str, str, str]],
+    ) -> tuple[list[OwnCommit], list[OwnCommit], list[str]]:
+        """The run's own commits (`_own_commits`) slice review `n` is handed:
+        those on record as it is dispatched that no other review was
+        (`_handed_commits`), so a review dispatched again under its number
+        gets the same ones again. (Those for its files' closing sections;
+        those it is handed otherwise, by the section of a `ledgered` commit
+        or a row; the rows, one per commit the driver cannot diff, logged.)
+
+        A round that reported no list of commits is no row here, as it is
+        for the doc phase: it names no commit the review could be handed
+        once."""
+        before = self._handed_commits(but=n)
+        listed = {(key, sha) for key, *_, sha in ledgered}
+        commits: list[OwnCommit] = []
+        otherwise: list[OwnCommit] = []
+        rows: list[str] = []
+        for _, _, made in self._own_commits(merged):
+            for commit in made:
+                if (commit.repo, commit.sha) in before:
+                    continue
+                if commit.lost:
+                    rows.append(self._lost_commit(commit, f"slice review {n}"))
+                    otherwise.append(commit)
+                elif (Path(commit.repo).resolve(), commit.sha) in listed:
+                    otherwise.append(commit)
+                else:
+                    commits.append(commit)
+        return commits, otherwise, rows
+
+    def _handed_commits(self, but: int | None = None) -> set[tuple[str, str]]:
+        """The run's own commits the slice reviews were handed, each (repo,
+        sha) as `_own_commits` names it — left out those review `but` was."""
+        rv = self.state.get("review")
+        handed = rv.get("own_commits") if isinstance(rv, dict) else None
+        return {(rec.get("repo"), rec.get("sha")) for rec in handed or []
+                if isinstance(rec, dict) and rec.get("review") != but}
+
+    def _note_handed(self, n: int, commits: Sequence[OwnCommit]) -> None:
+        """What slice review `n` is handed of the run's own commits, on its
+        record (`own_commits`: {repo, sha, review}) before its session, in
+        place of what an earlier dispatch under its number was. An entry that
+        names no commit is on none, and a run with no such commit has no
+        key."""
+        rv = self._review_state()
+        noted = [rec for rec in rv.get("own_commits") or []
+                 if isinstance(rec, dict) and rec.get("review") != n]
+        noted += [{"repo": commit.repo, "sha": commit.sha, "review": n}
+                  for commit in commits if commit.sha]
+        if noted or "own_commits" in rv:
+            rv["own_commits"] = noted
+            self._save_state()
+
+    def _log_unread_commits(self) -> None:
+        """One log line, as the doc phase starts, naming the run's own
+        commits no slice review was handed. Nothing more is done for them: a
+        review runs for a merged phase no review has read, so what the
+        consult or a test round commits after the last one goes unread. A
+        commit that touched the spec repo's `slices/` tree alone is not
+        named: no review reads that tree."""
+        handed = self._handed_commits()
+        unread = [f"{commit.tag}: {commit.name}"
+                  for _, _, made in self._own_commits(self._landed()[0])
+                  for commit in made
+                  if commit.sha and (commit.repo, commit.sha) not in handed
+                  and (commit.lost or self._section_stat(
+                      commit.repo, commit.parent, commit.sha))]
+        if unread:
+            self.log("no slice review read these commits the run made after "
+                     "the phases it reviewed: " + "; ".join(unread))
 
     def _settle_targets(self, rv: dict, n: int, k: int, subject: list[str],
                         verdict: dict, session: str | None) -> dict:
@@ -15526,7 +15661,7 @@ class RunLoop:
         Its record is one of `base_dispatches`, on disk before the round:
         `sweep`, `repo`, `component`, the `tests` the sweep's run listed and
         `head_before`; then what `_check_fixer` returns, and as `commits`
-        those its verdict reported, for the doc diff (`_record_commits`), none
+        those its verdict reported, for the diff files (`_record_commits`), none
         where the driver took them back. The red's entry in `selection_reds`
         gets the outcome as `fixer`. It runs inside the sweep's own step.
 
@@ -15779,7 +15914,7 @@ class RunLoop:
         round's number and the repo's HEAD, so a resume reattaches to the
         same round and still knows whether the fixer committed. The round
         over, the record takes the commits the fixer's verdict reported
-        (`_record_commits`), the only ones the doc diff credits it with
+        (`_record_commits`), the only ones the diff files credit it with
         (AIWF-285); `head_before` and `head` are the settling's alone.
 
         One round per suite per run: a suite the fixer already had is not
@@ -15967,7 +16102,7 @@ class RunLoop:
         loop again. A round a crash interrupted keeps its number — a second
         one would look for its verdict under a name the finished round never
         wrote, and re-run the whole verification — and its record for the
-        doc diff (`_base_dispatch`).
+        diff files (`_base_dispatch`).
 
         That record takes the commits the round's verdict reported, whatever
         its outcome, and takes them again from the verdict file once the
@@ -16001,7 +16136,7 @@ class RunLoop:
         self._progress_start("test", r,
                              "Test phase" + (f" {r}" if r >= 2 else ""),
                              track="test")
-        # The round's commits, for the doc diff: those its verdict reports.
+        # The round's commits, for the diff files: those its verdict reports.
         record = self._base_dispatch("test-agent", r)
         verdict, session = self._spawn(
             "test-agent",
@@ -16467,8 +16602,13 @@ class RunLoop:
         is skipped: the slice's code is already merged and settled by the
         time this is reached. The ladder is the doc phase's own record
         (`doc_phase`, marked `writer: false`) rather than a second one, so a
-        resume re-enters it through `run_phase` exactly as before."""
+        resume re-enters it through `run_phase` exactly as before.
+
+        Before any of it, and not again on a resume, the log names the run's
+        own commits no slice review read (`_log_unread_commits`)."""
         writes = self.cfg.doc_phase
+        if "doc_phase" not in self.state:
+            self._log_unread_commits()
         if not writes and "doc_phase" not in self.state:
             if not self._wrap_up_waits():
                 self.log(f"doc phase disabled in {self.cfg.path.name} — "
@@ -16793,14 +16933,12 @@ class RunLoop:
         out_dir.mkdir(exist_ok=True)
         (out_dir / ".gitignore").write_text("*\n")
         ranged, unranged = self._landed()
-        # Per repo, each section's (header label, row label, base, head,
-        # whether it is a reported commit's): the landings in merge order,
-        # the ledger commits, then the reported commits, whose blocks make
-        # the one section that closes the file.
-        by_repo: dict[str, list[tuple[str, str, str, str, bool]]] = {}
+        # Per repo, each section's (header label, row label, base, head):
+        # the landings in merge order, then the ledger commits.
+        by_repo: dict[str, list[tuple[str, str, str, str]]] = {}
         for pid, landed in ranged:
             by_repo.setdefault(landed["root"], []).append(
-                (f"P{pid}", f"P{pid}", landed["base"], landed["head"], False))
+                (f"P{pid}", f"P{pid}", landed["base"], landed["head"]))
         ledgered, unhandled = self._doc_ledger_commits(ranged)
         # A ledger or reported commit joins the file of the repo a phase
         # landed in, matched resolved; a repo none landed in gets a file
@@ -16811,54 +16949,41 @@ class RunLoop:
         for key, top, pid, review, parent, sha in ledgered:
             by_repo.setdefault(named.setdefault(key, top), []).append(
                 (f"P{pid}, ledger {review}", f"P{pid} ledger {sha[:12]}",
-                 parent, sha, False))
-        # A reported commit that comes out empty touched `slices/` alone:
+                 parent, sha))
+        # Then the reported commits, whose blocks make the one section that
+        # closes the file. One that comes out empty touched `slices/` alone:
         # no block, and no row says so.
         reported, unreported = self._doc_dispatch_commits(ranged, ledgered)
-        for key, top, who, tag, parent, sha in reported:
-            by_repo.setdefault(named.setdefault(key, top), []).append(
-                (who, f"{tag} {sha[:12]}", parent, sha, True))
+        own = self._under_repos(reported, named)
+        for repo in own:
+            by_repo.setdefault(repo, [])
         targets = {Path(key).resolve() for key in self.state.get("bases", {})}
         held = self._doc_never_print(ranged)
         rows: list[str] = []
         used: set[str] = set()
         for repo, items in by_repo.items():
-            pathspec = self._bookkeeping_pathspec(Path(repo))
-            excludes = [f":(exclude){p}"
-                        for p in held.get(Path(repo).resolve(), [])]
-            spec = (["--", *(pathspec or ["."]), *excludes]
-                    if pathspec or excludes else [])
+            held_here = held.get(Path(repo).resolve(), [])
             sections: list[str] = []
-            blocks: list[str] = []
             summaries: list[str] = []
             stubbed = 0
-            for label, tag, base, head, own in items:
-                rng = f"{base}..{head}"
-                stat = self.git("diff", "--stat=100", rng, *spec,
-                                root=Path(repo), check=False)
+            for label, tag, base, head in items:
+                stat, diff, count = self._section_diff(repo, base, head,
+                                                       held_here)
                 if not stat:
                     continue
-                diff, count = self._redact(
-                    self.git_raw("diff", rng, *spec, root=Path(repo),
-                                 check=False),
-                    base, head, Path(repo))
                 stubbed += count
-                diff = diff.rstrip("\n")
-                if own:
-                    blocks.append(
-                        f"commit {head[:12]}, made by {label}: git diff "
-                        f"{base[:12]}..{head[:12]}\n\n{stat}\n\n{diff}\n")
-                else:
-                    sections.append(
-                        f"{repo} — {label}: git diff {base[:12]}..{head[:12]}"
-                        f"\n\n{stat}\n\n{diff}\n")
+                sections.append(
+                    f"{repo} — {label}: git diff {base[:12]}..{head[:12]}"
+                    f"\n\n{stat}\n\n{diff}\n")
                 summaries.append(f"{tag}: {stat.splitlines()[-1].strip()}")
-            if blocks:
-                sections.append(f"{repo} — {OWN_COMMITS_HEADER}\n\n"
-                                + "\n".join(blocks))
+            closing, blocks, count = self._own_commits_section(
+                repo, own.get(repo, []), held_here)
+            if closing:
+                stubbed += count
+                sections.append(closing)
+                summaries += blocks.values()
             if not sections:
-                ids = ", ".join(tag for _, tag, _, _, own in items
-                                if not own)
+                ids = ", ".join(tag for _, tag, *_ in items)
                 if ids:
                     rows.append(f"- {repo}: no changes ({ids})")
                 continue
@@ -16874,9 +16999,9 @@ class RunLoop:
                 self.log(f"doc phase: {stubbed} Secret data line(s) stubbed "
                          f"in {path}")
             row = f"- {repo}: {path} ({'; '.join(summaries)})"
-            if excludes:
+            if held_here:
                 row += DOC_HELD_OUT.format(paths=", ".join(
-                    f"`{p}`" for p in held[Path(repo).resolve()]))
+                    f"`{p}`" for p in held_here))
             if Path(repo).resolve() not in targets:
                 row += (" — no phase's Target: the driver pushes no doc edit "
                         "there, so a doc this needs goes in the close-out "
@@ -16890,6 +17015,82 @@ class RunLoop:
             self.log(f"doc phase: P{pid} merged with no range on record — "
                      "its changes are not in the diff files")
         return rows + unhandled + unreported
+
+    # What the doc phase's diff files and a slice review's are made of alike.
+
+    def _section_spec(self, repo: str, held: Sequence[str]) -> list[str]:
+        """The pathspec a section over `repo` is diffed with: the workflow's
+        bookkeeping (`_bookkeeping_pathspec`) and `held`'s paths out of it,
+        and none where there is neither."""
+        pathspec = self._bookkeeping_pathspec(Path(repo))
+        excludes = [f":(exclude){p}" for p in held]
+        return (["--", *(pathspec or ["."]), *excludes]
+                if pathspec or excludes else [])
+
+    def _section_stat(self, repo: str, base: str, head: str,
+                      held: Sequence[str] = ()) -> str:
+        """The `git diff --stat` that opens a section over `base..head`;
+        empty where the range changed nothing but what is held out."""
+        return self.git("diff", "--stat=100", f"{base}..{head}",
+                        *self._section_spec(repo, held), root=Path(repo),
+                        check=False)
+
+    def _section_diff(self, repo: str, base: str, head: str,
+                      held: Sequence[str],
+                      phase_id: str | None = None) -> tuple[str, str, int]:
+        """A section over `base..head` of `repo`: its stat
+        (`_section_stat`), its diff redacted (`_redact`, whose bail
+        `phase_id` rides) and how many Secret data lines were stubbed. No
+        stat is no section, and nothing is diffed."""
+        stat = self._section_stat(repo, base, head, held)
+        if not stat:
+            return "", "", 0
+        diff, stubbed = self._redact(
+            self.git_raw("diff", f"{base}..{head}",
+                         *self._section_spec(repo, held), root=Path(repo),
+                         check=False),
+            base, head, Path(repo), phase_id)
+        return stat, diff.rstrip("\n"), stubbed
+
+    @staticmethod
+    def _under_repos(commits: Sequence[OwnCommit],
+                     named: dict[Path, str]) -> dict[str, list[OwnCommit]]:
+        """`commits` by the repo whose file closes with them: the one
+        `named` has under the commit's root, resolved, and a repo it does
+        not have joins it under that root."""
+        out: dict[str, list[OwnCommit]] = {}
+        for commit in commits:
+            out.setdefault(named.setdefault(
+                Path(commit.repo).resolve(), commit.repo), []).append(commit)
+        return out
+
+    def _own_commits_section(
+            self, repo: str, commits: Sequence[OwnCommit],
+            held: Sequence[str]) -> tuple[str, dict[OwnCommit, str], int]:
+        """The section that closes `repo`'s diff file: the run's own
+        `commits` there, a block each, headed by the commit and its maker
+        and diffed over its parent, `held`'s paths out of all of them.
+        Beside it, each commit with a block and its summary in the repo's
+        row, and how many Secret data lines were stubbed. A commit that
+        comes out empty has no block, and with no block there is no
+        section."""
+        blocks: list[str] = []
+        summaries: dict[OwnCommit, str] = {}
+        stubbed = 0
+        for commit in commits:
+            base, head = commit.parent, commit.sha
+            stat, diff, count = self._section_diff(repo, base, head, held)
+            if not stat:
+                continue
+            stubbed += count
+            blocks.append(
+                f"commit {head[:12]}, made by {commit.who}: git diff "
+                f"{base[:12]}..{head[:12]}\n\n{stat}\n\n{diff}\n")
+            summaries[commit] = (f"{commit.tag} {head[:12]}: "
+                                 f"{stat.splitlines()[-1].strip()}")
+        section = (f"{repo} — {OWN_COMMITS_HEADER}\n\n" + "\n".join(blocks)
+                   if blocks else "")
+        return section, summaries, stubbed
 
     def _doc_ledger_commits(self, ranged: list[tuple[str, dict]],
                             only: set[str] | None = None,
@@ -16986,12 +17187,53 @@ class RunLoop:
     def _doc_dispatch_commits(
             self, ranged: list[tuple[str, dict]],
             ledgered: list[tuple[Path, str, str, str, str, str]],
-    ) -> tuple[list[tuple[Path, str, str, str, str, str]], list[str]]:
-        """The slice's own commits after its phases, for the closing section
-        of the doc diff files: per round in dispatch order
-        (`_base_dispatch_log`), per entry of the `commits` its verdict
-        reported, (resolved root, root, who, tag, parent, sha). Apart, the
-        dispatch rows of what the driver cannot credit, each logged.
+    ) -> tuple[list[OwnCommit], list[str]]:
+        """The slice's own commits after its phases (`_own_commits`) for the
+        closing section of the doc diff files, a `ledgered` commit left to
+        its own section. Apart, the dispatch rows of what the driver cannot
+        credit, each logged: an entry it cannot diff (`_lost_commit`), and a
+        round with no `commits` on record — it handed back no verdict, or an
+        earlier plugin version recorded it — or whose verdict carried no
+        list."""
+        listed = {(key, sha) for key, *_, sha in ledgered}
+        commits: list[OwnCommit] = []
+        rows: list[str] = []
+        lost = "any commit it made is not in the files above"
+        for tag, rec, made in self._own_commits(ranged):
+            if "commits" not in rec:
+                rows.append(f"- {tag}: no commits on record (the round handed "
+                            "back no verdict, or an earlier plugin version "
+                            f"recorded it) — {lost}")
+                self.log(f"doc phase: {tag} has no commits on record — any "
+                         "commit it made is not in the diff files")
+            elif not isinstance(rec["commits"], list):
+                rows.append(f"- {tag}: its verdict reported no `commits` list "
+                            f"— {lost}")
+                self.log(f"doc phase: {tag}'s verdict reported no `commits` "
+                         "list — any commit it made is not in the diff files")
+            for commit in made:
+                if commit.lost:
+                    rows.append(self._lost_commit(commit, "doc phase"))
+                elif (Path(commit.repo).resolve(), commit.sha) not in listed:
+                    commits.append(commit)
+        return commits, rows
+
+    def _lost_commit(self, commit: OwnCommit, who: str) -> str:
+        """The dispatch row of a reported commit the driver cannot diff,
+        logged under `who`."""
+        self.log(f"{who}: {commit.tag}: {commit.name} — {commit.lost}; its "
+                 "changes are not in the diff files")
+        return (f"- {commit.tag}: {commit.name} — {commit.lost}, so its "
+                "changes are not in the files above")
+
+    def _own_commits(
+            self, ranged: list[tuple[str, dict]],
+    ) -> list[tuple[str, dict, list[OwnCommit]]]:
+        """The slice's own commits after its phases, per round in dispatch
+        order (`_base_dispatch_log`): (its tag, its record, an OwnCommit per
+        entry of the `commits` its verdict reported), none where the record
+        has no such list. The doc phase's diff files close with them, and a
+        slice review's with those no earlier one was handed.
 
         A commit is credited by the sha the round reported and nothing else
         (AIWF-285). No range over the base, no HEAD compared: in PilotApp
@@ -17007,44 +17249,26 @@ class RunLoop:
         the change that shipped.
 
         An entry is resolved as a ledger pair is (`_ledger_commit`), and
-        one the driver cannot diff is a row: no checkout, no such commit, a
-        root commit, a merge commit — whose diff against its first parent
-        would carry the branch it brought in — or an entry that names no
-        repo and sha. A round with no `commits` on record — it handed back
-        no verdict, or an earlier plugin version recorded it — is a row,
-        and so is one whose verdict carried no list. A commit one of
-        `ranged`'s ranges in that repo carries, a ledger commit, or one an
-        earlier entry named is not repeated."""
-        seen: set[tuple[Path, str]] = {(key, sha)
-                                       for key, *_, sha in ledgered}
-        commits: list[tuple[Path, str, str, str, str, str]] = []
-        rows: list[str] = []
-        lost = "any commit it made is not in the files above"
+        one the driver cannot diff says why (`lost`): no checkout, no such
+        commit, a root commit, a merge commit — whose diff against its first
+        parent would carry the branch it brought in — or an entry that names
+        no repo and sha. A commit one of `ranged`'s ranges in that repo
+        carries, or one an earlier entry named, is not repeated."""
+        seen: set[tuple[Path, str]] = set()
+        rounds: list[tuple[str, dict, list[OwnCommit]]] = []
         for who, tag, rec in self._base_dispatch_log():
+            made: list[OwnCommit] = []
+            rounds.append((tag, rec, made))
             reported = rec.get("commits")
-            if "commits" not in rec:
-                rows.append(f"- {tag}: no commits on record (the round handed "
-                            "back no verdict, or an earlier plugin version "
-                            f"recorded it) — {lost}")
-                self.log(f"doc phase: {tag} has no commits on record — any "
-                         "commit it made is not in the diff files")
-                continue
-            if not isinstance(reported, list):
-                rows.append(f"- {tag}: its verdict reported no `commits` list "
-                            f"— {lost}")
-                self.log(f"doc phase: {tag}'s verdict reported no `commits` "
-                         "list — any commit it made is not in the diff files")
-                continue
-            for entry in reported:
+            for entry in reported if isinstance(reported, list) else ():
                 resolved = self._reported_commit(entry)
                 if isinstance(resolved, str):
-                    named = (f"{entry['repo']} {entry['sha']}"
-                             if _commit_entry(entry)
-                             else json.dumps(entry)[:120])
-                    rows.append(f"- {tag}: {named} — {resolved}, so its "
-                                "changes are not in the files above")
-                    self.log(f"doc phase: {tag}: {named} — {resolved}; its "
-                             "changes are not in the diff files")
+                    repo, sha = ((entry["repo"], entry["sha"])
+                                 if _commit_entry(entry) else ("", ""))
+                    made.append(OwnCommit(
+                        who, tag, repo, sha, lost=resolved,
+                        name=(f"{repo} {sha}" if sha
+                              else json.dumps(entry)[:120])))
                     continue
                 top, parent, sha = resolved
                 key = Path(top).resolve()
@@ -17057,11 +17281,12 @@ class RunLoop:
                                                 Path(top))
                        for _, landed in ranged):
                     continue
-                commits.append((key, top, who, tag, parent, sha))
-        return commits, rows
+                made.append(OwnCommit(who, tag, top, sha, f"{top} {sha}",
+                                      parent))
+        return rounds
 
     def _reported_commit(self, entry: object) -> tuple[str, str, str] | str:
-        """An entry of a round's reported `commits` as the doc diff reads it
+        """An entry of a round's reported `commits` as the diff files read it
         — (the repo's git root, the commit's parent, its full sha), as
         `_ledger_commit` resolves a ledger pair — or why it cannot be: that
         function's reasons, an entry that is no {repo, sha} pair, or a
@@ -17080,7 +17305,7 @@ class RunLoop:
 
     def _base_dispatch_log(self) -> list[tuple[str, str, dict]]:
         """This run's own rounds on the base branches, in dispatch order, as
-        (who, tag, its record, whose `commits` the doc diff credits): the
+        (who, tag, its record, whose `commits` the diff files credit): the
         completion consults, the test agent's rounds and the test-fixer's on
         a sweep's red (`_base_dispatch`), each consult followed by the
         test-fixer rounds its `flake` answer bought (`state["flakes"]`,
