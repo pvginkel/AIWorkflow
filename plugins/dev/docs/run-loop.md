@@ -16,6 +16,7 @@ split step          → once: what is over the [refactor] bars gets a split phas
 loop-tail gate sweep → driver runs lint+build+test per component; report rides the dispatches
 slice review        → every phase no review read; funded findings become fix phases, loop again
 completion consult  → outstanding work? phases appended (rising bar), loop again
+origin taken        → with `[devlock] take_origin`: a moved origin into the slice's repos, swept again
 test phase          → "read the slice-testing-strategy doc and execute"; findings gated the same
 doc phase           → "read the slice-doc-plan doc and execute"; diff-based, single writer
 ```
@@ -236,8 +237,9 @@ review, not a cost. Then:
   off the **local** base and ff-merges back into it, so a repo cloned days ago keeps the
   `origin/<base>` that came with the clone, and an agent reading that ref reads the day of the
   clone — one run's executor called a sibling-repo commit that had been on `origin/main` for a
-  day "absent from origin" and raised a Blocker over it. Refs only, save one move: before a fresh
-  phase cuts its branch, a base that is a plain ancestor of `origin/<base>` — no commit of its
+  day "absent from origin" and raised a Blocker over it. Refs only, save one move, which a project
+  with `[devlock] take_origin` has made once more before its test phase (§ After the last phase):
+  before a fresh phase cuts its branch, a base that is a plain ancestor of `origin/<base>` — no commit of its
   own, so none can be lost — is fast-forwarded to it, by `merge --ff-only` where the base is
   checked out (a shared repo's checkout included) and by ref where it is checked out nowhere.
   A base checked out in another worktree, or a fast-forward git refuses (a dirty file the commits
@@ -598,7 +600,9 @@ review, not a cost. Then:
   test-fixer takes it (below). The incident this front-loads: a known-red docs build
   "owed to the doc phase" was answered `complete`, pushed by the test phase, and failed
   in CI — a spent test session and a failed build for a fact knowable at loop-tail entry. The
-  sweep runs before the devlock is taken, so its minute never extends the hold.
+  sweep runs before the devlock is taken, so its minute never extends the hold. In a
+  project with `[devlock] take_origin` it runs again there on an origin that moved (*Origin before
+  the lease*, below).
 
   **A red row's rerun is its failing tests alone** (AIWF-314), as a red phase gate's measurement is
   (§ The per-phase round). Every `test` command of the sweep runs with `DEV_FAILED_TESTS`, the list
@@ -878,6 +882,42 @@ review, not a cost. Then:
   test-fixer it dispatches on a red, which measures the red against it before it edits
   ([test-fixer.md](../agents/test-fixer.md) rule 4). The doc phase's dispatch lists them the
   same way.
+
+  **Origin before the lease** (AIWF-319). A project's procedure has the test agent rebase what the
+  slice committed onto a moved origin, and run the whole gate on the result, before it pushes. Under
+  the lease the next slice waits for that. PilotApp slice 094 waited 69 minutes for the lease with
+  another slice's push already on origin, and its own 41-minute gate after the rebase would have
+  fitted inside that wait. By default that is how it stays: the driver looks at no origin here, and
+  the wait does nothing but poll. With `[devlock] take_origin = true` in `.aiworkflowrc`, in a
+  project that names a lease, runs a test phase and pushes, the driver does both before it takes
+  the lease:
+  - **Before the sweep**, it fetches every code repo the run works in and takes a moved origin into
+    the base, every phase of the slice merged on it, as a fresh phase's start does (§ The per-phase
+    round, *Fetch*): a rebase, or a merge in a shared repo. It runs `kc project setup` in each repo
+    that took one, since origin's commits may have changed what the repo installs. The sweep then
+    runs on the head that will be pushed.
+  - **While it waits for the lease**, it looks again: once the first attempt has found the lease
+    taken, and every five minutes after that. An origin that moved is taken and swept before the
+    polling goes on. A free lease is taken at once, and a flock has no queue, so a sweep in the wait
+    gives up no place in one.
+  - **It leaves origin to the test agent** where taking it is the procedure's own work. A rebase or
+    merge that conflicts is aborted. An origin whose new commits add migrations, where the slice's
+    own do too, is left before anything moves: the slice's may have to be renumbered. The driver
+    knows a migration by `.aiworkflowrc`'s `[migrations]` alone, so a project that has migrations
+    and names none gets its origin taken over them. The run profile of preflight says so in a
+    `warning:` line where the switch is on and that table is missing. A base left at a phase's
+    start (a dirty tree, a base checked out elsewhere) is left here too, and a base left is not
+    tried again until one of its two sides moves.
+  - **It passes over** a repo the plan holds, and one whose base has no commit origin lacks, which
+    no push will carry.
+
+  Each take, and each base left, is a row of `state.json`'s `test_origin`, and the dispatch says it
+  in a sentence per repo: the driver took origin at that commit and swept the result, so the rebase
+  and the gate after it are owed only where origin has moved since; or the driver left it, and why,
+  so both are the agent's. The procedure's own rebase under the lease is the backstop, for an origin
+  that moves after the last sweep. A red sweep on a taken head goes to the test agent, never back to
+  the consult, over a stop in the wait too. A findings re-entry, which kept the lease, takes nothing,
+  nor does a resume that reattaches a test-agent session, whose work is in those trees.
 - **The phase is optional** (`test_phase.enabled = false`), as is the doc phase below and the
   devlock — see [project-contract.md](project-contract.md). A project with nothing deployed to
   verify runs neither, and the loop ends when the completion consult answers `complete`. With the
@@ -1395,9 +1435,13 @@ halt or the project's pause holds ([pilot.md](pilot.md) § The nudge and the hal
 looks for it at its safe points, where nothing is in flight: each iteration of the phase loop;
 every dispatch, once the round's number is drawn and its in-flight record written, so the resume
 dispatches it fresh under that number, as after an interrupt there; every consult, before its
-number is drawn, since a consult never reattaches; every push; every poll of the devlock wait;
-and every minute of the session-limit sleep, which then ends early and leaves the redispatch's
-check to stop the run. A running role's turn, a running gate and a push in flight finish first.
+number is drawn, since a consult never reattaches; every push; every take of origin before the test
+phase (`[devlock] take_origin`); every poll of the devlock wait; and every minute of the
+session-limit sleep, which then ends early and leaves the redispatch's check to stop the run. A
+running role's turn, a running gate and a push in flight finish first. So does the work of the
+devlock wait where that switch is on, a take of origin and the sweep on it (§ After the last phase):
+it runs between two polls, begins only once the poll before it has found no halt, and the poll after
+it looks again.
 Found, the run releases the devlock, records the stop in `state.json`'s `halts` and exits **7**
 with `run_phase` where `--resume` re-enters — the interrupt's path, branches left as they stand —
 and nothing else: no bail, no `bailout.json`, nothing for the close-out report, since the run is
@@ -1579,4 +1623,6 @@ the gate decides, and meets what setup could not fix exactly as it would have wi
 gate that fails on install state rather than on the change sends an executor into fix rounds on
 code that is fine: Architecture slice 034's P11 met `No module named 'click'` in a sibling Target
 never set up, KubeCoder slice 238's P1 `No module named 'croniter'` in a venv behind its lockfile,
-and `kc project setup` fixed both in about a minute. `--dry-run` runs no setup.
+and `kc project setup` fixed both in about a minute. `--dry-run` runs no setup. A repo that takes a
+moved origin before the test phase (`[devlock] take_origin`) is set up once more, the same way,
+before the sweep on it.

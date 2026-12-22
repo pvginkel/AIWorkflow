@@ -4,6 +4,35 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-22 — The driver can take a moved origin and gate it before the dev lease (v0.10.167, AIWF-319)
+
+A slice's test phase holds the project's dev lease while the test agent rebases onto what other
+slices pushed and runs the whole gate on the rebased tree. The next slice queues behind work
+that needs no lease: PilotApp slice 094 waited 69 minutes for the lease with the other slice's
+push already on origin, and its own 41-minute gate would have fitted inside that wait.
+
+- **`[devlock] take_origin = true` in `.aiworkflowrc` turns it on.** It is off by default, and
+  off changes nothing. It takes effect beside a lease, a test phase and a push.
+- **Before the test phase's sweep, the driver fetches and takes a moved origin** into each code
+  repo the run works in, as a fresh phase does at its start: a rebase in a repo of its own, a
+  merge in a shared one. The sweep then runs on the head that will be pushed.
+- **It does the same while it waits for the lease,** every five minutes: a moved origin is
+  taken and swept before the polling goes on. A free lease is still taken at once.
+- **It leaves a repo to the test agent** where the rebase conflicts, and where origin's new
+  commits and the slice's own both add migrations, which it knows by `[migrations]`'s `paths`.
+  A project whose migrations need renumbering after a rebase declares that table first;
+  preflight prints a warning where the switch is on without it.
+- **The test agent is told, per repo,** that the driver took origin at a commit and swept the
+  result, or that it left origin and why. The rebase and the gate its procedure orders are owed
+  only where origin has moved since (`test-agent.md` rule 4).
+- **A repo that took origin is set up again** before the sweep, since origin's commits may
+  change what it installs.
+- **On record:** `test_origin` in the run's state, a row per take and per repo left.
+
+The project's own rebase under the lease stays as the backstop for an origin that moves in
+between. Fixed beside it, in every project: an interrupt during the wait for the lease deleted
+the other holder's `dev-holder` note.
+
 ## 2026-12-22 — The slice review reads the commits the run made outside its phases (v0.10.166, AIWF-318)
 
 A run commits on the base branches outside its phases: the completion consult, a test round, and

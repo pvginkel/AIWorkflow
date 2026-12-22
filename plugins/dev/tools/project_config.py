@@ -23,6 +23,7 @@ TOML, parsed with `tomllib` (read-only, stdlib). Nothing writes this file —
 
     [devlock]
     lease = "scripts/.devlock.lock"
+    take_origin = true
 
     [push]
     enabled = true
@@ -58,6 +59,13 @@ that repo, and it is shared by every code repo contending for the one dev
 instance — and `migrations.paths` and `component_paths.paths`, git glob
 pathspecs relative to the repo root (`*` stays within a directory, `**/`
 crosses any number of them).
+
+`[devlock] take_origin`, false where unstated, has the run loop take a moved
+origin into the repos a slice works in, and sweep the result, before the test
+phase takes the lease and while it waits for it. It does nothing in a project
+that names no lease, runs no test phase or does not push. The loop leaves an
+origin whose migrations meet the slice's own to the test agent, and knows a
+migration by `[migrations]` alone.
 
 `[migrations]` is the project's migration check, for the phases whose Target is
 this repo: when a phase's diff adds a file under one of `paths`, or its start
@@ -114,8 +122,9 @@ pointers runs every phase: `test_phase.enabled`, `doc_phase.enabled` and
 run's push deploys something — the project's dev stage rolled, a build
 triggered: a push not known to be harmless is taken as one that deploys, which
 Pilot's grants hold back while auto pilot is off (`/dev:run-slice` asks first).
-Two are off when unstated: the devlock, since a lease that is not named cannot
-be taken, and `phase_gate.selection`, which takes a test statement that selects.
+Three are off when unstated: the devlock, since a lease that is not named cannot
+be taken, `devlock.take_origin`, whose project should name its migrations, and
+`phase_gate.selection`, which takes a test statement that selects.
 
 Unknown keys and tables are rejected rather than ignored, so a typo
 (`enable = false`) fails loudly instead of silently running a phase the project
@@ -145,7 +154,7 @@ FILE_CLASSES = ("code", "test", "docs", "spec", "generated", "record")
 _TABLES = {
     "test_phase": {"enabled", "strategy"},
     "doc_phase": {"enabled", "plan"},
-    "devlock": {"lease"},
+    "devlock": {"lease", "take_origin"},
     "push": {"enabled", "deploys"},
     "migrations": {"paths", "check"},
     "progress": {"gate_mark_minutes"},
@@ -235,6 +244,10 @@ class ProjectConfig:
     # `[phase_gate] selection`: whether a phase gate in this repo runs a
     # selection of its tests, the full suites left to the sweep
     gate_selection: bool = False
+    # `[devlock] take_origin`: whether the run loop takes a moved origin
+    # before the test phase's lease — false too where there is no lease, no
+    # test phase or no push to take it for
+    take_origin: bool = False
     # `[refactor]`: the line limit and the files held to it — None where the
     # project holds none
     refactor: Refactor | None = None
@@ -530,6 +543,8 @@ def load(root: Path) -> ProjectConfig:
     strategy = _string(test_tbl, "strategy", "test_phase.strategy", path)
     doc_plan = _string(doc_tbl, "plan", "doc_phase.plan", path)
     lease = _string(lock_tbl, "lease", "devlock.lease", path)
+    take_origin = _bool(lock_tbl, "take_origin", "devlock.take_origin", path,
+                        False)
 
     # A pointer under a switched-off phase is not ignored: it reads as "this
     # project has a testing strategy" to whoever opens the file next, and the
@@ -609,5 +624,6 @@ def load(root: Path) -> ProjectConfig:
         component_paths=component_paths,
         gate_mark_minutes=gate_mark,
         gate_selection=selection,
+        take_origin=take_origin and bool(lease) and test_on and push_on,
         refactor=refactor,
     )

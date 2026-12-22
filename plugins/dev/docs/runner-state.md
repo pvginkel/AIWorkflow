@@ -57,6 +57,13 @@ sweep when it ran; what a later gate takes in place of
 running the command, [run-loop.md](run-loop.md) § The per-phase round; `trees` and `sweep` are
 absent on a run begun on a plugin without them, whose tail gates take no green by what changed; a
 phase gate's `test` over a selection is never among them),
+`test_origin` (only where `.aiworkflowrc` sets `[devlock] take_origin = true`: every origin that had
+moved when the driver looked before a test round took the devlock, or in the wait for it,
+[run-loop.md](run-loop.md) § After the last phase, a row each in the order met: the `round`, the `repo` and its `base`, `origin`, the commit origin's base stood at, the
+`own` and `behind` counts of the commits each side had alone, `how`, `rebased`, `merged` or `left`,
+and `head`, the base's commit after it; for one taken, the number of the `sweep` that ran on that
+head, null where none did, and for one left, `why`. A repo's last row of the round is what the
+round's dispatch says; a resume keeps the rows and adds to them; absent where no origin had moved),
 `selection_reds` (every red `test` row of a sweep in a repo whose phase gates select,
 [run-loop.md](run-loop.md) § After the last phase, one a container's death explains left out: the
 `sweep`'s number, the `repo`, the `cmd`, the `tests` it listed — null where it left no list — the

@@ -45,7 +45,11 @@ pre-authorize stays operator-gated.
    `git rebase --abort`, and it is a finding, with the conflicting hunks quoted. A push after
    a rebase rests on a gate you ran yourself on the head you push, for every component whose
    files differ between the head before the rebase and that one, never on a sub-agent's report
-   of green. A red there that the rebase itself moved, such as a moved import or a renamed
+   of green. Where your dispatch says the driver took origin into a repo and swept the result,
+   that sweep is the gate for the head it names: fetch, and where origin has not moved since,
+   there is nothing to rebase and no gate of yours is owed. Where it took origin into a repo no
+   sweep covers, the rebase is done and that repo's gate is still yours. Where it has moved, or the dispatch
+   says the driver left origin for you, the rebase and its gate are yours as above. A red there that the rebase itself moved, such as a moved import or a renamed
    call, is mechanical breakage (rule 3); any other is a finding.
 5. **Findings route exactly as your dispatch's bar states.** A finding that clears the bar becomes
    a new phase appended to the plan doc (`### P<id> — <title>` heading + `Target:` line, in

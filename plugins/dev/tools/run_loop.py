@@ -40,7 +40,9 @@ test-fixer before that (AIWF-318). Then a completion consult
 (may append phases — the loop
 picks them up, and the review reads them before the next consult), then the
 test phase ("read the
-slice-testing-strategy doc and execute" — the driver holds the devlock;
+slice-testing-strategy doc and execute" — the driver holds the devlock,
+and with `[devlock] take_origin` has taken a moved origin into the slice's
+repos and swept the result before it, and again while it waited (AIWF-319);
 under that hold pushing and rolling dev for verification is pre-authorized;
 a clean pass is checked for a verdict on every acceptance criterion, then
 for none of them ruled `fail`, each one nudge then a bail, and one that left
@@ -214,7 +216,7 @@ import threading
 import time
 import traceback
 import warnings
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
@@ -667,6 +669,9 @@ def spawn_flags(role: str | None, log=None) -> list[str]:
 # hold is a stuck holder, not a working one).
 DEVLOCK_POLL = 15
 DEVLOCK_MAX_WAIT = 4 * 3600
+# How long the wait polls between two calls of the work its caller gives it
+# (`DevLock.acquire`): the test phase's, a look at each origin (AIWF-319).
+DEVLOCK_WORK_EVERY = 5 * 60
 
 # The account's session-limit window: a session killed by it surfaces the
 # API's notice ("You've hit your session limit · resets 10:10pm
@@ -3905,45 +3910,63 @@ class DevLock:
         except (OSError, AttributeError):
             return "(no holder note)"
 
-    def acquire(self, purpose: str, log, sleep, halt=None) -> None:
+    def acquire(self, purpose: str, log, sleep, halt=None,
+                work=None) -> None:
         """Take the lease, polling while another holder has it. `halt`, a
         callable, is asked at every poll: true, the wait ends in `Halted`
-        with nothing held."""
+        with nothing held.
+
+        `work`, a callable, is what the caller can do meanwhile: called once
+        the first attempt found the lease taken, so a free one never waits
+        for it, and again DEVLOCK_WORK_EVERY after each call ended. It runs
+        between two polls, after the halt was asked, however long it takes:
+        a flock has no queue, so no place in one is lost, and the lease is
+        tried again as soon as it returns. What it raises ends the wait as a
+        halt does."""
         if not self.configured or self._fd is not None:
             return
-        self._fd = os.open(self.lock_path, os.O_WRONLY | os.O_CREAT, 0o644)
-        deadline = time.monotonic() + DEVLOCK_MAX_WAIT
-        logged = False
-        while True:
-            try:
-                fcntl.flock(self._fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except OSError:
-                if not logged:
-                    log("devlock held — waiting; holder:\n"
-                        + self.holder_note())
-                    logged = True
-                if halt is not None and halt():
-                    os.close(self._fd)
-                    self._fd = None
-                    raise Halted(
-                        f"waiting for the devlock ({purpose})") from None
-                if time.monotonic() >= deadline:
-                    os.close(self._fd)
-                    self._fd = None
-                    raise Bailout(
-                        "devlock_timeout",
-                        details="the dev occupancy lease stayed held for "
-                                f"{DEVLOCK_MAX_WAIT}s; holder:\n"
-                                + self.holder_note(),
-                    ) from None
-                sleep(DEVLOCK_POLL)
+        # Not `held` before the flock is this process's: `release` would
+        # take the other holder's note away.
+        fd = os.open(self.lock_path, os.O_WRONLY | os.O_CREAT, 0o644)
+        try:
+            self._wait(fd, purpose, log, sleep, halt, work)
+        except BaseException:
+            os.close(fd)
+            raise
+        self._fd = fd
         session = os.environ.get("DEVLOCK_SESSION",
                                  f"run_loop[{os.getpid()}]")
         self.holder_path.write_text(
             f"session: {session}\npurpose: {purpose}\n"
             f"acquired: {_now_iso()}\npid: {os.getpid()}\n")
         log(f"devlock ACQUIRED ({purpose})")
+
+    def _wait(self, fd: int, purpose: str, log, sleep, halt, work) -> None:
+        """`acquire`'s polls, until the flock on `fd` is taken."""
+        deadline = time.monotonic() + DEVLOCK_MAX_WAIT
+        work_due = None
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return
+            except OSError:
+                pass
+            if work_due is None:
+                log("devlock held — waiting; holder:\n" + self.holder_note())
+                work_due = time.monotonic()
+            if halt is not None and halt():
+                raise Halted(f"waiting for the devlock ({purpose})")
+            if time.monotonic() >= deadline:
+                raise Bailout(
+                    "devlock_timeout",
+                    details="the dev occupancy lease stayed held for "
+                            f"{DEVLOCK_MAX_WAIT}s; holder:\n"
+                            + self.holder_note())
+            if work is not None and time.monotonic() >= work_due:
+                work()
+                work_due = time.monotonic() + DEVLOCK_WORK_EVERY
+                continue
+            sleep(DEVLOCK_POLL)
 
     def release(self, log) -> None:
         if self._fd is None:
@@ -5831,7 +5854,7 @@ Deterministic facts from the driver:
 - The slice folder is {slice_dir}; the plan is {plan_path}. Check off
   {verification_path} as you verify (verdict + evidence per item).
 - {close_out_line}
-{starts_line}{hold_block}{push_line}{rulings_block}
+{starts_line}{origin_line}{hold_block}{push_line}{rulings_block}
 {sweep_block}
 
 Findings route through a generation bar, stated for this pass:
@@ -5920,6 +5943,37 @@ without weakening any gate — mechanical suite breakage may go to the
 `dev:test-fixer` sub-agent — commit, and do not push. Do not start other work.
 This is doc-gate fix round {round} of {cap}: a gate still red after round
 {cap} stops the run.
+"""
+
+# The test phase's `{origin_line}` (AIWF-319): a sentence per repo of the
+# slice whose origin had moved when the driver looked, before it took the
+# devlock or while it waited for it (`_take_test_origin`); empty where none
+# had, on a findings re-entry, and where `[devlock] take_origin` is off. The
+# project's procedure orders a rebase and a gate after it, and this says where
+# they are owed. `{origin}` is origin's commit, `{behind}` the commits the base
+# lacked.
+#
+# Where the driver took origin: `{how}` is ORIGIN_TAKEN_HOW's, `{swept}` one
+# of the two below, by whether the gate sweep covers the repo.
+TEST_ORIGIN_TAKEN = """\
+- {root}: origin/{base} had moved on by {behind} commit(s), and before the
+  devlock the driver {how} at `{origin}`{swept}.
+"""
+TEST_ORIGIN_SWEPT = """ and
+  ran the gate sweep below on the result, so the rebase there and the gate
+  after it that your procedure doc orders are owed only where origin has moved
+  since\
+"""
+TEST_ORIGIN_UNSWEPT = """, so
+  the rebase there that your procedure doc orders is owed only where origin
+  has moved since; no gate sweep covers that repo, so its gate is still
+  yours\
+"""
+# Where it left origin's commits out: `{why}` as its log says it.
+TEST_ORIGIN_LEFT = """\
+- {root}: origin/{base} holds {behind} commit(s) the local {base} lacks, up to
+  `{origin}`, and the driver left them out: {why}. The rebase there that your
+  procedure doc orders is yours, and so is the gate after it.
 """
 
 # The test and doc phases' `{starts_line}`: each repo's commit before the
@@ -7329,6 +7383,11 @@ class RunLoop:
         # phase id → the merge base `_merge_base` last answered for it, so a
         # move between two reads is logged; this run's alone, never state.
         self._merge_bases: dict[str, str] = {}
+        # repo → (origin's commit, the base's) the test phase's take left
+        # apart (`_take_test_origin`), so that the wait for the lease does
+        # not try the same two again; this run's alone, as a resume may
+        # follow what the operator put right.
+        self._origin_refused: dict[str, tuple[str, str]] = {}
         # The slice's run records (`RunRecords`), opened at the first write;
         # and the plugin this process runs, which every history row names.
         self._records: RunRecords | None = None
@@ -7882,12 +7941,15 @@ class RunLoop:
         whatever `origin/<base>` came with the clone, and an agent reading
         that ref reads the day of the clone. One run's executor called a
         sibling-repo commit that had been on `origin/main` for a day "absent
-        from origin" and raised a Blocker over it. Refs only: the one local
-        branch a run moves to its origin is a fresh phase's base — fast-
-        forwarded where it has no commits of its own, rebased onto origin or
-        merged with it where it has diverged and the run pushes it
-        (`_sync_base`, `_take_origin`) — save where the doc phase's landing
-        rebases onto it (`_land_doc_branch`, `_rebase_doc_sibling`)."""
+        from origin" and raised a Blocker over it. Refs only: a run moves a
+        local branch to its origin at a fresh phase's start — the base,
+        fast-forwarded where it has no commits of its own, rebased onto
+        origin or merged with it where it has diverged and the run pushes it
+        (`_sync_base`, `_take_origin`) — the same way before the test phase
+        takes the lease, where the project has that on
+        (`_take_test_origin`), and where the doc phase's
+        landing rebases onto it (`_land_doc_branch`,
+        `_rebase_doc_sibling`)."""
         self.git("fetch", "origin", root=root)
 
     def _sync_base(self, phase_id: str, root: Path,
@@ -7949,10 +8011,10 @@ class RunLoop:
                      own: str, behind: str) -> dict | None:
         """Take a moved `origin/<base>` into a fresh phase's diverged base
         before its branch is cut (AIWF-140), and return the move's record —
-        {how, base, own, behind}, which every code-writer dispatch of the
-        phase carries (ORIGIN_TAKEN_LINE), and `migrations` where the
-        slice's work there added some, whose check the phase's gate then
-        owes — or None where the base is left.
+        `_onto_origin`'s, which every code-writer dispatch of the phase
+        carries (ORIGIN_TAKEN_LINE), and `migrations` where the slice's work
+        there added some, whose check the phase's gate then owes — or None
+        where the base is left, and the phase is cut from it as it stands.
 
         The base's own commits are the slice's earlier phases, unpushed
         until the test phase, and origin moving under them used to wait for
@@ -7961,7 +8023,31 @@ class RunLoop:
         its test phase rebased for 18 minutes over conflicts in 15 or more
         files; slice 031 diverged at P5, and its test phase's rebase took
         29. Taken here instead, each phase is cut from origin as it stands,
-        and the test phase's rebase, the backstop, has less to do.
+        and what the test phase has to take, its driver's
+        (`_take_test_origin`) or its own rebase's, the backstop, is less."""
+        record, _ = self._onto_origin(phase_id, root, base, tip, own, behind)
+        if record is None:
+            return None
+        # Origin's migrations meeting the slice's own make a collision no
+        # phase's diff adds: slice 036's P1 0023 met origin's 0023 at P3's
+        # start, and no gate said so until P5 added another. This phase's
+        # gate owes the check instead (`_migration_check`).
+        owed = self._slice_migrations(root)
+        if owed:
+            record["migrations"] = owed
+            self.log(f"[P{phase_id}] origin taken over the slice's own "
+                     f"migrations in {root.name} ({', '.join(owed)}) — this "
+                     "phase's gate owes the migration check")
+        return record
+
+    def _onto_origin(self, phase_id: str | None, root: Path, base: str,
+                     tip: str, own: str, behind: str
+                     ) -> tuple[dict | None, str]:
+        """Take `origin/<base>`, at `tip`, into the diverged `base` of
+        `root` — `own` commits of its own, `behind` of origin's it lacks —
+        at the start of phase `phase_id`, or before the test phase, with
+        none. Returns the move's record, {how, base, own, behind}, or None
+        and why the base is left.
 
         A repo of this environment's own is rebased onto origin in place,
         the base checked out and its tree clean — a rewrite of commits
@@ -7970,54 +8056,51 @@ class RunLoop:
         shared repo's base is merged with origin in the shared checkout,
         never rebased (the settled rule for a shared tree), and git's
         refusal over another writer's uncommitted file is left as the
-        fast-forward's is, never swept. Left with a log line, never a bail,
-        and the phase cut from the base as it stands: the spec repo, which
-        the run pushes after each commit and never rebases or merges; a
-        project that never pushes, and a repo the plan holds — the slice's
-        commits stay local by ruling there, so there is no push for origin
-        to reject; a base checked out anywhere but `root`, a dirty tree, a
-        rebase or merge already under way there, and the driver's own
-        rebase or merge where git does not finish it, which is aborted:
-        conflicts are the test phase's to resolve."""
-        def left(why: str) -> None:
-            self.log(f"[P{phase_id}] {base} and origin/{base} have diverged "
-                     f"in {root.name} ({own} commit(s) local, {behind} on "
-                     f"origin) — not moved: {why}")
+        fast-forward's is, never swept. Left with a log line, never a bail:
+        the spec repo, which the run pushes after each commit and never
+        rebases or merges; a project that never pushes, and a repo the plan
+        holds — the slice's commits stay local by ruling there, so there is
+        no push for origin to reject; a base checked out anywhere but
+        `root`, a dirty tree, a rebase or merge already under way there, and
+        the driver's own rebase or merge where git does not finish it, which
+        is aborted: conflicts are the test phase's to resolve. Before the
+        test phase, an abort that does not put the tree back bails
+        `blocked`, since nothing may be swept on a base half taken; a
+        phase's start goes on."""
+        def left(why: str) -> tuple[None, str]:
+            return self._origin_left(phase_id, root, base, own, behind, why)
 
         if self._is_spec_root(root):
-            left("the run never rebases or merges the spec repo — it pushes "
-                 "it after each commit, and a push it could not make is "
-                 "state.json's spec_unpushed")
-            return None
+            return left(
+                "the run never rebases or merges the spec repo — it pushes "
+                "it after each commit, and a push it could not make is "
+                "state.json's spec_unpushed")
         if not self.cfg.push:
-            left("the project does not push")
-            return None
+            return left("the project does not push")
         held = self._held_roots().get(str(root))
         if held is not None:
-            left(f"the plan holds its push ({held})")
-            return None
+            return left(f"the plan holds its push ({held})")
         holder = next((Path(entry.get("worktree", ""))
                        for entry in self._worktrees(root)
                        if entry.get("branch") == f"refs/heads/{base}"), None)
         if holder is None or holder.resolve() != Path(root).resolve():
-            left(f"{base} is checked out "
-                 + (f"in {holder}" if holder is not None else "nowhere"))
-            return None
+            return left(f"{base} is checked out "
+                        + (f"in {holder}" if holder is not None
+                           else "nowhere"))
         shared = self._works_in_worktree(root)
         if not shared and self._worktree_dirty(root):
-            left(f"the tree in {root} is dirty")
-            return None
+            return left(f"the tree in {root} is dirty")
         # One already under way there is someone else's, and the abort
         # below must only ever be this one's.
         if self._merge_under_way(root):
-            left(f"a rebase or merge is under way in {root}")
-            return None
+            return left(f"a rebase or merge is under way in {root}")
         was = self.git("rev-parse", f"refs/heads/{base}", root=root)
         if shared:
             verb, how = "merge", "merged"
             rc, out = self._git_attempt(
                 "merge", "-m", f"slice {self.slice_num}: merge origin/{base} "
-                f"at P{phase_id}'s start", tip, root=root)
+                + ("before the test phase" if phase_id is None
+                   else f"at P{phase_id}'s start"), tip, root=root)
         else:
             verb, how = "rebase", "rebased"
             rc, out = self._git_attempt("rebase", tip, root=root)
@@ -8031,28 +8114,47 @@ class RunLoop:
                 (line for line in lines
                  if line.startswith(("error:", "fatal:"))),
                 lines[0] if lines else f"git exited {rc}"))
-            left(f"git's {verb} did not finish, and the tree stands as it "
-                 f"did ({reason})")
-            return None
+            if phase_id is None and self._merge_under_way(root):
+                raise Bailout(
+                    "blocked",
+                    details=f"the driver's {verb} of {base} with "
+                            f"origin/{base} in {root} did not finish "
+                            f"({reason}), and `git {verb} --abort` did not "
+                            f"put the tree back; put {base} back at "
+                            f"{was} there, checked out, and resume")
+            return left(f"git's {verb} did not finish, and the tree stands "
+                        f"as it did ({reason})")
         now = self.git("rev-parse", f"refs/heads/{base}", root=root)
-        self.log(f"[P{phase_id}] {base} and origin/{base} had diverged in "
-                 f"{root.name} ({own} commit(s) local, {behind} on origin) — "
+        self.log(f"{self._origin_label(phase_id)} {base} and origin/{base} "
+                 f"had diverged in {root.name} ({own} commit(s) local, "
+                 f"{behind} on origin) — "
                  + (f"origin/{base} merged into {base}" if shared
                     else f"{base} rebased onto origin/{base}")
                  + f", {was[:12]} → {now[:12]}")
-        record = {"how": how, "base": base, "own": int(own),
-                  "behind": int(behind)}
-        # Origin's migrations meeting the slice's own make a collision no
-        # phase's diff adds: slice 036's P1 0023 met origin's 0023 at P3's
-        # start, and no gate said so until P5 added another. This phase's
-        # gate owes the check instead (`_migration_check`).
-        owed = self._slice_migrations(root)
-        if owed:
-            record["migrations"] = owed
-            self.log(f"[P{phase_id}] origin taken over the slice's own "
-                     f"migrations in {root.name} ({', '.join(owed)}) — this "
-                     "phase's gate owes the migration check")
-        return record
+        return {"how": how, "base": base, "own": int(own),
+                "behind": int(behind)}, ""
+
+    @staticmethod
+    def _origin_label(phase_id: str | None) -> str:
+        """The log label of a take of origin: its phase's, or the test
+        phase's."""
+        return "[test-phase]" if phase_id is None else f"[P{phase_id}]"
+
+    def _origin_left(self, phase_id: str | None, root: Path, base: str,
+                     own: str, behind: str, why: str) -> tuple[None, str]:
+        """`_onto_origin`'s answer for a base left as it stands, logged."""
+        self.log(f"{self._origin_label(phase_id)} {base} and origin/{base} "
+                 f"have diverged in {root.name} ({own} commit(s) local, "
+                 f"{behind} on origin) — not moved: {why}")
+        return None, why
+
+    def _added_migrations(self, root: Path, between: str) -> list[str]:
+        """The files under `.aiworkflowrc`'s `migrations.paths` the commits
+        `between` add in `root`."""
+        return [name.strip() for name in self.git(
+            "diff", "--name-only", "--no-renames", "--diff-filter=A",
+            between, "--", *glob_pathspecs(self.cfg.migration_paths),
+            root=root, check=False).splitlines() if name.strip()]
 
     def _slice_migrations(self, root: Path) -> list[str]:
         """The files under `.aiworkflowrc`'s `migrations.paths` the slice's
@@ -8068,13 +8170,9 @@ class RunLoop:
         for _, landed in self._landed()[0]:
             if Path(landed["root"]).resolve() != Path(root).resolve():
                 continue
-            for name in self.git(
-                    "diff", "--name-only", "--no-renames", "--diff-filter=A",
-                    f"{landed['base']}..{landed['head']}", "--",
-                    *glob_pathspecs(self.cfg.migration_paths),
-                    root=root, check=False).splitlines():
-                if name.strip() and name.strip() not in found:
-                    found.append(name.strip())
+            found += [name for name in self._added_migrations(
+                root, f"{landed['base']}..{landed['head']}")
+                if name not in found]
         return found
 
     def _merge_under_way(self, root: Path) -> bool:
@@ -8620,9 +8718,14 @@ class RunLoop:
         setup warns and the run goes on — the phase gate decides; exit 3 is
         a repo that defines no setup. SETUP_TIMEOUT bounds a hung setup to
         15 minutes per repo."""
+        self._setup_repos(self._tool_roots())
+
+    def _setup_repos(self, roots: Iterable[Path]) -> None:
+        """`kc project setup` in each of `roots` with a kc manifest, once
+        (`_setup_targets`)."""
         seen: set[Path] = set()
         argv = ["kc", "project", "setup"]
-        for root in [Path(r).resolve() for r in self._tool_roots()]:
+        for root in [Path(r).resolve() for r in roots]:
             if root in seen or not (root / MANIFEST_REL).is_file():
                 continue
             seen.add(root)
@@ -9676,9 +9779,10 @@ class RunLoop:
     def _halt_point(self, where: str) -> None:
         """A safe point: nothing is in flight here, so Pilot's halt file,
         if present, stops the run (`Halted`, caught in `_run`). Every
-        dispatch, every consult, every iteration of the phase loop and every
-        push passes one; the devlock wait and the session-limit sleep look
-        for the file as they poll."""
+        dispatch, every consult, every iteration of the phase loop, every
+        push and every take of origin before the test phase passes one; the
+        devlock wait and the session-limit sleep look for the file as they
+        poll."""
         if halt_requested():
             raise Halted(where)
 
@@ -15524,7 +15628,10 @@ class RunLoop:
         spends none — so that consult's bar is the one this consult had. A
         sweep the consult was itself handed is never a reason for another:
         a `complete` over a red that commits nothing goes on, as it always
-        did, to a test phase handed the red.
+        did, to a test phase handed the red. Nor is the sweep on an origin
+        the driver took for the test phase (`_take_test_origin`), which a
+        stop in the wait for the lease brings back here: that phase is
+        handed it, red or green, as without the stop.
 
         After a `flake` the same, the test-fixer's commits among those that
         moved a HEAD (`_settle_flakes`); a red row it could not settle is
@@ -15534,8 +15641,13 @@ class RunLoop:
         after = ("the test phase" if self.cfg.test_phase
                  else "the push and the doc phase")
         swept = (self.state.get("gate_sweep") or {}).get("commits") or {}
-        moved = [Path(repo).name for repo, sha
-                 in self._sweep_heads(self._sweep_targets()).items()
+        heads = self._sweep_heads(self._sweep_targets())
+        taken = {(row["repo"], row["head"])
+                 for row in self._test_origin(self._test_round())}
+        if taken and all(swept.get(repo) == sha or (repo, sha) in taken
+                         for repo, sha in heads.items()):
+            return False
+        moved = [Path(repo).name for repo, sha in heads.items()
                  if swept.get(repo) != sha]
         if moved:
             self.log(("the completion consult answered `complete` with a "
@@ -16148,6 +16260,7 @@ class RunLoop:
                 close_out_line=dispatch_line(self.report_path),
                 prd_line=prd_line,
                 starts_line=self._starts_line(),
+                origin_line=self._test_origin_line(r),
                 hold_block=self._hold_block(),
                 push_line=(PUSH_CHECK_LINE.format(cap=PUSH_NUDGE_CAP)
                            if self._push_on() else ""),
@@ -20181,22 +20294,198 @@ class RunLoop:
         # report about a tree that no longer exists — and the sweep's minute
         # is spent outside the hold. After a consult's residue commit the
         # sweep has already run again (`_resweep_after_complete`); this is
-        # for a resume into the test stage over a moved tree.
-        self._ensure_gate_sweep()
-        self._acquire_devlock("test phase")
+        # for a resume into the test stage over a moved tree, and for a base
+        # that has just taken origin (AIWF-319).
+        ahead = self._origin_before_lease()
+        if ahead:
+            self._take_test_origin()
+        self._sweep_test_origin()
+        self._acquire_devlock(
+            "test phase", self._origin_while_waiting if ahead else None)
         return self._test_phase()
 
-    def _acquire_devlock(self, purpose: str) -> None:
+    # -- origin taken before the test phase's lease (AIWF-319) ----------------
+    #
+    # The project's procedure has the test agent rebase what the slice
+    # committed onto a moved origin and run the whole gate on the result,
+    # under the lease, while the next slice waits: PilotApp slice 094 waited
+    # 69 minutes for the lease with another slice's push already on origin,
+    # and its own 41-minute gate after the rebase would have fitted inside
+    # that wait. So where `[devlock] take_origin` is on, the driver takes
+    # origin as a fresh phase's start does, and sweeps the result, before it
+    # takes the lease and again while it waits for it. What the procedure
+    # orders under the lease stays the backstop, for an origin that moves
+    # after the last sweep. Off by default: a project that has not named its
+    # migrations would have a collision taken that its test agent mends
+    # (`_migrations_on_both`).
+
+    def _origin_before_lease(self) -> bool:
+        """Whether this entry to the test phase takes origin first: in a
+        project that has it on (`[devlock] take_origin`, false without a
+        lease, a test phase and a push), one that has the lease to take — not
+        a findings re-entry, which kept it — and with no test-agent session
+        of a crashed run to reattach, whose work, a rebase of its own among
+        it, is in those trees."""
+        pending = self._pending_reattach("test-agent", None)
+        return (self.cfg.take_origin and not self.devlock.held
+                and not (pending and pending.get("session")))
+
+    def _test_round(self) -> int:
+        """The number the next test round runs under, before `_test_phase`
+        draws it: the next, or the one an interrupted round banked."""
+        pending = self._reattach_round("test-agent", None)
+        return (self.state.get("test_rounds", 0) + 1 if pending is None
+                else pending)
+
+    def _test_origin(self, round_: int) -> list[dict]:
+        """state.json's `test_origin` rows for test round `round_`, in the
+        order they were made."""
+        return [row for row in self.state.get("test_origin") or []
+                if row.get("round") == round_]
+
+    def _take_test_origin(self) -> bool:
+        """Fetch each code repo the run works in and take a moved origin into
+        its base, every phase of the slice merged on it (`_onto_origin`);
+        True where a base moved, whose sweep the caller owes. A repo that
+        took one is set up again, since origin's commits may have changed
+        what it installs, and a sweep red on install state would reach the
+        test agent as the slice's.
+
+        Passed over: a repo the plan holds; one whose base has no commit
+        origin lacks, which nothing here will push; and one left before on
+        the same two commits. A fetch that fails is a log line, and the refs
+        the last one left stand. Left for the test agent, with the reason, as
+        `_onto_origin` leaves it, and where origin's commits and the slice's
+        own both add migrations (`_migrations_on_both`).
+
+        Every take, and every base left, is a row of `test_origin`, on disk
+        before the next repo: `round`, `repo`, `base`, `origin` (its commit),
+        the `own` and `behind` counts, `how` (`rebased`, `merged` or `left`),
+        `head` (the base's commit then) and, for one taken, the `sweep` that
+        ran on it (`_sweep_test_origin`), for one left, `why`. Pilot's halt
+        stops the run before a repo is touched."""
+        round_, held = self._test_round(), self._held_roots()
+        taken: list[Path] = []
+        for root, base in self._touched_roots():
+            if str(root) in held:
+                continue
+            try:
+                self._fetch_origin(root)
+            except Bailout as e:
+                self.log(f"[test-phase] origin not fetched in {root.name}, "
+                         "the refs it has stand — "
+                         + " ".join(e.details.split())[:300])
+            tip = self.git("rev-parse", "--verify", "--quiet",
+                           f"refs/remotes/origin/{base}", root=root,
+                           check=False)
+            if not tip or self.git_ok("merge-base", "--is-ancestor", tip,
+                                      base, root=root):
+                continue
+            own = self.git("rev-list", "--count", f"{tip}..{base}", root=root)
+            head = self.git("rev-parse", f"refs/heads/{base}", root=root)
+            if own in ("", "0") \
+                    or self._origin_refused.get(str(root)) == (tip, head):
+                continue
+            self._halt_point("before taking origin for the test phase")
+            behind = self.git("rev-list", "--count", f"{base}..{tip}",
+                              root=root)
+            both = self._migrations_on_both(root, base, tip)
+            record, why = (
+                self._origin_left(None, root, base, own, behind, both)
+                if both else
+                self._onto_origin(None, root, base, tip, own, behind))
+            row = {"round": round_, "repo": str(root), "base": base,
+                   "origin": tip, "own": int(own), "behind": int(behind)}
+            if record is None:
+                row.update(how="left", head=head, why=why)
+                self._origin_refused[str(root)] = (tip, head)
+            else:
+                row.update(how=record["how"], sweep=None, head=self.git(
+                    "rev-parse", f"refs/heads/{base}", root=root))
+                taken.append(root)
+            rows = self.state.setdefault("test_origin", [])
+            if row not in rows:     # a resume leaves the same base again
+                rows.append(row)
+            self._save_state()
+        self._setup_repos(taken)
+        return bool(taken)
+
+    def _migrations_on_both(self, root: Path, base: str,
+                            tip: str) -> str:
+        """Why the test agent is left a base where origin's commits and the
+        slice's own both add migrations, empty where they do not. Read
+        before anything moves, from both sides of the fork. At a phase's
+        start the phase's gate owes the project's migration check and its
+        writer mends a collision; here the only mend is the project's own
+        procedure, which may order the slice's renumbered. Told only by
+        `.aiworkflowrc`'s `[migrations]`, which describes the invoking repo:
+        a project that names none has its origin taken whatever it brings."""
+        if Path(root).resolve() != Path(self.repo_root).resolve() \
+                or not self.cfg.migration_paths:
+            return ""
+        fork = self.git("merge-base", tip, base, root=root)
+        theirs, ours = (self._added_migrations(root, f"{fork}..{end}")
+                        for end in (tip, base))
+        if not theirs or not ours:
+            return ""
+        return (f"both sides add migrations, origin {', '.join(theirs)} and "
+                f"the slice {', '.join(ours)}")
+
+    def _sweep_test_origin(self) -> None:
+        """The sweep the test phase's dispatch carries, run again where a
+        base moved (`_ensure_gate_sweep`), and its number on the `test_origin`
+        row of each base it ran on."""
+        sweep = self._ensure_gate_sweep()
+        for row in self._test_origin(self._test_round()):
+            if row.get("sweep", 0) is None \
+                    and sweep["commits"].get(row["repo"]) == row["head"]:
+                row["sweep"] = sweep["run"]
+                self._save_state()
+
+    def _origin_while_waiting(self) -> None:
+        """The wait for the lease's work (`DevLock.acquire`): a moved origin
+        taken, and swept before the polling goes on."""
+        if self._take_test_origin():
+            self._sweep_test_origin()
+
+    def _test_origin_line(self, round_: int) -> str:
+        """The test phase's `{origin_line}` in round `round_`: the last
+        `test_origin` row of each repo, told while it still holds. A base
+        taken or put right by hand since, over a stop, is what the agent
+        finds."""
+        swept = self.state["gate_sweep"]["commits"]
+        lines = []
+        for root, row in {row["repo"]: row
+                          for row in self._test_origin(round_)}.items():
+            left = row["how"] == "left"
+            if left == self.git_ok("merge-base", "--is-ancestor",
+                                   row["origin"], row["base"],
+                                   root=Path(root)):
+                continue
+            facts = {"root": root, "base": row["base"],
+                     "behind": row["behind"], "origin": row["origin"][:12]}
+            lines.append(
+                TEST_ORIGIN_LEFT.format(why=row["why"], **facts) if left else
+                TEST_ORIGIN_TAKEN.format(
+                    how=ORIGIN_TAKEN_HOW[row["how"]].format(base=row["base"]),
+                    swept=(TEST_ORIGIN_SWEPT if root in swept
+                           else TEST_ORIGIN_UNSWEPT), **facts))
+        return "".join(lines)
+
+    def _acquire_devlock(self, purpose: str,
+                         work: Callable[[], None] | None = None) -> None:
         """Idempotent — a caller that finds it held keeps it. The test phase
         takes it for the verification (`_test_phase_under_lock`) and the doc
         landing for its pushes (`_land_doc_branch`, `_push_doc_siblings`);
         each releases its own — the doc landing's once its last push is
-        out."""
+        out. `work` is what the wait for it does meanwhile
+        (`DevLock.acquire`)."""
         if self.devlock.held:
             return
         self.announce(f"acquiring devlock ({purpose})")
         self.devlock.acquire(f"slice {self.slice_num} {purpose}",
-                             self.log, self._sleep, halt=halt_requested)
+                             self.log, self._sleep, halt=halt_requested,
+                             work=work)
 
     def _settle_push(self) -> None:
         """The driver's push, for a project that runs no test phase.

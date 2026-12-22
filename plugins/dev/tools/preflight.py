@@ -70,13 +70,15 @@ green (docs/preflight.md, "Notes on the run baseline").
 hook, a `warning:` line under plan for each repo the sync passed over (*,
 above), and under run one with what the refactor check found, one for each
 kc-`shared` repo whose manifest declares a setup, which no phase worktree gets
-(`check_shared_setup`), and one when the baseline's setup was red or timed out
-and its build green. A failure stops at the first check that fails and is data
-(Failure): the check, the fact it found, the fix that makes it pass, and what
-a command it ran said. On stderr they read as one message, the fact before the
-fix, from which a new repo self-onboards; with `--json`, stdout carries one
-object instead, pass or fail, for a stage to render into an `action` document
-(docs/preflight.md, "Output"). Exit codes:
+(`check_shared_setup`), one when the run loop takes origin before the test
+phase and no `[migrations]` names the project's (`check_devlock`), and one when
+the baseline's setup was red or timed out and its build green. A failure stops
+at the first check that fails and is data (Failure): the check, the fact it
+found, the fix that makes it pass, and what a command it ran said. On stderr
+they read as one message, the fact before the fix, from which a new repo
+self-onboards; with `--json`, stdout carries one object instead, pass or fail,
+for a stage to render into an `action` document (docs/preflight.md, "Output").
+Exit codes:
 
     0  pass
     1  contract violation (the project must fix something)
@@ -307,7 +309,12 @@ def check_devlock(cfg: project_config.ProjectConfig) -> None:
     """A named lease must be somewhere the driver can create it. The lock file
     itself is created on demand (its content is irrelevant — the flock is on
     the inode), so only its directory has to exist; a typo'd path would
-    otherwise take a lock nothing else contends for, coordinating nothing."""
+    otherwise take a lock nothing else contends for, coordinating nothing.
+
+    Where the run loop takes origin before the lease (`take_origin`) and no
+    `[migrations]` says what a migration is, a note: the loop cannot leave a
+    collision of both sides' migrations to the test agent, who would
+    renumber the slice's."""
     if cfg.devlock_lease is None:
         return
     if not cfg.devlock_lease.parent.is_dir():
@@ -317,6 +324,11 @@ def check_devlock(cfg: project_config.ProjectConfig) -> None:
              f"Point it at a directory that exists: the lease is relative to "
              f"the spec repo and must sit where every contending repo can see "
              f"it (the project contract: {CONTRACT_DOC}).")
+    if cfg.take_origin and not cfg.migration_paths:
+        note("devlock",
+             f"`devlock.take_origin` is on in {cfg.path}, which has no "
+             "`[migrations]` table, so before the test phase the run loop "
+             "takes a moved origin whatever migrations both sides carry")
 
 
 def check_migrations(root: Path, cfg: project_config.ProjectConfig) -> None:
@@ -1238,6 +1250,10 @@ def main() -> None:
             # they run them all.
             if cfg.gate_selection:
                 report["phase_gate"] = {"selection": True}
+            # That the run takes a moved origin before the test phase's
+            # lease; no key where it leaves that to the test agent.
+            if cfg.take_origin:
+                report["devlock"] = {"take_origin": True}
         print(json.dumps(report, indent=2))
     finally:
         NOTES = None

@@ -856,7 +856,7 @@ def phase_section(pid, title, target=PROJECT, done=False, body=""):
             f"Target: {target}\n\n{body}")
 
 
-def rc(test=True, doc=True, push=True, devlock=False):
+def rc(test=True, doc=True, push=True, devlock=False, take_origin=False):
     """What a fake target repo says about itself: the `.aiworkflowrc` the
     driver reads. The default is a project that runs everything and leases no
     dev instance; `make_slice(rc=rc(...))` builds the rest."""
@@ -866,8 +866,10 @@ def rc(test=True, doc=True, push=True, devlock=False):
              'strategy = "test-plan.md"' if test else "enabled = false", "",
              "[doc_phase]",
              'plan = "doc-plan.md"' if doc else "enabled = false", ""]
-    if devlock:
-        parts += ["[devlock]", 'lease = "scripts/.devlock.lock"', ""]
+    if devlock or take_origin:
+        parts += ["[devlock]",
+                  *(['lease = "scripts/.devlock.lock"'] if devlock else []),
+                  *(["take_origin = true"] if take_origin else []), ""]
     if not push:
         parts += ["[push]", "enabled = false", ""]
     return "\n".join(parts)
@@ -14341,6 +14343,626 @@ def test_no_origin_moves_nothing_and_tells_no_writer():
         assert not any(AHEAD_WORDS in p for _, p in r.prompts)
 
 
+# -- origin taken before the test phase's lease (AIWF-319) --------------------
+#
+# PilotApp slice 094 waited 69 minutes for the dev lease with another slice's
+# push already on origin, and then rebased and ran its whole gate under it.
+# Where a project with a lease turns `[devlock] take_origin` on, the driver
+# takes a moved origin and sweeps the result before it takes the lease, and
+# again while it waits. Real git, with a real origin and a real flock.
+
+def leased_slice(tmp, config=None):
+    """`real_code_slice` for a project with a lease, a test phase and
+    `take_origin` on, or with `config`, and no doc phase: a run ends at its
+    test phase, which pushes."""
+    slice_dir, repo, other = real_code_slice(tmp, push=True)
+    (repo / ".aiworkflowrc").write_text(
+        rc(doc=False, devlock=True, take_origin=True) if config is None
+        else config)
+    sh(repo, "commit", "-qam", "a lease and a test phase")
+    sh(repo, "push", "-q", "origin", "main")
+    sh(other, "pull", "-q")
+    (Path(tmp) / "specs" / "scripts").mkdir()
+    return slice_dir, repo, other
+
+
+@contextlib.contextmanager
+def lease_held_elsewhere(slice_dir):
+    """Another slice's hold on the lease, its holder note beside it; yields
+    the call that lets it go."""
+    scripts = slice_dir.parent.parent / "scripts"
+    fd = os.open(scripts / ".devlock.lock", os.O_RDWR | os.O_CREAT, 0o644)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    (scripts / "dev-holder").write_text("session: someone else\n")
+    try:
+        yield lambda: fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
+class LeasedLoop(FetchingLoop):
+    """FetchingLoop that notes, per sweep, the head it ran on and whether the
+    lease was held; `in_sweep` has a call to make inside sweep `n`."""
+
+    def __init__(self, slice_dir, script, **kw):
+        super().__init__(slice_dir, script, **kw)
+        self.swept = []       # (sweep, the code repo's head, lease held)
+        self.in_sweep = {}
+        self.fetched = []     # whether the lease was held, per fetch
+
+    def _fetch_origin(self, root):
+        self.fetched.append(self.devlock.held)
+        super()._fetch_origin(root)
+
+    def _run_sweep_cmd(self, root, component, verb, out_dir,
+                       component_dir=None):
+        n = self.state["sweep_runs"]
+        if verb == "lint":
+            self.swept.append((n, sh(root, "rev-parse", "HEAD"),
+                               self.devlock.held))
+            if n in self.in_sweep:
+                self.in_sweep[n]()
+        return super()._run_sweep_cmd(root, component, verb, out_dir,
+                                      component_dir)
+
+
+def pushes_main(loop):
+    """A test round's effect: what the slice committed reaches origin."""
+    sh(loop.repo_root, "push", "-q", "origin", "main")
+
+
+def leased_script(*also, test=(pushes_main,)):
+    """One phase, its review, a `complete` and a clean test round; `also` runs
+    in the consult's session, after the sweep it was handed."""
+    def consults(loop):
+        for step in also:
+            step()
+
+    def tests(loop):
+        for step in test:
+            step(loop)
+
+    return [(*V["exec_done"], cuts_and_commits({})), V["review_signoff"],
+            (*V["consult_complete"], consults), (*V["test_clean"], tests)]
+
+
+def agent_prompt(r, nth=0):
+    """The nth test round's dispatch."""
+    return [p for role, p in r.prompts if role == "test-agent"][nth]
+
+
+@contextlib.contextmanager
+def slept_clock(loop, *steps):
+    """The loop's sleeps move the clock and nothing else: `time.monotonic` is
+    ahead by what it slept, and the nth sleep makes `steps`' nth call."""
+    real, skew, todo = time.monotonic, [0.0], list(steps)
+
+    def sleep(seconds):
+        loop.sleeps.append(seconds)
+        skew[0] += seconds
+        if todo:
+            (todo.pop(0) or (lambda: None))()
+
+    loop._sleep = sleep
+    with patched(time, monotonic=lambda: real() + skew[0]):
+        yield
+
+
+def test_a_moved_origin_is_taken_and_swept_before_the_lease_and_the_agent_told():
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        slice_dir, repo, other = leased_slice(tmp)
+        tips = []
+        r = LeasedLoop(slice_dir, leased_script(
+            lambda: tips.append(pushed(other, "src/one.py", "one = 1\n")),
+            lambda: tips.append(pushed(other, "src/two.py", "two = 2\n"))),
+            repo_root=repo)
+        assert run_to_exit(r) == 0 and not r.script
+        tip = tips[-1]
+        head = sh(repo, "rev-parse", "main")
+        # the slice's phase over origin's tip, pushed as it was swept
+        assert sh(repo, "rev-parse", "main~1") == tip
+        assert sh(repo, "rev-parse", "origin/main") == head
+        assert [(n, sha == head, held) for n, sha, held in r.swept] == [
+            (1, False, False), (2, True, False)], (
+            "swept again, on what was pushed, before the lease was taken")
+        # origin's commits may have changed what the repo installs
+        assert [cwd for _, cwd, _ in r.setup_runs] == [repo.resolve()] * 2
+        [row] = load_state(slice_dir)["test_origin"]
+        assert row == {"round": 1, "repo": str(repo), "base": "main",
+                       "origin": tip, "own": 1, "behind": 2,
+                       "how": "rebased", "head": head, "sweep": 2}
+        assert (f"- {repo}: origin/main had moved on by 2 commit(s), and "
+                "before the devlock the driver rebased main onto origin/main "
+                f"at `{tip[:12]}` and ran the gate sweep below on the "
+                "result, so the rebase there and the gate after it that your "
+                "procedure doc orders are owed only where origin has moved "
+                "since.") in flat(agent_prompt(r))
+        assert not any("before the devlock the driver" in p
+                       for role, p in r.prompts if role != "test-agent")
+        log = (slice_dir / "log.txt").read_text()
+        assert ("[test-phase] main and origin/main had diverged in repo (1 "
+                "commit(s) local, 2 on origin) — main rebased onto "
+                "origin/main, ") in log
+        assert log.index("[test-phase] main and") < log.index(
+            "devlock ACQUIRED")
+
+
+def test_an_origin_that_stood_still_costs_no_sweep_and_no_word():
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        slice_dir, repo, _ = leased_slice(tmp)
+        r = LeasedLoop(slice_dir, leased_script(), repo_root=repo)
+        assert run_to_exit(r) == 0
+        assert [n for n, *_ in r.swept] == [1]
+        assert "test_origin" not in load_state(slice_dir)
+        assert "origin/main" not in agent_prompt(r)
+
+
+def test_with_the_switch_off_a_moved_origin_is_the_test_agents_alone():
+    """As before there was a switch: no fetch before the round's own, no
+    take, no setup or sweep again, no key and not a word in the dispatch, and
+    a wait that polls and nothing else, however long. The switch without a
+    lease is as good as off."""
+    if shutil.which("git") is None:
+        return
+    for config, leased in ((rc(doc=False, devlock=True), True),
+                           (rc(doc=False, take_origin=True), False),
+                           (rc(doc=False), False)):
+        with tempfile.TemporaryDirectory() as tmp, plain_git():
+            slice_dir, repo, other = leased_slice(tmp, config)
+            seen = {}
+
+            def moves(repo=repo, other=other, seen=seen):
+                seen["was"] = sh(repo, "rev-parse", "main")
+                seen["loop"].fetched.clear()
+                pushed(other, "src/one.py", "one = 1\n")
+
+            def rebases(loop, repo=repo, seen=seen):
+                seen["head"] = sh(repo, "rev-parse", "main")
+                seen["fetched"] = list(loop.fetched)
+                sh(repo, "rebase", "-q", "origin/main")
+
+            r = seen["loop"] = LeasedLoop(slice_dir, leased_script(
+                moves, test=(rebases, pushes_main)), repo_root=repo)
+            polls = 3 * run_loop.DEVLOCK_WORK_EVERY // run_loop.DEVLOCK_POLL
+            with lease_held_elsewhere(slice_dir) as lets_go, slept_clock(
+                    r, *[None] * (polls - 1), lets_go):
+                assert run_to_exit(r) == 0
+            assert seen["head"] == seen["was"], config
+            assert seen["fetched"] == [leased], "the round's own, one repo"
+            assert r.sleeps == [run_loop.DEVLOCK_POLL] * (
+                polls if leased else 0)
+            assert [n for n, *_ in r.swept] == [1]
+            assert len(r.setup_runs) == 1
+            assert "test_origin" not in load_state(slice_dir)
+            assert "origin/main" not in agent_prompt(r)
+
+
+def test_a_conflict_before_the_test_phase_is_left_whole_and_the_agent_told_why():
+    """Both sides rewrote the runbook: the rebase is aborted, base and tree
+    as they were, nothing is swept again, and the dispatch says the rebase is
+    the agent's."""
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        slice_dir, repo, other = leased_slice(tmp)
+        seen = {}
+
+        def writes(loop):
+            (repo / "docs" / "runbook.md").write_text("restart: the slice\n")
+            sh(repo, "commit", "-qam", "P1: the runbook")
+
+        def looks(loop):
+            seen["head"] = sh(repo, "rev-parse", "HEAD")
+            seen["branch"] = sh(repo, "rev-parse", "--abbrev-ref", "HEAD")
+            seen["dirty"] = sh(repo, "status", "--porcelain")
+            sh(repo, "rebase", "-q", "-X", "theirs", "origin/main")
+
+        script = leased_script(
+            lambda: seen.update(
+                was=sh(repo, "rev-parse", "main"),
+                tip=pushed(other, "docs/runbook.md", "restart: theirs\n")),
+            test=(looks, pushes_main))
+        script[0] = (*V["exec_done"], writes)
+        r = LeasedLoop(slice_dir, script, repo_root=repo)
+        assert run_to_exit(r) == 0
+        assert (seen["head"], seen["branch"], seen["dirty"]) \
+            == (seen["was"], "main", "")
+        assert [n for n, *_ in r.swept] == [1]
+        [row] = load_state(slice_dir)["test_origin"]
+        why = ("git's rebase did not finish, and the tree stands as it did "
+               "(CONFLICT (content): Merge conflict in docs/runbook.md)")
+        assert row == {"round": 1, "repo": str(repo), "base": "main",
+                       "origin": seen["tip"], "own": 1, "behind": 1,
+                       "how": "left", "head": seen["was"], "why": why}
+        assert (f"- {repo}: origin/main holds 1 commit(s) the local main "
+                f"lacks, up to `{seen['tip'][:12]}`, and the driver left them "
+                f"out: {why}. The rebase there that your procedure doc orders "
+                "is yours, and so is the gate after it.") \
+            in flat(agent_prompt(r))
+
+
+def origin_loop(slice_dir, repo, *more, loop=FetchingLoop):
+    """A loop at the test phase's door over the code repo, and the repos in
+    `more`: their bases on record, nothing else run."""
+    r = loop(slice_dir, [], repo_root=repo)
+    r.project_dirs = {PROJECT: repo}
+    r.state = {"phases": {}, "bases": {str(root): "main"
+                                       for root in (repo, *more)}}
+    return r
+
+
+def test_migrations_on_both_sides_leave_the_base_before_anything_moves():
+    """A test agent renumbers the slice's then, which the driver cannot. One
+    side's alone are no collision, and that origin is taken."""
+    if shutil.which("git") is None:
+        return
+    for mine, theirs, taken in (
+            ("db/versions/0023_mine.py", "db/versions/0023_theirs.py", False),
+            ("src/mine.py", "db/versions/0023_theirs.py", True),
+            ("db/versions/0023_mine.py", "src/theirs.py", True)):
+        with tempfile.TemporaryDirectory() as tmp, plain_git():
+            slice_dir, repo, other = leased_slice(tmp)
+            with open(repo / ".aiworkflowrc", "a") as rc_file:
+                rc_file.write(MIGRATIONS_RC)
+            sh(repo, "commit", "-qam", "migrations named")
+            sh(repo, "push", "-q", "origin", "main")
+            sh(other, "pull", "-q")
+            was = local_commit(repo, mine)
+            tip = pushed(other, theirs, "revision = '0023'\n")
+            r = origin_loop(slice_dir, repo)
+            assert r._take_test_origin() is taken, (mine, theirs)
+            [row] = r.state["test_origin"]
+            if taken:
+                assert row["how"] == "rebased"
+                assert sh(repo, "rev-parse", "main~1") == tip
+                continue
+            assert sh(repo, "rev-parse", "main") == was
+            assert sh(repo, "reflog", "main", "--format=%gs").splitlines()[0] \
+                == f"commit: local: {mine}", "nothing moved it and back"
+            assert (row["how"], row["why"]) == (
+                "left", f"both sides add migrations, origin {theirs} and the "
+                        f"slice {mine}")
+            assert f"not moved: both sides add migrations, origin {theirs}" \
+                in (slice_dir / "log.txt").read_text()
+
+
+def test_the_take_before_the_test_phase_passes_over_what_no_push_will_carry():
+    """A repo the plan holds, one with no commit of its own, a spec repo with
+    an origin of its own that moved: untouched, and none is on record. And
+    a project that does not push has the switch off, whatever it says."""
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        slice_dir, repo, other = leased_slice(tmp)
+        specs = (Path(tmp) / "specs").resolve()
+        specs_other = with_origin(tmp, specs)
+        r = origin_loop(slice_dir, repo, specs)
+        before = sh(repo, "rev-parse", "main")
+        pushed(other, "src/one.py", "one = 1\n")
+        pushed(specs_other, "notes.md", "elsewhere\n")
+        spec_commit = local_commit(specs, "mine.md")
+        assert r._take_test_origin() is False      # nothing of its own
+        assert sh(repo, "rev-parse", "main") == before
+        mine = local_commit(repo, "src/local.py")
+        plan = slice_dir / "plan.md"
+        text = plan.read_text()
+        plan.write_text(text + f"\n## Push holds\n\n- {PROJECT} — prd rolls "
+                               "on this push\n")
+        assert r._take_test_origin() is False      # held
+        assert sh(repo, "rev-parse", "main") == mine
+        assert sh(specs, "rev-parse", "main") == spec_commit
+        assert "test_origin" not in r.state and not r.setup_runs
+        plan.write_text(text)
+        assert r._take_test_origin() is True
+        assert r._origin_before_lease() is True
+        (repo / ".aiworkflowrc").write_text(
+            rc(doc=False, push=False, devlock=True, take_origin=True))
+        assert origin_loop(slice_dir, repo)._origin_before_lease() is False
+
+
+def test_a_shared_repos_base_is_merged_with_origin_before_the_test_phase():
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        slice_dir, repo, other = leased_slice(tmp)
+        local = local_commit(repo, "src/local.py")
+        tip = pushed(other, "src/one.py", "one = 1\n")
+        r = origin_loop(slice_dir, repo)
+        with patched(run_loop, shared_repo_dirs=lambda: {repo.resolve()}):
+            assert r._take_test_origin() is True
+        assert sh(repo, "rev-parse", "main^1", "main^2").splitlines() \
+            == [local, tip]
+        assert sh(repo, "log", "-1", "--format=%s", "main") \
+            == "slice 074: merge origin/main before the test phase"
+        # a repo no sweep covers still owes its own gate
+        r.state["gate_sweep"] = {"commits": {}}
+        assert ("before the devlock the driver merged origin/main into main "
+                f"at `{tip[:12]}`, so the rebase there that your procedure "
+                "doc orders is owed only where origin has moved since; no "
+                "gate sweep covers that repo, so its gate is still yours.") \
+            in flat(r._test_origin_line(1))
+
+
+def test_an_abort_that_does_not_put_the_base_back_stops_the_run():
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        slice_dir, repo, other = leased_slice(tmp)
+        (repo / "docs" / "runbook.md").write_text("restart: locally\n")
+        sh(repo, "commit", "-qam", "local: runbook")
+        was = sh(repo, "rev-parse", "main")
+        pushed(other, "docs/runbook.md", "restart: theirs\n")
+        r = origin_loop(slice_dir, repo)
+        inner = r.git
+        r.git = lambda *args, **kw: ("" if "--abort" in args
+                                     else inner(*args, **kw))
+        try:
+            r._take_test_origin()
+        except Bailout as e:
+            assert e.reason == "blocked"
+            assert f"put main back at {was} there" in e.details
+        else:
+            raise AssertionError("went on over a base half taken")
+        # a phase's start goes on, as it does with the switch off
+        sh(repo, "rebase", "--abort")
+        assert r._sync_base("1", repo, "main") is None
+
+
+def test_a_fetch_that_fails_before_the_test_phase_leaves_the_refs_it_has():
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        slice_dir, repo, other = leased_slice(tmp)
+        local_commit(repo, "src/local.py")
+        tip = pushed(other, "src/one.py", "one = 1\n")
+        sh(repo, "fetch", "-q")
+        pushed(other, "src/two.py", "two = 2\n")
+        r = origin_loop(slice_dir, repo)
+
+        def no_network(root):
+            raise Bailout("protocol_failure", details="git fetch origin "
+                                                      "failed:\nno route")
+
+        r._fetch_origin = no_network
+        assert r._take_test_origin() is True
+        assert sh(repo, "rev-parse", "main~1") == tip
+        assert ("[test-phase] origin not fetched in repo, the refs it has "
+                "stand — git fetch origin failed: no route") \
+            in (slice_dir / "log.txt").read_text()
+
+
+def test_the_wait_for_the_lease_takes_each_origin_that_moves_and_sweeps_it():
+    """Origin moves before the wait and once in it. The second is met at the
+    next look, DEVLOCK_WORK_EVERY on, and swept while the other slice still
+    holds the lease, which is taken as that sweep ends."""
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        slice_dir, repo, other = leased_slice(tmp)
+        tips = []
+        r = LeasedLoop(slice_dir, leased_script(
+            lambda: tips.append(pushed(other, "src/one.py", "one = 1\n"))),
+            repo_root=repo)
+        with lease_held_elsewhere(slice_dir) as lets_go, slept_clock(
+                r, lambda: tips.append(
+                    pushed(other, "src/two.py", "two = 2\n"))):
+            r.in_sweep[3] = lets_go
+            assert run_to_exit(r) == 0
+        polls = run_loop.DEVLOCK_WORK_EVERY // run_loop.DEVLOCK_POLL
+        assert r.sleeps == [run_loop.DEVLOCK_POLL] * polls, (
+            "no sleep between the sweep's end and the lease")
+        head = sh(repo, "rev-parse", "main")
+        assert sh(repo, "rev-parse", "main~1") == tips[1]
+        assert [(n, held) for n, _, held in r.swept] == [
+            (1, False), (2, False), (3, False)]
+        assert r.swept[2][1] == head
+        rows = load_state(slice_dir)["test_origin"]
+        assert [(row["origin"], row["own"], row["behind"], row["sweep"])
+                for row in rows] == [(tips[0], 1, 1, 2), (tips[1], 1, 1, 3)]
+        # one sentence a repo: where it stands now
+        prompt = flat(agent_prompt(r))
+        assert prompt.count("before the devlock the driver") == 1
+        assert f"at `{tips[1][:12]}` and ran the gate sweep below" in prompt
+
+
+def test_a_base_left_in_the_wait_is_not_tried_again_on_the_same_commits():
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        slice_dir, repo, other = leased_slice(tmp)
+        (repo / "docs" / "runbook.md").write_text("restart: locally\n")
+        sh(repo, "commit", "-qam", "local: runbook")
+        pushed(other, "docs/runbook.md", "restart: theirs\n")
+        r = origin_loop(slice_dir, repo)
+        assert not r._take_test_origin() and not r._take_test_origin()
+        log = (slice_dir / "log.txt").read_text()
+        assert log.count("not moved") == 1
+        assert len(r.state["test_origin"]) == 1
+        # a resume tries it, and has nothing to add to the record
+        again = origin_loop(slice_dir, repo)
+        again.state = r.state
+        assert not again._take_test_origin()
+        assert (slice_dir / "log.txt").read_text().count("not moved") == 2
+        assert len(r.state["test_origin"]) == 1
+        # origin moving is another try: it took its line back, and is taken
+        tip = pushed(other, "docs/runbook.md", "restart: by hand\n")
+        assert r._take_test_origin()
+        assert [(row["how"], row["behind"]) for row in r.state["test_origin"]] \
+            == [("left", 1), ("rebased", 2)]
+        assert sh(repo, "rev-parse", "main~1") == tip
+
+
+def test_a_halt_stops_the_run_before_an_origin_is_taken():
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git(), \
+            halt_file(tmp) as halt:
+        slice_dir, repo, other = leased_slice(tmp)
+        was = local_commit(repo, "src/local.py")
+        r = origin_loop(slice_dir, repo)
+        halt.touch()
+        assert r._take_test_origin() is False    # nothing to take, no stop
+        pushed(other, "src/one.py", "one = 1\n")
+        try:
+            r._take_test_origin()
+        except run_loop.Halted as e:
+            assert e.where == "before taking origin for the test phase"
+        else:
+            raise AssertionError("took origin over the halt")
+        assert sh(repo, "rev-parse", "main") == was
+
+
+def test_a_red_sweep_on_a_taken_origin_is_the_test_agents_over_a_stop_too():
+    """Pilot's halt ends the wait for the lease after the sweep on the taken
+    head went red. The resume hands that red to the test round, as the run
+    would have with no stop: no fresh consult, no second take or sweep, and
+    the sentence still there."""
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git(), \
+            halt_file(tmp) as halt:
+        slice_dir, repo, other = leased_slice(tmp)
+        tips = []
+        r = LeasedLoop(slice_dir, leased_script(
+            lambda: tips.append(pushed(other, "src/one.py", "one = 1\n")))[:3],
+            repo_root=repo)
+        r.in_sweep[2] = lambda: r.sweep_reds.add((PROJECT, "test"))
+        with lease_held_elsewhere(slice_dir), \
+                slept_clock(r, halt.touch), \
+                contextlib.redirect_stderr(io.StringIO()):
+            assert run_to_exit(r) == 7
+        state = load_state(slice_dir)
+        assert state["halts"][-1]["at"] == \
+            "waiting for the devlock (slice 074 test phase)"
+        [row] = state["test_origin"]
+        assert (row["origin"], row["sweep"]) == (tips[0], 2)
+        assert state["gate_sweep"]["outcome"] == "red"
+
+        halt.unlink()
+        r2 = LeasedLoop(slice_dir, [(*V["test_clean"], pushes_main)],
+                        resume=True, repo_root=repo)
+        assert run_to_exit(r2) == 0
+        assert [role for role, *_ in r2.spawned] == ["test-agent"]
+        assert not r2.swept
+        assert load_state(slice_dir)["test_origin"] == [row]
+        prompt = agent_prompt(r2)
+        assert f"{PROJECT} test → RED" in prompt
+        assert "before the devlock the driver rebased main onto" \
+            in flat(prompt)
+
+
+def test_a_stop_between_the_take_and_its_sweep_is_swept_by_the_resume():
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        slice_dir, repo, other = leased_slice(tmp)
+
+        def interrupts():
+            raise KeyboardInterrupt
+
+        r = LeasedLoop(slice_dir, leased_script(
+            lambda: pushed(other, "src/one.py", "one = 1\n"))[:3],
+            repo_root=repo)
+        r.in_sweep[2] = interrupts
+        with contextlib.redirect_stderr(io.StringIO()):
+            assert run_to_exit(r) == 130
+        assert load_state(slice_dir)["test_origin"][0]["sweep"] is None
+
+        r2 = LeasedLoop(slice_dir, [(*V["test_clean"], pushes_main)],
+                        resume=True, repo_root=repo)
+        r2.sweep_reds = {(PROJECT, "test")}
+        assert run_to_exit(r2) == 0
+        assert [n for n, *_ in r2.swept] == [3]
+        assert load_state(slice_dir)["test_origin"][0]["sweep"] == 3
+        assert "before the devlock the driver" in flat(agent_prompt(r2))
+        assert "answered `complete` with a commit" \
+            not in (slice_dir / "log.txt").read_text()
+
+
+def test_a_findings_re_entry_takes_no_origin_and_carries_no_word_of_the_first():
+    """The lease is still held: what moved since is the round's own to take,
+    as its procedure orders."""
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        slice_dir, repo, other = leased_slice(tmp)
+        seen = {}
+
+        def fixes(loop):
+            (repo / "src" / "fix.py").write_text("fixed = True\n")
+            sh(repo, "add", "-A")
+            sh(repo, "commit", "-qm", "P2: the fix")
+
+        def moves(loop):
+            seen["was"] = sh(repo, "rev-parse", "main")
+            pushed(other, "src/two.py", "two = 2\n")
+
+        def rebases(loop):
+            seen["head"] = sh(repo, "rev-parse", "main")
+            sh(repo, "rebase", "-q", "origin/main")
+            pushes_main(loop)
+
+        script = leased_script(
+            lambda: pushed(other, "src/one.py", "one = 1\n"))[:3] + [
+            ("test-agent", {"outcome": "findings", "summary": "one gap"},
+             append_phase("2", "The gap")),
+            (*V["exec_done"], fixes), V["review_signoff"],
+            (*V["consult_complete"], moves),
+            (*V["test_clean"], rebases)]
+        r = LeasedLoop(slice_dir, script, repo_root=repo)
+        assert run_to_exit(r) == 0 and not r.script
+        assert seen["head"] == seen["was"]
+        assert [row["round"] for row in load_state(slice_dir)["test_origin"]] \
+            == [1]
+        assert "before the devlock the driver" in flat(agent_prompt(r))
+        assert "origin/main" not in agent_prompt(r, 1)
+
+
+def test_a_reattached_test_round_keeps_the_trees_its_session_works_in():
+    """A driver that died under a test-agent session: the resume waits for
+    that session, and takes nothing under it. A round that never got one is
+    dispatched fresh, under the number it banked, and is told."""
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        slice_dir, repo, other = leased_slice(tmp)
+        local_commit(repo, "src/local.py")
+        pushed(other, "src/one.py", "one = 1\n")
+        r = origin_loop(slice_dir, repo)
+        r.state["test_rounds"] = 2
+        assert r._origin_before_lease() is True
+        r._reattach = {"role": "test-agent", "phase": None, "round": 2,
+                       "session": "sess-1"}
+        assert r._origin_before_lease() is False
+        r._reattach["session"] = None
+        assert r._origin_before_lease() is True
+        assert r._take_test_origin() is True
+        assert r.state["test_origin"][0]["round"] == 2
+
+
+def test_the_agent_is_told_nothing_a_hand_has_changed_since():
+    """A base left for a conflict, then rebased by hand while the run stood
+    stopped: no rebase is owed, and none is said to be."""
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        slice_dir, repo, other = leased_slice(tmp)
+        (repo / "docs" / "runbook.md").write_text("restart: locally\n")
+        sh(repo, "commit", "-qam", "local: runbook")
+        was = sh(repo, "rev-parse", "main")
+        pushed(other, "docs/runbook.md", "restart: theirs\n")
+        r = origin_loop(slice_dir, repo)
+        r.state["gate_sweep"] = {"commits": {str(repo): was}}
+        assert not r._take_test_origin()
+        assert "the driver left them" in flat(r._test_origin_line(1))
+        sh(repo, "rebase", "-q", "-X", "theirs", "origin/main")
+        assert r._test_origin_line(1) == ""
+
+
 # -- the verdict check: every criterion has its verdict before the push -------
 #
 # Before the push check and the doc phase the driver reads verification.json
@@ -18180,6 +18802,77 @@ def test_devlock_unconfigured_is_a_noop():
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         assert run_to_exit(r) == 0
         assert not r.devlock.configured
+
+
+def test_the_waits_work_starts_after_a_refused_attempt_and_comes_round():
+    """A free lease is taken with no work done. A held one: the work at once,
+    then DEVLOCK_WORK_EVERY after it ended, and the lease tried again as it
+    returns. A halt at the poll comes before it."""
+    with tempfile.TemporaryDirectory() as tmp:
+        lease = Path(tmp) / "devlock.lease"
+        lock = run_loop.DevLock(lease)
+        log, now, did = [], [0.0], []
+        fd = os.open(lease, os.O_RDWR | os.O_CREAT, 0o644)
+
+        def work():
+            did.append(now[0])
+            now[0] += 1000      # a sweep
+            if len(did) == 2:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+
+        def sleep(seconds):
+            now[0] += seconds
+
+        try:
+            with patched(time, monotonic=lambda: now[0]):
+                lock.acquire("test phase", log.append, sleep, work=work)
+                assert lock.held and did == []
+                lock.release(log.append)
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                lock.acquire("test phase", log.append, sleep, work=work)
+                assert lock.held
+                assert did == [0.0, 1000.0 + run_loop.DEVLOCK_WORK_EVERY]
+                assert now[0] == did[1] + 1000, "tried again with no sleep"
+                lock.release(log.append)
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                did.clear()
+                try:
+                    lock.acquire("test phase", log.append, sleep,
+                                 halt=lambda: True, work=work)
+                except run_loop.Halted:
+                    pass
+                assert did == []
+        finally:
+            os.close(fd)
+
+
+def test_a_stop_in_the_waits_work_leaves_the_lease_to_its_holder():
+    """Whatever ends the wait, this lock is not held after it, so the run's
+    release does not take the other holder's note away."""
+    for stop in (Bailout("timeout"), KeyboardInterrupt()):
+        with tempfile.TemporaryDirectory() as tmp:
+            lease, holder = Path(tmp) / "devlock.lease", Path(tmp) / "dev-holder"
+            holder.write_text("session: someone else\n")
+            fd = os.open(lease, os.O_RDWR | os.O_CREAT, 0o644)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+
+            def work(stop=stop):
+                raise stop
+
+            try:
+                lock = run_loop.DevLock(lease)
+                try:
+                    lock.acquire("test phase", lambda m: None,
+                                 lambda s: None, work=work)
+                except (Bailout, KeyboardInterrupt) as e:
+                    assert e is stop
+                else:
+                    raise AssertionError("the wait went on")
+                assert not lock.held
+                lock.release(lambda m: None)
+                assert holder.read_text() == "session: someone else\n"
+            finally:
+                os.close(fd)
 
 
 # -- protocol machinery (SpawningLoop: the real _spawn) -----------------------

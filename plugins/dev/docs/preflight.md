@@ -12,7 +12,9 @@ project setup` the run baseline runs before its build (§ Notes on the run basel
 `plan` a `warning:` line for each repo the sync passed over (§ Notes on the sync), and under
 `run` a `warning:` line with what the refactor check found (§ Notes on the refactor check), one
 for each repo kc marks shared whose manifest declares a setup, which no phase worktree gets
-([run-loop.md](run-loop.md) § The plan is the queue), and one when
+([run-loop.md](run-loop.md) § The plan is the queue), one where `devlock.take_origin` is on and
+no `[migrations]` table says what a migration is, since the run loop then takes a moved origin
+whatever migrations both sides carry, and one when
 the baseline's setup went red or timed out and its build was green (§ Notes on the run baseline). It stops at the first check that fails, and the failure is data:
 the check, the fact it found and the fix that makes it pass (§ Output). The run loop does **not**
 re-run preflight, so `/dev:run-slice` is the gate.
@@ -42,7 +44,8 @@ profile's adds `"push": {"enabled": …, "deploys": …, "deploys_stated": …}`
 `[push]` keys as [`project-contract.md`](project-contract.md) reads them, and whether the file
 sets `deploys` or the default stands, for the stage that asks before a push that deploys. It adds
 `"phase_gate": {"selection": true}` where the project's phase gates run a selection of its tests
-([run-loop.md](run-loop.md) § The per-phase round), and no such key where they run them all. A stage runs
+([run-loop.md](run-loop.md) § The per-phase round), and no such key where they run them all, and
+`"devlock": {"take_origin": true}` where the run takes a moved origin before the test phase's lease. A stage runs
 `--json` and renders a failure into an `action` document ([pilot.md](pilot.md) § The
 documents). The exit code is the same either way.
 

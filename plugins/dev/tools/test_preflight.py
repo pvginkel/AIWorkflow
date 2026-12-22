@@ -296,6 +296,28 @@ def test_a_lease_with_nowhere_to_live_bails():
     assert code == 1 and "devlock.lease" in message
 
 
+def test_origin_taken_with_no_migrations_named_is_one_warning_and_no_refusal():
+    """The run loop knows a migration by `[migrations]` alone. Said only where
+    the switch is on and the table missing, and by the lease's check, which
+    the run profile alone runs."""
+    with tempfile.TemporaryDirectory() as tmp:
+        lease = {"devlock_lease": Path(tmp) / ".devlock.lock"}
+        named = {"migration_paths": ("db/*.py",), "migration_check": "true"}
+        for over, said in (({"take_origin": True}, True),
+                           ({"take_origin": True, **named}, False),
+                           ({}, False), (named, False)):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                preflight.check_devlock(a_config(**lease, **over))
+            assert out.getvalue() == (
+                "warning: `devlock.take_origin` is on in /repo/.aiworkflowrc, "
+                "which has no `[migrations]` table, so before the test phase "
+                "the run loop takes a moved origin whatever migrations both "
+                "sides carry\n" if said else ""), over
+    assert [p for p, checks in preflight.PROFILES.items()
+            if "devlock" in checks] == ["run"]
+
+
 def test_no_migrations_table_is_checked_for_nothing():
     preflight.check_migrations(Path("/nonexistent"), a_config())
 
@@ -2039,6 +2061,16 @@ def test_a_run_pass_under_json_says_that_the_phase_gates_select():
             _, plan, _ = run_json("plan", fake_subprocess())
         assert run.get("phase_gate") == ({"selection": True} if on else None)
         assert ("phase_gate" in run) is on and "phase_gate" not in plan
+
+
+def test_a_run_pass_under_json_says_that_the_run_takes_origin():
+    for on in (True, False):
+        cfg = a_config(take_origin=on)
+        with patched(preflight, run_profile=lambda args, cfg=cfg: cfg):
+            _, run, _ = run_json("run", fake_subprocess())
+            _, plan, _ = run_json("plan", fake_subprocess())
+        assert run.get("devlock") == ({"take_origin": True} if on else None)
+        assert ("devlock" in run) is on and "devlock" not in plan
 
 
 def test_a_phase_gate_table_off_its_shape_fails_the_config_check():

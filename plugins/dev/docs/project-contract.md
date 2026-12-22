@@ -186,6 +186,14 @@ every phase and nobody loses one by omission. Each switch is an opt-*out*:
   that is not named cannot be taken. Run profile checks the directory it would live in exists — a
   typo'd path takes a lock nothing else contends for, which looks exactly like coordination and is
   none.
+- **`devlock.take_origin`** (default off) — beside a lease and a test phase, the driver takes a
+  moved origin into the code repos before the test phase's sweep, and again while it waits for
+  the lease, so the rebase and the gate on the rebased head happen before the lease and not
+  under it ([run-loop.md](run-loop.md) § After the last phase). The test agent's own rebase
+  under the lease stays, for an origin that moves in between. The driver leaves a repo to the
+  test agent where the rebase conflicts, and where origin's new commits and the slice's own both
+  carry migrations, which it knows by `[migrations]`'s `paths` alone. So a project whose
+  migrations need renumbering after a rebase declares that table before it turns this on.
 
 - **`[migrations]`** (default off) — the project's migration check. `paths` are git glob
   pathspecs, relative to the repo root, that a migration file matches; `check` is a command, run

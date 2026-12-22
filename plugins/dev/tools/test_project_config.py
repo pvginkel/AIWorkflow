@@ -160,6 +160,28 @@ def test_a_phase_gate_runs_every_test_unless_the_repo_says_it_selects():
                 "write it as `[phase_gate]`")
 
 
+def test_origin_is_taken_before_the_lease_only_where_the_repo_says_so():
+    """Off by default, and off where there is nothing to take it for: no
+    lease, no test phase, no push."""
+    lease = 'spec_repo = "../specs"\n[devlock]\nlease = "s/.devlock.lock"\n'
+    with tempfile.TemporaryDirectory() as tmp:
+        assert load(tmp, 'spec_repo = "../specs"\n').take_origin is False
+        assert load(tmp, lease).take_origin is False
+        assert load(tmp, lease + "take_origin = false\n").take_origin is False
+        assert load(tmp, lease + "take_origin = true\n").take_origin is True
+        for off in ("[test_phase]\nenabled = false\n",
+                    "[push]\nenabled = false\n"):
+            assert load(tmp, lease + "take_origin = true\n" + off
+                        ).take_origin is False
+        assert load(tmp, "[devlock]\ntake_origin = true\n"
+                    ).take_origin is False
+        for value in ('"yes"', "1", "[]"):
+            refuses(tmp, lease + f"take_origin = {value}\n",
+                    "`devlock.take_origin`", "must be true or false")
+        refuses(tmp, lease + "takes_origin = true\n", "unknown key",
+                "`takes_origin`", "`lease`, `take_origin`")
+
+
 def test_switches_read_back_as_written():
     with tempfile.TemporaryDirectory() as tmp:
         cfg = load(tmp, 'spec_repo = "../specs"\n'
