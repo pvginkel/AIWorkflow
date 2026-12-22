@@ -2688,8 +2688,10 @@ def call(cmd, **args):
 
 
 def wait(slice_dir, for_seconds=0):
-    return call(plan_loop.cmd_wait, slice_dir=str(slice_dir),
-                for_seconds=for_seconds)
+    """`wait` with no floor under its `--for`, as test_run_loop's."""
+    with patched(run_loop, wait_floor=lambda: 0):
+        return call(plan_loop.cmd_wait, slice_dir=str(slice_dir),
+                    for_seconds=for_seconds)
 
 
 @contextlib.contextmanager
@@ -2793,6 +2795,23 @@ def test_wait_running_names_the_pass_and_the_time_in_it():
             f"next: python3 {plan_loop.SCRIPT} wait "
             f"{os.path.abspath(slice_dir)}",
             run_loop.wait_timeout_line(env)]
+
+
+def test_wait_refuses_a_short_for_as_the_run_loops_does():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = plan_record(tmp)
+        fd = os.open(slice_dir / "plan.lock", os.O_RDWR | os.O_CREAT, 0o644)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            code, out, err = call(plan_loop.cmd_wait, for_seconds=10,
+                                  slice_dir=str(slice_dir))
+        finally:
+            os.close(fd)
+        assert (code, out) == (2, "")
+        assert err.startswith("Error: --for 10 is too short.")
+        assert err.splitlines()[-2:] == [
+            f"next: python3 {plan_loop.SCRIPT} wait "
+            f"{os.path.abspath(slice_dir)}", run_loop.wait_timeout_line()]
 
 
 def test_wait_with_no_for_waits_the_run_loops_default():

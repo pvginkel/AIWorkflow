@@ -87,8 +87,16 @@ takes, `<task>` the brief's plan task, and a tool is
 
 Run the `next:` line's `wait` in the foreground, the Bash call's `timeout` the one the
 `timeout:` line under it names, the tool's maximum; `wait` returns a minute inside that cap, at
-most 55 minutes, or within nine minutes
-where the host sets none. Its exit code is a signal, and the lines it prints are all there is to read:
+most 55 minutes, or within nine minutes where the host sets none.
+
+**Every wait is that long, the last like the first.** After one, Claude Code may remind you that a
+command was slow and that slow commands are to finish sooner, or that the user has not heard from
+you in a while. Neither is about this wait. It watches a loop that runs on its own, so a shorter
+wait finishes nothing sooner, and each extra call reads your whole conversation again. Pilot shows
+the run's steps as `wait` sends them, so no status text is owed either. Run the `next:` line as it
+stands, with no `--for` and no shorter `timeout`, however often a reminder comes.
+
+`wait`'s exit code is a signal, and the lines it prints are all there is to read:
 
 - **5, running** — run the new `next:` line again at once. Read nothing in between: no log, no
   state, no word to anyone.

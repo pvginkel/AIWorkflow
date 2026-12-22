@@ -178,10 +178,10 @@ gone) or at the start (nothing ran) · 2 usage/precondition error ·
 
 Exit codes of wait, its own and not the run's: 0 the run ended (its code is
 in the output) · 5 still running at --for · 6 the driver is gone and left no
-exit record · 2 no run to wait on. Of stop: 0 stopped · 1 no driver running,
-or still running after the wait · 2 the driver is on another host. Of
-progress: 0, whatever Pilot answered · 2 no slice dir or state.json, or a
-driver holding run.lock.
+exit record · 2 no run to wait on, or a --for under `wait_floor` on a live
+one. Of stop: 0 stopped · 1 no driver running, or still running after the
+wait · 2 the driver is on another host. Of progress: 0, whatever Pilot
+answered · 2 no slice dir or state.json, or a driver holding run.lock.
 """
 
 import argparse
@@ -18695,7 +18695,8 @@ WAIT_HEADROOM = 60          # seconds the default leaves under the cap
 WAIT_FOR_HELP = (
     "give up waiting after this long (default: a minute under the Bash "
     "tool's cap, BASH_MAX_TIMEOUT_MS in this environment, at most "
-    f"{WAIT_CEILING}; {WAIT_DEFAULT} where it is unset)")
+    f"{WAIT_CEILING}; {WAIT_DEFAULT} where it is unset); refused under "
+    f"{WAIT_DEFAULT}, or under a shorter default, while the driver runs")
 WAIT_POLL = 10              # seconds between lock probes
 WAIT_RUNNING = 5            # wait's own exit codes, not the run's
 WAIT_KILLED = 6
@@ -18728,6 +18729,16 @@ def wait_default(environ=None) -> int:
         return WAIT_DEFAULT
     seconds = min(WAIT_CEILING, cap_ms // 1000 - WAIT_HEADROOM)
     return seconds if seconds > 0 else WAIT_DEFAULT
+
+
+def wait_floor(environ=None) -> int:
+    """The shortest `--for` a `wait` on a live driver takes: WAIT_DEFAULT, or
+    the default itself where the cap makes that shorter. Claude Code 2.1.354
+    tells a session on Opus 5.6 after a long command to "make slow commands
+    finish sooner", and two stage sessions took their waits down to
+    `--for 10`, over 850 calls each, every one a read of the whole
+    conversation (AIWF-312)."""
+    return min(WAIT_DEFAULT, wait_default(environ))
 
 
 def wait_timeout_line(environ=None) -> str:
@@ -18826,6 +18837,11 @@ def wait_on_driver(slice_dir: Path, state_name: str, lock_name: str,
     the pid the state file records (`recorded_driver_live`), read again at
     each probe: a lock put back under a live driver is not `gone`.
 
+    A `for_seconds` under `wait_floor()` is refused while the driver runs (2),
+    with the wait to run instead. It is not raised: the session sized its Bash
+    call's `timeout` to the short wait, and a longer one would run past that
+    and be moved to the background.
+
     Meanwhile it publishes the driver's steps to Pilot (pilot_progress), the
     list `steps_shown` reads — a fixes pass's, the close-out continuation's:
     at its first probe, at every probe that finds the list changed, and once
@@ -18847,19 +18863,27 @@ def wait_on_driver(slice_dir: Path, state_name: str, lock_name: str,
               "started", file=sys.stderr)
         sys.exit(2)
     lock_path = slice_dir / lock_name
-    if for_seconds is None:
-        for_seconds = wait_default()
-    deadline = time.monotonic() + for_seconds
-    progress = StatePublisher(
-        state_path, lambda text: _append_wait_line(slice_dir / log_name, text),
-        gate_mark_minutes=gate_mark_minutes())
-    progress.publish(force=True)
+    where = os.path.abspath(slice_dir)
+    again = f"next: python3 {script} wait {where}\n{wait_timeout_line()}"
 
     def running(state) -> bool:
         driver = state.get("driver") if isinstance(state, dict) else None
         return (lock_held(lock_path)
                 or recorded_driver_live(driver) is not None)
 
+    if for_seconds is None:
+        for_seconds = wait_default()
+    elif for_seconds < wait_floor() and running(_read_json(state_path)):
+        print(f"Error: --for {for_seconds:g} is too short. The loop runs on "
+              "its own, so a shorter wait finishes nothing sooner, and each "
+              "return costs the session a call. Run the wait as it stands "
+              f"here, with no --for:\n{again}", file=sys.stderr)
+        sys.exit(2)
+    deadline = time.monotonic() + for_seconds
+    progress = StatePublisher(
+        state_path, lambda text: _append_wait_line(slice_dir / log_name, text),
+        gate_mark_minutes=gate_mark_minutes())
+    progress.publish(force=True)
     while running(_read_json(state_path)):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -18868,14 +18892,12 @@ def wait_on_driver(slice_dir: Path, state_name: str, lock_name: str,
         progress.publish()
 
     progress.publish(force=True)
-    where = os.path.abspath(slice_dir)
     state = _read_json(state_path) or {}
     record = state.get("exit")
     if running(state):
         stands = pilot_progress.active_summary(steps_shown(state))
         code, lines = WAIT_RUNNING, [
-            f"running: {stands}" if stands else "running",
-            f"next: python3 {script} wait {where}", wait_timeout_line()]
+            f"running: {stands}" if stands else "running", again]
     elif record is not None:
         code, lines = 0, ended(record, slice_dir)
     else:

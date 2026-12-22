@@ -491,7 +491,9 @@ exit code on disk as `exit`. `run_loop.py wait <slice-dir> [--for S]` waits on i
 foreground: by default a minute under the Bash tool's cap on a foreground call,
 `BASH_MAX_TIMEOUT_MS`, which the host's settings put in the session's environment, and at most
 3300 s; 540 s, inside the tool's own ten minutes, where no cap is set. Each return costs the
-session a model call, so the call is as long as the cap lets it be. The stage's session waits
+session a model call, so the call is as long as the cap lets it be. While the driver runs, a
+`--for` under 540 s, or under the default where that is shorter, is refused with exit 2 and the
+`next:` wait to run instead. The stage's session waits
 inside its turn, since a turn's end is the work item's ([pilot.md](pilot.md) § A turn's end is
 the run's end). It is a signal, not a report, and answers **0** the run ended (`ended: exit
 <n>`, then for a halt where it stopped, for a bail its `reason:`, the `document:` to register

@@ -4,6 +4,25 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-22 — A stage's session keeps its long waits (v0.10.159, AIWF-312)
+
+Claude Code 2.1.354, which came with Opus 5.6, tells a session after a long command to "make slow
+commands finish sooner". A stage's session took that for its wait on the loop: PilotApp's slices
+094 and 091 went from the 55-minute wait to `--for 10` within half an hour of the first reminder,
+over 850 waits each. Every wait is a call that reads the whole conversation again, so 094's
+waiting was about $73 of its $94.
+
+- **The run-slice and plan-slice skills say that the wait stays as it is.** Neither that reminder
+  nor "the user hasn't heard from you in a while" is about it: the loop runs on its own, so a
+  shorter wait finishes nothing sooner. `/dev:refactor` waits by run-slice's section.
+- **`run_loop.py wait` and `plan_loop.py wait` refuse a short `--for` while the loop runs,** with
+  exit 2 and the `next:` and `timeout:` lines to run instead. Short is under 540 s, or under the
+  default wait where the host's cap makes that shorter. The wait is refused and not raised,
+  because the session gives its Bash call a `timeout` to match the short wait, and a longer one
+  would run past it into the background. On a run that ended or is gone, any `--for` answers.
+- **`long_run.py` is unchanged.** The roles the loops dispatch never got the slow-command reminder
+  in that morning's sessions on Opus 5.6, and their four-minute waits held.
+
 ## 2026-12-19 — The batching rule comes back to the eight agents it left (v0.10.158, AIWF-299)
 
 0.10.138 took "Batch independent tool calls into one message" out of eight agents as a hypothesis

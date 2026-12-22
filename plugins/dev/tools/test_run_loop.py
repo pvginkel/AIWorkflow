@@ -19995,8 +19995,11 @@ def call(cmd, **args):
 
 
 def wait(slice_dir, for_seconds=0):
-    return call(run_loop.cmd_wait, slice_dir=str(slice_dir),
-                for_seconds=for_seconds)
+    """`wait` with no floor under its `--for`, so a test on a live driver
+    need not wait one out."""
+    with patched(run_loop, wait_floor=lambda: 0):
+        return call(run_loop.cmd_wait, slice_dir=str(slice_dir),
+                    for_seconds=for_seconds)
 
 
 RUNNING_STATE = {
@@ -20258,6 +20261,48 @@ def test_wait_with_no_for_waits_the_default_this_environment_gives():
         with holding(slice_dir), patched(run_loop, wait_default=lambda: 0):
             code, _, _ = wait(slice_dir, for_seconds=None)
         assert code == run_loop.WAIT_RUNNING
+
+
+def test_wait_floor_is_nine_minutes_or_the_shorter_default():
+    def floor(cap):
+        return run_loop.wait_floor({"BASH_MAX_TIMEOUT_MS": cap})
+
+    assert run_loop.wait_floor({}) == run_loop.WAIT_DEFAULT == 540
+    assert [floor("3600000"), floor("600000"), floor("120000")] \
+        == [540, 540, 60]
+
+
+def test_wait_refuses_a_short_for_while_the_driver_runs():
+    """AIWF-312: Claude Code's "make slow commands finish sooner" took two
+    stage sessions down to `--for 10`. The refusal comes at once, publishes
+    nothing and hands back the wait to run; at the floor, and on a run that
+    ended or is gone, `--for` is taken as given."""
+    def short(slice_dir, seconds):
+        return call(run_loop.cmd_wait, slice_dir=str(slice_dir),
+                    for_seconds=seconds)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = run_record(tmp, state=RUNNING_STATE)
+        sent = []
+        with patched(run_loop, wait_floor=lambda: 1,
+                     StatePublisher=lambda *a, **kw: sent.append(a)), \
+                holding(slice_dir):
+            for seconds in (0, 0.5):
+                code, out, err = short(slice_dir, seconds)
+                assert (code, out) == (2, "")
+                assert err.startswith(
+                    f"Error: --for {seconds:g} is too short.")
+                assert err.splitlines()[-2:] == [
+                    f"next: python3 {run_loop.SCRIPT} wait "
+                    f"{os.path.abspath(slice_dir)}",
+                    run_loop.wait_timeout_line()]
+        assert sent == []
+        with patched(run_loop, wait_floor=lambda: 1), holding(slice_dir):
+            assert short(slice_dir, 1)[0] == run_loop.WAIT_RUNNING
+        assert short(slice_dir, 10)[0] == run_loop.WAIT_KILLED
+        state = dict(RUNNING_STATE, exit={"code": 0, "ts": "t"})
+        (slice_dir / "state.json").write_text(json.dumps(state))
+        assert short(slice_dir, 10)[:2] == (0, "ended: exit 0\n")
 
 
 # -- the steps Pilot shows: `wait` publishes, the driver keeps them -----------

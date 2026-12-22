@@ -101,9 +101,10 @@ Exit codes: 0 plan complete · 4 operator input needed · 3 bailed
 130 interrupted · 1 unexpected error. `run --detach` exits 0 once the loop
 started, else with its refusal's code. Of wait: 0 the loop ended (its code
 in the output) · 5 still running at --for · 6 gone, no exit record · 2
-nothing to wait on. Of progress: 0, whatever Pilot answered · 2 no such
-slice dir. Of stop: 0 stopped · 1 no loop running, or still running after
-the wait · 2 the loop is on another host.
+nothing to wait on, or a --for run_loop's `wait` refuses. Of progress: 0,
+whatever Pilot answered · 2 no such slice dir. Of stop: 0 stopped · 1 no
+loop running, or still running after the wait · 2 the loop is on another
+host.
 """
 
 import argparse
