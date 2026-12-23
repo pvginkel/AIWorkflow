@@ -964,6 +964,67 @@ def test_a_clearing_note_takes_an_entry_off_the_list_it_clears_it_for():
                 in (slice_dir / "close-out-record.md").read_text())
 
 
+def test_an_unsettling_note_leaves_the_entry_on_the_list_it_names():
+    """Of two notes the last counts, and an amendment ends either."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = _owing_report(tmp)
+        for eid, step, offer in (
+                ("B1", "push", "to stop the slice, and offered no phase that fixes it"),
+                ("B3", "test", "to go on, for the test phase to fail the criterion")):
+            code, out, err = run_cli("note", slice_dir, eid, "--by", WU, "--unsettled", step,
+                                     "--text", "a commit holds it", "--date", "2026-12-23")
+            assert (code, out) == (0, f"{eid} noted, unsettled for the {step}: the operator "
+                                      f"is recommended {offer}\n"), err
+        assert entry_of(slice_dir, "B1")["notes"] == [{
+            "by": WU, "date": "2026-12-23", "unsettled": "push",
+            "text": ["a commit holds it"]}]
+        assert _ids(close_out.owed_before_push(slice_dir)) == ["B1", "B2"]
+        assert _ids(close_out.owed_before_test(slice_dir)) == ["A1", "B3"]
+        said = "2026-12-23 — leaves it unsettled for the push: a commit holds it"
+        assert said in run_cli("show", slice_dir, "B1")[1]
+
+        def stands():
+            b1 = entry_of(slice_dir, "B1")
+            return [bool(of(b1, "push")) for of in (close_out.standing_unsettled,
+                                                    close_out.standing_clear)]
+        assert stands() == [True, False]
+        assert not close_out.standing_unsettled(entry_of(slice_dir, "B1"), "test")
+        _clear(slice_dir, "B1", "push")
+        assert stands() == [False, True]
+        close_out.add_note(slice_dir, "B1", WU, "it does", unsettled="push")
+        assert stands() == [True, False]
+        code, _, err = run_cli("note", slice_dir, "B1", "--by", WU, "--replaces", "it does",
+                               "--text", "read again")
+        assert code == 0, err
+        assert "unsettled" not in entry_of(slice_dir, "B1")["notes"][-2]
+        assert stands() == [False, True]
+        close_out.add_note(slice_dir, "B1", WU, "it does", unsettled="push")
+        assert _amend(slice_dir, "B1", "--consequence", "a token is published")[0] == 0
+        assert stands() == [False, False]
+
+
+def test_an_unsettling_note_is_refused_as_a_clearing_one_is():
+    """And on an action, which is the operator's to do; and beside the other."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = _owing_report(tmp)
+        close_out.strike_entry(slice_dir, "B1", "fixed", commit="abc1234")
+        before = _files(slice_dir)
+        for eid, step, *flag, says in (
+                ("B1", "push", "B1 is struck, so it holds nothing up — a note without "
+                               "--unsettled"),
+                ("B4", "push", "B4 is not owed before the push"),
+                ("B2", "test", "write the note without --unsettled"),
+                ("A1", "test", "A1 is an action, the operator's to do"),
+                ("B2", "push", "--left", "--unsettled is a note of its own"),
+                ("B2", "push", "--clears", "push", "a note clears an entry or leaves it "
+                                                   "unsettled, never both"),
+                ("B2", "merge", "invalid choice")):
+            code, out, err = run_cli("note", slice_dir, eid, "--by", WU, "--text", "t",
+                                     "--unsettled", step, *flag)
+            assert code == 2 and not out and says in err, (eid, err)
+        assert _files(slice_dir) == before
+
+
 def test_an_entry_owed_before_both_is_cleared_for_each_alone():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir = make_slice(tmp)
@@ -1089,23 +1150,51 @@ def test_an_entry_names_a_file_by_its_name_or_the_end_of_its_path():
     # a file at the root is no other folder's file of that name
     assert names("README.md", "README.md") and names("Repo/README.md", "README.md")
     assert not names("docs/README.md", "README.md")
-    # a name with no extension takes a slash: a word is not a file
-    assert not names("the Dockerfile copies it", "deploy/Dockerfile")
-    assert names("deploy/Dockerfile copies it", "deploy/Dockerfile")
-    assert names("app/Dockerfile", "deploy/app/Dockerfile")
-    assert not names("the Makefile", "Makefile") and names("Repo/Makefile", "Makefile")
+    # a name with neither an extension nor a capital takes a slash: a word is
+    # not a file
+    assert names("the Dockerfile copies it", "deploy/Dockerfile")
+    assert names("the `Jenkinsfile`", "Jenkinsfile")
+    assert not names("the Dockerfile", "deploy/Dockerfile/x")
+    assert not names("Jenkinsfile.release", "Jenkinsfile")
+    assert not names("the hosts entry", "etc/hosts")
+    assert names("etc/hosts", "etc/hosts") and names("Repo/hosts", "hosts")
+    assert names("app/hosts", "deploy/app/hosts")
     assert names("see app/[id]/page.tsx", "web/app/[id]/page.tsx")
     assert names("the .gitignore", "web/.gitignore")
     assert not names("anything", "")
-    # every field of its live text, the restatement's too, and no note
+    # every field of its author's text, and no note
     for field in ("headline", "consequence", "proposal", "evidence", "author"):
         assert names("read in foo.py", field=field), field
     assert close_out.names_file({"body": ["a", "in foo.py"]}, path, "Repo")
-    for field in ("headline", "consequence", "evidence", "author"):
-        assert close_out.names_file({"restated": {field: "foo.py"}}, path, "Repo"), field
-    assert close_out.names_file({"restated": {"body": ["b", "foo.py"]}}, path, "Repo")
     assert not close_out.names_file({"notes": [{"by": "w", "text": ["foo.py"]}]}, path,
                                     "Repo")
+
+
+def test_what_the_wrap_up_wrote_names_no_file_of_the_entry():
+    """Its restatement and its proposal name what a later fix would touch. A
+    proposal is its author's until somebody else gives it."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = make_slice(tmp)
+        close_out.init_report(slice_dir)
+        for kw in ({}, {"proposal": "Fix now: `src/a.py`."}):
+            run_cli("append", slice_dir, *with_flags(DEFECT, **kw))                # B1, B2
+
+        def names(eid, path):
+            return close_out.names_file(entry_of(slice_dir, eid), path, "Repo")
+        assert names("B2", "src/a.py") and not names("B1", "src/a.py")
+        close_out.restate_entry(slice_dir, "B1", WU, "In `src/a.py`", "And `docs/b.md`.",
+                                consequence="`c.md` is stale", provenance="read — `d.md`")
+        assert not any(names("B1", path) for path in ("src/a.py", "docs/b.md", "c.md", "d.md"))
+        for eid in ("B1", "B2"):
+            close_out.propose_entry(slice_dir, eid, WU, "Fix now: `docs/e.md`.")
+            assert not names(eid, "docs/e.md"), eid
+        # the words it already has, given again, stay their author's
+        run_cli("append", slice_dir, *with_flags(DEFECT, proposal="Fix `src/a.py`."))  # B3
+        close_out.propose_entry(slice_dir, "B3", WU, "Fix `src/a.py`.")
+        assert names("B3", "src/a.py")
+        # and one an amendment gives is the entry's
+        assert _amend(slice_dir, "B1", "--proposal", "Fix now: `docs/f.md`.")[0] == 0
+        assert names("B1", "docs/f.md")
 
 
 def test_a_report_has_live_entries_until_the_last_is_struck():
@@ -2326,6 +2415,32 @@ def test_a_note_the_left_out_wrap_up_replaced_comes_back_replaced():
         notes = entry_of(slice_dir, "B1")["notes"]
         assert notes[:3] == left["entries"][0]["notes"]
         assert [n.get("history") for n in notes] == ["note", None, None, close_out.LANDED]
+
+
+def test_a_note_of_anothers_is_neither_the_left_out_wrap_ups_nor_brought_back_twice():
+    """Written while the wrap-up worked: it stands in the store without the
+    wrap-up's writes and in the store as it left it, among them."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = make_slice(tmp)
+        close_out.init_report(slice_dir)
+        run_cli("append", slice_dir, *DEFECT)                                       # B1
+        close_out.add_note(slice_dir, "B1", "consult 1", "resolved by P3")
+        before = store(slice_dir)
+        close_out.replace_note(slice_dir, "B1", WU, "not resolved", "by P3")
+        close_out.add_note(slice_dir, "B1", "the operator", "seen on dev")
+        close_out.add_note(slice_dir, "B1", WU, "it is the page")
+        left = store(slice_dir)
+        before["entries"][0]["notes"].append(left["entries"][0]["notes"][2])
+        (slice_dir / "close-out.json").write_text(json.dumps(before))
+        close_out.wrap_up_dropped(slice_dir, ["B1"], left, "it timed out")
+        assert close_out.restore_wrap_up_writes(slice_dir, before, left, {}, "it landed") \
+            == ["B1"]
+        notes = entry_of(slice_dir, "B1")["notes"]
+        assert [n.get("history") or n["text"][0] for n in notes] == [
+            "note", "seen on dev", close_out.DROPPED, "not resolved", "it is the page",
+            close_out.LANDED]
+        words = [line for line in notes[2]["text"] if line.startswith("In its words")]
+        assert words == ["In its words: not resolved", "In its words: it is the page"]
 
 
 def test_amend_runs_appends_checks_on_the_entry_as_it_would_be():

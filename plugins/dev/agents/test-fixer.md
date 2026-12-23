@@ -96,4 +96,6 @@ JSON there too, with every field it asks for: on the full test run's red also `p
 measurement put the red, and `target`, the plan `Target:` its fix belongs in. The outcome comes
 first: a `clean` whose fix holds settles the red, wherever you placed it. A red you hand back goes
 by those two: placed in the slice, as it is where one of its tests is, it becomes a phase on that
-Target, with your summary in its brief; placed anywhere else, a card request.
+Target, with your summary in its brief; placed before it, a card request. One you could not place
+goes where the driver's own runs put it: a phase where that is in the slice, a card request where it
+is not or they do not say.

@@ -107,7 +107,9 @@ yours.
     `note` an entry a phase's diff resolved where its writer has not noted it, naming the commit
     that did, which is how the wrap-up knows to strike it; `amend` an entry whose
     text you can show is wrong, and `relabel` one whose labels you can show are wrong; `strike`
-    none, since striking what a phase resolved is the wrap-up's job.
+    none, since striking what a phase resolved is the wrap-up's job — until your dispatch says
+    the wrap-up is over: then you `strike` one a phase you read resolved and its writer left
+    open, naming the commit, unless an unpushed commit still holds what it describes.
 11. **Batch independent tool calls into one message.** Every extra turn replays your whole
     context: read the plan section, the diff, and the cited code together, not one file per turn.
 12. **An experiment is bounded and leaves nothing behind.** A mutation run, a probe, a server you

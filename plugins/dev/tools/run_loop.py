@@ -236,6 +236,7 @@ import pilot_progress  # noqa: E402
 import project_config  # noqa: E402
 import red_run  # noqa: E402
 import refactor_check  # noqa: E402
+import take_back  # noqa: E402
 from close_out import (  # noqa: E402
     ReportError,
     _join,
@@ -264,6 +265,7 @@ from close_out import (  # noqa: E402
     stamp_header,
     store_path,
     strike_entry,
+    tool_labels,
     verb_usage,
     worklist,
     worklist_view,
@@ -359,12 +361,16 @@ from run_prompts import (  # noqa: E402
     TEST_PHASE_PROMPT,
     VERDICT_NUDGE_PROMPT,
     VERDICTS_NUDGE_PROMPT,
+    WRAP_UP_DIFF_BLOCK,
     WRAP_UP_HOLD_BLOCK,
     WRAP_UP_LANDING_BODY,
     WRAP_UP_LANDING_CONSEQUENCE,
     WRAP_UP_LANDING_PROPOSAL,
     WRAP_UP_LEFT_OUT_CONSEQUENCE,
     WRAP_UP_LEFT_OUT_HEADLINE,
+    WRAP_UP_LEFT_OUT_OWED,
+    WRAP_UP_NEVER_PRINT_BLOCK,
+    WRAP_UP_NEVER_PRINT_ROW,
     WRAP_UP_PROMPT,
     set_aside_line,
     skill_line,
@@ -558,6 +564,10 @@ NAMED_TESTS_ENV = "DEV_NAMED_TESTS"
 # the reds counted in PilotApp's gate logs, slices 061 to 082, were 1 to 8
 # tests each.
 RERUN_TESTS_CAP = 25
+
+# The files the slice changed in a repo that the wrap-up's dispatch names in
+# its row; a longer list goes into a file of the slice folder.
+SLICE_FILES_CAP = 40
 # Nudges at the test session over a repo it committed to but never pushed.
 # The driver checks rather than pushes: a slice touching several repos may
 # need an order only the agent running the verification knows.
@@ -1544,30 +1554,36 @@ def scratch_clone_findings(clone: Path) -> list[str]:
     return found
 
 
+def check_results(check: str | None, repo_root: Path,
+                  spec_root: Path) -> list[tuple[str, bool, str]]:
+    """What an action's checks say now, a `(check, holds, why)` each. Empty
+    where the check is `manual`, absent or not the vocabulary's: there is
+    nothing to evaluate."""
+    try:
+        parsed = checks.parse(check) if check else []
+    except checks.CheckError:
+        parsed = []
+    if checks.is_manual(parsed):
+        return []
+    return [(c.text, *checks.evaluate(c, repo_root=repo_root,
+                                      spec_root=spec_root)) for c in parsed]
+
+
 def prerun_status(slice_dir: Path, repo_root: Path, spec_root: Path,
                   skip: Sequence[str] = ()) -> list[dict]:
     """Each action the run needs before it starts, but those in `skip`, with
-    what its checks say now (AIWF-88): the action's fields, `results` — one
-    `(check, holds, why)` per check the driver can evaluate — and `met`.
-    Every check holding meets it, struck or not; one failing leaves it open,
-    a strike notwithstanding (a strike does not make the fact true: slice
-    007). An action whose check is `manual`, absent or not the vocabulary's
-    has nothing to evaluate and is met once a person struck it."""
+    what its checks say now (AIWF-88): the action's fields, `results`
+    (`check_results`) and `met`. Every check holding meets it, struck or not;
+    one failing leaves it open, a strike notwithstanding (a strike does not
+    make the fact true: slice 007). An action with nothing to evaluate is met
+    once a person struck it."""
     out = []
     for action in prerun_actions(slice_dir):
         if action["id"] in skip:
             continue
-        try:
-            parsed = checks.parse(action["check"]) if action["check"] else []
-        except checks.CheckError:
-            parsed = []
-        if not parsed or checks.is_manual(parsed):
-            results, met = [], action["struck"]
-        else:
-            results = [(c.text, *checks.evaluate(c, repo_root=repo_root,
-                                                 spec_root=spec_root))
-                       for c in parsed]
-            met = all(holds for _, holds, _ in results)
+        results = check_results(action["check"], repo_root, spec_root)
+        met = (all(holds for _, holds, _ in results) if results
+               else action["struck"])
         out.append({**action, "results": results, "met": met})
     return out
 
@@ -3691,6 +3707,13 @@ SWEEP_RUNS_PHRASES = {"both": "{tests} red in both whole runs",
                       "new": "{tests} red in the re-run only"}
 
 
+# And by the whole suite's run on the commit before the slice
+# (`RunLoop._place_red_whole`): whose red that makes it, by its outcome there.
+SWEEP_WHOLE_SAID = {"red": ": older than the slice by this measurement",
+                    "other_red": ": the slice's red",
+                    "green": ": the slice's red"}
+
+
 def sweep_tests_said(rerun: dict) -> str:
     """A red sweep row's failing tests by what their runs alone came to:
     where each red belongs, or, where nothing placed them, which of them went
@@ -3702,17 +3725,24 @@ def sweep_tests_said(rerun: dict) -> str:
 
 def sweep_measurement(cmd: str, row: dict) -> str:
     """What the driver's own runs say of a red sweep `row` of `cmd`: its failing
-    tests alone, where a list of them ran, and which tests the whole suite's
+    tests alone, where a list of them ran, which tests the whole suite's
     re-run listed, where one ran and both whole runs listed theirs
-    (`suite_runs`). Empty where there is neither."""
+    (`suite_runs`), and what the whole suite came to on the commit before the
+    slice, where it ran there. Empty where there is none of them."""
     rerun = row.get("rerun") or {}
     tests, base = rerun.get("tests"), rerun.get("base")
     alone, runs = rerun.get("alone"), suite_runs(rerun)
-    if not tests and not runs:
+    whole = rerun.get("whole_base")
+    if not tests and not runs and not whole:
         return ""
-    n = len(tests or [t for t in runs if t["runs"] != "new"])
-    said = f"`{cmd}` went red in the sweep " + (
-        f"on {n} {'test' if n == 1 else 'tests'}" if n else "and listed none")
+    if tests or runs:
+        n = len(tests or [t for t in runs if t["runs"] != "new"])
+        said = f"`{cmd}` went red in the sweep " + (
+            f"on {n} {'test' if n == 1 else 'tests'}" if n
+            else "and listed none")
+    else:
+        said = (f"`{cmd}` went red in the sweep, and again when the driver ran "
+                "it whole on the same tree")
     if tests:
         said += (", which the driver ran again alone on the same tree"
                  + (f" and on {base['sha'][:12]}, the commit before the slice"
@@ -3724,6 +3754,12 @@ def sweep_measurement(cmd: str, row: dict) -> str:
                  f"{BASE_OUTCOME_LABELS.get(outcome, outcome)}"
                  + (f", {tests_by(runs, SWEEP_RUNS_PHRASES, 'runs')}" if runs
                     else "") + ".")
+    if whole:
+        outcome = whole["outcome"]
+        said += (f" The whole suite on {whole['sha'][:12]}, the commit before "
+                 "the slice, came to: "
+                 f"{BASE_OUTCOME_LABELS.get(outcome, outcome)}"
+                 + SWEEP_WHOLE_SAID.get(outcome, "") + ".")
     return said
 
 
@@ -7383,7 +7419,8 @@ class RunLoop:
         bail leaves for the resume, and the shared checkout never left its
         base. A repo with uncommitted work is left alone: a checkout would
         carry or drop it, and the resume sets it aside before it resets the
-        branch (`_set_aside`). So is a branch this run did not create — the
+        branch (`_set_aside`), or discards it with a doc-writer's
+        (`_leave_doc_branch`). So is a branch this run did not create — the
         only branches it checks out are its own `phase/<slice>-…`, and
         anything else under it is a parallel session's business, not a tree
         state to undo. Nothing here may mask the bail, so a git failure is
@@ -7403,7 +7440,7 @@ class RunLoop:
                     continue
                 if self._worktree_dirty(root):
                     self.log(f"[bail] {root.name}: left on {cur} with "
-                             "uncommitted work — set aside at resume")
+                             "uncommitted work — not touched")
                     continue
                 self.git("checkout", base, root=root)
                 self.log(f"[bail] {root.name}: left on {cur}, checked {base} "
@@ -8373,7 +8410,8 @@ class RunLoop:
             return verdict
         label = f"[P{phase_id}] [{role}]" if phase_id else f"[{role}]"
         if session_id:
-            self._nudge(COMMIT_NUDGE_PROMPT, root, session_id, label, role)
+            self._nudge(COMMIT_NUDGE_PROMPT.format(root=root), root,
+                        session_id, label, role)
             if not self._worktree_dirty(root):
                 self.log(f"{label} committed its leftovers on the nudge")
                 return self._salvage_nudged_verdict(
@@ -8699,6 +8737,44 @@ class RunLoop:
         work is re-run (#957)."""
         r = self._pending_reattach(role, phase_id)
         return r.get("round") if r else None
+
+    def _to_finish(self, role: str) -> bool:
+        """Whether the run stopped in a round of `role`, one of no phase, that
+        a resume can finish: it has a session to go back to, or had written
+        its verdict. With neither the round is dispatched afresh when the loop
+        gets to it."""
+        r = self._pending_reattach(role, None)
+        return r is not None and bool(
+            r.get("session") or _verdict_valid(
+                role, _read_json(Path(r["verdict_path"]))))
+
+    def _finish_interrupted(self) -> bool:
+        """A resume's first work on the slice review, the doc phase or the
+        test phase a stop interrupted, before the plan's queue is read: the
+        round's session is reattached, or the verdict it had written taken
+        (`_to_finish`), and the round ruled on as if nothing had stopped it.
+        What the plan gained, over the stop or by that verdict, runs after it,
+        and the steps behind it again. Finished over such a phase, the round
+        would count as the review, the docs or the test of work its session
+        never saw.
+
+        Docs whose writer was over are landed. Of a doc-writer's round with
+        nothing to finish, the branch is left (`_leave_doc_branch`).
+
+        True where a test round ended the loop: clean, and no phase left to
+        run. It takes the devlock, and no origin before it, since its
+        session's work, a rebase of its own among it, is in those trees."""
+        docs = (self.state.get("doc_phase") or {}).get("stage")
+        if self._to_finish("code-reviewer"):
+            self._slice_review()
+        elif self._to_finish("doc-writer") or docs == "landing":
+            self._doc_phase()
+        elif docs == "writer":
+            self._leave_doc_branch()
+        elif self.cfg.test_phase and self._to_finish("test-agent"):
+            self._acquire_devlock("test phase")
+            return not self._test_phase()
+        return False
 
     def _salvage_reattach(self, role: str, phase_id: str | None,
                           verdict_path: Path,
@@ -10299,11 +10375,13 @@ class RunLoop:
                 + self._close_out_line())
 
     def _close_out_line(self, *, relabel: bool = False) -> str:
-        """CLOSE_OUT_LINE; `relabel` offers that verb too — the reviewer's
+        """CLOSE_OUT_LINE, for the roles of a phase, saying so where the
+        wrap-up is over; `relabel` offers that verb too — the reviewer's
         (AIWF-106: PilotApp slice 008's P15 reviewer could only note that a
         closed entry's labels were wrong, and the note left it closed)."""
-        return CLOSE_OUT_LINE.format(
-            dispatch_line=dispatch_line(self.report_path, relabel=relabel))
+        return CLOSE_OUT_LINE.format(dispatch_line=dispatch_line(
+            self.report_path, relabel=relabel,
+            wrapped=bool((self.state.get("wrap_up") or {}).get("outcome"))))
 
     def _skill_line(self, phase_id: str) -> str:
         """The skills the phase's executor, fix rounds and reviewer are
@@ -13632,9 +13710,11 @@ class RunLoop:
         re-running it for every commit had the suites run whole some five
         times a slice. One in which nothing ran is no green run and stands for
         nothing: it is made again once a HEAD moved, in case something runs
-        now."""
+        now. And one is made again for a red the wrap-up's gate met on a
+        commit it was not made on (`_owe_full_run`)."""
         sweep = self.state.get("gate_sweep")
-        if not sweep or self._unruled_waivers(sweep):
+        if not sweep or self._unruled_waivers(sweep) \
+                or sweep.get("red_since"):
             return True
         if not self._sweep_reds(sweep) and sweep.get("outcome") \
                 != "nothing_ran":
@@ -13683,12 +13763,18 @@ class RunLoop:
 
     def _resweep_why(self, heads: dict) -> str | None:
         """The loop's own words for a sweep run again that no red says why of:
-        the repos origin was taken in since the recorded sweep, those that
-        moved, or the waiver withdrawn since it. None with no sweep on
-        record."""
+        what the wrap-up's gate met red since the recorded sweep, the repos
+        origin was taken in, those that moved, or the waiver withdrawn since
+        it. None with no sweep on record."""
         prev = self.state.get("gate_sweep")
         if not prev:
             return None
+        if reds := prev.get("red_since"):
+            names = [f"{name} {verb}" for name, verb in
+                     map(self._base_red_name, reds)]
+            return (f"The wrap-up's gate met {_join(names)} red without the "
+                    "wrap-up's commits, on a tree gate sweep "
+                    f"{prev.get('run')} never ran on")
         if took := prev.get("origin_since"):
             return ("Origin was taken in "
                     f"{', '.join(Path(repo).name for repo in took)} since "
@@ -13776,6 +13862,14 @@ class RunLoop:
         outcomes = [sweep_row_outcome(r) for r in results]
         outcome = ("red" if "red" in outcomes
                    else "green" if "green" in outcomes else "nothing_ran")
+        # Green here, what the wrap-up's gate met red had no work of the
+        # slice's behind it; red here, the row's own road says whose it is.
+        for red in (self.state.get("gate_sweep") or {}).get("red_since") or ():
+            key = (red["repo"], *gate_cmd_key(red["cmd"].split()))
+            if any((r["repo"], r["component"], r["verb"]) == key
+                   and o == "green"
+                   for r, o in zip(results, outcomes, strict=True)):
+                self._report_base_red(red, after=n)
         self.state["gate_sweep"] = {
             "run": n, "commits": heads, "outcome": outcome,
             "green": outcome == "green", "ran_at": _now_iso(),
@@ -14122,7 +14216,7 @@ class RunLoop:
         work), and `rerun` a `base`: that commit's `sha`, the run's `log` and
         its `duration_s`, the worktree's setup in it. None of them where no
         landing in the repo is on record, or that run measured nothing: what
-        the tree said stands, and the whole suite never runs there."""
+        the tree said stands."""
         start = self._slice_start(root)
         if start is None:
             return
@@ -14145,6 +14239,42 @@ class RunLoop:
             test["placed"] = placed_test(test["tree"] == "red", on_base)
         rerun["base"] = {"sha": start, "log": str(log_path),
                          "duration_s": int(time.monotonic() - t0)}
+
+    def _place_red_whole(self, n: int, row: dict) -> None:
+        """A red `test` row of sweep `n` that reproduced and that neither the
+        test-fixer nor the run of its failing tests alone placed
+        (`red_run.course`), as in a project whose tests list no names: its
+        suite run whole, once, on the commit before the slice, and held
+        against the tree's two runs as a red gate's is (`red_on_base`). Its
+        `rerun` gets a `whole_base`: that commit's `sha`, the run's `outcome`,
+        `log` and `duration_s`, kept where the run measured nothing too, so
+        that a resume does not make it again. Nothing where no landing in the
+        repo is on record."""
+        root, component = Path(row["repo"]), row["component"]
+        start = self._slice_start(root)
+        if start is None:
+            return
+        argv = component_gate_argv(component)
+        cmd = " ".join(argv)
+        logs = [Path(row["log"]), Path(row["rerun"]["log"])]
+        tree = tree_run(cmd, logs, [
+            _test_counts(log, component=component, repo=root.name) or []
+            for log in logs], tests_named(logs[0]))
+        log_path = logs[0].with_name(f"{root.name}_{component}_test_base.log")
+        self._progress_start("sweep", n, self._sweep_label(n))
+        self.log(f"[sweep] {root.name}/{component} test: nobody placed its "
+                 "red, so the whole suite runs on the commit before the slice")
+        t0 = time.monotonic()
+        outcomes = self._base_run(
+            None, ResolvedTarget(component, "project", root, argv, root),
+            start, [cmd], log_path, tree={cmd: tree})
+        row["rerun"]["whole_base"] = {
+            "sha": start, "outcome": outcomes[cmd], "log": str(log_path),
+            "duration_s": int(time.monotonic() - t0)}
+        self._save_state()
+        self._run_records().write(f"sweeps/r{n}.json",
+                                  self.state["gate_sweep"])
+        self._progress_done()
 
     @staticmethod
     def _results_snapshot(root: Path, component_dir: Path | None) -> dict:
@@ -14374,8 +14504,8 @@ class RunLoop:
         return f"{bar}\n\n{GENERATION_RIDER}"
 
     def _spend_generation(self, source: str) -> None:
-        """A test round appended phases: spend a generation, or bail to
-        the operator when a third one is pending."""
+        """A test round appended phases for what it found: spend a generation,
+        or bail to the operator when a third one is pending."""
         self.state["generation"] += 1
         self._save_state()
         if self.state["generation"] > GENERATION_CAP:
@@ -14402,6 +14532,9 @@ class RunLoop:
 
     def _owed_hold(self) -> None:
         owed.hold(self)
+
+    def _check_results(self, check: str | None) -> list[tuple[str, bool, str]]:
+        return check_results(check, self.repo_root, self.spec_root)
 
     def _finish_sweep_fixer(self) -> None:
         red_run.finish_open_round(self)
@@ -14637,6 +14770,11 @@ class RunLoop:
             lines.append("- the same tests on the commit before the slice, "
                          f"{base['sha']}: {base['log']}, its reds in "
                          f"{listed(base['log'])}")
+        if whole := rerun.get("whole_base"):
+            reds = listed(whole["log"])
+            lines.append("- the whole suite on the commit before the slice, "
+                         f"{whole['sha']}: {whole['log']}"
+                         + (f", its reds in {reds}" if reds.is_file() else ""))
         kept = [*(row.get("artifacts") or []), *(rerun.get("artifacts") or [])]
         if kept:
             lines.append(f"- copied: {', '.join(kept)}")
@@ -14739,8 +14877,10 @@ class RunLoop:
 
     def _test_phase(self) -> bool:
         """The test phase, inside the loop: 'read the slice-testing-strategy
-        doc and execute'. True → blocking findings were appended as phases,
-        loop again. A round a crash interrupted keeps its number — a second
+        doc and execute'. True → loop again: blocking findings were appended
+        as phases, which spends a generation, or the plan gained a phase
+        beside a clean pass, which spends none, since the bar is on what the
+        test phase finds. A round a crash interrupted keeps its number — a second
         one would look for its verdict under a name the finished round never
         wrote, and re-run the whole verification — and its record for the
         diff files (`_base_dispatch`).
@@ -14810,27 +14950,29 @@ class RunLoop:
         # findings → blocking phases were appended. A phase the plan gained
         # beside a clean pass, the operator's, is owed the same: it runs, and
         # the test phase after it.
-        clean = verdict["outcome"] == "clean"
+        found = verdict["outcome"] != "clean"
         if not self._has_unfinished_phase():
-            if not clean:
+            if found:
                 self.log("test phase reported `findings` but appended no "
                          "phase — its findings are in the close-out report; "
                          "treating as clean")
             self._assert_verdicts(session, "test-agent", "[test-phase]",
                                   "the test phase")
-            verdict, appended = self._settle_failed(session, verdict_path, r,
-                                                    record, verdict)
-            if not appended:
+            verdict, found = self._settle_failed(session, verdict_path, r,
+                                                 record, verdict)
+            if not found:
                 self._pushed_and_recorded(session, verdict_path, record,
                                           verdict)
                 self._progress_done()
                 return False
-        self._why_next("test", (
-            f"The plan gained {self._unfinished_ids()} while the test phase "
-            "ran" if verdict["outcome"] == "clean" else
-            pilot_progress.clip_why(verdict.get("why"))
-            or "The test phase appended " + self._unfinished_ids()))
-        self._spend_generation("the test phase")
+        if found:
+            self._why_next("test", pilot_progress.clip_why(verdict.get("why"))
+                           or "The test phase appended "
+                           + self._unfinished_ids())
+            self._spend_generation("the test phase")
+        else:
+            self._why_next("test", f"The plan gained {self._unfinished_ids()} "
+                                   "while the test phase ran")
         self._progress_done()
         return True
 
@@ -15233,12 +15375,13 @@ class RunLoop:
         It runs again for every phase that merges after its first run, a
         finding's of the test phase or one the operator added: a run of its
         own (`_next_doc_run`), handed those phases' diff and, as context, the
-        commits its earlier runs made. A phase that landed no commit is owed
-        none.
+        commits its earlier runs made. A phase that made no commit is owed
+        none (`_undocumented`).
 
         `doc_phase` is the run it is in: `writer`, then `landing`, then
         `done`. A resume enters the stage on record, a writer's session that
-        was interrupted reattached to its branch."""
+        was interrupted reattached to its branch, before a phase the stop
+        added runs (`_finish_interrupted`)."""
         if not self.cfg.doc_phase:
             self.log(f"doc phase disabled in {self.cfg.path.name} — skipped")
             return
@@ -15256,11 +15399,10 @@ class RunLoop:
                         "execute")
         base = self._base_branch(self.repo_root)
         root = self.repo_root
-        branch = f"phase/{self.slice_num}-docs"
+        branch = self._doc_branch()
 
         if ds["stage"] == "writer":
-            reattach = bool(self._reattach
-                            and self._reattach.get("role") == "doc-writer")
+            reattach = self._to_finish("doc-writer")
             existing = self.git("branch", "--list", branch, root=root)
             if existing and reattach:
                 self.git("checkout", branch, root=root)
@@ -15273,21 +15415,25 @@ class RunLoop:
                 ds["phases"] = self._undocumented(ds)
             diff_rows = self._write_doc_diffs(ds)
             n = ds["run"]
-            verdict_path = self.slice_dir / (
-                "doc_phase_result" + (f"_r{n}" if n > 1 else "") + ".json")
+            verdict_path = self._doc_verdict_path(n)
             try:
                 plan_text = self.plan_path.read_text()
             except OSError:
                 plan_text = ""
-            # Where each code repo's base stands as the writer starts, for
-            # the commits this run makes (`_doc_commits`). The spec repo's
-            # own: AIWF-249, the writer edits the spec repo on its base branch
-            # in the shared tree, so its spec check runs over its own files
-            # against the tree as the writer found it. Both taken at the first
-            # dispatch, so a resume or a reattach keeps them.
+            # The code repos the writer has to leave as it found them, clean
+            # and on their base (`_settle_doc_siblings`): one that was not
+            # both before it started is not its doing, a shared one is every
+            # session's, and the primary stands on the doc branch. The spec
+            # repo's HEAD: AIWF-249, the writer edits the spec repo on its
+            # base branch in the shared tree, so its spec check runs over its
+            # own files against the tree as the writer found it. Both taken at
+            # the first dispatch, so a resume or a reattach keeps them.
             if "spec_base" not in ds:
-                ds["heads"] = {str(repo): self.git("rev-parse", at, root=repo)
-                               for repo, at in self._touched_roots()}
+                ds["watched"] = [
+                    str(repo) for repo, at in self._touched_roots()
+                    if not self._is_shared(repo)
+                    and self._current_branch(repo) == at
+                    and not self._worktree_dirty(repo)]
                 ds["spec_base"] = self.git("rev-parse", "HEAD",
                                            root=self.spec_root)
             self._save_state()
@@ -15319,20 +15465,47 @@ class RunLoop:
             )
             verdict = self._ensure_committed(None, "doc-writer", session,
                                              root, verdict, verdict_path)
+            # Before a question stops the run: what it committed on another
+            # repo's base stands there, whoever writes the docs after it.
+            self._credit_docs(ds, verdict)
             self._handle_executor_terminals(verdict, None)
             ds.update(stage="landing", session=session)
             self._save_state()
+            left_on = self._current_branch(root)
+            if left_on != branch:
+                raise Bailout(
+                    "protocol_failure",
+                    details=f"the doc-writer left {root} on {left_on}, not "
+                            f"{branch} — take what it committed there into "
+                            f"{branch}, then resume")
 
         # Its own stage, so a stop or a crash on either side of the merge
         # resumes into it: a branch that is gone was merged.
-        self._land_doc_branch(branch, base)
-        ds["commits"] = self._doc_commits(ds)
+        self._settle_doc_siblings(ds)
+        self._land_doc_branch(ds, branch, base)
         ds["stage"] = "done"
         self._save_state()
         self._progress_done()
-        # A phase a stop added merged before an interrupted run went on.
-        if self._undocumented(ds):
-            self._doc_phase()
+
+    def _doc_branch(self) -> str:
+        return f"phase/{self.slice_num}-docs"
+
+    def _leave_doc_branch(self) -> None:
+        """The primary repo off the doc branch and on its base, after a
+        doc-writer's round that is dispatched afresh. That dispatch cuts the
+        branch anew, so what the round committed there goes, and what it left
+        uncommitted goes here with it: a phase that runs first would commit
+        it, and would be gated and reviewed on the doc branch where its Target
+        is another repo."""
+        root = self.repo_root
+        if self._current_branch(root) != self._doc_branch():
+            return
+        if self._worktree_dirty(root):
+            self._wrap_up_discard(root)
+            self.log("[doc-phase] what the interrupted writer left "
+                     f"uncommitted in {root.name} is discarded — its round "
+                     "starts afresh")
+        self.git("checkout", self._base_branch(root), root=root)
 
     def _doc_run(self) -> dict:
         """The run of the doc phase to be in: the one on record, the next one
@@ -15353,10 +15526,8 @@ class RunLoop:
     def _next_doc_run(ds: dict) -> dict:
         """The run after `ds`, which is over and joins `earlier`: its number,
         the phases it was handed, the count of the run's own rounds it was
-        handed the commits of (`rounds`), the commits it made and where the
-        spec repo stood as it began."""
-        done = {key: ds[key] for key in ("run", "phases", "rounds", "commits",
-                                         "spec_base") if key in ds}
+        handed the commits of (`rounds`) and the commits it made."""
+        done = {key: ds[key] for key in ("run", "phases", "rounds", "commits")}
         return {"run": ds["run"] + 1, "stage": "writer", "session": None,
                 "phases": [], "rounds": 0, "commits": [],
                 "earlier": [*ds["earlier"], done]}
@@ -15364,31 +15535,87 @@ class RunLoop:
     def _undocumented(self, ds: dict) -> list[str]:
         """The merged phases no earlier run of the doc phase was handed, in
         the order they merged, nor `ds` where it is over. After the first
-        run, a phase that landed nothing is not one of them."""
+        run, a phase that made no commit is not one of them: it landed
+        nothing, and its `Review:` file gained no line."""
         over = [*ds["earlier"], *([ds] if ds["stage"] == "done" else [])]
         handed = {pid for run in over for pid in run["phases"]}
         return [pid for pid, ps in self.state["phases"].items()
                 if ps.get("status") == "merged" and pid not in handed
                 and not (over and ps.get("landed")
                          and ps["landed"].get("base")
-                         == ps["landed"].get("head"))]
+                         == ps["landed"].get("head")
+                         and not self._ledger_gained(pid, ps))]
 
-    def _doc_commits(self, ds: dict) -> list[dict]:
-        """What this run of the doc phase committed in the slice's code
-        repos, as `{repo, sha}` in order, repo by repo: what each base gained
-        since the writer started (`heads`), less a phase's own commits, which
-        a stop in between can have landed there."""
-        ranged = self._landed()[0]
-        made = []
-        for repo, base in self._touched_roots():
-            began = ds["heads"].get(str(repo))
-            if began is None:
+    def _ledger_gained(self, phase_id: str, ps: dict) -> bool:
+        """Whether merged phase `phase_id`'s `Review:` file names a commit
+        now that it did not when the phase began, a line that names more than
+        one among them. Read off the file alone, no commit looked up
+        (`_doc_ledger_commits`): the loop asks at every pass."""
+        try:
+            phases, _ = parse_plan(self.plan_path.read_text())
+        except OSError:
+            return False
+        phase = next((p for p in phases if p.id == phase_id), None)
+        listed = self._review_set_now(phase) if phase else None
+        pairs, ambiguous = listed or ([], [])
+        return bool(set(pairs) - self._review_set_start(ps)
+                    or set(ambiguous) - self._review_set_ambiguous_start(ps))
+
+    def _doc_verdict_path(self, run: int) -> Path:
+        """Where the doc-writer of run `run` writes its verdict."""
+        return self.slice_dir / (
+            "doc_phase_result" + (f"_r{run}" if run > 1 else "") + ".json")
+
+    def _credit_docs(self, ds: dict, verdict: dict) -> None:
+        """Add to `ds`'s `commits` those its doc-writer's `verdict` reports
+        outside the primary repo, whose doc branch says what was made there
+        (`_land_doc_branch`). A commit is credited as reported and never by a
+        range over a base, as a test round's is (`_own_commits`, AIWF-285):
+        other sessions commit to a shared repo's base while the writer works.
+        An entry that names no commit the driver can read is logged."""
+        listed = verdict.get("commits")
+        if not isinstance(listed, list):
+            self.log("doc phase: the doc-writer's verdict reported no "
+                     "`commits` list — any commit it made outside "
+                     f"{self.repo_root} is credited to nobody")
+            return
+        for entry in listed:
+            found = self._reported_commit(entry)
+            if isinstance(found, str):
+                self.log("doc phase: the doc-writer reported "
+                         f"{json.dumps(entry)[:120]} — {found}; it is "
+                         "credited to nobody")
                 continue
-            shas = self.git("rev-list", "--reverse", f"{began}..{base}",
-                            root=repo).split()
-            made += [{"repo": str(repo), "sha": sha} for sha in shas
-                     if not self._in_landed(ranged, repo, sha)]
-        return made
+            made = {"repo": found[0], "sha": found[2]}
+            if not self._is_primary(Path(found[0])) \
+                    and made not in ds["commits"]:
+                ds["commits"].append(made)
+
+    def _settle_doc_siblings(self, ds: dict) -> None:
+        """Before the docs land: each other code repo of the slice the writer
+        found clean and on its base (`watched`) is so again, since the doc
+        edits it makes there are commits on that base. Uncommitted work gets
+        the commit nudge, whose commit joins those the verdict file reports.
+        What is still uncommitted after it stops the run, and so does a
+        checkout off its base: whatever the writer committed there would go
+        out with no push. The resume looks again, and lands the docs."""
+        for repo, base in self._touched_roots():
+            if str(repo) not in ds.get("watched", ()):
+                continue
+            if self._worktree_dirty(repo):
+                self._ensure_committed(None, "doc-writer", ds["session"], repo)
+                given = _read_json(self._doc_verdict_path(ds["run"]))
+                if isinstance(given, dict) and "commits" in given:
+                    self._credit_docs(ds, given)
+            cur = self._current_branch(repo)
+            if cur != base:
+                raise Bailout(
+                    "protocol_failure",
+                    details=f"the doc-writer left {repo} on {cur}, not {base} "
+                            f"— take what it committed there into {base}, "
+                            f"check {base} out, then resume")
+        ds["watched"] = []
+        self._save_state()
 
     def _in_landed(self, ranged: list[tuple[str, dict]], repo: str | Path,
                    sha: str) -> bool:
@@ -15415,9 +15642,7 @@ class RunLoop:
                             .rstrip())
         return DOC_AGAIN_BLOCK.format(
             phases=_join([f"P{pid}" for pid in ds["phases"]]),
-            rows="\n".join(rows) or "  (none in a code repo)",
-            spec_root=self.spec_root,
-            spec_base=ds["earlier"][0].get("spec_base") or "HEAD")
+            rows="\n".join(rows) or "  (no commit on record)")
 
     def _doc_never_print(
             self, ranged: list[tuple[str, dict]]) -> dict[Path, list[str]]:
@@ -15947,11 +16172,11 @@ class RunLoop:
         pass's on theirs: `stem`, `role` and `label` name its log files, its
         history rows and its log lines, and `ds` is the caller's record, with
         its count of runs. The wrap-up's says what else it is to do: `older`
-        is the commands the base is red on too, each with the log that shows
-        it, passed over here; and `at`, filled as the gate goes, holds the
-        command it is on (`cmd`), the red one once it is over, whose failing
-        tests are then listed beside the log whether the tests select or
-        not."""
+        is the commands whose red is not those commits', each with the log
+        that shows it, passed over here; and `at`, filled as the gate goes,
+        holds the command it is on (`cmd`), the red one once it is over, and
+        the byte of the log its output starts at (`start`). Its failing tests
+        are then listed beside the log whether the tests select or not."""
         ds["gate_runs"] += 1
         n = ds["gate_runs"]
         self._save_state()
@@ -15988,12 +16213,13 @@ class RunLoop:
                     argv = ["kc", "project", verb, "--project", component]
                     cmd = " ".join(argv)
                     if cmd in (older or {}):
-                        log_file.write(f"$ {cmd} → not run: red without these "
-                                       f"commits too ({older[cmd]})\n")
+                        log_file.write(f"$ {cmd} → not run: its red is not "
+                                       f"these commits' ({older[cmd]})\n")
                         outcomes[cmd] = "older"
                         continue
                     if at is not None:
-                        at["cmd"] = cmd
+                        log_file.flush()
+                        at.update(cmd=cmd, start=_file_size(log_path))
                     outcomes[cmd] = self._doc_gate_cmd(
                         argv, verb, component, rulings, log_file, log_path,
                         tree=tree, reused=reused, counts=counts,
@@ -16461,11 +16687,17 @@ class RunLoop:
                      "the runs above",
             labels={**FLAKE_LABELS, "repo": repo})
 
-    def _land_doc_branch(self, branch: str, base: str) -> None:
+    def _land_doc_branch(self, ds: dict, branch: str, base: str) -> None:
         """Merge the doc branch into the base, a fast-forward and local:
         nothing is pushed here. A base that a stop let move, a commit made by
         hand meanwhile, has the branch rebased onto it first. No branch is one
-        merged before a crash."""
+        merged before a crash.
+
+        The branch is the writer's own, so what it holds over the base is what
+        this run of the doc phase, `ds`, committed in the primary repo,
+        whatever its verdict reports there: a rebase gives those commits new
+        shas. It goes on record before the merge, which leaves no range to
+        read it off."""
         root = self.repo_root
         if self._worktree_dirty(root):
             raise Bailout(
@@ -16484,6 +16716,14 @@ class RunLoop:
                 details=f"the doc branch {branch} does not rebase cleanly "
                         f"onto {base} — resolve by hand, then resume",
             ) from None
+        made = self.git("rev-list", "--reverse", f"{base}..{branch}",
+                        root=root).split()
+        if made:
+            ds["commits"] = [
+                *({"repo": str(root), "sha": sha} for sha in made),
+                *(c for c in ds["commits"]
+                  if not self._is_primary(Path(c["repo"])))]
+            self._save_state()
         self.git("checkout", base, root=root)
         self.git("merge", "--ff-only", branch, root=root)
         self.git("branch", "-D", branch, root=root)
@@ -16559,8 +16799,9 @@ class RunLoop:
         """A resume's first work on a wrap-up a stop interrupted, before a
         phase the plan gained can run: one whose gates were green is landed,
         and any other is undone (`_wrap_up_clean_slate`), for the stage to
-        start over when the run gets to it. Undone later, the store it takes
-        back would drop what that phase's agents entered."""
+        start over when the run gets to it. First, so that the phase is cut
+        from a base with no wrap-up checked out over it, and its agents read a
+        report and criteria with no half of one in them."""
         wu = self.state.get("wrap_up")
         if not isinstance(wu, dict) or wu.get("outcome") or "store" not in wu:
             return
@@ -16649,21 +16890,21 @@ class RunLoop:
             also=(self.verification_path,))
         self._save_state()
 
-        # 3. The branches. Every code repo's base is guarded — held repos
-        # too, since the wrap-up may not touch them either — and each tree's
-        # post-session branch noted; a repo the wrap-up would branch while it
-        # holds uncommitted work is not dispatched into at all, since the
-        # wrap-up would carry that work into its commits or the driver
-        # discard it after.
+        # 3. The branches. Every base that is this run's alone is guarded
+        # (`_unshared_roots`) — held repos too, since the wrap-up may not
+        # touch them either — and each tree's post-session branch noted; a
+        # repo the wrap-up would branch while it holds uncommitted work is not
+        # dispatched into at all, since the wrap-up would carry that work into
+        # its commits or the driver discard it after.
         branch = self._wrap_up_branch()
         repos = self._wrap_up_repos(self._held_roots())
-        for root, base in self._touched_roots():
+        for root, base in self._unshared_roots():
             ctx["guard"][(str(root), base)] = self.git("rev-parse", base,
                                                        root=root)
         for root, base in repos:
             ctx["watch"][str(root)] = {"root": root, "expected": base,
                                        "dirty": self._worktree_dirty(root)}
-        for root, _ in self._touched_roots():
+        for root, _ in self._unshared_roots():
             ctx["watch"].setdefault(str(root), {
                 "root": root, "expected": self._current_branch(root),
                 "dirty": self._worktree_dirty(root)})
@@ -16688,9 +16929,13 @@ class RunLoop:
         # 4. The dispatch. The spec tree stands on its base, where the
         # session commits the store, as every agent does.
         verdict_path = self.slice_dir / "wrap_up_result.json"
-        why = self._dispatch_wrap_up(
-            self._wrap_up_prompt(repos, branch, verdict_path), verdict_path,
-            wu)
+        try:
+            why = self._dispatch_wrap_up(
+                self._wrap_up_prompt(repos, branch, verdict_path),
+                verdict_path, wu)
+        finally:
+            # At a stop too: a criterion changed after this is not its own.
+            self._note_reworded(wu)
 
         # 5. After the session, whatever its outcome.
         reasons = [r for r in (why, *self._wrap_up_settle(wu, ctx)) if r]
@@ -16709,6 +16954,15 @@ class RunLoop:
                 self._wrap_up_gate(wu, root, branch, base)
         wu["green"] = True
         self._save_state()
+
+    def _unshared_roots(self) -> list[tuple[Path, str]]:
+        """The touched repos whose base only this run moves, each with it:
+        those a wrap-up's session is held to its branches in. A shared repo is
+        every session's. A base there that moved while the session worked, or
+        a tree that holds uncommitted work, says nothing of the wrap-up, and
+        putting either back would take another session's work."""
+        return [(root, base) for root, base in self._touched_roots()
+                if not self._works_in_worktree(root)]
 
     @staticmethod
     def _wrap_up_carried(wu: dict) -> list[str]:
@@ -16747,16 +17001,16 @@ class RunLoop:
                       base: str) -> None:
         """The gate on the wrap-up's commits in `root`, on their branch
         before anything lands: returns once they may land there, and raises
-        WrapUpLeftOut where a red is theirs. In the primary repo it is lint,
-        build and the tests over what changed (`_run_doc_gate`), in any other
-        the tests a phase there is gated on (`_wrap_up_sibling_gate`).
+        WrapUpLeftOut where a red is theirs. It is lint, build and the tests
+        over what changed, in the primary repo (`_run_doc_gate`) as in any
+        other (`_wrap_up_sibling_gate`).
 
         A command red, or past GATE_TIMEOUT, is run once more on the same
         tree before anything is concluded (AIWF-143 — slice 031's landing
         went on one timeout in a suite of 497, and the continuation redid its
-        five fixes). Red twice, `_wrap_up_red` says whose red it is; one the
-        base has without the commits is passed over from there on, and the
-        gate goes on to the commands behind it."""
+        five fixes). Red twice, `_wrap_up_red` says whose red it is; one that
+        is not the commits' is passed over from there on, and the gate goes on
+        to the commands behind it."""
         reds: dict[str, list[dict]] = {}
         older: dict[str, str] = {}
         self.log(f"[wrap-up] the gate in {root.name} on {branch}, with its "
@@ -16779,9 +17033,7 @@ class RunLoop:
                           older: dict[str, str]) -> dict | None:
         """One run of the wrap-up's gate in `root`, the commands in `older`
         passed over: None where it is green, else the command it stopped on
-        — `cmd`, the `log`, whether it ran `late`, past GATE_TIMEOUT, and the
-        `tests` it listed as red, None where it listed none. The tree is back
-        on `base` either way."""
+        (`_wrap_up_red_run`). The tree is back on `base` either way."""
         at: dict = {}
         if self._is_primary(root):
             self.git("checkout", branch, root=root)
@@ -16796,10 +17048,30 @@ class RunLoop:
             log_path, late = Path(where), at.get("late", False)
         if green:
             return None
-        component = gate_cmd_key(at["cmd"].split())[0]
-        return {"cmd": at["cmd"], "log": str(log_path), "late": late,
-                "tests": None if late else read_failed_tests(
-                    failed_tests_path(log_path, component))}
+        return self._wrap_up_red_run(at["cmd"], log_path, at.get("start", 0),
+                                     late)
+
+    @staticmethod
+    def _wrap_up_red_run(cmd: str, log_path: Path, start: int,
+                         late: bool) -> dict:
+        """A red run of `cmd`, its output in `log_path` from byte `start` to
+        the end, as another is held against it: `cmd`, the `log`, whether it
+        ran `late`, past GATE_TIMEOUT, and of a `test` that did not, the
+        `tests` it listed as red, None where it left no list, what its output
+        `counts` and the tests its runner's summary `named`, read as a phase
+        gate's are (`tree_run`)."""
+        run = {"cmd": cmd, "log": str(log_path), "late": late, "tests": None,
+               "counts": [], "named": set()}
+        if late or not is_test_cmd(cmd.split()):
+            return run
+        component = gate_cmd_key(cmd.split())[0]
+        run["tests"] = read_failed_tests(
+            failed_tests_path(log_path, component))
+        run["counts"] = _test_counts(log_path, start, None, component) or []
+        with open(log_path, "a") as log_file:
+            _inline_kc_full_output(log_file, log_path, start)
+        run["named"] = tests_named(log_path, start)
+        return run
 
     def _wrap_up_red(self, wu: dict, root: Path, base: str,
                      runs: list[dict]) -> str:
@@ -16809,13 +17081,13 @@ class RunLoop:
         two flakes held against a green from hours earlier, with two verified
         fixes in it (AIWF-335).
 
-        Green there, the red is the commits'. Red there too, it is the base's
-        — an older suite the full test run noted, or one that went red since
-        — and the wrap-up is not left out over it: with the jobs it has, that
-        would hold the push on every entry owed. But for a test red in both
-        runs with the commits and not in the one without, where each run
-        listed its reds: that one they broke. Returns the log of the run
-        without them."""
+        Two runs that listed other tests each time are nobody's red, whatever
+        the run without the commits came to: slice 084's two flakes again.
+        Any other is the commits' unless that run shows it as the base's
+        (`_wrap_up_theirs`). What is not theirs does not leave the wrap-up
+        out: with the jobs it has, that would hold the push on every entry
+        owed. It goes on record in `base_reds`, to be settled with the stage
+        (`_wrap_up_decide`). Returns the log of the run without them."""
         cmd, name = runs[-1]["cmd"], root.name
         lates = [run["late"] for run in runs]
         went = ("timed out with its commits on two runs" if all(lates) else
@@ -16824,37 +17096,85 @@ class RunLoop:
         self.log(f"[wrap-up] `{cmd}` in {name} {went} — once on {base} "
                  "without them")
         bare = self._wrap_up_base_run(wu, root, base, cmd)
-        if not bare["red"]:
-            raise WrapUpLeftOut(f"`{cmd}` in {name} {went}, and is green "
-                                f"without them (output in {runs[-1]['log']})")
-        lists = [run["tests"] for run in (*runs, bare)]
-        if all(lists):
-            theirs = [test for test in lists[-2]
-                      if test in lists[0] and test not in lists[-1]]
-            if theirs:
-                raise WrapUpLeftOut(
-                    f"`{cmd}` in {name} {went}, and without them "
-                    f"{_ticked(theirs[:RERUN_TESTS_CAP])} passed (output in "
-                    f"{runs[-1]['log']} and {bare['log']})")
-        self.log(f"[wrap-up] `{cmd}` in {name} is red without its commits "
-                 f"too ({bare['log']}) — the base's red, and the wrap-up is "
-                 "not left out over it")
+        lists = [run["tests"] for run in runs]
+        flaky = all(lists) and not set(lists[0]) & set(lists[1])
+        if not flaky and (theirs := self._wrap_up_theirs(cmd, runs, bare)):
+            raise WrapUpLeftOut(
+                f"`{cmd}` in {name} {went}, and {theirs} (output in "
+                f"{runs[-1]['log']}"
+                + (f" and {bare['log']}" if bare["red"] else "") + ")")
+        self.log(f"[wrap-up] `{cmd}` in {name} "
+                 + ("went red on other tests each time with its commits, and "
+                    f"on none twice ({bare['log']} is the run without them) — "
+                    "nobody's red" if flaky else
+                    f"is red without its commits too ({bare['log']}) — the "
+                    "base's red")
+                 + ", and the wrap-up is not left out over it")
         wu.setdefault("base_reds", []).append({
-            "repo": str(root), "cmd": cmd, "tests": bare["tests"],
+            "repo": str(root), "cmd": cmd,
+            "head": self.git("rev-parse", base, root=root),
+            "tests": bare["tests"],
+            **({"flaky": lists} if flaky else {}),
             "logs": [*(run["log"] for run in runs), bare["log"]]})
         self._save_state()
         return bare["log"]
 
+    @staticmethod
+    def _wrap_up_theirs(cmd: str, runs: list[dict], bare: dict) -> str | None:
+        """What `bare`, the run without the wrap-up's commits, says of the red
+        of `runs`, the two with them, where that leaves the red theirs, as the
+        reason they are left out ends; None where it shows it as the base's.
+
+        A test red in both runs is theirs unless it is red there too. A run
+        there that left no list, or timed out, measured nothing. Where a run
+        with the commits left no list, each is held against the run there by a
+        phase gate's rules for the merge base (`red_on_base`): red there on
+        other tests, or before a first one, the red is theirs. A timeout is
+        the base's where all three runs timed out, and a `lint` or a `build`,
+        which lists nothing, where it is red there."""
+        if not bare["red"]:
+            return "is green without them"
+        lists = [run["tests"] for run in runs]
+        lates = [run["late"] for run in (*runs, bare)]
+        if all(lates):
+            return None
+        if any(lates):
+            said = "timed out" if bare["late"] else "went red in its time"
+        elif all(lists):
+            theirs = [test for test in lists[1] if test in lists[0]
+                      and test not in (bare["tests"] or ())]
+            if not theirs:
+                return None
+            if bare["tests"]:
+                return ("without them "
+                        f"{_ticked(theirs[:RERUN_TESTS_CAP])} passed")
+            said = "listed no failing test"
+        elif not is_test_cmd(cmd.split()):
+            return None
+        else:
+            base = {red_on_base(
+                        tree_run(cmd, [Path(run["log"]) for run in pair],
+                                 [run["counts"] for run in pair],
+                                 pair[0]["named"]),
+                        bare["tests"], bare["named"],
+                        [c["component"] for c in bare["counts"] if c["tests"]])
+                    for pair in (runs, runs[::-1])}
+            if base == {"red"}:
+                return None
+            said = ("went red without a sign that it ran a test"
+                    if "no_test_ran" in base else "went red on other tests")
+        return f"the run without them {said}, so nothing shows it as older"
+
     def _wrap_up_base_run(self, wu: dict, root: Path, base: str,
                           cmd: str) -> dict:
-        """`cmd`, live in `root` on `base`, which is checked out there: its
-        `log`, whether it is `red`, a run past GATE_TIMEOUT among them, and
-        the `tests` it listed as red. Where the run with the wrap-up's
-        commits went over a selection, this one is given the same: by fewer
-        paths it could leave out the very test that was red, and its green
-        would lay the red at the wrap-up's door. It is a `wrap-up-gate` row
-        whose `without` is the command, and its green stands for no other
-        gate."""
+        """`cmd`, live in `root` on `base`, which is checked out there:
+        whether it is `red`, a run past GATE_TIMEOUT among them, its `log`,
+        and what a red run shows of its tests (`_wrap_up_red_run`). Where the
+        run with the wrap-up's commits went over a selection, this one is
+        given the same: by fewer paths it could leave out the very test that
+        was red, and its green would lay the red at the wrap-up's door. It is
+        a `wrap-up-gate` row whose `without` is the command, and its green
+        stands for no other gate."""
         label, role = "[wrap-up]", "wrap-up-gate"
         argv = cmd.split()
         primary = self._is_primary(root)
@@ -16892,15 +17212,39 @@ class RunLoop:
         self.log(f"{label} gate #{n} → {GATE_OUTCOME_LABELS[outcome]} "
                  f"({duration_s}s) on {base} in {root.name}, without its "
                  "commits")
-        return {"log": str(log_path), "red": outcome == "red",
-                "tests": None if late or env is None else read_failed_tests(
-                    failed_tests_path(log_path, gate_cmd_key(argv)[0]))}
+        if outcome != "red":
+            return {"log": str(log_path), "red": False, "tests": None}
+        return {**self._wrap_up_red_run(cmd, log_path, start, late),
+                "red": True}
 
-    def _report_base_red(self, red: dict) -> None:
-        """The close-out entry of a red the wrap-up's gate met with and
-        without its commits, one per command: a defect of the suite, a card
-        request, as the full test run's noted reds are (red_run.py). One that
-        run noted has its entry already."""
+    def _owe_full_run(self, red: dict) -> None:
+        """A red of the base's on a commit the full test run was not made on:
+        the slice's own later phase can have made it, and nothing has run the
+        suites whole on that tree. So it goes on that run's record
+        (`red_since`), which has the run made again, on the base as the
+        wrap-up leaves it, before the docs are written, and what that run
+        finds is routed as any red of it is (red_run.py)."""
+        since = (self.state.get("gate_sweep") or {}).setdefault(
+            "red_since", [])
+        if red not in since:
+            since.append(red)
+            name, verb = self._base_red_name(red)
+            self.log(f"[wrap-up] {name}'s {verb} is red on {red['head'][:12]},"
+                     " which no full test run was made on — the run is made "
+                     "again before the docs")
+
+    @staticmethod
+    def _base_red_name(red: dict) -> tuple[str, str]:
+        """(`<Repo>/<component>`, the verb) of a `base_reds` record."""
+        component, verb = gate_cmd_key(red["cmd"].split())
+        return f"{Path(red['repo']).name}/{component}", verb
+
+    def _report_base_red(self, red: dict, after: int | None = None) -> None:
+        """The close-out entry of a red the wrap-up's gate met that is neither
+        its commits' nor another phase's, one per command: a defect of the
+        suite, a card request, as the full test run's noted reds are
+        (red_run.py). A suite that run noted has its entry already. `after` is
+        the full run made again for this red, green on it."""
         root = Path(red["repo"])
         component, verb = gate_cmd_key(red["cmd"].split())
         name = f"{root.name}/{component}"
@@ -16911,15 +17255,29 @@ class RunLoop:
             self.log(f"[wrap-up] {name}'s red is the one the full test run "
                      "noted — no second entry")
             return
-        headline = (f"{name}'s {verb} was red under the wrap-up's gate, and "
-                    "without the wrap-up's commits too")
+        flaky = red.get("flaky")
+        headline = (f"{name}'s {verb} was red under the wrap-up's gate, "
+                    + ("on other tests each time" if flaky else
+                       "and without the wrap-up's commits too"))
         if find_by_headline(self.slice_dir, "defect", headline):
             return
-        body = [f"`{red['cmd']}` went red twice on the wrap-up's branch in "
-                f"{root.name}, and once more on the slice's base without the "
-                "wrap-up's commits. The full test run before it did not leave "
-                "this red, so it is a flake, or something in the environment "
-                "went wrong since."]
+        if flaky:
+            first, second = (_ticked(tests[:RERUN_TESTS_CAP])
+                             for tests in flaky)
+            body = [f"`{red['cmd']}` went red twice on the wrap-up's branch in "
+                    f"{root.name}, first on {first}, then on {second}. No test "
+                    "was red in both runs, so the red is not the wrap-up's, "
+                    "and those tests are flaky."]
+        else:
+            body = [f"`{red['cmd']}` went red twice on the wrap-up's branch in "
+                    f"{root.name}, and once more on the slice's base without "
+                    "the wrap-up's commits. "
+                    + ("The full test run before it did not leave this red"
+                       if after is None else
+                       f"Full test run r{after}, made again after it, was "
+                       "green on it")
+                    + ", so it is a flake, or something in the environment "
+                      "went wrong since."]
         if red["tests"]:
             body.append("Red without the commits: "
                         f"{_ticked(red['tests'][:RERUN_TESTS_CAP])}.")
@@ -16961,10 +17319,17 @@ class RunLoop:
         return green, log_path, False
 
     def _wrap_up_decide(self, wu: dict, outcome: str) -> None:
-        """The stage's outcome, on disk once what it owes the report is: the
-        entries of the reds its gate met on the base too."""
+        """The stage's outcome, on disk once the reds its gate met that are
+        not its commits' are settled: an entry for one that is nobody's, or
+        that is the base's on the very commit the full test run was made on,
+        which did not leave it red; that run made again for one on any other
+        commit."""
+        swept = (self.state.get("gate_sweep") or {}).get("commits") or {}
         for red in wu.get("base_reds") or ():
-            self._report_base_red(red)
+            if "flaky" in red or swept.get(red["repo"]) == red["head"]:
+                self._report_base_red(red)
+            else:
+                self._owe_full_run(red)
         wu["outcome"] = outcome
         self._save_state()
 
@@ -17043,16 +17408,57 @@ class RunLoop:
                 "with `--project <component>` for the component you changed. "
                 f"{NOTHING_RAN_HINT}. Not `kc project test`: {runs}")
 
+    def _slice_files(self, root: Path) -> list[str]:
+        """The files the slice changed in `root`: those of each range its
+        phases landed there and of each commit the run's own rounds made
+        (`_own_commits`), never of the base since the slice began, which
+        carries another slice's work once origin was taken in. Without the
+        paths the plan marks never to print."""
+        pairs, _ = self._landed_here(root)
+        pairs += [(commit.parent, commit.sha)
+                  for *_, made in self._own_commits(self._landed()[0])
+                  for commit in made if not commit.lost
+                  and Path(commit.repo).resolve() == Path(root).resolve()]
+        spec = self._section_spec(str(root), self._never_print_here(root))
+        return sorted({name for base, head in pairs
+                       for name in self.git(
+                           "diff", "--name-only", "-z", f"{base}..{head}",
+                           *spec, root=root, check=False).split("\0") if name})
+
+    def _wrap_up_secrets(self) -> str:
+        """The dispatch's word on a diff the wrap-up reads itself: through the
+        redactor, and with the paths the plan marks never to print held out,
+        a row per repo a phase that names some landed in."""
+        tool = TOOLS_DIR / "redact_secrets.py"
+        held = self._doc_never_print(self._landed()[0])
+        rows = "\n".join(WRAP_UP_NEVER_PRINT_ROW.format(
+            root=root, paths=", ".join(f"`{p}`" for p in paths),
+            excludes=" ".join(shlex.quote(f":(exclude){p}") for p in paths))
+            for root, paths in held.items())
+        return WRAP_UP_DIFF_BLOCK.format(tool=tool) + (
+            WRAP_UP_NEVER_PRINT_BLOCK.format(rows=rows) if rows else "")
+
     def _wrap_up_prompt(self, repos: list[tuple[Path, str]], branch: str,
                         verdict_path: Path) -> str:
-        rows = []
+        """WRAP_UP_PROMPT. Each repo's row names the files the slice changed
+        there, which is where residue is the wrap-up's to fix; past
+        SLICE_FILES_CAP they are in `wrap_up_files.txt`, by their full
+        paths."""
+        rows, listed = [], []
         for root, _ in repos:
-            start = self._slice_start(root)
+            files = self._slice_files(root)
+            named = ", ".join(f"`{name}`" for name in files)
+            if len(files) > SLICE_FILES_CAP:
+                listed += [f"{root / name}\n" for name in files]
+                named = (f"{len(files)}, listed in "
+                         f"{self.slice_dir / 'wrap_up_files.txt'}")
             rows.append(
                 f"  - {root} — branch {branch}"
-                + (f" — what the slice changed there: `git diff "
-                   f"{start[:12]}..{branch}`" if start else "")
+                + (f" — the files the slice changed there: {named}"
+                   if files else "")
                 + f" — check: {self._wrap_up_gate_text(root)}")
+        if listed:
+            (self.slice_dir / "wrap_up_files.txt").write_text("".join(listed))
         spec_prose = (", prose of the spec repo"
                       if any(self._is_spec_root(root)
                              for root in self._phase_roots()) else "")
@@ -17066,6 +17472,7 @@ class RunLoop:
             worklist=textwrap.indent(worklist_view(self.slice_dir), "  "),
             repo_rows="\n".join(rows) or "  (none — the plan holds every code "
                                          "repo this slice touched)",
+            diff_block=self._wrap_up_secrets(),
             spec_root=self.spec_root, spec_prose=spec_prose,
             hold_block=self._hold_block(WRAP_UP_HOLD_BLOCK),
             plan_path=self.plan_path, slice_dir=self.slice_dir,
@@ -17267,15 +17674,17 @@ class RunLoop:
                               label: str = "[wrap-up]",
                               older: dict[str, str] | None = None,
                               at: dict | None = None) -> tuple[bool, str]:
-        """The tests a phase whose Target is this whole repo is gated on, run
-        by the driver on the wrap-up branch, a component at a time: (passed,
-        where its output is). A repo with no manifest, or one a gate ruling
-        waives, passes unrun, as such a phase does. A component whose test
-        an earlier green of this run stands for on the branch's tree
-        (`_earlier_green`, by the tail's rule: none of its files changed
-        since the last sweep, AIWF-313) is not run, the row's `reused`
-        naming the run; the first red ends the gate, as kc ends a bare
-        `kc project test`, and a component that times out is red. The run
+        """The gate of a repo other than the primary, run by the driver on the
+        wrap-up branch as the primary's is (`_run_doc_gate`): `kc project
+        lint`, `build` and `test`, a command per component: (passed, where its
+        output is). A repo with no manifest, or one a gate ruling waives,
+        passes unrun, as a phase there does. A command an earlier green of this
+        run stands for on the branch's tree (`_earlier_green`, by the tail's
+        rule: none of the component's files changed since the last sweep,
+        AIWF-313) is not run, the row's `reused` naming the run. A red a driver
+        ruling accepts is not red, nor is one of a cexec tool this pod has not
+        got. The first red ends the gate, and a command that times out is red.
+        The run
         leaves a `wrap-up-gate` history row, and one thing in it bails: a red
         a container's kill cut short — a service kc says was OOM-killed since
         the command began, a tool container its output says cexec lost
@@ -17304,8 +17713,8 @@ class RunLoop:
         started = _now_iso()
         log_path = self.slice_dir / f"{role.replace('-', '_')}_r{n}.log"
         self.log(f"{label} gate #{n} running in {root.name} on {branch} "
-                 f"({' '.join(target.gate_argv)}, over what changed since "
-                 "each component's last green)")
+                 f"(kc project {' + '.join(SWEEP_VERBS)}, over what changed "
+                 "since each component's last green)")
         self.git("checkout", branch, root=root)
         t0 = time.monotonic()
         reused: dict[str, str] = {}
@@ -17313,15 +17722,19 @@ class RunLoop:
         outcomes: list[str] = []
         counts: list[dict] = []
         tree = None
+        accepts = [(r, t) for r, t in self._current_rulings()
+                   if r.kind == "accept"]
         try:
             tree = self._tree_now(root)
+            components = load_project_dirs(target.gate_cwd)
             with open(log_path, "w") as log_file:
-                for component in load_project_dirs(target.gate_cwd):
-                    argv = component_gate_argv(component)
+                for verb, component in ((v, c) for v in SWEEP_VERBS
+                                        for c in components):
+                    argv = ["kc", "project", verb, "--project", component]
                     cmd = " ".join(argv)
                     if cmd in (older or {}):
-                        log_file.write(f"$ {cmd} → not run: red without these "
-                                       f"commits too ({older[cmd]})\n")
+                        log_file.write(f"$ {cmd} → not run: its red is not "
+                                       f"these commits' ({older[cmd]})\n")
                         outcomes.append("older")
                         continue
                     found = self._earlier_green(root, argv, tree, tail=True)
@@ -17336,7 +17749,7 @@ class RunLoop:
                     start, began = _file_size(log_path), datetime.now(UTC)
                     given: tuple = ()
                     if at is not None:
-                        at.update(cmd=cmd, late=False)
+                        at.update(cmd=cmd, late=False, start=start)
                         given = (failed_tests_env(argv, log_path),)
                     try:
                         outcome = kc_outcome(self._wrap_up_gate_exec(
@@ -17348,12 +17761,30 @@ class RunLoop:
                             at["late"] = True
                         break
                     log_file.flush()
+                    accept = (self._covering(
+                        [(r, t) for r, t in accepts if r.verb == verb], root,
+                        component) if outcome == "red" else None)
+                    if accept is not None:
+                        outcome = "accepted"
+                        log_file.write("→ RED, accepted by plan.md's `## "
+                                       f"Driver rulings` ({accept.why})\n")
+                        self.log(f"{label} `{cmd}` in {root.name} is red, "
+                                 "accepted by plan.md's `## Driver rulings` "
+                                 f"({accept.why}) — the gate goes on")
+                        self._report_ruling(accept, role.replace("-", " "))
+                    elif outcome == "red" and (
+                            tool := unavailable_tool(log_path, start)):
+                        outcome = "unrunnable"
+                        self.log(f"{label} `{cmd}` in {root.name} unrunnable "
+                                 f"— cexec tool `{tool}` is not in this "
+                                 "environment")
                     if outcome == "red":
                         self._wrap_up_kill_check(root, argv, began, log_path,
                                                  label, start)
-                    counts += _test_counts(log_path, start,
-                                           _file_size(log_path), component,
-                                           root.name) or []
+                    if verb == "test":
+                        counts += _test_counts(
+                            log_path, start, _file_size(log_path), component,
+                            root.name) or []
                     ran.append((argv, outcome, str(log_path)))
                     outcomes.append(outcome)
                     if outcome == "red":
@@ -17434,28 +17865,75 @@ class RunLoop:
             self._push_spec()
         return self.specs_git("rev-parse", "HEAD")
 
-    def _wrap_up_restore_store(self, sha: str, what: str = "the wrap-up",
+    def _criteria_at(self, sha: str) -> dict | None:
+        """verification.json as the spec repo's commit `sha` holds it; None
+        where it holds none, or none that reads."""
+        name = self.verification_path.name
+        if not self.specs_git("ls-tree", "--name-only", sha, "--",
+                              name).strip():
+            return None
+        try:
+            doc = json.loads(self.specs_git("show", f"{sha}:./{name}"))
+        except ValueError:
+            return None
+        return doc if isinstance(doc, dict) else None
+
+    def _note_reworded(self, wu: dict) -> None:
+        """The criteria the wrap-up's session left reworded, on its record as
+        the session ends: what one changed by hand after it is told from
+        (`take_back.criteria`). Never a failure: without the record, the
+        driver takes back every one worded otherwise."""
+        try:
+            wu["reworded"] = take_back.reworded(
+                self._criteria_at(wu["store"]),
+                _read_json(self.verification_path))
+        except Exception as e:
+            why = e.details if isinstance(e, Bailout) else str(e)
+            self.log("[wrap-up] the criteria its session left were not read "
+                     f"({why})")
+        self._save_state()
+
+    def _wrap_up_restore_store(self, rec: dict, what: str = "the wrap-up",
                                label: str = "[wrap-up]",
-                               also: Sequence[Path] = ()) -> None:
-        """The store as it is in the spec repo's commit `sha`, written over
-        the current one, rendered and committed: the entries the run's
-        agents appended before the wrap-up are in it, what the wrap-up wrote
-        is not. With it the slice's files in `also`: the criteria, which the
-        wrap-up may have reworded. The fixes pass takes its store back the
-        same way, `what` and `label` naming it."""
-        for path in (store_path(self.slice_dir), *also):
-            if path in also and not self.specs_git(
-                    "ls-tree", "--name-only", sha, "--", path.name).strip():
-                continue    # none stood there then
-            text = self.specs_git("show", f"{sha}:./{path.name}")
-            tmp = path.with_name(path.name + ".tmp")
-            tmp.write_text(text if text.endswith("\n") else text + "\n")
-            os.replace(tmp, path)
+                               criteria: bool = True
+                               ) -> tuple[str | None, str]:
+        """What the wrap-up wrote in the store since `rec["store"]`, the spec
+        repo's commit it stood at before the session, taken back, and with
+        `criteria` each criterion it reworded; what anyone else wrote there
+        since stays (take_back.py). Both files are committed as they stand
+        first, so that what goes is in the history, then rendered and
+        committed as they are after it. Returns the two commits, the first
+        None where it could not be made. The fixes pass takes its session's
+        writes back the same way, `what` and `label` naming it."""
+        sha = rec["store"]
+        also = (self.verification_path,) if criteria else ()
+        left_at = None
+        try:
+            left_at = self._commit_report(
+                f"slice {self.slice_num}: close-out report as {what} left it, "
+                "before it is taken back", label=label, also=also)
+        except Exception as e:
+            why = e.details if isinstance(e, Bailout) else str(e)
+            self.log(f"{label} the store as {what} left it was not committed "
+                     f"({why})")
+        stay = take_back.take_store(self.slice_dir, json.loads(self.specs_git(
+            "show", f"{sha}:./{store_path(self.slice_dir).name}")))
+        before = self._criteria_at(sha) if criteria else None
+        for vid in (take_back.take_criteria(self.slice_dir, before,
+                                            rec.get("reworded"))
+                    if before else ()):
+            self.log(f"{label} criterion {vid} is worded as it was before "
+                     f"{what} again; what that replaced is in "
+                     f"{left_at[:12] if left_at else 'no commit'}")
         self._render_report()
-        self._commit_report(f"slice {self.slice_num}: close-out report back to "
-                            f"where it stood before {what} ({sha[:12]})",
-                            label=label, also=also)
-        self.log(f"{label} the store is back to {sha[:12]}")
+        back_at = self._commit_report(
+            f"slice {self.slice_num}: close-out report back to "
+            f"where it stood before {what} ({sha[:12]})", label=label,
+            also=also)
+        self.log(f"{label} the store is back to {sha[:12]}"
+                 + (f", with what others wrote since on {_join(stay)}"
+                    if stay else ""))
+        return left_at, back_at
 
     def _wrap_up_leave_out(self, wu: dict, ctx: dict, reason: str) -> None:
         """A soft failure, every time the same: the trees put back and every
@@ -17466,7 +17944,9 @@ class RunLoop:
         what it did there and why
         it was left out (`wrap_up_dropped`, AIWF-143: without the note the
         store taken back reads as one no wrap-up reached), one event entered
-        through the driver's own `_report`, and the stage decided. Each
+        through the driver's own `_report`, and the stage decided. The event
+        names what is still owed before the slice goes out, since the run
+        stops on that (owed.py). Each
         step is best-effort: the leave-out is what stands between the
         wrap-up and a stopped run, so it cannot be a stop itself.
 
@@ -17474,8 +17954,8 @@ class RunLoop:
         its proposal a `fix now` the fixes pass makes on the operator's
         Agree, and its `left_out` record what that landing needs
         — each branch with its cut and its head, and the spec repo's
-        commits holding the store before the wrap-up and as it left it,
-        committed here before it is taken back (`_wrap_up_landing`)."""
+        commits holding the store as the wrap-up left it and as it stands
+        taken back (`_wrap_up_landing`)."""
         reason = " ".join(str(reason).split()) or "an unknown failure"
         self.log(f"[wrap-up] left out of the landing: {reason}")
         wu.pop("green", None)
@@ -17484,7 +17964,7 @@ class RunLoop:
         except Exception as e:
             why = e.details if isinstance(e, Bailout) else str(e)
             self.log(f"[wrap-up] the trees could not all be put back ({why})")
-        left_at = None
+        left_at = back_at = None
         if wu.get("store"):
             # the store as the wrap-up left it, read before it is taken back
             try:
@@ -17493,25 +17973,15 @@ class RunLoop:
                 left = None
                 self.log(f"[wrap-up] the store as it left it could not be "
                          f"read ({e}) — its entries are not noted")
-            if left is not None:
-                # on record in the spec repo, for a landing to bring back
-                try:
-                    left_at = self._commit_report(
-                        f"slice {self.slice_num}: close-out report as the "
-                        "wrap-up left it, before it is taken back",
-                        also=(self.verification_path,))
-                except Exception as e:
-                    why = e.details if isinstance(e, Bailout) else str(e)
-                    self.log(f"[wrap-up] the store as it left it was not "
-                             f"committed ({why}) — no landing is asked")
             try:
-                self._wrap_up_restore_store(wu["store"],
-                                            also=(self.verification_path,))
+                left_at, back_at = self._wrap_up_restore_store(wu)
             except Exception as e:
                 left = None
                 why = e.details if isinstance(e, Bailout) else str(e)
                 self.log(f"[wrap-up] the store could not be taken back ({why})")
-            if left is not None:
+            if left is None:
+                left_at = None      # nothing a landing could bring back
+            else:
                 branch = self._wrap_up_branch() if wu.get("repos") else None
                 try:
                     wrap_up_dropped(self.slice_dir, wu["entries"], left,
@@ -17520,7 +17990,7 @@ class RunLoop:
                     self.log(f"[wrap-up] its entries were not noted ({e})")
         wu["reason"] = reason
         try:
-            landing = self._wrap_up_landing(wu, left_at)
+            landing = self._wrap_up_landing(wu, left_at, back_at)
             body = self._wrap_up_event_body(wu)
             if landing is not None:
                 body += "\n\n" + WRAP_UP_LANDING_BODY
@@ -17528,10 +17998,13 @@ class RunLoop:
                 "Notable events",
                 WRAP_UP_LEFT_OUT_HEADLINE.format(reason=_clip(reason, 300)),
                 body,
-                consequence=(WRAP_UP_LEFT_OUT_CONSEQUENCE if landing is None
-                             else WRAP_UP_LANDING_CONSEQUENCE),
+                consequence=self._wrap_up_consequence(landing is not None),
                 provenance="witnessed — the driver's wrap-up stage",
-                proposal=None if landing is None else landing["proposal"])
+                proposal=None if landing is None else landing["proposal"],
+                # The record's, whatever it says the run stops on: the stop
+                # asks for each of those itself.
+                labels=tool_labels("event", "none") if landing is None
+                else None)
             if eid is not None and landing is not None:
                 set_left_out(self.slice_dir, eid, landing["record"])
                 self.log(f"[wrap-up] {eid} asks to land its branches: "
@@ -17541,14 +18014,32 @@ class RunLoop:
         self._wrap_up_decide(wu, "left_out")
         self.announce("wrap-up left out")
 
-    def _wrap_up_landing(self, wu: dict, left_at: str | None) -> dict | None:
+    def _wrap_up_consequence(self, landing: bool) -> str:
+        """The left-out event's Consequence, read off the store as it is taken
+        back: what the run stops on before anything goes out, where an entry
+        is still owed before the push or the test phase, then what becomes of
+        the rest."""
+        owed_ids = [entry["id"] for entry, _ in (
+            *owed_before_push(self.slice_dir),
+            *owed_before_test(self.slice_dir))]
+        rest = (WRAP_UP_LANDING_CONSEQUENCE if landing
+                else WRAP_UP_LEFT_OUT_CONSEQUENCE)
+        if not owed_ids:
+            return rest
+        return (WRAP_UP_LEFT_OUT_OWED.format(
+            ids=_join(list(dict.fromkeys(owed_ids))))
+            + rest.removeprefix("none in this run — "))
+
+    def _wrap_up_landing(self, wu: dict, left_at: str | None,
+                         back_at: str | None) -> dict | None:
         """What the left-out event asks to land, where the wrap-up left a
         commit on any of its branches and the store as it left it is on
         record (`left_at`): `{proposal, record}`, the record the event's
         `left_out` — `branches`, a row per repo with a commit on its branch
         (`repo`, `branch`, `cut`, `head`); `store`, the spec repo's commit
         holding the store as the wrap-up left it; `before`, the one holding
-        it before the wrap-up; `path`, the store's path in the spec repo at
+        it taken back (`back_at`), so that the two differ by what the wrap-up
+        wrote alone; `path`, the store's path in the spec repo at
         both, which a slice's move to `slices/completed/` does not follow;
         and `entries`, the ids it was given. None where there is nothing to
         land."""
@@ -17557,7 +18048,7 @@ class RunLoop:
                 for key, info in (wu.get("repos") or {}).items()
                 if info.get("head") and info.get("base")
                 and info["head"] != info["base"]]
-        if not rows or not left_at or not wu.get("store"):
+        if not rows or not left_at or not back_at:
             return None
         prefix = self.specs_git("rev-parse", "--show-prefix")
         names = ", ".join(f"`{row['branch']}` in {Path(row['repo']).name}"
@@ -17566,7 +18057,7 @@ class RunLoop:
             "proposal": _clip(WRAP_UP_LANDING_PROPOSAL.format(branches=names),
                               asks.PROPOSAL_MAX),
             "record": {"branches": rows, "store": left_at,
-                       "before": wu["store"],
+                       "before": back_at,
                        "path": f"{prefix}{store_path(self.slice_dir).name}",
                        "entries": list(wu.get("entries") or [])}}
 
@@ -17590,16 +18081,18 @@ class RunLoop:
             paras.append(f"Its session: `{sid}`, transcript "
                          f"`{_transcript_path(self.repo_root, sid)}`.")
         if wu.get("store"):
-            paras.append("The store is back to where it stood in the spec "
-                         f"repo's `{wu['store'][:12]}`; what the wrap-up wrote "
-                         "there is in the history after that commit.")
+            paras.append("What the wrap-up wrote in the store and the criteria "
+                         "is taken back to where it stood in the spec repo's "
+                         f"`{wu['store'][:12]}`, and is in the history after "
+                         "that commit.")
         return "\n\n".join(paras)
 
     def _wrap_up_clean_slate(self, wu: dict) -> None:
         """An interrupted wrap-up undone: each tree it left on its branch put
         back on its base (what it held uncommitted discarded), the wrap-up
-        branches deleted, and the store and the criteria taken back to where
-        they stood before that attempt. Never a failure: what cannot be undone
+        branches deleted, and what it wrote in the store and the criteria
+        taken back; what was written there over the stop stays
+        (`_wrap_up_restore_store`). Never a failure: what cannot be undone
         is logged, and the stage's own steps meet it again."""
         if self._reattach and self._reattach.get("role") == "wrap-up":
             self._reattach = None
@@ -17619,8 +18112,7 @@ class RunLoop:
                 self.log(f"[wrap-up] {root.name} not put back ({why})")
         if wu.get("store"):
             try:
-                self._wrap_up_restore_store(wu["store"],
-                                            also=(self.verification_path,))
+                self._wrap_up_restore_store(wu)
             except Exception as e:
                 why = e.details if isinstance(e, Bailout) else str(e)
                 self.log(f"[wrap-up] the store could not be taken back ({why})")
@@ -17907,7 +18399,7 @@ class RunLoop:
         # 3. The branches, cut from each repo's current base, in the repos
         # the slice touched less those the plan holds.
         repos = self._wrap_up_repos(self._held_roots())
-        for root, base in self._touched_roots():
+        for root, base in self._unshared_roots():
             ctx["guard"][(str(root), base)] = self.git("rev-parse", base,
                                                        root=root)
         off: list[str] = []
@@ -17918,7 +18410,7 @@ class RunLoop:
             ctx["watch"][str(root)] = {"root": root,
                                        "expected": base if cur == base else cur,
                                        "dirty": self._worktree_dirty(root)}
-        for root, _ in self._touched_roots():
+        for root, _ in self._unshared_roots():
             ctx["watch"].setdefault(str(root), {
                 "root": root, "expected": self._current_branch(root),
                 "dirty": self._worktree_dirty(root)})
@@ -18694,8 +19186,8 @@ class RunLoop:
         """A pass that stopped before its landing starts again from nothing:
         each tree it left on its branch put back on its base (what it held
         uncommitted discarded, a pick in progress aborted), the fixes
-        branches deleted, and the store taken back to where the pass found
-        it. Never a failure: what cannot be undone is logged, and the
+        branches deleted, and what its session wrote in the store taken back.
+        Never a failure: what cannot be undone is logged, and the
         pass's own steps meet it again."""
         branch = self._fixes_branch()
         self.log("[fixes] an earlier pass stopped before its landing — the "
@@ -18716,8 +19208,8 @@ class RunLoop:
                 self.log(f"[fixes] {root.name} not put back ({why})")
         if fx.get("store"):
             try:
-                self._wrap_up_restore_store(fx["store"], what="the fixes pass",
-                                            label="[fixes]")
+                self._wrap_up_restore_store(fx, what="the fixes pass",
+                                            label="[fixes]", criteria=False)
             except Exception as e:
                 why = e.details if isinstance(e, Bailout) else str(e)
                 self.log(f"[fixes] the store could not be taken back ({why})")
@@ -18966,10 +19458,11 @@ class RunLoop:
             self._finish_sweep_fixer()
             self._resume_wrap_up()
             if self.resume:
-                # an answer noted while the run stood stopped is about the
-                # code as it stood then, before a phase it funded runs
+                # a wrap-up that landed as the run died cleared what it did on
+                # the code as it stands here, before a phase added since runs
                 owed.stamp(self)
-            while True:
+            over = self._finish_interrupted()
+            while not over:
                 self._run_phases()
                 # What the run grew is split before the loop tail reads it,
                 # once: its split phases loop like any phase.
@@ -18997,15 +19490,15 @@ class RunLoop:
                 self._finish_unrun("sweep", "review")
                 # Everything that writes is over before anything goes out.
                 self._wrap_up()
-                if self._has_unfinished_phase():
+                # `red_since`: its gate met a red no full test run has seen
+                if (self.state.get("gate_sweep") or {}).get("red_since") \
+                        or self._has_unfinished_phase():
                     continue
                 self._doc_phase()
                 if self._has_unfinished_phase():
                     continue
                 self._owed_hold()
-                if self._test_phase_under_lock():
-                    continue
-                break
+                over = not self._test_phase_under_lock()
             # Test-complete: the verification is over and so is the hold.
             self.devlock.release(self.log)
             if self.cfg.test_phase:
@@ -19161,18 +19654,12 @@ class RunLoop:
         commits came in since (`_full_run_for_push`): in a project with no
         test phase too, whose push is the driver's. A run left red there, or
         in the wait for the lock, which that red ends, goes back to the loop,
-        which routes it with the lock not held. A test-agent session a crash
-        interrupted is reattached with none of it: its work is in those
-        trees."""
-        pending = self._pending_reattach("test-agent", None)
-        if not (pending and pending.get("session")):
-            ahead = self._origin_before_lease()
-            if ahead:
-                self._take_test_origin()
-            if not self._full_run_for_push():
-                return True
-        else:
-            ahead = False
+        which routes it with the lock not held."""
+        ahead = self._origin_before_lease()
+        if ahead:
+            self._take_test_origin()
+        if not self._full_run_for_push():
+            return True
         if not self.cfg.test_phase:
             return False
         if not self._acquire_devlock(
@@ -19200,13 +19687,9 @@ class RunLoop:
     def _origin_before_lease(self) -> bool:
         """Whether this entry to the test phase takes origin first: in a
         project that has it on (`[devlock] take_origin`, false without a
-        lease, a test phase and a push), one that has the lease to take — not
-        a findings re-entry, which kept it — and with no test-agent session
-        of a crashed run to reattach, whose work, a rebase of its own among
-        it, is in those trees."""
-        pending = self._pending_reattach("test-agent", None)
-        return (self.cfg.take_origin and not self.devlock.held
-                and not (pending and pending.get("session")))
+        lease, a test phase and a push), and one that has the lease to take,
+        not a findings re-entry, which kept it."""
+        return self.cfg.take_origin and not self.devlock.held
 
     def _test_round(self) -> int:
         """The number the next test round runs under, before `_test_phase`
@@ -20459,7 +20942,7 @@ def cmd_dry_run(loop: RunLoop) -> None:
                   "accept": f"red {ruling.verb} accepted",
                   "prd": "prd authorized"}[ruling.kind]
         try:
-            root = loop._resolve_target(ruling.target).git_root
+            root = loop._ruled_target(ruling.target).git_root
             print(f"  ruling  {ruling.key}  root={root}  {detail}: "
                   f"{ruling.why}")
         except ValueError as e:

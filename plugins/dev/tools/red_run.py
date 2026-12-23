@@ -19,6 +19,7 @@ its suite, one of `base_dispatches` (`RunLoop._suite_fixer`). Stdlib only.
 
 from pathlib import Path
 
+from close_out import ReportError, find_by_headline
 from loop_errors import Bailout
 from run_prompts import EXECUTOR_RED_FIX_PROMPT, PLACEMENTS
 
@@ -62,16 +63,20 @@ def passed_again(row: dict) -> bool:
 
 
 def placed_by_driver(row: dict) -> str | None:
-    """Where the driver's own runs of a red row's failing tests put it, on the
-    tree and on the commit before the slice (`RunLoop._place_sweep_red`):
-    `in_slice` where one test at least is the slice's, `before_slice` where
-    each is older, and None where no such run was made or it does not say."""
+    """Where the driver's own runs of a red row put it, on the tree and on the
+    commit before the slice. By its failing tests alone
+    (`RunLoop._place_sweep_red`): `in_slice` where one at least is the
+    slice's, `before_slice` where each is older. By the whole suite there
+    (`RunLoop._place_red_whole`): `before_slice` where that is the same red,
+    `in_slice` where it is green or red on other tests. None where no such
+    run was made or it does not say."""
     rerun = row.get("rerun") or {}
-    if not rerun.get("base"):
-        return None
-    placed = {t.get("placed") for t in rerun.get("tests") or ()}
-    return ("in_slice" if "phase" in placed else
-            "before_slice" if placed == {"older"} else None)
+    placed = ({t.get("placed") for t in rerun.get("tests") or ()}
+              if rerun.get("base") else set())
+    whole = (rerun.get("whole_base") or {}).get("outcome")
+    return ("in_slice" if "phase" in placed or whole in ("green", "other_red")
+            else "before_slice" if placed == {"older"} or whole == "red"
+            else None)
 
 
 def placement(given) -> str | None:
@@ -83,22 +88,24 @@ def placement(given) -> str | None:
     return said if said in PLACEMENTS else None
 
 
-def placing(row: dict, rec: dict | None, n: int) -> str:
-    """Where a red `test` row of full run `n` belongs (PLACEMENTS). The
-    test-fixer's measurement of this very red comes first, then the driver's
-    own. What the fixer said of the suite in an earlier run places nothing: it
-    measured another red, on another commit. With neither, as after a round
-    that named no place, or for a suite red again since its round, a red that
-    reproduced is the slice's, so that it is never let out unlooked at, and
-    one that passed again is nobody's."""
-    said = (rec.get("placed") if rec and rec.get("sweep") == n
-            and rec.get("as") != "clean" else None)
+def placed(row: dict, rec: dict | None, n: int) -> str | None:
+    """Where a red `test` row of full run `n` was put (PLACEMENTS), None where
+    nobody put it anywhere. The test-fixer's measurement of this very red
+    comes first, then the driver's own. What the fixer said of the suite in an
+    earlier run places nothing: it measured another red, on another commit."""
+    said = rec.get("placed") if rec and rec.get("sweep") == n else None
     if said in ("in_slice", "before_slice"):
         return said
-    own = placed_by_driver(row)
-    if own is not None:
-        return own
-    return said or ("unplaced" if passed_again(row) else "in_slice")
+    return placed_by_driver(row) or said
+
+
+def placing(row: dict, rec: dict | None, n: int) -> str:
+    """Where a red `test` row of full run `n` belongs (PLACEMENTS): where it
+    was put (`placed`), and with no word of it, a red that reproduced is the
+    slice's, so that it is never let out unlooked at, and one that passed
+    again is nobody's."""
+    return placed(row, rec, n) or (
+        "unplaced" if passed_again(row) else "in_slice")
 
 
 # -- state.json's red_phases, noted_reds and red_question --------------------
@@ -174,8 +181,6 @@ def full_test_run(loop) -> bool:
     take it (`[devlock] take_origin`), so that what is run is what goes out."""
     loop.state["run_phase"] = "sweep"
     loop._save_state()
-    if append(loop):
-        return True         # a stop between a phase's record and its section
     while True:
         if loop._full_run_owed() and loop._origin_before_lease():
             loop._take_test_origin()
@@ -192,17 +197,25 @@ def full_test_run(loop) -> bool:
 
 
 def finish_open_round(loop) -> None:
-    """A resume's first work: the test-fixer's round a stop left open is
-    finished before a phase runs or anything sweeps. The commit it may have
-    made moved the head its red was swept on, and a sweep there would replace
-    the record that red is in. What the round comes to is routed when the loop
-    gets to the full run (`course`)."""
+    """A resume's first work, before a phase runs or anything sweeps: what a
+    stop cut short between a red and its phase. The test-fixer's round left
+    open is finished: the commit it may have made moved the head its red was
+    swept on, and a sweep there would replace the record that red is in. A red
+    that a round of this run found to be a phase's has its phase put on
+    record, since the next full run would not know what that round measured;
+    any other red is routed when the loop gets there (`course`). Then every
+    phase on record is put in the plan (`append`)."""
     sweep = loop.state.get("gate_sweep") or {}
     for row in sweep.get("results") or ():
         rec = loop._suite_fixer(row) if row["verb"] == "test" else None
-        if rec is not None and "as" not in rec \
-                and rec.get("sweep") == sweep["run"]:
+        if rec is None or rec.get("sweep") != sweep["run"]:
+            continue
+        if "as" not in rec:
             loop._fix_sweep_red(sweep["run"], row, rec)
+        if row in loop._sweep_reds(sweep) and not phases_for(loop.state, row) \
+                and course(loop, sweep, row) == PHASE:
+            plan(loop, sweep["run"], [row])
+    append(loop)
 
 
 def route(loop, sweep: dict, reds: list[dict]) -> bool:
@@ -210,57 +223,75 @@ def route(loop, sweep: dict, reds: list[dict]) -> bool:
     appended. A container's kill stops the run first, since no code fixes it,
     then a row red again after its red phase, which is the operator's wherever
     its red is measured now: neither gains from the work the other rows would
-    be given meanwhile. The fixers' rounds come before any phase is appended,
-    so that one pass of the loop holds the fixes and the phases."""
+    be given meanwhile.
+
+    A red phase goes on record as soon as it is known to be owed: the ones the
+    operator's answer funds before any fixer's commit can make another red of
+    what they were asked about, and each other row's before the next row's
+    fixer starts, whose stop would have the run made again and what was
+    measured forgotten. The sections wait for the last row, so that one pass
+    of the loop holds the fixes and the phases."""
     state, n = loop.state, sweep["run"]
     for row in reds:
         if row.get("killed"):
             loop._sweep_killed_bail(row)
     again = [row for row in reds if phases_for(state, row)]
-    if not all(answered(loop, sweep, row) for row in again):
-        ask(loop, sweep, again)
-    owed, fixed = [], []
+    if again:
+        if not all(answered(loop, sweep, row) for row in again):
+            ask(loop, sweep, again)
+        plan(loop, n, again)
+    fixed = []
     for row in reds:
         if row in again:
-            owed.append(row)
             continue
-        way = course(loop, n, row)
+        way = course(loop, sweep, row)
         if way == PHASE:
-            owed.append(row)
+            plan(loop, n, [row])
         elif way == NOTED:
             note(loop, sweep, row)
         else:
             fixed.append(Path(row["repo"]).name)
-    if owed:
-        plan(loop, n, owed)
     state.pop("red_question", None)
     loop._save_state()
-    if fixed and not owed:
+    if fixed and not spent(state, n):
         loop._why_next("check", "The test-fixer committed in "
                        f"{', '.join(dict.fromkeys(fixed))} on gate sweep {n}'s "
                        "red, so the sweep runs again")
     return append(loop)
 
 
-def course(loop, n: int, row: dict) -> str:
-    """What becomes of a red row of full run `n` that had no red phase yet.
+def course(loop, sweep: dict, row: dict) -> str:
+    """What becomes of a red row of the full run `sweep` that had no red phase
+    yet.
 
     A `lint` and a `build` are a phase's. So is a suite in a shared repo, whose
     tree holds other sessions' commits and edits, which taking a fixer's back
     would take too; but one the driver measured as older than the slice is
     noted there, since no phase of the slice caused it. Every other suite goes
     to the test-fixer, one round per suite per run, and where the round leaves
-    it red, what it is (`placing`) decides."""
+    it red, what it is (`placing`) decides. A fix counts while it is in the
+    tree: with the repo's HEAD where the red was found, the commit was taken
+    out over a stop, and the full run would be the one on record for ever.
+
+    A red that reproduced and that nobody put anywhere is measured before it
+    buys a phase: one older than the slice would keep that phase's gate red
+    whatever its writer did."""
     if row["verb"] != "test":
         return PHASE
+    n, root = sweep["run"], Path(row["repo"])
     rec = loop._suite_fixer(row)
-    if (rec is None or "as" not in rec) and not loop._is_shared(
-            Path(row["repo"])):
+    if (rec is None or "as" not in rec) and not loop._is_shared(root):
         rec = loop._fix_sweep_red(n, row, rec)
+    if rec is not None and rec["as"] == "clean" and rec["sweep"] == n \
+            and loop.git("rev-parse", "HEAD", root=root) \
+            != sweep["commits"][row["repo"]]:
+        return FIXED
+    rerun = row.get("rerun") or {}
+    if placed(row, rec, n) is None and rerun.get("outcome") == "red" \
+            and "whole_base" not in rerun:
+        loop._place_red_whole(n, row)
     if rec is None:
         return NOTED if placed_by_driver(row) == "before_slice" else PHASE
-    if rec["as"] == "clean" and rec["sweep"] == n:
-        return FIXED
     return PHASE if placing(row, rec, n) == "in_slice" else NOTED
 
 
@@ -297,6 +328,14 @@ def report_noted(loop, n: int, row: dict, where: str) -> str | None:
     headline, what = (NOTED_FLAKY if passed_again(row) else
                       NOTED_OLDER if where == "before_slice" else
                       NOTED_UNPLACED)
+    headline = headline.format(suite=suite(row))
+    try:
+        # A stop can fall between the entry and the note's own record.
+        written = find_by_headline(loop.slice_dir, "defect", headline)
+    except ReportError:
+        written = None      # `_report` says that it cannot be written
+    if written:
+        return written
     rec = loop._suite_fixer(row)
     evidence, measured = loop._red_facts(row)
     body = [f"{what} It was red in full test run r{n}, on `{command(row)}`."]
@@ -306,7 +345,7 @@ def report_noted(loop, n: int, row: dict, where: str) -> str | None:
         body.append(fixer_said(rec, n))
     body.append("\n".join(evidence))
     return loop._report(
-        "defect", headline.format(suite=suite(row)), "\n\n".join(body),
+        "defect", headline, "\n\n".join(body),
         consequence="this suite can go red in any run, a phase's gate, a full "
                     "test run or CI, until its tests are fixed. This slice "
                     "went on past it.",
@@ -319,8 +358,11 @@ def report_noted(loop, n: int, row: dict, where: str) -> str | None:
 
 def fixer_said(rec: dict, n: int) -> str:
     """The test-fixer's round on a suite, as a report or a phase of full run
-    `n` tells it: which run's red it had, where that was an earlier one."""
-    had = (f", on full test run r{rec['sweep']}" if rec["sweep"] != n else "")
+    `n` tells it: which run's red it had, where that was an earlier one, and
+    that a fix of this one is out of the tree (`course`)."""
+    had = (f", on full test run r{rec['sweep']}" if rec["sweep"] != n else
+           ", whose commit is no longer in the tree" if rec["as"] == "clean"
+           else "")
     return (f"The test-fixer's round (r{rec['round']}{had}) answered "
             f"`{rec['outcome']}`"
             + (f", taken as `{rec['as']}`" if rec["as"] != rec["outcome"]
@@ -331,10 +373,15 @@ def fixer_said(rec: dict, n: int) -> str:
 
 # -- a red phase -------------------------------------------------------------
 
+def title(rec: dict) -> str:
+    return f"Resolve the full test run's red in {rec['target']}"
+
+
 def plan(loop, n: int, rows: list[dict]) -> None:
     """The red phases for full run `n`'s `rows`, on record: one per Target
-    (`phase_target`). Each row's record is what its section is written from
-    (`section`), so a run killed before the plan has the section appends it
+    (`phase_target`), a row joining the one this run has on record for its
+    Target already. Each row's record is what its section is written from
+    (`section`), so a run stopped before the plan has the section appends it
     from here on resume. The question a phase answers goes in the same write,
     so that no stop leaves it to fund a second one."""
     groups: dict[str, list[dict]] = {}
@@ -347,22 +394,37 @@ def plan(loop, n: int, rows: list[dict]) -> None:
             "fixer": fixer_said(rec, n) if rec else None,
             "after": phases_for(loop.state, row)})
     held = loop.state.setdefault("red_phases", {})
-    for pid, (target, facts) in zip(loop._fresh_phase_ids(len(groups)),
-                                    groups.items(), strict=True):
-        held[pid] = {"target": target, "sweep": n, "rows": facts,
-                     "appended": False}
+    owed = {rec["target"]: rec for rec in held.values()
+            if rec["sweep"] == n and not rec["appended"]}
+    fresh = [target for target in groups if target not in owed]
+    for pid, target in zip(loop._fresh_phase_ids(len(fresh)), fresh,
+                           strict=True):
+        owed[target] = held[pid] = {"target": target, "sweep": n, "rows": [],
+                                    "appended": False}
+    for target, facts in groups.items():
+        owed[target]["rows"] += facts
     loop.state.pop("red_question", None)
     ids = ", ".join(f"P{pid}" for pid, rec in held.items()
                     if not rec["appended"])
     loop._why_next("check", f"Follows {ids}, for gate sweep {n}'s red: "
-                   + ", ".join(f"{suite(row)} {row['verb']}" for row in rows))
+                   + ", ".join(f"{suite(row)} {row['verb']}"
+                               for rec in owed.values() for row in rec["rows"]))
 
 
 def append(loop) -> bool:
     """Every red phase on record and not yet in the plan, appended and
-    committed: True where there was one."""
-    return loop._append_phases("red", "the full test run's red",
-                               phases(loop.state),
+    committed: True where there was one. A phase another hand added to the
+    plan since that record was made may have its number, and would run as the
+    red phase: the record takes a fresh one."""
+    held = phases(loop.state)
+    waiting = {pid: rec for pid, rec in held.items() if not rec["appended"]}
+    if waiting:
+        in_plan = {p.id: p.title for p in loop._load_plan()}
+        for pid, rec in waiting.items():
+            if in_plan.get(pid, title(rec)) != title(rec):
+                [other] = loop._fresh_phase_ids(1)
+                held[other] = held.pop(pid)
+    return loop._append_phases("red", "the full test run's red", held,
                                lambda *args: section(loop, *args))
 
 
@@ -370,9 +432,8 @@ def section(loop, pid: str, rec: dict, text: str, planned: list) -> str:
     """A red phase's section: its heading, its Target and what a phase there
     carries, and each red command with what its runs left, the driver's
     measurement and the test-fixer's hand-back."""
-    head, skills = loop._phase_head(
-        pid, f"Resolve the full test run's red in {rec['target']}",
-        rec["target"], text, planned)
+    head, skills = loop._phase_head(pid, title(rec), rec["target"], text,
+                                    planned)
     lines = [*head, "", "The driver appended this phase for full test run "
              f"r{rec['sweep']}: make what is red below pass, under the "
              "red-phase contract of its dispatch. Every suite runs again once "
@@ -418,11 +479,10 @@ def ask(loop, sweep: dict, rows: list[dict]) -> None:
     each. They stay on record as `red_question`, with the commits the run was
     made on, so that the resume acts on the answer: a row the plan's rulings
     then accept is red no more, and any other gets one further red phase
-    (`answered`). The record is saved with the bail's own (`RunLoop._bail`): a
-    run killed before that asked nobody."""
+    (`answered`). They go on record once every ask is written, and are saved
+    with the bail's own record (`RunLoop._bail`): a run that failed or was
+    killed before that asked nobody."""
     n = sweep["run"]
-    loop.state["red_question"] = {"sweep": n, "commits": sweep["commits"],
-                                  "rows": [list(key(row)) for row in rows]}
     asks, details = [], []
     for row in rows:
         name, target = f"{suite(row)} {row['verb']}", phase_target(loop, row)
@@ -460,6 +520,8 @@ def ask(loop, sweep: dict, rows: list[dict]) -> None:
     loop.log("the full test run goes to the operator: "
              + ", ".join(f"{suite(row)} {row['verb']}" for row in rows)
              + " red again after its red phase")
+    loop.state["red_question"] = {"sweep": n, "commits": sweep["commits"],
+                                  "rows": [list(key(row)) for row in rows]}
     raise Bailout(
         "red_question", question=True, asks=asks,
         details=f"Full test run r{n} is red on a command a red phase was "

@@ -28,7 +28,8 @@ them. Strike, wherever the table sent it, an entry bound for the operator among 
 
 - **what a later phase or commit resolved or absorbed**, the reason naming both (`resolved by
   P4 (<commit>): <what you ran or read that shows it>`). A done-record's word is not the
-  evidence; the code is;
+  evidence; the code is. What the push would still send in an earlier commit is not resolved
+  ([below](#what-is-owed-before-the-slice-goes-out));
 - **a duplicate you are sure of** (`duplicate of B3`). The one that stays says everything the
   struck one did: `amend` it where it does not.
 
@@ -42,16 +43,22 @@ commit of its own per repository. You do not go looking for it.
 
 Under the work list your dispatch names the entries owed before the push and before the test
 phase. An entry can stand in both the list and here: it then gets its mark and is settled too.
-Each ends one of two ways, and where neither is true you leave it unsettled and say why in a
-plain `note`. The driver reads nothing else: an entry neither struck nor cleared stops the run
-for the operator, which is the right outcome for one that is theirs to weigh, and never one to
-write around.
+One you enter yourself that is due before either, or whose area is sensitive, is owed as these
+are, and no list names it: settle it as you enter it.
+
+Each ends one of two ways, struck or cleared, and where neither is true you leave it and say why
+in a `note`. The driver lets nothing else through: an entry neither struck nor cleared stops the
+run for the operator, which is the right outcome for one that is theirs to weigh, and never one to
+write around. They are then recommended to have it fixed, in a phase, before anything goes out.
+For two kinds that is the wrong answer, and `--unsettled` on the note says so, as below; on any
+other, one beyond your bar say, the note is a plain one.
 
 - **Before the push.** Judge what the push would carry: a secret, production data, anything a
   push exposes or cannot take back.
-  - It carries it: fix it within your bar, and strike the entry, naming the commit. A push sends
-    every commit it has, so a commit of yours does not take a secret out of the one under it:
-    that entry stays unsettled.
+  - It carries it: fix it within your bar, and strike the entry, naming the commit.
+  - It carries it in what an unpushed commit says, a secret or production data: a push sends
+    every commit it has, so none made since takes it out, yours or another's. `note --unsettled
+    push`, the text naming the commit that holds it.
   - It does not, since the content is on origin already, or nothing in it is exposed or made
     worse by going out: clear it, `note --clears push`, the text saying why the push does not
     carry it.
@@ -60,21 +67,23 @@ write around.
   wording wrong, reword it to what they require and no further — a reword never asks less than
   the plan does — commit the file by name, and strike the entry, naming the commit. Where the
   wording is right, or the plan does not say, clear it (`note --clears test`), the text saying
-  which. Where the wording is right and the slice falls short of it, clear nothing: say what
-  falls short in a `note`.
+  which. Where the wording is right and the slice falls short of it, `note --unsettled test`, the
+  text saying what falls short: the test phase fails it, and that becomes a phase.
 - **Before the test phase, an action**: something the operator was to set up. Read whether it
   holds now, by its check where it has one, otherwise as its body says. You read only: the act is
   theirs, never yours. Where it holds, clear it (`note --clears test`), the text saying what you
-  read.
+  read; where it does not, a plain note says that.
 
-An entry a commit resolved already is struck here too, naming that commit.
+An entry a commit resolved already is struck here too, naming that commit, but for one an
+unpushed commit still holds.
 
 ## The work list
 
 `close_out.py worklist` — the tool and the report are in your dispatch — names every entry that
 waits for you and what is asked of it; `close_out.py show <id>` prints an entry in full — its
-body, every note, its labels. Sign every write `--by wrap-up`: the tool tells your notes from
-other authors' by it. What you write for the operator — a proposal, a card request, the section
+body, every note, its labels. Sign every write `--by wrap-up`, an `append` too: the tool tells
+your notes from other authors' by it, and the driver what to take back where your landing is left
+out. What you write for the operator — a proposal, a card request, the section
 you restate an entry to — is written under `${CLAUDE_PLUGIN_ROOT}/skills/writing/SKILL.md`.
 Take the entries one by one, and end each with one mark: a strike, a
 card request (`propose --card`), a request for the operator's word (`propose --word`) or a note

@@ -22,9 +22,9 @@ a doc change a requirement named was a phase of the plan, already shipped and in
    walk what changed and find every doc surface that describes the changed behavior — the
    user-facing manual, the dev docs, doc-comment surfaces the project's doc model names. The
    plan's done-records, digested into your dispatch, tell you what settled; the code tells you
-   what is true. Where phases merged after your first pass, you are dispatched again for those
-   alone: your dispatch says so and lists what you committed before, which you bring up to date
-   and do not write anew.
+   what is true. Where phases merged after your first pass, you are dispatched again for those,
+   and for the slice's own commits since: your dispatch says so and lists what you committed
+   before, which you bring up to date and do not write anew.
 2. **A survey may be delegated; grounding is not.** Delegate a piece of work to a sub-agent
    when it is separable — an independent read or search, a component with a clean interface —
    big enough to repay a fresh session's reading, and able to hand back a compact result.
@@ -59,7 +59,8 @@ a doc change a requirement named was a phase of the plan, already shipped and in
    sub-agent, its brief the failing command, its output and the repo's commit before the slice,
    which your dispatch lists.
 8. **Never push — any repo, any branch.** You work on the branch your dispatch names, and in
-   another repo on the base branch checked out there. The driver merges the branch, and both go
+   another repo on the base branch checked out there, which you leave checked out with nothing
+   uncommitted. The driver merges the branch, and both go
    out with the slice's own push — but for a repo whose diff row says nothing pushes a doc edit
    there. Your gates (rule 7) are the last thing to read the docs before that merge.
 9. **Batch independent tool calls into one message.** Read the diff, the done-records, and the
@@ -87,8 +88,13 @@ branch, never a second landing (specs-repo files, if any, staged by name,
 with your debrief as its `debrief`:
 
 ```json
-{"outcome": "done | question | blocked", "summary": "1-3 sentences: surfaces updated, gates run, claims left unverified (each named, or none)", "options": [{"label": "question only, optional", "line": "what it means or costs"}], "recommend": "the label you would pick", "debrief": "your debrief"}
+{"outcome": "done | question | blocked", "summary": "1-3 sentences: surfaces updated, gates run, claims left unverified (each named, or none)", "options": [{"label": "question only, optional", "line": "what it means or costs"}], "recommend": "the label you would pick", "commits": [{"repo": "the repo's path", "sha": "its full sha"}], "debrief": "your debrief"}
 ```
+
+`commits` lists every commit you made, in any repo, oldest first, by its sha as it stands when you
+hand back: yours, and those of the sub-agents you dispatched. Where you made none, `commits` is
+`[]`. A later run of this phase credits you with these commits and with no other: other sessions
+commit to the same trees, and nothing else tells your commits from theirs.
 
 - `done` — every affected surface updated, gates green, committed.
 - `question` — a doc decision only the operator can make; state it precisely in `summary`, the

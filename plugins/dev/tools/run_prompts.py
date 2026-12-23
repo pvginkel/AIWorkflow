@@ -756,8 +756,10 @@ places the red decides what happens to it:
 - A measurement you cannot make (tests that will not run in the worktree)
   places nothing: `unplaced`, handed back with `issues`, saying why.
 
-A red you leave unsettled as `before_slice` or `unplaced` goes into the
-slice's close-out report as a card request, and the run goes on without it.
+A red you leave unsettled as `before_slice` goes into the slice's close-out
+report as a card request, and the run goes on without it. One you leave
+`unplaced` goes where the driver's own runs put it: a phase where that is in the
+slice, the same card request where it is not or they do not say.
 
 Commit on {base_branch} in {root}, the branch the run was on, staged by name,
 and only once the fix holds; never branch, never push. The driver runs
@@ -916,7 +918,9 @@ Deterministic facts from the driver:
   `python3 {spec_check} --base {spec_base} {spec_root} --paths <each file you changed there>`
 
 Run the doc gates the doc names yourself, commit, then write
-your verdict to {verdict_path}.
+your verdict to {verdict_path}. Its `commits` lists every commit you made, in
+any repo: a later run of this phase credits you with these commits and no
+other.
 """
 
 # DOC_PHASE_PROMPT's `{opening}`, in the slice's first run of the doc phase and
@@ -930,15 +934,13 @@ reviewed."""
 
 # DOC_PHASE_PROMPT's `{again}` in a later run of the doc phase for the slice
 # (`_doc_again`): `{phases}` what merged since the run before it, `{rows}` a
-# line per commit the earlier runs made in a code repo. Empty in the first run.
+# line per commit the earlier runs made. Empty in the first run.
 DOC_AGAIN_BLOCK = """\
 - The slice's docs were written before: this run is for {phases}, merged
-  since, and the files below carry that work and no other. What an earlier
-  run of this phase wrote stands, but where the new work changed what it
-  says. It committed:
+  since. The files below carry that work, and the slice's own commits since
+  the docs were last written. What an earlier run of this phase wrote stands,
+  but where the new work changed what it says. It committed:
 {rows}
-  and, in the spec repo {spec_root}, whatever of its log since
-  `{spec_base}` is a doc of this slice's.
 """
 
 # The header, after its repo, of the section that closes each doc diff file
@@ -1032,7 +1034,7 @@ Deterministic facts from the driver:
   each, and what you check a fix with there. A repository that is not in
   this list is not yours to change:
 {repo_rows}
-- Mechanical residue is {residue}.
+{diff_block}- Mechanical residue is {residue}.
 - The spec repo is {spec_root}. What you commit there — the report's store,
   a criterion you reword, a fold into another slice{spec_prose} — goes on the
   branch that is checked out, staged by name: other sessions share that tree.
@@ -1047,6 +1049,26 @@ Deterministic facts from the driver:
 Write your verdict to {verdict_path}.
 """
 
+# WRAP_UP_PROMPT's `{diff_block}`: the driver hands the wrap-up no diff, and it
+# reads those it needs itself, which prints whatever they hold into its
+# transcript (REVIEW_DIFF_BLOCK, AIWF-51). `{tool}` is redact_secrets.py.
+WRAP_UP_DIFF_BLOCK = """\
+- Read a diff through the redactor, which stubs a `kind: Secret`'s data:
+  `git -C <repo> diff <range> -- <path> | python3 {tool} --root <repo> <range>`.
+  Do not open such a Secret's block in the files themselves (`cat`, `sed -n`,
+  `git show`): its values never reach a transcript.
+"""
+# Follows it where a phase of the slice has a `Never print:` line, with a row
+# per repo such a phase landed in.
+WRAP_UP_NEVER_PRINT_BLOCK = """\
+- plan.md marks these paths never to print, and they are in no list above.
+  Hold them out of any diff there, with `-- . <the excludes named here>` in
+  place of `-- <path>`. What you need of them comes from commands that print
+  none of their content: the stat, counts, names:
+{rows}
+"""
+WRAP_UP_NEVER_PRINT_ROW = "  - {root}: {paths} — `-- . {excludes}`"
+
 # The held repos as the wrap-up's dispatch names them — the rows HOLD_BLOCK
 # carries, not its words: those tell the test phase that everything else is
 # its to push, and the wrap-up pushes nothing.
@@ -1056,14 +1078,18 @@ WRAP_UP_HOLD_BLOCK = """\
 {rows}
 """
 
-# The event a soft failure of the wrap-up enters. Its Consequence opens with
-# "none", so the tool labels it closed and it sits in the record — never on
-# the wrap-up's own work list, whose entries the close-out document then
-# brings the operator as not reached.
+# The event a soft failure of the wrap-up enters. It is labelled without an
+# impact, so it sits in the record — never on the wrap-up's own work list, whose
+# entries the close-out document then brings the operator as not reached.
 WRAP_UP_LEFT_OUT_HEADLINE = "The wrap-up was left out of the landing: {reason}"
 WRAP_UP_LEFT_OUT_CONSEQUENCE = (
     "none in this run — what the table gave the wrap-up comes to the operator "
     "in the close-out, said as not reached")
+# What the Consequence opens with instead of "none in this run" where an entry
+# is still owed before the push or the test phase (`{ids}`): the run stops on it.
+WRAP_UP_LEFT_OUT_OWED = (
+    "the run stops on {ids} before anything goes out, owed before that and "
+    "unsettled without the wrap-up; ")
 # The same event where the wrap-up left commits on its branches:
 # it asks to land them, and Agree is a `fix now` the fixes pass makes — the
 # commits cherry-picked onto its branch, gated once over them, landed, and
@@ -1240,9 +1266,10 @@ verdict to {verdict_path} as JSON ({{"outcome": "...", "summary": "..."}}{outcom
 """
 
 COMMIT_NUDGE_PROMPT = """\
-Your session ended leaving uncommitted changes in the working tree. Commit
-the work that belongs to this phase now (stage deliberately; drop anything
-that should not be kept). Do not start new work.
+Your session ended leaving uncommitted changes in the working tree {root}.
+Commit the work that belongs to this phase now (stage deliberately; drop
+anything that should not be kept). Do not start new work. Where your verdict
+file lists your `commits`, this one goes into the list as well.
 """
 
 REATTACH_PROMPT = """\

@@ -60,7 +60,7 @@ it, the operator answers what comes to them in Pilot and the run's continuation 
 answers out.
 
 - **`plugins/dev/`** — the plugin: 7 skills, 11 agents, the tools (`run_loop.py`,
-  `run_prompts.py`, `loop_errors.py`, `red_run.py`, `owed.py`, `plan_loop.py`, `asks.py`, `close_out.py`, `checks.py`,
+  `run_prompts.py`, `loop_errors.py`, `red_run.py`, `owed.py`, `take_back.py`, `plan_loop.py`, `asks.py`, `close_out.py`, `checks.py`,
   `github_target.py`, `close_slice.py`, `slice_cards.py`, `find_quote.py`, `turn_profile.py`,
   `preflight.py`, `project_config.py`, `refactor_check.py`, `redact_secrets.py`,
   `spec_check.py`, `long_run.py`,

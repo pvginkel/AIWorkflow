@@ -52,7 +52,8 @@ an entry's words are `/dev:writing`'s; this doc is the shape.
 - **`proposal`** is what its author would do about the entry and why, in a sentence or two.
   `append --proposal` writes it; `propose` replaces it, the one before kept as
   a history note. `null` on an entry that has none, and on a decision, which carries its
-  options in its place.
+  options in its place. **`proposal_by`** is who gave it with `propose`, absent on one the
+  entry's author gave: the wrap-up's is not read for the files the entry names.
 - **`options`**, **`recommend`**, **`check`** and **`due`** are there only where given: a
   decision's options (`{label, line?}`, two or more) and the label it recommends; an action's
   options, the answers it asks for, and its check; any entry's `due` — `merge`, `test`, `push`
@@ -74,9 +75,11 @@ an entry's words are `/dev:writing`'s; this doc is the shape.
   amended after a given note where a note with `"history": "amend"` stands after it. A relabel's
   note has `relabel`, each label it changed as `[old, new]`; one with neither key is what somebody
   wrote. Such a note has `clears`, `push` or `test`, where it clears the entry for that
-  ([close-out.md](close-out.md#the-labels), *What is owed before the push*): the last one counts,
-  while no `amend` note stands after it, and a replaced one loses the key. It is shown opening
-  `clears it for the push:`.
+  ([close-out.md](close-out.md#the-labels), *What is owed before the push*), or `unsettled`,
+  with the same values, where it says that the entry is not one to fix first, which the run loop's
+  note on an entry of a left-out wrap-up carries on: of the two, the
+  last one counts, while no `amend` note stands after it, and a replaced one loses the key. It is
+  shown opening `clears it for the push:` or `leaves it unsettled for the push:`.
 - **`created_at`** is when the entry was appended, the process's wall clock, offset-aware; no
   later change touches it, and an entry of an older store has none. No rendering shows it.
 - **`restated`** is the section the document shows for the entry, where someone gave it one
@@ -102,7 +105,7 @@ an entry's words are `/dev:writing`'s; this doc is the shape.
   replaces the first, which stays as a history note.
 - **`left_out`**, on the run loop's event that a wrap-up's landing was left out, is what landing
   it takes: `branches`, each `{repo, branch, cut, head}`; `store` and `before`, the spec repo
-  commits at which the store held what the wrap-up wrote and what it held before; the store's
+  commits at which the store held what the wrap-up wrote and what it held without it; the store's
   `path` in that repo; and the `entries` it was given.
 - **`closed`**, on the report, is `{"date", "by"}` once the continuation has closed it, `by`
   `null` where the close names no signer, as the continuation's does.
@@ -255,7 +258,7 @@ Every verb but `labels` takes the slice directory or the report's path as its fi
 | `append` | an author | adds one entry with its labels and what its kind owes — a proposal, or a decision's options and the one it recommends; `--check`, `--due`; prints its id |
 | `list` | an author | ids, headlines and Consequence lines by kind, struck entries marked |
 | `show` | the wrap-up, the continuation | one or more entries in full — a restatement, then the author's body, notes, fields, labels, marks, ruling; without an id, every live entry; `--card`, the card each named entry files: the section's heading, then its body |
-| `note` | anyone | adds a dated paragraph to one entry; `--replaces`, a passage of the one note it takes the place of, whose text stays as a history note — refused where no note somebody wrote holds the passage, or several do; `--left` is the wrap-up's mark that it looked and changed nothing; `--clears push` or `--clears test` says that the entry holds that up no longer, for the reason the note gives — refused on a struck entry, on one not owed before it, and beside `--replaces` or `--left` |
+| `note` | anyone | adds a dated paragraph to one entry; `--replaces`, a passage of the one note it takes the place of, whose text stays as a history note — refused where no note somebody wrote holds the passage, or several do; `--left` is the wrap-up's mark that it looked and changed nothing; `--clears push` or `--clears test` says that the entry holds that up no longer, for the reason the note gives, `--unsettled push` or `--unsettled test` that it does and is not one to fix first — either refused on a struck entry, on one not owed before it, and beside `--replaces` or `--left`, the second on an action too |
 | `strike` | whoever resolved the entry | strikes it, with the reason and the commit |
 | `amend` | anyone, until the render | corrects a live entry: each field given replaces the entry's, or `--replace OLD NEW` one passage that stands exactly once in its headline, body, consequence, proposal, provenance, options and check, checked as `append` checks it; leaves a history note of who amended it (`--amended-by`), why (`--note`) and what stood there, the option lines and the author (`--by`) among it; the id and the kind stay |
 | `relabel` | the wrap-up, a role offered it | gives an entry its labels or corrects them, with a note of what it found; `--for none` clears a `for`; `--dry-run` prints the note and the route, and writes nothing |

@@ -238,9 +238,13 @@ one that says a criterion is worded wrong, or an action, a precondition the oper
 entry leaves either list struck, or on a note that clears it (`note --clears push`, `note --clears
 test`): the push does not carry what it describes, the criterion's wording stands, the
 precondition holds. A plain note clears nothing, since it may as well say that the push carries
-it. A clearing note stands until it is replaced, the entry is amended, or a commit touches a file
-the entry names. The wrap-up clears an entry, and the run-slice session on the operator's answer;
-the driver holds the delivery on what is left ([run-loop.md](run-loop.md) § After the last phase).
+it. The wrap-up clears an entry, and the run-slice session on the operator's answer. Either note
+stands until it is replaced or the entry is amended, and the wrap-up's until a commit touches a
+file the entry's author names in it, too. A note `--unsettled push` or `--unsettled test` is the
+wrap-up's on an entry that is not one to fix first: an unpushed commit holds what the push must not
+carry, and none after it takes that out, or the slice falls short of a criterion worded right, which
+the test phase fails. It clears nothing, and decides what the operator is recommended. The driver
+holds the delivery on what is left ([run-loop.md](run-loop.md) § After the last phase, *The hold*).
 
 **An action's check.** An action whose being done shows in the tree or the pod says so as a fact
 (`--check`, repeated for each): `env <NAME>` set in the pod
@@ -251,7 +255,8 @@ environment, which may not be the one that runs the slice; `manual` where no che
 from: `.` for that repo, `../<Repo>` for one beside it, as in `file ../PilotApp:package.json`. A
 bare `PilotApp` would be a directory inside the run's own repo, where the check could never hold.
 An action owed before the run carries one, which the run loop evaluates before it starts
-([run-loop.md](run-loop.md) § Protocol invariants). Its words call the environment it changes
+([run-loop.md](run-loop.md) § Protocol invariants); that of one owed before the push or the test
+phase it evaluates at the hold. Its words call the environment it changes
 the run's environment, never by an id: the planning environment's may not be the one that runs
 the slice (Ansible slice 066's A1 named the plan loop's for the run's restart). One that asks for an answer back names the
 answers (`--option`).
@@ -423,12 +428,13 @@ invariants).
   plan-writer ([plan-template.md](plan-template.md) § verification.json). Each is entered once: the
   push check notes the seeded hold entry instead of writing its own.
 - **code-writer** — anything out of the phase's scope it noticed; events in its session; a
-  `note` naming the commit on an entry the phase's commit resolved.
+  `note` naming the commit on an entry the phase's commit resolved — in a phase that runs after
+  the wrap-up a strike, since nobody else is left to make it.
 - **code-reviewer** (the slice review) — its advisory findings, each as an entry of the kind it
   is; the review file keeps the full finding and stays the evidence trail. An entry may state its
   fix — the fix label asks for it; "describe the problem, never the fix" governs review files, not
-  the report. The same `note` as the writer's, on an entry the slice's diff resolved that no
-  writer noted.
+  the report. The same `note` as the writer's, or strike, on an entry the slice's diff resolved
+  that no writer noted.
 - **test-agent** — below-bar findings; live-check events — what its pass met that an uneventful
   one would not have, never the record of a round that passed.
 - **doc-writer** — doc debt, every claim it could not verify among it; a strike on an entry its
@@ -442,8 +448,9 @@ invariants).
   ones it funded — and every stop of the run (entered by the
   resume that follows it) each become an event, as does each `## Driver rulings` bullet, once, the
   first time it takes effect ([run-loop.md](run-loop.md)), and a scratch clone the driver left for a
-  `github:` Target. Two are defects, each a suite's, with labels the driver fixes and a `card:`
-  proposal: a red of the full test run the driver noted, older than the slice or placed nowhere
+  `github:` Target. Three are defects, each a suite's, with labels the driver fixes and a `card:`
+  proposal: a red of the full test run the driver noted, older than the slice or placed nowhere, a
+  red the wrap-up's gate met that is neither its commits' nor another phase's
   ([run-loop.md](run-loop.md) § After the last phase), and a phase gate's red older than the
   phase (§ The per-phase round there). One is a decision, with labels the
   driver fixes, its two options and the one it recommends: a file the run's split phases left
@@ -456,7 +463,8 @@ invariants).
   rounds, doc phase outcome); `/dev:run-slice` renders again once the slice is closed, with the
   brief's `step` (`render --step`).
 - **the wrap-up** — strikes for what it fixed, for what the run resolved already and for
-  duplicates, clearing notes on what is owed before the push and the test phase, corrected
+  duplicates, a clearing note, or one that says why not, on what is owed before the push and the
+  test phase, corrected
   labels, card requests, the proposal of a risk that has none, and what it left
   ([below](#the-wrap-up)).
 - **the run's continuation** — what Pilot's answers say (`absorb`), what the fixes pass makes
@@ -491,9 +499,10 @@ that ruling.
 | it finds | it writes |
 |---|---|
 | an entry a later phase resolved or absorbed, or a duplicate, wherever the table sent it | a strike naming the phase and its commit, or the entry that stays |
-| an entry owed before the push: what it describes would go out | the fix within its bar and a strike naming the commit; beyond its bar a note that says so, and the driver holds the push ([run-loop.md](run-loop.md) § After the last phase, *The hold*) |
+| an entry owed before the push: what it describes would go out | the fix within its bar and a strike naming the commit; beyond its bar a note that says so, and where an unpushed commit holds it one `--unsettled push`: the driver holds the push ([run-loop.md](run-loop.md) § After the last phase, *The hold*) |
 | an entry owed before the push that the push does not carry, or a precondition of the test phase that holds | a note that clears it (`note --clears`), saying what it read |
 | an entry that says a criterion is worded wrong, and the plan and its rulings say so too | the criterion reworded to what they require, no further, and a strike naming the commit |
+| such an entry, and the criterion is worded right and the slice falls short of it | a note `--unsettled test` that says what falls short |
 | a dated note says the run fixed the entry, and the commit is there | a strike naming that commit |
 | the change is within its bar | every suite searched first for the tests that pin the behaviour the entry calls wrong; the edit, with a test whose only role is to inject the fault it removes changed in its commit to inject another of the same kind; the gate, one commit for the entry, a strike naming it — but where a test states the old behaviour as wanted, the fix is beyond its bar: a card request or a note naming the test, with no edit and no gate |
 | the label said one edit and the code says otherwise | the label corrected, with a note of what it found (`relabel`) |
@@ -521,7 +530,8 @@ findings only ([run-loop.md](run-loop.md)). Its assurance is its bar, the gate, 
 per entry — each can be read and taken back on its own.
 
 **Two dispatches.** The driver dispatches it once the slice review is over, before the docs are
-written and anything is pushed, and lands what it committed; it never fails a run
+written and anything is pushed, and lands what it committed; it never fails a run, and what it
+signed in the store is taken back where its landing is left out
 ([run-loop.md](run-loop.md) § After the last phase). What the doc-writer and the test agent enter
 after it, and an entry it did not reach, comes to the operator in the document, said as what
 it is — an entry nobody looked at. Where its landing was left out over commits it had made, the

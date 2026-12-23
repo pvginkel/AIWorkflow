@@ -12,9 +12,10 @@ anything goes out, and stops the run on what is still owed: the operator's
 question, or the operator's action
 (${CLAUDE_PLUGIN_ROOT}/docs/run-loop.md § After the last phase, *The hold*).
 
-A clearing note is about the code as it stood. `owed_cleared` in state.json
-keeps, for each one, where every code repo's base was when the driver first
-saw it, and a file the entry names that has changed since ends it.
+The wrap-up's clearing note is about the code as it stood. `owed_cleared` in
+state.json keeps, for each one, where every code repo's base was when the
+driver first saw it, and a file the entry names that has changed since ends
+it. A note the session wrote is the operator's answer, and stands.
 
 Everything here takes the `RunLoop` it works for as `loop`, and reaches the
 driver through its methods alone (loop_errors.py says why). Stdlib only.
@@ -37,6 +38,7 @@ from close_out import (
     owed_before_test,
     record_path,
     standing_clear,
+    standing_unsettled,
     strike_entry,
 )
 from loop_errors import Bailout
@@ -70,7 +72,10 @@ def moved(loop, entry: dict, before: str, note: dict) -> list[str]:
     each. The trees are compared, not the commits listed, so a rebase onto
     origin moves nothing but what origin's commits did; a file renamed counts
     under its old name too. A repo the slice came to after the note is held
-    against the commit before the slice."""
+    against the commit before the slice. None for a note the wrap-up did not
+    write: the operator's word is about the entry, not about a tree."""
+    if not _WRAP_UP_BY_RE.match(note["by"]):
+        return []
     then = _seen_at(loop, entry, before, note)
     out = []
     for key, now in _bases(loop).items():
@@ -99,9 +104,9 @@ def _still_owed(loop) -> list[tuple[dict, dict[str, list[str]]]]:
 
 
 def stamp(loop) -> None:
-    """Where the bases stand under each clearing note not seen before: the
-    wrap-up's, once it has landed, and at a resume the one an answer was
-    written as. Never a failure; the hold reads the report again."""
+    """Where the bases stand under each clearing note of the wrap-up's not seen
+    before: once it has landed, and at a resume where the run died in between.
+    Never a failure; the hold reads the report again."""
     try:
         _still_owed(loop)
     except Exception as e:
@@ -110,16 +115,18 @@ def stamp(loop) -> None:
 
 
 def strike_met(loop) -> None:
-    """The test phase over: each precondition of it that was noted as met,
-    struck, since what it was owed for has run on it. Left open, it would
+    """The test phase over: each precondition of it that the wrap-up noted as
+    met, struck, since what it was owed for has run on it. Left open, it would
     come to the operator as something still to do: SonosController slice
     002's A1, "Put the Garage at the first or last track of its queue,
-    stopped", did after a suite had passed on it (AIWF-244). Never a
-    failure."""
+    stopped", did after a suite had passed on it (AIWF-244). One the operator
+    went on without was cleared by the session: nobody did it, so it stays
+    open. Never a failure."""
     try:
         for entry, _ in owed_before_test(loop.slice_dir, lambda e, note: True):
             note = standing_clear(entry, TEST)
-            if entry.get("kind") != "action" or note is None:
+            if (entry.get("kind") != "action" or note is None
+                    or not _WRAP_UP_BY_RE.match(note["by"])):
                 continue
             said = " ".join(" ".join(note["text"]).split()).rstrip(".")
             strike_entry(loop.slice_dir, entry["id"],
@@ -135,19 +142,14 @@ def strike_met(loop) -> None:
 
 def hold(loop) -> None:
     """Stop the run (`owed_hold`, exit 4) where an entry is still owed, one
-    ask each; pass where none is. The resume reads the report again, so the
-    answer is what was written there: a strike or a clearing note.
-
-    Not asked while a test session a crash interrupted waits to be
-    reattached: what it owed was held before it started. A report that cannot
-    be read stops the run too, since nobody could say what it owes."""
-    pending = loop._pending_reattach("test-agent", None)
-    if pending and pending.get("session"):
-        return
+    ask each; pass where none is. An action whose checks hold is struck here
+    and asks nothing. The resume reads the report again, so the answer is what
+    was written there: a strike or a clearing note. A report that cannot be
+    read stops the run too, since nobody could say what it owes."""
     loop.state["run_phase"] = "delivery"
     loop._save_state()
     try:
-        owed = _still_owed(loop)
+        owed, failed = _unmet(loop, _still_owed(loop))
     except ReportError as e:
         raise Bailout(
             "protocol_failure",
@@ -170,10 +172,33 @@ def hold(loop) -> None:
                 "cleared:\n" + "\n".join(
                     f"- {entry['id']} — {_told(entry)['headline']}: "
                     + "; ".join([*(_marked(entry, rs) for rs in why.values()),
+                                 *failed.get(entry["id"], ()),
                                  _standing(loop, entry, _first(why))[0]])
                     for entry, why in owed),
-        asks=[_ask(loop, entry, why) for entry, why in owed],
+        asks=[_ask(loop, entry, why, failed.get(entry["id"], ()))
+              for entry, why in owed],
         attach=[record.name] if record.exists() else [])
+
+
+def _unmet(loop, owed: list) -> tuple[list, dict[str, list[str]]]:
+    """`owed` without the actions whose checks all hold, each struck as the
+    driver strikes one before the run, and per action left what its checks
+    that do not hold showed."""
+    left, failed = [], {}
+    for entry, why in owed:
+        results = (loop._check_results(entry.get("check"))
+                   if entry.get("kind") == "action" else [])
+        if results and all(holds for _, holds, _ in results):
+            checked = "; ".join(check for check, _, _ in results)
+            strike_entry(loop.slice_dir, entry["id"],
+                         f"its checks hold: {checked}", by="the run loop")
+            loop.log(f"[hold] {entry['id']} struck: its checks hold "
+                     f"({checked})")
+            continue
+        failed[entry["id"]] = [f"`{check}`: {shown}"
+                               for check, holds, shown in results if not holds]
+        left.append((entry, why))
+    return left, failed
 
 
 def _told(entry: dict) -> dict:
@@ -206,8 +231,31 @@ def _marked(entry: dict, reasons: list[str]) -> str:
 
 def _standing(loop, entry: dict, before: str) -> tuple[str, str]:
     """Why nothing settled the entry before `before`: in a clause, and as the
-    ask tells it, with what was written on it. What ended the note that
-    cleared it, that it came after the wrap-up, or what became of that."""
+    ask tells it, with what was last written on it (`_became`, `_later`)."""
+    clause, told = _became(loop, entry, before)
+    last = _later(entry)
+    return clause, told if last is None else (
+        f"{told}\n\nThe last note on it, by {last['by']}, said:\n\n"
+        + _quote(last["text"]))
+
+
+def _later(entry: dict) -> dict | None:
+    """The last note somebody wrote on the entry, where that is not the
+    wrap-up's and nothing settled or put the entry back since: a phase's says
+    at times that it fixed it, and the wrap-up is over by then."""
+    for note in reversed(entry["notes"]):
+        if (note.get("clears") or note.get("unsettled")
+                or note.get("history") == DROPPED):
+            return None
+        if not note.get("history") and not note.get("relabel"):
+            return None if _WRAP_UP_BY_RE.match(note["by"]) else note
+    return None
+
+
+def _became(loop, entry: dict, before: str) -> tuple[str, str]:
+    """What the wrap-up made of the entry, as `_standing` tells it: what ended
+    the note that cleared it, why it left the entry unsettled, that the entry
+    came after it, or that it was left out."""
     action = entry.get("kind") == "action"
     met = "noted as met" if action else "noted as holding nothing up"
     note = standing_clear(entry, before)
@@ -218,14 +266,20 @@ def _standing(loop, entry: dict, before: str) -> tuple[str, str]:
                         "files it names have")
                      + f" changed since: {_join(files)}",
                      "The note", note["text"])
+    note = standing_unsettled(entry, before)
+    if note is not None and not note.get("history"):
+        return _tell("the wrap-up left it unsettled", "It", note["text"])
     note = next((n for n in reversed(entry["notes"])
                  if n.get("clears") == before and not n.get("history")), None)
     if note is not None:
         return _tell(f"it was {met}, but amended after that", "The note",
                      note["text"])
     wrap_up = loop.state.get("wrap_up") or {}
-    # One left out before it had a store to go back to never had its list.
     left_out = wrap_up.get("outcome") == "left_out"
+    mark = (entry.get("wrap_up") or {}).get("outcome")
+    if _later(entry) and not mark and not left_out:
+        return _tell(f"it is neither struck nor {met}")
+    # One left out before it had a store to go back to never had its list.
     if entry["id"] not in (wrap_up.get("entries") or ()) \
             and (wrap_up.get("store") or not left_out):
         return _tell("it came up after the wrap-up's work list was made, so "
@@ -242,10 +296,10 @@ def _standing(loop, entry: dict, before: str) -> tuple[str, str]:
         note = next((n for n in reversed(entry["notes"])
                      if n.get("history") == DROPPED), None)
         return clause, _kept(_prose(note["text"])) if note else told
-    asked = {"card": "a card", "word": "your word on an edit"}.get(
-        (entry.get("wrap_up") or {}).get("outcome"))
+    asked = {"card": "a card", "word": "your word on an edit"}.get(mark)
     return _tell(f"the wrap-up asked for {asked} in place of settling it"
                  if asked else
+                 "the wrap-up looked at it and left it as it was" if mark else
                  "the wrap-up did not note it as met" if action else
                  "the wrap-up neither fixed it nor noted why it holds nothing "
                  "up", "It", _wrote(entry))
@@ -286,13 +340,17 @@ def _kept(text: str) -> str:
 
 # -- its ask -------------------------------------------------------------------
 
-def _ask(loop, entry: dict, why: dict) -> dict:
+def _ask(loop, entry: dict, why: dict, failed: list | tuple = ()) -> dict:
     """The entry's ask, under its own id: an `action` where it is the
-    operator's to do, else a decision. The recommendation opens it, then why
-    the slice waits on it and what became of it, then the entry as the
-    close-out document tells it."""
+    operator's to do, `failed` what its checks showed, else a decision. The
+    recommendation opens it, then why the slice waits on it and what became
+    of it, then the entry as the close-out document tells it. For an entry the
+    wrap-up says is not one to fix first (`standing_unsettled`) it is another
+    recommendation."""
     _, standing = _standing(loop, entry, _first(why))
+    unsettled = standing_unsettled(entry, _first(why)) is not None
     headline = _told(entry)["headline"]
+    fix = None      # the answer under which one of its own options is picked
     if entry.get("kind") == "action":
         waits = [name for before, name in ((PUSH, "its push"),
                                            (TEST, "its test phase"))
@@ -303,35 +361,59 @@ def _ask(loop, entry: dict, why: dict) -> dict:
         parts = ["Do this before the slice goes out: "
                  f"{_join(waits)} {'wait' if len(waits) > 1 else 'waits'} "
                  f"for it. {standing}"]
+        if failed:
+            parts.append("**Not met yet.** The run checks it again when it "
+                         "resumes:\n\n"
+                         + "\n".join(f"- {line}" for line in failed))
     elif PUSH in why:
-        ask = {"kind": "decision",
-               "headline": f"Fix before the push, or push with it: {headline}",
-               "options": [
-                   {"label": "Fix it first",
-                    "line": "Its phase is gated and reviewed, and the docs "
-                            "run again after it."},
-                   {"label": "Go on",
-                    "line": "The push goes out with this as it stands, on "
-                            "your word."},
-                   {"label": "Stop the slice",
-                    "line": "The run stays stopped here."}],
-               "recommend": "Fix it first"}
         # The push sends every commit, and nothing takes one out of the base.
-        parts = ["I recommend fixing it before the push: what a push has sent "
-                 "out cannot be taken back, and the fix is one more phase. A "
-                 "secret or an address that a commit holds goes out with that "
-                 "commit, whatever a later phase changes: for one, stop the "
-                 "slice.",
-                 f"The push waits on it: {_marked(entry, why[PUSH])}. {standing}"]
+        go_on = {"label": "Go on",
+                 "line": "The push goes out with this as it stands, on your "
+                         "word."}
+        if unsettled:
+            ask = {"kind": "decision",
+                   "headline": f"Stop the slice, or push with it: {headline}",
+                   "options": [
+                       {"label": "Stop the slice",
+                        "line": "The run stays stopped. Take it out of the "
+                                "base branch's unpushed commits by hand, then "
+                                "start the slice again."},
+                       go_on],
+                   "recommend": "Stop the slice"}
+            parts = ["I recommend stopping the slice: a commit that is not "
+                     "pushed yet holds this, the push sends every commit, and "
+                     "no phase takes it out of one. What a push has sent out "
+                     "cannot be taken back."]
+        else:
+            fix = "Fix it first"
+            ask = {"kind": "decision",
+                   "headline": "Fix before the push, or push with it: "
+                               f"{headline}",
+                   "options": [
+                       {"label": fix,
+                        "line": "Its phase is gated and reviewed, and the docs "
+                                "run again after it."},
+                       go_on,
+                       {"label": "Stop the slice",
+                        "line": "The run stays stopped here."}],
+                   "recommend": fix}
+            parts = ["I recommend fixing it before the push: what a push has "
+                     "sent out cannot be taken back, and the fix is one more "
+                     "phase. A secret or an address that a commit holds goes "
+                     "out with that commit, whatever a later phase changes: "
+                     "for one, stop the slice."]
+        parts.append(
+            f"The push waits on it: {_marked(entry, why[PUSH])}. {standing}")
         if TEST in why:
             parts.append(f"The test phase waits on it too: "
                          f"{_marked(entry, why[TEST])}. Your answer settles both.")
     else:
+        fix = "Reword it"
         ask = {"kind": "decision",
                "headline": f"Reword a criterion, or check it as it is: "
                            f"{headline}",
                "options": [
-                   {"label": "Reword it",
+                   {"label": fix,
                     "line": "It is reworded to what the plan and its rulings "
                             "require and no further, and the test phase "
                             "checks that."},
@@ -340,10 +422,13 @@ def _ask(loop, entry: dict, why: dict) -> dict:
                             "slice falls short of comes back as a phase."},
                    {"label": "Stop the slice",
                     "line": "The run stays stopped here."}],
-               "recommend": "Reword it"}
-        # The wrap-up leaves a criterion that is worded right, and that the
-        # slice falls short of, with a note that says so.
-        parts = ["I recommend rewording it"
+               "recommend": "Go on" if unsettled else fix}
+        # A plain note of the wrap-up's can say that the slice falls short too.
+        parts = ["I recommend going on: the criterion is worded right, and "
+                 "the slice falls short of it. The test phase fails it as it "
+                 "is worded, and what is missing comes back as a phase."
+                 if unsettled else
+                 "I recommend rewording it"
                  + (", unless what the wrap-up said of it shows that the "
                     "slice falls short of it" if _wrote(entry) else "")
                  + ": the test phase checks each criterion as it is worded, "
@@ -352,7 +437,9 @@ def _ask(loop, entry: dict, why: dict) -> dict:
     if ask["kind"] == "decision":
         own = _option_lines(entry)
         if own:
-            parts.append("**Its own options:**\n\n" + "\n".join(own))
+            parts.append("**Its own options"
+                         + (f"**, one of which an answer of `{fix}` may name:"
+                            if fix else ":**") + "\n\n" + "\n".join(own))
         if entry.get("proposal"):
             parts.append(f"**Proposal:** {entry['proposal']}")
     return {**ask, "id": entry["id"],

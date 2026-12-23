@@ -36,8 +36,10 @@ the agents and the skills:
                changed nothing — refused on an entry marked a card request,
                whose mark is `propose --card`; `--clears push|test` says
                that the entry holds the push, or the test phase, up no
-               longer, for the reason the note gives — refused on a struck
-               entry, on one not owed before that, and beside the other two.
+               longer, for the reason the note gives, and `--unsettled
+               push|test` that it does and is not one to fix first — each
+               refused on a struck entry, on one not owed before that, and
+               beside the others.
   strike       strike one entry, with the reason and the commit; a second
                strike replaces the first, kept as a note.
   amend        correct a live entry: each field given replaces the entry's,
@@ -143,7 +145,8 @@ policy is the operator's and lives here only. So does what is owed before
 the push (`owed_before_push()`: a live entry due before it, or in a
 sensitive area) and before the test phase (`owed_before_test()`: one due
 before it). An entry leaves either list struck, or on a note that clears it
-(`note --clears`) until an amendment ends that (`standing_clear()`). The
+(`note --clears`) until an amendment ends that (`standing_clear()`); a note
+`--unsettled` leaves it there (`standing_unsettled()`). The
 work list hands both to the wrap-up, and the run loop holds the delivery on
 what is left; whether a commit since the note touched a file the entry names
 (`names_file()`) is the loop's to say, since the store has no git.
@@ -234,6 +237,11 @@ DISPATCH_RELABEL = """ `relabel <id> --by <who> --note
 <what you found>` corrects an entry's labels where you can show they are
 wrong, whoever appended it: the tool routes an entry from its labels,
 never from a note;"""
+# What it closes on for a phase's roles once the wrap-up, which strikes what the phases
+# before it resolved, has run: who strikes what is in their definitions.
+DISPATCH_WRAPPED = """
+The slice's wrap-up is over: an entry a phase resolves is struck by that phase's own
+roles."""
 
 # -- the vocabulary (close-out.md § The labels) -------------------------------
 
@@ -395,7 +403,8 @@ PROPOSAL_HELP = "what you would do about it and why, in a sentence or two"
 # the driver, and the document never shows it.
 DUES = asks.DUES
 # The dues that hold the delivery until the entry is struck or cleared, and
-# so what a note can clear an entry for (`note --clears`).
+# so what a note can clear an entry for (`note --clears`), or leave it
+# unsettled for (`note --unsettled`).
 CLEARABLE = ("push", "test")
 
 HEADER_WIDTH = 96
@@ -433,20 +442,22 @@ def slice_dir_of(arg: Path | str) -> Path:
     return path.parent if path.suffix in (".md", ".json") else path
 
 
-def dispatch_line(report: Path | str, *, relabel: bool = False) -> str:
+def dispatch_line(report: Path | str, *, relabel: bool = False,
+                  wrapped: bool = False) -> str:
     """The report pointer a dispatch prompt carries — the path, the store,
     the tool, the labels each kind carries and how they pair, as
     `check_labels` holds them, and the arguments of three of the verbs it
     names, rendered from the parser; `amend`, whose other flags are
     `append`'s, is named with those of its own. With `relabel`, it offers
     `relabel` too, for an entry whose labels the role can show wrong, and
-    gives its arguments."""
+    gives its arguments; with `wrapped`, it says that the wrap-up is over."""
     verbs = ("append", "note", "strike") + (("relabel",) if relabel else ())
     return DISPATCH_LINE.format(report=report, store=STORE_NAME, tool=TOOL_PATH,
                                 relabel_line=DISPATCH_RELABEL if relabel else "",
                                 kind_labels=kind_labels_text(),
                                 label_pairing=LABEL_PAIRING,
-                                verb_usage=verb_usage(*verbs))
+                                verb_usage=verb_usage(*verbs)
+                                ) + (DISPATCH_WRAPPED if wrapped else "")
 
 
 def _collapse(text: str | None) -> str:
@@ -938,14 +949,19 @@ def has_live_entries(slice_dir: Path | str) -> bool:
 
 def add_note(slice_dir: Path | str, eid: str, by: str, text: str,
              date: str | None = None, relabel: dict | None = None,
-             clears: str | None = None) -> str:
+             clears: str | None = None, unsettled: str | None = None) -> str:
     """Add `{by, date, text}` to an entry's notes — struck or not. With
     `clears`, one of CLEARABLE, the note says that the entry holds the push,
     or the test phase, up no longer, for the reason in its text: an explicit
     mark, since a plain note may well say that the push carries what the
-    entry describes. Refused on a struck entry and on one that is not owed
-    before that; one cleared already takes another. Returns the paragraph as
-    the report shows it."""
+    entry describes. With `unsettled`, one of them too, it says that the
+    entry does, and is not one to fix first: a commit of the slice holds what
+    the push must not carry, which none after it takes out, or the slice falls
+    short of a criterion worded right, which the test phase fails. Either is
+    refused on a struck
+    entry and on one that is not owed before that, the second on an action
+    too, which is the operator's to do; the last one counts. Returns the
+    paragraph as the report shows it."""
     lines = _lines(text.strip())
     if not lines:
         raise ReportError("a note needs text")
@@ -956,30 +972,37 @@ def add_note(slice_dir: Path | str, eid: str, by: str, text: str,
     note = {"by": who, "date": day, "text": lines}
     if relabel:
         note["relabel"] = relabel
-    if clears is not None:
-        if clears not in CLEARABLE:
-            raise ReportError(f"a note clears an entry for {' or '.join(CLEARABLE)}, "
-                              f"not {clears!r}")
-        note["clears"] = clears
+    marks = {key: before for key, before in (("clears", clears), ("unsettled", unsettled))
+             if before is not None}
+    if len(marks) > 1:
+        raise ReportError("a note clears an entry or leaves it unsettled, never both")
+    for key, before in marks.items():
+        if before not in CLEARABLE:
+            says = "clears an entry" if key == "clears" else "leaves an entry unsettled"
+            raise ReportError(f"a note {says} for {' or '.join(CLEARABLE)}, not {before!r}")
+    note.update(marks)
     with _writing(slice_dir) as store:
         entry = _find(store, eid)
-        if clears:
-            _check_clears(entry, clears, slice_dir)
+        for key, before in marks.items():
+            _check_owed(entry, before, f"--{key}", slice_dir)
+        if unsettled and entry.get("kind") == "action":
+            raise ReportError(f"{entry['id']} is an action, the operator's to do: say what "
+                              "you read in a note without --unsettled")
         entry["notes"].append(note)
     return _note_text(note)
 
 
-def _check_clears(entry: dict, clears: str, slice_dir: Path | str) -> None:
-    """Refuse to clear an entry that holds nothing up before `clears`: a
-    struck one, or one not owed before it."""
+def _check_owed(entry: dict, before: str, flag: str, slice_dir: Path | str) -> None:
+    """Refuse the note `flag` makes on an entry that holds nothing up before
+    `before`: a struck one, or one not owed before it."""
     if entry.get("strike"):
         raise ReportError(f"{entry['id']} is struck, so it holds nothing up — a note "
-                          "without --clears adds to it")
-    if not _owing(slice_dir, clears)(entry):
+                          f"without {flag} adds to it")
+    if not _owing(slice_dir, before)(entry):
         what = ("not due before it, nor a fix in a sensitive area of a repository the "
-                "slice touched" if clears == "push" else "not due before it")
-        raise ReportError(f"{entry['id']} is not owed before the {clears} ({what}), so "
-                          "there is nothing to clear — write the note without --clears")
+                "slice touched" if before == "push" else "not due before it")
+        raise ReportError(f"{entry['id']} is not owed before the {before} ({what}), so "
+                          f"there is nothing to settle — write the note without {flag}")
 
 
 def _spans(old: str, text: str) -> list[tuple[int, int]]:
@@ -1004,8 +1027,9 @@ def replace_note(slice_dir: Path | str, eid: str, by: str, text: str, passage: s
     replaced it, over its old text; the new note stands last, where it was
     written. Only a note someone wrote is replaced: a history note and a
     relabel's are the tool's own record. A clearing note replaced clears
-    nothing any more. Refused where no such note holds the passage or
-    several do, and where the note says that already."""
+    nothing any more, nor does an unsettling one count. Refused where no such
+    note holds the passage or several do, and where the note says that
+    already."""
     lines = _lines(text.strip())
     if not lines:
         raise ReportError("a note needs text")
@@ -1035,6 +1059,7 @@ def replace_note(slice_dir: Path | str, eid: str, by: str, text: str, passage: s
         old["text"] = [f"note replaced by {who}, {day} — was: {was[0]}", *was[1:]]
         old["history"] = "note"
         old.pop("clears", None)
+        old.pop("unsettled", None)
         note = {"by": who, "date": day, "text": lines}
         entry["notes"].append(note)
     return _note_text(note)
@@ -1229,6 +1254,7 @@ def _amended(entry: dict, slice_dir: Path | str, headline: str | None,
                           "experiences, or none")
     if proposal is not None:
         new["proposal"] = _collapse(proposal) or None
+        new.pop("proposal_by", None)
     if provenance is not None:
         new["evidence"], new["author"] = _split_provenance(provenance)
     if severity is not None:
@@ -1432,13 +1458,15 @@ def _proposal_note(who: str, day: str, old: str) -> dict:
 
 
 def _set_proposal(entry: dict, who: str, day: str, text: str) -> None:
-    """Give the entry `text` as its proposal; one it already had, and that
-    says something else, stays as a history note signed by whoever replaced
-    it."""
+    """Give the entry `text` as its proposal, `who`'s; one it already had, and
+    that says something else, stays as a history note signed by whoever
+    replaced it. The same words again stay whose they were."""
     old = entry.get("proposal")
     if old and old != text:
         entry["notes"].append(_proposal_note(who, day, old))
     entry.pop("proposed", None)
+    if old != text:
+        entry["proposal_by"] = who
     entry["proposal"] = text
 
 
@@ -1613,7 +1641,7 @@ _MARK_DID = {"left": "looked at it", "card": "asked for a card",
 
 def _wrap_up_did(before: dict, after: dict) -> tuple[list[str], list[list[str]], bool]:
     """What the wrap-up did on an entry, read off the entry as it left it
-    (`after`) against the entry as it stood before it (`before`): (what it
+    (`after`) against the entry without what it wrote (`before`): (what it
     did, each in a few words; what it wrote, the strike's reason, its mark's
     text or its note, each as lines; whether it names a commit)."""
     did: list[str] = []
@@ -1637,12 +1665,14 @@ def _wrap_up_did(before: dict, after: dict) -> tuple[list[str], list[list[str]],
         did.append(_MARK_DID.get(mark.get("outcome"), _MARK_DID["left"]))
         if mark.get("text"):
             words.append(list(mark["text"]))
-    for note in (after.get("notes") or [])[len(before.get("notes") or []):]:
+    held = before.get("notes") or []
+    for note in (n for n in after.get("notes") or [] if n not in held):
         if note.get("relabel"):
             did.append(f"relabelled it ({_changes_text(note['relabel'])})")
         elif not note.get("history") and note.get("text"):
             did.append(f"cleared it for the {note['clears']}" if note.get("clears")
-                       else "added a note")
+                       else f"left it unsettled for the {note['unsettled']}"
+                       if note.get("unsettled") else "added a note")
             words.append(list(note["text"]))
         elif note.get("history") == "amend" and "amended it" not in did:
             did.append("amended it")
@@ -1661,7 +1691,9 @@ def wrap_up_dropped(slice_dir: Path | str, ids: list[str], left: dict, reason: s
     it was left out of the landing: what it did there, read off `left`, the
     store as it left it, against the store now, taken back to where it
     stood before it; why it was left out (`reason`); and, where it fixed
-    the entry in a commit, that the commit stays on `branch`, unmerged.
+    the entry in a commit, that the commit stays on `branch`, unmerged. An
+    entry it left `unsettled` stays so: what it read is about the slice's
+    commits, which stand, and not about its own.
     The run loop's, after it takes the store back. The note is a history
     note (`DROPPED`), so it is nobody's finding, and the document's section
     opens with it in place of the lead that says no wrap-up reached the
@@ -1695,8 +1727,11 @@ def wrap_up_dropped(slice_dir: Path | str, ids: list[str], left: dict, reason: s
             else:
                 text = ["The wrap-up left no mark on this entry before it was left out "
                         f"of the landing: {reason}"]
+            unsettled = next((before for before in CLEARABLE
+                              if standing_unsettled(after[eid], before)), None)
             entry["notes"].append({"by": "the run loop", "date": day, "text": text,
-                                   "history": DROPPED, "reached": bool(did)})
+                                   "history": DROPPED, "reached": bool(did),
+                                   **({"unsettled": unsettled} if unsettled else {})})
             noted.append(eid)
     return noted
 
@@ -2232,8 +2267,8 @@ def set_left_out(slice_dir: Path | str, eid: str, record: dict) -> None:
 # strike, that a landing of its left-out work brings back — on an entry
 # nobody has ruled on since; on one ruled since, the restatement alone.
 _RESTORED = ("headline", "body", "consequence", "evidence", "author", "grade", "kind",
-             "labels", "proposal", "restated", "wrap_up", "options", "recommend",
-             "check", "due")
+             "labels", "proposal", "proposal_by", "restated", "wrap_up", "options",
+             "recommend", "check", "due")
 
 
 def _remapped(commit: str | None, remap: dict[str, str]) -> str | None:
@@ -2252,8 +2287,9 @@ def restore_wrap_up_writes(slice_dir: Path | str, before: dict, left: dict,
                            date: str | None = None) -> list[str]:
     """Bring back what a left-out wrap-up wrote to the store, once its
     branches landed in the fixes pass: every entry `left` (the
-    store as it left it) holds otherwise than `before` (the store before
-    it). On an entry nobody has ruled on since, its restatement, labels,
+    store as it left it) holds otherwise than `before` (the store without
+    what it wrote, which holds what others wrote beside it). On an entry
+    nobody has ruled on since, its restatement, labels,
     proposal, mark, amended fields and notes return, and its strike, its
     commit remapped to the commit the landing made of it (`remap`). The
     operator's rulings stand: nothing absorbed is overwritten, and an
@@ -2297,10 +2333,12 @@ def restore_wrap_up_writes(slice_dir: Path | str, before: dict, left: dict,
                     cur[key] = copy.deepcopy(after.get(key))
             prior, left_notes = old.get("notes") or [], after.get("notes") or []
             for i, (note, then) in enumerate(zip(prior, left_notes, strict=False)):
-                if note != then and cur["notes"][i:i + 1] == [note]:
+                if then.get("history") == "note" and note not in left_notes \
+                        and cur["notes"][i:i + 1] == [note]:
                     # a note it replaced, a history note in its place
                     cur["notes"][i] = copy.deepcopy(then)
-            cur["notes"].extend(copy.deepcopy(left_notes[len(prior):]))
+            cur["notes"] += [copy.deepcopy(note) for note in left_notes
+                             if note not in prior and note not in cur["notes"]]
             text = [f"What the wrap-up wrote on this entry is back, now that {landed}."]
             strike = after.get("strike")
             if strike and strike != old.get("strike"):
@@ -3255,17 +3293,32 @@ def report_section(key: str) -> str:
 _CRITERION_RE = re.compile(r"\bV(\d+)\b")
 
 
-def standing_clear(entry: dict, before: str) -> dict | None:
-    """The note that clears the entry for the push, or for the test phase
-    (`before`, one of CLEARABLE): the last one, unless the entry was amended
-    since, as what it cleared is then not what the entry says. None without
-    one; a note replaced is history and clears nothing."""
+def _standing(entry: dict, before: str, key: str) -> dict | None:
+    """The last note that settled the entry one way or the other for
+    `before`, one of CLEARABLE, where that way is `key`, `clears` or
+    `unsettled` — unless the entry was amended since, as what the note is
+    about is then not what the entry says. A note replaced is history and
+    says nothing; the run loop's, that the wrap-up was left out, says what
+    the wrap-up's own did."""
     for note in reversed(entry.get("notes") or []):
         if note.get("history") == "amend":
             return None
-        if note.get("clears") == before and not note.get("history"):
-            return note
+        if note.get("history") in (None, DROPPED) and before in (
+                note.get("clears"), note.get("unsettled")):
+            return note if note.get(key) == before else None
     return None
+
+
+def standing_clear(entry: dict, before: str) -> dict | None:
+    """The note that clears the entry for the push, or for the test phase
+    (`_standing`). None without one."""
+    return _standing(entry, before, "clears")
+
+
+def standing_unsettled(entry: dict, before: str) -> dict | None:
+    """The note that says the entry holds the push, or the test phase, up and
+    is not one to fix first (`_standing`). None without one."""
+    return _standing(entry, before, "unsettled")
 
 
 def _push_reasons(entry: dict, repos: set[str] | None) -> list[str]:
@@ -3349,13 +3402,14 @@ def owed_before_test(slice_dir: Path | str, touched: Touched | None = None
 def names_file(entry: dict, path: str, repo: str) -> bool:
     """Whether the entry's text names the repo-relative `path` of `repo`, its
     folder's name, as a file: by
-    its name where that has an extension, by the end of its path (`app/foo.py`
-    for `src/app/foo.py`), or by a longer path that holds the repo
-    (`Repo/src/app/foo.py`, an absolute one). Whatever stands round the name
-    — a line number, punctuation, backticks — is no part of it, and a
-    directory names no file in it. The text is the author's and the
-    restatement's, never a note's: a clearing note names files to say why
-    they hold nothing up."""
+    its name where that has an extension or a capital (`Jenkinsfile`), by the
+    end of its path (`app/foo.py` for `src/app/foo.py`), or by a longer path
+    that holds the repo (`Repo/src/app/foo.py`, an absolute one). Whatever
+    stands round the name — a line number, punctuation, backticks — is no part
+    of it, and a directory names no file in it. The text is the author's, and
+    what the wrap-up wrote is not read: its clearing note names files to say
+    why they hold nothing up, and its restatement and its proposal those that
+    a later fix would touch."""
     parts = [part for part in path.split("/") if part not in ("", ".")]
     if not parts:
         return False
@@ -3363,14 +3417,13 @@ def names_file(entry: dict, path: str, repo: str) -> bool:
     # Whole names only: `foo.py` is not in `barfoo.py`, `other/foo.py`,
     # `foo.pyi`, `foo.py.bak` or `foo.py/`.
     spelled = [rf"(?<![\w./~+-])(?:\./)?{re.escape(tail)}" for tail in tails
-               if "/" in tail or re.search(r"\.\w", tail)]
+               if "/" in tail or re.search(r"\.\w|[A-Z]", tail)]
     spelled.append(rf"(?<![\w.-]){re.escape(repo)}/{re.escape(tails[0])}")
     pattern = re.compile(rf"(?:{'|'.join(spelled)})(?![\w/]|[.-]\w)")
-    told = entry.get("restated") or {}
-    texts = [entry.get("proposal")]
-    for said in (entry, told):
-        texts += [said.get("headline"), *(said.get("body") or []),
-                  said.get("consequence"), _provenance(said)]
+    texts = [entry.get("headline"), *(entry.get("body") or []),
+             entry.get("consequence"), _provenance(entry)]
+    if not _WRAP_UP_BY_RE.match(entry.get("proposal_by") or ""):
+        texts.append(entry.get("proposal"))
     return any(pattern.search(text) for text in texts if text)
 
 
@@ -3624,11 +3677,15 @@ def _triage_words(entry: dict) -> str | None:
 
 
 def _note_lines(note: dict) -> list[str]:
-    """A note's text as it is shown: a clearing note opens with what it
-    clears."""
-    if not note.get("clears"):
+    """A note's text as it is shown: one that clears the entry, or leaves it
+    unsettled, opens with that."""
+    if note.get("clears"):
+        lead = f"clears it for the {note['clears']}"
+    elif note.get("unsettled") and not note.get("history"):
+        lead = f"leaves it unsettled for the {note['unsettled']}"
+    else:
         return note["text"]
-    return [f"clears it for the {note['clears']}: {note['text'][0]}", *note["text"][1:]]
+    return [f"{lead}: {note['text'][0]}", *note["text"][1:]]
 
 
 def _note_text(note: dict) -> str:
@@ -4838,6 +4895,12 @@ def build_parser() -> tuple[argparse.ArgumentParser,
                         "the entry holds the push, or the test phase, up no longer, for "
                         "the reason the note gives — a note of its own, without "
                         "--replaces or --left")
+    p.add_argument("--unsettled", choices=CLEARABLE, type=_label_value,
+                   help="the wrap-up: the entry holds that up, and is not one to fix "
+                        "first: a commit of the slice holds what the push must not carry, "
+                        "which none after it takes out, or the slice falls short of a "
+                        "criterion worded right, which the test phase fails — a note of "
+                        "its own, as --clears is")
     p.add_argument("--date", help="YYYY-MM-DD; today when omitted")
 
     p = verb("strike", "strike one entry, or replace its strike; prints its heading",
@@ -5255,17 +5318,26 @@ def _replace_citations(entry: dict, fields: dict) -> list[str]:
 
 def _note_cli(slice_dir: Path, args) -> str:
     text = _refuse_citations("the note", _stdin_or(args.text))
-    if args.clears and (args.left or args.replaces is not None):
+    flag = "--clears" if args.clears else "--unsettled" if args.unsettled else None
+    if flag and (args.left or args.replaces is not None):
         raise ReportError(
-            "--clears is a note of its own: write it without --left or --replaces. An "
+            f"{flag} is a note of its own: write it without --left or --replaces. An "
             "entry on the work list still gets its mark, in a call beside this one; a "
-            "clearing note already there needs no replacing, since the last one counts")
+            "clearing or an unsettling note already there needs no replacing, since the "
+            "last one counts")
     if args.left:
         return leave_entry(slice_dir, args.id, args.by, text, date=args.date)
     if args.replaces is not None:
         replace_note(slice_dir, args.id, args.by, text, args.replaces, date=args.date)
         return f"{args.id} noted, the note before it kept as history"
-    add_note(slice_dir, args.id, args.by, text, date=args.date, clears=args.clears)
+    add_note(slice_dir, args.id, args.by, text, date=args.date, clears=args.clears,
+             unsettled=args.unsettled)
+    if args.unsettled:
+        offer = ("to stop the slice, and offered no phase that fixes it"
+                 if args.unsettled == "push" else
+                 "to go on, for the test phase to fail the criterion")
+        return (f"{args.id} noted, unsettled for the {args.unsettled}: the operator is "
+                f"recommended {offer}")
     return f"{args.id} noted" + (f", cleared for the {args.clears}" if args.clears else "")
 
 

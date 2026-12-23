@@ -66,7 +66,8 @@ kc project lint        # cexec python uv run --with ruff ruff check .
   store, the policy tables that route an entry from its labels, the rendering; imported by both
   loops), `red_run.py` (the full test run after the phases, and the rules that route each red in
   it: the test-fixer, a red phase, a noted card, the operator's question), `owed.py` (the hold
-  before anything goes out, on what the close-out report still owes), `checks.py` (an
+  before anything goes out, on what the close-out report still owes), `take_back.py` (what a
+  wrap-up wrote in the store and `verification.json` taken back, others' writes kept), `checks.py` (an
   action's checks: the vocabulary the store holds a check to, and its
   evaluation, which the run loop runs on the actions owed before a run), `github_target.py`
   (the `github:` Target's scratch clone), `preflight.py`, `project_config.py` (the
