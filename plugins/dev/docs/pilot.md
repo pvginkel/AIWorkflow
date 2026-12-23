@@ -61,8 +61,17 @@ fresh clone, or an environment reset to that branch. The stage's later turns com
 the last turn left it, as above; the next stage has one made the same way. KubeCoder reads
 `.kubecoder/config.yaml` from that checkout as the environment starts. So an environment change
 the run needs — a secret, a tool, a port — reaches the run only from the default branch, and is
-pushed there before the run starts. Restarting the planning's own environment is never the route:
-the run does not run there.
+pushed there before the run starts. The planning runs in an environment made before that push, and
+its loop needs the tools, services, secrets and checkouts the change brings, so it asks for a
+restart of its own environment before it launches the loop.
+
+**A stage asks for a restart, and never runs one**, since a restart ends every session in the
+environment, its own among them. The ask is an `action` its turn ends on
+([plan-slice](../skills/plan-slice/SKILL.md) § The restart). The operator or Pilot restarts the
+environment once that turn has ended, and gives the action's Done once the environment runs again
+and its setup has ended. `/work` and the conversation outlast a restart, and nothing of the stage
+was left running, so the continuation comes back in the same conversation to the tree the turn
+left.
 
 ## The progress
 

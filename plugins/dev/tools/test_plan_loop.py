@@ -2133,6 +2133,131 @@ def test_go_proceeds_past_a_service_repo_the_rulings_waive_whole():
                 run_loop.load_project_dirs = saved
 
 
+# -- the GO check's secret scan (AIWF-331) --------------------------------------
+
+SECRETS_CONFIG = """\
+secrets:
+  # a comment: not a name
+  PLAN_LOOP_TEST_KEY: some-catalog-key  # a comment after
+
+  "PLAN_LOOP_TEST_TOKEN": 'other-key'
+secretFiles:
+  - vault-password
+  - "ssh.key"  # quoted
+tools:
+  - use: python
+env:
+  - name: PLAN_LOOP_TEST_PLAIN
+    value: x
+"""
+
+
+def test_the_config_scan_reads_the_secrets_by_variable_and_by_file():
+    assert plan_loop.config_secrets(SECRETS_CONFIG) == (
+        {"PLAN_LOOP_TEST_KEY", "PLAN_LOOP_TEST_TOKEN"},
+        {"vault-password", "ssh.key"})
+    assert plan_loop.config_secrets("services:\n  - postgres\n") == (set(), set())
+    assert plan_loop.config_secrets("") == (set(), set())
+
+
+@contextlib.contextmanager
+def pod_secrets(tmp, *files, **variables):
+    """A pod that has `variables` set and `files` under its secrets folder,
+    and none of SECRETS_CONFIG's others."""
+    folder = Path(tmp) / "run-secrets"
+    folder.mkdir()
+    for name in files:
+        (folder / name).write_text("the value of a file")
+    saved = dict(os.environ)
+    for name in plan_loop.config_secrets(SECRETS_CONFIG)[0]:
+        os.environ.pop(name, None)
+    os.environ.update(variables)
+    try:
+        with patched(plan_loop, SECRET_FILES_DIR=folder):
+            yield folder
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+
+
+def host_with_secrets(loop, tmp):
+    root = Path(tmp) / "repo"
+    (root / ".kubecoder").mkdir(parents=True)
+    (root / ".kubecoder" / "config.yaml").write_text(SECRETS_CONFIG)
+    loop.repo_root = root
+
+
+def test_go_with_a_declared_secret_the_pod_lacks_bails_and_shows_no_value():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = make_slice(tmp)
+        loop = ScriptedLoop(slice_dir, [host_plan(), R_GO])
+        host_with_secrets(loop, tmp)
+        with pod_secrets(tmp, "vault-password",
+                         PLAN_LOOP_TEST_KEY="the value of a variable") as folder:
+            assert run_to_exit(loop) == 3
+        bail = json.loads((slice_dir / "plan_bailout.json").read_text())
+        assert bail["reason"] == "missing_secrets"
+        assert "- PLAN_LOOP_TEST_TOKEN — declared under `secrets:`" \
+            in bail["details"]
+        assert f"- {folder}/ssh.key — declared under `secretFiles:`" \
+            in bail["details"]
+        # what the pod has is not named as missing
+        assert "PLAN_LOOP_TEST_KEY" not in bail["details"]
+        assert "vault-password" not in bail["details"]
+        assert "`kc env restart` applies them" in bail["details"]
+        assert "rerun the plan loop once the environment has them" \
+            in bail["details"]
+        for written in slice_dir.rglob("*"):
+            assert not written.is_file() \
+                or "the value of a" not in written.read_text()
+
+
+def test_go_proceeds_with_every_declared_secret_there():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = make_slice(tmp)
+        loop = ScriptedLoop(slice_dir, [host_plan(), R_GO])
+        host_with_secrets(loop, tmp)
+        # an empty value is set: a restart would not fill it
+        with pod_secrets(tmp, "vault-password", "ssh.key",
+                         PLAN_LOOP_TEST_KEY="v", PLAN_LOOP_TEST_TOKEN=""):
+            assert run_to_exit(loop) == 0
+        assert not (slice_dir / "plan_bailout.json").exists()
+
+
+def test_go_holds_the_hosts_secrets_whatever_the_plan_targets():
+    """A phase in a deploy repo may need the secret the host declares; the
+    secrets a sibling declares are its own workspace's."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = make_slice(tmp)
+        loop = ScriptedLoop(slice_dir, [service_plan(tmp), R_GO])
+        host_with_secrets(loop, tmp)
+        with pod_secrets(tmp):
+            assert run_to_exit(loop) == 3
+        bail = json.loads((slice_dir / "plan_bailout.json").read_text())
+        assert bail["reason"] == "missing_secrets"
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = make_slice(tmp)
+        loop = ScriptedLoop(slice_dir, [service_plan(tmp), R_GO])
+        (Path(tmp) / "Deploy" / ".kubecoder" / "config.yaml").write_text(
+            SECRETS_CONFIG)
+        with pod_secrets(tmp):
+            assert run_to_exit(loop) == 0
+
+
+def test_go_proceeds_past_the_secrets_of_a_host_the_rulings_waive_whole():
+    waivers = ("gate app — none — no keys here",
+               "accept app lint — no keys here",
+               "accept app build — no keys here")
+    for rulings, code in ((waivers, 0), (waivers[:2], 3)):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir = make_slice(tmp)
+            loop = ScriptedLoop(slice_dir, [host_plan(*rulings), R_GO])
+            host_with_secrets(loop, tmp)
+            with pod_secrets(tmp), patched(
+                    run_loop, load_project_dirs=lambda cwd: {"app": Path(cwd)}):
+                assert run_to_exit(loop) == code
+
+
 # -- a plan cites no scratch clone (AIWF-162) -----------------------------------
 #
 # A scratch clone is this environment's, and the run may start in another: a

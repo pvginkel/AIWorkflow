@@ -52,6 +52,10 @@ or cites a scratch clone (below), `missing_tools` — a plan Target's manifest c
 `.kubecoder/config.yaml` declares a service this environment does not run (another Target repo's
 are not read), both checked at GO as
 the run loop checks them at start ([run-loop.md](run-loop.md) § Protocol invariants),
+`missing_secrets` — that same config declares a secret this pod does not have, a variable of
+`secrets:` that is not set or a file of `secretFiles:` that is not there: checked at GO alone, since
+the run's environment is made from the branch that declares it, by name and never by value, and
+held whatever the plan targets unless the rulings waive the host's gates whole,
 `plugin_version` — the installed plugin is not the loop's own version, checked with
 `verification.json`'s keys at startup, before every dispatch and, for the keys, before exit 0;
 [run-loop.md](run-loop.md) § Protocol invariants) · **7** halted: Pilot's halt file was there

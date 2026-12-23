@@ -4,6 +4,29 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-23 — Planning asks for its environment's restart after a config change (v0.10.182, AIWF-331)
+
+`/dev:plan-slice`'s continuation pushed an environment change and said a restart was never the route,
+while the plan loop's check at GO holds the planning's own pod to that change. 3DHouse slice 001's
+planning wrote and reviewed its whole plan, bailed `missing_tools`, and needed an action, a restart
+and a third turn. A change of secrets alone was not checked at all: in RecipeImportServer slice 003
+the plan-writer found three unset ones by running `env`.
+
+- **A pushed change that brings a tool, a service, a secret or a checkout ends the turn on an
+  `action`: restart this environment.** The loop is launched by the continuation after it, once it
+  has seen that what the change brings is there. A stage never restarts its own environment, since
+  that ends its session. The operator or Pilot does it. This replaces 0.10.130's "never the route".
+- **`kc env check` passes the config before it is pushed,** so that the restart is not refused.
+- **The plan loop's check at GO bails `missing_secrets`** where the host's `config.yaml` declares a
+  secret the pod lacks: a variable of `secrets:` that is not set, a file of `secretFiles:` that is
+  not there. It goes by the name and the path, and reads no value. It holds whatever the plan
+  targets, and a waiver of all the host's gates lifts it, as for tools and services.
+- **The run loop does not check secrets,** at its start or in `--dry-run`: the run's environment is
+  made from the branch that declares them.
+- **The seed of a new deploy repo is proved by its chart's type:** `helm template` for an application
+  chart, `helm show chart` for a library chart, which helm refuses to template. A seed whose tool the
+  planning's environment does not run yet is proved after the restart.
+
 ## 2026-12-23 — The commit that records a ruling keeps to the project's change discipline (v0.10.181, AIWF-320)
 
 A project's change-discipline doc can say what has to move in the same commit as a planning ruling,

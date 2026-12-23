@@ -27,8 +27,9 @@ that same fix pass, and a review of gaps alone goes on to it with no exit.
   exit 4 — operator input needed: the writer's questions, or the review's
            findings, as the document named on stdout and in plan_state.json's
            `exit`. Answer it, rerun — the loop continues where it paused.
-  exit 3 — bailed (plan_bailout.json): an agent reported blocked, or a
-           protocol failure.
+  exit 3 — bailed (plan_bailout.json): an agent reported blocked, a
+           protocol failure, or this environment lacks a tool, a service or
+           a secret at GO.
 
 The loop never resumes an agent session but to nudge it: every pass is a
 fresh context reading its inputs from the slice folder (slice.md, plan.md,
@@ -281,6 +282,70 @@ MD_HEADING_RE = re.compile(r"^ {0,3}#{1,6}(?:[ \t]|$)")
 FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 RULINGS_HEADING_RE = re.compile(r"^## +requirements\b", re.I)
 RULING_FROM_RE = re.compile(r"\bfrom slice (\d{3,})\b", re.I)
+
+
+# The secrets an environment's `.kubecoder/config.yaml` declares, held against
+# the pod's at GO (AIWF-331). RecipeImportServer slice 003's planning pushed
+# three `secrets:` entries, and nothing noticed that its own pod, started
+# before them, had none: the plan-writer found out by running `env`. The two
+# keys are KubeCoder's: `secrets:`, a mapping of a variable's name to a catalog
+# key, and `secretFiles:`, a list of catalog keys, each a file of that name in
+# SECRET_FILES_DIR. `kc env describe` lists neither, so the pod is asked
+# itself, for the variable's name and the file's path alone: no value is read.
+SECRET_ITEM_RE = re.compile(r"[\"']?([A-Za-z_][A-Za-z0-9_]*)[\"']?\s*:(?:\s|$)")
+SECRET_FILES_DIR = Path("/run/secrets")
+
+
+def config_secrets(text: str) -> tuple[set[str], set[str]]:
+    """The secrets an environment's `.kubecoder/config.yaml` declares: the
+    variables its `secrets:` mapping names, and the catalog keys its
+    `secretFiles:` list names. The line scan `run_loop.config_services`
+    makes: comments skipped, each key's lines ending at the next top-level
+    key."""
+    names: set[str] = set()
+    files: set[str] = set()
+    key = ""
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if not line[0].isspace() and not stripped.startswith("-"):
+            key = stripped.split("#")[0].strip()
+        elif key == "secrets:":
+            if match := SECRET_ITEM_RE.match(stripped):
+                names.add(match.group(1))
+        elif key == "secretFiles:":
+            if match := run_loop.SERVICE_ITEM_RE.match(stripped):
+                files.add(match.group(1))
+    return names, files
+
+
+def secrets_check(rulings: list, host_root: Path, relaunch: str) -> str | None:
+    """The missing-secrets message (a bail's `details`), None when the pod has
+    every secret the host's environment config declares. The host's alone, as
+    for services: its config is the pod's. It is held whatever the plan
+    targets, since a secret reaches every command the pod runs and nothing
+    says which of them needs it, unless the rulings waive the host whole
+    (`run_loop.tools_waived`). A variable set to an empty value counts as set:
+    a restart, the fix this names, would not change it."""
+    host = Path(host_root).resolve()
+    config = host / run_loop.ENV_CONFIG_REL
+    names, files = config_secrets(run_loop._read_text(config))
+    missing = [f"- {name} — declared under `secrets:`, not set in this pod"
+               for name in sorted(names) if name not in os.environ]
+    missing += [f"- {SECRET_FILES_DIR / key} — declared under `secretFiles:`, "
+                "not in this pod"
+                for key in sorted(files)
+                if not (SECRET_FILES_DIR / key).exists()]
+    if not missing or run_loop.tools_waived(host, rulings):
+        return None
+    return "\n".join([
+        f"{config} declares secrets this pod does not have (it predates those "
+        "lines; `kc env restart` applies them):", *missing,
+        "The restart ends every session in the environment, so this is the "
+        f"operator's; {relaunch}. To plan without them instead, waive the "
+        "repo's gates in plan.md's `## Driver rulings` (`gate`, and `accept` "
+        "for lint and build)."])
 
 
 def is_gap(finding: dict) -> bool:
@@ -1733,8 +1798,9 @@ class PlanLoop:
         pod does not run, nor the host declare a service it does not run
         (another Target repo's are named to the fix round of a gate gone
         red there) (`run_loop.tools_check` and `run_loop.services_check`,
-        the run loop's own startup checks) — asked now, while the slice is with the
-        operator, rather than when the run loop starts it. A Target maps to
+        the run loop's own startup checks), nor a secret it does not have
+        (`secrets_check`, this loop's alone) — asked now, while the slice is
+        with the operator, rather than when the run loop starts it. A Target maps to
         its repo as `_held_repo_name` maps it, without kc; a GitHub target
         not cloned yet is skipped (the run loop checks its clone)."""
         roots = [root for phase in phases
@@ -1760,6 +1826,10 @@ class PlanLoop:
                                           self.log, relaunch=relaunch)
         if details:
             raise Bailout("missing_services", details=details)
+        details = secrets_check(resolved, self.repo_root, "rerun the plan "
+                                "loop once the environment has them")
+        if details:
+            raise Bailout("missing_secrets", details=details)
 
     def _target_root(self, target: str) -> Path | None:
         """The repo a Target lands in, as `_held_repo_name` reads it — None

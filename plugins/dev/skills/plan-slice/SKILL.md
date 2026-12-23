@@ -128,8 +128,9 @@ a process that cannot see the plan, not an instruction. Then the root cause:
 
 - **Mechanical or environmental, and the workflow's** — a stale checkout, a wrong path, the spec
   repo checked out off its base: fix it and say so, rerun the loop and wait.
-- **An environment fact only the operator can change** — a tool or a service this environment
-  does not run: an `action` document, its check the fact.
+- **An environment fact only the operator can change** — a tool, a service or a secret this
+  environment does not have: an `action` document, its check the fact. Where the config already
+  declares it, that action is [the restart](#the-restart).
 - **Anything else** — a `decision` store: the diagnosis, and of retry, change the plan and stop
   here the options that are live, with a recommendation. Render and register it, attach
   `plan_bailout.json` and the files it names, commit and end the turn.
@@ -193,12 +194,14 @@ records reaches none of them. By where that slice stands:
   and a slice not filed yet has no folder. The ruling is not carried out as ruled, and it comes
   back as an ask, as below.
 
-**An environment change the run needs** — a secret, a tool, a port — is committed in the
-repository whose environment runs the slice and pushed to its default branch now, before the loop
-runs, where the grants pre-approve that push; where they do not, the push comes back as an ask,
-as below. Pilot makes the run's environment from that branch (pilot.md § A turn's end is the
-run's end), so a change left unpushed never reaches the run, and restarting this environment is
-never the route, nor an action that asks the operator for one.
+**An environment change the run needs** — a secret, a tool, a service, a checkout, a port — is
+committed in the repository whose environment runs the slice, once `kc env check` passes its
+`config.yaml`, and pushed to its default branch now, before the loop runs, where the grants
+pre-approve that push; where they do not, the push comes back as an ask, as below. Pilot makes the
+run's environment from that branch (pilot.md § A turn's end is the run's end), so a change left
+unpushed never reaches the run. One that brings a tool, a service, a secret or a checkout is
+needed here too, so once it is pushed this turn ends on [the restart](#the-restart), not on the
+loop's launch.
 
 By what the document asked:
 
@@ -219,7 +222,8 @@ By what the document asked:
     the turn ends saying so.
 - **The loop's questions or review.** The rulings alone; the rerun's fix pass applies them to
   the phases and `verification.json` (plan-loop.md).
-- **An action, done.** Nothing to write: the step that raised it runs again.
+- **An action, done.** Nothing to write: the step that raised it runs again, a restart's
+  [below](#the-restart).
 - **The error's decision.** Retry reruns; change the plan lands as a ruling does. Stop here lands
   as a ruling too, and planning stays stopped where it stood, resumable by a later
   `/dev:plan-slice` of the slice; the turn ends.
@@ -227,20 +231,58 @@ By what the document asked:
   quoting its `to`. Where the plan cannot go on without it, planning stops as stop here leaves
   it.
 
-Then launch the loop, or rerun it, and wait. What could not be carried out as ruled becomes a
-store of asks, rendered and registered, and the turn ends on it instead.
+Then launch the loop, or rerun it, and wait, unless this environment owes a restart. What could
+not be carried out as ruled becomes a store of asks, rendered and registered, and the turn ends on
+it instead, a restart owed being one more ask of that store.
+
+### The restart
+
+A config change reaches a running environment only at a restart, and the plan loop runs in this
+one: its roles use what the change brings, and its check at GO bails on a tool, a service or a
+secret the pod lacks, after the whole plan is written. A restart ends every session in the pod, so
+you never run it. It is an `action` for the operator or Pilot, put before the loop is launched:
+
+- **Its heading**: `Restart <repo>'s planning environment for <what the change brings>`.
+- **Its body**: the environment, by the id `KUBECODER_ENVIRONMENT_ID` holds; how it is done, from
+  outside or with `kc env restart` in a shell of it; that Done is given once the environment runs
+  again and its setup has ended, since the planning goes on at that answer; what the pushed change
+  adds and what planning needs it for; and that a restart ends every session there and keeps
+  `/work` and this conversation.
+- **Its check**: the facts the restart brings, one for each thing the change adds: `env <NAME>` for
+  a secret, `kc env describe lists <name>` for a tool or a service, `<path> is cloned` for a
+  checkout.
+
+Commit everything the turn wrote before it ends. The continuation that reads the action done looks
+at each fact of the check itself: a tool among `kc env describe`'s sections, a service among its
+services, a checkout by its folder, and a secret by its variable's name (`env | cut -d= -f1`) or
+its file's path, never a value. With all of them there, prove a seed that waited for one
+([below](#a-repository-the-slice-creates)) and launch the loop. With one missing, launch nothing:
+the restart is asked again, in a new document that says what was found.
 
 ### A repository the slice creates
 
 Created before the loop runs, with a manifest in it: the plan loop's dry run clones every
 `github:` target, and one without a `.kubecoder/project.yaml` has no gate. Build its first commit
 locally in `/work/scratch/<Repo>` (`git init -b main`): the README and a seed
-`.kubecoder/project.yaml` whose `test` needs no file in the repo — for a deploy repo, a
-`helm template` of the pinned upstream chart. Prove the seed with `kc project test` from that
-directory, commit, and push with `gh repo create <owner>/<repo> --private --source . --push`, not
-`--add-readme`, which writes a README-only first commit on GitHub. Leave the clone clean, for the
-driver adopts it, and record the seed and its commit in `## Requirements / rulings`: the phase
-that builds the repo replaces it with the real manifest.
+`.kubecoder/project.yaml` whose `test` needs no file in the repo. For a deploy repo that is a read
+of the pinned upstream chart, by the chart's `type`:
+
+- **an application chart**: `helm template <name> <chart> --repo <url> --version <pin>`;
+- **a library chart**, which helm refuses to template: `helm show chart <chart> --repo <url>
+  --version <pin>`, which proves that the pinned version is there and reads as a chart.
+
+Where helm stops on a repository its own config lists (`no cached repo found`), the statement
+gives it an empty one: `env HELM_REPOSITORY_CONFIG=/tmp/seed-repos.yaml
+HELM_REPOSITORY_CACHE=/tmp/seed-cache helm …`.
+
+Prove the seed with `kc project test` from that directory, commit, and push with `gh repo create
+<owner>/<repo> --private --source . --push`, not `--add-readme`, which writes a README-only first
+commit on GitHub. A seed whose tool this environment does not run yet is pushed unproven, since
+the restart that brings the tool also clones the repo where the config lists it. It is proved
+after [the restart](#the-restart), before the loop is launched, and one that goes red then is
+fixed and pushed first. Leave the clone clean, for the driver adopts it, and record the seed and
+its commit in `## Requirements / rulings`: the phase that builds the repo replaces it with the
+real manifest.
 
 ## The promotion
 
