@@ -37,7 +37,7 @@ corrects any live entry, `relabel` its labels, `propose` its proposal, `note --r
 someone wrote on it, and nothing is taken back — what was written wrong is written again, and the
 entry's notes keep what it replaced. So are a strike, what `rule --did` recorded and a criterion
 `settle` gave `pass` or `fail`: the same verb on the same id replaces the first, on a closed report
-too. A write that would change nothing is refused.
+too; one that would change nothing is refused.
 
 An `amend` gives a field whole, or with `--replace OLD NEW` one passage of a field, refused unless
 OLD stands exactly once in the entry's fields; the result is checked as `append` checks it. Every
@@ -545,8 +545,8 @@ the CLI enforces). Four rules are the store's own:
   its premise moved, its symptom was re-tested, a phase resolved it, a reviewer refuted it — is
   `close_out.py note <close-out.md> <id>`: a dated paragraph under that entry, never a new
   entry. A note that was wrong when it was written is replaced (`--replaces`, a passage only that
-  note holds), not answered by another. Everything about B1 is under B1, in the record; what the operator reads in B1's section
-  is the wrap-up's to bring up to date (`restate`).
+  note holds), not answered by another. Everything about B1 is under B1, in the record; what the
+  operator reads in B1's section is the wrap-up's to bring up to date (`restate`).
 - **In doubt, add it.** Nobody pre-dedups: every agent runs `list` before it writes, the
   completion consult strikes duplicates it is sure of, the operator merges the rest by reading.
 
