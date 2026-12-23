@@ -223,8 +223,8 @@ every phase and nobody loses one by omission. Each switch is an opt-*out*:
   typo'd path takes a lock nothing else contends for, which looks exactly like coordination and is
   none.
 - **`devlock.take_origin`** (default off) — beside a lease and a test phase, the driver takes a
-  moved origin into the code repos before the test phase's sweep, and again while it waits for
-  the lease, so the rebase and the gate on the rebased head happen before the lease and not
+  moved origin into the code repos before a full test run, and again before the lease and while
+  it waits for it, so the rebase and the gate on the rebased head happen before the lease and not
   under it ([run-loop.md](run-loop.md) § After the last phase). The test agent's own rebase
   under the lease stays, for an origin that moves in between. The driver leaves a repo to the
   test agent where the rebase conflicts, and where origin's new commits and the slice's own both

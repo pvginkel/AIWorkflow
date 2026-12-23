@@ -106,7 +106,7 @@ def ran(loop):
 
 # -- where a red belongs ------------------------------------------------------
 
-def test_a_red_is_placed_by_the_fixer_then_the_driver_then_an_earlier_word():
+def test_a_red_is_placed_by_the_fixer_then_the_driver_and_never_by_an_earlier_word():
     def rec(sweep, placed, as_="issues"):
         return {"sweep": sweep, "as": as_, "placed": placed}
     red, flaky = {"rerun": rerun()}, {"rerun": rerun("green")}
@@ -120,20 +120,51 @@ def test_a_red_is_placed_by_the_fixer_then_the_driver_then_an_earlier_word():
             (ours, rec(2, "unplaced"), "in_slice"),
             (older, rec(2, "unplaced"), "before_slice"),
             (red, rec(2, "unplaced"), "unplaced"),
-            # an earlier run's round counts after the driver's own
+            # an earlier run's round measured another red, on another commit
             (ours, rec(1, "before_slice"), "in_slice"),
-            (red, rec(1, "before_slice"), "before_slice"),
+            (older, rec(1, "in_slice"), "before_slice"),
             # nobody placed it: red twice is the slice's until shown otherwise,
-            # after a fix that did not last and a round that came to nothing
+            # whatever that round found, after a fix that did not last and
+            # after a round that named no place
+            (red, rec(1, "before_slice"), "in_slice"),
+            (red, rec(1, "unplaced"), "in_slice"),
             (red, rec(1, "in_slice", as_="clean"), "in_slice"),
             (red, rec(2, None), "in_slice"),
             (red, None, "in_slice"),
             ({}, None, "in_slice"),
             ({"rerun": rerun("timeout")}, None, "in_slice"),
             # and one that passed again is nobody's
+            (flaky, rec(1, "in_slice"), "unplaced"),
             (flaky, rec(1, "before_slice", as_="clean"), "unplaced"),
             (flaky, rec(2, None), "unplaced")):
         assert red_run.placing(row, record, 2) == said, (row, record)
+
+
+def test_a_placement_is_read_however_it_is_written_and_nothing_else_is_one():
+    for given, said in (("in_slice", "in_slice"), ("In-slice", "in_slice"),
+                        (" `before slice` ", "before_slice"),
+                        ("UNPLACED", "unplaced"), ("the slice's", None),
+                        ("", None), (None, None), (["in_slice"], None)):
+        assert red_run.placement(given) == said, given
+
+
+def test_a_verdict_that_names_no_place_lets_no_reproduced_red_out():
+    """An `issues` with no `placed`, or one that says something else, is no
+    `unplaced`: nobody looked and could not tell. Nor is a `clean` that names
+    none and committed nothing. The red is the slice's."""
+    for outcome, placed in (("issues", None), ("issues", "somewhere"),
+                            ("issues", "in-slice"), ("clean", None)):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, repo = t.make_slice(tmp)
+            r = RedLoop(slice_dir, [
+                V["exec_done"], fixer(outcome, placed),
+                work("red2", fixed(RED)), V["review_signoff"], *t.TAIL],
+                repo_root=repo, sweep_reds={RED},
+                row_facts={RED: {"rerun": rerun()}})
+            assert ran(r) == 0, placed
+            state = t.load_state(slice_dir)
+            assert list(state["red_phases"]) == ["2"], placed
+            assert "noted_reds" not in state
 
 
 def test_a_mix_of_older_and_whole_suite_reds_is_placed_nowhere():
@@ -239,6 +270,63 @@ def test_a_red_the_fixer_places_in_the_slice_is_a_phase_with_its_brief():
             "### P9 — not a heading" in section
 
 
+def test_a_red_phases_gate_is_measured_on_the_commit_before_the_slice():
+    """Its merge base is the tree the red was found on, so the red it is for
+    is red there too: a race the slice caused would pass as older than the
+    phase. Any other phase's gate keeps its merge base."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = t.make_slice(tmp)
+        lint = ("app", "lint")
+
+        def cut_from_the_red_tree(loop):
+            loop.fake_git.merge_base = "the-red-tree"
+        r = RedLoop(slice_dir, [
+            V["exec_done"], work("red2", fixed(lint), cut_from_the_red_tree),
+            V["review_signoff"], *t.TAIL], repo_root=repo, sweep_reds={lint},
+            gates=[False, False], regates=[True, True],
+            base_gates=[False, False])
+        r.fake_git.merge_base = "before-the-slice"
+        measured = []
+        base_run = r._base_run
+
+        def noting(phase_id, target, sha, *args, **kw):
+            measured.append((phase_id, sha))
+            return base_run(phase_id, target, sha, *args, **kw)
+        r._base_run = noting
+        assert ran(r) == 0
+        assert measured == [("1", "before-the-slice"),
+                            ("2", "before-the-slice")]
+        store = json.loads((slice_dir / "close-out.json").read_text())
+        assert [e["headline"] for e in store["entries"]] == [
+            "repo/app's tests went red on P1's gate and on the merge base "
+            "alike, and green on its re-gate",
+            "repo/app's tests went red on P2's gate and on the commit before "
+            "the slice alike, and green on its re-gate"]
+
+
+def test_a_red_phases_gate_fixer_measures_on_the_commit_before_the_slice():
+    """The base its rule 4 names, while the phase's own work stays the diff
+    from its merge base."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = t.make_slice(tmp)
+        lint = ("app", "lint")
+
+        def cut_from_the_red_tree(loop):
+            loop.fake_git.merge_base = "the-red-tree"
+        r = RedLoop(slice_dir, [
+            V["exec_done"], work("red2", fixed(lint), cut_from_the_red_tree),
+            fixer("clean", effect=lambda loop: setattr(
+                loop.fake_git, "head", "fix3")),
+            V["review_signoff"], *t.TAIL], repo_root=repo, sweep_reds={lint},
+            gates=[True, False])
+        r.fake_git.merge_base = "before-the-slice"
+        assert ran(r) == 0
+        [prompt] = prompts(r, "test-fixer")
+        assert "- The commit before the slice is before-the-slice: the base " \
+            "your rule 4\n  measures against." in prompt
+        assert "- The phase's work is git diff the-red-tree..HEAD" in prompt
+
+
 def test_a_target_the_driver_cannot_resolve_leaves_the_rows_own():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = t.make_slice(tmp)
@@ -281,8 +369,12 @@ def test_a_red_phase_that_changed_nothing_still_has_the_suites_run_again():
             repo_root=repo, sweep_reds={RED})
         assert ran(r) == 0
         assert t.load_state(slice_dir)["sweep_runs"] == 2
+        [prompt] = prompts(r, "code-reviewer")
         assert "- P2: changed nothing — the red of the full test run it was " \
-            "appended for did not come" in prompts(r, "code-reviewer")[0]
+            "appended for did not come for its writer. Its command's row in " \
+            "the full test run's report below is from a run made after it" \
+            in prompt
+        assert prompt.index("report below") < prompt.index("app test → GREEN")
 
 
 def test_a_stop_before_the_section_is_written_appends_it_on_resume():
@@ -347,7 +439,8 @@ def test_a_row_red_again_after_its_phase_is_the_operators_question():
         state = t.load_state(slice_dir)
         assert state["run_phase"] == "sweep"
         assert state["red_question"] == {
-            "sweep": 2, "rows": [[str(repo), "app", "test"]]}
+            "sweep": 2, "commits": {str(repo): "red2"},
+            "rows": [[str(repo), "app", "test"]]}
 
 
 def test_fix_once_more_is_one_further_phase_and_red_after_it_asks_again():
@@ -388,23 +481,161 @@ def test_go_on_accepts_the_row_and_the_slice_goes_on_to_its_review():
             "no run takes the stop's line, so none is left for a later one"
 
 
-def test_a_red_measured_older_after_its_phase_is_noted_not_asked():
-    """The suite's other failing test is older than the slice: what the phase
-    was for is fixed, and there is nothing to ask."""
+def test_a_row_red_again_after_its_phase_is_asked_wherever_it_is_measured():
+    """One red phase a row, then the question (C9), with no way past it. The
+    driver's one run on the base can miss a race: a test-fixer put this very
+    test in the slice, 7 of 14 against 0 of 5, over a run on the base that
+    happened to be red."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = t.make_slice(tmp)
-
-        def another(loop):
-            loop.row_facts[RED] = {"rerun": rerun(placed="before_slice")}
         r = RedLoop(slice_dir, [
-            V["exec_done"], fixer("issues", "in_slice"),
-            work("red2", another), V["review_signoff"], *t.TAIL],
-            repo_root=repo, sweep_reds={RED})
-        assert ran(r) == 0
+            V["exec_done"], fixer("issues", "in_slice",
+                                  summary="red 7 of 14 here, 0 of 5 there"),
+            work("red2")], repo_root=repo, sweep_reds={RED},
+            row_facts={RED: {"rerun": rerun(placed="before_slice")}})
+        assert ran(r) == 4
         state = t.load_state(slice_dir)
-        [note] = state["noted_reds"]
-        assert (note["placed"], note["sweep"], note["head"]) == (
-            "before_slice", 2, "red2")
+        assert state["red_question"]["rows"] == [[str(repo), "app", "test"]]
+        assert "noted_reds" not in state
+        doc = Path(json.loads((slice_dir / "bailout.json").read_text())
+                   ["document"]).read_text()
+        assert "red 7 of 14 here, 0 of 5 there" in doc
+
+
+def test_the_question_names_the_target_its_phase_will_have():
+    """The one the fixer's verdict names as the fault's, where the first phase
+    was too; the ruling that accepts the red names the red command's."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = t.make_slice(tmp)
+        with t.patched(t.run_loop,
+                       load_project_dirs=t.kc_lists(repo=["app", "web"])):
+            r = RedLoop(slice_dir, [
+                V["exec_done"], fixer("issues", "in_slice", "web"),
+                work("red2")], repo_root=repo, sweep_reds={RED})
+            assert ran(r) == 4
+            bail = json.loads((slice_dir / "bailout.json").read_text())
+            assert "One further phase in `web`" in Path(
+                bail["document"]).read_text()
+            assert "`- accept app test — <their words>`" in bail["details"]
+            r2 = RedLoop(slice_dir, [work("red3", fixed(RED)),
+                                     V["review_signoff"], *t.TAIL],
+                         resume=True, repo_root=repo, sweep_reds={RED})
+            r2.fake_git.head = r.fake_git.head
+            assert ran(r2) == 0
+        assert {rec["target"] for rec in t.load_state(slice_dir)[
+            "red_phases"].values()} == {"web"}
+
+
+def test_a_fixers_bare_component_is_the_one_of_the_repo_it_worked_in():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo, sib = t.sibling_phase_slice(tmp)
+        r = RedLoop(slice_dir, [], repo_root=repo)
+        r.project_dirs = {"app": repo, "web": repo}
+        row = {"repo": str(sib), "component": "app", "verb": "test"}
+        with t.patched(t.run_loop, load_project_dirs=t.kc_lists(
+                repo=["app", "web"], Sibling=["app", "lib"])):
+            for named, target in (("app", "../Sibling"), ("`lib`", "lib"),
+                                  ("web", "web"), ("../Sibling", "../Sibling"),
+                                  ("the backend", None), (None, None)):
+                assert r._fault_target(row, named) == target, named
+
+
+def test_going_on_accepts_the_asked_suite_alone_in_a_repo_named_by_its_path():
+    """A sibling's component whose name the primary has too has no Target of
+    its own: `../Sibling` is the whole repo. The ruling names both, so that it
+    covers no other suite there, and two of them are two rulings."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo, sib = t.sibling_phase_slice(tmp)
+        r = RedLoop(slice_dir, [], repo_root=repo)
+        r.project_dirs = {"app": repo, "web": repo}
+        with t.patched(t.run_loop, load_project_dirs=t.kc_lists(
+                repo=["app", "web"], Sibling=["app", "web", "lib"])):
+            rows = [{"repo": str(sib), "component": c, "verb": "lint"}
+                    for c in ("app", "web", "lib")]
+            named = [r._row_ruled(row) for row in rows]
+            assert named == ["../Sibling:app", "../Sibling:web", "lib"]
+            rulings, errors = r._rulings("## Driver rulings\n\n" + "".join(
+                f"- accept {name} lint — go on\n" for name in named[:2]))
+            assert not errors and len(rulings) == 2
+            assert [r._covering(rulings, sib, c) is not None
+                    for c in ("app", "web", "lib")] == [True, True, False]
+            assert r._covering(rulings, repo, "app") is None
+            [error] = r._rulings("## Driver rulings\n\n"
+                                 "- accept ../Sibling:nope lint — go on\n")[1]
+            assert "`nope` is no `kc project list` component of" in error
+
+
+def test_a_stop_while_the_answers_phase_is_written_leaves_no_second_one():
+    """The phase's record and the question's end are one write, so that a red
+    after that phase asks again."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo, r = asked(tmp)
+        r2 = RedLoop(slice_dir, [], resume=True, repo_root=repo,
+                     sweep_reds={RED})
+        r2.fake_git.head = r.fake_git.head
+        saved = r2._save_state
+
+        def killed_once_recorded():
+            saved()
+            if "3" in red_run.phases(r2.state):
+                raise KeyboardInterrupt
+        r2._save_state = killed_once_recorded
+        assert ran(r2) == 130
+        r3 = RedLoop(slice_dir, [work("red3")], resume=True, repo_root=repo,
+                     sweep_reds={RED})
+        r3.fake_git.head = r.fake_git.head
+        assert ran(r3) == 4
+        assert list(t.load_state(slice_dir)["red_phases"]) == ["2", "3"]
+
+
+def test_a_stop_before_the_question_is_on_record_asks_it_on_resume():
+    """Nobody was asked, so nothing was answered."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = t.make_slice(tmp)
+        r = RedLoop(slice_dir, [
+            V["exec_done"], fixer("issues", "in_slice"), work("red2")],
+            repo_root=repo, sweep_reds={RED})
+
+        def killed():
+            raise SystemExit(130)
+        r._restore_bases = killed       # what a bail does before its record
+        assert ran(r) == 130
+        r2 = RedLoop(slice_dir, [], resume=True, repo_root=repo,
+                     sweep_reds={RED})
+        r2.fake_git.head = r.fake_git.head
+        assert ran(r2) == 4
+        state = t.load_state(slice_dir)
+        assert list(state["red_phases"]) == ["2"]
+        assert state["red_question"]["rows"] == [[str(repo), "app", "test"]]
+
+
+def test_a_commit_since_the_question_makes_the_red_a_new_one_to_ask_about():
+    """The operator's own fix that did not hold funds no phase."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo, r = asked(tmp)
+        r2 = RedLoop(slice_dir, [], resume=True, repo_root=repo,
+                     sweep_reds={RED})
+        r2.fake_git.head = "by-hand"
+        assert ran(r2) == 4
+        state = t.load_state(slice_dir)
+        assert list(state["red_phases"]) == ["2"]
+        assert state["red_question"]["commits"] == {str(repo): "by-hand"}
+
+
+def test_other_sessions_commits_in_a_shared_repo_leave_the_answer_standing():
+    class Loop:
+        state = {"red_question": {
+            "rows": [["/work/App", "app", "test"]],
+            "commits": {"/work/App": "a1", "/work/Shared": "s1"}}}
+
+        def _is_shared(self, root):
+            return root.name == "Shared"
+    row = {"repo": "/work/App", "component": "app", "verb": "test"}
+    for app, shared, said in (("a1", "s1", True), ("a1", "s2", True),
+                              ("a2", "s1", False)):
+        sweep = {"commits": {"/work/App": app, "/work/Shared": shared}}
+        assert red_run.answered(Loop(), sweep, row) is said
+        assert not red_run.answered(Loop(), sweep, {**row, "verb": "lint"})
 
 
 # -- a noted red --------------------------------------------------------------
@@ -436,23 +667,100 @@ def test_an_older_red_is_noted_with_its_card_and_the_run_goes_on():
             assert "A RED row marked noted" in prompt
 
 
-def test_a_noted_suite_red_on_another_head_keeps_its_entry_and_its_round():
-    """Its red goes on after a red phase for the lint moved the head: noted
-    again, with no second fixer and no second entry."""
+def test_a_noted_suite_measured_older_on_another_head_keeps_its_entry():
+    """Its red goes on after a red phase for the lint moved the head, and the
+    driver's runs put it before the slice there too: noted again, with no
+    second fixer and no second entry."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = t.make_slice(tmp)
         lint = ("app", "lint")
         r = RedLoop(slice_dir, [
-            V["exec_done"], fixer("issues", "unplaced"),
+            V["exec_done"], fixer("issues", "before_slice"),
             work("red2", fixed(lint)), V["review_signoff"], *t.TAIL],
             repo_root=repo, sweep_reds={RED, lint},
-            row_facts={RED: {"rerun": rerun()}})
+            row_facts={RED: {"rerun": rerun(placed="before_slice")}})
         assert ran(r) == 0
         [note] = t.load_state(slice_dir)["noted_reds"]
         assert (note["sweep"], note["head"]) == (2, "red2")
         store = json.loads((slice_dir / "close-out.json").read_text())
         assert [e["headline"] for e in store["entries"]] == [
-            "repo/app's tests fail, and nobody could tell since when"]
+            "repo/app's tests fail, and did before this slice"]
+
+
+def test_a_noted_suite_red_again_with_nothing_measured_is_the_slices():
+    """What a fixer found on an earlier commit says nothing of this one, nor
+    does a red that had only passed its re-run there, or a round that measured
+    nothing. The phase's brief says whose red that round had."""
+    for step, first in ((fixer("issues", "before_slice"), rerun()),
+                        (fixer("issues", "unplaced"), rerun("green")),
+                        (fixer("blocked"), rerun("green"))):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, repo = t.make_slice(tmp)
+            lint = ("app", "lint")
+
+            def reproduces(loop):
+                loop.row_facts[RED] = {"rerun": rerun()}
+            r = RedLoop(slice_dir, [
+                V["exec_done"], step, work("red2", fixed(lint), reproduces),
+                work("red3", fixed(RED)), V["review_signoff"], *t.TAIL],
+                repo_root=repo, sweep_reds={RED, lint},
+                row_facts={RED: {"rerun": first}})
+            assert ran(r) == 0, step
+            state = t.load_state(slice_dir)
+            assert [[row["verb"] for row in rec["rows"]]
+                    for rec in state["red_phases"].values()] == [
+                ["lint"], ["test"]], step
+            assert "- The test-fixer's round (r1, on full test run r1) " \
+                "answered" in (slice_dir / "plan.md").read_text()
+
+
+def two_suites(tmp, second, *then):
+    """A run whose `app` is noted as older than the slice and whose `web`
+    gets a fixer's commit, `app`'s row being `second` from then on, and `then`
+    what follows: (its slice folder, its loop)."""
+    slice_dir, repo = t.make_slice(tmp)
+    web = ("web", "test")
+
+    def breaks_app(loop):
+        fixed(web, head="fix1")(loop)
+        loop.row_facts[RED] = second
+    return slice_dir, RedLoop(
+        slice_dir, [V["exec_done"], fixer("issues", "before_slice"),
+                    fixer("clean", "in_slice", effect=breaks_app), *then],
+        repo_root=repo, sweep_reds={RED, web},
+        row_facts={RED: {"rerun": rerun(placed="before_slice")}})
+
+
+def test_a_note_does_not_follow_another_suites_fix():
+    """The commit the note was judged on is not the one that fix made: what it
+    broke is measured, and has its phase."""
+    with tempfile.TemporaryDirectory() as tmp, t.patched(
+            t.run_loop, load_project_dirs=t.kc_lists(repo=["app", "web"])):
+        slice_dir, r = two_suites(
+            tmp, {"rerun": rerun(placed="in_slice")},
+            work("red2", fixed(RED)), V["review_signoff"], *t.TAIL)
+        assert ran(r) == 0
+        [rec] = t.load_state(slice_dir)["red_phases"].values()
+        assert [(row["component"], row["verb"]) for row in rec["rows"]] == [
+            RED]
+
+
+def test_a_note_hides_no_containers_kill():
+    """Neither on another suite's commit nor on its own, where the run is made
+    again for another repo's red."""
+    kill = {"killed": [{"name": "postgres", "kind": "service",
+                        "memoryLimit": "512Mi"}]}
+    with tempfile.TemporaryDirectory() as tmp, t.patched(
+            t.run_loop, load_project_dirs=t.kc_lists(repo=["app", "web"])):
+        slice_dir, r = two_suites(tmp, kill)
+        assert ran(r) == 4
+        assert json.loads((slice_dir / "bailout.json").read_text())[
+            "reason"] == "service_oom_killed"
+    row = {"repo": "/r", "component": "app"}
+    state = {"noted_reds": [{**row, "head": "abc"}]}
+    assert red_run.noted(state, row, {"/r": "abc"})
+    assert not red_run.noted(state, row, {"/r": "def"})
+    assert not red_run.noted(state, {**row, **kill}, {"/r": "abc"})
 
 
 def test_a_fixer_blocked_on_a_red_that_passed_again_stops_nothing():
@@ -601,6 +909,295 @@ def test_a_moved_origin_is_taken_before_a_run_that_is_owed():
         assert order[:2] == ["take", "sweep"]
         assert order.count("sweep") == 1
         assert set(order[2:]) == {"take"}, "before the lease, and in its wait"
+
+
+def test_a_run_in_which_nothing_ran_is_made_again_once_a_head_moved():
+    """It proved nothing, so it does not stand as a green one does: a fix
+    phase may have brought the first command there is to run."""
+    for outcome, runs in (("nothing_ran", 2), ("green", 1)):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, repo = t.make_slice(tmp)
+            r = RedLoop(slice_dir, [*reviewed_twice(), *t.TAIL],
+                        repo_root=repo)
+            real = r._run_sweep_cmd
+
+            def ran_it(*args, real=real, outcome=outcome, **kw):
+                return {**real(*args, **kw), "outcome": outcome}
+            r._run_sweep_cmd = ran_it
+            assert ran(r) == 0
+            assert t.load_state(slice_dir)["sweep_runs"] == runs, outcome
+
+
+# -- the plan is the queue to the end ------------------------------------------
+
+ADDED = "\n### P2 — Added\n\nTarget: app\n"
+
+
+def adds_a_phase(loop):
+    """The operator's edit, made while a session runs."""
+    loop.plan_path.write_text(loop.plan_path.read_text() + ADDED)
+
+
+def test_a_phase_added_while_the_review_runs_is_run_and_reviewed():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = t.make_slice(tmp)
+        r = RedLoop(slice_dir, [
+            V["exec_done"], (*V["review_signoff"], adds_a_phase),
+            work("added"), V["review_signoff"], *t.TAIL], repo_root=repo)
+        assert ran(r) == 0
+        assert roles(r) == ["code-writer", "code-reviewer", "code-writer",
+                            "code-reviewer", "test-agent", "doc-writer"]
+        assert "### P2 — Added ✅ DONE" in (slice_dir / "plan.md").read_text()
+
+
+def test_a_phase_added_beside_a_clean_test_phase_is_run_and_tested():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = t.make_slice(tmp)
+        r = RedLoop(slice_dir, [
+            V["exec_done"], V["review_signoff"],
+            (*V["test_clean"], adds_a_phase),
+            work("added"), V["review_signoff"], *t.TAIL], repo_root=repo)
+        assert ran(r) == 0
+        assert roles(r)[2:] == ["test-agent", "code-writer", "code-reviewer",
+                                "test-agent", "doc-writer"]
+        assert "### P2 — Added ✅ DONE" in (slice_dir / "plan.md").read_text()
+
+
+def test_a_stop_before_a_fix_phases_section_is_written_runs_it_on_resume():
+    """The section is all the plan has of it: written by the resume, it is a
+    phase to run, not one to find unread."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = t.make_slice(tmp)
+        r = RedLoop(slice_dir, reviewed_twice()[:2], repo_root=repo)
+        real = r._append_phases
+
+        def killed(kind, why, records, section):
+            if records:
+                raise KeyboardInterrupt
+            return real(kind, why, records, section)
+        r._append_phases = killed
+        assert ran(r) == 130
+        assert "### P2" not in (slice_dir / "plan.md").read_text()
+        r2 = RedLoop(slice_dir, [*reviewed_twice()[2:], *t.TAIL], resume=True,
+                     repo_root=repo)
+        assert ran(r2) == 0
+        assert roles(r2) == ["code-writer", "code-reviewer", "test-agent",
+                             "doc-writer"]
+
+
+def test_a_review_after_a_stop_in_the_test_phase_starts_on_no_red():
+    """The stop took back the ruling that accepted a red and added a phase:
+    the resume enters at the test phase, and the review it owes waits for the
+    red as any does."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo, r = asked(tmp)
+        plan = slice_dir / "plan.md"
+        asked_plan = plan.read_text()
+        plan.write_text(asked_plan.replace(
+            "## Phases", "## Driver rulings\n\n- accept app test — go on\n\n"
+            "## Phases"))
+        r2 = RedLoop(slice_dir, [V["review_signoff"], (
+            "test-agent", {"outcome": "blocked", "summary": "no stage"})],
+            resume=True, repo_root=repo, sweep_reds={RED})
+        r2.fake_git.head = r.fake_git.head
+        assert ran(r2) == 3
+        plan.write_text(asked_plan + ADDED.replace("P2", "P3"))
+        r3 = RedLoop(slice_dir, [work("added")], resume=True, repo_root=repo,
+                     sweep_reds={RED})
+        r3.fake_git.head = r2.fake_git.head
+        assert ran(r3) == 4
+        assert roles(r3) == ["code-writer"], "asked, and nothing reviewed"
+        assert t.load_state(slice_dir)["bailouts"][-1]["reason"] \
+            == "red_question"
+
+
+# -- the rules over other verbs, suites and repos ------------------------------
+
+def test_a_red_before_the_drivers_own_push_is_settled_before_it():
+    """With no test phase the driver pushes, after the full run it makes again
+    for what origin brought. A red there goes back to the loop, which routes
+    it as any other, and nothing is pushed over it."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = t.make_slice(
+            tmp, config=t.rc(test=False, doc=False))
+
+        def origin_breaks(loop):
+            loop._note_origin(repo)
+            loop.sweep_reds.add(RED)
+
+        def fixes(loop):
+            assert not t.pushes(loop), "pushed over the red"
+            fixed(RED, head="fix3")(loop)
+        r = RedLoop(slice_dir, [
+            *reviewed_twice(origin_breaks),
+            fixer("clean", "in_slice", effect=fixes)], repo_root=repo)
+        assert ran(r) == 0
+        assert roles(r)[-2:] == ["code-reviewer", "test-fixer"]
+        assert t.load_state(slice_dir)["sweep_runs"] == 3
+        assert t.pushes(r) == [(str(repo), "main")]
+
+
+def test_a_red_in_a_sibling_repo_has_its_phase_there():
+    """By the component's name where a plan's Target of that name is the
+    sibling's; by the sibling's path where the primary repo has a component
+    of the same name, which shadows it."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo, sib = t.sibling_phase_slice(tmp)
+        app, lib = ("app", "lint"), ("lib", "lint")
+        r = RedLoop(slice_dir, [
+            V["exec_done"], work("red2"), work("red3", fixed(lib)),
+            work("red4", fixed(app)), V["review_signoff"], *t.TAIL],
+            repo_root=repo, sweep_reds={app, lib})
+        with t.patched(t.run_loop, load_project_dirs=t.kc_lists(
+                repo=["app"], Sibling=["app", "lib"])):
+            assert ran(r) == 0
+        state = t.load_state(slice_dir)
+        landed = {rec["target"]: state["phases"][pid]["landed"]["root"]
+                  for pid, rec in state["red_phases"].items()}
+        assert landed == {"app": str(repo), "../Sibling": str(sib),
+                          "lib": str(sib)}
+        for rec in state["red_phases"].values():
+            [row] = rec["rows"]
+            assert row["repo"] == landed[rec["target"]]
+
+
+def test_a_lint_and_a_build_have_one_red_phase_each_too():
+    """Red again after it is the operator's question, as a suite is, though
+    no fixer measured anything."""
+    for verb in ("lint", "build"):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, repo = t.make_slice(tmp)
+            r = RedLoop(slice_dir, [V["exec_done"], work("red2")],
+                        repo_root=repo, sweep_reds={("app", verb)})
+            assert ran(r) == 4, verb
+            bail = json.loads((slice_dir / "bailout.json").read_text())
+            assert (bail["reason"], bail["question"]) == ("red_question", True)
+            state = t.load_state(slice_dir)
+            assert list(state["red_phases"]) == ["2"]
+            assert state["red_question"]["rows"] == [[str(repo), "app", verb]]
+
+
+def test_a_kill_on_a_lint_or_a_build_is_the_operators_and_no_phases():
+    """More memory is what it takes, whatever command the kill cut short."""
+    for verb in ("lint", "build"):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, repo = t.make_slice(tmp)
+            row = ("app", verb)
+            r = RedLoop(slice_dir, [V["exec_done"]], repo_root=repo,
+                        sweep_reds={row}, row_facts={row: {"killed": [
+                            {"name": "modern-app", "kind": "tool",
+                             "memoryLimit": None}]}})
+            assert ran(r) == 4, verb
+            bail = json.loads((slice_dir / "bailout.json").read_text())
+            assert bail["reason"] == "service_oom_killed"
+            assert f"`kc project {verb} --project app` in" in bail["details"]
+            assert "red_phases" not in t.load_state(slice_dir)
+            assert "### P2" not in (slice_dir / "plan.md").read_text()
+
+
+def test_a_shared_repos_red_suite_is_a_phase_over_a_whole_run():
+    """No test-fixer is sent there: its commit could not be taken back
+    without other sessions' work."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo, sib = t.sibling_phase_slice(tmp)
+        suite = ("lib", "test")
+        r = RedLoop(slice_dir, [
+            V["exec_done"], work("red2", fixed(suite)), V["review_signoff"],
+            *t.TAIL], repo_root=repo, sweep_reds={suite})
+        with t.patched(t.run_loop, shared_repo_dirs=lambda: {sib},
+                       load_project_dirs=t.kc_lists(Sibling=["lib"])):
+            assert ran(r) == 0
+        assert roles(r) == ["code-writer", "code-writer", "code-reviewer",
+                            "test-agent", "doc-writer"]
+        [rec] = t.load_state(slice_dir)["red_phases"].values()
+        assert rec["target"] == "lib"
+        [row] = rec["rows"]
+        assert (row["repo"], row["verb"], row["fixer"]) == (
+            str(sib), "test", None)
+
+
+def test_the_question_comes_before_the_other_rows_fixers():
+    """The answer may stop the slice, so nothing is spent on another suite's
+    red before it, one ahead of the question's row in the run too."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = t.make_slice(tmp)
+        r = RedLoop(slice_dir, [
+            V["exec_done"], fixer("issues", "in_slice"),
+            work("red2", lambda loop: loop.sweep_reds.add(("api", "test")))],
+            repo_root=repo, sweep_reds={RED})
+        with t.patched(t.run_loop,
+                       load_project_dirs=t.kc_lists(repo=["api", "app"])):
+            assert ran(r) == 4
+        assert roles(r) == ["code-writer", "test-fixer", "code-writer"]
+        state = t.load_state(slice_dir)
+        assert [row["component"] for row in state["gate_sweep"]["results"]
+                if row["outcome"] == "red"] == ["api", "app"]
+        assert state["red_question"]["rows"] == [[str(repo), "app", "test"]]
+        assert list(state["red_phases"]) == ["2"]
+
+
+def test_a_red_phases_writer_round_is_a_red_fix_round():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = t.make_slice(tmp)
+        lint = ("app", "lint")
+        r = t.SpawningLoop(slice_dir, [
+            V["exec_done"], work("red2", fixed(lint)), V["review_signoff"],
+            *t.TAIL], repo_root=repo, sweep_reds={lint})
+        with t.patched(t.run_loop, run_kc_session=r.run_kc_session):
+            assert ran(r) == 0
+        assert [(h["phase"], h["kind"])
+                for h in t.rows_of(slice_dir, "code-writer")] == [
+            ("1", "first"), ("2", "red-fix")]
+
+
+def test_a_red_phase_keeps_what_its_targets_phases_never_print():
+    """Read as the plan's reader reads it: the paths of every phase of the
+    slice on that Target, and of no other's."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = t.make_slice(tmp, phases=[
+            ("1", "Keys", "app", False, "Never print: keys/x.pem\n"),
+            ("2", "Page", "web", False, "Never print: web.env\n"),
+            ("3", "Chart", "app", False, "Never print: secrets/ca.yaml\n")])
+        lint = ("app", "lint")
+        r = RedLoop(slice_dir, [
+            *[V["exec_done"]] * 3, work("red2", fixed(lint)),
+            V["review_signoff"], *t.TAIL], repo_root=repo, sweep_reds={lint})
+        with t.patched(t.run_loop,
+                       load_project_dirs=t.kc_lists(repo=["app", "web"])):
+            assert ran(r) == 0
+        phases, errors = t.parse_plan((slice_dir / "plan.md").read_text())
+        assert not errors
+        assert (phases[-1].id, phases[-1].never_print) == (
+            "4", ["keys/x.pem", "secrets/ca.yaml"])
+
+
+def test_a_question_over_two_rows_asks_for_each():
+    """One ask a row, since one may be fixed once more and the other
+    accepted; the record and the details name both."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = t.make_slice(tmp)
+        r = RedLoop(slice_dir, [
+            V["exec_done"], fixer("issues", "in_slice"), work("red2"),
+            work("red3")], repo_root=repo, sweep_reds={RED, ("web", "lint")})
+        with t.patched(t.run_loop,
+                       load_project_dirs=t.kc_lists(repo=["app", "web"])):
+            assert ran(r) == 4
+        bail = json.loads((slice_dir / "bailout.json").read_text())
+        doc = Path(bail["document"]).read_text()
+        asks = doc.split("\n## ")[1:]
+        assert len(asks) == doc.count("```decision ") == 2
+        for ask, (component, verb, pid) in zip(asks, (
+                ("app", "test", "P2"), ("web", "lint", "P3")), strict=True):
+            assert ask.startswith("How the slice goes on with "
+                                  f"repo/{component} {verb} still red\n")
+            assert f"{pid} was appended for it" in ask
+            assert f"One further phase in `{component}`" in ask
+            assert f"- repo/{component} {verb}: {pid} was appended for it" \
+                in bail["details"]
+            assert f"`- accept {component} {verb} — <their words>`" \
+                in bail["details"]
+        assert t.load_state(slice_dir)["red_question"]["rows"] == [
+            [str(repo), "app", "test"], [str(repo), "web", "lint"]]
 
 
 # -- the module ---------------------------------------------------------------

@@ -110,7 +110,9 @@ The mechanical rules the parser holds every author to:
   <why>`, the one kind that names a slice review and no target, has the slice go on with review
   n's findings recorded where the driver would otherwise ask the operator about them
   ([run-loop.md](run-loop.md) § After the last phase, the slice review). A sibling path or a
-  `github:` target covers every component of that repo; a component name covers that component. What each does in the run is [run-loop.md](run-loop.md) § After the last phase.
+  `github:` target covers every component of that repo; a component name covers that component, and
+  so does `<repo path>:<component>`, for one whose name another repo has too. What each does in the
+  run is [run-loop.md](run-loop.md) § After the last phase.
   A bullet the parser can't read (unknown kind, missing field, duplicate) or whose target
   doesn't resolve is a structure error, as with holds: a ruling missed silently is a gate the
   driver runs anyway. The prose ruling still goes in Requirements / rulings, in the operator's

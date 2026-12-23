@@ -296,7 +296,6 @@ from run_prompts import (  # noqa: E402
     ORIGIN_TAKEN_MIGRATIONS,
     OWN_COMMITS_HEADER,
     PHILOSOPHY_LINE,
-    PLACEMENTS,
     PLAN_DOC_NUDGE_PROMPT,
     PRD_LINE,
     PRD_RULINGS_LINE,
@@ -2530,7 +2529,8 @@ RULING_GRAMMAR = (
     "`- gate <target> — <substitute or none> — <why>`, "
     f"`- accept <target> <{'|'.join(SWEEP_VERBS)}> — <why>` or "
     "`- prd <target> — <why>` or `- proceed R<n> — <why>`; em dashes, target "
-    "written as a phase writes its `Target:`")
+    "written as a phase writes its `Target:`, or `<repo path>:<component>` "
+    "for one component of that repo")
 
 
 def parse_rulings(text: str) -> tuple[list[Ruling], list[str]]:
@@ -4237,8 +4237,9 @@ class DevLock:
             return "(no holder note)"
 
     def acquire(self, purpose: str, log, sleep, halt=None,
-                work=None) -> None:
-        """Take the lease, polling while another holder has it. `halt`, a
+                work=None) -> bool:
+        """Take the lease, polling while another holder has it: False where
+        the caller's `work` ended the wait with nothing held. `halt`, a
         callable, is asked at every poll: true, the wait ends in `Halted`
         with nothing held.
 
@@ -4247,18 +4248,22 @@ class DevLock:
         for it, and again DEVLOCK_WORK_EVERY after each call ended. It runs
         between two polls, after the halt was asked, however long it takes:
         a flock has no queue, so no place in one is lost, and the lease is
-        tried again as soon as it returns. What it raises ends the wait as a
-        halt does."""
+        tried again as soon as it returns. True from it ends the wait: the
+        caller has something to do before it wants the lease. What it raises
+        ends the wait as a halt does."""
         if not self.configured or self._fd is not None:
-            return
+            return True
         # Not `held` before the flock is this process's: `release` would
         # take the other holder's note away.
         fd = os.open(self.lock_path, os.O_WRONLY | os.O_CREAT, 0o644)
         try:
-            self._wait(fd, purpose, log, sleep, halt, work)
+            taken = self._wait(fd, purpose, log, sleep, halt, work)
         except BaseException:
             os.close(fd)
             raise
+        if not taken:
+            os.close(fd)
+            return False
         self._fd = fd
         session = os.environ.get("DEVLOCK_SESSION",
                                  f"run_loop[{os.getpid()}]")
@@ -4266,15 +4271,17 @@ class DevLock:
             f"session: {session}\npurpose: {purpose}\n"
             f"acquired: {_now_iso()}\npid: {os.getpid()}\n")
         log(f"devlock ACQUIRED ({purpose})")
+        return True
 
-    def _wait(self, fd: int, purpose: str, log, sleep, halt, work) -> None:
-        """`acquire`'s polls, until the flock on `fd` is taken."""
+    def _wait(self, fd: int, purpose: str, log, sleep, halt, work) -> bool:
+        """`acquire`'s polls, until the flock on `fd` is taken, or `work`
+        ends them: False."""
         deadline = time.monotonic() + DEVLOCK_MAX_WAIT
         work_due = None
         while True:
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                return
+                return True
             except OSError:
                 pass
             if work_due is None:
@@ -4289,7 +4296,8 @@ class DevLock:
                             f"{DEVLOCK_MAX_WAIT}s; holder:\n"
                             + self.holder_note())
             if work is not None and time.monotonic() >= work_due:
-                work()
+                if work():
+                    return False
                 work_due = time.monotonic() + DEVLOCK_WORK_EVERY
                 continue
             sleep(DEVLOCK_POLL)
@@ -6844,6 +6852,7 @@ class RunLoop:
         holder = next((Path(entry.get("worktree", ""))
                        for entry in self._worktrees(root)
                        if entry.get("branch") == f"refs/heads/{base}"), None)
+        noted = self._note_origin(root)
         if holder is None:
             was = self.git("rev-parse", f"refs/heads/{base}", root=root)
             rc, out = self._git_attempt("update-ref", f"refs/heads/{base}",
@@ -6853,6 +6862,8 @@ class RunLoop:
         else:
             rc, out = 1, f"checked out in {holder}"
         if rc:
+            if noted:
+                self._forget_origin(root)
             # `merge` prints its `Updating a..b` before it refuses: the
             # reason is git's complaint, not that.
             lines = [line for line in out.splitlines() if line.strip()]
@@ -6864,7 +6875,6 @@ class RunLoop:
             return None
         self.log(f"[P{phase_id}] {base} fast-forwarded {behind} commit(s) to "
                  f"origin/{base} in {root.name}")
-        self._note_origin(root)
         return None
 
     def _take_origin(self, phase_id: str, root: Path, base: str, tip: str,
@@ -6955,6 +6965,7 @@ class RunLoop:
         if self._merge_under_way(root):
             return left(f"a rebase or merge is under way in {root}")
         was = self.git("rev-parse", f"refs/heads/{base}", root=root)
+        noted = self._note_origin(root)
         if shared:
             verb, how = "merge", "merged"
             rc, out = self._git_attempt(
@@ -6982,6 +6993,8 @@ class RunLoop:
                             f"({reason}), and `git {verb} --abort` did not "
                             f"put the tree back; put {base} back at "
                             f"{was} there, checked out, and resume")
+            if noted:
+                self._forget_origin(root)
             return left(f"git's {verb} did not finish, and the tree stands "
                         f"as it did ({reason})")
         now = self.git("rev-parse", f"refs/heads/{base}", root=root)
@@ -6991,7 +7004,6 @@ class RunLoop:
                  + (f"origin/{base} merged into {base}" if shared
                     else f"{base} rebased onto origin/{base}")
                  + f", {was[:12]} → {now[:12]}")
-        self._note_origin(root)
         return {"how": how, "base": base, "own": int(own),
                 "behind": int(behind)}, ""
 
@@ -7179,10 +7191,29 @@ class RunLoop:
             if ruling.kind == "proceed":
                 continue
             try:
-                resolved.append((ruling, self._resolve_target(ruling.target)))
+                resolved.append((ruling, self._ruled_target(ruling.target)))
             except ValueError as e:
                 errors.append(f"driver ruling `{ruling.key}`: {e}")
         return resolved, errors
+
+    def _ruled_target(self, target: str) -> ResolvedTarget:
+        """What a ruling's target covers: a phase's `Target:`, or one
+        component of a repo, `../Repo:component`, which a `Target:` never
+        needs. A component whose name another repo has too can otherwise be
+        ruled on only with every suite of its repo (`_row_ruled`)."""
+        path, _, component = target.rpartition(":")
+        if not path or not is_repo_path(path):
+            return self._resolve_target(target)
+        root = self._resolve_target(path).git_root
+        try:
+            listed = load_project_dirs(root)
+        except Bailout as e:
+            raise ValueError(e.details) from None
+        if component not in listed:
+            raise ValueError(f"`{component}` is no `kc project list` "
+                             f"component of {root}")
+        return ResolvedTarget(component, "project", root,
+                              component_gate_argv(component), root)
 
     def _current_rulings(self) -> list[tuple[Ruling, ResolvedTarget]]:
         """The rulings as the plan stands right now. Unresolvable entries
@@ -7731,7 +7762,7 @@ class RunLoop:
 
     def _why_next(self, track: str, why: str) -> None:
         """`why` as the line the next round of `track` opens with — a
-        phase's (`P<id>`), the completion check's (`check`) or the test
+        phase's (`P<id>`), the full test run's (`check`) or the test
         phase's (`test`) — kept in state.json's `why_next` until a step of
         that track first starts (`_progress_start`). Set where a round ends
         unsettled and the loop goes on to another, or stops before it; the
@@ -7875,7 +7906,7 @@ class RunLoop:
         """The whole list as far as it is known, where the state has none —
         a fresh run, or a resume of a run started on an older plugin: each
         phase's code step in document order, done where the phase is
-        stamped, then the completion check's first gate sweep, the first
+        stamped, then the full test run's first gate sweep, the first
         slice review, which every run takes (AIWF-199), the test phase and the
         doc phase where the project runs them, and the wrap-up, which every
         run reaches. A resume's closing
@@ -11432,8 +11463,9 @@ class RunLoop:
                     self.log(f"[P{phase.id}] gate-fix round {r} died before "
                              "its fix — measured again, its test-fixer "
                              "dispatched afresh")
-                m = self._measure_red(phase.id, ps, outputs, target,
-                                      merge_base, r, gate_log)
+                m = self._measure_red(
+                    phase.id, ps, outputs, target,
+                    self._red_base(phase.id, target, merge_base), r, gate_log)
                 if m["older"]:
                     ps.pop("gate_fix_open", None)
                     self._save_state()
@@ -11501,6 +11533,17 @@ class RunLoop:
                for cmd, o in gate_entry_cmds(p)}
         return {c: ran.get(c) or ("green" if passed else "red") for c in cmds}
 
+    def _red_base(self, phase_id: str, target: ResolvedTarget,
+                  merge_base: str) -> str:
+        """The commit a red gate of this phase is measured against: its merge
+        base, but for a red phase the commit before the slice. A red phase is
+        cut from the very tree its red was found on, so the merge base has
+        that red too, and a race the slice caused, red once at this gate,
+        would pass it as older than the phase."""
+        if red_run.phase(self.state, phase_id) is None:
+            return merge_base
+        return self._slice_start(target.git_root) or merge_base
+
     def _measure_red(self, phase_id: str, ps: dict, outputs: Path,
                      target: ResolvedTarget, merge_base: str, r: int,
                      gate_log: Path | None) -> dict:
@@ -11551,9 +11594,10 @@ class RunLoop:
                  "selection": ps.get("gate_selection"),
                  "run": f"P{phase_id} gate r{ps['gate_runs']}",
                  "log": str(gate_log) if gate_log else None}
+        _, base_name = self._base_names(phase_id)
         self.log(f"[P{phase_id}] gate-fix round {r}: the red measured first "
-                 f"— {_ticked(red)} again on the tree, then on the merge "
-                 f"base {merge_base[:12]}")
+                 f"— {_ticked(red)} again on the tree, then on {base_name} "
+                 f"{merge_base[:12]}")
         reruns, full, rerun_logs, copies, lists = self._measure_failing(
             phase_id, outputs, target, merge_base, red, r, gate_log)
         older = not full and all(m["placed"] == "older"
@@ -11597,8 +11641,9 @@ class RunLoop:
              "base_sha": merge_base, "logs": logs, "copied": copied,
              "older": passed and (older or all(base.get(c) == "red"
                                                for c in red)),
-             "text": measurement_text(red, regate, base, merge_base, logs,
-                                      reruns, rerun["selection"])}
+             "text": measurement_text(
+                 red, regate, base, merge_base, logs, reruns,
+                 rerun["selection"]).replace("the merge base", base_name)}
         kept = ps.setdefault("measurements", [])
         kept[:] = [x for x in kept
                    if not (isinstance(x, dict) and x.get("round") == r)]
@@ -11607,7 +11652,8 @@ class RunLoop:
         for said in (measurement_sentences(red, regate, base, merge_base,
                                            reruns)
                      if reruns else [m["text"]]):
-            self.log(f"[P{phase_id}] measured: {said}")
+            self.log(f"[P{phase_id}] measured: "
+                     + said.replace("the merge base", base_name))
         return m
 
     def _measure_failing(self, phase_id: str, outputs: Path,
@@ -11649,7 +11695,8 @@ class RunLoop:
         logs: dict[str, str] = {}
         copies: list[str] = []
         lists: dict[str, str] = {}
-        for where, place in (("tree", "the tree"), ("base", "the merge base")):
+        for where, place in (("tree", "the tree"),
+                             ("base", self._base_names(phase_id)[1])):
             if not listed:
                 break
             log_path = outputs / f"measure_r{r}_rerun_{where}.log"
@@ -11737,17 +11784,18 @@ class RunLoop:
             "plugin_version": self._plugin_version, **extra,
             "outcomes": outcomes}, log_path)
 
-    @staticmethod
-    def _base_names(phase_id: str | None) -> tuple[str, str]:
+    def _base_names(self, phase_id: str | None) -> tuple[str, str]:
         """How a run on the commit before the work a red is on names whose
-        red that is and the commit: a phase gate's on the merge base, or, with
-        no phase, the sweep's on the commit before the slice
-        (`_place_sweep_red`), or the doc gate's (DOC_GATE) on the tree its
-        suite last went green whole on (`_measure_doc_red`)."""
+        red that is and the commit: a phase gate's on the merge base, a red
+        phase's (`_red_base`) and, with no phase, the sweep's on the commit
+        before the slice (`_place_sweep_red`), or the doc gate's (DOC_GATE) on
+        the tree its suite last went green whole on (`_measure_doc_red`)."""
         if phase_id == DOC_GATE:
             return "[doc-phase]", "the tree of the suite's last full green"
-        return ((f"[P{phase_id}]", "the merge base") if phase_id
-                else ("[sweep]", "the commit before the slice"))
+        return (f"[P{phase_id}]" if phase_id else "[sweep]",
+                "the merge base" if phase_id
+                and red_run.phase(self.state, phase_id) is None
+                else "the commit before the slice")
 
     def _base_run(self, phase_id: str | None, target: ResolvedTarget,
                   merge_base: str, red: list[str], log_path: Path,
@@ -11976,10 +12024,13 @@ class RunLoop:
                               []).append(cmd)
         r, sha = m["round"], m["base_sha"]
         logs, reruns = m.get("logs") or {}, m.get("reruns") or {}
+        _, base = self._base_names(phase_id)
+        named = (f"{base} {sha}, the commit before the phase's work,"
+                 if base == "the merge base" else f"{base}, {sha},")
         for suite, cmds in suites.items():
             one = len(cmds) == 1
             headline = (f"{suite}'s tests went red on P{phase_id}'s gate and "
-                        "on the merge base alike, and green on its re-gate")
+                        f"on {base} alike, and green on its re-gate")
             if find_by_headline(self.slice_dir, "defect", headline):
                 self.log(f"[P{phase_id}] the close-out report already says "
                          f"{suite}'s red is older than the phase — no second "
@@ -11992,16 +12043,14 @@ class RunLoop:
                 ran = (f"{'Its' if one else 'Their'} failing "
                        f"{'test was' if lone else 'tests were'} "
                        f"{_ticked(tests)}. The driver ran "
-                       f"{'it' if lone else 'them'} alone on the merge base "
-                       f"{sha}, the commit before the phase's work, where "
+                       f"{'it' if lone else 'them'} alone on {named} where "
                        f"{'it' if lone else 'each'} went red too: the red is "
                        "older than the phase. The whole gate then went green "
                        "again on the phase's tree.")
             else:
                 ran = (f"The driver ran {'it' if one else 'them'} again on "
                        f"the same tree, where {'it' if one else 'they'} went "
-                       f"green, and once on the merge base {sha}, the commit "
-                       "before the phase's work, where "
+                       f"green, and once on {named} where "
                        f"{'it' if one else 'they'} went red too: the red is "
                        "older than the phase.")
             base_log = logs.get("base") or logs.get("rerun_base")
@@ -12010,7 +12059,7 @@ class RunLoop:
                     "and the phase went on, its re-gate green.\n\n"
                     f"- the gate's run: {logs.get('gate') or '(no log)'}\n"
                     f"- its re-gate: {logs.get('regate') or '(no log)'}\n"
-                    f"- the merge base's run: {base_log or '(no log)'}")
+                    f"- {base}'s run: {base_log or '(no log)'}")
             self._report(
                 "defect", headline, body,
                 consequence="the suite can go red at random — in a phase "
@@ -12020,7 +12069,7 @@ class RunLoop:
                 provenance=f"witnessed — P{phase_id}'s gate, gate-fix round "
                            f"{r}",
                 proposal=f"card: make the tests of {suite} deterministic — "
-                         f"red on the merge base {sha[:12]} as on "
+                         f"red on {base} {sha[:12]} as on "
                          f"P{phase_id}'s tree, from the three runs above",
                 labels={**FLAKE_LABELS, "repo": repo})
 
@@ -12066,6 +12115,9 @@ class RunLoop:
             handover=textwrap.indent(handover_text(ps.get("handovers")),
                                      "  "),
             merge_base=merge_base,
+            measured_base=self._red_base(phase_id, target, merge_base),
+            before=("the phase's work" if red_run.phase(self.state, phase_id)
+                    is None else "the slice"),
             secrets=("\n" + textwrap.indent(secrets, "  ") if secrets
                      else ""),
             verdict_path=verdict_path)
@@ -12585,7 +12637,8 @@ class RunLoop:
         alone start none: with no unread phase nothing runs here, and the
         doc phase's start logs those left unread (`_log_unread_commits`)."""
         rv = self._review_state()
-        self._append_fix_sections(rv)
+        if self._append_fix_sections(rv):
+            return True         # a stop between a phase's record and its section
         if isinstance(rv.get("question"), dict):
             self.state["run_phase"] = "review"
             self._save_state()
@@ -13098,15 +13151,15 @@ class RunLoop:
         self._save_state()
         self._append_fix_sections(rv)
 
-    def _append_fix_sections(self, rv: dict) -> None:
+    def _append_fix_sections(self, rv: dict) -> bool:
         """Every fix phase on record and not yet in the plan, appended to it
-        (`_append_phases`)."""
+        (`_append_phases`): True where there was one."""
         fixes = rv.get("fix_phases", {})
         review = next((fix.get("review") for fix in fixes.values()
                        if isinstance(fix, dict) and not fix.get("appended")),
                       None)
-        self._append_phases("fix", f"slice review {review}", fixes,
-                            self._fix_section)
+        return self._append_phases("fix", f"slice review {review}", fixes,
+                                   self._fix_section)
 
     def _fresh_phase_ids(self, n: int) -> list[str]:
         """`n` ids for phases the driver appends: the numbers after the
@@ -13567,11 +13620,14 @@ class RunLoop:
         phase it had appended merged, which may have changed nothing. A run
         that holds no red stands, whatever moved since (tail redesign §2.2):
         re-running it for every commit had the suites run whole some five
-        times a slice."""
+        times a slice. One in which nothing ran is no green run and stands for
+        nothing: it is made again once a HEAD moved, in case something runs
+        now."""
         sweep = self.state.get("gate_sweep")
         if not sweep or self._unruled_waivers(sweep):
             return True
-        if not self._sweep_reds(sweep):
+        if not self._sweep_reds(sweep) and sweep.get("outcome") \
+                != "nothing_ran":
             return False
         return (red_run.spent(self.state, sweep["run"])
                 or sweep.get("commits")
@@ -13585,17 +13641,35 @@ class RunLoop:
                     rows, self._ruled_rows(rows, sweep.get("commits")),
                     strict=True) if outcome == "red"]
 
-    def _note_origin(self, root: Path) -> None:
-        """Origin's commits taken into the base of `root` since the full test
-        run, on that run's record (`origin_since`): it did not have them, so
-        it is made again before the push (`_full_run_for_push`)."""
-        sweep = self.state.get("gate_sweep") or {}
+    def _note_origin(self, root: Path) -> bool:
+        """Origin's commits about to be taken into the base of `root`, on the
+        full test run's record (`origin_since`): that run did not have them,
+        so it is made again before the push (`_full_run_for_push`). So it is
+        for a repo the run never swept, which a later phase was the first to
+        touch. On disk before the base moves, since a stop between the two
+        would lose it and send origin's commits out untested; a base git then
+        did not move is taken off (`_forget_origin`). True where this put it
+        there."""
+        sweep = self.state.get("gate_sweep")
+        if not sweep:
+            return False
         here = Path(root).resolve()
-        for repo in sweep.get("commits") or {}:
-            if Path(repo).resolve() == here \
-                    and repo not in sweep.setdefault("origin_since", []):
-                sweep["origin_since"].append(repo)
-                self._save_state()
+        repo = next((str(touched) for touched, _ in self._touched_roots()
+                     if Path(touched).resolve() == here), None)
+        if repo is None or repo in sweep.get("origin_since", ()):
+            return False
+        sweep.setdefault("origin_since", []).append(repo)
+        self._save_state()
+        return True
+
+    def _forget_origin(self, root: Path) -> None:
+        """`root` off the record `_note_origin` just put it on."""
+        sweep = self.state["gate_sweep"]
+        since = [repo for repo in sweep.pop("origin_since")
+                 if Path(repo).resolve() != Path(root).resolve()]
+        if since:
+            sweep["origin_since"] = since
+        self._save_state()
 
     def _resweep_why(self, heads: dict) -> str | None:
         """The loop's own words for a sweep run again that no red says why of:
@@ -14347,8 +14421,8 @@ class RunLoop:
         The record is one of `base_dispatches`, on disk before the round:
         `sweep`, `repo`, `component`, the `tests` the sweep's run listed and
         `head_before`; then what `_check_fixer` returns; `placed` and
-        `target`, where the verdict put the red and its fix, both null for a
-        round that handed back none; and as `commits` those its verdict
+        `target`, where the verdict put the red and its fix, each null where
+        it names none (`red_run.placement`); and as `commits` those its verdict
         reported, for the diff files (`_record_commits`), none where the
         driver took them back. The red's entry in `selection_reds` gets the
         outcome as `fixer`. It runs inside the sweep's own step.
@@ -14413,10 +14487,8 @@ class RunLoop:
             given = verdict
         if stopped is not None or given.get("_protocol_failure"):
             given = {}
-        placed = given.get("placed")
         rec.update(fixer, target=given.get("target"),
-                   placed=placed if placed in PLACEMENTS
-                   else "unplaced" if given else None)
+                   placed=red_run.placement(given.get("placed")))
         if fixer["as"] == "clean":
             self._record_commits(rec, given)
         else:
@@ -14591,11 +14663,33 @@ class RunLoop:
             return named
         return self._path_target(root)
 
+    def _row_ruled(self, row: dict) -> str:
+        """A sweep row's component as a ruling names it, that component alone
+        (`_ruled_target`)."""
+        target = self._row_target(row)
+        return (f"{target}:{row['component']}" if is_repo_path(target)
+                else target)
+
+    def _fault_target(self, row: dict, named) -> str | None:
+        """The Target a test-fixer's verdict on `row` names as the fault's
+        (`_known_target`). A component's bare name is that of the repo the
+        fixer worked in, where it has one: the primary's of the same name is
+        another."""
+        text = self._target_text(named)
+        if text and text in load_project_dirs(Path(row["repo"])):
+            return self._row_target({**row, "component": text})
+        return self._known_target(text)
+
+    @staticmethod
+    def _target_text(named) -> str:
+        """A Target as an agent wrote it, bare; "" for anything but text."""
+        return (named.strip().strip("`").strip() if isinstance(named, str)
+                else "")
+
     def _known_target(self, named) -> str | None:
         """`named` as a plan's `Target:` line would carry it, where it is one
         the driver resolves; None where it is not."""
-        text = named.strip().strip("`").strip() if isinstance(named, str) \
-            else ""
+        text = self._target_text(named)
         if not text:
             return None
         try:
@@ -14700,9 +14794,11 @@ class RunLoop:
         # malformed edit is nudged back while the session that made it is
         # still resumable.
         self._after_session_plan_check()
-        # findings → blocking phases were appended
+        # findings → blocking phases were appended. A phase the plan gained
+        # beside a clean pass, the operator's, is owed the same: it runs, and
+        # the test phase after it.
         clean = verdict["outcome"] == "clean"
-        if clean or not self._has_unfinished_phase():
+        if not self._has_unfinished_phase():
             if not clean:
                 self.log("test phase reported `findings` but appended no "
                          "phase — its findings are in the close-out report; "
@@ -14716,8 +14812,11 @@ class RunLoop:
                                           verdict)
                 self._progress_done()
                 return False
-        self._why_next("test", pilot_progress.clip_why(verdict.get("why")) or (
-            "The test phase appended " + self._unfinished_ids()))
+        self._why_next("test", (
+            f"The plan gained {self._unfinished_ids()} while the test phase "
+            "ran" if verdict["outcome"] == "clean" else
+            pilot_progress.clip_why(verdict.get("why"))
+            or "The test phase appended " + self._unfinished_ids()))
         self._spend_generation("the test phase")
         self._progress_done()
         return True
@@ -18888,11 +18987,18 @@ class RunLoop:
                         resume_at = None
                         continue
                     # The review starts on a full test run that holds no red.
-                    if resume_at != "test" and self._full_test_run():
+                    # A resume at the test phase has had both, but for a phase
+                    # that stop added.
+                    if (resume_at != "test" or self._unreviewed()) \
+                            and self._full_test_run():
                         resume_at = None
                         continue
                     resume_at = None
                     if self._slice_review():
+                        continue
+                    # The plan is the queue: one added to it since the last
+                    # phase ran, by the operator as by an agent, runs now.
+                    if self._has_unfinished_phase():
                         continue
                     # They are behind the run: a seeded sweep or review it
                     # never took is done unrun (AIWF-199).
@@ -19054,9 +19160,10 @@ class RunLoop:
         moved origin is taken and the full test run made again where origin's
         commits came in since (`_full_run_for_push`): in a project with no
         test phase too, whose push is the driver's. A run left red there, or
-        in the wait for the lock, goes back to the loop, which routes it, the
-        lock let go. A test-agent session a crash interrupted is reattached
-        with none of it: its work is in those trees."""
+        in the wait for the lock, which that red ends, goes back to the loop,
+        which routes it with the lock not held. A test-agent session a crash
+        interrupted is reattached with none of it: its work is in those
+        trees."""
         pending = self._pending_reattach("test-agent", None)
         if not (pending and pending.get("session")):
             ahead = self._origin_before_lease()
@@ -19068,10 +19175,10 @@ class RunLoop:
             ahead = False
         if not self.cfg.test_phase:
             return False
-        self._acquire_devlock(
-            "test phase", self._origin_while_waiting if ahead else None)
-        if ahead and self._sweep_reds(self.state["gate_sweep"]):
-            self.devlock.release(self.log)
+        if not self._acquire_devlock(
+                "test phase", self._origin_while_waiting if ahead else None):
+            self.log("[test-phase] the wait for the devlock ends: the full "
+                     "test run is red on what origin brought")
             return True
         return self._test_phase()
 
@@ -19206,21 +19313,23 @@ class RunLoop:
 
     def _full_run_for_push(self) -> bool:
         """The full test run as the push needs it: made again where origin's
-        commits came into a swept repo since (`_note_origin`), by the driver's
-        take or at the start of a phase. True where it stands; False where it
-        holds a red, which the loop's next pass routes (`_full_test_run`)."""
+        commits came into a repo it covers since (`_note_origin`), by the
+        driver's take or at the start of a phase. True where it stands; False
+        where it holds a red, which the loop's next pass routes
+        (`_full_test_run`)."""
         sweep = self._ensure_gate_sweep()
-        if sweep.get("origin_since"):
+        targets = self._sweep_targets()
+        if set(sweep.get("origin_since") or ()) & set(map(str, targets)):
             self.state["run_phase"] = "sweep"
-            targets = self._sweep_targets()
             sweep = self._run_gate_sweep(targets, self._sweep_heads(targets))
         return not self._sweep_reds(sweep)
 
-    def _origin_while_waiting(self) -> None:
+    def _origin_while_waiting(self) -> bool:
         """The wait for the lease's work (`DevLock.acquire`): a moved origin
-        taken, and swept before the polling goes on."""
-        if self._take_test_origin():
-            self._full_run_for_push()
+        taken, and swept before the polling goes on. True, which ends the
+        wait, where that run holds a red: its fixer and its phase need no
+        lease, and another slice's hold can last an hour and more."""
+        return self._take_test_origin() and not self._full_run_for_push()
 
     def _test_origin_line(self, round_: int) -> str:
         """The test phase's `{origin_line}` in round `round_`: the last
@@ -19247,19 +19356,19 @@ class RunLoop:
         return "".join(lines)
 
     def _acquire_devlock(self, purpose: str,
-                         work: Callable[[], None] | None = None) -> None:
+                         work: Callable[[], bool] | None = None) -> bool:
         """Idempotent — a caller that finds it held keeps it. The test phase
         takes it for the verification (`_test_phase_under_lock`) and the doc
         landing for its pushes (`_land_doc_branch`, `_push_doc_siblings`);
         each releases its own — the doc landing's once its last push is
         out. `work` is what the wait for it does meanwhile
-        (`DevLock.acquire`)."""
+        (`DevLock.acquire`), and False says that it ended the wait."""
         if self.devlock.held:
-            return
+            return True
         self.announce(f"acquiring devlock ({purpose})")
-        self.devlock.acquire(f"slice {self.slice_num} {purpose}",
-                             self.log, self._sleep, halt=halt_requested,
-                             work=work)
+        return self.devlock.acquire(
+            f"slice {self.slice_num} {purpose}", self.log, self._sleep,
+            halt=halt_requested, work=work)
 
     def _settle_push(self) -> None:
         """The driver's push, for a project that runs no test phase.

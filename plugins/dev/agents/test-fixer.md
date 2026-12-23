@@ -93,6 +93,7 @@ measure, which your dispatch routes each its own way; what you fixed and committ
 by its full sha, with the plan line any changed expectation cites; and the full escalation
 write-up for anything you must not fix. If your dispatch names a verdict file, write the same as
 JSON there too, with every field it asks for: on the full test run's red also `placed`, where your
-measurement put the red, and `target`, the plan `Target:` its fix belongs in. The driver routes
-the red on those two alone: one placed in the slice becomes a phase on that Target, with your
-summary in its brief.
+measurement put the red, and `target`, the plan `Target:` its fix belongs in. The outcome comes
+first: a `clean` whose fix holds settles the red, wherever you placed it. A red you hand back goes
+by those two: placed in the slice, as it is where one of its tests is, it becomes a phase on that
+Target, with your summary in its brief; placed anywhere else, a card request.

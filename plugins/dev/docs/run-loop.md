@@ -183,8 +183,11 @@ keeps the shared doc parseable:
   broken with nobody to nudge, it is an operator question.
 - New phases appearing mid-run (the split step's, the full test run's red phases, the slice
   review's fix phases, test findings, an executor's flaky-test phase, operator edits) are picked up
-  on the next iteration — the plan is re-parsed before every phase. Only the test phase's append
-  spends a generation (the generation bar, § After the last phase).
+  on the next iteration — the plan is re-parsed before every phase, and looked at again once the
+  slice review and the test phase are over, so that neither is followed by the doc phase with a
+  phase still to run. One added after that is not run. Only the test phase's append, and a phase
+  found in the plan beside its pass, spends a generation (the generation bar, § After the last
+  phase).
 
 ## The per-phase round
 
@@ -601,13 +604,17 @@ review, not a cost. Then:
 
   **A run that holds no red stands for the rest of the run**, whatever merges after it: a later
   phase has its own gate, and the doc gate covers what changed since. While any commit had the
-  suites run whole again, they ran some five times a slice. It is made again only
+  suites run whole again, they ran some five times a slice. A run in which nothing ran holds no red
+  either, but proved nothing, so it is made again once a HEAD it covered has moved. Any other is
+  made again only
 
   - after something was done about a red in it: a swept HEAD moved, or a red phase it had appended
     has merged (below);
   - where the `gate` ruling that waived one of its rows was withdrawn;
-  - before the push, where the driver took origin's commits into a swept repo since, at a phase's
-    start or before the lease. No review waits for that one.
+  - before the push, where the driver took origin's commits into a repo of the run since, at a
+    phase's start or before the lease: one the run never covered too, which a later phase was the
+    first to touch. The take goes on record before the base moves, so that no stop between the two
+    loses it. No review waits for that one.
 
   A run made again takes, row by row, a green an earlier gate recorded that stands on the row's
   tree (§ The per-phase round, *A green the driver ran*). A command kc says ran nothing (exit 3, no
@@ -685,7 +692,7 @@ review, not a cost. Then:
   | a `lint` or a `build` row | a red phase on the row's component |
   | a row in a shared repo | a red phase: a fixer's commit cannot be taken back out of a tree that holds other sessions' work. A suite the driver's own runs put before the slice is noted instead |
   | a row a container's death explains | the run bails `service_oom_killed`; the resume makes the run again |
-  | a row that had its red phase | the operator's question |
+  | a row that had its red phase | the operator's question, wherever its red is measured now |
 
   **The test-fixer's round** is one session in the row's repo, on the base branch the run was on,
   one row after the other, before any phase is appended: one round per suite per run. Mechanical
@@ -698,27 +705,30 @@ review, not a cost. Then:
   phase gate's fixer's), and the commit before the slice. The driver runs everything again after
   it, so it runs the failing tests and not the suite. Its verdict adds two fields to the phase
   gate's: `placed`, where its measurement put the red (`before_slice`, `in_slice` or `unplaced`),
-  and `target`, the Target the fix belongs in. It is held against its commits as a phase gate's
-  fixer's is (§ The per-phase round), and comes to one of these:
+  and `target`, the Target the fix belongs in, where a component's bare name is that of the repo
+  the fixer worked in. It is held against its commits as a phase gate's fixer's is (§ The per-phase
+  round), and comes to one of these:
 
   - `clean`, its fix committed: the full run is made again. No phase, no generation.
   - Not settled, and the slice's own: what it committed is taken back, and the red is a red phase's.
   - Not settled, and older than the slice or placed nowhere: the red is **noted**. The close-out
     report gets a defect entry with a `card:` proposal, one per suite, so it comes to the operator
-    as a card request. The row reads `RED …, noted (close-out <id>)` on that commit, the push is
-    not held, and no phase is appended. A later commit in that repo is a tree nobody judged: a red
-    there is routed again, and noted again under the same entry unless the driver's runs put it in
-    the slice.
+    as a card request. The row reads `RED …, noted (close-out <id>)` on the commit that run was
+    made on, the push is not held, and no phase is appended. A later commit in that repo, another
+    suite's fix among them, is a tree nobody judged: a red there is measured and routed again, and
+    noted again under the same entry only where that places it before the slice, or it passed on its
+    rerun. A note covers the suite's tests and never a container's death.
   - `blocked`: the run bails with its summary. What blocked it is outside the tree, so the record is
     dropped and the resume makes the run again on the same commits; a suite still red there has its
     round then. On a red that passed on its rerun a `blocked` stops nothing: the suite ran green
     here, and its placement routes it.
 
   **Where a red belongs** is measured, never argued. The fixer's measurement of that very red
-  comes first. Where it placed nothing, the driver's own runs of the failing tests do: the slice's
-  where one test at least is, older where every one is. Then comes what the fixer found of the
-  suite in an earlier run. With none of these, a round that gave no verdict or a suite red again
-  after its fix, a red that reproduced is the slice's, so that none goes out unlooked at, and one
+  comes first: the slice's where one of the failing tests is. Where it placed nothing, the driver's
+  own runs of the failing tests do, by the same rule: older only where every one is. What the fixer
+  found of the suite in an earlier run places nothing, since it measured another red on another
+  commit. With neither, as after a round whose verdict names no place, or for a suite red again
+  since its round, a red that reproduced is the slice's, so that none goes out unlooked at, and one
   that passed again is noted. A pass is no measurement: PilotApp slice 038's P7 put a deadlock in
   the database pool, red in 7 of 14 full runs after it and in none of 5 before, that was called a
   flake under load and hidden by a raised timeout until someone counted the reds per phase, about
@@ -734,16 +744,22 @@ review, not a cost. Then:
   Its body names each red command, what its runs left, the driver's measurement and the fixer's
   hand-back. Its writer works failure-first, sees the red before it changes code, and keeps the
   failing test as the regression test; where the red does not come it changes nothing and says what
-  it ran. The phase is gated and merged as any, the full run is made again, also where the phase
-  changed nothing, and the slice review reads the phase with the rest.
+  it ran. The phase is gated and merged as any, but for the commit a red at its gate is measured on:
+  the one before the slice. Its merge base is the tree its red was found on, so a race of the slice's
+  would be red there too, and pass as older than the phase. The full run is made again after it, also
+  where the phase changed nothing, and the slice review reads the phase with the rest.
 
   **One red phase per red row per run.** A row red again after its red phase stops the run with a
-  question (`red_question`, exit 4), one ask per row, that names the phase and the measurement. A
-  suite the driver's own runs by then put before the slice is noted instead. Its three courses:
-  - **fix once more**: the resume appends one further red phase, and red after that asks again;
+  question (`red_question`, exit 4), one ask per row, that names the phase, the measurement and the
+  Target a further phase would have. Where the red is measured by then makes no exception: the
+  driver's one run on the commit before the slice can be red by chance, and the test the phase was
+  for would go out noted. Its three courses:
+  - **fix once more**: the resume appends one further red phase, and red after that asks again. The
+    answer is for the tree the question was asked on: with a commit since in a repo that is not
+    shared, the operator's own fix or a phase they added to the plan, a red asks again too;
   - **go on**: the answer lands as a `- accept <target> <verb> — <why>` bullet under `## Driver
-    rulings`, which the bail's details give, and the row is accepted. An answer of go on with no
-    bullet written costs one phase, and the question comes back;
+    rulings`, which the bail's details give, and the row is accepted, that component alone. An answer
+    of go on with no bullet written costs one phase, and the question comes back;
   - **stop the slice**: the run stays stopped.
 
   A stop in a fixer's round is finished first by the resume, before a phase runs or anything sweeps,
@@ -896,8 +912,9 @@ review, not a cost. Then:
     then made on the head that will be pushed: again, where one stood already.
   - **While it waits for the lease**, it looks again: once the first attempt has found the lease
     taken, and every five minutes after that. An origin that moved is taken and swept before the
-    polling goes on. A free lease is taken at once, and a flock has no queue, so a sweep in the wait
-    gives up no place in one.
+    polling goes on. A red there ends the wait, since its fixer and its phase need no lease and the
+    other slice's hold can last hours. A free lease is taken at once, and a flock has no queue, so
+    neither gives up a place in one.
   - **It leaves origin to the test agent** where taking it is the procedure's own work. A rebase or
     merge that conflicts is aborted. An origin whose new commits add migrations, where the slice's
     own do too, is left before anything moves: the slice's may have to be renumbered. The driver
@@ -914,7 +931,7 @@ review, not a cost. Then:
   and the gate after it are owed only where origin has moved since; or the driver left it, and why,
   so both are the agent's. The procedure's own rebase under the lease is the backstop, for an origin
   that moves after the last sweep. A red on a taken head is routed as any red of the full run is,
-  before the test phase starts; one found in the wait lets the lease go first. A findings re-entry, which kept the lease, takes nothing,
+  before the test phase starts. A findings re-entry, which kept the lease, takes nothing,
   nor does a resume that reattaches a test-agent session, whose work is in those trees.
 - **The phase is optional** (`test_phase.enabled = false`), as is the doc phase below and the
   devlock — see [project-contract.md](project-contract.md). A project with nothing deployed to

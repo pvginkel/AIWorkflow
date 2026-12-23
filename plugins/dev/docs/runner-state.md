@@ -52,9 +52,9 @@ sweep's own `outcome` (red on any red row, else green on any green row, else `no
 noted reds leave are the commits the rest of the run is measured from: such a record stands
 whatever moves after it, and one that holds a red is replaced once something was done about it
 ([run-loop.md](run-loop.md) § After the last phase) — with the content-hash tree of each repo as
-`trees`, from which the tail's gates tell what changed since; and `origin_since`, the swept repos
-the driver took origin's commits into since, absent where there is none, which has the run made
-again before the push; null until the first sweep, and again after a test-fixer stopped the run
+`trees`, from which the tail's gates tell what changed since; and `origin_since`, the repos of the
+run the driver took origin's commits into since, whether that run covered them or not, written before
+the base moves and taken off where git left it, which has the run made again before the push; null until the first sweep, and again after a test-fixer stopped the run
 `blocked` or a container's kill did, so that the resume sweeps again), `gate_greens` (each `kc project` command a driver gate ran green or with nothing
 run: its `repo`, `component` — none for the whole repo's — `verb`, `outcome`, the content-hash
 `tree` it ran on, the `run` it came from, its `log`, and `sweep`, the number of the run's last
@@ -112,10 +112,13 @@ section is `appended` to the plan yet; a row is what its section is written from
 test-fixer's hand-back as `fixer`, null where none ran, and `after`, the red phases the row had
 before; absent where no red phase was appended), `noted_reds` (one record per suite whose red the
 run went on over: its `repo` and `component`, the last `sweep` it was red in, `placed`,
-`before_slice` or `unplaced`, the `head` of its repo it is accepted on, and the close-out `entry`
+`before_slice` or `unplaced`, the `head` of its repo that sweep ran on, where alone it is accepted,
+and the close-out `entry`
 that asks for its card, null where none could be written; absent where there is none),
-`red_question` (the question a stop put, on rows red again after their red phase: the `sweep` and
-the `rows`, each `[repo, component, verb]`, so the resume acts on the answer; absent once it has),
+`red_question` (the question a stop put, on rows red again after their red phase: the `sweep`, the
+`commits` it ran on and the `rows`, each `[repo, component, verb]`, so the resume acts on the answer
+while those commits stand; on disk with the stop's own record, and gone in the same write as the red
+phase it funds; absent once it is answered),
 `test_fixer_rounds` (the test-fixer's rounds the run has dispatched on a
 sweep's reds, which numbers their
 verdict files, `test_fixer_result_r<N>.json`; a phase gate's fixer is numbered by its gate-fix
@@ -131,8 +134,8 @@ last phase): from before the spawn also the `sweep`'s number, the `repo` and `co
 `tests` the sweep's run listed and `head_before`; once the round is over what a measurement's
 `fixer` holds, its `verdict` file, `outcome` as answered and `as` the driver took it, `summary` and
 `taken_back`, with `commits` empty for any `as` but `clean`; `placed`, where its measurement put the
-red, `before_slice`, `in_slice` or `unplaced`, the last for a verdict that names none; and `target`,
-the Target it says the fix belongs in, as it wrote it — both null for a round that handed back no
+red, `before_slice`, `in_slice` or `unplaced`; and `target`, the Target it says the fix belongs in,
+as it wrote it — each null where the verdict names none, and both for a round that handed back no
 verdict. One with no `as` is a round a stop
 left open, which the resume finishes first, and one whose `as` is `blocked` does not count as its
 suite's round. The doc phase's diff file gives these

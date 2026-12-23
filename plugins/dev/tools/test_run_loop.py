@@ -6634,8 +6634,8 @@ def test_a_suite_red_again_after_its_fix_is_a_red_phase_and_another_has_its_roun
             (2, "backend", "issues")]
         assert [(pid, rec["target"], rec["rows"][0]["fixer"])
                 for pid, rec in state["red_phases"].items()] == [
-            ("2", "frontend", "The test-fixer's round (r1) answered `clean`: "
-                              "the new order"),
+            ("2", "frontend", "The test-fixer's round (r1, on full test run "
+                              "r1) answered `clean`: the new order"),
             ("3", "backend", "The test-fixer's round (r2) answered `issues`: "
                              "a race")]
         assert state["sweep_runs"] == 3
@@ -11916,23 +11916,15 @@ def the_one_entry(slice_dir):
 
 
 def test_a_red_the_fixer_places_elsewhere_and_cannot_settle_is_a_card_request():
-    """Before the slice, nowhere, a value it does not know, and a `clean` with
-    no commit that places nothing: noted, its card asked for, no phase and no
-    second sweep, and the review and the test phase go on over it."""
-    since = "fail, and nobody could tell since when"
-    for verdict, placed, headline, why in (
-            ({"outcome": "issues", "placed": "before_slice"}, "before_slice",
-             "fail, and did before this slice", "answered `issues`: "),
-            ({"outcome": "issues", "placed": "unplaced"}, "unplaced", since,
-             "answered `issues`: "),
-            ({"outcome": "issues", "placed": "elsewhere"}, "unplaced", since,
-             "answered `issues`: "),
-            ({"outcome": "clean"}, "unplaced", since,
-             "answered `clean`, taken as `issues`: it answered clean and "
-             "committed nothing")):
+    """Before the slice, or nowhere: noted, its card asked for, no phase and
+    no second sweep, and the review and the test phase go on over it."""
+    for placed, headline in (
+            ("before_slice", "fail, and did before this slice"),
+            ("unplaced", "fail, and nobody could tell since when")):
         with tempfile.TemporaryDirectory() as tmp:
             slice_dir, repo = make_slice(tmp)
-            fixer = ("test-fixer", {**verdict, "summary": "the page refetches"})
+            fixer = ("test-fixer", {"outcome": "issues", "placed": placed,
+                                    "summary": "the page refetches"})
             script = [V["exec_done"], fixer, V["review_signoff"], *TAIL]
             r = ScriptedLoop(slice_dir, script, repo_root=repo,
                              sweep_reds={(PROJECT, "test")})
@@ -11953,7 +11945,8 @@ def test_a_red_the_fixer_places_elsewhere_and_cannot_settle_is_a_card_request():
                                        "repo": repo.name}
             assert entry["proposal"].startswith("card: ")
             shown = flat(entries_in_full(slice_dir))
-            assert f"The test-fixer's round (r1) {why}" in shown
+            assert "The test-fixer's round (r1) answered `issues`: the page " \
+                "refetches" in shown
             # the row stays red, noted: the review and the test phase read
             # that, not a red that owes a phase
             for role in ("code-reviewer", "test-agent"):
@@ -11992,8 +11985,8 @@ def test_a_flake_whose_fix_did_not_hold_is_carded_and_not_fixed_twice():
                                      "nobody made them deterministic")
         shown = flat(entries_in_full(slice_dir))
         assert f"red in full test run r2, on `{APP_TEST}`" in shown
-        assert "The test-fixer's round (r1) answered `clean`: the new order" \
-            in shown
+        assert "The test-fixer's round (r1, on full test run r1) answered " \
+            "`clean`: the new order" in shown
         test_prompt = next(p for role, p in r.prompts if role == "test-agent")
         assert ", noted (close-out B1) — " in test_prompt
 
@@ -15563,6 +15556,128 @@ def test_a_red_on_a_taken_origin_is_routed_before_the_lease_over_a_stop_too():
         assert f"{PROJECT} test → GREEN" in prompt
         assert "before the devlock the driver rebased main onto" \
             in flat(prompt)
+
+
+def test_a_red_met_in_the_wait_for_the_lease_ends_the_wait():
+    """Origin moves once more while another slice holds the lease, and breaks
+    a suite. Its fixer needs no lease, so it has the red at once and not when
+    that slice lets go, up to hours on; then the wait begins again."""
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        slice_dir, repo, other = leased_slice(tmp)
+        held = []
+
+        def fixes(loop):
+            held.append(loop.devlock.held)
+            loop.sweep_reds.clear()
+            (repo / "src" / "fix.py").write_text("fixed = True\n")
+            sh(repo, "add", "-A")
+            sh(repo, "commit", "-qm", "the test follows origin")
+            lets_go()
+
+        script = leased_script(
+            lambda: pushed(other, "src/one.py", "one = 1\n"))
+        script.insert(2, ("test-fixer", {"outcome": "clean",
+                                         "summary": "followed it"}, fixes))
+        r = LeasedLoop(slice_dir, script, repo_root=repo)
+        r.in_sweep[3] = lambda: r.sweep_reds.add((PROJECT, "test"))
+        with lease_held_elsewhere(slice_dir) as lets_go, slept_clock(
+                r, lambda: pushed(other, "src/two.py", "two = 2\n")):
+            assert run_to_exit(r) == 0
+        assert r.sleeps == [run_loop.DEVLOCK_POLL] * (
+            run_loop.DEVLOCK_WORK_EVERY // run_loop.DEVLOCK_POLL)
+        assert held == [False]
+        assert [role for role, *_ in r.spawned][2:] == ["test-fixer",
+                                                        "test-agent"]
+        assert [(n, was) for n, _, was in r.swept] == [
+            (n, False) for n in (1, 2, 3, 4)]
+
+
+def green_run_over(r, *repos):
+    """A green full run on record over `repos` as they stand."""
+    r.state.update(history=[], sweep_runs=1, gate_sweep={
+        "run": 1, "outcome": "green", "green": True, "results": [],
+        "commits": {str(root): sh(root, "rev-parse", "HEAD")
+                    for root in repos}})
+
+
+def test_origin_taken_into_a_repo_the_full_run_never_had_has_it_made_again():
+    """A phase after the green run was the first to touch the sibling, so the
+    run has no commit of it. Origin's commits there reach the push through
+    the suites as they do anywhere."""
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        slice_dir, repo, _ = leased_slice(tmp)
+        sib = Path(tmp) / "Sibling"
+        (sib / ".kubecoder").mkdir(parents=True)
+        (sib / ".kubecoder" / "project.yaml").write_text("projects: {}\n")
+        sh(sib, "init", "-q", "-b", "main")
+        sh(sib, "add", "-A")
+        sh(sib, "commit", "-qm", "init")
+        other = with_origin(tmp, sib)
+        r = origin_loop(slice_dir, repo, sib, loop=LeasedLoop)
+        green_run_over(r, repo)
+        assert r._full_run_for_push() and not r.swept, "it stands"
+        local_commit(sib, "chart.yaml")
+        pushed(other, "theirs.yaml", "theirs\n")
+        assert r._take_test_origin() is True
+        assert r._full_run_for_push()
+        assert [n for n, *_ in r.swept] == [2, 2], "both repos"
+        assert set(r.state["gate_sweep"]["commits"]) == {str(repo), str(sib)}
+        # a repo with no manifest has nothing for a run to cover
+        shutil.rmtree(sib / ".kubecoder")
+        r.state["gate_sweep"]["origin_since"] = [str(sib)]
+        assert r._full_run_for_push() and len(r.swept) == 2
+
+
+def test_origins_mark_is_on_record_before_the_base_moves():
+    """Taken before the lease or at a phase's start, rebased or
+    fast-forwarded: the full run is owed again, over a stop the moment git is
+    done too, and is not where git left the base."""
+    if shutil.which("git") is None:
+        return
+    for own, take in (
+            (True, lambda r, repo: r._take_test_origin()),
+            (True, lambda r, repo: r._sync_base("2", repo, "main")),
+            (False, lambda r, repo: r._sync_base("2", repo, "main"))):
+        for stopped in (False, True):
+            with tempfile.TemporaryDirectory() as tmp, plain_git():
+                slice_dir, repo, other = leased_slice(tmp)
+                if own:
+                    local_commit(repo, "src/local.py")
+                tip = pushed(other, "src/one.py", "one = 1\n")
+                sh(repo, "fetch", "-q")
+                r = origin_loop(slice_dir, repo)
+                green_run_over(r, repo)
+                attempt = r._git_attempt
+
+                def killed(*args, attempt=attempt, **kw):
+                    attempt(*args, **kw)
+                    raise KeyboardInterrupt
+                if stopped:
+                    r._git_attempt = killed
+                with contextlib.suppress(KeyboardInterrupt):
+                    take(r, repo)
+                assert sh(repo, "rev-parse", "main~1" if own else "main") \
+                    == tip
+                assert load_state(slice_dir)["gate_sweep"]["origin_since"] \
+                    == [str(repo)], (own, stopped)
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        slice_dir, repo, other = leased_slice(tmp)
+        (repo / "docs" / "runbook.md").write_text("restart: locally\n")
+        sh(repo, "commit", "-qam", "local: runbook")
+        pushed(other, "docs/runbook.md", "restart: theirs\n")
+        r = origin_loop(slice_dir, repo)
+        green_run_over(r, repo)
+        assert r._take_test_origin() is False
+        assert "origin_since" not in load_state(slice_dir)["gate_sweep"]
+        # nor at a phase's start over a file the fast-forward would overwrite
+        sh(repo, "reset", "-q", "--hard", "main~1")
+        (repo / "docs" / "runbook.md").write_text("restart: uncommitted\n")
+        r._sync_base("2", repo, "main")
+        assert "origin_since" not in load_state(slice_dir)["gate_sweep"]
 
 
 def test_a_stop_between_the_take_and_its_sweep_is_swept_by_the_resume():
@@ -20606,6 +20721,30 @@ def test_dispatch_namespaces_the_agent_name():
     that answers anyway — the failure mode this assertion exists to catch."""
     args = _create_args(agent="code-writer")
     assert args[args.index("--agent") + 1] == "dev:code-writer"
+
+
+def test_a_nudge_is_sent_with_no_agent_named():
+    """A nudge resumes a session by its id and names no agent, the verdict's
+    and the commit's in both loops alike, so its create carries no `--agent`:
+    kc does not validate the name, and would take `dev:None` as one."""
+    assert "--agent" not in _create_args()
+    assert "--agent" not in _create_args(resume_session="sess-1")
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r = ScriptedLoop(slice_dir, [], repo_root=repo)
+        sent = []
+
+        def session(**kw):
+            sent.append(kw)
+            result = run_loop.SessionResult()
+            result.result_text = "committed"
+            return 0, result
+
+        with patched(run_loop, run_kc_session=session):
+            r._nudge("commit it", repo, "sess-1", "[t]", "code-writer")
+        [nudge] = sent
+        assert nudge["resume_session"] == "sess-1"
+        assert nudge.get("agent") is None
 
 
 def test_every_create_carries_no_orchestration():

@@ -111,7 +111,7 @@ the agents and the skills:
                slice.json in the run records.
 
 The store is open to every author — the appender, the reviewers, the
-consults, the wrap-up — until the report is rendered at the run's end; after
+wrap-up — until the report is rendered at the run's end; after
 it, only the continuation writes, through `absorb`, `fix-now`, `rule`,
 `fold`, `settle` and `close`, and the fixes pass it starts: the wrap-up's
 card requests, and the driver's record of what landed (`fixes_landed`,
@@ -3649,7 +3649,7 @@ def _asked_heading(entry: dict) -> str:
 def _trail(entry: dict) -> list[str]:
     """What the document's section leaves to the record, in paragraphs:
     the author's own text where a restatement took its place, then every
-    note in order — the consults', the relabels', the amends', a replaced
+    note in order — a writer's, the relabels', the amends', a replaced
     proposal or restatement — and the wrap-up's mark last."""
     paras: list[str] = []
     if entry.get("restated"):

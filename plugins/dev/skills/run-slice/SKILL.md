@@ -193,7 +193,8 @@ ask is read back with `asks.py absorb <document>`, and its ruling lands by what 
   again. `Stop the slice`: as stop here, below.
 - **The driver's question on a red** (`reason: red_question`), one decision per red command —
   `Fix once more`: their words into `plan.md`'s requirements and rulings section, and the resume
-  appends the further phase. `Go on`: their words there too, and the bullet `bailout.json`'s
+  appends the further phase; the answer holds for the tree the question was asked on, so commit
+  nothing in a code repo first. `Go on`: their words there too, and the bullet `bailout.json`'s
   details give for that command, `- accept <target> <verb> — <their words>`, under `## Driver
   rulings`: without it the resume spends a phase and asks again. `Stop the slice`: as stop here,
   below.

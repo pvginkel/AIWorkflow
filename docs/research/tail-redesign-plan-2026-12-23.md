@@ -505,10 +505,16 @@ blocking finding of a review is fixed before the next build item starts.
     `TEST_PRECONDITION_BLOCK`. `close-out.md` says in two places that the owed entries and the
     reconciling wait for W3.
   - **W4**: the full run made again on origin's commits, and its red routed by §2.2.1, are in
-    place before the lease and in the wait for it (`_full_run_for_push`, `gate_sweep.origin_since`).
-    The commits of the green full run are `gate_sweep.commits` of a run that holds no red; there is
-    no key of their own. `red_run.py` counts one fixer's round per suite per run, and Delivery's own
-    count is still to add.
+    place before the lease and in the wait for it (`_full_run_for_push`, `gate_sweep.origin_since`,
+    which also names a repo that run never covered). A red in the wait ends it, and
+    `_acquire_devlock` answers False. The commits of the green full run are `gate_sweep.commits` of a
+    run that holds no red and in which something ran (its `outcome` is not `nothing_ran`); there is
+    no key of their own. A noted red stands on its commit alone, so any later gate meets it again.
+    `red_run.py` counts one fixer's round per suite per run, and Delivery's own count is still to
+    add.
+  - **W3 and W5**: the plan is looked at again after the slice review and after the test phase. A
+    phase added once the doc phase has begun is not run, so whatever follows that phase in the new
+    order owes the same look.
   - **W5**: with no test phase nothing rules the criteria, and `_assert_verdicts` is the test
     round's alone. The text that had the consult rule them was `COMPLETION_VERDICTS_BLOCK`.
   - **W7**: the labeller does not know a code-writer round of kind `red-fix` and gives it no
@@ -682,6 +688,42 @@ blocking finding of a review is fixed before the next build item starts.
   one fixer and each row one phase, then the question. A run stopped before and after each of its
   115 saves resumed right but for blocking 4 and advisory 10; six stops around a merge could not be
   played with the suite's fakes.
+
+  **What became of the findings.** Each one fixed has a test that was red before the fix, but where
+  its line says otherwise.
+
+  - **Blocking 1**: fixed. A note stands on the commit its run was made on, never on another suite's
+    fix, and never over a container's kill.
+  - **Blocking 2**: fixed. An earlier round's word places nothing. A red that reproduced and that
+    nobody measured is the slice's and has its phase; one that passed its re-run is noted.
+  - **Blocking 3**: fixed, §2.2.1 and C9 as written. A row red again after its red phase is always
+    asked.
+  - **Blocking 4**: fixed. The plan is looked at again after the review and after the test phase, and
+    a fix phase whose section the resume writes is run. A phase found beside a clean test phase
+    spends a generation, as that phase's own findings do.
+  - **Blocking 5**: fixed. Origin taken into any repo of the run marks it, one never swept too.
+  - **Advisory 1**: fixed. `placed` is read however it is cased or joined (`In-slice`), and a verdict
+    that names none is no `unplaced`.
+  - **Advisory 2**: fixed. The question and the phase take their Target from one function, and a
+    fixer's bare component name is first that of the repo it worked in.
+  - **Advisory 3**: fixed. A driver ruling may name `<repo path>:<component>`, and the question's
+    does where the name alone would not do.
+  - **Advisory 4**: fixed. The question is saved with the bail's record and goes in the same write as
+    the phase it funds, and an answer holds for the commits it was asked on, a shared repo's aside.
+  - **Advisory 5**: fixed. A red phase's gate is measured on the commit before the slice.
+  - **Advisory 6**: fixed in the fixer's prompt and definition, with no test: one test of the slice's
+    makes the suite `in_slice`, and the summary says which is which. The driver takes the fixer's
+    word for it.
+  - **Advisory 7**: fixed. A red found in the wait for the lease ends the wait.
+  - **Advisory 8**: fixed. A run in which nothing ran is made again once a HEAD moved.
+  - **Advisory 9**: fixed. A resume at the test phase that finds a phase unread goes through the full
+    test run first.
+  - **Advisory 10**: the first half is fixed, the mark written before the base moves. The second is
+    AIWF-353.
+  - **Advisory 11, 12 and 13**: every rule has its test, each seen red with its rule broken.
+  - **Advisory 14**: left to W4, whose gate makes it true.
+  - **Advisory 15 and 17**: fixed, wording alone, with no test.
+  - **Advisory 16**: fixed. The row points at the full test run's report for how the command stands.
 - [ ] **W3. The wrap-up before the docs, with the consult's jobs, and the doc phase without its
   gate and landing.** §2.4, §2.5. The wrap-up's branch, gate and merge; its four jobs; the hold
   on owed entries; the doc phase after it, its diff files, its merge with no push, and its second
@@ -774,11 +816,14 @@ Each item appends a line here for what it changed, in the changelog's own voice.
   that passed on its re-run included, and the fixer's verdict says where the red belongs and which
   Target its fix is for. What is the slice's own, a red lint or build and a red in a shared repo
   become a red phase, at most one for a red command, which spends no generation; what is older than the
-  slice, or could not be placed, is noted with a card request, and the run goes on; a command red
-  again after its red phase is the operator's question (`red_question`). The slice review starts on
-  a full run that holds no red, and that run stands: no later commit has the suites run whole
-  again, only origin's commits taken in since, before the push. The reviewer also holds the plan's
-  done-records and what each phase depends on against the diff.
+  slice, or could not be placed, is noted on that commit with a card request, and the run goes on; a
+  command red again after its red phase is the operator's question (`red_question`), and a driver
+  ruling can accept one component of a repo named by its path (`../Repo:component`). The slice review
+  starts on a full run that holds no red, and that run stands: no later commit has the suites run
+  whole again, only origin's commits taken in since, before the push, and a red found while the run
+  waits for the dev lease ends the wait. A phase added to the plan during the review or the test
+  phase is run. The reviewer also holds the plan's done-records and what each phase depends on
+  against the diff.
 
 ## 9. Rulings
 

@@ -245,7 +245,9 @@ RERUN_LIST_LINE = """
 # `{services}` is the executor round's services hint (`_unrun_services_hint`)
 # as a bullet of its own, empty where the tree declares none the pod lacks, and
 # `{copied}` GATE_COPIED_LINE over the measurement's `copied` the same way,
-# empty where nothing was copied. The rules it cites are the test-fixer's own.
+# empty where nothing was copied. `{measured_base}` is the commit before
+# `{before}`, the phase's work or, in a red phase, the slice (`_red_base`).
+# The rules it cites are the test-fixer's own.
 GATE_FIXER_PROMPT = """\
 The gate for phase P{phase_id} of slice {slice_name} is red, and you take
 it first (branch {branch}{where}). This is gate-fix round {round} of {cap}:
@@ -261,7 +263,7 @@ a gate still red after round {cap} stops the run. The plan: {plan_path}.
   break:
 {handover}
 - The phase's work is git diff {merge_base}..HEAD{where}.{secrets}
-- The commit before the phase's work is {merge_base}: the base your rule 4
+- The commit before {before} is {measured_base}: the base your rule 4
   measures against.
 
 Commit on {branch}, and nowhere else. The driver gates again after you hand
@@ -469,10 +471,11 @@ REVIEW_EMPTY_ROW = ("- P{phase_id}: changed nothing in {target} and has no "
 
 # That row for a red phase (red_run.py), which changes nothing by design where
 # its red did not come for its writer: no review runs before the full test run
-# after it has passed.
+# after it, which may have passed, or be red still and noted or accepted.
 REVIEW_RED_EMPTY_ROW = ("- P{phase_id}: changed nothing — the red of the full "
                         "test run it was appended for did not come for its "
-                        "writer, and the run after it passed")
+                        "writer. Its command's row in the full test run's "
+                        "report below is from a run made after it")
 
 # Closes the sweep block where the subject has commits in repos the sweep
 # did not run in — a `Review:` file's clones (AIWF-37: slice 036's reviewer
@@ -737,6 +740,8 @@ places the red decides what happens to it:
 - Red as often on the base: `before_slice`, older than the slice. A fix in the
   tests, their fixtures or their helpers that weakens nothing they assert is
   yours; one the product's code would need is `issues`.
+- Some of the failing tests this slice's and others older: `in_slice`, and your
+  summary says of each test which it is.
 - A measurement you cannot make (tests that will not run in the worktree)
   places nothing: `unplaced`, handed back with `issues`, saying why.
 
