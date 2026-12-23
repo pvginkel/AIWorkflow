@@ -1251,7 +1251,8 @@ check as its reproduction.
   labels and, for the engine, `ci_wait`, `ci_summaries`, `background` and `reads`;
   `digest_sections(prompt_text)`; and `ci_builds`, `parse_track_summary`,
   `parse_test_summaries`, `command_class`, `repo_of`, `result_text`, `deployed_at`,
-  `gate_red_event` and `kc_test_counts`, which the run loop also reads its gate logs with. It
+  `gate_red_event` and `kc_test_counts`, which the run loop also reads its gate logs with, as it
+  reads a red one's test names with `parse_test_summaries`. It
   reads commands through `turn_profile`'s private shell helpers (`_bash`, `_split`, `_unwrap`,
   `_blank`, `_word_end`, `_unquote`, `_verb`), so a change to them is a change to the labeller
   and runs its suites.

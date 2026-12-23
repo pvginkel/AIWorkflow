@@ -48,9 +48,16 @@ A name is the project's own: whatever tells one test from another and stays the 
 run and from tree to tree, so a file and a title rather than a line number. The driver compares
 names as whole lines and reads nothing in them. It sets `DEV_FAILED_TESTS` on the test commands
 of a phase gate, of the sweep and of [a doc gate that selects](#a-selection-at-the-doc-gate-optional),
-and `DEV_RERUN_TESTS` on the runs that measure a red of any of them, on the tree and on the commit
-it is compared with. It falls back to the full runs wherever a list
-is missing, empty on a red, or longer than 25 tests, which is a suite broken wholesale.
+and on every run that measures a red of any of them, on the tree and on the commit it is compared
+with; `DEV_RERUN_TESTS` on those of them that run the failing tests alone. It falls back to the full
+runs wherever a list is missing, empty on a red, or longer than 25 tests, which is a suite broken
+wholesale.
+
+The lists also decide what a full run on the older commit says. Its red is the same red only where
+it lists every test the gate listed, and a run there that leaves no list, in a project whose runs
+leave one, measured nothing. So a suite that stops before its first test must leave no file, never
+an empty one. For a project that lists nothing the driver goes by what the runner prints, where it
+can read it ([run-loop.md](run-loop.md) § The per-phase round).
 
 ### A selection at the phase gate (optional)
 

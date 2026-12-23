@@ -3182,9 +3182,14 @@ def rerun_mark(row: dict, short: bool = False) -> str | None:
 
 # A red command's outcome on the merge base, as the measurement of a red
 # phase gate records it (`RunLoop._base_run`) and its log and narration name
-# it: kc's three, and four that are no measurement of the suite at all.
+# it: kc's three; a red there that is not the tree's (`red_on_base`), on other
+# tests or before a test ran; and four that are no measurement of the suite at
+# all, as a red that ran no test is none. So `red` alone says that the tree's
+# red is the base's too.
 BASE_OUTCOME_LABELS = {"green": "GREEN", "red": "RED",
                        "nothing_ran": "nothing ran",
+                       "other_red": "RED, on other tests",
+                       "no_test_ran": "RED with no test run, no measurement",
                        "not_run": "not run",
                        "unrunnable": "unrunnable (tool missing)",
                        "timeout": "timed out",
@@ -3197,6 +3202,10 @@ BASE_OUTCOME_PHRASES = {
     "green": "green on the merge base {sha}",
     "red": "red on the merge base {sha} too",
     "nothing_ran": "ran nothing on the merge base {sha}",
+    "other_red": ("went red on the merge base {sha} on other tests, not on "
+                  "every one that went red here"),
+    "no_test_ran": ("went red on the merge base {sha} without a sign that it "
+                    "ran a test"),
     "not_run": "could not be run on the merge base {sha}",
     "unrunnable": "could not run on the merge base {sha}, a tool missing",
     "timeout": "timed out on the merge base {sha}",
@@ -3211,9 +3220,9 @@ def measurement_sentence(cmd: str, regate: str | None, base: str | None,
     of its two runs on the tree — the gate and its re-gate — went red, how
     it fared on the merge base (`base`, None for a check that has no run
     there: the spec check, the migration check), and whose red that makes
-    it. Red on the base as well is older than the phase; green there is
-    the phase's, a red the re-gate passed included — a red that passes
-    once more is no measurement."""
+    it. Red on the base as well is older than the phase; green there, or
+    red on other tests, is the phase's, a red the re-gate passed included —
+    a red that passes once more is no measurement."""
     runs = 2 if regate == "red" else 1
     tree = (f"`{cmd}` went red in {runs} of 2 runs on the tree (the gate and "
             "its re-gate)")
@@ -3233,6 +3242,8 @@ def measurement_sentence(cmd: str, regate: str | None, base: str | None,
     if base == "green":
         return (f"{tree} and {said}: the phase's red until a measurement of "
                 "the failing tests alone shows otherwise.")
+    if base == "other_red":
+        return f"{tree} and {said}: the phase's red."
     return f"{tree} and {said}: the phase's red, with no base run to weigh it."
 
 
@@ -3318,6 +3329,75 @@ def red_tests(cmd: str, gate_log: Path | None, whose: str = "the gate's run"
         why = (f"{len(names)} tests went red, over the cap of "
                f"{RERUN_TESTS_CAP}")
     return path, names or [], why
+
+
+class TreeRun(NamedTuple):
+    """What the runs of a red `kc project test` on the tree show of its tests
+    (`tree_run`), for its whole run on the base to be held against
+    (`red_on_base`)."""
+
+    listed: list[str] | None = None        # the list the red run left
+    named: frozenset[str] = frozenset()    # the reds its runner's summary names
+    counted: frozenset[str] = frozenset()  # the components it counted tests of
+    ran: bool = False     # whether the red run itself shows a test that ran
+    lists: bool = False   # whether any of the runs left a list
+
+
+def tree_run(cmd: str, logs: Sequence[Path | None],
+             counts: Sequence[list[dict]] = (),
+             named: Iterable[str] = ()) -> TreeRun:
+    """What the tree's runs of `cmd` show of its tests: the red run first,
+    then its second one, each logged in `logs` and with what its output
+    counted in `counts` (`_test_counts`), and the tests the red run's
+    summary `named` (`tests_named`). `counted` is the components the red run
+    counted red tests of. A red run that counted none has its components from
+    both: it may have broken before its first test, where the second did
+    not."""
+    component = (gate_cmd_key(cmd.split()) or (None, ""))[0]
+    lists = [read_failed_tests(failed_tests_path(log, component))
+             if log else None for log in logs]
+    listed, named = lists[0] if lists else None, frozenset(named)
+    first = [c for c in (counts[0] if counts else ()) if c["tests"]]
+    counted = ([c for c in first if not c["passed"]]
+               or [c for run in counts for c in run if c["tests"]])
+    return TreeRun(listed, named,
+                   frozenset(c["component"] for c in counted),
+                   bool(listed or named or first),
+                   any(names is not None for names in lists))
+
+
+def red_on_base(tree: TreeRun, listed: list[str] | None,
+                named: Iterable[str], counted: Iterable[str]) -> str:
+    """What a red whole run on the base says of the tree's red, by the list
+    it left, the tests its runner's summary names and the components it
+    counted tests of (AIWF-340).
+
+    `no_test_ran` is a run with no sign of a test where the tree's runs have
+    one, so it measured nothing: it listed no red, and it either counted no
+    test of a component whose tests the tree's count, or neither counted one
+    nor left the list this project's runs leave. RecipeImportServer's golden
+    suite reads a checkout beside its repo, which the base's worktree has not
+    got, and exits before its first test. That red was called older than the
+    phase twice, over a defect of the phase's.
+
+    `other_red` is a red on other tests: one that went red on the tree did
+    not there, by the two lists, or by the two summaries where a run left no
+    list. Two whole runs go red on different tests often enough: 5 of 36 in
+    PilotApp.
+
+    `red` is the same red, or one that nothing here tells apart, as in a
+    project that lists no tests and whose runner's summary is not one the
+    labeller reads."""
+    named, counted = frozenset(named), frozenset(counted)
+    if not listed and (tree.counted - counted or (
+            tree.lists and listed is None and not counted)):
+        return "no_test_ran"
+    for ours, theirs in ((tree.listed, listed),
+                         (tree.named or None, named or None)):
+        if ours is not None and theirs is not None:
+            same = set(ours) <= set(theirs) if ours else not theirs
+            return "red" if same else "other_red"
+    return "other_red" if (listed or counted) and not tree.ran else "red"
 
 
 def rerun_reds(cmd: str, outcome: str | None, log_path: Path,
@@ -3574,6 +3654,7 @@ def doc_measurement_text(m: dict, selection: dict) -> str:
                 f"{BASE_OUTCOME_LABELS.get(m['regate'], m['regate'])} on the "
                 f"tree, {BASE_OUTCOME_LABELS.get(base, base)} {there}. "
                 + {"red": "The red is older than the commits since.",
+                   "other_red": "The red is the commits' since.",
                    "green": "The red is the commits' since."}.get(
                        base, "Nothing there weighs it: take it as the "
                              "commits' since.")]
@@ -6924,6 +7005,19 @@ def _test_counts(log_path: Path, start: int = 0, end: int | None = None,
         return None
 
 
+def tests_named(log_path: Path, start: int = 0) -> set[str]:
+    """The tests that went red, one that passed on a retry included, by the
+    runner's own summary in a `kc project test`'s output, from byte `start`
+    of `log_path` on (`labeller_tools.parse_test_summaries`). Empty where the
+    summary names none, where no runner's is there, and where the reading
+    fails at all: it never fails the run."""
+    try:
+        return {f["test"] for s in labeller_tools.parse_test_summaries(
+                    _log_from(log_path, start) or "") for f in s.failures}
+    except Exception:
+        return set()
+
+
 def _file_sig(path: Path) -> tuple[int, int, int] | None:
     """A regular file's (mtime_ns, size, inode), None where there is none —
     what the sweep compares across a command to tell a file it wrote from
@@ -7485,6 +7579,8 @@ class RunLoop:
         # (AIWF-238); and the components' directories those are read from,
         # listed at its first `kc project test` (`_gate_test_dirs`).
         self._gate_counts: dict[str, list[dict]] = {}
+        # and the tests each red one's summary names, for its measurement
+        self._gate_named: dict[str, set[str]] = {}
         self._gate_kept: dict[str, list[str]] = {}
         self._gate_dirs: dict[str, Path] | None = None
 
@@ -10177,6 +10273,7 @@ class RunLoop:
         projects: list[dict] = []
         runs: list[tuple[str, str]] = []   # (outcome, tail), command by command
         self._gate_counts = {}
+        self._gate_named = {}
         self._gate_kept = {}
         self._gate_dirs = None
         with open(log_path, "w") as log_file:
@@ -10778,7 +10875,9 @@ class RunLoop:
         other command gets any of them.
 
         A `kc project test`'s counts, read from its own output before the
-        inline (`_test_counts`, D7), go into `_gate_counts` by its command.
+        inline (`_test_counts`, D7), go into `_gate_counts` by its command,
+        and the tests a red one's summary names, read after it
+        (`tests_named`), into `_gate_named`.
         A red one's suites leave their evidence — a failed test's
         error-context.md, its screenshot and logs — under each component's
         `test-results/`, which the measurement's runs on the tree and the
@@ -10837,6 +10936,8 @@ class RunLoop:
                                 log_path, start)
         finally:
             _inline_kc_full_output(log_file, log_path, start)
+        if outcome == "red" and key is not None and key[1] == "test":
+            self._gate_named[" ".join(argv)] = tests_named(log_path, start)
         return outcome, tail
 
     def _gate_test_dirs(self, phase_id: str,
@@ -12660,6 +12761,10 @@ class RunLoop:
         phase's tree as it was (`_base_run`). A full run of a gate that ran a
         selection is that selection again, by the red gate's own two files.
 
+        A full run on the base that went red is `red` there only where it is
+        the gate's red as well, by the tests both runs list or name, and never
+        where it ran no test (`red_on_base`, AIWF-340).
+
         Older than the phase is every red command red on the base too and the
         whole gate green on the tree again. Full runs give that green as they
         measure. The failing tests alone never do, on two counts: the rest of
@@ -12686,6 +12791,7 @@ class RunLoop:
         records with its log, its outcomes and when it ran
         (`_keep_measured`)."""
         red = self._red_cmd_list(ps, target)
+        named = self._gate_named
         rerun = {"tree": ps.get("gate_tree"),
                  "projects": copy.deepcopy(self._gate_projects(ps)),
                  "selection": ps.get("gate_selection"),
@@ -12714,10 +12820,17 @@ class RunLoop:
         base_log = outputs / f"measure_r{r}_base.log"
         if full:
             started, t0 = _now_iso(), time.monotonic()
+            ran = (rerun["projects"], self._gate_projects(ps))
+            tree = {cmd: tree_run(
+                        cmd, (gate_log, regate_log),
+                        [[c for p in projects if p.get("cmd") == cmd
+                          for c in p.get("test_counts") or ()]
+                         for projects in ran], named.get(cmd, ()))
+                    for cmd in full if is_test_cmd(cmd.split())}
             with self._gate_clock(phase_id):
                 base = self._base_run(phase_id, target, merge_base,
                                       list(full), base_log,
-                                      selection=rerun["selection"])
+                                      selection=rerun["selection"], tree=tree)
         if base:
             self._keep_measured(phase_id, "merge-base", r, started, t0, base,
                                 base_log, base_sha=merge_base)
@@ -12885,7 +12998,8 @@ class RunLoop:
     def _base_run(self, phase_id: str | None, target: ResolvedTarget,
                   merge_base: str, red: list[str], log_path: Path,
                   lists: dict[str, Path] | None = None,
-                  selection: dict | None = None) -> dict[str, str]:
+                  selection: dict | None = None,
+                  tree: dict[str, TreeRun] | None = None) -> dict[str, str]:
         """Each red `kc project` command in `red` — test or lint, the argv
         the gate ran — run once on `merge_base`, which for a sweep's red
         (`phase_id` None) is the commit before the slice (`_place_sweep_red`):
@@ -12894,7 +13008,11 @@ class RunLoop:
         {command: outcome}, the output in `log_path`; a command in `lists`
         runs on the tests its file there lists alone (`_rerun_listed`), and
         any other test over the gate's `selection`, where it ran one: a path
-        or a named test the base has not got is the project's to skip. The
+        or a named test the base has not got is the project's to skip. A
+        whole run's red is held against what the tree's runs of the command
+        show of its tests, in `tree` (`red_on_base`): it is `red` only where
+        it is the tree's red too, `other_red` where it is on other tests, and
+        `no_test_ran`, which is no measurement, where it ran none. The
         spec check and the migration check are never run there: what they
         check is the phase's diff, so their red is the phase's. Nothing here
         is recorded in `gate_greens` — no later gate runs on the base.
@@ -12932,7 +13050,8 @@ class RunLoop:
                 results = {cmd: self._base_cmd(cmd, path / gate_rel,
                                                merge_base, log_file, log_path,
                                                (lists or {}).get(cmd),
-                                               selection, base)
+                                               selection, base,
+                                               (tree or {}).get(cmd))
                            for cmd in cmds}
             finally:
                 self._remove_worktree(root, path)
@@ -13027,24 +13146,28 @@ class RunLoop:
     def _base_cmd(self, cmd: str, cwd: Path, merge_base: str, log_file,
                   log_path: Path, tests: Path | None = None,
                   selection: dict | None = None,
-                  base: str = "the merge base") -> str:
+                  base: str = "the merge base",
+                  tree: TreeRun | None = None) -> str:
         """One red command's run on `merge_base`, which its log names as
         `base` does (`_base_names`), from `cwd` in its worktree, into the
         base's log: its outcome. Given `tests`, it runs on the tests that
-        file lists alone, and given `selection`, over the gate's
+        file lists alone, and given `selection`, over the gate's; a `kc
+        project test` lists its reds beside that log either way
         (`failed_tests_env`). kc's usage error, a command that cannot start
         (a component the base has not got) and a red that is a missing tool,
         a service killed for memory or a tool container lost
         (`killed_containers`, AIWF-259) are no measurement of the suite
-        (`not_run`, `unrunnable`, `oom_killed`); a timeout is `timeout`."""
+        (`not_run`, `unrunnable`, `oom_killed`); a timeout is `timeout`. Given
+        `tree`, what the tree's runs of the command show of its tests, any
+        other red is the tree's too, one on other tests, or a run of none
+        (`red_on_base`, AIWF-340)."""
         log_file.write(f"=== `{cmd}` from {cwd}, on {base} "
                        f"{merge_base}"
                        + (f", the tests in {tests} alone" if tests else "")
                        + " ===\n")
         log_file.flush()
         start = _file_size(log_path)
-        env = (failed_tests_env(cmd.split(), log_path, tests, selection)
-               if tests or selection else None)
+        env = failed_tests_env(cmd.split(), log_path, tests, selection)
         began = datetime.now(UTC)
         try:
             rc_ = self._base_exec(cmd.split(), cwd, log_file, env)
@@ -13061,7 +13184,17 @@ class RunLoop:
             elif outcome == "red" and killed_containers(began, log_path,
                                                         start):
                 outcome = "oom_killed"
+            printed = _file_size(log_path)
             _inline_kc_full_output(log_file, log_path, start)
+            if outcome == "red" and tree is not None:
+                component = gate_cmd_key(cmd.split())[0]
+                outcome = red_on_base(
+                    tree, read_failed_tests(failed_tests_path(log_path,
+                                                              component)),
+                    tests_named(log_path, start),
+                    [c["component"] for c in _test_counts(
+                        log_path, start, printed, component) or ()
+                     if c["tests"]])
         log_file.write(f"\n=== on {base}: "
                        f"{BASE_OUTCOME_LABELS.get(outcome, outcome)} ===\n\n")
         log_file.flush()
@@ -18135,8 +18268,10 @@ class RunLoop:
             regate = ("red" if (ds.get("gate_red") or {}).get("cmd") == cmd
                       else "green")
         if tests is None:
-            base = self._base_run(DOC_GATE, target, sha, [cmd],
-                                  log_of("base"), selection=selection).get(cmd)
+            base = self._base_run(
+                DOC_GATE, target, sha, [cmd], log_of("base"),
+                selection=selection,
+                tree={cmd: tree_run(cmd, (gate_log, regate_log))}).get(cmd)
         m = {"round": r, "red": cmd, "since": selection["since"],
              "base_sha": sha, "tests": tests,
              **({"full_runs": why} if why else {}),

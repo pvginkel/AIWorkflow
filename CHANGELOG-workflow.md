@@ -4,6 +4,29 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-23 — A base run that ran no test, or went red on other tests, makes no red older (v0.10.179, AIWF-340)
+
+A red phase gate that cannot be measured on its failing tests alone is measured by a full run on the
+merge base, and any red exit there counted as the gate's own red. RecipeImportServer's `golden`
+suite reads a checkout beside its repo, which the base's worktree has not got, so it exited before
+its first test. In slices 003 and 004 the close-out report then called a new defect older than the
+phase.
+
+- **A full run on the base with no sign of a test is `no_test_ran`, which is no measurement.** The
+  sign is the `DEV_FAILED_TESTS` list, which that run is now asked for too, or the count of tests in
+  the runner's output. The output is read as the gate's `test_counts` are, so a project that lists
+  nothing gets this as well.
+- **A full run on the base compares which tests failed.** Red without one of the tests the gate went
+  red on, it is `other_red`: the phase's red. PilotApp had this in 5 of 36 full re-runs.
+- **Only `red` still makes a red older than the phase.** The other two go to the test-fixer with a
+  sentence that says which it was, and enter nothing in the close-out report.
+- **The doc gate's measurement reads its base run the same way,** by the lists.
+- **A suite whose runner the driver cannot read, and that lists nothing, is measured as before,** by
+  the exit code. Gradle's is one.
+
+The runs of the failing tests alone have worked this way since 0.10.162, and the sweep's since
+0.10.165.
+
 ## 2026-12-23 — An owed-after action says what the operator is to do, once per act (v0.10.178, AIWF-326)
 
 The plan loop headed each action for a criterion owed after an operator's act `Settle Vnn after …`,

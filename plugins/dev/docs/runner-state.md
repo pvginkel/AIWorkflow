@@ -285,6 +285,12 @@ listed: the `test` as the project named it, `red` or `green` on the `tree` and o
 its own `placed`. `full_runs` holds each other red command with the reason it was measured by full
 runs. Neither key is on a measurement from before 0.10.162, when full runs measured every red.
 
+A command's outcome on the `base` is `green`, `red`, `nothing_ran`, `not_run`, `unrunnable`,
+`timeout` or `oom_killed`, and from 0.10.179 `other_red` or `no_test_ran`: a red there that is not
+the tree's ([run-loop.md](run-loop.md) § The per-phase round). Until then both were `red`, so a
+`red` there from an older plugin does not say that the same tests went red. The doc gate's
+measurements and the run records' `P<id>_merge-base_<n>.json` have the same values.
+
 A sweep row whose failing tests ran alone has in its `rerun`, beside the other keys, the `list` that
 run was given, the file the row's run listed them in, and `tests`, one entry per test as above, with
 its outcome on the `tree`. Where one of them went red again, that run is the `rerun`, its `outcome`
@@ -392,7 +398,8 @@ in that component's `kc project test`, `gate_r<N>_failed-tests.txt` those of the
 where none did, absent where the project lists none. A red gate's measurement leaves
 `measure_r<N>_rerun_tree.log` and `measure_r<N>_rerun_base.log` (`N` the gate-fix round), the
 failing tests run alone on the tree and on the merge base, each with its lists beside it the same
-way, and `measure_r<N>_base.log`, each red `kc project` command's full run on the merge base; and the
+way, and `measure_r<N>_base.log`, each red `kc project` command's full run on the merge base, its
+lists beside it too from 0.10.179; and the
 test-fixer on that red leaves its verdict, `gate_fixer_result_r<N>.json`. A gate run's red `kc
 project test` leaves what its suite wrote in a component's `test-results/` as
 `gate_r<N>_<component>_test-results/`, a folder that ignores itself ([run-loop.md](run-loop.md) §

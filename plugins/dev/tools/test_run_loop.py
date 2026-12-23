@@ -5250,7 +5250,7 @@ def test_two_red_components_are_each_measured_on_their_own_list():
             tmp, FIXED, touched, "frontend", split_components, suites={
                 **one_suite([(1, [T_RACE])], component="frontend"),
                 **one_suite([(1, None), (0, [])], component="backend",
-                            whole_base=[(1, None)])})
+                            whole_base=[(1, [])])})
         assert code == 0 and not r.script
         assert [run[:2] for run in r.test_runs[2:6]] == [
             ("frontend", "tree"), ("frontend", "base"), ("backend", "gate"),
@@ -5343,6 +5343,226 @@ def test_a_project_that_reads_neither_variable_is_measured_as_before():
                 "the phase's work, where it went red too: the red is older "
                 "than the phase. No test-fixer ran") \
             in flat(entries_in_full(slice_dir))
+
+
+# -- a whole run on the base that is not the tree's red (AIWF-340) -----------
+#
+# A base run's red exit alone was read as the tree's red. RecipeImportServer's
+# golden suite reads a checkout beside its repo, which the base's worktree has
+# not got: it exited before its first test, and slices 003 and 004 each had an
+# entry in the close-out report calling a fresh defect older than the phase.
+
+def kc_said(component, mark, *lines):
+    """What `kc project test` prints for one component."""
+    said = "".join(f"    {line}\n" for line in lines)
+    return (f"{component}: cexec modern-app uv run pytest    [{mark}]\n{said}"
+            f"full output: /tmp/kc/project/{KC_FULL_NAME}\n")
+
+
+def pytest_red(*names, passed=87):
+    """The end of a pytest run red on `names`."""
+    return (*(f"FAILED {n} - assert 0" for n in names),
+            f"==== {len(names)} failed, {passed} passed in 83.74s ====")
+
+
+GOLDEN_EXIT = ("Exit: /wt/RecipeImportServerSpecs/golden holds no kept card.",
+               "! _pytest.outcomes.Exit: /wt/golden holds no kept card. !")
+NOT_COLLECTED = ("ERROR tests/test_list.py",
+                 "!!!! Interrupted: 1 error during collection !!!!",
+                 "==== 1 error in 0.07s ====")
+
+
+def tree_run_of(*runs, cmd=APP_TEST):
+    """`tree_run` over the tree's runs of `cmd`, each (the list it left, what
+    it printed)."""
+    component = (run_loop.gate_cmd_key(cmd.split()))[0]
+    with tempfile.TemporaryDirectory() as tmp:
+        logs, counts = [], []
+        for n, (names, printed) in enumerate(runs):
+            logs.append(Path(tmp) / f"gate_r{n}.log")
+            logs[-1].write_text(printed)
+            if names is not None:
+                run_loop.failed_tests_path(logs[-1], component).write_text(
+                    "".join(f"{name}\n" for name in names))
+            counts.append(run_loop._test_counts(logs[-1], 0, None, component)
+                          or [])
+        return run_loop.tree_run(cmd, logs, counts,
+                                 run_loop.tests_named(logs[0]))
+
+
+def test_a_red_on_the_base_is_the_trees_only_where_the_tests_say_so():
+    """The base's whole run against the tree's, by the two lists, the two
+    summaries, and whether it ran a test at all; red as ever where the
+    project lists nothing and no summary is there to read."""
+    app, bare = PROJECT, "kc project test"
+    red = kc_said(app, "FAILED", *pytest_red(T_SORT))
+    green = kc_said(app, "  OK  ", "==== 88 passed in 80.1s ====")
+    exits = kc_said(app, "FAILED", *GOLDEN_EXIT)
+    silent = kc_said(app, "FAILED", "BUILD FAILED in 3s")
+
+    def on_base(tree, names, printed, cmd=APP_TEST):
+        component = run_loop.gate_cmd_key(cmd.split())[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "base.log"
+            log.write_text(printed)
+            return run_loop.red_on_base(
+                tree_run_of(*tree, cmd=cmd), names,
+                run_loop.tests_named(log),
+                [c["component"] for c in run_loop._test_counts(
+                    log, 0, None, component) or () if c["tests"]])
+
+    none_ran = kc_said(app, "FAILED", "==== no tests ran in 0.01s ====")
+    two = [(None, kc_said("api", "  OK  ", "==== 9 passed in 1.0s ====")
+            + red), (None, green)]
+    for tree, names, printed, cmd, said in (
+            # a project that lists nothing: by what its runner prints
+            ([(None, red), (None, green)], None, exits, APP_TEST,
+             "no_test_ran"),
+            ([(None, red)], None, none_ran, APP_TEST, "no_test_ran"),
+            ([(None, exits), (None, green)], None, exits, APP_TEST,
+             "no_test_ran"),
+            ([(None, red)], None, kc_said(app, "FAILED", *NOT_COLLECTED),
+             APP_TEST, "other_red"),
+            ([(None, red)], None, kc_said(app, "FAILED", *pytest_red(T_OLD)),
+             APP_TEST, "other_red"),
+            ([(None, red)], None, kc_said(
+                app, "FAILED", *pytest_red(T_OLD, T_SORT)), APP_TEST, "red"),
+            ([(None, exits), (None, green)], None, red, APP_TEST,
+             "other_red"),
+            # nothing it prints is read: the exit code alone, as before
+            ([(None, silent), (None, silent)], None, silent, APP_TEST, "red"),
+            # a project that lists its reds
+            ([([T_SORT], "")], [T_SORT, T_OLD], "", APP_TEST, "red"),
+            ([([T_SORT, T_OLD], "")], [T_OLD], "", APP_TEST, "other_red"),
+            ([([T_SORT], "")], [], "", APP_TEST, "other_red"),
+            ([([], "")], [T_OLD], "", APP_TEST, "other_red"),
+            ([([], "")], [], "", APP_TEST, "red"),
+            ([([T_SORT], "")], None, silent, APP_TEST, "no_test_ran"),
+            ([(None, ""), ([], "")], None, "", APP_TEST, "no_test_ran"),
+            ([([T_SORT], red)], [], none_ran, APP_TEST, "no_test_ran"),
+            # a base from before the project listed any: by what it prints
+            ([([T_SORT], red)], None, red, APP_TEST, "red"),
+            ([([T_SORT], red)], None, kc_said(
+                app, "FAILED", *pytest_red(T_OLD)), APP_TEST, "other_red"),
+            # the bare command: the component that went red has to have run
+            (two, None, kc_said("api", "FAILED", *pytest_red(T_OLD)) + exits,
+             bare, "no_test_ran"),
+            (two, None, kc_said("api", "  OK  ", "==== 9 passed in 1.0s ====")
+             + red, bare, "red")):
+        assert on_base(tree, names, printed, cmd) == said, (names, printed)
+    # a reading that fails is none, and never fails the run
+    def raises(_text):
+        raise ValueError("no summary")
+
+    with tempfile.TemporaryDirectory() as tmp, \
+            patched(run_loop.labeller_tools, parse_test_summaries=raises):
+        log = Path(tmp) / "gate.log"
+        log.write_text(red)
+        assert run_loop.tests_named(log) == set()
+
+
+class PrintingLoop(ListingLoop):
+    """ListingLoop whose test commands print too: `prints` holds the text of
+    each command's runs in order, keyed as `suites` is."""
+
+    def __init__(self, slice_dir, script, prints=None, **kw):
+        super().__init__(slice_dir, script, **kw)
+        self.prints = {key: list(texts)
+                       for key, texts in (prints or {}).items()}
+
+    def _runs(self, where, argv, cwd, log_file, env):
+        rc_ = super()._runs(where, argv, cwd, log_file, env)
+        if rc_ is not None and (
+                texts := self.prints.get(self.test_runs[-1][:2])):
+            log_file.write(texts.pop(0))
+        return rc_
+
+
+def test_a_base_run_of_no_test_or_of_other_tests_calls_no_red_older():
+    """The re-gate green and the base red, as in RecipeImportServer: with the
+    gate's own test red there the phase goes on past an older red; with
+    another, or with none run, the red goes to the test-fixer, the
+    measurement says which it was, and the report has no entry."""
+    component = PROJECT
+    red = kc_said(component, "FAILED", *pytest_red(T_SORT))
+    green = kc_said(component, "  OK  ", "==== 88 passed in 80.1s ====")
+    for printed, names, outcome, label, said in (
+            (red, None, "red", "RED",
+             "red on the merge base base123 too: older than the phase by "
+             "this measurement."),
+            (kc_said(component, "FAILED", *GOLDEN_EXIT), None, "no_test_ran",
+             "RED with no test run, no measurement",
+             "went red on the merge base base123 without a sign that it ran a "
+             "test: the phase's red, with no base run to weigh it."),
+            (kc_said(component, "FAILED", *pytest_red(T_OLD)), None,
+             "other_red", "RED, on other tests",
+             "went red on the merge base base123 on other tests, not on every "
+             "one that went red here: the phase's red."),
+            ("", [T_OLD], "other_red", "RED, on other tests",
+             "on other tests, not on every one that went red here: the "
+             "phase's red.")):
+        # a list over the cap is measured by full runs too, by the two lists
+        many = [f"t{n}" for n in range(run_loop.RERUN_TESTS_CAP + 1)]
+        older = outcome == "red"
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, r, code = listing_run(
+                tmp, [V["exec_done"], V["review_signoff"], *TAIL]
+                if older else FIXED, loop=PrintingLoop,
+                suites=one_suite(
+                    [(1, many if names else None), (0, [] if names else None)],
+                    whole_base=[(1, names)]),
+                prints={} if names else {
+                    (component, "gate"): [red, green],
+                    (component, "whole base"): [printed]})
+            assert code == 0 and not r.script, outcome
+            m = measurement(slice_dir)
+            assert m["base"] == {APP_TEST: outcome}
+            assert m["regate"] == {APP_TEST: "green"}
+            assert m["older"] is older
+            assert said in m["text"]
+            outputs = outputs_of(r)
+            assert f"\n=== on the merge base: {label} ===\n" \
+                in (outputs / "measure_r1_base.log").read_text()
+            assert (f"[P1] on the merge base base123: `{APP_TEST}` {label} ("
+                    in (slice_dir / "log.txt").read_text())
+            # the base's whole run is asked for its list as any test run is
+            [env] = [env for argv, env in r.envs if env and "measure_r1_base_"
+                     in env["DEV_FAILED_TESTS"]]
+            assert env == {"DEV_FAILED_TESTS": str(
+                outputs / f"measure_r1_base_{component}_failed-tests.txt")}
+            entries = flat(entries_in_full(slice_dir))
+            assert ("tests went red on P1's gate and on the merge base alike"
+                    in entries) is older
+            assert len(fixer_rows(slice_dir)) == (0 if older else 1)
+
+
+def test_a_doc_gates_red_the_last_green_tree_has_not_is_the_commits():
+    """The selection's whole run on the last green tree, red there on other
+    tests or before it ran one: never older, and the writer is told."""
+    for names, outcome, said in (
+            ([T_OLD], "other_red",
+             "RED, on other tests on {there}. The red is the commits' "
+             "since."),
+            (None, "no_test_ran",
+             "RED with no test run, no measurement on {there}. Nothing there "
+             "weighs it: take it as the commits' since.")):
+        with tempfile.TemporaryDirectory() as tmp, plain_git():
+            r, repo = selecting_tail(tmp, suites=one_suite(
+                [(1, [T_SORT]), (0, [])], component="frontend",
+                tree=[(1, [T_SORT])], base=[(1, None)],
+                whole_base=[(1, names)]))
+            close_out.init_report(r.slice_dir)
+            edit(repo, "frontend/App.tsx", "app, fixed\n")
+            ds = doc_state(r)
+            prompts = doc_ladder(r, ds)
+            [m] = ds["measurements"]
+            assert (m["regate"], m["base"], m["passed"], m["older"]) \
+                == ("green", outcome, True, False)
+            there = (f"{m['base_sha'][:12]}, the tree of its last full green "
+                     "(sweep r1)")
+            assert said.format(there=there) in m["text"]
+            assert prompts == [doc_nudge(r, m["text"])]
+            assert entries_in_full(r.slice_dir) == ""
 
 
 def test_the_failing_tests_alone_on_the_tree_keep_what_they_left():
@@ -14283,7 +14503,7 @@ def test_a_red_with_and_without_the_wrap_up_is_measured_over_the_paths_it_ran():
             red = (1, names)
             r, repo = selecting_tail(tmp, suites=one_suite(
                 [red, red, red, (0, [])], component="frontend",
-                tree=[red], base=[red], whole_base=[red]))
+                tree=[red], base=[red], whole_base=[(1, names or [])]))
             close_out.init_report(r.slice_dir)
             wrap_up_branches(repo)
             ds = doc_state(r)
@@ -14582,8 +14802,8 @@ def test_a_doc_gates_red_with_no_list_is_measured_by_its_selection_again():
                        ([], "the gate's run went red with an empty "
                             "DEV_FAILED_TESTS list")):
         for base, setup, said in (
-                ((1, None), 0, "RED on {there}. The red is older than the "
-                               "commits since."),
+                ((1, names), 0, "RED on {there}. The red is older than the "
+                                "commits since."),
                 ((0, None), 0, "GREEN on {there}. The red is the commits' "
                                "since."),
                 (None, 1, "not run on {there}. Nothing there weighs it: take "
@@ -14612,7 +14832,7 @@ def test_a_doc_gates_red_with_no_list_is_measured_by_its_selection_again():
                 [m] = ds["measurements"]
                 assert m["tests"] is None and m["full_runs"] == why
                 assert m["list"] is None and m["regate"] == "green"
-                assert m["older"] is (base == (1, None))
+                assert m["older"] is (base == (1, names))
                 there = (f"{m['base_sha'][:12]}, the tree of its last full "
                          "green (sweep r1)")
                 assert (f"The driver ran `{BACK}` again, over the same "

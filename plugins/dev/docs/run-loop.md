@@ -410,6 +410,25 @@ review, not a cost. Then:
   sentences say, for each of these commands, how many of its two runs on the tree went red, how it
   fared on the base, and whose red that makes it.
 
+  **A test command's red on the base is `red` only where it is the gate's red too** (AIWF-340). The
+  driver holds the base's whole run against what the runs on the tree show of their tests: the
+  `DEV_FAILED_TESTS` list, which the base's run is asked for as well, and for a project that lists
+  none what its runner prints, read as the suites' `test_counts` are (pytest, Playwright, vitest,
+  `go test`, `node --test`). Two outcomes come of it that are not the gate's red:
+
+  - `no_test_ran`: no sign that a test ran there, where the tree's runs have one. The run listed no
+    red, and either its output counts no test of a component that went red on the tree, or it counts
+    none and the list this project's runs leave is missing. It is no measurement.
+  - `other_red`: it went red, and a test that went red on the gate did not there: a flaky test
+    elsewhere in the suite, or a file that could not be collected. The red is the phase's.
+
+  Neither is an older red, so both go to the test-fixer. RecipeImportServer's `golden` suite reads a
+  checkout beside its repo, which the base's worktree has not got, and exits before its first test.
+  Slices 003 and 004 each had a close-out entry that called a new defect older than the phase for
+  it. Where the project lists nothing and its runner's output is not one of those, as Gradle's is
+  not, the exit code alone decides, as it did before. The doc gate's measurement reads its base run
+  the same way, by the lists alone.
+
   **A red gate run keeps what its failing tests left.** Every later run empties a component's
   `test-results/`: the measurement's runs on the tree, then the test-fixer's own. So right after a
   gate run's `kc project test` goes red, the re-gate's included, the driver copies what that run
