@@ -23,7 +23,7 @@ that spec repo, and stops with "run from the code repo" when none or several do.
      an earlier one REPLACES it in place — no correction-chains; the round
      history lives in plan_review_r*.md. -->
 
-- R1: slice.md requirement 1, verbatim
+- R1–Rn: slice.md's numbered requirements, verbatim, by reference
 - Ruling (YYYY-MM-DD): …
 
 ## Ordering constraints
@@ -116,7 +116,7 @@ The mechanical rules the parser holds every author to:
   driver runs anyway. The prose ruling still goes in Requirements / rulings, in the operator's
   words; this is only its machine-readable half.
 - **`## Without a criterion` quotes the record that lets a requirement go without one**, where
-  that record is not a ruling (§ verification.json has the two): one bullet per requirement, or
+  that record is not a ruling (§ verification.json has them): one bullet per requirement, or
   part of one, the record's line quoted whole. The plan-writer writes it and the plan review holds
   each quote against its source. The digests carry it to every executor and to the doc phase,
   beside the requirements/rulings ([run-loop.md](run-loop.md) § The per-phase round); the parser
@@ -266,8 +266,11 @@ The mechanical rules the parser holds every author to:
   wording. Add criteria freely; never drop or re-word a requirement without a ruling recorded
   in plan.md's rulings section. A premise that the plan-preparer's Grounding in the header
   settled as not holding is that record too: the requirement it leaves no work earns no
-  criterion, and `## Without a criterion` quotes the Grounding line. A reading of the
-  preparer's, said to be its own and not a ruling, is no record.
+  criterion, and `## Without a criterion` quotes the Grounding line. A Grounding line that
+  quotes a passage of the design record, or the operator's own words, putting part of a
+  requirement on another slice is that record as well: the parts the line names earn no criterion
+  here, quoted the same way, and a part it does not name earns one. A reading of the preparer's, said to be its own and not a ruling,
+  is no record.
 - **Evidence citations**, a path and the line quoted, never its number
   ([spec-tree.md](spec-tree.md) § Citing a line), where a criterion rests on a code fact the
   author verified this pass — the surviving anti-hallucination discipline. A planning-time

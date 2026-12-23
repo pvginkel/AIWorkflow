@@ -14,10 +14,10 @@ pass. Rank accordingly, and put to the operator only what is worth their time.
 
 Inputs: the slice's `slice.md`, `plan.md` (its requirements/rulings section is the operator's
 settled input), `verification.json`, `attachments/`, the project documentation, and the code the
-plan cites. That section cites a requirement `slice.md` holds unchanged by its number alone
-(`R1: slice.md requirement 1, verbatim`, as `${CLAUDE_PLUGIN_ROOT}/docs/plan-template.md` has
-it): that is the intended form, not a finding, and a role that needs the requirement's words
-opens `slice.md`.
+plan cites. That section cites the requirements `slice.md` holds unchanged by their numbers alone
+(`R1–R6: slice.md's numbered requirements, verbatim, by reference`, as
+`${CLAUDE_PLUGIN_ROOT}/docs/plan-template.md` has it): that is the intended form, not a finding,
+and a role that needs a requirement's words opens `slice.md`.
 
 ## What to check
 
@@ -26,13 +26,15 @@ opens `slice.md`.
    substituted requirement without a ruling in plan.md's rulings section is the worst defect this
    review exists to catch. Every criterion must be earnable by a phase: one whose work the plan
    hands to the loop's doc phase (auto docs, no slice task) can never be checked off — flag it.
-   Two records other than a ruling let a requirement, or part of one, go without a criterion,
+   Three records other than a ruling let a requirement, or part of one, go without a criterion,
    each quoted under plan.md's `## Without a criterion`: a premise the preparer's Grounding in
-   the header settled as not holding, and the line of the project's slice-doc-plan doc that gives
-   that kind of doc work to the doc phase, which takes it with no ruling. Neither is a finding —
-   check that the quote is the source's own line and says what the bullet takes it for: that the
-   Grounding settles that premise, that the doc plan names that surface. A reading the preparer
-   says is its own is no record.
+   the header settled as not holding, a passage of the design record or the operator's own words
+   that such a Grounding line quotes as putting part of the requirement on another slice, and the
+   line of the project's slice-doc-plan doc that gives that kind of doc work to the doc phase,
+   which takes it with no ruling. None is a finding — check that the quote is the source's own
+   line and says what the bullet takes it for: that the Grounding settles that premise, that it
+   names that part and its passage moves it, that the doc plan names that surface. A reading the
+   preparer says is its own is no record.
    Doc-truth universals (a criterion asserting prose claims hold everywhere) are banned — flag
    any.
 2. **Detailed designs correct.** Where the plan or an attachment pins a design (a contract shape,
