@@ -4,6 +4,16 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-23 — Onboarding no longer says `kc project` prints only on failure (v0.10.170, AIWF-336)
+
+`/dev:onboard`'s step 4 said `kc project` verbs buffer their output and print it only on failure.
+They print it on success too, under each component's `[  OK  ]` line, and name the full log under
+`/tmp/kc/project/`. PilotStatusMatrix's onboarding copied the claim into its `slice-test-plan.md`
+and had to rewrite it.
+
+- **The claim is gone from the skill.** The advice it stood in stays: `$?` after a pipe is the
+  pipe's status, so a recipe reads `${PIPESTATUS[0]}` or does not pipe.
+
 ## 2026-12-23 — A person is they/them until their pronouns are stated (v0.10.169, AIWF-333)
 
 A requirements ask of MyDownloads' slice 002 called a user "her" because of a username. The

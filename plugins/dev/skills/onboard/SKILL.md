@@ -273,9 +273,8 @@ before writing it down**.
   token, makes "poll the job's JSON API" an instruction that cannot be carried out. What works is
   the MCP tools, or — for a session without them — reporting the pushed commit and the build number
   it expects, and leaving the result to the operator.
-- **`EXIT=$?` after a pipe is the pipe's status, not the gate's.** `kc project` verbs buffer their
-  output and print it only on failure, so a recipe that pipes one and reads `$?` reports green
-  forever. `${PIPESTATUS[0]}`, or do not pipe.
+- **`EXIT=$?` after a pipe is the pipe's status, not the gate's.** A recipe that pipes a
+  `kc project` verb and reads `$?` reports green forever. `${PIPESTATUS[0]}`, or do not pipe.
 - **Name the known-red gates, and say plainly when there are none.** "No gate is known red, so a
   failure is this slice's" is the more useful sentence where everything is green — it stops a test
   agent hunting for a pre-existing card. Ask for the statement either way.
