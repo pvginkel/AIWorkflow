@@ -1,0 +1,655 @@
+# The run after its coding, redesigned — the specification and the plan (AIWF-346)
+
+**Status:** written 2026-12-23 from the operator's rulings of that day, to be worked as a Pilot
+project on the branch `tail-redesign` of this repo. Nothing on `main` changes until the operator's
+word at the deploy gate (§8, item G), and the installed plugin stays at 0.10.x until then. §1 to
+§7 are the specification, §8 the items in their order, §9 the rulings, §10 a map of the driver's
+code as it stood when this was written.
+
+**Where it comes from.** The design was put to the operator in PilotAppSpecs
+`handovers/post-coding-structure_2026-12-22.md`, and the measurements behind it are in that repo's
+`research/post-coding-tail/findings.md`: PilotApp's 78 completed slices, read at plugin 0.10.167.
+This page is what is built. Where the two differ, this page holds, and §9 says what changed and
+why.
+
+**The epic** is EPIC-19. The plugin's half is AIWF-346, PilotApp's half P-665, with P-662 beside
+it.
+
+## 0. Working an item
+
+A work item of the project builds one item of §8, and its session works to these rules.
+
+- **Read first:** this repo's `CLAUDE.md` and `docs/AUTHORING.md`; this page's §1, §9 and the
+  sections the item names; the item's own text in §8. An item in PilotApp reads that repo's
+  `CLAUDE.md` in their place.
+- **Work on the branch `tail-redesign`**, in this repo and in PilotApp alike. `git fetch`, check
+  it out, and never commit to `main`. Push the branch after the item's commit:
+  `git push origin tail-redesign`. Nothing else is pushed.
+- **Build the item only.** A change another item owns is left to it, also where it is in reach.
+- **A decision this page does not rule is built as the item's session judges best**, and written
+  into the item's report as a call, in one line with its ground. It is not a reason to stop. A
+  call that would overrule a line of §9 is a stop: say so in the report and end.
+- **Code and its contract change together.** The item updates the contract docs and the agents'
+  definitions for what it changes (`plugins/dev/docs/`, `plugins/dev/agents/`), in the same
+  commit. A doc that describes a loop the code no longer runs is a defect. Item W8 reads the
+  prose whole at the end; it is no place to park an item's own doc work.
+- **New code goes into a module of its own** where it is new: `delivery.py`, `red_run.py`, and
+  the like, beside `run_loop.py`, stdlib only, each with its `test_*.py`. A step in a module is
+  reached through a one-line method on `RunLoop`, which a test's fake can override. Code that
+  changes in place stays in place: the driver is not split in this project (§9, C1).
+- **Green before the commit:** `kc project test` and `kc project lint`, run from this repo's
+  root. Never a `pytest -n` of the session's own: the `python` tool container has 1 GiB. In
+  PilotApp: the checks that repo's `CLAUDE.md` names for what the item touched.
+- **Versions.** No item bumps `plugin.json` or writes a changelog entry. Each item appends what it
+  changed to the list under § 8, *For the changelog*, and item G writes the release's one entry
+  and takes its version from `origin/main`. The labeller's version is the exception: an item
+  that changes what the labeller labels bumps `labeller_version.py` as `CLAUDE.md` says, since
+  its own test fails the suite otherwise.
+- **One commit an item**, by path (`git commit -- <paths>`), its subject `dev: <what changed>
+  (tail redesign, <item id>)`, and the item's box in §8 ticked in the same commit.
+- **The report** is the session's last message, under 300 words: the commit, the files, what was
+  left out and why, every call this page does not rule, and anything in the code that contradicts
+  this page.
+- **A review item** (§8) changes no code. It reads the build item's commit against this page and
+  writes its findings under the item in §8, each tagged blocking or advisory, a blocking one with
+  the line of this page or the test that shows it. It commits that and reports the count.
+
+## 1. The design in short
+
+After the last coding phase the run first finishes everything that writes, on a suite that was
+green before the review read it. Then the driver alone delivers: one push, the build and the
+rollout followed with no agent waiting. A short session then rules the acceptance criteria on the
+deployed stage.
+
+The steps, in order:
+
+1. **Refactoring.** The split step, renamed. Unchanged.
+2. **Full test run.** The gate sweep, renamed. Once, on the slice's code with origin taken in.
+3. **Slice review**, with its fix phases and the review of those.
+4. **Wrap-up.** The close-out report's entries, as today, and the consult's tidying.
+5. **Doc phase**, written from the code as the wrap-up left it.
+6. **Delivery.** The driver's own: a selection of the tests over what was written since the full
+   run, one push, the build and the rollout followed.
+7. **Acceptance.** The test phase without its push and its wait.
+8. **Close-out**, and the fixes pass, which delivers through step 6.
+
+What goes: the completion consult, the doc gate as a step of its own, the doc landing's push, and
+the test agent's rebase, push and wait wherever the project names its builds.
+
+The principle every rule below follows: **what a command and its exit code decide is the
+driver's, and a session is dispatched only for a judgment.**
+
+## 2. The steps
+
+### 2.1 Refactoring
+
+`_split_step` is unchanged but for its name in the docs and the log. It runs before the full test
+run, so its phases are swept and reviewed with the rest.
+
+### 2.2 Full test run
+
+The loop-tail gate sweep, with these changes.
+
+- **Origin first.** In a project with `[devlock] take_origin`, the driver takes a moved origin
+  before the run, as 0.10.167 built it. Delivery by the driver needs that switch on (§4).
+- **Once green, it stands for the run.** Today any movement of a swept HEAD sweeps again. After
+  this change a green full run is recorded with the commit of each swept repo, and what is
+  written after it is covered by the gates of §2.3 to §2.6, never by another full run. It runs
+  again only where §2.6 says so: origin taken in since.
+- **Until green, it runs again after each fix of a red**, as today.
+- **The review waits for green** (§9, R4). A red goes the way of §2.2.1 first. A run in which
+  nothing ran is unverified, and the review is told so, as today.
+
+#### 2.2.1 A red full run, without the consult
+
+The completion consult is retired (§9, R8). Each kind of red row has a rule of the driver's.
+
+| The red row | What the driver does |
+|---|---|
+| A `test` row its rerun reproduced | The test-fixer, in every repo that is not shared. Today that holds only where the phase gates select |
+| A `test` row that passed on the rerun | The test-fixer's flake round, directly. Today the consult's `flake` answer starts it |
+| A `lint` or a `build` row | A **red phase** on that row's component |
+| A red in a shared repo | A red phase: a fixer's commit cannot be taken back there |
+| A timeout, a container's death, a service out of memory | The bail it is today |
+
+- **The fixer's verdict names where the fault is.** It gains a `target`, the Target the fix
+  belongs in, and its `placed` is as the flake round's is today (`in_slice`, `before_slice`,
+  `unplaced`). Where it names none, the red row's component is the Target.
+- **`clean`, its fix committed:** the full run runs again. No phase, no generation.
+- **A red it hands back as the slice's own** (`issues`, or a `clean` that does not hold, placed
+  `in_slice`): its commits are taken back and the driver appends a red phase.
+- **A red older than the slice, or unplaced:** the defect entry with its `card:` proposal and the
+  row accepted on that commit, as the flake round does today.
+- **`blocked`:** the bail it is today.
+
+**A red phase** is a phase the driver appends by its own rule, as it appends a split phase:
+its own record in `state.json` first (`red_phases`), then the section at the end of the plan,
+committed in the spec repo. It spends no generation.
+
+- Its title is `### P<n> — Resolve the full test run's red in <Target>`. Its body names the red
+  row, the runs' logs and lists, the driver's measurement, and the fixer's summary and verdict
+  where a fixer ran.
+- Its writer works under a contract of its own, close to the review-fix one: the red seen
+  failing first, then the fix, the failing test kept as its regression test.
+- It is gated and merged as any phase, the full run runs again, and the slice review reads the
+  phase with the rest.
+- **One red phase per red row per run.** A row red again after its red phase is the operator's
+  question: the run bails with exit 4 and a document that names the row, the phase and the
+  measurement (`red_question`).
+
+A red build in Delivery (§2.6) goes by the same table, with a round count of its own.
+
+### 2.3 Slice review
+
+Unchanged, but for three things.
+
+- **It starts on a green full run**, never on a `complete` over a red.
+- **Round 2 and later start on the fix phases' own gates.** `_slice_review` no longer sweeps
+  before every round. The operator's words: "a limit test after test fixes" (§9, R5).
+- **It takes two of the consult's checks**, in `code-reviewer.md`, since it already reads the
+  plan and every done-record: a done-record that admits a leftover, and a phase that depends on
+  something no phase produced. Each is a finding like any other.
+
+A review cycle for work that lands later, an acceptance finding's phase or a red phase after a
+red build, starts from round 1 on that work's own gates.
+
+### 2.4 Wrap-up
+
+It runs after the review and before the doc phase.
+
+- **Its branch** `phase/<NNN>-wrap-up` is cut from the base branch in every code repo, the
+  primary included. Today the primary's is cut from the doc branch.
+- **Its gate** runs on that branch before the merge, as `_wrap_up_primary_gate` does today:
+  lint, build, and the tests as the tail's gates run them (§2.6, step 2). Green, the branch is
+  fast-forwarded into the base, locally. Nothing is pushed.
+- **A soft failure is what it is today**: its commits are left out, the store is put back, the
+  entries get the run loop's note, and the run goes on. One addition: `verification.json` is put
+  back with the store, since the wrap-up may now reword a criterion.
+- **It is dispatched whenever the report holds a live entry**, since reconciling is now its job.
+
+Its four jobs from the consult, in `wrap-up.md`:
+
+1. **Reconciling the report.** It strikes what a later phase resolved or absorbed, and
+   duplicates, an entry bound for the operator among them. `close-out.md` § "Reconcile is the
+   completion consult's" becomes the wrap-up's.
+2. **Mechanical residue**: comment and formatting fixes with no change of behaviour, in files
+   the slice's diff touched. The generation bar's rider names the wrap-up where it named the
+   consult.
+3. **Entries owed before the push** (`owed_before_push`: marked `--due push`, or of impact
+   `severe` in a repo the slice touched or that names none). For each, it fixes what the push
+   would carry, or writes a note saying why the push does not carry it.
+4. **Entries owed before the test** (`owed_before_test`). A criterion worded otherwise than the
+   plan and its rulings require is reworded to them, no further, and the entry struck. A
+   precondition the operator was to set up is read, changing nothing, and noted as met where it
+   holds.
+
+**The driver's hold.** After the stage, a live entry of jobs 3 or 4 that carries neither a fix
+nor the wrap-up's note holds Delivery. The run bails with exit 4 and a document that names the
+entries (`owed_hold`): an entry owed before the push as a question, a precondition not met as the
+operator's action. The rule that a wrap-up never stops a run stays. The hold is the driver's, on
+the entry, and it holds over a wrap-up that was left out too.
+
+### 2.5 Doc phase
+
+One doc-writer session, as today, with these changes.
+
+- **Its place:** after the wrap-up. Its diff files gain a section for the wrap-up's commits,
+  since `_base_dispatch_log` knows only the consult, the test agent and the test-fixer today, and
+  for a red phase's.
+- **No gate of its own and no landing.** The doc branch is fast-forwarded into the base,
+  locally. Delivery's gate covers it and Delivery's push carries it. The check that bails where
+  the local base is ahead of origin goes: the base is ahead by the whole slice now.
+- **Sibling repos:** a doc edit there is committed on the checked-out base, as today, and
+  Delivery pushes it.
+- **It runs again** for every phase that merges after its first run: an acceptance finding's
+  phase, a red phase after a red build. The second run is handed those phases' diff alone and its
+  own earlier commits as context.
+
+What is given up: the docs, the decisions and the feature ledger are written before the slice is
+proven on the deployed stage (§9, R1). The spec repo's push after each session stays as it is, so
+those pages reach origin before Delivery.
+
+### 2.6 Delivery
+
+The driver's own step, with no session, in a module of its own. One round:
+
+1. **The hold** of §2.4.
+2. **The gate.** Lint, build and test in every repo of the run that carries a kc manifest, on the
+   base as it will be pushed. The test runs as today's doc gate runs it: a selection over what
+   changed since the green full run where the project turns that on (`[doc_gate] selection`,
+   0.10.168), else the components changed since their last green, whole. A green an earlier gate
+   recorded on the same tree is taken.
+   - A red is measured against the green full run's commit, as `_measure_doc_red` does.
+   - **Older than the slice's last writes:** the defect entry and the row accepted on that
+     commit, as an unsettled flake is today.
+   - **Not older:** the test-fixer, one round per suite per Delivery round. Unsettled, the run
+     bails with the question (`red_question`).
+3. **The project's checks before a push** (§4, `before`). Each runs in its repo with the range to
+   be pushed. A check that exits non-zero holds the push: the run bails with exit 4 and a
+   document that carries the check's output (`delivery_hold`). The driver cannot take a commit
+   out of merged history, so this is always a stop. Each check's output is kept in
+   `<slice>/delivery/r<N>/` and handed to Acceptance.
+4. **Origin.** The driver fetches. Where origin moved since the full test run, it takes it in as
+   `_take_test_origin` does, runs `kc project setup` where a repo took one, and runs the full
+   test run again, greens on unchanged trees reused. A red there goes by §2.2.1.
+5. **The dev lease**, where the project names one. Once it is held the driver fetches once more,
+   and an origin that moved in between is taken and swept under the lease.
+6. **Push and follow, a repo at a time**, in the plan's order (§4). For each repo whose base is
+   ahead of its origin and that the plan does not hold:
+   - the push, through the project's wrapper where it names one, else `git push origin <base>`;
+   - the project's follow command for that repo, where it names one, waited on to its end.
+
+   The pushed commit, the wrapper's exit and output, and the follow's exit and output go on
+   record in `state.json` (`delivery`), a row per repo per round.
+7. **The outcome**, by the follow command's exit (§4):
+   - **delivered:** the next repo, and after the last one, Acceptance;
+   - **the build is red:** §2.6.1;
+   - **the rollout failed:** Acceptance is dispatched with that as its first fact;
+   - **the command could not tell:** once more, then the bail `blocked`.
+
+A held repo is reported and not pushed, as today. With `push.enabled = false` a round is steps 1
+to 3 and nothing more.
+
+#### 2.6.1 A red build
+
+The build is the second full run (§9, R6), and its red is routed as the first one's.
+
+- The follow command leaves the build's failing tests, by name, in the file the driver names
+  (§4). The driver runs them in the environment, on the slice's tree and on the commit before
+  the slice, as a red sweep row's are since 0.10.165.
+- From there the table of §2.2.1 applies, with a fixer round count of Delivery's own.
+- **A red that does not reproduce in the environment**, or a build that left no list, goes to the
+  test-fixer with the build's log.
+- A fix lands on the base, the gate of step 2 runs on it, and the round goes on from step 4.
+- A red phase releases the lease (§2.7).
+
+#### 2.6.2 Where the agent delivers
+
+Three cases keep today's shape, in which the acceptance session pushes and waits by the project's
+procedure doc and the driver's push check follows it:
+
+- **the project names no follow command.** Every project other than PilotApp starts here;
+- **the plan says this slice's delivery is by hand**: a stage's first deploy, pushes that
+  interleave with something only a session can do;
+- **the driver could not take origin** for a repo this round: a rebase that conflicts, or
+  migrations on both sides. The session rebases, gates and pushes, as 0.10.167's dispatch
+  already tells it.
+
+Steps 1 to 5 run in every case.
+
+### 2.7 Acceptance
+
+The test phase, renamed. One fresh `test-agent` session on the delivered stage, with the lease
+held.
+
+- **Its dispatch** carries what Delivery recorded: per repo the commit pushed and how its build
+  and rollout ended, the wrapper's findings, and each `before` check's output. Where the driver
+  delivered, it says the session neither pushes nor waits.
+- **Its work** is the project's procedure doc (`test_phase.strategy`): the deployed checks, the
+  slice's own checks, every criterion ruled in `verification.json`.
+- **The driver's checks on it stay:** no criterion without a verdict, and no clean pass over a
+  criterion ruled `fail`. The push check runs only where the agent delivered.
+- **A blocking finding becomes a phase**, through the generation bar, as today. The lease is
+  released while the run writes: the phase, its review cycle, the doc phase again. The next
+  Delivery takes it again (§9, C4).
+- **With `test_phase.enabled = false`** Acceptance still runs, with no procedure doc: it rules
+  the criteria from the suites and the code, which the consult does for such a project today.
+- **What it enters in the close-out report reaches the operator as written** (§9, R2). The
+  wrap-up ran before it.
+
+### 2.8 Close-out and the fixes pass
+
+The close-out is unchanged: the report is rendered when the wrap-up's stage is over, whenever the
+run stops, and when it completes.
+
+The fixes pass keeps its writer and its branches. Its own gate and push are replaced by a
+Delivery round with no Acceptance after it.
+
+- A red build there has no phase loop to go to. The fixer's round runs as in §2.6.1, and a red it
+  does not settle ends the pass with exit 4 and a document that carries the build's facts
+  (`delivery_red`).
+- A rollout that failed is an event entry in the report and the same exit.
+
+## 3. State, resume and runs in flight
+
+- **`state.json` records which tail a run began.** A run whose tail begins on this plugin
+  records `tail: 2` before its first tail step. A state with tail steps on record and no such
+  mark was begun on the old order.
+- **A run begun on the old order is not resumed past its coding.** The resume bails
+  `protocol_failure` and says what to do: finish the run on the plugin that began it. The meaning
+  of `run_phase` changes, `docs` above all, which is after the push today and before it here, and
+  a translated state would be a guess. So the release is installed while no run is past its last
+  coding phase (§8, item G). A run still in its coding phases resumes as ever.
+- **New records**, each documented in `runner-state.md` by the item that adds it:
+  `gate_sweep.green` (the commits of the green full run), `red_phases`, `delivery` (a round's
+  hold, gate, checks, origin, and a row per repo), and the stage of a re-entered doc phase.
+- **`run_phase` gains** `delivery` and `acceptance`.
+- **Every step resumes by its own record**, as the steps do today: a Delivery round is resumed
+  at the repo whose row has no outcome, and a push that already reached origin is not made
+  again. A follow command is started again on the same commit, which it must bear (§4).
+- **Gone with the consult:** `consult_complete`, `consult_seq`, and the consult's share of
+  `generation`. The generation bar stays for Acceptance's findings alone.
+
+## 4. The project's contract
+
+All of it is read through `project_config.py` and checked by preflight. The item that builds it
+settles the key names. What each has to carry:
+
+**A `[delivery]` table** in `.aiworkflowrc`, for the primary repo and, by path, for each sibling
+repo the project delivers to. A sibling has no `.aiworkflowrc` of its own.
+
+- **`before`**: commands run before a push in that repo, in order. Exit 0 lets the push go on;
+  any other exit holds it. The environment names the range to be pushed and a folder for output.
+- **`push`**: a wrapper that makes the push itself. With none the driver runs `git push`.
+- **`follow`**: the command that follows the pushed commit to its end. The driver gives it the
+  repo, the branch and the commit, a folder for its logs, and the path of a file to write a red
+  build's failing tests into, one a line, in the form the project's test command takes for a
+  rerun (`DEV_RERUN_TESTS`). It must bear being started twice on one commit.
+
+**The follow command's exits:** 0 delivered, the build green and the stage rolled; 1 the build is
+red; 2 the rollout failed or did not come; any other, it could not tell.
+
+**A `[delivery]` table needs `[devlock] take_origin = true`**, and preflight refuses one without
+the other. A project that has migrations declares `[migrations]`, as 0.10.167 says.
+
+**The plan's push order.** `plan.md` gains a list the driver reads, beside `## Push holds`: the
+repos in the order they are pushed, and whether this slice's delivery is by hand. The plan-writer
+writes it where the slice needs an order, the plan loop validates it against the run's repos, and
+with none the driver pushes in path order, as `_settle_push` does today.
+
+**`[doc_gate] selection` keeps its name.** It governs the tests of the wrap-up's gate, Delivery's
+gate and the fixes pass's.
+
+## 5. The consult's work, rehomed
+
+Every job the consult has today, and where it goes. The item that removes the consult (§8, W2)
+checks each row against the code before it deletes anything.
+
+| The consult's job | Where it goes |
+|---|---|
+| "Does the plan describe outstanding work?" after a green run | Nowhere. The review reads the plan and the criteria, and Acceptance rules each criterion |
+| A done-record that admits a leftover; a phase depending on what nothing produced | The slice review (§2.3) |
+| Reconciling the report: striking what a phase resolved, and duplicates | The wrap-up (§2.4) |
+| Sub-bar findings entered, and `relabel` | The reviewer keeps `relabel`; the wrap-up gains it |
+| Mechanical residue | The wrap-up |
+| Entries owed before the push | The wrap-up, and the driver's hold |
+| Entries owed before the test: a criterion reworded, a precondition read | The wrap-up, and the driver's hold |
+| A red full run: a phase appended, `flake`, or its question | The driver's rules of §2.2.1 |
+| Unblocking the review over a red | Gone: the review waits for green |
+| The criteria's verdicts where the project runs no test phase | Acceptance (§2.7) |
+| Its `complete` on record, which a resume reads | Gone |
+| The generation it spends | Gone; Acceptance's stays |
+| Its commits in the review's and the doc phase's diff files | Gone with it |
+
+## 6. Names, and the steps Pilot shows
+
+- **What the operator reads takes the new names**: Refactoring, Full test run, Delivery,
+  Acceptance, in Pilot's step list, the docs, the log and every document a run writes.
+- **What a project's contract or a dispatch carries keeps its name**: the agents (`test-agent`),
+  the contract's keys (`test_phase`, `doc_phase`, `doc_gate`), the step codes the tests script.
+- **The seeded steps of a run**, in order: the phases, Full test run, Slice review, Wrap-up, Doc
+  phase, Delivery, Acceptance. No consult is seeded.
+- **Kinds.** Pilot keeps a step's history under its kind, for its estimate. Delivery and
+  Acceptance are new kinds, `delivery` and `acceptance`, so their estimates start empty.
+  `consult` and `test` stay as history: "a kind once published is history" (`pilot.md`).
+- **The tools that carry step names** change with them: `pilot_progress.py`, `debrief.py`,
+  `seed_timings.py`, the labeller's records and vocabulary, the close-out's run header.
+
+## 7. Tests and the rehearsal
+
+**The suites.** Every item lands with its tests, in the style of `test_run_loop.py`: the scripted
+loop, the faked git, no session spawned and no suite run. Most tail tests script the constants
+`TAIL` and `RED_TAIL`, so the new order is carried by those two. The scripted loop gains seams
+for the push, the wrapper, the follow command and the `before` checks. A test that named the
+consult either goes with it or is re-aimed at the rule that took its job, and the item's report
+says how many of each.
+
+**The rehearsal**, on the dev cluster through pilot-dev, with the standing test project Pebble
+(§8, items E1 and E2). Pebble deploys nothing, so its contract names stub commands that a
+scenario file steers. Each scenario is a slice run end to end:
+
+1. the green path, driver delivering;
+2. a red full run a test-fixer settles;
+3. a red full run that becomes a red phase;
+4. a wrap-up left out, and an entry owed before the push that holds Delivery;
+5. origin moved between the full run and Delivery;
+6. a red build that reproduces, and one that does not;
+7. a rollout that fails;
+8. an acceptance finding, with its phase, the doc phase again and a second Delivery;
+9. a `before` check that holds the push;
+10. a fixes pass delivered;
+11. Pilot's pause and resume inside Delivery, and a stop and resume at each tail step;
+12. the agent delivering: the stub commands removed from the contract.
+
+**PilotApp's own commands** are proven apart from the loop, each against a real past build: one
+green, one red.
+
+## 8. The items
+
+Worked in this order, one at a time in this repo, since every plugin item changes `run_loop.py`.
+P1 is in PilotApp and runs beside them. Each build item is followed by a review item (§0), and a
+blocking finding of a review is fixed before the next build item starts.
+
+- [ ] **W1. A leaf for the driver's errors, and the prompts in a module of their own.** No
+  behaviour changes. `Bailout` and `Halted` move to a leaf module that `run_loop` re-exports, so
+  that a new module can raise what `_run` catches. The prompt constants (§10: 4596–6378) move to
+  a module `run_loop` re-exports. Every test passes unchanged.
+- [ ] **W2. The red full run without the consult, and the consult removed.** §2.2, §2.2.1, §2.3,
+  §5. The driver's rules for a red row; the red phase, its record, its writer's contract and its
+  cap; the fixer first in every unshared repo and its verdict's `target`; the flake round without
+  the consult's answer; the review waiting for green, its rounds on the fix phases' gates, and
+  its two new checks; `_completion_consult`, its prompts, its record and its resume rule deleted.
+  Until W3 lands, the consult's jobs in the close-out report have no owner on this branch: that
+  is expected.
+- [ ] **W3. The wrap-up before the docs, with the consult's jobs, and the doc phase without its
+  gate and landing.** §2.4, §2.5. The wrap-up's branch, gate and merge; its four jobs; the hold
+  on owed entries; the doc phase after it, its diff files, its merge with no push, and its second
+  run. The doc gate's loop and the landing's push are deleted here, and until W4 lands nothing on
+  this branch pushes with a test phase on: that is expected.
+- [ ] **W4. Delivery.** §2.6, §3, §4. The module, the round and its record; the gate; the
+  `before` checks; origin and the lease; push and follow in the plan's order; the red build; the
+  three cases where the agent delivers; the contract's table in `project_config.py` and
+  preflight; the plan's push order in `plan-template.md`, the plan-writer and the plan loop.
+- [ ] **W5. Acceptance.** §2.7. The dispatch from Delivery's record; `test-agent.md` without the
+  rebase, the push and the wait where the driver delivered; the lease released while the run
+  writes; the session where `test_phase` is off; the generation bar reworded for Acceptance
+  alone.
+- [ ] **W6. The fixes pass through Delivery.** §2.8.
+- [ ] **W7. The tail's mark, the names and the tools.** §3, §6. `tail: 2` and the refusal of an
+  old state; the seeded steps and the kinds; `pilot_progress.py`, `debrief.py`, `seed_timings.py`,
+  the labeller with its version, the close-out's owed readers and run header, preflight's report.
+- [ ] **W8. The prose, read whole.** `run-loop.md` § After the last phase, § The fixes pass and §
+  The steps Pilot shows rewritten as one account of the new tail; `runner-state.md`,
+  `project-contract.md`, `plan-template.md`, `close-out.md`, `agent-dispatch.md`, `pilot.md`,
+  `labeller.md`, `preflight.md`; the agents and the skills that name the consult, the test phase's
+  push or the doc gate; this repo's `CLAUDE.md` (its "Settled rulings" on the one review and on
+  the gates at the tail), `README.md` and `docs/rationale/`. One fact, one place
+  (`docs/AUTHORING.md`).
+- [ ] **P1. PilotApp's half** (P-665, with P-662), on PilotApp's branch `tail-redesign`:
+  - `.aiworkflowrc`: `[migrations]`, `take_origin`, and the `[delivery]` table for PilotApp and
+    for PilotDeploy;
+  - the follow command, over the fleet's `track_build.py`, with a red build's failing tests by
+    name. It checks first whether Build-Main publishes its test results in a form a tool can
+    read, and adds that where it does not;
+  - the push wrapper, over `scripts/roll-check.py`;
+  - two `before` checks: the scan for credential patterns over the range to be pushed (§9, R9),
+    and production's pod and images recorded for Acceptance to compare;
+  - `docs/slice-test-plan.md` and `docs/slice-test-deployed.md` split into what the driver does
+    and what Acceptance does, the local live checks moved to Acceptance (§9, R10), the passage on
+    the retired rebase agent gone, and the case where the agent delivers kept;
+  - `docs/slice-doc-plan.md`: the docs are written before the push;
+  - the repo's public rule made a convention the slice review reads the diff under (§9, R9).
+
+  It depends on W4 for the key names, and can start on the docs before.
+- [ ] **E1. The rehearsal's setup.** The branch's plugin installed in the dev cluster's shared
+  home, by a `ref` on the marketplace as the 2026-10 redesign did it; Pebble's contract and its
+  stub commands; a pilot-dev project for the rehearsal.
+- [ ] **E2. The rehearsal.** The scenarios of §7, each a slice through pilot-dev. Its findings
+  are written under this item, and each blocking one is a fix item before G.
+- [ ] **G. The deploy gate. The operator's word starts it.** With no run past its last coding
+  phase anywhere in the fleet: this branch rebased onto `origin/main` and merged; the version
+  from `origin/main` and one changelog entry from the list below; pushed; the plugin updated in
+  both shared homes and the dev home's `ref` taken out; PilotApp's branch merged and pushed, its
+  build followed; the first real slice watched through its tail; AIWF-346, P-665 and P-662
+  closed.
+- [ ] **After G: the driver split.** A card, not an item of this project: `run_loop.py` cut into
+  modules by step, behaviour unchanged, the suite as its proof (§9, C1).
+
+### For the changelog
+
+Each item appends a line here for what it changed, in the changelog's own voice.
+
+## 9. Rulings
+
+**The operator's, 2026-12-23**, in their words where the words decide.
+
+- **R1. The wrap-up and the docs come before the push, and there is one push.** "D1: Agreed."
+- **R2. What the acceptance session enters in the close-out reaches the operator as written.**
+  "D2: Agreed."
+- **R3. No consult after a green run.** "D3: Agreed."
+- **R4. The reviewer starts on a green suite.** "We need to be able to hand the slice reviewer a
+  green suite before it starts."
+- **R5. After the fixes, a limited test.** "If we have a sweep before the review, and then a
+  limit test after test fixes, then the main build can be the second full sweep."
+- **R6. Build-Main is the second full run.** The same words.
+- **R7. The waits go to the driver.** "If you can move waits to the driver, then by all means."
+- **R8. The consult goes for a red run too.** "Agreed on D1-3."
+- **R9. A public repository's leak scan: the driver runs the project's scan and holds the push
+  on a hit, and the slice review reads the diff under the repository's rule.** The same words.
+- **R10. The local live checks run in Acceptance.** The same words.
+- **R11. One go.** "I hear you on wanting to keep a working workflow in between, but there is no
+  value to that." Built whole on a branch, released at the operator's word.
+- **R12. A Pilot project, in work items.** "I now would rather prefer we make this a Pilot
+  project … It can have a deploy gate, and manage the full testing on dev."
+- **R13. The names**: Refactoring, Full test run, Delivery, Acceptance.
+- **R14. Every step stays a session of its own.** None is merged. The wrap-up takes on work, so
+  its minutes are read over the first slices after G and the step split if it grows.
+
+**Standing rulings this design leans on** (`CLAUDE.md` § Settled rulings): one code review, of
+the finished slice; no reviewer for what the wrap-up fixes; no switch for the wrap-up; the doc
+phase is auto docs only; every Opus role at `xhigh`, the test agent and the test-fixer on Sonnet.
+
+**Calls made in writing this page**, each the operator's to overrule.
+
+- **C1. The driver is not split in this project.** New code goes into new modules; the rest is
+  split after G. A split first would move some 6,900 lines and re-aim over a hundred patch sites
+  in the tests, part of it for code this project deletes, and its failures would mix with the
+  redesign's (§10, the map's own judgment).
+- **C2. The handover's "the driver takes the wrap-up's commits out, as the doc gate does today"
+  was wrong.** No code takes a merged commit out. The wrap-up is gated on its own branch before
+  its merge, and that stays (§2.4).
+- **C3. The doc gate does not vanish; it becomes Delivery's gate.** The handover counted it as
+  gone. What goes is its place as a step with a full run and a landing behind it.
+- **C4. The lease is released while the run writes.** Today it is held across a findings
+  re-entry. With the review and the doc phase in that loop the hold would run to an hour and
+  more, on a stage that already carries the slice's push.
+- **C5. Where the driver cannot take origin, the agent delivers that round**, as 0.10.167 already
+  has it. The handover had a phase for it; a phase cannot rebase the base it branches from, and
+  its range would carry origin's commits into the review's diff.
+- **C6. A scan hit is always a stop.** The commit is in merged history, which the driver does
+  not rewrite.
+- **C7. A run begun on the old order is refused, not translated** (§3).
+- **C8. Acceptance runs in a project with no test phase**, in the consult's place.
+- **C9. A red phase is capped at one per red row**, then the operator's question.
+- **C10. The spec repo still goes out after each session.** The docs and the feature ledger reach
+  origin before Delivery. R1 gives that up for the docs; this is the same thing for their push.
+
+## 10. The code map
+
+Read on 2026-12-23 at `c87477e` (0.10.168). Line numbers are `plugins/dev/tools/run_loop.py` and
+move with every commit: they are an index for a first reading, and an item's session reads the
+code it changes.
+
+**Shape.** One class, `RunLoop`, 7412–21099: 13,688 lines and 463 methods, every step a method.
+The tail is about 220 methods and 6,900 lines. Module level: 263 functions in 4,600 lines:
+config and errors 270–790, plan parsing 1971, digest 2444, kc and gate readers 2703, `DevLock`
+3949, `SliceLock` 4080, spec push 4342, prompts 4596–6378, tool and service checks 6449–7408, the
+CLI 21102. The file is about 315k tokens, so no session reads it whole; no tail step is over
+about 16k.
+
+**The sequencer** is `_run` 20472, its ladder at 20600–20632: `_finish_sweep_fixer` 15882 once;
+then a loop of `_run_phases` 11374, `_split_step` 13400, `_slice_review` 13701,
+`_completion_consult` 15571, `_slice_review` again, `_test_phase_under_lock` 20770; then the lease
+released, `_settle_push` 20973, and `_doc_phase` 16824, which holds the wrap-up, the doc gate, the
+landing and the siblings.
+
+**The tail's steps.**
+
+| Step | Methods | State keys | Resume |
+|---|---|---|---|
+| Split | 13393–13636 | `refactor` | Appends phases not marked `appended`; recounts if `left` is None |
+| Sweep | 14685–15479, `_run_gate_sweep` 14747 | `gate_sweep`, `sweep_runs`, `gate_greens`, `selection_reds` | Reused while every HEAD equals `commits` (14693) |
+| Fixer before the consult | 15821–16092, `_fix_sweep_red` 15891, `_fixer_takes` 15843 | `base_dispatches`, `test_fixer_rounds` | A record with no `as` is finished first |
+| Flake round | 16107–16337 | `flakes`, `consult_complete.flakes` | A record with an `outcome` is skipped |
+| Review, fix phases | 13649–14675, `_append_fix_phases` 14256 | `review` | A pending question, unappended sections, then `_unreviewed()` |
+| Consult | `_consult` 9876, 15509–15809 | `consult_complete`, `consult_seq`, `generation` | Skipped while `phases` equals `known_phases` |
+| Origin before the lease | 20770–20971, `_take_test_origin` 20829, `_origin_while_waiting` 20928 | `test_origin` | Skipped if the lease is held or a test session reattaches |
+| Test phase | `_test_phase` 16339 | `test_rounds`, `base_dispatches` | `run_phase == "test"` skips only the consult |
+| Generation bar | 15483, 15490 | `generation` | None |
+| Verdict and failed-criterion checks | 16536, 16448 | `history[].failed_criteria` | The round runs again |
+| Push check | 16519, 16580, 16774; `_report_hold` 16612 | `holds_reported` | Fetches again |
+| Push with no test phase | `_settle_push` 20973 | None | Repeats |
+| Doc phase, diffs | 16824–17584, `_base_dispatch_log` 17547 | `doc_phase` | `run_phase == "docs"` skips the whole loop, then follows `stage` |
+| Wrap-up | 18270–19261, `_wrap_up` 18284, `_wrap_up_primary_gate` 18498, `_wrap_up_sibling_gate` 18906 | `wrap_up`, `doc_phase.gate_last` | Never reattached; `_wrap_up_clean_slate` 19214 |
+| Doc gate | 17586–18191, `_run_doc_gate` 17648, `_doc_selection` 17817, `_measure_doc_red` 18051 | `doc_phase.gate_*`, `selected_greens`, `measurements` | Runs again, taking standing greens |
+| Landing, siblings | 18193, 16998, 17057 | `doc_phase.stage` | One stage each |
+| Close-out | 20663–20768 | `bailouts` | Idempotent |
+| Fixes pass | 19276–20357 | `fixes`, `close_out_progress` | Resumes at `landing` or `record`, else a clean slate |
+| Progress | 8885–9164, `_seed_progress` 9075 | `progress`, `why_next` | Seeded once |
+
+**What can be reused.**
+
+- Delivery's gate: `_run_doc_gate`, `_doc_selection` and `_measure_doc_red` already select from
+  the last full green and measure against it. They are bound to `self.repo_root`; siblings get
+  whole suites through `_wrap_up_sibling_gate`.
+- Origin: `_take_test_origin` and `_origin_while_waiting`. `_origin_left` gives its reason as
+  free text, and `_migrations_on_both` 20896 returns empty where the project declares no
+  `[migrations]`.
+- The push: `_settle_push` has the holds, push-off and the halt point. It lacks an order, a
+  fetch, a wrapper and a record of what went out.
+- A red build: `_base_run` 12885 and `_place_sweep_red` 15132 take a test list and a commit.
+- A red phase: follow `_append_split_sections` 13557, with `phase_ids_after` 4536 and
+  `append_phase_sections` 4552. `_append_fix_phases` is tied to the review's record and its
+  file.
+- The fixer in every repo: lift `_gate_selects` in `_fixer_takes` 15843 and in
+  `_note_selection_red` 14838, or the prompt says the sweep listed no tests.
+- The doc landing: the path of `_land_doc_branch` that does not push is the new one.
+
+**The tests.** `test_run_loop.py` holds 906 flat functions under `# -- …` headers, about 423k
+tokens. The fake is `ScriptedLoop(slice_dir, script, gates=, regates=, base_gates=, doc_gates=,
+sweep_reds=, wrap_ups=, wrap_gates=, …)` at 505: `script` is a list of `(role, verdict[,
+effect])` popped by the overridden `_spawn`, gates are green/red lists, `FakeGit` (132) replaces
+`git`, `git_ok` and `git_raw`, and `run_to_exit(loop)` returns the exit code. 317 tests script
+`TAIL` or `RED_TAIL` (1017, 1033); 104 script the consult themselves; about 24 assert an order
+that names the test agent or the doc-writer. The tests patch about 41 names on the `run_loop`
+module object, some 210 times, led by `run_kc_session` (55) and `load_project_dirs` (30), and
+read 239 distinct names from it. Other suites that name the tail: `test_close_out.py`,
+`test_debrief.py`, `test_labeller_records.py`, `test_pilot_progress.py`, `test_seed_timings.py`,
+`test_close_slice.py`, `test_project_config.py`, `test_preflight.py`.
+
+**Why a module cannot import the driver.** The driver runs as `__main__`, and the tests load it
+by path without registering it in `sys.modules`. A module that imports `run_loop` loads a second
+copy, whose `Bailout` the `except Bailout` in `_run` does not catch. So a new module takes the
+loop as an argument and imports only leaves, and W1 moves the errors to one.
+
+**Other files the rebuild touches.**
+
+- Agents: `test-agent.md` (rule 4, the push and the wait, the `action` wording), `test-fixer.md`
+  (the consult, the verdict's `target`), `code-reviewer.md` (104–106 leave striking to the
+  consult), `wrap-up.md`, `doc-writer.md` (19, 54), `code-writer.md` (two mentions of the
+  consult), `plan-preparer.md` (84), `plan-writer.md` (the push list, 147).
+- Skills: `run-slice` (15, 74, 314), `triage` (155), `onboard` (the new contract keys).
+- Tools: `pilot_progress.py` (`RUN_KINDS` 116, `KIND_MAP` 127), `debrief.py` (109–125),
+  `seed_timings.py` (187–275), `close_out.py` (2939, 2964, 4114), `project_config.py` (169,
+  555–646), `preflight.py`, `plan_loop.py` (1810), `labeller_records.py` (64, 949–992) with
+  `labeller_vocab.py`.
+
+**What the map found that the design had not thought of**, each now ruled above: the doc gate
+takes no commit out (C2); the measurement says older or not, never whose (§2.6); the review
+sweeps before every round (§2.3); a phase cannot take origin (C5); PilotApp declares no
+`[migrations]` (P1); a push list alone does not carry PilotApp's deliveries (§2.6.2, §4); origin
+can move just before the lease (§2.6, step 5); the lease across a findings re-entry (C4); the
+spec repo's early push (C10); a scan hit in merged history (C6); Acceptance with no procedure doc
+(C8); the fixes pass has no phase loop (§2.8); the hold is wider than "due before the push"
+(§2.4); a left-out wrap-up and `verification.json` (§2.4); the doc diff omits the wrap-up (§2.5);
+one fixer round per suite (§2.6.1); old values of `run_phase` (§3).
