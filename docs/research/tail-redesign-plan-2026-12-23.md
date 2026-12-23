@@ -516,6 +516,172 @@ blocking finding of a review is fixed before the next build item starts.
     `debrief.py` prints `Consults: 0 at the completion check` for every new run and files a
     test-fixer with no active step under `consult`; `seed_timings.py` makes up a consult step for
     a test-fixer with no phase.
+
+  **Review of W2** (`6129cd3`, read 2026-12-23): 5 blocking findings, 17 advisory.
+
+  The merge under it, `8036556`, is git's own, with no hand edit in it. The suite is green, 1,971
+  passed, and so is the linter. "Run" below means the case was played on the commit with the
+  suite's own fakes; "read" means it was traced in the code and not played.
+
+  - **Blocking 1. A noted suite hides a later red that the driver itself measured as the
+    slice's.** `red_run.noted` compares only the commit, and `red_run.route` moves a note to the
+    commit another suite's fixer made in that repo.
+    - Run: `app` is older and noted, `web`'s fixer commits a fix, and that fix breaks `app`. The
+      next full run places `app`'s failing test in the slice. The run ends with exit 0, no red
+      phase and no question, and the reviewer reads `RED (… 1 the slice's), noted (close-out B1)`.
+      A container's kill on that row is hidden the same way.
+    - §2.2.1: "the row accepted on that commit". `run-loop.md` says it too: "A later commit in
+      that repo is a tree nobody judged".
+  - **Blocking 2. A red nobody measured is noted on what the fixer said of an earlier one.** The
+    last fallback of `red_run.placing` takes the fixer's `before_slice` or `unplaced` from an
+    earlier full run.
+    - Run: `app` is noted, a red lint gets its phase, and `app` is red again on that phase's
+      commit, with no placing by the driver. It is noted again under the old entry and the run goes
+      on. The same follows where the earlier red had only passed its re-run, or where its fixer
+      answered `blocked` and measured nothing.
+    - The driver places nothing where a project's tests list no names, where the reds are a mix of
+      older ones and ones red only in the whole suite, or where too many failed
+      (`RERUN_TESTS_CAP`). In a project of the first kind, a suite once noted is noted for the rest
+      of the run.
+    - §2.2.1, the same words. Two tests pin the behaviour:
+      `test_a_red_is_placed_by_the_fixer_then_the_driver_then_an_earlier_word` and
+      `test_a_noted_suite_red_on_another_head_keeps_its_entry_and_its_round`.
+  - **Blocking 3. A suite red again after its red phase can go out with no question.**
+    `red_run.route` leaves a row out of the question where the driver's own runs now put it before
+    the slice, and does not look whether it is the test the phase was for.
+    - Run: the fixer measures a test as the slice's, "red 7 of 14 here, 0 of 5 on the base", while
+      the driver's one run on the base was red. The red phase fixes nothing. The driver's one run
+      says older again, and the same test is noted as "fail, and did before this slice". This is
+      the race of slice 038 that `run-loop.md` tells as its warning.
+    - §2.2.1: "A row red again after its red phase is the operator's question", and C9. The item
+      reported this as a call. It is one that overrules a line of §9, which §0 makes a stop. The
+      plan's line stands. An exception for a suite whose phase did its work, and whose red is now
+      another and older test, is the operator's to give.
+  - **Blocking 4. The run ends `done` with a phase in the plan that never ran.** After the last
+    pass of `_run_phases` nothing looks at the plan again. The consult was the one step that did.
+    - Run: a stop falls between a review's fix phase going on record and its section being written.
+      The resume writes the section, `_slice_review` finds nothing unread and returns False, and
+      the test agent is dispatched. Exit 0, with the fix of a blocking finding never made.
+      `_split_step` and `red_run.append` send the loop round again in the same case.
+    - Run: the operator adds a phase while the review runs. Exit 0, the phase not done.
+    - §3: "Every step resumes by its own record". `run-loop.md` still says that new phases,
+      "operator edits" among them, "are picked up on the next iteration".
+  - **Blocking 5. Origin taken into a repo the full run never swept does not have the run made
+    again.** `_note_origin` marks only a repo that is in `gate_sweep.commits`.
+    - Run, with real git: the full run is green over the primary repo, a later phase is the first
+      to touch a sibling, and origin moves there. The driver rebases the sibling and dispatches the
+      test agent with no sweep. Before W2 the sibling was swept after its phase and again after the
+      rebase.
+    - §2.2 and §2.6, step 4: where origin moved since, it "runs the full test run again". The test
+      agent still gates that repo today. In W4 the driver pushes, its gate comes before origin is
+      taken, and *Left by W2* tells W4 that this is in place.
+
+  **Advisory, the routing** (`red_run.py`):
+
+  - **1. A verdict whose `placed` is missing or misspelt notes a reproduced red.** `in-slice` reads
+    as `unplaced`, and the run goes on. A round with no verdict at all becomes a red phase. So the
+    reported call, "with neither, a reproduced red becomes a red phase", holds only for the
+    second. Run.
+  - **2. The question can name another Target than the phase it funds.** `ask` names the row's own
+    component, `plan` appends on the one the fixer named. The operator agrees to a phase in `app`
+    and gets one in `web`. A bare component name from a fixer in a sibling repo also resolves in
+    the primary repo first. Read.
+  - **3. "Go on" can accept more than was asked.** Where a sibling's component shares its name with
+    one of the primary's, the ruling names the whole repo, `accept ../Sib test`, and covers every
+    suite there. Two such rows give the same bullet, which the plan's reader refuses as "ruled
+    twice". Run.
+  - **4. One answer can fund two phases.** A stop between the red phase's record and the question's
+    removal does it, as does one after the question is saved and before the bail is on record. An
+    operator who commits a fix by hand gets a phase unasked where the next run is still red. Run.
+  - **5. The red phase's own gate can call its red older than the phase.** The gate measures on the
+    merge base, which is the red tree itself. A race the slice caused, red once at that gate,
+    passes it with a card request, and a lucky full run then lets it out. Run.
+  - **6. A suite with one test of the slice's and one older gets one word for both**, and the
+    fixer's prompt does not say which. `before_slice` notes them both. Run.
+
+  **Advisory, the sequence** (`run_loop.py`):
+
+  - **7. A red found while waiting for the lease is left until the lease comes free.**
+    `_origin_while_waiting` goes on polling. In the case played, the red was known at poll 21 and
+    the lease came at poll 400, some 95 minutes later. Run.
+  - **8. A run in which nothing ran stands for good**, as a green one does. §2.2 gives that
+    standing "once green". A fix phase after it no longer has the run made. Run.
+  - **9. The review can start on a red after a resume at the test phase**, against R4: that resume
+    skips `_full_test_run`, and `_slice_review` no longer looks. It takes a withdrawn `accept`
+    ruling and an added phase in one stop. Run.
+  - **10. A stop between the rebase onto origin and its mark loses the mark**, and no full run
+    follows. Beside it, and older than W2: a stop between a review being marked read and its fix
+    phases going on record loses the findings it funded. Both run.
+
+  **Advisory, the tests.** Of the item's counts, 29 removed and 23 new are right. The 42 cannot be
+  derived: 35 tests were renamed and 152 more changed under their own name, 57 of those in the
+  script alone. The other 95 were read, and none is hollow. One removed test guarded something the
+  driver still does, and nothing holds it now (12).
+
+  - **11. Four rules can be broken with both suites green.** The driver keeps all four today, and
+    W4 changes the code they sit in. With all four broken at once in a copy, `test_run_loop.py` (877)
+    and `test_red_run.py` (23) passed.
+    - a red found in the wait for the lease lets the lease go and is routed
+      (`_test_phase_under_lock`);
+    - origin fast-forwarded at a phase's start marks the full run (`_sync_base`). The two tests on
+      `origin_since` call `_note_origin` themselves;
+    - with no test phase, a red before the push goes back to the loop;
+    - a red in a sibling repo gets its phase there (`_row_target`). Every red-phase test has one
+      repo.
+  - **12. No test holds that a nudge is sent with no agent named.**
+    `test_consults_dispatch_with_no_agent_at_all` did, and every nudge of both loops still relies
+    on it.
+  - **13. Smaller rules with no test:** one red phase per row for a `lint` or a `build`; a kill on
+    such a row; a red in a shared repo over a whole run; the question before the other rows'
+    fixers; the history kind `red-fix`; `Never print:` in a red phase's section; a question over
+    two rows.
+
+  **Advisory, the prose:**
+
+  - **14. The docs say the doc gate covers what lands after the full run. It runs in the primary
+    repo alone.** `run-loop.md`, twice, and `project-contract.md`. A review's fix phase in a
+    sibling gets no build before its push. W4's gate in every repo makes it true. Read.
+  - **15. `test-fixer.md` says "The driver routes the red on those two alone"**, `placed` and
+    `target`. The outcome comes first: a `clean` that holds is settled whatever `placed` says. The
+    prompt tells the fixer to repair a stale test as `in_slice`, which the definition says buys a
+    phase.
+  - **16. A reviewer can read that a red run passed.** `REVIEW_RED_EMPTY_ROW` says "the run after it
+    passed", also where the operator said go on or the row was noted.
+  - **17. Stale, and in no item's list:** "the consults" among the store's authors in `close_out.py`
+    (two docstrings); "the completion check's" track in two docstrings of `run_loop.py`; "before
+    the test phase's sweep" under `devlock.take_origin` in `project-contract.md`.
+
+  **For the later items**, beside *Left by W2*:
+
+  - **W3**: only the full run's own reader knows a noted red (`_ruled_rows`). The doc gate and the
+    wrap-up's gate read the rulings alone. A suite noted as older is red there with the wrap-up's
+    commits and without them, and `_wrap_up_primary_gate` leaves the wrap-up out in that case too.
+    Once the wrap-up has the consult's jobs, that would hold Delivery on every owed entry. Read.
+  - **W4**: Delivery's gate meets the same noted red and would write a second entry for it
+    (`noted_reds` has the first). A red that origin's commits brought is measured as the slice's,
+    since the measurement's base stays the commit before the slice. "Holds no red" is true of a run
+    in which nothing ran, and `gate_sweep.green` is false over a noted or accepted red, so the
+    commits to select from are those of a run where `_sweep_reds` is empty and something ran. A
+    repo first touched after that run has no commit there. Read.
+  - **W6b**: part of AIWF-335's second half is built. `blocked` on a red that passed its re-run is
+    taken as `issues` and routed by its placement. The event entry is still owed.
+  - **W7**: a run begun on the old plugin and still in its coding phases, which §3 lets resume,
+    keeps a seeded `consult` step that nothing finishes. Run.
+
+  **The calls the item reported.** Right as they stand: `blocked` on a red that passed does not
+  stop, as the old flake round did not; rows of one Target share a phase, since the cap is counted
+  per row; an origin red goes by the driver's rules, which §2.6 step 4 says; `run_phase: sweep` and
+  the kind `red-fix`. Right but for a finding: the order of placing (blocking 2, advisory 1); an
+  older suite noted in a shared repo, by the bullet on older reds, but after its red phase only as
+  blocking 3 says; the green run's commits in `gate_sweep.commits`, with what W4 is told above.
+
+  **What holds.** Every job of §5's table is gone from the driver, and is where the table says or
+  under *Left by W2*. The reviewer's two checks and the red phase's contract are there, once. The
+  verdict's fields agree between the prompt, the agent's definition and the driver. A fixer's
+  commits that do not hold are taken back. No path was found that loops for ever: each suite gets
+  one fixer and each row one phase, then the question. A run stopped before and after each of its
+  115 saves resumed right but for blocking 4 and advisory 10; six stops around a merge could not be
+  played with the suite's fakes.
 - [ ] **W3. The wrap-up before the docs, with the consult's jobs, and the doc phase without its
   gate and landing.** §2.4, §2.5. The wrap-up's branch, gate and merge; its four jobs; the hold
   on owed entries; the doc phase after it, its diff files, its merge with no push, and its second
