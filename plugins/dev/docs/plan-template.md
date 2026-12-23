@@ -278,6 +278,10 @@ The mechanical rules the parser holds every author to:
 - **Coverage-preservation criteria are allowed** ("no coverage is lost; every deleted test has
   a named successor" — phrased as an outcome, never an inventory of paths). **Doc-truth
   universals are banned** (a criterion asserting prose claims hold everywhere).
+- **A check compares a model's output exactly only on a ruling over its measured variance.** The
+  plan-preparer measures how the output varies from run to run and puts the rates to the operator
+  before the loop starts ([plan-preparer.md](../agents/plan-preparer.md), steps 2 and 3). A
+  criterion, or a phase's own check, compares each field as that ruling says.
 - **Every criterion is earned by the plan's phases.** One whose work no phase delivers — a doc
   change assigned to the loop's doc phase, which carries no slice task — is a planning defect
   the plan review flags, not a verdict the test phase can write. Doc work the project's doc plan

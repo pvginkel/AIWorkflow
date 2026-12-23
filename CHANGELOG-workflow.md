@@ -4,6 +4,23 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-23 — A model's output is measured before a check compares it exactly (v0.10.175, AIWF-341)
+
+RecipeImportServer's slice 003 held a recipe page's draft card to an exact comparison with a kept
+card, as its design record asked. Nobody measured how much a translated draft varies from run to
+run. The run stopped three times on that one question: the ingredient lines, a tip heading, the
+title. The rate the second ruling rested on, one in fifty, was one in eight once whole drafts were
+measured.
+
+- **The plan-preparer measures first.** Where a check is to compare a model's output exactly, it runs
+  each case a few dozen times and counts for each field how often it differs. Where the slice is what
+  writes the prompt, it uses a throwaway one.
+- **The measured variances are one requirements ask before the run,** even where the record calls for
+  the comparison. The recommendation covers every field the model words, because a few dozen runs miss
+  a rare difference: that slice's title was steady in 24 drafts and then was not.
+- **The template and the plan-writer hold the plan to that ruling.** A writer that would compare a
+  model's output exactly with no such ruling in the plan measures it and asks in its first pass.
+
 ## 2026-12-23 — Moving part of a requirement off the slice, or onto it, is asked (v0.10.174, AIWF-328)
 
 The plan-preparer settled such moves itself, as its reading or as a `Grounding:` line. The

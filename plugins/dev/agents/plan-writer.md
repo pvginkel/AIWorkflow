@@ -132,6 +132,10 @@ without it, with your recommendation. An extension counts as new where it fakes 
 approval does not name. A fake that a ruling in plan.md or the design record already approves,
 for what the phase has it fake, needs no ask: cite the approval where the phase plans the fake.
 
+A check that would compare a model's output exactly, with no ruling in plan.md on that output's
+measured variance, is a question of your first pass too: measure it as the preparer does
+(`${CLAUDE_PLUGIN_ROOT}/agents/plan-preparer.md`, step 2) and put the rates in the question.
+
 Artifacts state the current design as if it had always been true: when a ruling moves the design,
 rewrite in place — no supersession notices, no history narration.
 
