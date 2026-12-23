@@ -117,10 +117,11 @@ The mechanical rules the parser holds every author to:
   words; this is only its machine-readable half.
 - **`## Without a criterion` quotes the record that lets a requirement go without one**, where
   that record is not a ruling (§ verification.json has them): one bullet per requirement, or
-  part of one, the record's line quoted whole. The plan-writer writes it and the plan review holds
-  each quote against its source. The digests carry it to every executor and to the doc phase,
-  beside the requirements/rulings ([run-loop.md](run-loop.md) § The per-phase round); the parser
-  ignores it. The section sits before the phases and is absent from most plans.
+  part of one, the record's line quoted whole, even where it wraps in its source. The plan-writer
+  writes it and the plan review holds each quote against its source, with whitespace and line
+  breaks collapsed ([spec-tree.md](spec-tree.md) § Citing a line). The digests carry it to every
+  executor and to the doc phase, beside the requirements/rulings ([run-loop.md](run-loop.md)
+  § The per-phase round); the parser ignores it. The section sits before the phases and is absent from most plans.
 - **`Target:` is the first line of every phase body** — a `kc project list` component name, a
   sibling repo path (`../SiblingRepo`), or `github:<owner>/<repo>` for a repo the environment
   does not check out: the driver clones it into `/work/scratch/<repo>` and from there it is a
@@ -137,7 +138,9 @@ The mechanical rules the parser holds every author to:
   (`**Target:**` with a backticked value), but the line carries nothing else. A phase without a
   resolvable Target is a structure error.
 - **`Creates: <component>` declares that a phase registers a new component** — an optional
-  line under `Target:` for a phase that adds a `kc project list` entry to the manifest. The
+  line under `Target:` for a phase that adds a `kc project list` entry to the manifest. A phase
+  that adds several, as one that generates a monorepo adds `root`, `backend` and `frontend`, has a
+  line for each, or one line with the names between commas. The
   driver re-reads the component set at every plan parse, so the component is a valid `Target:`
   from the moment the creating phase merges; the declaration is what lets a *later* phase — or
   the creating phase itself — target the name before that: validation and `--dry-run` accept it
@@ -151,6 +154,17 @@ The mechanical rules the parser holds every author to:
   by the manifest it adds whether it declares one or not. The declaration is what lets
   `--dry-run` print `gated once P<n> adds the manifest` for that phase and the later ones on the
   repo, and what lets a `github:` phase run without a `gate` ruling.
+- **A declared name that another repo already has is not a `Target:`.** `--dry-run` fails on a phase
+  whose Target is a component the plan declares with `Creates:` where a repo other than the one
+  the declaring phase creates it in already has a component of that name, and names both paths.
+  The phase would land wherever the name resolves, which need not be the repo it means. Nearly
+  every repo has a `root`, so a new repo beside one meets this with its first phase. The way out is
+  the path of the repo the phase means as its Target, this repo's own (`../<this repo>`)
+  included. That phase is then gated by the repo's bare `kc project test`, and its `Creates:` line
+  stays. This repo's own `root` is no such clash: `Target: root` means it, whatever `root` a phase
+  creates in a sibling. Where the name is another component this repo already has, leaving it out
+  of the sibling phase's `Creates:` does as well, since the bare name never reaches the sibling's.
+  What the run itself does with such a plan is [run-loop.md](run-loop.md) § The plan is the queue.
 - **`Review: <file>` declares a phase's review set outside its Target** — an optional line
   under `Target:` for a phase whose work lands where its Target's diff cannot show it, such as
   unpushed commits in `/work/scratch/<Repo>` clones kept in a ledger. The value is a path
@@ -254,6 +268,9 @@ The mechanical rules the parser holds every author to:
       "area": "<subsystem or requirement cluster>",
       "description": "<outcome-level criterion, in the operator's wording>",
       "owed_after": "<optional: what the run cannot do that settles it — e.g. ../HelmCharts>",
+      "owed_act": "<that act, as an imperative to the operator; none for a held push>",
+      "owed_how": "<how they do it, and what shows it worked; none for a held push>",
+      "owed_work": "<optional: the work after the act that settles it, and who or what does it>",
       "verdict": null,
       "rationale": "",
       "evidence": []
@@ -278,6 +295,10 @@ The mechanical rules the parser holds every author to:
 - **Coverage-preservation criteria are allowed** ("no coverage is lost; every deleted test has
   a named successor" — phrased as an outcome, never an inventory of paths). **Doc-truth
   universals are banned** (a criterion asserting prose claims hold everywhere).
+- **A check compares a model's output exactly only on a ruling over its measured variance.** The
+  plan-preparer measures how the output varies from run to run and puts the rates to the operator
+  before the loop starts ([plan-preparer.md](../agents/plan-preparer.md), steps 2 and 3). A
+  criterion, or a phase's own check, compares each field as that ruling says.
 - **Every criterion is earned by the plan's phases.** One whose work no phase delivers — a doc
   change assigned to the loop's doc phase, which carries no slice task — is a planning defect
   the plan review flags, not a verdict the test phase can write. Doc work the project's doc plan
@@ -286,9 +307,30 @@ The mechanical rules the parser holds every author to:
 - **`owed_after` marks a criterion the run cannot settle** because it waits on an action no role
   in the run may take: a push the plan holds (the hold's target exactly as `## Push holds`
   writes it, e.g. `../HelmCharts`), or, as free text, another operator action. Leave it out
-  everywhere else; almost every criterion has none. The plan loop turns it into the close-out
-  report's actions, listing the criterion in its hold's entry or giving it a
-  `Settle <id> after …` entry of its own, so the operator's runbook carries it from planning on.
+  everywhere else, with the other `owed_` keys; almost every criterion has none. The plan loop
+  seeds the close-out report's actions from it, so the operator's runbook carries them from
+  planning on: the criterion goes in its hold's action, or in the one action of the act it waits
+  on.
+- **`owed_act` and `owed_how` are that action as the operator reads it**, seeded whole and written
+  under `/dev:writing` (`${CLAUDE_PLUGIN_ROOT}/skills/writing/SKILL.md`). `owed_act` is its
+  heading, in one line: what they do, and where, as an imperative ("Open a shared link on the live
+  site in a private window"), with no criterion's id. `owed_how` is its body, in Markdown without a
+  heading: what has to have happened first; the steps in their order, with the page, the job, the
+  command or the commit each needs; what shows it worked, and what looks like a failure and is
+  none; what to answer with. A criterion owed after a held push carries neither, since the loop
+  words the push.
+- **Criteria that one act settles share one `owed_after`, word for word**, and are one action. The
+  first of them carries `owed_act` and `owed_how` for all. The same act worded two ways reaches
+  the operator as two asks.
+- **`owed_work` is for a criterion the act alone does not settle**: a run, a measurement or a
+  commit has to follow it. It says that work and its vehicle, as a proposal does: "card: once
+  production runs the slice, put the trial's five questions to production's data tools in fresh
+  sessions, and settle V02 with the counts". It becomes the action's proposal. Without it, the
+  action asks for the operator's word that the act has happened, and that word settles the
+  criterion.
+- **A criterion whose act nobody worded runs and settles all the same**, as those of every plan
+  completed before 0.10.178 do: its action is headed by the `owed_after`
+  ([close-out-template.md](close-out-template.md) § The document).
 - **No other keys.** Both loops bail on an item key outside this schema.
 - `verdict`/`rationale`/`evidence` stay empty at planning time — the run loop's test phase
   checks items off (`pass`/`fail` with rationale and evidence), and the driver lets no slice past

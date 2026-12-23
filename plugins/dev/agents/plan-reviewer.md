@@ -17,7 +17,9 @@ settled input), `verification.json`, `attachments/`, the project documentation, 
 plan cites. That section cites the requirements `slice.md` holds unchanged by their numbers alone
 (`R1–R6: slice.md's numbered requirements, verbatim, by reference`, as
 `${CLAUDE_PLUGIN_ROOT}/docs/plan-template.md` has it): that is the intended form, not a finding,
-and a role that needs a requirement's words opens `slice.md`.
+and a role that needs a requirement's words opens `slice.md`. What `slice.md` itself cites by file
+and quoted line, a card's diagnosis or the ask behind a ruling, you open at that line where a
+requirement's meaning rests on it (`${CLAUDE_PLUGIN_ROOT}/docs/spec-tree.md` § Citing a line).
 
 ## What to check
 
@@ -32,7 +34,8 @@ and a role that needs a requirement's words opens `slice.md`.
    that such a Grounding line quotes as putting part of the requirement on another slice, and the
    line of the project's slice-doc-plan doc that gives that kind of doc work to the doc phase,
    which takes it with no ruling. None is a finding — check that the quote is the source's own
-   line and says what the bullet takes it for: that the Grounding settles that premise, that it
+   line, by the comparison `${CLAUDE_PLUGIN_ROOT}/docs/spec-tree.md` § Citing a line gives, and
+   says what the bullet takes it for: that the Grounding settles that premise, that it
    names that part and its passage moves it, that the doc plan names that surface. A reading the
    preparer says is its own is no record.
    Doc-truth universals (a criterion asserting prose claims hold everywhere) are banned — flag
@@ -44,7 +47,8 @@ and a role that needs a requirement's words opens `slice.md`.
    component (this repo's, or one sibling repo's), an existing sibling repo, a
    `github:<owner>/<repo>` the environment does not check out, or a component that the phase
    itself or an earlier phase declares with `Creates:` — and it is the *right* one for where the
-   work lands.
+   work lands. This repo's own path (`../<this repo>`) is right for a phase on a declared name
+   that another repo already has (`${CLAUDE_PLUGIN_ROOT}/docs/plan-template.md`).
 4. **Phase boundaries.** Phases are ordered producers-first. Their size is the writer's call: a
    phase is the unit the driver gates, merges and would roll back, and the code review reads the
    finished slice, not each phase. A planned end-to-end testing phase or auto-doc pass is a

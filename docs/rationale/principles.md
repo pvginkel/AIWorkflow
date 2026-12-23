@@ -262,12 +262,12 @@ was withdrawn the same day in v0.9.72 on the operator's tests of its four slices
 **ruled**; `docs/research/model-effort-read-2026-10-03.md`).
 *Stated in:* `agent-dispatch.md` § Models.
 
-**A timeout is a bail, not a retry; a session-limit kill is not an agent outcome.** A stuck agent
-is surfaced; an account-limit notice is slept out and the same round redispatched, nothing
-counted.
+**A timeout is a bail, not a retry; a usage-limit kill is not an agent outcome.** A stuck agent
+is surfaced; a session limit is slept out and the same round redispatched, and any other account
+limit halts the loop, nothing counted.
 *Origin:* masking a stuck agent hides the problem; counting a killed session as a redo would trip
 caps and fuses on an event that was not the agent's (**ruled**).
-*Stated in:* `agent-dispatch.md` § Timeouts and § Account session limits.
+*Stated in:* `agent-dispatch.md` § Timeouts and § Account usage limits.
 
 ## Text, authorship and portability
 

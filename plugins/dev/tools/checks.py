@@ -19,14 +19,19 @@ An action's `check` is one check, or several joined by `; `, each one of:
                                                  person strikes the action
 
 `<repo>` is a repo as a `Target:` names a sibling (`../PilotApp`), or `.`,
-the repo the run starts from; a relative one resolves against that repo.
+the repo the run starts from; a relative one resolves against that repo, so a
+bare `PilotApp` means a directory inside it. A repo that is no existing
+directory is a fault of the check, not a fact still missing: close_out.py
+refuses it when the check is written (`repo_problems`, AIWF-324), and
+`evaluate` says it.
 
 Refused, each named: a check outside the vocabulary; `manual` beside another
 check; a commit hash, which a push can rebase away (slice 018's 45a9ab3 became
 e91fc82); an environment id, which names a pod other than the one that runs
 the slice (slice 007). No check runs a command it was handed. Stdlib only:
-close_out.py holds an action's check to the vocabulary, the run loop
-evaluates the checks of the actions owed before a run.
+close_out.py holds an action's check to the vocabulary and its repo to an
+existing one, the run loop evaluates the checks of the actions owed before a
+run.
 """
 
 from __future__ import annotations
@@ -45,6 +50,9 @@ FETCH_TIMEOUT = 60
 VOCABULARY = ("env <NAME>", "file <repo>:<path>",
               "origin <repo> <branch>:<path> contains <text>",
               "slice <NNN> completed", MANUAL)
+# What `<repo>` takes, as the help and the refusals say it.
+REPO_FORMS = ("`<repo>` is `.` for the repo the run starts from, `../<Repo>` for one "
+              "beside it")
 
 _ENV = re.compile(r"env\s+(?P<name>[A-Za-z_][A-Za-z0-9_]*)")
 _FILE = re.compile(r"file\s+(?P<repo>[^\s:]+):(?P<path>\S.*)")
@@ -105,7 +113,7 @@ def _one(text: str) -> tuple[Check | None, list[str]]:
     if m := _SLICE.fullmatch(text):
         return Check("slice", text, (m["num"],)), []
     return None, [f"`{text}` is no check: one of " + ", ".join(
-        f"`{v}`" for v in VOCABULARY)]
+        f"`{v}`" for v in VOCABULARY) + f"; {REPO_FORMS}"]
 
 
 def problems(text: str | None) -> list[str]:
@@ -155,6 +163,29 @@ def _repo(repo: str, repo_root: Path) -> Path:
     return path if path.is_absolute() else (Path(repo_root) / path).resolve()
 
 
+def _no_directory(repo: str, repo_root: Path) -> str | None:
+    """Why a check's repo is none, where it resolves to no existing
+    directory: what it resolves to, and the form that would name a repo —
+    the sibling of that name, where there is one."""
+    root = _repo(repo, repo_root)
+    if root.is_dir():
+        return None
+    own = Path(repo_root).resolve()
+    name = Path(repo).name
+    there = name != own.name and (own.parent / name).is_dir()
+    return (f"{root} is no directory: write a repo beside {own.name} as `../<Repo>`"
+            + (f", here `../{name}`" if there else "") + f", and {own.name} itself as `.`")
+
+
+def repo_problems(text: str | None, repo_root: Path) -> list[str]:
+    """Every `file` and `origin` check of a text whose repo resolves to no
+    existing directory against `repo_root`, the repo the run starts from. A
+    part the vocabulary does not read is `problems`'."""
+    return [f"`{check}`: {fault}" for check in _parse(text)[0]
+            if check.kind in ("file", "origin")
+            and (fault := _no_directory(check.fields[0], repo_root))]
+
+
 def _git(root: Path, *args: str, timeout: int = FETCH_TIMEOUT) -> subprocess.CompletedProcess:
     return subprocess.run(["git", "-C", str(root), *args], capture_output=True,
                           text=True, timeout=timeout, check=False)
@@ -174,6 +205,8 @@ def evaluate(check: Check, *, repo_root: Path, spec_root: Path,
         return False, f"{name} is not set in this pod"
     if check.kind == "file":
         repo, path = check.fields
+        if fault := _no_directory(repo, repo_root):
+            return False, fault
         root = _repo(repo, repo_root)
         if (root / path).exists():
             return True, f"{path} is in {root}"
@@ -188,6 +221,8 @@ def evaluate(check: Check, *, repo_root: Path, spec_root: Path,
             return True, f"slice {num} is in {done}"
         return False, f"slice {num} is not under {done}"
     repo, branch, path, text = check.fields
+    if fault := _no_directory(repo, repo_root):
+        return False, fault
     root = _repo(repo, repo_root)
     if not (root / ".git").exists():
         return False, f"{root} is not a git checkout"

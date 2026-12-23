@@ -33,7 +33,9 @@ Its last message is one line saying where the stage stands — the documents it 
 or planned, delivered, done, halted, stopped — except a clarification's, which is the answers
 alone. That line is the whole message: it retells no document, sums up no work, reports no
 finding, and offers and asks nothing, since what the operator needs from a turn is in its
-documents.
+documents. A planning that ends with no document registered in any of its turns has none to hold
+what its plan cut or moved, so it adds one paragraph under that line, which stays whole and on its
+own ([plan-slice](../skills/plan-slice/SKILL.md) § The promotion).
 
 ## A turn's end is the run's end
 
@@ -61,8 +63,17 @@ fresh clone, or an environment reset to that branch. The stage's later turns com
 the last turn left it, as above; the next stage has one made the same way. KubeCoder reads
 `.kubecoder/config.yaml` from that checkout as the environment starts. So an environment change
 the run needs — a secret, a tool, a port — reaches the run only from the default branch, and is
-pushed there before the run starts. Restarting the planning's own environment is never the route:
-the run does not run there.
+pushed there before the run starts. The planning runs in an environment made before that push, and
+its loop needs the tools, services, secrets and checkouts the change brings, so it asks for a
+restart of its own environment before it launches the loop.
+
+**A stage asks for a restart, and never runs one**, since a restart ends every session in the
+environment, its own among them. The ask is an `action` its turn ends on
+([plan-slice](../skills/plan-slice/SKILL.md) § The restart). The operator or Pilot restarts the
+environment once that turn has ended, and gives the action's Done once the environment runs again
+and its setup has ended. `/work` and the conversation outlast a restart, and nothing of the stage
+was left running, so the continuation comes back in the same conversation to the tree the turn
+left.
 
 ## The progress
 
@@ -183,7 +194,7 @@ session, in the operator's words, then every entry in order and the loop's figur
 phases, rounds and durations; the plan's rounds and its durations. The session reads
 that itself, never through a sub-agent, and gives its own on the
 stdin of `debrief.py give <slice> --stage run|plan`. That keeps it as the file's `debrief` and
-hands the whole to Pilot. The turn's last message stays its one line.
+hands the whole to Pilot. None of it goes into the turn's last message (§ The turns).
 
 The hand-off is one `tools/call` of `pilot-work`'s `register_debrief` (PilotApp's `docs/mcp.md`)
 with the session's words and every entry as the file has it, less its `step`. It goes only where
@@ -325,6 +336,12 @@ point: the loops check it at theirs and exit `halted`, code 7 ([run-loop.md](run
 § Protocol invariants has the safe points), and the skill ends its turn saying where the stage
 stopped. Present at a stage's start, the stage does not start, and the turn says so.
 The nudge after the halt lifts carries on.
+
+A loop also exits `halted` with no such file, where the account's weekly limit, or another its loop
+does not wait out, ended a session before Pilot's reading of the quota had come to a halt
+([agent-dispatch.md](agent-dispatch.md) § Account usage limits are not an agent outcome). Its
+`halted:` line names the limit and when it resets. The skill does as at any halt: it ends its turn on
+that line, diagnoses nothing, and resumes the loop at the nudge.
 
 ## Cards
 

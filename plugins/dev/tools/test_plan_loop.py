@@ -1169,11 +1169,14 @@ HOLD_SECTION = """
 """
 
 
-def criterion(vid, description, owed_after=None):
+def criterion(vid, description, owed_after=None, **words):
+    """A verification.json item; `words` its `owed_act`, `owed_how` and
+    `owed_work`, by their names without the prefix."""
     item = {"id": vid, "area": "deploy", "description": description,
             "verdict": None, "rationale": "", "evidence": []}
     if owed_after is not None:
         item["owed_after"] = owed_after
+    item.update({f"owed_{key}": text for key, text in words.items()})
     return item
 
 
@@ -1280,9 +1283,10 @@ def test_a_github_hold_is_named_as_its_clone_without_cloning_it():
             plan_loop.github_target.ensure_clone = saved
 
 
-def test_an_owed_criterion_no_hold_covers_gets_its_own_settle_entry():
-    """A criterion owed after anything but a held repo's push is its own
-    action; a held component names the code repo, as the run loop would."""
+def test_a_criterion_that_words_no_act_is_headed_by_what_it_is_owed_after():
+    """As every plan completed before 0.10.178 has it: one action per
+    `owed_after`, uncut; a held component names the code repo, as the run
+    loop would."""
     long_wait = ("the operator rotates the Vault root token and re-runs the "
                  "cluster bootstrap by hand against the production estate")
     items = [criterion("V05", "Pods resolve the new internal zone.",
@@ -1305,9 +1309,7 @@ def test_an_owed_criterion_no_hold_covers_gets_its_own_settle_entry():
             "A2 — Settle V05 after the operator's DNS cutover\n"
             "    Consequence: V05 stays unproven until then; the test phase "
             "does not settle it.\n"
-            "A3 — Settle V07 after the operator rotates the Vault root "), view
-        a3 = view.split("A3 — ")[1].split("\n")[0]
-        assert len(a3) <= plan_loop.SEED_HEADLINE_WIDTH and a3.endswith(" …")
+            f"A3 — Settle V07 after {long_wait}\n"), view
         close_out.render_report(slice_dir)   # the run's render, which shows it
         text = (slice_dir / "close-out.md").read_text()
         assert "**Proposal:** Push it when the hold lifts.\n" in text
@@ -1320,18 +1322,234 @@ def test_an_owed_criterion_no_hold_covers_gets_its_own_settle_entry():
         # the page names the criterion by its area, with what it waits on in full
         assert "## Settle V05 (deploy) after the operator's DNS cutover\n" in text
         assert f"## Settle V07 (deploy) after {long_wait}\n" in text
-        assert "V05 — Pods resolve the new internal zone." in full
+        assert "- V05 — Pods resolve the new internal zone." in full
         assert "marks V05 owed after: the operator's DNS cutover." in full
         assert f"marks V07 owed after: {long_wait}." in full
         assert ("**Provenance:** read — `plan.md`'s `## Push holds`, seeded "
                 "by the plan loop") in full
         assert commits(loop)[-1] == SEED_COMMIT
-        # The shortened headline is the one the rerun looks up.
+        # The rerun knows each by the criterion it settles.
         again = ScriptedLoop(slice_dir, [])
         again.repo_root = loop.repo_root
         assert run_to_exit(again) == 0
         close_out.render_report(slice_dir)
         assert (slice_dir / "close-out.md").read_text() == text
+
+
+PHONE = "the update's install on the phone"
+PHONE_ACT = "Install the app's next update on the phone, from the app itself"
+PHONE_HOW = ("1. Rebuild `MyDownloads/Client` with no code change.\n"
+             "2. Open the app on the phone and accept the update.\n\n"
+             "It worked when the app opens again with the new build number. The app "
+             "closing without an 'App installed' screen is no failure.")
+
+
+def test_criteria_that_share_an_act_get_one_action_in_the_writers_words():
+    """AIWF-326: the heading is the writer's `owed_act`, whole, the body its
+    `owed_how`, and `settle` finds the action by its field."""
+    items = [criterion("V01", "The update installs without a parse error.",
+                       owed_after=PHONE, act=PHONE_ACT, how=PHONE_HOW),
+             criterion("V02", "The list loads."),
+             criterion("V03", "It installs at the first try.", owed_after=PHONE),
+             criterion("V04", "No version needs the Jenkins APK.",
+                       owed_after=f"`{PHONE}`")]
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = make_slice(tmp)
+        loop = ScriptedLoop(slice_dir, [("plan-writer", {"outcome": "done"},
+                                         plans("", items)), R_GO])
+        assert run_to_exit(loop) == 0
+        assert loop.nudges == []
+        assert outstanding(slice_dir) == (
+            f"## action\nA1 — {PHONE_ACT}\n"
+            "    Consequence: V01, V03, V04 stay unproven until then; the test "
+            "phase does not settle them.\n")
+        (entry,) = json.loads((slice_dir / "close-out.json").read_text())["entries"]
+        assert entry["settles"] == ["V01", "V03", "V04"]
+        assert "\n".join(entry["body"]) == (
+            f"{PHONE_HOW}\n\nWhat has to hold once it is done:\n\n"
+            "- V01 — The update installs without a parse error.\n"
+            "- V03 — It installs at the first try.\n"
+            "- V04 — No version needs the Jenkins APK.")
+        assert entry["proposal"] == (
+            "When that has happened, say so: the session settles V01, V03, V04 "
+            "in verification.json.")
+        close_out.render_report(slice_dir)
+        text = (slice_dir / "close-out.md").read_text()
+        assert f"## {PHONE_ACT}\n" in text and "**Settles:** V01, V03, V04\n" in text
+        # what is the same on every such action stays off the page
+        assert "say so: the session" not in text and "stay unproven" not in text
+        for vid in ("V01", "V03"):
+            close_out.settle_criterion(slice_dir, vid, "pass", ["installed"])
+        assert close_out.live_ids(slice_dir) == {"A1"}
+        close_out.settle_criterion(slice_dir, "V04", "pass", ["installed"])
+        assert close_out.live_ids(slice_dir) == set()
+
+
+def test_work_after_the_act_is_the_actions_proposal():
+    """Saying the act has happened settles nothing where a measurement has to
+    follow: the proposal names that work, and the rest is the word's."""
+    trial = ("card: once production runs the slice, put the trial's five "
+             "questions to it in fresh sessions and settle V02 with the counts")
+    promote = {"owed_after": "the promotion", "act": "Promote the slice to production",
+               "how": "Build `App/Promote-PRD` with the slice's last commit."}
+    items = [criterion("V02", "Five answers of five are right.", **promote, work=trial),
+             criterion("V03", "Production runs the slice.", owed_after="the promotion"),
+             criterion("V05", "The chart rolls out in a minute.",
+                       owed_after="../HelmCharts", work="card: time the rollout")]
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = make_slice(tmp)
+        loop = ScriptedLoop(slice_dir, [("plan-writer", {"outcome": "done"},
+                                         plans(HOLD_SECTION, items)), R_GO])
+        assert run_to_exit(loop) == 0
+        assert loop.nudges == []
+        hold, act = json.loads((slice_dir / "close-out.json").read_text())["entries"]
+        assert (hold["settles"], act["settles"]) == (["V05"], ["V02", "V03"])
+        assert hold["proposal"] == "Push it when the hold lifts. card: time the rollout."
+        assert act["proposal"] == (
+            f"{trial}. Your word that it has happened settles V03: the session "
+            "writes it into verification.json.")
+        # it asks for something of its own, so the page carries it
+        close_out.render_report(slice_dir)
+        assert f"**Proposal:** {act['proposal']}\n" in (
+            slice_dir / "close-out.md").read_text()
+
+
+def test_owed_faults_name_what_the_operator_is_not_told():
+    ok = {"act": "Promote it", "how": "Run the job."}
+    held = {"../HelmCharts"}
+    for items, faults in (
+            ([criterion("V01", "d")], []),
+            ([criterion("V01", "d", "the promotion", **ok),
+              criterion("V02", "d", "the promotion")], []),
+            # word for word the same act said twice is one act
+            ([criterion("V01", "d", "the promotion", **ok),
+              criterion("V02", "d", "the promotion", **ok)], []),
+            ([criterion("V01", "d", "../HelmCharts/", work="card: time it")], []),
+            ([criterion("V01", "d", "the promotion"), criterion("V02", "d", "the promotion")],
+             ["V01, V02, owed after `the promotion`: no `owed_act`",
+              "V01, V02, owed after `the promotion`: no `owed_how`"]),
+            ([criterion("V01", "d", "the promotion", **ok),
+              criterion("V02", "d", "the promotion", act="Ship it")],
+             ["V01, V02, owed after `the promotion`: 2 different `owed_act`s for one act"]),
+            ([criterion("V01", "d", "../HelmCharts", act="Push it")],
+             ["V01, owed after `../HelmCharts`: a held push, which the loop words, "
+              "takes no `owed_act` or `owed_how`"]),
+            ([criterion("V01", "d", act="Push it")], ["V01: `owed_act` without `owed_after`"]),
+            ([criterion("V01", "d", "the promotion", **ok, work=["a", "b"])],
+             ["V01: `owed_work` holds no text"])):
+        assert plan_loop.owed_faults(items, held) == faults, items
+
+
+def test_an_act_nobody_worded_goes_back_to_the_writer_once_and_never_bails():
+    bare = [criterion("V05", "Pods resolve the zone.", owed_after="the DNS cutover")]
+    worded = [criterion("V05", "Pods resolve the zone.", owed_after="the DNS cutover",
+                        act="Switch the zone's DNS over", how="Apply `dns/`.")]
+    for fixed, headline in ((worded, "Switch the zone's DNS over"),
+                            (bare, "Settle V05 after the DNS cutover")):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir = make_slice(tmp)
+            loop = ScriptedLoop(
+                slice_dir, [("plan-writer", {"outcome": "done"}, plans("", bare)), R_GO],
+                nudge_effect=plans("", fixed))
+            assert run_to_exit(loop) == 0
+            ((role, prompt),) = loop.nudges
+            assert role == "plan-writer"
+            assert "- V05, owed after `the DNS cutover`: no `owed_act`\n" in prompt
+            assert str(plan_loop.PLAN_TEMPLATE_DOC) in prompt
+            assert plan_loop.PLAN_TEMPLATE_DOC.is_file()
+            assert close_out.live_entries(slice_dir, "action") == [("A1", headline)]
+            log = (slice_dir / "plan_log.txt").read_text()
+            assert ("not worded after a nudge: V05" in log) == (fixed is bare)
+
+
+def _reseed(slice_dir, items, holds=""):
+    """A finished loop run again on a plan that holds `items` now."""
+    plans(holds, items)(ScriptedLoop(slice_dir, []))
+    again = ScriptedLoop(slice_dir, [])
+    assert run_to_exit(again) == 0
+    return again, json.loads((slice_dir / "close-out.json").read_text())["entries"]
+
+
+def test_a_replan_brings_a_seeded_action_to_the_plans_words():
+    cutover = {"owed_after": "the DNS cutover", "act": "Switch the zone's DNS over",
+               "how": "Apply `dns/`."}
+    v05 = criterion("V05", "Pods resolve the zone.", **cutover)
+    v06 = criterion("V06", "The old zone is gone.", owed_after="the DNS cutover")
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = make_slice(tmp)
+        loop = ScriptedLoop(slice_dir, [("plan-writer", {"outcome": "done"},
+                                         plans("", [v05])), R_GO])
+        assert run_to_exit(loop) == 0
+        # a criterion more on the act: the same action settles it too
+        again, (a1,) = _reseed(slice_dir, [v05, v06])
+        assert commits(again) == [SEED_COMMIT]
+        assert a1["settles"] == ["V05", "V06"] and "- V06 — The old zone" in a1["body"][-1]
+        assert a1["notes"][-1]["by"] == "the plan loop"
+        assert "settles — was: V05" in a1["notes"][-1]["text"]
+        # the act reworded, with nobody's words on the entry: reworded there
+        reworded = dict(v05, owed_act="Move the zone to the new DNS server")
+        _, (a1,) = _reseed(slice_dir, [reworded, v06])
+        assert a1["headline"] == "Move the zone to the new DNS server"
+        # once somebody corrected it, their words stay while the criteria do
+        close_out.amend_entry(slice_dir, "A1", amended_by="operator", note="clearer",
+                              headline="Move the zone")
+        again, (a1,) = _reseed(slice_dir, [v05, v06])
+        assert a1["headline"] == "Move the zone" and not commits(again)
+        # struck, it is not brought back; a criterion it does not settle is asked
+        close_out.strike_entry(slice_dir, "A1", "moved", by="operator")
+        again, entries = _reseed(slice_dir, [v05, v06])
+        assert len(entries) == 1 and not commits(again)
+        v07 = criterion("V07", "The TTL is an hour.", owed_after="the DNS cutover")
+        _, (a1, a2) = _reseed(slice_dir, [v05, v06, v07])
+        assert a1["strike"]["reason"] == "moved" and a2["settles"] == ["V07"]
+
+
+def test_actions_seeded_before_the_field_are_joined_not_doubled():
+    """A store of a plugin before 0.10.178, planned again: its one action per
+    criterion becomes the one per act, and one somebody wrote on stays."""
+    words = {"act": "Switch the zone's DNS over", "how": "Apply `dns/`."}
+    items = [criterion("V05", "a", "the DNS cutover", **words),
+             criterion("V06", "b", "the DNS cutover"),
+             criterion("V07", "c", "the DNS cutover")]
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = make_slice(tmp)
+        loop = ScriptedLoop(slice_dir, [("plan-writer", {"outcome": "done"},
+                                         plans("", [])), R_GO])
+        assert run_to_exit(loop) == 0
+        for vid in ("V05", "V06", "V07"):
+            close_out.append_entry(
+                slice_dir, "action", f"Settle {vid} after the DNS cutover", f"{vid} — d",
+                consequence=f"{vid} stays unproven until then; the test phase does not "
+                            "settle it.",
+                provenance="read — `verification.json`'s `owed_after`, seeded by the "
+                           "plan loop",
+                proposal=f"When that has happened, say so: the session settles {vid} in "
+                         "verification.json.")
+        close_out.add_note(slice_dir, "A3", "plan-writer", "the TTL is what takes long")
+        _, (a1, a2, a3) = _reseed(slice_dir, items)
+        assert a1["headline"] == words["act"] and a1["settles"] == ["V05", "V06", "V07"]
+        assert a2["strike"]["reason"] == "the same act as A1, which settles its criteria"
+        assert a3["strike"] is None
+        again, entries = _reseed(slice_dir, items)
+        assert entries == [a1, a2, a3] and not commits(again)
+
+
+def test_two_holds_of_one_repo_are_one_push():
+    holds = ("\n## Push holds\n\n- app — Ruling Q2: ships with the next tag.\n"
+             "- web — Ruling Q3: after the app.\n")
+    items = [criterion("V01", "The app runs.", owed_after="app"),
+             criterion("V02", "The site runs.", owed_after="web")]
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = make_slice(tmp)
+        loop = ScriptedLoop(slice_dir, [("plan-writer", {"outcome": "done"},
+                                         plans(holds, items)), R_GO])
+        loop.repo_root = Path(tmp) / "CodeRepo"
+        assert run_to_exit(loop) == 0
+        (entry,) = json.loads((slice_dir / "close-out.json").read_text())["entries"]
+        assert entry["headline"] == "Push CodeRepo by hand when its hold lifts"
+        assert entry["settles"] == ["V01", "V02"]
+        body = "\n".join(entry["body"])
+        assert "holds `app`: Ruling Q2" in body and "holds `web`: Ruling Q3" in body
 
 
 def test_no_hold_and_nothing_owed_leaves_the_report_alone():
@@ -1728,7 +1946,8 @@ def test_an_unknown_verification_key_bails():
 
 
 def test_the_full_verification_schema_proceeds():
-    item = criterion("V01", "it works", owed_after="../HelmCharts")
+    item = criterion("V01", "it works", owed_after="the promotion",
+                     act="Promote it", how="Run the job.", work="card: measure it")
     assert set(item) == run_loop.VERIFICATION_ITEM_KEYS
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir = make_slice(tmp)
@@ -1912,6 +2131,131 @@ def test_go_proceeds_past_a_service_repo_the_rulings_waive_whole():
                 assert run_to_exit(loop) == code, rulings
             finally:
                 run_loop.load_project_dirs = saved
+
+
+# -- the GO check's secret scan (AIWF-331) --------------------------------------
+
+SECRETS_CONFIG = """\
+secrets:
+  # a comment: not a name
+  PLAN_LOOP_TEST_KEY: some-catalog-key  # a comment after
+
+  "PLAN_LOOP_TEST_TOKEN": 'other-key'
+secretFiles:
+  - vault-password
+  - "ssh.key"  # quoted
+tools:
+  - use: python
+env:
+  - name: PLAN_LOOP_TEST_PLAIN
+    value: x
+"""
+
+
+def test_the_config_scan_reads_the_secrets_by_variable_and_by_file():
+    assert plan_loop.config_secrets(SECRETS_CONFIG) == (
+        {"PLAN_LOOP_TEST_KEY", "PLAN_LOOP_TEST_TOKEN"},
+        {"vault-password", "ssh.key"})
+    assert plan_loop.config_secrets("services:\n  - postgres\n") == (set(), set())
+    assert plan_loop.config_secrets("") == (set(), set())
+
+
+@contextlib.contextmanager
+def pod_secrets(tmp, *files, **variables):
+    """A pod that has `variables` set and `files` under its secrets folder,
+    and none of SECRETS_CONFIG's others."""
+    folder = Path(tmp) / "run-secrets"
+    folder.mkdir()
+    for name in files:
+        (folder / name).write_text("the value of a file")
+    saved = dict(os.environ)
+    for name in plan_loop.config_secrets(SECRETS_CONFIG)[0]:
+        os.environ.pop(name, None)
+    os.environ.update(variables)
+    try:
+        with patched(plan_loop, SECRET_FILES_DIR=folder):
+            yield folder
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+
+
+def host_with_secrets(loop, tmp):
+    root = Path(tmp) / "repo"
+    (root / ".kubecoder").mkdir(parents=True)
+    (root / ".kubecoder" / "config.yaml").write_text(SECRETS_CONFIG)
+    loop.repo_root = root
+
+
+def test_go_with_a_declared_secret_the_pod_lacks_bails_and_shows_no_value():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = make_slice(tmp)
+        loop = ScriptedLoop(slice_dir, [host_plan(), R_GO])
+        host_with_secrets(loop, tmp)
+        with pod_secrets(tmp, "vault-password",
+                         PLAN_LOOP_TEST_KEY="the value of a variable") as folder:
+            assert run_to_exit(loop) == 3
+        bail = json.loads((slice_dir / "plan_bailout.json").read_text())
+        assert bail["reason"] == "missing_secrets"
+        assert "- PLAN_LOOP_TEST_TOKEN — declared under `secrets:`" \
+            in bail["details"]
+        assert f"- {folder}/ssh.key — declared under `secretFiles:`" \
+            in bail["details"]
+        # what the pod has is not named as missing
+        assert "PLAN_LOOP_TEST_KEY" not in bail["details"]
+        assert "vault-password" not in bail["details"]
+        assert "`kc env restart` applies them" in bail["details"]
+        assert "rerun the plan loop once the environment has them" \
+            in bail["details"]
+        for written in slice_dir.rglob("*"):
+            assert not written.is_file() \
+                or "the value of a" not in written.read_text()
+
+
+def test_go_proceeds_with_every_declared_secret_there():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = make_slice(tmp)
+        loop = ScriptedLoop(slice_dir, [host_plan(), R_GO])
+        host_with_secrets(loop, tmp)
+        # an empty value is set: a restart would not fill it
+        with pod_secrets(tmp, "vault-password", "ssh.key",
+                         PLAN_LOOP_TEST_KEY="v", PLAN_LOOP_TEST_TOKEN=""):
+            assert run_to_exit(loop) == 0
+        assert not (slice_dir / "plan_bailout.json").exists()
+
+
+def test_go_holds_the_hosts_secrets_whatever_the_plan_targets():
+    """A phase in a deploy repo may need the secret the host declares; the
+    secrets a sibling declares are its own workspace's."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = make_slice(tmp)
+        loop = ScriptedLoop(slice_dir, [service_plan(tmp), R_GO])
+        host_with_secrets(loop, tmp)
+        with pod_secrets(tmp):
+            assert run_to_exit(loop) == 3
+        bail = json.loads((slice_dir / "plan_bailout.json").read_text())
+        assert bail["reason"] == "missing_secrets"
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = make_slice(tmp)
+        loop = ScriptedLoop(slice_dir, [service_plan(tmp), R_GO])
+        (Path(tmp) / "Deploy" / ".kubecoder" / "config.yaml").write_text(
+            SECRETS_CONFIG)
+        with pod_secrets(tmp):
+            assert run_to_exit(loop) == 0
+
+
+def test_go_proceeds_past_the_secrets_of_a_host_the_rulings_waive_whole():
+    waivers = ("gate app — none — no keys here",
+               "accept app lint — no keys here",
+               "accept app build — no keys here")
+    for rulings, code in ((waivers, 0), (waivers[:2], 3)):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir = make_slice(tmp)
+            loop = ScriptedLoop(slice_dir, [host_plan(*rulings), R_GO])
+            host_with_secrets(loop, tmp)
+            with pod_secrets(tmp), patched(
+                    run_loop, load_project_dirs=lambda cwd: {"app": Path(cwd)}):
+                assert run_to_exit(loop) == code
 
 
 # -- a plan cites no scratch clone (AIWF-162) -----------------------------------
@@ -2617,6 +2961,97 @@ def test_a_halt_stops_the_loop_between_passes_and_the_rerun_takes_the_next():
         loop = ScriptedLoop(slice_dir, [R_GO])
         assert run_to_exit(loop) == 0
         assert loop.spawned == [("plan-reviewer", 1, "go")]
+
+
+def limited_at(session, role, notice, nudge, events):
+    """`session`, a `spawning_loop`'s, but for `role`'s: the account's usage
+    limit `notice` ends it, or, with `nudge`, the nudge of one that wrote no
+    verdict."""
+    def limited(prompt, cwd, timeout, agent=None, **kw):
+        if agent != role and (agent or not nudge):
+            return session(prompt, cwd, timeout, agent=agent, **kw)
+        events.append(("session", agent or "resume"))
+        result = run_loop.SessionResult()
+        result.session_id = "sess-1"
+        if nudge and agent:
+            result.result_text = "the plan is written"
+            return 0, result
+        result.error_text = notice   # a failed turn's, and no reply
+        return 1, result
+
+    return limited
+
+
+def a_pass_at_the_limit(tmp, role, notice, nudge):
+    """A plan loop whose `role`'s pass meets the limit, then its rerun."""
+    plan, other = "plan.md", "slices/backlog/099_x/slice.md"
+    slice_dir = make_slice(tmp)
+    done = {"plan-writer": {"outcome": "done", "summary": "ok"},
+            "plan-reviewer": {"outcome": "go", "summary": "ok"}}
+    events, err = [], io.StringIO()
+    loop, session = spawning_loop(slice_dir, done, events)
+    loop._slice_dirty_paths = lambda: (
+        [plan] if ("session", role) in events else [])
+    with patched(plan_loop, run_kc_session=limited_at(
+            session, role, notice, nudge, events)), \
+            contextlib.redirect_stderr(err):
+        assert run_to_exit(loop) == 7
+    assert [e for e in events if e[0] == "session"][-1] == (
+        "session", "resume" if nudge else role), "nothing after the rejection"
+    where = (f"in a nudge of the [{role} r1] session" if nudge
+             else f"in the [{role} r1] session")
+    state = load_state(slice_dir)
+    record = state["exit"]
+    assert (record["code"], record["left"]) == (7, [plan])
+    assert record["halted"].startswith(
+        f"{where} — the account's usage limit, resets 20")
+    assert record["halted"].endswith(f": {notice}")
+    assert f"Halted {where}: the account's usage limit" in err.getvalue()
+    assert not (slice_dir / "plan_bailout.json").exists()
+    assert state["in_flight"] is None
+    writer = role == "plan-writer"
+    assert (state["phase"], state["writer_rounds"],
+            state["review_rounds"]) == (
+        ("writing", 0, 0) if writer else ("reviewing", 1, 0))
+    _, out, _ = wait(slice_dir)
+    assert out.splitlines() == ["ended: exit 7",
+                                f"halted: {record['halted']}"]
+
+    # another file left uncommitted still refuses the rerun
+    loop, _ = spawning_loop(slice_dir, done, events)
+    loop._slice_dirty_paths = lambda: [plan, other]
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        assert run_to_exit(loop) == 2
+    assert f"  {other}" in err.getvalue()
+    assert f"  {plan}" not in err.getvalue()
+
+    events = []
+    loop, session = spawning_loop(slice_dir, done, events)
+    loop._slice_dirty_paths = lambda: [] if events else [plan]
+    with patched(plan_loop, run_kc_session=session):
+        assert run_to_exit(loop) == 0
+    assert [who for what, who in events if what == "session"] == (
+        ["plan-writer", "plan-reviewer"] if writer else ["plan-reviewer"])
+    state = load_state(slice_dir)
+    assert (state["writer_rounds"], state["review_rounds"]) == (1, 1)
+    codes = [step["code"] for step in state["progress"]]
+    assert len(codes) == len(set(codes)), "no step twice"
+
+
+def test_a_usage_limit_halts_the_loop_and_gives_the_pass_its_round_back():
+    """The weekly limit, and the session limit this loop has no wait for, in
+    a pass or in its verdict nudge: exit 7 with the reset, never a bail
+    (AIWF-327). What the pass left uncommitted does not refuse the rerun,
+    which runs it again under its number."""
+    weekly = "You've hit your weekly limit · resets Dec 3, 11am (UTC)"
+    session = "You've hit your session limit · resets 10:10pm (UTC)"
+    for role, notice, nudge in (("plan-writer", weekly, False),
+                                ("plan-writer", session, False),
+                                ("plan-writer", weekly, True),
+                                ("plan-reviewer", weekly, False)):
+        with tempfile.TemporaryDirectory() as tmp:
+            a_pass_at_the_limit(tmp, role, notice, nudge)
 
 
 # A plan loop in miniature: holds plan.lock with the real note's shape, and

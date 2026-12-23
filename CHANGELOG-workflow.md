@@ -4,6 +4,250 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-23 — The dry run fails on a created Target another repo already has (v0.10.186, AIWF-332)
+
+3DHouse slice 001's P1 was to generate the app and its `root`, and the deploy repo beside it already
+had a `root`. The dry run resolved P1, P2 and P5, all of them app work, to the deploy repo and exited
+0. Reading its lines by hand caught it.
+
+- **`--dry-run` fails on a phase whose Target the plan declares with `Creates:` while another repo
+  has a component of that name.** The message names both paths, and the Target to write for each
+  repo: its path, this repo's own included. What counts as another repo is held against the one the
+  declaring phase creates the component in.
+- **Several siblings with the name fail it like one.** That plan used to pass as `created by P<n>`.
+- **`Target: root` keeps meaning this repo's `root`,** so a plan whose phase gives a sibling its first
+  manifest, `Creates: root` in it, passes as before.
+- **The run stops only on what would land in a sibling it should not.** Where the creating phase
+  merged without registering its component and a sibling has one of that name, the next phase on it
+  ran in the sibling; the run now stops on the plan first. It goes on where the name will be this
+  repo's own when the phase runs.
+- **A phase may declare several components,** a `Creates:` line for each or one line with commas. Only
+  the first line was read, so a phase that generated a monorepo could declare `root` or `frontend`,
+  and a later phase could not target the other.
+- **A phase on this repo's own path is no longer told that it works in a sibling repo.**
+
+## 2026-12-23 — `slice.md` quotes the operator's words and the requirements, and cites the rest (v0.10.185, AIWF-330)
+
+A `slice.md` that quoted the record whole was every planning role's heaviest read, and it grew while
+the slice waited. PilotAppSpecs slice 079's was 106 KB, about 70 KB of it design pages copied from
+the same repo, and its preparer alone spent 269k tokens. RecipeImportServerSpecs slice 003's was 74
+KB for a thin ask.
+
+- **`/dev:triage` quotes only the operator's own words and the requirements.** The rest of the
+  record is cited by its file and a quoted anchor line: a design page, a card's diagnosis and
+  comments, triage's research. Ruled wording the decision record holds is still cited by its id and
+  commit (0.10.133), and a page still being edited is cited with its commit too.
+- **What is cited stands in a committed file the slice's roles can open.** What no such file holds
+  goes into the raw dump first, triage's own research comments among it.
+- **The dump stays where a `slice.md` cites it.** It was deleted once its batch was filed, and
+  PilotAppSpecs wrote `triage_2026-12-04_raw.md` four times. A second run on a day now takes a name
+  of its own.
+- **`find_quote.py` checks the anchors and the quoted passages before the commit.** `slice_cards.py`
+  still checks a card quoted in full, which is now one that holds nothing but the operator's words.
+- **A stage session that rules on another backlog slice does the same**, in that slice's `slice.md`
+  and in `incoming_rulings.md`: the operator's answer, what it requires and the card's ask are
+  quoted. The ruling, its ask and the rest of the card are cited, the card from `card_<ID>.md`,
+  which the session writes into its own slice's folder.
+- **The preparer, the plan-writer and the plan-reviewer open a cited source at its line** where they
+  need its words, and never the file whole. `spec-tree.md` § Citing a line says how a citation is
+  followed, and that a file of a slice's folder is cited by the slice's number.
+- **`close_out.py fold` still appends its entry whole:** the entry is the ask itself.
+
+## 2026-12-23 — A sentence that wraps in its source is quoted whole (v0.10.184, AIWF-334)
+
+A citation had to be a fragment that sits on one physical line of its source, since the roles search
+with `grep -n`, while prose wraps at about 100 columns. All three planning roles of KubeCoder slice
+259 named the cost, a MyDownloads code reviewer rewrote its review twice into fragments, and
+`plan-template.md` asked for "the record's line quoted whole". This replaces the one-physical-line
+half of 0.10.127's rule. The other half stands: a code line holding double quotes goes in a backtick
+span.
+
+- **A quote is compared with its source with whitespace and line breaks collapsed on both sides**
+  (`spec-tree.md` § Citing a line). Nothing else is collapsed: a blockquote's `>` or a comment's `#`
+  at the start of a line still counts.
+- **`find_quote.py <file> '<quote>'…` is the check**, for the author of a citation, whoever follows
+  it and the plan reviewer. It prints the lines each quote stands on now and exits 1 on one the file
+  does not hold. A tool and not a command in the rule: `grep` reads one line at a time, and a
+  pipeline that joins the lines first can no longer say where the quote stands.
+- **The code-writer finds a cited line with it,** and the plan reviewer holds the quotes under
+  `## Without a criterion` against their source the same way.
+- **The CLIs of `asks.py` and `close_out.py` read a quote over the author's own line breaks,**
+  inside its paragraph, list item or table row. They paired quote marks a line at a time, so a
+  sentence quoted whole over two lines could be refused for the text between it and the next quote.
+  An escaped or cut-short quote that wraps is now refused as well.
+- **The labeller is 1.1.1:** a Call that runs `find_quote.py` is a read. Nothing is relabelled.
+
+## 2026-12-23 — A planning with nothing to ask says what it cut and moved (v0.10.183, AIWF-339)
+
+A planning whose preparer has nothing to ask registers no document, and its last message was one line,
+so what the plan left out reached only `plan.md`'s readers. RecipeImportServerSpecs slice 006 left out
+three things and pulled three forward from slice 005, and Pilot found it by opening `plan.md` by hand.
+
+- **A `/dev:plan-slice` planning that registered no document in any turn closes its last message with
+  one paragraph.** It names what `## Not in scope` cuts and what the plan took from or gave to
+  another slice, each with its ground. Where there is neither, it is one sentence saying so.
+- **The line with the plan's path and its phases stays first, whole and on its own.** The paragraph
+  comes under it, after a blank line.
+- **Every other turn of a stage still ends on its one line.**
+
+## 2026-12-23 — Planning asks for its environment's restart after a config change (v0.10.182, AIWF-331)
+
+`/dev:plan-slice`'s continuation pushed an environment change and said a restart was never the route,
+while the plan loop's check at GO holds the planning's own pod to that change. 3DHouse slice 001's
+planning wrote and reviewed its whole plan, bailed `missing_tools`, and needed an action, a restart
+and a third turn. A change of secrets alone was not checked at all: in RecipeImportServer slice 003
+the plan-writer found three unset ones by running `env`.
+
+- **A pushed change that brings a tool, a service, a secret or a checkout ends the turn on an
+  `action`: restart this environment.** The loop is launched by the continuation after it, once it
+  has seen that what the change brings is there. A stage never restarts its own environment, since
+  that ends its session. The operator or Pilot does it. This replaces 0.10.130's "never the route".
+- **`kc env check` passes the config before it is pushed,** so that the restart is not refused.
+- **The plan loop's check at GO bails `missing_secrets`** where the host's `config.yaml` declares a
+  secret the pod lacks: a variable of `secrets:` that is not set, a file of `secretFiles:` that is
+  not there. It goes by the name and the path, and reads no value. It holds whatever the plan
+  targets, and a waiver of all the host's gates lifts it, as for tools and services.
+- **The run loop does not check secrets,** at its start or in `--dry-run`: the run's environment is
+  made from the branch that declares them.
+- **The seed of a new deploy repo is proved by its chart's type:** `helm template` for an application
+  chart, `helm show chart` for a library chart, which helm refuses to template. A seed whose tool the
+  planning's environment does not run yet is proved after the restart.
+
+## 2026-12-23 — The commit that records a ruling keeps to the project's change discipline (v0.10.181, AIWF-320)
+
+A project's change-discipline doc can say what has to move in the same commit as a planning ruling,
+as PilotApp's does for a ruling that splits a feature. The plan loop's dispatches name that doc, but
+the step of `/dev:plan-slice` that writes the ruling did not. In PilotApp's slices 031, 054 and 077 the
+plan-writer found the missed move later, and in two of them it was first given to the doc phase.
+
+- **Whoever carries the operator's rulings into `plan.md` reads the doc first,** the session or the
+  sub-agent a large ruling goes to. It is the file `.aiworkflowrc`'s `design_philosophy` names.
+- **What the doc says a ruling moves with it is done in the ruling's own commit,** never left to the
+  plan-writer or the doc phase.
+- **A project that names no doc plans as before.** Only the run's preflight requires the key.
+
+## 2026-12-23 — A weekly limit halts the loop and names its reset (v0.10.180, AIWF-327)
+
+The weekly limit ended the code-writer of PilotApp slice 074's P4 before Pilot had written its halt
+file. The driver knew the session limit alone, so it spent the nudge and two recoveries on the same
+rejection, bailed `blocked` and had the stage diagnose it.
+
+- **A session that ends on any usage limit but the session limit halts the run:** exit 7, with no
+  bail and no nudge. The `halted:` line names the limit and its reset, `resets 2026-12-10T11:00+01:00`.
+  A nudge that ends on one halts the run too.
+- **The same command resumes it.** The round keeps its number and nothing is counted. A role that
+  reattaches carries on in the session that met the limit. A resume before the reset halts again.
+- **The plan loop halts at every usage limit,** the session limit included, since it has no wait. The
+  pass gives its round back, and what it left uncommitted does not refuse the rerun.
+- **The session-limit wait sees its notice again.** `kc` writes no reply for a turn that failed, so a
+  rejection reached the driver as an empty text and that wait could not start either. The driver now
+  reads what `kc` prints for the failed turn. The wait itself is unchanged.
+- **A reset with a date is read,** `resets Dec 3, 11am`, the form the API uses for one over a day away.
+- **The run's debrief counts these halts apart** from those at Pilot's halt file.
+
+## 2026-12-23 — A base run that ran no test, or went red on other tests, makes no red older (v0.10.179, AIWF-340)
+
+A red phase gate that cannot be measured on its failing tests alone is measured by a full run on the
+merge base, and any red exit there counted as the gate's own red. RecipeImportServer's `golden`
+suite reads a checkout beside its repo, which the base's worktree has not got, so it exited before
+its first test. In slices 003 and 004 the close-out report then called a new defect older than the
+phase.
+
+- **A full run on the base with no sign of a test is `no_test_ran`, which is no measurement.** The
+  sign is the `DEV_FAILED_TESTS` list, which that run is now asked for too, or the count of tests in
+  the runner's output. The output is read as the gate's `test_counts` are, so a project that lists
+  nothing gets this as well.
+- **A full run on the base compares which tests failed.** Red without one of the tests the gate went
+  red on, it is `other_red`: the phase's red. PilotApp had this in 5 of 36 full re-runs.
+- **Only `red` still makes a red older than the phase.** The other two go to the test-fixer with a
+  sentence that says which it was, and enter nothing in the close-out report.
+- **The doc gate's measurement reads its base run the same way,** by the lists.
+- **A suite whose runner the driver cannot read, and that lists nothing, is measured as before,** by
+  the exit code. Gradle's is one.
+
+The runs of the failing tests alone have worked this way since 0.10.162, and the sweep's since
+0.10.165.
+
+## 2026-12-23 — An owed-after action says what the operator is to do, once per act (v0.10.178, AIWF-326)
+
+The plan loop headed each action for a criterion owed after an operator's act `Settle Vnn after …`,
+cut at 90 characters, with nothing on how to do the act and one action per criterion. In seven slices
+from six repositories the wrap-up rewrote every one, and MyDownloads slice 003 asked three times for
+one check on a phone.
+
+- **The plan-writer words the act.** A criterion with an `owed_after` takes `owed_act`, the act as an
+  imperative in the operator's terms, and `owed_how`, how to do it and what shows it worked. Where
+  settling it is work after the act, a run or a measurement, `owed_work` names that work and who or
+  what does it.
+- **The plan loop seeds the close-out action from those words, whole.** Criteria that share one
+  `owed_after` get one action. The proposal is the work after the act where there is some, and asks
+  for the operator's word where there is none.
+- **An act nobody worded goes back to the writer once.** What is still missing is logged and never
+  stops the plan.
+- **`close_out.py settle` finds its action by a field, `settles`,** the criteria's ids, and no longer
+  by the headline. An action that settles several is struck with the last of them.
+- **An owed-after action shows a `**Settles:** V01, V03` line** in `close-out.md`, the record and
+  `show`, since its heading is now the act. The run's continuation settles from that line, and leaves
+  a criterion `owed` while the work after the act is still to be done.
+- **A plan completed again brings its action up to date:** a criterion added, an act reworded. It used
+  to enter a second action, or to leave a new criterion out of a held push's.
+- **Plans and stores from before this version still run and settle.** A criterion that words no act is
+  headed by its whole `owed_after`, and an entry without the field is read by its headline or its rows.
+
+## 2026-12-23 — A correction of a close-out entry keeps the old text (v0.10.177, AIWF-323)
+
+`amend` overwrote whatever it was given: a whole body for one figure, a decision's option lines, and
+with `--by` the author. It left no note, and a note could not be corrected at all. In nine reports
+from five repositories, agents retyped whole bodies, put authors back by hand, and copied option
+lines into a note before each `amend`.
+
+- **Every `amend` leaves a history note.** It says who amended the entry (`--amended-by`), why
+  (`--note`) and what stood in each field it changed, a decision's option lines among them. Both
+  flags are required. `--by` stays the correction of the author.
+- **`amend --replace OLD NEW` changes one passage of a field.** It is refused unless OLD stands
+  exactly once in the entry's headline, body, consequence, proposal, provenance, options and check
+  together. It can be repeated, and what it makes of a field is checked as `append` checks it.
+- **`note --replaces PASSAGE` writes a note again,** the one note that holds the passage. The old one
+  stays in its place, under its writer and date, as a history note.
+- **The store shows whether an entry was amended after a given note.** The notes stand in the order
+  they were written, and an amend's has `"history": "amend"`.
+- **Every dispatch that names the report gives `amend`'s new form.**
+
+## 2026-12-23 — A check names a repository that is there (v0.10.176, AIWF-324)
+
+An action's check written `file RecipeImportClient:<path>` resolves inside the run's own repo, so it
+could never hold, and the run stopped as if the fact were missing. Seven reports from five
+repositories told of it. One run stopped on photos that had been on the spec repo's `main` for an
+hour.
+
+- **`close_out.py append` and `amend` refuse a `file` or `origin` check whose repo is no existing
+  directory.** The refusal says what the repo resolved to and how to write it: `../<Repo>` for a
+  sibling, by name where that sibling is there, and `.` for the run's own repo. An `amend` that gives
+  no `--check` leaves the entry's own check alone.
+- **The repo is resolved against the repo the run starts from,** wherever the author's shell stands:
+  the checkout beside the spec repo whose `.aiworkflowrc` names that spec repo.
+- **The `--check` help, `close-out.md` and the plan-writer's definition show the sibling form.** The
+  help is also in every dispatch that names the report.
+- **A check stored before this version says the same when the run evaluates it,** in place of
+  reporting the file as missing.
+
+## 2026-12-23 — A model's output is measured before a check compares it exactly (v0.10.175, AIWF-341)
+
+RecipeImportServer's slice 003 held a recipe page's draft card to an exact comparison with a kept
+card, as its design record asked. Nobody measured how much a translated draft varies from run to
+run. The run stopped three times on that one question: the ingredient lines, a tip heading, the
+title. The rate the second ruling rested on, one in fifty, was one in eight once whole drafts were
+measured.
+
+- **The plan-preparer measures first.** Where a check is to compare a model's output exactly, it runs
+  each case a few dozen times and counts for each field how often it differs. Where the slice is what
+  writes the prompt, it uses a throwaway one.
+- **The measured variances are one requirements ask before the run,** even where the record calls for
+  the comparison. The recommendation covers every field the model words, because a few dozen runs miss
+  a rare difference: that slice's title was steady in 24 drafts and then was not.
+- **The template and the plan-writer hold the plan to that ruling.** A writer that would compare a
+  model's output exactly with no such ruling in the plan measures it and asks in its first pass.
+
 ## 2026-12-23 — Moving part of a requirement off the slice, or onto it, is asked (v0.10.174, AIWF-328)
 
 The plan-preparer settled such moves itself, as its reading or as a `Grounding:` line. The

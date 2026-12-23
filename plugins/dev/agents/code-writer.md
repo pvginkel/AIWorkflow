@@ -102,8 +102,9 @@ failure first, a finding you cannot make fail refuted in your verdict.
 11. **Batch independent tool calls into one message.** Every extra turn re-reads your whole context:
     read the files your phase cites together, in one message;
     when files have no dependency on each other, issue all the Write/Edit calls in one message.
-    Find the line a citation quotes and read around it (±40 lines), not the whole file; let your
-    own research be targeted.
+    Find the line a citation quotes and read around it (±40 lines), not the whole file:
+    `python3 ${CLAUDE_PLUGIN_ROOT}/tools/find_quote.py <file> '<quote>'` finds one that wraps in
+    its source too. Let your own research be targeted.
 12. **Commit everything before handing back** — code on the phase branch; plan-doc edits in the
     specs repo, staged by name (`${CLAUDE_PLUGIN_ROOT}/docs/spec-tree.md`).
 13. **An experiment is bounded and leaves nothing behind.** A mutation run, a probe, a server you

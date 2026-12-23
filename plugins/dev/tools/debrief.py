@@ -524,8 +524,11 @@ def run_figures(state: dict) -> list[str]:
     stops = state.get("bailouts") or []
     halts = state.get("halts") or []
     if stops or halts:
+        limits = sum(1 for h in halts if h.get("limit"))
         lines.append(f"Stops: {_n(len(stops), 'stop')} for the operator or a "
-                     f"fix, {_n(len(halts), 'halt')} at Pilot's halt file")
+                     f"fix, {_n(len(halts) - limits, 'halt')} at Pilot's halt "
+                     "file" + (f", {_n(limits, 'halt')} at the account's "
+                               "usage limit" if limits else ""))
     return lines
 
 

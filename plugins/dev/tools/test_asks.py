@@ -734,6 +734,7 @@ QUOTED_ESCAPED = [
     'the Grounding cites Foo.csproj "<PackageReference Include=\\"MQTTnet\\" '
     'Version=\\"5.0.1.1416\\" />"',
     '"$\\"intercom/client/{DeviceId}/set/red_led\\","',
+    'Foo.csproj "<PackageReference\nInclude=\\"MQTTnet\\" />"',
     # escaped and ending in `(`: the one finding is the escape's
     'it calls "f(\\"x\\", ("',
 ]
@@ -742,6 +743,8 @@ QUOTED_CUT_SHORT = [
     '"x = \'"',
     '"f(\'"',
     'the label is "print(“"',
+    # cut short on the author's second line
+    'Conversation.cs "var now =\nDateTime.Now.ToString(" sets it',
     'the call "s.replace(‘"',
     '"x = `"',
 ]
@@ -757,6 +760,12 @@ QUOTED_FINE = [
     '"foo(x)" and "Bad data from there never crashes or restarts the display."',
     'the call "`run(`" is code',
     "no quotes at all",
+    # a sentence quoted whole wraps in the author's text too
+    'the page says "a sentence that wraps\nin its source" and the plan says ("another")',
+    # a mark left open ends with its paragraph, its list item or its table row
+    '- a 5" panel\n- it says "x" and ("y")',
+    'a 5" panel\n\nIt says "x" and ("y")',
+    '| 5" |\n| "x" and ("y") |',
 ]
 
 

@@ -128,8 +128,9 @@ a process that cannot see the plan, not an instruction. Then the root cause:
 
 - **Mechanical or environmental, and the workflow's** — a stale checkout, a wrong path, the spec
   repo checked out off its base: fix it and say so, rerun the loop and wait.
-- **An environment fact only the operator can change** — a tool or a service this environment
-  does not run: an `action` document, its check the fact.
+- **An environment fact only the operator can change** — a tool, a service or a secret this
+  environment does not have: an `action` document, its check the fact. Where the config already
+  declares it, that action is [the restart](#the-restart).
 - **Anything else** — a `decision` store: the diagnosis, and of retry, change the plan and stop
   here the options that are live, with a recommendation. Render and register it, attach
   `plan_bailout.json` and the files it names, commit and end the turn.
@@ -146,7 +147,16 @@ in the same commit: the next writer reads the plan, not the document, and `plan_
 a launch over any file of the slice folder left uncommitted. A reading of the preparer's in that
 section that depends on the ruling ("if the decision rules …") is rewritten in the same commit to
 the branch that was ruled, still marked the preparer's: every role after reads the header
-verbatim, and a branch the ruling closed rides into every round. Two readings beside pilot.md's:
+verbatim, and a branch the ruling closed rides into every round.
+
+**The project's change-discipline doc binds that commit**: the file `.aiworkflowrc`'s
+`design_philosophy` names, relative to the repo root. Whoever carries the rulings in, you or the
+sub-agent, reads it before writing them. What it says a ruling moves with it, such as a row of
+another design document or a check to run over it, is done in the ruling's own commit, whatever
+the ask said of who does it, and is never left to the plan-writer or the doc phase. A project that
+names no doc has nothing to read here: only the run's preflight requires the key.
+
+Two readings beside pilot.md's:
 
 - **A hedged answer is not a ruling.** One that rules conditionally ("if X, then fine") has its
   condition checked; where it holds, the ruling stands as given, and where it does not, the ask
@@ -157,39 +167,48 @@ verbatim, and a branch the ruling closed rides into every round. Two readings be
 **A ruling that changes another slice** — sends it a card, or changes what it is to build — is
 written where that slice still reads, whatever the document asked, in the same commit that lands
 the ruling in `plan.md`. The roles of a run have no tracker access, so a move the tracker alone
-records reaches none of them. By where that slice stands:
+records reaches none of them.
+
+It quotes and cites as `/dev:triage` does (its step 7):
+
+- **Quoted**: the operator's answer; the option or the proposal it took, where that is what the
+  other slice is to build; and, of a card it sends, the card's ask and the operator's passages.
+- **Cited**, by file and quoted line (`${CLAUDE_PLUGIN_ROOT}/docs/spec-tree.md` § Citing a line):
+  the ruling in this slice's `plan.md`, the ask at its heading in this slice's
+  `asks/<n>-<slug>.md`, and the rest of the card.
+- **A card gets a file to be cited from**: `card_<ID>.md` in this slice's folder, in the same
+  commit, the card as the tracker holds it: its `### <ID> — <title>` heading, then its marks,
+  description and comments as one blockquote, `> ` on every line and `>` alone on a blank one.
+
+By where that slice stands:
 
 - **Being planned**: its folder holds a `plan_state.json` whose `phase` is not `done`, whatever
   its `plan.md` holds, or, before its loop's first run, a `plan.md` with the `## Requirements /
   rulings` section its preparer seeded and no phase: its requirements are put, and its
   `slice.md` is read. Its `plan.md` is its own stage's — the writer's, or the continuation's that
   carries its requirements in — and an edit there races it. Append to `incoming_rulings.md` in
-  its folder, creating it,
-  one bullet, `- Ruling (<date>), from slice <NNN>'s planning: <the ruling, in the operator's
-  words>`, naming this slice's `plan.md` line, with a card it sends quoted under it as a
-  blockquote indented two spaces, its first line `> **<ID> — <title>**`, then its marks,
-  description and comments. No heading: the file's text joins that plan's rulings section as it
-  stands, and its loop folds it in before its next writer pass, the first one included
-  (plan-loop.md, *A ruling from a sibling slice*).
+  its folder, creating it, one bullet, `- Ruling (<date>), from slice <NNN>'s planning: <the
+  ruling, in the operator's words>`, then the citations. What is quoted of a card goes under it as a
+  blockquote indented two spaces, its first line `> **<ID> — <title>**`. No heading: the file's text
+  joins that plan's rulings section as it stands, and its loop folds it in before its next writer
+  pass, the first one included (plan-loop.md, *A ruling from a sibling slice*).
 - **Still unplanned**: one `close_out.py fold` would fold into its `slice.md`, a `<number>_*`
   folder in `slices/` or `slices/backlog/` still to run, with no `plan.md` its preparer
-  seeded. Append, at the end
-  of its `slice.md`, a heading of its own, `## <ID>, from slice <NNN>'s planning` (`## From slice
-  <NNN>'s planning` for a ruling with no card), with one line under it naming the ruling: this
-  slice's `plan.md` line and the ruling's date. Then the ruling in the operator's words, and the
-  card as the tracker holds it, quoted as `/dev:triage` quotes one: its `### <ID> — <title>`
-  heading, then its marks, description and comments as one blockquote, `> ` on every line and
-  `>` alone on a blank one.
+  seeded. Append, at the end of its `slice.md`, a heading of its own, `## <ID>, from slice
+  <NNN>'s planning` (`## From slice <NNN>'s planning` for a ruling with no card). Under it, the
+  ruling with its date, what is quoted of a card, and the citations.
 - **Planned, running or not filed yet**: a planned or running slice reads neither file again,
   and a slice not filed yet has no folder. The ruling is not carried out as ruled, and it comes
   back as an ask, as below.
 
-**An environment change the run needs** — a secret, a tool, a port — is committed in the
-repository whose environment runs the slice and pushed to its default branch now, before the loop
-runs, where the grants pre-approve that push; where they do not, the push comes back as an ask,
-as below. Pilot makes the run's environment from that branch (pilot.md § A turn's end is the
-run's end), so a change left unpushed never reaches the run, and restarting this environment is
-never the route, nor an action that asks the operator for one.
+**An environment change the run needs** — a secret, a tool, a service, a checkout, a port — is
+committed in the repository whose environment runs the slice, once `kc env check` passes its
+`config.yaml`, and pushed to its default branch now, before the loop runs, where the grants
+pre-approve that push; where they do not, the push comes back as an ask, as below. Pilot makes the
+run's environment from that branch (pilot.md § A turn's end is the run's end), so a change left
+unpushed never reaches the run. One that brings a tool, a service, a secret or a checkout is
+needed here too, so once it is pushed this turn ends on [the restart](#the-restart), not on the
+loop's launch.
 
 By what the document asked:
 
@@ -210,7 +229,8 @@ By what the document asked:
     the turn ends saying so.
 - **The loop's questions or review.** The rulings alone; the rerun's fix pass applies them to
   the phases and `verification.json` (plan-loop.md).
-- **An action, done.** Nothing to write: the step that raised it runs again.
+- **An action, done.** Nothing to write: the step that raised it runs again, a restart's
+  [below](#the-restart).
 - **The error's decision.** Retry reruns; change the plan lands as a ruling does. Stop here lands
   as a ruling too, and planning stays stopped where it stood, resumable by a later
   `/dev:plan-slice` of the slice; the turn ends.
@@ -218,20 +238,58 @@ By what the document asked:
   quoting its `to`. Where the plan cannot go on without it, planning stops as stop here leaves
   it.
 
-Then launch the loop, or rerun it, and wait. What could not be carried out as ruled becomes a
-store of asks, rendered and registered, and the turn ends on it instead.
+Then launch the loop, or rerun it, and wait, unless this environment owes a restart. What could
+not be carried out as ruled becomes a store of asks, rendered and registered, and the turn ends on
+it instead, a restart owed being one more ask of that store.
+
+### The restart
+
+A config change reaches a running environment only at a restart, and the plan loop runs in this
+one: its roles use what the change brings, and its check at GO bails on a tool, a service or a
+secret the pod lacks, after the whole plan is written. A restart ends every session in the pod, so
+you never run it. It is an `action` for the operator or Pilot, put before the loop is launched:
+
+- **Its heading**: `Restart <repo>'s planning environment for <what the change brings>`.
+- **Its body**: the environment, by the id `KUBECODER_ENVIRONMENT_ID` holds; how it is done, from
+  outside or with `kc env restart` in a shell of it; that Done is given once the environment runs
+  again and its setup has ended, since the planning goes on at that answer; what the pushed change
+  adds and what planning needs it for; and that a restart ends every session there and keeps
+  `/work` and this conversation.
+- **Its check**: the facts the restart brings, one for each thing the change adds: `env <NAME>` for
+  a secret, `kc env describe lists <name>` for a tool or a service, `<path> is cloned` for a
+  checkout.
+
+Commit everything the turn wrote before it ends. The continuation that reads the action done looks
+at each fact of the check itself: a tool among `kc env describe`'s sections, a service among its
+services, a checkout by its folder, and a secret by its variable's name (`env | cut -d= -f1`) or
+its file's path, never a value. With all of them there, prove a seed that waited for one
+([below](#a-repository-the-slice-creates)) and launch the loop. With one missing, launch nothing:
+the restart is asked again, in a new document that says what was found.
 
 ### A repository the slice creates
 
 Created before the loop runs, with a manifest in it: the plan loop's dry run clones every
 `github:` target, and one without a `.kubecoder/project.yaml` has no gate. Build its first commit
 locally in `/work/scratch/<Repo>` (`git init -b main`): the README and a seed
-`.kubecoder/project.yaml` whose `test` needs no file in the repo — for a deploy repo, a
-`helm template` of the pinned upstream chart. Prove the seed with `kc project test` from that
-directory, commit, and push with `gh repo create <owner>/<repo> --private --source . --push`, not
-`--add-readme`, which writes a README-only first commit on GitHub. Leave the clone clean, for the
-driver adopts it, and record the seed and its commit in `## Requirements / rulings`: the phase
-that builds the repo replaces it with the real manifest.
+`.kubecoder/project.yaml` whose `test` needs no file in the repo. For a deploy repo that is a read
+of the pinned upstream chart, by the chart's `type`:
+
+- **an application chart**: `helm template <name> <chart> --repo <url> --version <pin>`;
+- **a library chart**, which helm refuses to template: `helm show chart <chart> --repo <url>
+  --version <pin>`, which proves that the pinned version is there and reads as a chart.
+
+Where helm stops on a repository its own config lists (`no cached repo found`), the statement
+gives it an empty one: `env HELM_REPOSITORY_CONFIG=/tmp/seed-repos.yaml
+HELM_REPOSITORY_CACHE=/tmp/seed-cache helm …`.
+
+Prove the seed with `kc project test` from that directory, commit, and push with `gh repo create
+<owner>/<repo> --private --source . --push`, not `--add-readme`, which writes a README-only first
+commit on GitHub. A seed whose tool this environment does not run yet is pushed unproven, since
+the restart that brings the tool also clones the repo where the config lists it. It is proved
+after [the restart](#the-restart), before the loop is launched, and one that goes red then is
+fixed and pushed first. Leave the clone clean, for the driver adopts it, and record the seed and
+its commit in `## Requirements / rulings`: the phase that builds the repo replaces it with the
+real manifest.
 
 ## The promotion
 
@@ -263,7 +321,18 @@ At exit 0, in this order:
    either way: where the plan does not carry its ask, it flips to `Won't Do` with a comment
    quoting why — the ruling, or the premise the grounding found false — as the convention flips
    an absorbed task whose requirement planning rules out.
-6. End the turn, its last message the plan's path and its phases, counted.
+6. End the turn, its last message the plan's path and its phases, counted: one line, whole and on
+   its own.
+
+   **A planning that registered no document in any of its turns adds one paragraph**, so one whose
+   `asks/` holds none: nothing else shows Pilot what the plan left out, and Pilot checks it against
+   its plan notes. The paragraph stands under the line, after a blank one, and closes the message.
+   It names each thing `plan.md`'s `## Not in scope` cuts, and each part of a requirement the plan
+   took from another slice or gave to one, that slice by its number and what it builds; the
+   `Grounding:` lines of `## Requirements / rulings` hold those moves. Each comes with its ground
+   in a clause: the passage of the record or the operator's words that rule it. Read them off
+   `plan.md` as it stands now, and write under `/dev:writing`. Where the plan cut nothing and moved
+   nothing, the paragraph is one sentence saying so.
 
 ## The clarification
 
@@ -289,7 +358,8 @@ step it stood at again.
   ends, else where the stage stands with the path of each document the turn registered or
   printed (pilot.md § The turns). Nothing comes before it in that message: no retelling of a
   document, no summary of the work, no finding, no offer and no question — an ask is a document,
-  and a finding is the close-out's.
+  and a finding is the close-out's. The one paragraph that may follow it is
+  [the promotion](#the-promotion)'s, step 6.
 - **The loop outlives this session.** A later session meets the `plan.lock` refusal while the
   loop lives, and waits on it. `plan_loop.py stop <slice>` interrupts it as Ctrl-C would. A loop
   is dead only when `plan_log.txt` has gone quiet, never on `ps`, which sees only this pod.

@@ -17,12 +17,16 @@ rendering, registering, the operator's answers, the plan loop — is the stage's
 
 ## What you do
 
-1. **Absorb the slice.** `slice.md` and every attachment in the folder. Its numbered
-   requirements are the authoritative statement of intent, and deliberately thin. Then the
-   tracker, through the host convention (`${CLAUDE_PLUGIN_ROOT}/docs/project-contract.md` §3;
-   load it before the first tracker call): the open cards that link to the slice's card
-   (`slice.md`'s `issue:`) or mention it, by its id or the slice's number. Each is input as `slice.md` is, its ask in its card's
-   words with the card it came from.
+1. **Absorb the slice.** `slice.md` and every attachment in the folder. Its numbered requirements
+   are the authoritative statement of intent, and deliberately thin. It quotes the operator's words
+   and the requirements, and cites the rest of the record by file and quoted line: a card's
+   diagnosis, triage's research, the ask behind another slice's ruling. Open a citation where a
+   requirement, or your grounding of one, needs its words, at the line
+   (`${CLAUDE_PLUGIN_ROOT}/docs/spec-tree.md` § Citing a line). Then the tracker, through the host
+   convention (`${CLAUDE_PLUGIN_ROOT}/docs/project-contract.md` §3; load it before the first
+   tracker call): the open cards that link to the slice's card (`slice.md`'s `issue:`) or mention
+   it, by its id or the slice's number. Each is input as `slice.md` is, its ask in its card's words
+   with the card it came from.
 2. **Ground it.** Every claim and citation the slice and those cards carry is unverified input,
    a pinned requirement included: triage read no code, and what a card cites rots between filing
    and planning. Each requirement is checked for what it rests on — does the thing it cites still
@@ -34,16 +38,24 @@ rendering, registering, the operator's answers, the plan loop — is the stage's
    is read-only and reports per requirement. A premise that no longer holds is corrected by the
    facts — what it holds, what is true, what that changes — and the correction opens the
    document (step 6); about a fifth of a backlog slice goes that way. Beyond that, ground only
-   load-bearing uncertainty, and read no code range that the plan-writer will read again. Two
-   premises are grounded like any other,
-   because a slice is most often built on them without evidence:
+   load-bearing uncertainty, and read no code range that the plan-writer will read again. Three
+   premises are grounded like any other, because a slice is most often built on them without
+   evidence:
    - **a policy or a principle** ("our testing doc says…") rests on the thing having caused harm.
      The check, over git history, completed slices' reviews and the relevant docs, asks only
      whether it caused a concrete, dated defect. A null result is a finding, and closing the
      measured gap is an alternative beside the slice as filed;
    - **a real but rare bug** rests on exposure: how often it can fire and how long the damage
      survives, measured before the fix is sized. One grep and one file read have turned a
-     wire-change phase into a won't-fix.
+     wire-change phase into a won't-fix;
+   - **an exact comparison of a model's output in a check**, such as a golden file or a field held
+     to one wording, rests on that output coming out the same every run. Whoever calls for the
+     comparison, a requirement, the design record or your own approach, run each case a few dozen
+     times first, and count for each field how often the runs differ from one another and from
+     what the check holds them to. Where the slice is what writes the prompt, a throwaway one
+     under `/work/scratch/`, with the model and the output's shape the design names, gives the
+     first rates. A slice that measured none stopped its run three times on the same question,
+     field by field, and a rate ruled on as one in fifty was one in eight.
 
    A premise a command settles is checked before it is asked. A grounding that the environment
    lacks an access — a credential, a tool, a service — cites what it checked: `kc env describe`,
@@ -86,6 +98,12 @@ rendering, registering, the operator's answers, the plan loop — is the stage's
      which is the plan-writer's call (`${CLAUDE_PLUGIN_ROOT}/docs/plan-template.md`). Where the
      doc plan does not name the surface, whether the doc phase or a phase of the plan writes it
      is an ask.
+   - The variances measured for an exact comparison of a model's output (step 2) are one ask for
+     all its cases and fields, put even where the record calls for the comparison: the rate of
+     each, how often the check would be red at those rates, and what you recommend it compares.
+     The recommendation covers every field the model words, the ones that came out steady too,
+     since a few dozen runs miss a rare difference. Where nothing could be run, the ask says so
+     and what was missing.
    - A slice whose shape is wrong is a decision: split it, kick an item back to the backlog, or
      pull in an obviously adjacent backlog slice. One that arrives for a finding against the
      workflow itself is a decision to cancel it, since `/dev:triage`'s routing owns that class.
@@ -102,8 +120,9 @@ rendering, registering, the operator's answers, the plan loop — is the stage's
 4. **Write `grounding.md`** in the folder, for any later agent pointed at it: a sub-agent
    answering Pilot's question about the slice, the one carrying the answers into the plan. What
    you read, what you checked and what you found, each claim with its evidence or marked
-   unverified, every citation a path and a quoted line: a fragment on one physical line, and a
-   code line holding double quotes in a backtick span, never a backslash-escaped string
+   unverified, every citation a path and a quoted line: a sentence whole, even where it wraps
+   in its source, and a code line holding double quotes in a backtick span, never a
+   backslash-escaped string
    (`${CLAUDE_PLUGIN_ROOT}/docs/spec-tree.md` § Citing a line); the cards routed to the slice,
    by id and ask; your readings, a sentence each; the approach in short; the size, the phases it
    comes to and the repos it touches. The evidence lives here and nowhere else in what

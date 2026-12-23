@@ -58,7 +58,13 @@ has it (read lazily, only for such a name), and several owners ask for the repo 
 environment's repos sit side by side, the layout `../` Targets already assume. The component
 set is re-read at every plan parse, so a component a phase registers — declared by a `Creates:`
 line under its `Target:` ([plan-template.md](plan-template.md)) — is a valid target from the
-moment the creating phase merges, and may be named before that on the declaration's word.
+moment the creating phase merges, and may be named before that on the declaration's word. A
+declared name that another repo already has fails the dry run (plan-template.md, the rule after
+`Creates:`). The run's own plan check, before every phase, goes on where the name is the invoking
+repo's by the time the phase runs: that repo has the component, or a phase that runs first creates
+it there. Elsewhere it stops on the plan as it does for a Target that does not resolve, before the
+phase lands in a sibling: one case is a creating phase that merged and never registered the
+component, whose name a sibling has.
 
 **A sibling path config.yaml declares but the pod has not cloned is not a plan problem.** A repo
 added to `.kubecoder/config.yaml` while the environment runs is cloned at the next pod start, and
@@ -410,6 +416,25 @@ review, not a cost. Then:
   container lost is no measurement (`not_run`, `unrunnable`, `oom_killed`), never an older red. The
   sentences say, for each of these commands, how many of its two runs on the tree went red, how it
   fared on the base, and whose red that makes it.
+
+  **A test command's red on the base is `red` only where it is the gate's red too** (AIWF-340). The
+  driver holds the base's whole run against what the runs on the tree show of their tests: the
+  `DEV_FAILED_TESTS` list, which the base's run is asked for as well, and for a project that lists
+  none what its runner prints, read as the suites' `test_counts` are (pytest, Playwright, vitest,
+  `go test`, `node --test`). Two outcomes come of it that are not the gate's red:
+
+  - `no_test_ran`: no sign that a test ran there, where the tree's runs have one. The run listed no
+    red, and either its output counts no test of a component that went red on the tree, or it counts
+    none and the list this project's runs leave is missing. It is no measurement.
+  - `other_red`: it went red, and a test that went red on the gate did not there: a flaky test
+    elsewhere in the suite, or a file that could not be collected. The red is the phase's.
+
+  Neither is an older red, so both go to the test-fixer. RecipeImportServer's `golden` suite reads a
+  checkout beside its repo, which the base's worktree has not got, and exits before its first test.
+  Slices 003 and 004 each had a close-out entry that called a new defect older than the phase for
+  it. Where the project lists nothing and its runner's output is not one of those, as Gradle's is
+  not, the exit code alone decides, as it did before. The doc gate's measurement reads its base run
+  the same way, by the lists alone.
 
   **A red gate run keeps what its failing tests left.** Every later run empties a component's
   `test-results/`: the measurement's runs on the tree, then the test-fixer's own. So right after a
@@ -1439,7 +1464,8 @@ the verdict nudge falls back to the same-prompt retry. A session killed by the a
 session-limit window is not an agent outcome: the driver waits out the stated reset and
 redispatches the same round — nothing counted, the active step's clock paused through the wait
 so that it is no time of the step's ([§ The steps Pilot shows](#the-steps-pilot-shows));
-Pilot's halt ends that wait early (below). The
+Pilot's halt ends that wait early (below). One killed by any other usage limit, the weekly one
+above all, halts the run (below). The
 driver asserts its agent definitions resolve before dispatching anything (`kc session
 create-headless --agent` does not validate names).
 
@@ -1461,6 +1487,17 @@ not over. The stop passes the wrap-up's leave-out as an interrupt does, and a re
 stage starts it over. Present at the start, the file refuses the start with exit 7 and nothing
 recorded, so the start after it is the same command. The plan loop looks for it before each pass
 ([plan-loop.md](plan-loop.md)).
+
+**A usage limit no wait covers halts the run too** (AIWF-327;
+[agent-dispatch.md](agent-dispatch.md) § Account usage limits are not an agent outcome). A session
+or a nudge that ends on one exits the run **7** the same way, with no halt file: the stop in `halts`
+names the limit, as the API worded it, and the reset it states. Pilot writes its file from its own
+reading of the quota, which can come later. The weekly limit ended the code-writer of PilotApp slice
+074's P4 first. The driver spent the nudge and two recoveries on it and bailed `blocked`, and the
+stage was sent to diagnose what only the reset could lift. The round is left as an interrupt leaves
+it: a role that reattaches carries on in its session, any other is dispatched afresh, under the
+number the round had, and a doc gate's nudge the limit ended is given back. A resume before the reset
+meets the limit again and halts again, nothing counted.
 
 **The spec repo is pushed after every commit.** The driver pushes the spec repo's base after each
 commit it makes there — a phase's stamp, the close-out report's creation, every commit of the

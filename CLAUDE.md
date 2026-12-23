@@ -72,7 +72,8 @@ kc project lint        # cexec python uv run --with ruff ruff check .
   `.aiworkflowrc` schema and its read), `pilot_progress.py` (a loop's steps as Pilot shows
   them),
   `close_slice.py`, `slice_cards.py` (triage's check that every card a `slice.md` quotes in
-  full matches the dump), `refactor_check.py` (what in a repo owes a refactor: the files
+  full matches the dump), `find_quote.py` (a citation's check: where a quoted line stands in its
+  file, whitespace and line breaks collapsed), `refactor_check.py` (what in a repo owes a refactor: the files
   over its `[refactor]` table's line limit and, with `qlty = true`, the functions over its
   complexity bar and the identical code qlty finds, which preflight refuses planning on and the
   run loop fixes), `refactor_slice.py` (the slice `/dev:refactor` writes for what that check
@@ -121,7 +122,7 @@ Four ideas span the files and explain most design choices:
    loop calls it too). Opus at `xhigh` everywhere via explicit flags, except the always-Sonnet
    agents (`test-agent`, `test-fixer`) which pin `model:` in their own definitions.
 4. **The loops bail, they don't chat:** exit 3 = error, exit 4 = operator question, exit 7 =
-   halted at Pilot's halt file. An exit 4 leaves a document the stage registers with Pilot
+   halted, at Pilot's halt file or an account usage limit. An exit 4 leaves a document the stage registers with Pilot
    (`plugins/dev/docs/pilot.md`). `state.json`, `bailout.json` and the exit code are the entire
    interface to the stage's session — loop stdout never reaches it. What an agent noticed about the work but the loop will not act on has one
    destination — the slice's close-out report (`plugins/dev/docs/close-out.md`), where its

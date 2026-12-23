@@ -3,11 +3,13 @@
 over the slices it has just filed, before it commits, with the run's committed
 raw dump (`<spec-repo>/handovers/triage_YYYY-MM-DD_raw.md`).
 
-Triage copies each card it files into the slice's slice.md. When the copy wrapped
-a card's body in a ``` fence, a fence or a `### B9 — …` heading inside the body
-broke the nesting, and PilotAppSpecs slice 023 lost most of one card and all of
-another without anyone noticing. The tool has no tracker access, so the dump is
-the reference: "whole" means the slice's copy matches the dump's.
+A slice.md may quote in full a card that holds nothing but the operator's words;
+any other card it cites from the dump, by its heading, and that citation is
+find_quote.py's to check. While triage copied every card, a copy that wrapped a
+card's body in a ``` fence broke at a fence or a `### B9 — …` heading inside the
+body, and PilotAppSpecs slice 023 lost most of one card and all of another without
+anyone noticing. The tool has no tracker access, so the dump is the reference:
+"whole" means the slice's copy matches the dump's.
 
 Both files embed a card the same way: a column-0 `### <ID> — <title>` heading
 (an em dash, a single space either side), then the card's whole body — marks,

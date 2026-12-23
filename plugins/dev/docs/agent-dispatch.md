@@ -85,8 +85,9 @@ validation.
   per role against the corpus's 31–34 k, before a promoted server's instructions came back into it.
   Once, as `SPAWN_FLAGS` / `spawn_flags()` in `run_loop.py`.
 - Session output goes to the loop's log file, never stdout (`-v` echoes it) — progress must not
-  land in a calling session's context. The turn's response text is read back (`send`'s
-  `--response-file`) solely to detect the account session-limit notice below; outcomes come only
+  land in a calling session's context. The turn's text is read solely to detect the account's limit
+  notices below and a nudge the harness swallowed: `send`'s `--response-file`, or, for a turn that
+  failed, which `kc` writes no response file for, what it prints after the log. Outcomes come only
   from verdict files.
 
 ## Models — one config, explicit flags, no grading
@@ -161,14 +162,28 @@ over it, and a file that lands over the limit, created or grown, is the run's sp
 knows the limit writes two files where it would have written one, and the run spends no split
 phase on it.
 
-## Account session limits are not an agent outcome
+## Account usage limits are not an agent outcome
 
-A session killed by the API's "You've hit your session limit · resets …" notice surfaces that
-notice as its whole output instead of doing any work. The driver detects it (only when the
-verdict is invalid, so a completed session is never mistaken for one), records a `session_limit`
-history row, sleeps until the stated reset plus a five-minute grace — half an hour when the reset
-does not parse, and never more than twelve hours in one wait — and then **redispatches the same
-round**. No nudge into the same wall, and nothing counted.
+A session the account's usage limit rejects ends its turn failed, on the API's notice, at its start
+or in the middle of its work. The driver looks for the notice only when the verdict is invalid, so a
+completed session is never mistaken for one. No round is counted for one.
+
+- **The session limit is waited out.** At "You've hit your session limit · resets …" the driver
+  records a `session_limit` history row, sleeps until the stated reset plus a five-minute grace —
+  half an hour when the reset does not parse, and never more than twelve hours in one wait — and then
+  **redispatches the same round**.
+- **Any other limit is a halt** (AIWF-327): "You've hit your weekly limit · resets 11am
+  (Europe/Amsterdam)", one of a model's own, "You're out of extra usage". It can hold for days, so the
+  run exits **7**, as at Pilot's halt file ([run-loop.md](run-loop.md) § Protocol invariants), and
+  `wait`'s `halted:` line names the limit and its reset. A nudge that ends on one halts the run the
+  same way. Nothing is nudged and there is no history row: the round is still in flight, and the resume
+  takes it up under its number, in the session that met the limit where its role reattaches
+  ([runner-state.md](runner-state.md)).
+- **The plan loop halts at every limit,** the session limit included, since it has no wait
+  ([plan-loop.md](plan-loop.md)).
+
+"Usage credits are required for this model." is neither: it names no reset, and only the operator can
+lift it, so it stays a bail.
 
 ## Nested delegation
 

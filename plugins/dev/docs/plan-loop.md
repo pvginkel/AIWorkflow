@@ -52,19 +52,28 @@ or cites a scratch clone (below), `missing_tools` — a plan Target's manifest c
 `.kubecoder/config.yaml` declares a service this environment does not run (another Target repo's
 are not read), both checked at GO as
 the run loop checks them at start ([run-loop.md](run-loop.md) § Protocol invariants),
+`missing_secrets` — that same config declares a secret this pod does not have, a variable of
+`secrets:` that is not set or a file of `secretFiles:` that is not there: checked at GO alone, since
+the run's environment is made from the branch that declares it, by name and never by value, and
+held whatever the plan targets unless the rulings waive the host's gates whole,
 `plugin_version` — the installed plugin is not the loop's own version, checked with
 `verification.json`'s keys at startup, before every dispatch and, for the keys, before exit 0;
 [run-loop.md](run-loop.md) § Protocol invariants) · **7** halted: Pilot's halt file was there
 before a pass — the pass in flight finished, `plan_state.json` is current, and the rerun once the
 file is gone takes the next pass under the round it would have had; there at the start, nothing
-ran ([run-loop.md](run-loop.md) § Protocol invariants) · **2** refused before it reads or writes
+ran ([run-loop.md](run-loop.md) § Protocol invariants). Or the account's usage limit ended a pass's
+session or its nudge, the session limit included, which this loop does not wait out: the pass gives
+its round back, and the rerun once the limit has reset runs it again under that number
+([agent-dispatch.md](agent-dispatch.md) § Account usage limits are not an agent outcome) · **2** refused before it reads or writes
 anything: another plan loop holds the slice's `plan.lock`, or its run loop holds `run.lock`; the
 slice has no `slice.md` or no `plan.md`; an agent definition is missing; or the slice folder has
-uncommitted changes ·
+uncommitted changes, other than those a pass left there when a usage limit ended it ·
 **130** interrupted: `plan_loop.py stop <slice-dir>` sends the loop SIGINT, as Ctrl-C, and waits
 for `plan.lock` to go free, as the run loop's `stop` does ([runner-state.md](runner-state.md)).
 Every exit past the refusals is on disk as `plan_state.json`'s `exit`: its code, and for an exit
-4 its `reason` and `document`, for a bail its `reason`, for a halt where it stopped. Every save of
+4 its `reason` and `document`, for a bail its `reason`, for a halt `halted`, where it stopped and at a
+usage limit its reset and notice, with `left`, the files of the slice folder its pass left
+uncommitted, where it left any. Every save of
 `plan_state.json` is kept whole in the slice's run records too ([runner-state.md](runner-state.md)
 § The run records), and each `history` row records what the run loop's does: `started_at`,
 `plugin_version`, `model` and `effort`, and a writer pass's `kind`, `first`, `review-fix` or
@@ -202,6 +211,12 @@ pass goes back once to that writer's session, with the lines. A hit that survive
 and any hit at GO, bails `plan_doc` with the lines. The operator edits them in `plan.md` and
 reruns, and the loop resumes after the pass that wrote them.
 
+**An act the operator owes is worded by the writer.** After every writer pass that completes the
+plan, a criterion marked `owed_after` without the `owed_act` and `owed_how` its action is seeded
+from ([plan-template.md](plan-template.md) § verification.json), or with two acts for one, goes
+back once to that writer's session with what is missing. What survives the nudge is logged and
+never stops the plan.
+
 **The spec repo is pushed after every commit**, as the run loop pushes it
 ([run-loop.md](run-loop.md) § Protocol invariants): after each of the loop's own commits — the
 close-out report's creation, a fold of a sibling's rulings, the seeded actions — and after each
@@ -218,11 +233,15 @@ The loop is the first thing to run on a slice, so it creates the slice's **close
 (its store `close-out.json`) and commits it before its first dispatch, and every dispatch names
 the report and `close_out.py`, the only way to write to it; what the planning agents write there
 is [close-out.md](close-out.md)'s. At exit 0 the loop seeds the report's actions from the plan:
-one entry per push-hold repo, listing the criteria owed after that push, and one per criterion
-owed after anything else. It commits them under the same branch check, and a headline an action
-already carries, live or struck, is not entered again, however often the loop reruns. A seed
-that `close_out.py` refuses is logged and left out, never a failed plan. The loop renders
-nothing: the report is the run's to render ([run-loop.md](run-loop.md)), so a stop leaves no
+one entry per push-hold repo, listing the criteria owed after that push, and one per other act a
+criterion is owed after, in the words the plan-writer gave it
+([plan-template.md](plan-template.md) § verification.json). Each holds the ids of the criteria it
+settles, in its `settles` field. It commits them under the same branch check, and however often
+the loop reruns, an act has one action: a rerun knows a push hold's by its headline and any other
+by a criterion it settles. Where the plan changed since, it brings its own action to the plan's
+words, unless somebody else wrote on it and it settles the same criteria; one struck is not
+entered again. A seed that `close_out.py` refuses is logged and left out, never a failed plan.
+The loop renders nothing: the report is the run's to render ([run-loop.md](run-loop.md)), so a stop leaves no
 rendered file in the folder for the promotion to find untracked. Every dispatch also names the project's
 **change-discipline doc** (`.aiworkflowrc`'s `design_philosophy`) — the same pointer the run
 loop's dispatches carry, so the rules a plan's phases will be held to are in view while the plan

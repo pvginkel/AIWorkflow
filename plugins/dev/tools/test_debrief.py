@@ -277,6 +277,10 @@ def test_the_runs_figures_are_its_phases_rounds_consults_and_durations():
         "Stops: 1 stop for the operator or a fix, 0 halts at Pilot's halt file"]
     assert debrief.run_figures({k: v for k, v in RUN_STATE.items()
                                 if k != "cost"}) == debrief.run_figures(RUN_STATE)
+    halts = [{"at": "before P1"}, {"at": "in the [P1] session", "limit": "x"}]
+    assert debrief.run_figures({**RUN_STATE, "halts": halts})[-1] == (
+        "Stops: 1 stop for the operator or a fix, 1 halt at Pilot's halt "
+        "file, 1 halt at the account's usage limit")
 
 
 def test_a_runs_slice_review_is_a_figure_of_its_own():

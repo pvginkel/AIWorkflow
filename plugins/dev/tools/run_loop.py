@@ -175,9 +175,11 @@ Usage:
 
 Exit codes of run: 0 slice complete · 3 bailed on an error (bailout.json
 written) · 4 bailed with an operator question (bailout.json written) ·
-7 halted: Pilot's halt file (HALT_FILE) was present at a safe point
-(state.json current, the stop in `halts`; --resume carries on once it is
-gone) or at the start (nothing ran) · 2 usage/precondition error ·
+7 halted: Pilot's halt file (HALT_FILE) was present at a safe point, or a
+usage limit other than the session limit ended a session (state.json
+current, the stop in `halts`; --resume carries on once the file is gone or
+the limit has reset), or the file was present at the start (nothing ran) ·
+2 usage/precondition error ·
 130 interrupted · 1 unexpected error.
 `run --detach` exits 0 once the driver started, else with its refusal's code.
 
@@ -775,11 +777,27 @@ DEVLOCK_WORK_EVERY = 5 * 60
 # redispatches the same round.
 SESSION_LIMIT_RE = re.compile(r"you[’']ve hit your session limit", re.IGNORECASE)
 SESSION_LIMIT_RESET_RE = re.compile(
-    r"resets\s+(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?\s*(?P<ampm>[ap]\.?m\.?)"
+    r"resets\s+(?:(?P<month>[a-z]{3})\s+(?P<day>\d{1,2}),?\s+)?"
+    r"(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?\s*(?P<ampm>[ap]\.?m\.?)"
     r"(?:\s*\((?P<zone>[^)]+)\))?", re.IGNORECASE)
+MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep",
+          "oct", "nov", "dec")
 SESSION_LIMIT_GRACE = 300         # the stated reset is approximate: wait past it
 SESSION_LIMIT_FALLBACK = 1800     # no parseable reset: retry in half an hour
 SESSION_LIMIT_MAX_SLEEP = 12 * 3600   # no single wait may exceed this
+
+# Every other rejection over the account's usage: the weekly limit, a model's
+# own, extra usage or credits run out. It can hold for days, so nothing waits
+# it out: the driver halts (`UsageLimitHalt`, AIWF-327). As the API words them:
+# "You've hit your weekly limit · resets 11am (Europe/Amsterdam)", with the date
+# where the reset is over a day away, "resets Dec 3, 11am"; "You're out of extra
+# usage · resets …".
+USAGE_LIMIT_RE = re.compile(
+    r"you[’']ve (?:hit|reached) your (?!session limit)[^\n]*?\blimit\b"
+    r"|you[’']re out of (?:extra usage|usage credits)\b", re.IGNORECASE)
+# A line of the condensed log `kc session send -v` streams beside its own
+# words: `[3m21s] [rate_limit] rejected`.
+KC_LOG_LINE_RE = re.compile(r"\[\d[\dhms.]*\] \[")
 
 # Pilot's halt (docs/pilot.md § The nudge and the halt): Pilot writes this file
 # into the environment while a usage halt or the project's pause holds, and
@@ -1414,8 +1432,8 @@ def assert_plugin_current(script: str, rerun: str) -> str | None:
 # A key outside it is one this driver does not act on — the agent that wrote
 # it loads a plugin that does.
 VERIFICATION_ITEM_KEYS = frozenset({
-    "id", "area", "description", "owed_after", "verdict", "rationale",
-    "evidence"})
+    "id", "area", "description", "owed_after", "owed_act", "owed_how",
+    "owed_work", "verdict", "rationale", "evidence"})
 
 # The verdicts a criterion takes, in the order the check's log counts them.
 # `pass` and `fail` each rest on a rationale and evidence; `owed` is a
@@ -1953,7 +1971,71 @@ class OwnCommit(NamedTuple):
 def session_limit_notice(result) -> str | None:
     """The API's session-limit notice in a session's final text, or None."""
     text = getattr(result, "result_text", "") or ""
-    return text.strip() if SESSION_LIMIT_RE.search(text) else None
+    if SESSION_LIMIT_RE.search(text):
+        return text.strip()
+    last = failed_on(result)
+    return last if SESSION_LIMIT_RE.match(last) else None
+
+
+def failed_on(result) -> str:
+    """What a failed turn ended on: the last paragraph of its text, since a
+    turn that answered before it failed has those answers above it. Empty for
+    a turn that did not fail."""
+    text = (getattr(result, "error_text", "") or "").strip()
+    return re.split(r"\n\s*\n", text)[-1].strip()
+
+
+def usage_limit_notice(result) -> str | None:
+    """The API's notice of any other usage limit (USAGE_LIMIT_RE) where a
+    session ended on it, or None. Only a failed turn ends on one, so a session
+    that quotes it is none."""
+    last = failed_on(result)
+    return last if USAGE_LIMIT_RE.match(last) else None
+
+
+class UsageLimitHalt(Halted):
+    """A halt the driver raises itself (AIWF-327): the account's usage limit
+    ended a session, `notice` the API's words. It goes the way of Pilot's
+    halt, with no halt file behind it: Pilot writes that from its own reading
+    of the quota, which can come later. PilotApp slice 074's P4 met the weekly
+    limit first, spent its nudge and its recoveries on it, and bailed
+    `blocked`, an error to diagnose where only time could help. `resets_at` is
+    the reset the notice states, None where it states none that reads."""
+
+    def __init__(self, where: str, notice: str):
+        super().__init__(where)
+        self.notice = " ".join(notice.split())[:200]
+        reset = parse_session_limit_reset(self.notice)
+        self.resets_at = (reset.astimezone().isoformat(timespec="minutes")
+                          if reset else None)
+
+
+def halt_facts(halt: Halted) -> dict:
+    """A halt as its record holds it: `at`, where the loop stood, and at a
+    usage limit `limit`, the API's notice, and `resets_at`."""
+    facts = {"at": halt.where}
+    if isinstance(halt, UsageLimitHalt):
+        facts.update(limit=halt.notice, resets_at=halt.resets_at)
+    return facts
+
+
+def halted_said(facts: dict) -> str:
+    """A halt's record (`halt_facts`) as `wait`'s `halted:` line says it."""
+    where = facts.get("at") or "at a safe point"
+    if not facts.get("limit"):
+        return where
+    resets = (f"resets {facts['resets_at']}" if facts.get("resets_at")
+              else "no reset time read")
+    return f"{where} — the account's usage limit, {resets}: {facts['limit']}"
+
+
+def halt_cause(halt: Halted) -> tuple[str, str]:
+    """Why a loop halted and when it can go on, as its log says them."""
+    if isinstance(halt, UsageLimitHalt):
+        return (f"the account's usage limit ended the session ({halt.notice})",
+                f"once it has reset, {halt.resets_at}" if halt.resets_at
+                else "once it has reset")
+    return f"{HALT_FILE} is present", "once it is gone"
 
 
 def swallowed_nudge(result) -> bool:
@@ -1970,10 +2052,11 @@ def swallowed_nudge(result) -> bool:
 def parse_session_limit_reset(text: str,
                               now: datetime | None = None) -> datetime | None:
     """The moment the limit window reopens, from the notice's stated reset
-    ("resets 10:10pm (Europe/Amsterdam)").
+    ("resets 10:10pm (Europe/Amsterdam)", "resets Dec 3, 11am (…)").
 
-    A 12-hour clock with no date, so a reset that already passed today is
-    tomorrow's. Returns None when the text states no parseable time, or names
+    A 12-hour clock, so without a date a reset that already passed today is
+    tomorrow's. A date has no year: one more than a day past is next year's.
+    Returns None when the text states no parseable time, or names
     a zone this host does not know — the caller then falls back to a short
     fixed wait rather than guessing a wall-clock offset."""
     match = SESSION_LIMIT_RESET_RE.search(text)
@@ -1995,7 +2078,16 @@ def parse_session_limit_reset(text: str,
         hour += 12
     now = now.astimezone(tz) if now else datetime.now(tz)
     reset = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    if reset <= now:
+    if match.group("month"):
+        try:
+            reset = reset.replace(
+                month=MONTHS.index(match.group("month").lower()) + 1,
+                day=int(match.group("day")))
+            if reset < now - timedelta(days=1):
+                reset = reset.replace(year=reset.year + 1)
+        except ValueError:
+            return None
+    elif reset <= now:
         reset += timedelta(days=1)
     return reset
 
@@ -2042,7 +2134,10 @@ HEADING_RE = re.compile(r"^###\s+(.*)$")
 PHASE_RE = re.compile(r"^###\s+P([A-Za-z0-9]+)\s+—\s+(.+?)\s*$")
 DONE_STAMP_RE = re.compile(r"✅\s*DONE\b")
 TARGET_RE = re.compile(r"^\s*\**Target\**\s*:\**\s*`?([^`]+?)`?\s*$")
-CREATES_RE = re.compile(r"^\s*\**Creates\**\s*:\**\s*`?([^`]+?)`?\s*$")
+# One component, or several with commas between them, each perhaps in
+# backticks: they are split out of the whole value (`Phase.resolve_target`).
+CREATES_RE = re.compile(r"^\s*\**Creates\**\s*:\**\s*"
+                        r"(`?[^`,]+`?(?:\s*,\s*`?[^`,]+`?)*),?\s*$")
 REVIEW_RE = re.compile(r"^\s*\**Review\**\s*:\**\s*`?([^`]+?)`?\s*$")
 # Several paths, each perhaps in backticks or quotes: they are split out of
 # the whole value (`Phase.resolve_target`), not captured one by one.
@@ -2065,17 +2160,19 @@ class Phase:
         self.body: list[str] = []
         self.done = bool(DONE_STAMP_RE.search(title))
         self.target: str | None = None
-        self.creates: str | None = None
+        self.creates: list[str] = []
         self.review: str | None = None
         self.never_print: list[str] | None = None
 
     def resolve_target(self) -> None:
         """`Target:` and the optional `Creates:`, `Review:` and `Never
-        print:` — first line of each kind wins, in the same styles a plan
-        writes them. `Creates:` declares that this phase REGISTERS that
-        component in the manifest: the name cannot be in `kc project list`
-        until the phase has run, so resolution and validation are told to
-        expect it rather than calling it a typo. `Review:` names a file in
+        print:`, in the same styles a plan writes them. The first line of
+        each kind wins, but for `Creates:`, where every line counts: a phase
+        that generates a monorepo registers `root`, `backend` and `frontend`
+        at once (AIWF-332). `Creates:` declares that this phase REGISTERS
+        that component in the manifest: the name cannot be in `kc project
+        list` until the phase has run, so resolution and validation are told
+        to expect it rather than calling it a typo. `Review:` names a file in
         the slice folder listing work the phase commits outside its Target —
         clones it commits into and leaves unpushed — whose commits the
         slice review's diff carries (`review_set_pairs`). `Never print:`
@@ -2088,11 +2185,13 @@ class Phase:
                 if match:
                     self.target = match.group(1).strip()
                     continue
-            if self.creates is None:
-                match = CREATES_RE.match(line)
-                if match:
-                    self.creates = match.group(1).strip()
-                    continue
+            match = CREATES_RE.match(line)
+            if match:
+                names = [n.strip().strip("`").strip()
+                         for n in match.group(1).split(",")]
+                self.creates.extend(n for n in dict.fromkeys(names)
+                                    if n and n not in self.creates)
+                continue
             if self.review is None:
                 match = REVIEW_RE.match(line)
                 if match:
@@ -2313,8 +2412,7 @@ def creation_claim(phases: list[Phase],
         # `Creates:` only ever names a component; a repo path either exists
         # (or clones) or it doesn't, and no declaration changes that.
         return None, None
-    claimers = [p for p in phases[:index + 1] if p.creates
-                and p.creates == target]
+    claimers = [p for p in phases[:index + 1] if target in p.creates]
     pending = [p for p in claimers if not p.done]
     if pending:
         return pending[0], None
@@ -2342,7 +2440,7 @@ def manifest_claimer(phases: list[Phase], index: int,
     if root is None:
         return None
     for phase in phases[:index + 1]:
-        if phase.done or phase.creates is None or not phase.target:
+        if phase.done or not phase.creates or not phase.target:
             continue
         if root_of(phase.target) == root:
             return phase
@@ -3248,9 +3346,14 @@ def rerun_mark(row: dict, short: bool = False) -> str | None:
 
 # A red command's outcome on the merge base, as the measurement of a red
 # phase gate records it (`RunLoop._base_run`) and its log and narration name
-# it: kc's three, and four that are no measurement of the suite at all.
+# it: kc's three; a red there that is not the tree's (`red_on_base`), on other
+# tests or before a test ran; and four that are no measurement of the suite at
+# all, as a red that ran no test is none. So `red` alone says that the tree's
+# red is the base's too.
 BASE_OUTCOME_LABELS = {"green": "GREEN", "red": "RED",
                        "nothing_ran": "nothing ran",
+                       "other_red": "RED, on other tests",
+                       "no_test_ran": "RED with no test run, no measurement",
                        "not_run": "not run",
                        "unrunnable": "unrunnable (tool missing)",
                        "timeout": "timed out",
@@ -3263,6 +3366,10 @@ BASE_OUTCOME_PHRASES = {
     "green": "green on the merge base {sha}",
     "red": "red on the merge base {sha} too",
     "nothing_ran": "ran nothing on the merge base {sha}",
+    "other_red": ("went red on the merge base {sha} on other tests, not on "
+                  "every one that went red here"),
+    "no_test_ran": ("went red on the merge base {sha} without a sign that it "
+                    "ran a test"),
     "not_run": "could not be run on the merge base {sha}",
     "unrunnable": "could not run on the merge base {sha}, a tool missing",
     "timeout": "timed out on the merge base {sha}",
@@ -3277,9 +3384,9 @@ def measurement_sentence(cmd: str, regate: str | None, base: str | None,
     of its two runs on the tree — the gate and its re-gate — went red, how
     it fared on the merge base (`base`, None for a check that has no run
     there: the spec check, the migration check), and whose red that makes
-    it. Red on the base as well is older than the phase; green there is
-    the phase's, a red the re-gate passed included — a red that passes
-    once more is no measurement."""
+    it. Red on the base as well is older than the phase; green there, or
+    red on other tests, is the phase's, a red the re-gate passed included —
+    a red that passes once more is no measurement."""
     runs = 2 if regate == "red" else 1
     tree = (f"`{cmd}` went red in {runs} of 2 runs on the tree (the gate and "
             "its re-gate)")
@@ -3299,6 +3406,8 @@ def measurement_sentence(cmd: str, regate: str | None, base: str | None,
     if base == "green":
         return (f"{tree} and {said}: the phase's red until a measurement of "
                 "the failing tests alone shows otherwise.")
+    if base == "other_red":
+        return f"{tree} and {said}: the phase's red."
     return f"{tree} and {said}: the phase's red, with no base run to weigh it."
 
 
@@ -3384,6 +3493,75 @@ def red_tests(cmd: str, gate_log: Path | None, whose: str = "the gate's run"
         why = (f"{len(names)} tests went red, over the cap of "
                f"{RERUN_TESTS_CAP}")
     return path, names or [], why
+
+
+class TreeRun(NamedTuple):
+    """What the runs of a red `kc project test` on the tree show of its tests
+    (`tree_run`), for its whole run on the base to be held against
+    (`red_on_base`)."""
+
+    listed: list[str] | None = None        # the list the red run left
+    named: frozenset[str] = frozenset()    # the reds its runner's summary names
+    counted: frozenset[str] = frozenset()  # the components it counted tests of
+    ran: bool = False     # whether the red run itself shows a test that ran
+    lists: bool = False   # whether any of the runs left a list
+
+
+def tree_run(cmd: str, logs: Sequence[Path | None],
+             counts: Sequence[list[dict]] = (),
+             named: Iterable[str] = ()) -> TreeRun:
+    """What the tree's runs of `cmd` show of its tests: the red run first,
+    then its second one, each logged in `logs` and with what its output
+    counted in `counts` (`_test_counts`), and the tests the red run's
+    summary `named` (`tests_named`). `counted` is the components the red run
+    counted red tests of. A red run that counted none has its components from
+    both: it may have broken before its first test, where the second did
+    not."""
+    component = (gate_cmd_key(cmd.split()) or (None, ""))[0]
+    lists = [read_failed_tests(failed_tests_path(log, component))
+             if log else None for log in logs]
+    listed, named = lists[0] if lists else None, frozenset(named)
+    first = [c for c in (counts[0] if counts else ()) if c["tests"]]
+    counted = ([c for c in first if not c["passed"]]
+               or [c for run in counts for c in run if c["tests"]])
+    return TreeRun(listed, named,
+                   frozenset(c["component"] for c in counted),
+                   bool(listed or named or first),
+                   any(names is not None for names in lists))
+
+
+def red_on_base(tree: TreeRun, listed: list[str] | None,
+                named: Iterable[str], counted: Iterable[str]) -> str:
+    """What a red whole run on the base says of the tree's red, by the list
+    it left, the tests its runner's summary names and the components it
+    counted tests of (AIWF-340).
+
+    `no_test_ran` is a run with no sign of a test where the tree's runs have
+    one, so it measured nothing: it listed no red, and it either counted no
+    test of a component whose tests the tree's count, or neither counted one
+    nor left the list this project's runs leave. RecipeImportServer's golden
+    suite reads a checkout beside its repo, which the base's worktree has not
+    got, and exits before its first test. That red was called older than the
+    phase twice, over a defect of the phase's.
+
+    `other_red` is a red on other tests: one that went red on the tree did
+    not there, by the two lists, or by the two summaries where a run left no
+    list. Two whole runs go red on different tests often enough: 5 of 36 in
+    PilotApp.
+
+    `red` is the same red, or one that nothing here tells apart, as in a
+    project that lists no tests and whose runner's summary is not one the
+    labeller reads."""
+    named, counted = frozenset(named), frozenset(counted)
+    if not listed and (tree.counted - counted or (
+            tree.lists and listed is None and not counted)):
+        return "no_test_ran"
+    for ours, theirs in ((tree.listed, listed),
+                         (tree.named or None, named or None)):
+        if ours is not None and theirs is not None:
+            same = set(ours) <= set(theirs) if ours else not theirs
+            return "red" if same else "other_red"
+    return "other_red" if (listed or counted) and not tree.ran else "red"
 
 
 def rerun_reds(cmd: str, outcome: str | None, log_path: Path,
@@ -3644,6 +3822,7 @@ def doc_measurement_text(m: dict, selection: dict) -> str:
                 f"{BASE_OUTCOME_LABELS.get(m['regate'], m['regate'])} on the "
                 f"tree, {BASE_OUTCOME_LABELS.get(base, base)} {there}. "
                 + {"red": "The red is older than the commits since.",
+                   "other_red": "The red is the commits' since.",
                    "green": "The red is the commits' since."}.get(
                        base, "Nothing there weighs it: take it as the "
                              "commits' since.")]
@@ -3719,13 +3898,16 @@ def handover_text(handovers) -> str:
 
 class SessionResult:
     """The bits of a driven turn the driver consumes downstream: the claude
-    sessionId (for --resume across rounds and the transcript locator) and the
-    turn's final response text (read ONLY by session_limit_notice — outcomes
-    always come from verdict files)."""
+    sessionId (for --resume across rounds and the transcript locator), the
+    turn's final response text, and `error_text`, the text of a turn that
+    failed, which kc writes no response file for and prints as an error. The
+    texts are read ONLY for a limit's notice and a swallowed nudge: outcomes
+    always come from verdict files."""
 
     def __init__(self) -> None:
         self.session_id: str | None = None
         self.result_text: str = ""
+        self.error_text: str = ""
         self.is_error: bool = False
 
 
@@ -3978,11 +4160,25 @@ def run_kc_session(
         if on_session:
             on_session(sid)
 
+    # kc's own words, after the last line of the condensed log: a failed
+    # turn's text.
+    said: list[str] = []
+
+    def listen(line: str) -> None:
+        if KC_LOG_LINE_RE.match(line):
+            said.clear()
+        else:
+            said.append(line)
+        if progress:
+            progress(line)
+
     try:
         returncode, response_text = _kc_send(
-            session_name, prompt, Path(cwd), timeout, progress,
+            session_name, prompt, Path(cwd), timeout, listen,
             tick=poll_session_id)
         result.result_text = response_text
+        if returncode != 0:
+            result.error_text = "\n".join(said).strip()
         # The post-send read is the final word — an engine that re-minted the
         # conversation mid-turn ends on an id nobody has been told about yet.
         final = _kc_session_id(session_name, Path(cwd))
@@ -5489,6 +5685,19 @@ def _test_counts(log_path: Path, start: int = 0, end: int | None = None,
         return None
 
 
+def tests_named(log_path: Path, start: int = 0) -> set[str]:
+    """The tests that went red, one that passed on a retry included, by the
+    runner's own summary in a `kc project test`'s output, from byte `start`
+    of `log_path` on (`labeller_tools.parse_test_summaries`). Empty where the
+    summary names none, where no runner's is there, and where the reading
+    fails at all: it never fails the run."""
+    try:
+        return {f["test"] for s in labeller_tools.parse_test_summaries(
+                    _log_from(log_path, start) or "") for f in s.failures}
+    except Exception:
+        return set()
+
+
 def _file_sig(path: Path) -> tuple[int, int, int] | None:
     """A regular file's (mtime_ns, size, inode), None where there is none —
     what the sweep compares across a command to tell a file it wrote from
@@ -6049,6 +6258,8 @@ class RunLoop:
         # (AIWF-238); and the components' directories those are read from,
         # listed at its first `kc project test` (`_gate_test_dirs`).
         self._gate_counts: dict[str, list[dict]] = {}
+        # and the tests each red one's summary names, for its measurement
+        self._gate_named: dict[str, set[str]] = {}
         self._gate_kept: dict[str, list[str]] = {}
         self._gate_dirs: dict[str, Path] | None = None
 
@@ -7235,10 +7446,11 @@ class RunLoop:
         """(the repo roots the pending phases' Targets resolve to, sorted and
         unique, errors, not cloned). An error is a pending phase whose Target
         does not resolve — unless the plan says a phase creates it and that
-        phase has not run yet, which is no error and no root. A Target the
-        environment declares and has not cloned (TargetNotCloned) is no plan
-        error either: it goes in the third list, in the same `phase P<id>:`
-        form, for `_load_plan` to stop on."""
+        phase has not run yet, which is no error and no root — or would land
+        in the wrong repo (`_pending_root`). A Target the environment declares
+        and has not cloned (TargetNotCloned) is no plan error either: it goes
+        in the third list, in the same `phase P<id>:` form, for `_load_plan`
+        to stop on."""
         roots: set[str] = set()
         errors = []
         not_cloned = []
@@ -7246,17 +7458,47 @@ class RunLoop:
             if phase.done or not phase.target:
                 continue
             try:
-                roots.add(str(self._resolve_target(
-                    phase.target, creates=phase.creates).git_root))
-                continue
+                root = self._pending_root(phases, index)
             except ValueError as e:
-                why, missing = str(e), isinstance(e, TargetNotCloned)
+                (not_cloned if isinstance(e, TargetNotCloned)
+                 else errors).append(f"phase P{phase.id}: {e}")
+                continue
+            if root is not None:
+                roots.add(str(root))
+        return sorted(roots), errors, not_cloned
+
+    def _pending_root(self, phases: list[Phase], index: int) -> Path | None:
+        """The repo root pending phase `index`'s Target resolves to as the
+        plan stands, None for a component a phase has still to create.
+        Raises ValueError, a fix-it message, for one that does not resolve.
+
+        A name the plan declares and another repo already has
+        (`_creates_clash`) fails every dry run. The run goes on where the
+        name is the invoking repo's by the time the phase runs, since that
+        repo's component shadows any sibling's: it has the name already, as
+        the Target of a fix phase the driver appends may, or a phase that
+        runs first, this one or an earlier, creates it there. Anywhere else
+        the phase would land in a sibling, and the run stops: a phase stamped
+        done whose component never appeared here is one such (AIWF-332)."""
+        clash = self._creates_clash(phases, index)
+        if clash is not None:
+            claimer, home, having = clash
+            here = self.repo_root.resolve()
+            if having == [here] or (home == here and not claimer.done
+                                    and claimer in phases[:index + 1]):
+                return self.repo_root
+            raise ValueError(self._clash_problem(phases[index], *clash))
+        phase = phases[index]
+        try:
+            return self._resolve_target(
+                phase.target or "", creates=phase.creates).git_root
+        except ValueError:
             creator, false_claim = creation_claim(phases, index)
             if creator is not None:
-                continue
-            (not_cloned if missing else errors).append(
-                f"phase P{phase.id}: {false_claim or why}")
-        return sorted(roots), errors, not_cloned
+                return None
+            if false_claim:
+                raise ValueError(false_claim) from None
+            raise
 
     def _tool_roots(self) -> list[Path]:
         """The repos whose tools the run needs: each pending phase's Target
@@ -7270,14 +7512,15 @@ class RunLoop:
         except OSError:
             phases = []
         roots: list[Path] = []
-        for phase in phases:
+        for index, phase in enumerate(phases):
             if phase.done or not phase.target:
                 continue
             try:
-                roots.append(self._resolve_target(
-                    phase.target, creates=phase.creates).git_root)
+                root = self._pending_root(phases, index)
             except ValueError:
                 continue
+            if root is not None:
+                roots.append(root)
         state = self.state or _read_json(self.state_path)
         bases = state.get("bases") if isinstance(state, dict) else None
         roots.extend(Path(key) for key in sorted(bases or {})
@@ -7767,7 +8010,95 @@ class RunLoop:
             self._sibling_owners = owners
         return self._sibling_owners
 
-    def _resolve_target(self, target: str, creates: str | None = None,
+    def _creating_repo(self, phases: list[Phase], index: int) -> Path | None:
+        """The repo phase `index` registers its `Creates:` components in: the
+        one its Target will resolve to when it runs, resolved here with
+        nothing cloned or checked, so a done phase's is told as well. None
+        for a Target that names no one repo."""
+        phase = phases[index]
+        target = phase.target or ""
+        if github_target.is_github(target):
+            try:
+                return github_target.clone_path(target).resolve()
+            except ValueError:
+                return None
+        if is_repo_path(target):
+            return (self.repo_root / target).resolve()
+        if target in self.project_dirs or target in phase.creates:
+            return self.repo_root.resolve()
+        for earlier in reversed(range(index)):
+            if target in phases[earlier].creates:
+                return self._creating_repo(phases, earlier)
+        owners = self._sibling_component_owners().get(target, [])
+        return owners[0] if len(owners) == 1 else None
+
+    def _creates_clash(self, phases: list[Phase], index: int
+                       ) -> tuple[Phase, Path, list[Path]] | None:
+        """For a phase whose Target is a component the plan declares with
+        `Creates:`, where another repo already has one of that name
+        (AIWF-332): (the declaring phase, the repo it creates it in, the
+        repos that have the name now). None where that repo alone has it, or
+        none does yet. 3DHouse slice 001's P1 was to generate the app and
+        its `root`, and the deploy repo beside it already had a `root`: the
+        dry run resolved three phases of app work there and passed.
+
+        Several siblings with the name are a clash like one. The invoking
+        repo's own component is one too where a phase before this creates
+        its namesake in a sibling, since this phase may mean either. Its
+        `root` never is: a phase that gives a sibling its first manifest
+        declares one (plan-template.md), and `Target: root` is this repo's.
+
+        The declaring phase is, of those up to this one, the last that
+        creates the name in the invoking repo, which shadows the rest, else
+        the last. With none up to this one, it is the first after it, unless
+        the invoking repo has the name itself: it keeps meaning that one."""
+        target = phases[index].target or ""
+        own = target in self.project_dirs
+        if is_repo_path(target) or (own and target == ROOT_COMPONENT):
+            return None
+        claims = [i for i, p in enumerate(phases) if target in p.creates]
+        claims = ([i for i in claims if i <= index]
+                  or ([] if own else claims[:1]))
+        if not claims:
+            return None
+        here = self.repo_root.resolve()
+        homes = [(phases[i], self._creating_repo(phases, i)) for i in claims]
+        claimer, home = next((c for c in reversed(homes) if c[1] == here),
+                             homes[-1])
+        having = ([here] if own
+                  else self._sibling_component_owners().get(target, []))
+        if home is None or all(repo == home for repo in having):
+            return None
+        return claimer, home, having
+
+    def _clash_problem(self, phase: Phase, claimer: Phase, home: Path,
+                       having: list[Path]) -> str:
+        """The plan problem for `phase`'s Target in a `_creates_clash`: both
+        paths, and the Target to write for each repo it could mean. Nearly
+        every repo has a `root`, so a new repo beside one meets this at
+        once."""
+        def spelled(repo: Path) -> str:
+            if repo.parent == self.repo_root.resolve().parent:
+                return f"`Target: ../{repo.name}`"
+            named = claimer.target or ""
+            return f"`Target: {named if is_repo_path(named) else repo}`"
+
+        who = "it" if claimer is phase else f"phase P{claimer.id}"
+        problem = (
+            f"Target `{phase.target}` is already a component of "
+            f"{' and '.join(str(repo) for repo in having)}, and {who} "
+            f"declares `Creates: {phase.target}` in {home}. The name alone "
+            "does not say which repo this phase works in, so write the "
+            "repo's path as its Target: "
+            + " or ".join(dict.fromkeys(map(spelled, [home, *having])))
+            + ". A `Creates:` line stays as it is")
+        if claimer.done and home not in having:
+            problem += (f". P{claimer.id} is stamped ✅ DONE and `kc project "
+                        f"list` in {home} does not know that component: "
+                        "register it in that manifest if a phase needs it")
+        return problem
+
+    def _resolve_target(self, target: str, creates: Sequence[str] = (),
                         held: bool = False) -> ResolvedTarget:
         """A `kc project list` component, a sibling repo path, or a GitHub
         repo (`github:<owner>/<repo>`, cloned into the scratch root by
@@ -7782,15 +8113,15 @@ class RunLoop:
         component from that repo's root; found in several, the plan has to
         say which repo.
 
-        `creates` is the caller's phase's own `Creates:` declaration: a phase
+        `creates` is the caller's phase's own `Creates:` declarations: a phase
         that registers its own target resolves optimistically, because the
         executor registers the component mid-phase and the gate runs after —
-        by then the argv below is right. Only `_run_phase` passes it; every
-        other caller (push holds, dry run, the plan check) stays strict. The
-        optimism is the invoking repo's: a component a phase registers in a
-        sibling is declared on that phase (`Target: ../Repo`, `Creates:`),
-        and the later phases that target it resolve here once it is
-        listed.
+        by then the argv below is right. `_run_phase` and the run's plan
+        check (`_pending_root`) pass it; every other caller (push holds, the
+        dry run) stays strict. The optimism is the invoking repo's: a
+        component a phase registers in a sibling is declared on that phase
+        (`Target: ../Repo`, `Creates:`), and the later phases that target it
+        resolve here once it is listed.
 
         `held` is a `## Push holds` entry's resolution (`_push_holds`, the
         dry run). A run commits to a held repo whether or not a phase
@@ -7800,8 +8131,7 @@ class RunLoop:
         refused for the commits origin lacks once the run has committed
         there, and the hold becomes a plan structure error. A held clone
         that does not exist yet is cloned, as for a Target."""
-        self_created = (creates is not None and creates == target
-                        and not is_repo_path(target))
+        self_created = target in creates and not is_repo_path(target)
         if target in self.project_dirs or self_created:
             return ResolvedTarget(
                 target, "project", self.repo_root,
@@ -7936,7 +8266,9 @@ class RunLoop:
         """One resume-shot at a session that missed part of its protocol;
         returns whether the FIRST send was swallowed. Failures fall through
         to the caller's re-check; a nudge never raises, save the
-        `_assert_current` bail every dispatch takes. `role` is the
+        `_assert_current` bail every dispatch takes and the halt at a usage
+        limit (`UsageLimitHalt`), which no re-check could tell from a session
+        that did not do as asked. `role` is the
         resumed session's, so the resume carries the same spawn flags (a
         differing prefix would miss the cache). Each send runs under
         `timeout`, NUDGE_TIMEOUT unless the caller's nudge is real work: the
@@ -7970,6 +8302,10 @@ class RunLoop:
             except subprocess.TimeoutExpired:
                 self.log(f"{label} nudge timed out")
                 return None
+            limit = usage_limit_notice(result)
+            if limit is not None:
+                raise UsageLimitHalt(f"in a nudge of the {label} session",
+                                     limit)
             return result
 
         with pushing_after(self._push_spec):
@@ -8216,6 +8552,13 @@ class RunLoop:
                 facts = dict(facts, started_at=None)
                 self._wait_out_session_limit(notice, label)
                 continue
+            limit = None if _valid(verdict) else usage_limit_notice(result)
+            if limit is not None:
+                # Any other limit can hold for days: the run halts, and the
+                # in-flight record stays as an interrupt leaves it, so the
+                # resume takes the same round up under the number it banked,
+                # in the session it was in where its role reattaches.
+                raise UsageLimitHalt(f"in the {label} session", limit)
             if _valid(verdict) or not session_id:
                 break
 
@@ -8680,6 +9023,7 @@ class RunLoop:
         projects: list[dict] = []
         runs: list[tuple[str, str]] = []   # (outcome, tail), command by command
         self._gate_counts = {}
+        self._gate_named = {}
         self._gate_kept = {}
         self._gate_dirs = None
         with open(log_path, "w") as log_file:
@@ -9281,7 +9625,9 @@ class RunLoop:
         other command gets any of them.
 
         A `kc project test`'s counts, read from its own output before the
-        inline (`_test_counts`, D7), go into `_gate_counts` by its command.
+        inline (`_test_counts`, D7), go into `_gate_counts` by its command,
+        and the tests a red one's summary names, read after it
+        (`tests_named`), into `_gate_named`.
         A red one's suites leave their evidence — a failed test's
         error-context.md, its screenshot and logs — under each component's
         `test-results/`, which the measurement's runs on the tree and the
@@ -9340,6 +9686,8 @@ class RunLoop:
                                 log_path, start)
         finally:
             _inline_kc_full_output(log_file, log_path, start)
+        if outcome == "red" and key is not None and key[1] == "test":
+            self._gate_named[" ".join(argv)] = tests_named(log_path, start)
         return outcome, tail
 
     def _gate_test_dirs(self, phase_id: str,
@@ -9892,16 +10240,17 @@ class RunLoop:
         """The clause locating the phase's working tree when it is not the
         invoking repo's: a sibling path or a sibling repo's component, or a
         shared repo's worktree — the session itself spawns in the invoking
-        repo, so the prompt must carry the pointer. The worktree's clause
-        names the shared checkout too: the plan lives there, on its base, and
-        the worktree's own copy of the slice tree is not the plan."""
+        repo, so the prompt must carry the pointer. The invoking repo named
+        by its own path is no sibling. The worktree's clause names the shared
+        checkout too: the plan lives there, on its base, and the worktree's
+        own copy of the slice tree is not the plan."""
         work, root = target.work_root, target.git_root
         if work != root:
             base = self._base_branch(root)
             return (f" in the worktree {work} — a linked checkout of {root}; "
                     f"{root}'s own tree stays on {base}, and the plan is "
                     f"edited there, never under {work}/slices")
-        if target.kind == "project" and root == self.repo_root:
+        if Path(root).resolve() == self.repo_root.resolve():
             return ""
         return f" in the sibling repo {root}"
 
@@ -10349,7 +10698,7 @@ class RunLoop:
         target = self._resolve_target(phase.target, creates=phase.creates)
         self._report_scratch_clone(target)
         self._refuse_ungated_github(phase_id, target,
-                                    claimed=phase.creates is not None)
+                                    claimed=bool(phase.creates))
         root = target.git_root
         outputs = self.slice_dir / "phases" / f"P{phase_id}"
         outputs.mkdir(parents=True, exist_ok=True)
@@ -11166,6 +11515,10 @@ class RunLoop:
         phase's tree as it was (`_base_run`). A full run of a gate that ran a
         selection is that selection again, by the red gate's own two files.
 
+        A full run on the base that went red is `red` there only where it is
+        the gate's red as well, by the tests both runs list or name, and never
+        where it ran no test (`red_on_base`, AIWF-340).
+
         Older than the phase is every red command red on the base too and the
         whole gate green on the tree again. Full runs give that green as they
         measure. The failing tests alone never do, on two counts: the rest of
@@ -11192,6 +11545,7 @@ class RunLoop:
         records with its log, its outcomes and when it ran
         (`_keep_measured`)."""
         red = self._red_cmd_list(ps, target)
+        named = self._gate_named
         rerun = {"tree": ps.get("gate_tree"),
                  "projects": copy.deepcopy(self._gate_projects(ps)),
                  "selection": ps.get("gate_selection"),
@@ -11220,10 +11574,17 @@ class RunLoop:
         base_log = outputs / f"measure_r{r}_base.log"
         if full:
             started, t0 = _now_iso(), time.monotonic()
+            ran = (rerun["projects"], self._gate_projects(ps))
+            tree = {cmd: tree_run(
+                        cmd, (gate_log, regate_log),
+                        [[c for p in projects if p.get("cmd") == cmd
+                          for c in p.get("test_counts") or ()]
+                         for projects in ran], named.get(cmd, ()))
+                    for cmd in full if is_test_cmd(cmd.split())}
             with self._gate_clock(phase_id):
                 base = self._base_run(phase_id, target, merge_base,
                                       list(full), base_log,
-                                      selection=rerun["selection"])
+                                      selection=rerun["selection"], tree=tree)
         if base:
             self._keep_measured(phase_id, "merge-base", r, started, t0, base,
                                 base_log, base_sha=merge_base)
@@ -11391,7 +11752,8 @@ class RunLoop:
     def _base_run(self, phase_id: str | None, target: ResolvedTarget,
                   merge_base: str, red: list[str], log_path: Path,
                   lists: dict[str, Path] | None = None,
-                  selection: dict | None = None) -> dict[str, str]:
+                  selection: dict | None = None,
+                  tree: dict[str, TreeRun] | None = None) -> dict[str, str]:
         """Each red `kc project` command in `red` — test or lint, the argv
         the gate ran — run once on `merge_base`, which for a sweep's red
         (`phase_id` None) is the commit before the slice (`_place_sweep_red`):
@@ -11400,7 +11762,11 @@ class RunLoop:
         {command: outcome}, the output in `log_path`; a command in `lists`
         runs on the tests its file there lists alone (`_rerun_listed`), and
         any other test over the gate's `selection`, where it ran one: a path
-        or a named test the base has not got is the project's to skip. The
+        or a named test the base has not got is the project's to skip. A
+        whole run's red is held against what the tree's runs of the command
+        show of its tests, in `tree` (`red_on_base`): it is `red` only where
+        it is the tree's red too, `other_red` where it is on other tests, and
+        `no_test_ran`, which is no measurement, where it ran none. The
         spec check and the migration check are never run there: what they
         check is the phase's diff, so their red is the phase's. Nothing here
         is recorded in `gate_greens` — no later gate runs on the base.
@@ -11438,7 +11804,8 @@ class RunLoop:
                 results = {cmd: self._base_cmd(cmd, path / gate_rel,
                                                merge_base, log_file, log_path,
                                                (lists or {}).get(cmd),
-                                               selection, base)
+                                               selection, base,
+                                               (tree or {}).get(cmd))
                            for cmd in cmds}
             finally:
                 self._remove_worktree(root, path)
@@ -11533,24 +11900,28 @@ class RunLoop:
     def _base_cmd(self, cmd: str, cwd: Path, merge_base: str, log_file,
                   log_path: Path, tests: Path | None = None,
                   selection: dict | None = None,
-                  base: str = "the merge base") -> str:
+                  base: str = "the merge base",
+                  tree: TreeRun | None = None) -> str:
         """One red command's run on `merge_base`, which its log names as
         `base` does (`_base_names`), from `cwd` in its worktree, into the
         base's log: its outcome. Given `tests`, it runs on the tests that
-        file lists alone, and given `selection`, over the gate's
+        file lists alone, and given `selection`, over the gate's; a `kc
+        project test` lists its reds beside that log either way
         (`failed_tests_env`). kc's usage error, a command that cannot start
         (a component the base has not got) and a red that is a missing tool,
         a service killed for memory or a tool container lost
         (`killed_containers`, AIWF-259) are no measurement of the suite
-        (`not_run`, `unrunnable`, `oom_killed`); a timeout is `timeout`."""
+        (`not_run`, `unrunnable`, `oom_killed`); a timeout is `timeout`. Given
+        `tree`, what the tree's runs of the command show of its tests, any
+        other red is the tree's too, one on other tests, or a run of none
+        (`red_on_base`, AIWF-340)."""
         log_file.write(f"=== `{cmd}` from {cwd}, on {base} "
                        f"{merge_base}"
                        + (f", the tests in {tests} alone" if tests else "")
                        + " ===\n")
         log_file.flush()
         start = _file_size(log_path)
-        env = (failed_tests_env(cmd.split(), log_path, tests, selection)
-               if tests or selection else None)
+        env = failed_tests_env(cmd.split(), log_path, tests, selection)
         began = datetime.now(UTC)
         try:
             rc_ = self._base_exec(cmd.split(), cwd, log_file, env)
@@ -11567,7 +11938,17 @@ class RunLoop:
             elif outcome == "red" and killed_containers(began, log_path,
                                                         start):
                 outcome = "oom_killed"
+            printed = _file_size(log_path)
             _inline_kc_full_output(log_file, log_path, start)
+            if outcome == "red" and tree is not None:
+                component = gate_cmd_key(cmd.split())[0]
+                outcome = red_on_base(
+                    tree, read_failed_tests(failed_tests_path(log_path,
+                                                              component)),
+                    tests_named(log_path, start),
+                    [c["component"] for c in _test_counts(
+                        log_path, start, printed, component) or ()
+                     if c["tests"]])
         log_file.write(f"\n=== on {base}: "
                        f"{BASE_OUTCOME_LABELS.get(outcome, outcome)} ===\n\n")
         log_file.flush()
@@ -15519,14 +15900,20 @@ class RunLoop:
             ds["nudges"] += 1
             self._save_state()
             # A fix job, not a reminder: the doc-writer's own timeout.
-            self._nudge(
-                DOC_GATE_NUDGE_PROMPT.format(
-                    round=ds["nudges"], cap=GATE_FIX_CAP, gate_log=log_path,
-                    branch=branch,
-                    measurement=(DOC_MEASUREMENT_LINE.format(text=m["text"])
-                                 if m is not None else "")),
-                self.repo_root, session, "[doc-phase]", "doc-writer",
-                timeout=TIMEOUTS["doc-writer"])
+            try:
+                self._nudge(
+                    DOC_GATE_NUDGE_PROMPT.format(
+                        round=ds["nudges"], cap=GATE_FIX_CAP,
+                        gate_log=log_path, branch=branch,
+                        measurement=(
+                            DOC_MEASUREMENT_LINE.format(text=m["text"])
+                            if m is not None else "")),
+                    self.repo_root, session, "[doc-phase]", "doc-writer",
+                    timeout=TIMEOUTS["doc-writer"])
+            except UsageLimitHalt:
+                ds["nudges"] -= 1   # no fix round: the resume makes it
+                self._save_state()
+                raise
             self._ensure_committed(None, "doc-writer", session,
                                    self.repo_root)
 
@@ -16020,8 +16407,10 @@ class RunLoop:
             regate = ("red" if (ds.get("gate_red") or {}).get("cmd") == cmd
                       else "green")
         if tests is None:
-            base = self._base_run(DOC_GATE, target, sha, [cmd],
-                                  log_of("base"), selection=selection).get(cmd)
+            base = self._base_run(
+                DOC_GATE, target, sha, [cmd], log_of("base"),
+                selection=selection,
+                tree={cmd: tree_run(cmd, (gate_log, regate_log))}).get(cmd)
         m = {"round": r, "red": cmd, "since": selection["since"],
              "base_sha": sha, "tests": tests,
              **({"full_runs": why} if why else {}),
@@ -16684,6 +17073,12 @@ class RunLoop:
             verdict = _read_json(verdict_path)
             valid = isinstance(verdict, dict) and _verdict_valid(role, verdict)
             notice = None if valid else session_limit_notice(result)
+            limit = None if valid else usage_limit_notice(result)
+            if notice is None and limit is not None:
+                # Never a session to reattach to: the resume starts over.
+                self.state["in_flight"] = None
+                self._save_state()
+                raise UsageLimitHalt(f"in the {label} session", limit)
             if notice is None:
                 break
             self.state["in_flight"] = None
@@ -17280,12 +17675,13 @@ class RunLoop:
         except Halted as halt:
             self.devlock.release(self.log)
             self.state.setdefault("halts", []).append(
-                {"at": halt.where, "run_phase": "fixes", "ts": _now_iso()})
+                {**halt_facts(halt), "run_phase": "fixes", "ts": _now_iso()})
             self._save_state()
-            self.log(f"[fixes] HALTED {halt.where}: {HALT_FILE} is present — "
-                     "the same command takes the pass up once it is gone")
-            print(f"Halted {halt.where}: {HALT_FILE} is present — run `fixes` "
-                  "again once it is gone.", file=sys.stderr)
+            cause, lifts = halt_cause(halt)
+            self.log(f"[fixes] HALTED {halt.where}: {cause} — the same command "
+                     f"takes the pass up {lifts}")
+            print(f"Halted {halt.where}: {cause} — run `fixes` again {lifts}.",
+                  file=sys.stderr)
             sys.exit(EXIT_HALTED)
         except FixesSetupFailed as failed:
             self.devlock.release(self.log)
@@ -18524,8 +18920,9 @@ class RunLoop:
                   "will be reattached).", file=sys.stderr)
             sys.exit(130)
         except Halted as halt:
-            # The interrupt's path at a point where nothing is in flight: no
-            # branch restored, `run_phase` left where the resume re-enters.
+            # The interrupt's path, at a point where nothing is in flight or
+            # after a session a usage limit ended: no branch restored,
+            # `run_phase` left where the resume re-enters.
             self.devlock.release(self.log)
             self._halt(halt)
 
@@ -18955,19 +19352,22 @@ class RunLoop:
         sys.exit(4 if bail.question else 3)
 
     def _halt(self, halt: Halted) -> None:
-        """Pilot's halt, met at a safe point: the stop on record in `halts`
-        — where, the stage, when — and exit EXIT_HALTED. Not a bail: no
-        bailout.json, no close-out render, nothing for the report; the run
-        is not over, and `--resume` carries on from the stage it stopped in
-        once the file is gone."""
+        """Pilot's halt, met at a safe point, or the account's usage limit,
+        met by a session (`UsageLimitHalt`): the stop on record in `halts`
+        — where, the limit where it was one, the stage, when — and exit
+        EXIT_HALTED. Not a bail: no bailout.json, no close-out render, nothing
+        for the report; the run is not over, and `--resume` carries on from
+        the stage it stopped in once the file is gone or the limit has
+        reset."""
         self.state.setdefault("halts", []).append(
-            {"at": halt.where, "run_phase": self.state.get("run_phase"),
+            {**halt_facts(halt), "run_phase": self.state.get("run_phase"),
              "ts": _now_iso()})
         self._save_state()
-        self.log(f"HALTED {halt.where}: {HALT_FILE} is present — state.json "
-                 "is current; resume with --resume once it is gone")
-        print(f"Halted {halt.where}: {HALT_FILE} is present — resume with "
-              "--resume once it is gone.", file=sys.stderr)
+        cause, lifts = halt_cause(halt)
+        self.log(f"HALTED {halt.where}: {cause} — state.json is current; "
+                 f"resume with --resume {lifts}")
+        print(f"Halted {halt.where}: {cause} — resume with --resume {lifts}.",
+              file=sys.stderr)
         sys.exit(EXIT_HALTED)
 
     def _summary(self) -> None:
@@ -19504,8 +19904,7 @@ def _ended_lines(code: int, slice_dir: Path) -> list[str]:
     lines = [f"ended: exit {code}"]
     if code == EXIT_HALTED:
         halts = (_read_json(slice_dir / "state.json") or {}).get("halts") or []
-        where = halts[-1].get("at") if halts else None
-        lines.append(f"halted: {where or 'at a safe point'}")
+        lines.append(f"halted: {halted_said(halts[-1] if halts else {})}")
         return lines
     if code not in (3, 4):
         return lines
@@ -19535,8 +19934,7 @@ def _wait_ended(record: dict, slice_dir: Path) -> list[str]:
     bail_path = slice_dir / "bailout.json"
     if code == EXIT_HALTED:
         halts = state.get("halts") or []
-        where = halts[-1].get("at") if halts else None
-        lines.append(f"halted: {where or 'at a safe point'}")
+        lines.append(f"halted: {halted_said(halts[-1] if halts else {})}")
     elif code == 0:
         lines += fixes_lines(state.get("fixes"))
     elif code == 3 and bail_path.is_file():
@@ -19884,6 +20282,12 @@ def cmd_dry_run(loop: RunLoop) -> None:
             print(line)
             continue
         roots[phase.target or ""] = None
+        clash = loop._creates_clash(phases, index)
+        if clash is not None:
+            errors.append(f"phase P{phase.id}: "
+                          + loop._clash_problem(phase, *clash))
+            print(f"{line}\n        target=INVALID")
+            continue
         try:
             target = loop._resolve_target(phase.target or "")
             roots[phase.target or ""] = target.git_root

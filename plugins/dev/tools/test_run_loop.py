@@ -615,6 +615,9 @@ class ScriptedLoop(RunLoop):
         if isinstance(payload, tuple) and payload[0] is TIMED_OUT:
             verdict_path.write_text(json.dumps(payload[1]))
             raise subprocess.TimeoutExpired("kc", timeout)
+        if payload in (SESSION_LIMIT_TEXT, WEEKLY_LIMIT_TEXT):
+            result.error_text = payload   # a failed turn's, and no reply
+            return 1, result
         if isinstance(payload, str):
             result.result_text = payload
             return 1, result
@@ -801,6 +804,9 @@ class SpawningLoop(ScriptedLoop):
             _, returncode, verdict = payload
             verdict_path.write_text(json.dumps(verdict))
             result.result_text = verdict.get("summary") or "verdict written"
+        elif payload in (SESSION_LIMIT_TEXT, WEEKLY_LIMIT_TEXT):
+            result.error_text = payload   # a failed turn's, and no reply
+            returncode = 1
         elif isinstance(payload, str):
             result.result_text = payload
             returncode = 1
@@ -819,6 +825,8 @@ class SpawningLoop(ScriptedLoop):
 
 SESSION_LIMIT_TEXT = ("You've hit your session limit · resets 10:10pm "
                       "(Europe/Amsterdam)")
+WEEKLY_LIMIT_TEXT = ("You've hit your weekly limit · resets 11am "
+                     "(Europe/Amsterdam)")
 TIMED_OUT = object()   # a script step whose session never returns
 EXITED = object()      # a script step whose session returns a chosen rc
 # The CLI's stopped-task recovery answering a resume in the model's place.
@@ -1085,18 +1093,26 @@ def test_parse_plan_phases_ids_and_order():
 
 def test_parse_plan_reads_the_creates_declaration():
     """`Creates:` names a component the phase registers in the manifest —
-    same style tolerance as `Target:`, first line of its kind wins, absent
-    means None."""
+    same style tolerance as `Target:`, absent means none. A phase that
+    generates a monorepo registers several: every line counts, and so does
+    every name on a line with commas (AIWF-332)."""
     text = (
         "# Plan\n\n"
-        "### P1 — Stand it up\n\nTarget: app\n\nCreates: newcomp\n\n"
-        "second thoughts\n\nCreates: ignored\n\n"
+        "### P1 — Stand it up\n\nTarget: app\n\nCreates: root\n"
+        "Creates: backend\n\nprose between\n\nCreates: frontend\n"
+        "Creates: root\n\n"
         "### P2 — Decorated\n\nTarget: app\n\n**Creates:** `othercomp`\n\n"
-        "### P3 — Plain\n\nTarget: app\n"
+        "### P3 — Plain\n\nTarget: app\n\n"
+        "### P4 — One line\n\nTarget: app\n\n"
+        "Creates: root, `backend` , frontend,\n\n"
+        "### P5 — Decorated line\n\nTarget: app\n\n"
+        "**Creates**: `root`, `backend`\n"
     )
     phases, errors = parse_plan(text)
     assert errors == []
-    assert [p.creates for p in phases] == ["newcomp", "othercomp", None]
+    assert [p.creates for p in phases] == [
+        ["root", "backend", "frontend"], ["othercomp"], [],
+        ["root", "backend", "frontend"], ["root", "backend"]]
 
 
 def test_creates_on_a_done_phase_parses_and_is_inert():
@@ -1104,7 +1120,7 @@ def test_creates_on_a_done_phase_parses_and_is_inert():
             "Target: app\n\nCreates: newcomp\n")
     phases, errors = parse_plan(text)
     assert errors == []
-    assert phases[0].done and phases[0].creates == "newcomp"
+    assert phases[0].done and phases[0].creates == ["newcomp"]
 
 
 def test_parse_push_holds_reads_the_section_only():
@@ -5261,7 +5277,7 @@ def test_two_red_components_are_each_measured_on_their_own_list():
             tmp, FIXED, touched, "frontend", split_components, suites={
                 **one_suite([(1, [T_RACE])], component="frontend"),
                 **one_suite([(1, None), (0, [])], component="backend",
-                            whole_base=[(1, None)])})
+                            whole_base=[(1, [])])})
         assert code == 0 and not r.script
         assert [run[:2] for run in r.test_runs[2:6]] == [
             ("frontend", "tree"), ("frontend", "base"), ("backend", "gate"),
@@ -5354,6 +5370,226 @@ def test_a_project_that_reads_neither_variable_is_measured_as_before():
                 "the phase's work, where it went red too: the red is older "
                 "than the phase. No test-fixer ran") \
             in flat(entries_in_full(slice_dir))
+
+
+# -- a whole run on the base that is not the tree's red (AIWF-340) -----------
+#
+# A base run's red exit alone was read as the tree's red. RecipeImportServer's
+# golden suite reads a checkout beside its repo, which the base's worktree has
+# not got: it exited before its first test, and slices 003 and 004 each had an
+# entry in the close-out report calling a fresh defect older than the phase.
+
+def kc_said(component, mark, *lines):
+    """What `kc project test` prints for one component."""
+    said = "".join(f"    {line}\n" for line in lines)
+    return (f"{component}: cexec modern-app uv run pytest    [{mark}]\n{said}"
+            f"full output: /tmp/kc/project/{KC_FULL_NAME}\n")
+
+
+def pytest_red(*names, passed=87):
+    """The end of a pytest run red on `names`."""
+    return (*(f"FAILED {n} - assert 0" for n in names),
+            f"==== {len(names)} failed, {passed} passed in 83.74s ====")
+
+
+GOLDEN_EXIT = ("Exit: /wt/RecipeImportServerSpecs/golden holds no kept card.",
+               "! _pytest.outcomes.Exit: /wt/golden holds no kept card. !")
+NOT_COLLECTED = ("ERROR tests/test_list.py",
+                 "!!!! Interrupted: 1 error during collection !!!!",
+                 "==== 1 error in 0.07s ====")
+
+
+def tree_run_of(*runs, cmd=APP_TEST):
+    """`tree_run` over the tree's runs of `cmd`, each (the list it left, what
+    it printed)."""
+    component = (run_loop.gate_cmd_key(cmd.split()))[0]
+    with tempfile.TemporaryDirectory() as tmp:
+        logs, counts = [], []
+        for n, (names, printed) in enumerate(runs):
+            logs.append(Path(tmp) / f"gate_r{n}.log")
+            logs[-1].write_text(printed)
+            if names is not None:
+                run_loop.failed_tests_path(logs[-1], component).write_text(
+                    "".join(f"{name}\n" for name in names))
+            counts.append(run_loop._test_counts(logs[-1], 0, None, component)
+                          or [])
+        return run_loop.tree_run(cmd, logs, counts,
+                                 run_loop.tests_named(logs[0]))
+
+
+def test_a_red_on_the_base_is_the_trees_only_where_the_tests_say_so():
+    """The base's whole run against the tree's, by the two lists, the two
+    summaries, and whether it ran a test at all; red as ever where the
+    project lists nothing and no summary is there to read."""
+    app, bare = PROJECT, "kc project test"
+    red = kc_said(app, "FAILED", *pytest_red(T_SORT))
+    green = kc_said(app, "  OK  ", "==== 88 passed in 80.1s ====")
+    exits = kc_said(app, "FAILED", *GOLDEN_EXIT)
+    silent = kc_said(app, "FAILED", "BUILD FAILED in 3s")
+
+    def on_base(tree, names, printed, cmd=APP_TEST):
+        component = run_loop.gate_cmd_key(cmd.split())[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "base.log"
+            log.write_text(printed)
+            return run_loop.red_on_base(
+                tree_run_of(*tree, cmd=cmd), names,
+                run_loop.tests_named(log),
+                [c["component"] for c in run_loop._test_counts(
+                    log, 0, None, component) or () if c["tests"]])
+
+    none_ran = kc_said(app, "FAILED", "==== no tests ran in 0.01s ====")
+    two = [(None, kc_said("api", "  OK  ", "==== 9 passed in 1.0s ====")
+            + red), (None, green)]
+    for tree, names, printed, cmd, said in (
+            # a project that lists nothing: by what its runner prints
+            ([(None, red), (None, green)], None, exits, APP_TEST,
+             "no_test_ran"),
+            ([(None, red)], None, none_ran, APP_TEST, "no_test_ran"),
+            ([(None, exits), (None, green)], None, exits, APP_TEST,
+             "no_test_ran"),
+            ([(None, red)], None, kc_said(app, "FAILED", *NOT_COLLECTED),
+             APP_TEST, "other_red"),
+            ([(None, red)], None, kc_said(app, "FAILED", *pytest_red(T_OLD)),
+             APP_TEST, "other_red"),
+            ([(None, red)], None, kc_said(
+                app, "FAILED", *pytest_red(T_OLD, T_SORT)), APP_TEST, "red"),
+            ([(None, exits), (None, green)], None, red, APP_TEST,
+             "other_red"),
+            # nothing it prints is read: the exit code alone, as before
+            ([(None, silent), (None, silent)], None, silent, APP_TEST, "red"),
+            # a project that lists its reds
+            ([([T_SORT], "")], [T_SORT, T_OLD], "", APP_TEST, "red"),
+            ([([T_SORT, T_OLD], "")], [T_OLD], "", APP_TEST, "other_red"),
+            ([([T_SORT], "")], [], "", APP_TEST, "other_red"),
+            ([([], "")], [T_OLD], "", APP_TEST, "other_red"),
+            ([([], "")], [], "", APP_TEST, "red"),
+            ([([T_SORT], "")], None, silent, APP_TEST, "no_test_ran"),
+            ([(None, ""), ([], "")], None, "", APP_TEST, "no_test_ran"),
+            ([([T_SORT], red)], [], none_ran, APP_TEST, "no_test_ran"),
+            # a base from before the project listed any: by what it prints
+            ([([T_SORT], red)], None, red, APP_TEST, "red"),
+            ([([T_SORT], red)], None, kc_said(
+                app, "FAILED", *pytest_red(T_OLD)), APP_TEST, "other_red"),
+            # the bare command: the component that went red has to have run
+            (two, None, kc_said("api", "FAILED", *pytest_red(T_OLD)) + exits,
+             bare, "no_test_ran"),
+            (two, None, kc_said("api", "  OK  ", "==== 9 passed in 1.0s ====")
+             + red, bare, "red")):
+        assert on_base(tree, names, printed, cmd) == said, (names, printed)
+    # a reading that fails is none, and never fails the run
+    def raises(_text):
+        raise ValueError("no summary")
+
+    with tempfile.TemporaryDirectory() as tmp, \
+            patched(run_loop.labeller_tools, parse_test_summaries=raises):
+        log = Path(tmp) / "gate.log"
+        log.write_text(red)
+        assert run_loop.tests_named(log) == set()
+
+
+class PrintingLoop(ListingLoop):
+    """ListingLoop whose test commands print too: `prints` holds the text of
+    each command's runs in order, keyed as `suites` is."""
+
+    def __init__(self, slice_dir, script, prints=None, **kw):
+        super().__init__(slice_dir, script, **kw)
+        self.prints = {key: list(texts)
+                       for key, texts in (prints or {}).items()}
+
+    def _runs(self, where, argv, cwd, log_file, env):
+        rc_ = super()._runs(where, argv, cwd, log_file, env)
+        if rc_ is not None and (
+                texts := self.prints.get(self.test_runs[-1][:2])):
+            log_file.write(texts.pop(0))
+        return rc_
+
+
+def test_a_base_run_of_no_test_or_of_other_tests_calls_no_red_older():
+    """The re-gate green and the base red, as in RecipeImportServer: with the
+    gate's own test red there the phase goes on past an older red; with
+    another, or with none run, the red goes to the test-fixer, the
+    measurement says which it was, and the report has no entry."""
+    component = PROJECT
+    red = kc_said(component, "FAILED", *pytest_red(T_SORT))
+    green = kc_said(component, "  OK  ", "==== 88 passed in 80.1s ====")
+    for printed, names, outcome, label, said in (
+            (red, None, "red", "RED",
+             "red on the merge base base123 too: older than the phase by "
+             "this measurement."),
+            (kc_said(component, "FAILED", *GOLDEN_EXIT), None, "no_test_ran",
+             "RED with no test run, no measurement",
+             "went red on the merge base base123 without a sign that it ran a "
+             "test: the phase's red, with no base run to weigh it."),
+            (kc_said(component, "FAILED", *pytest_red(T_OLD)), None,
+             "other_red", "RED, on other tests",
+             "went red on the merge base base123 on other tests, not on every "
+             "one that went red here: the phase's red."),
+            ("", [T_OLD], "other_red", "RED, on other tests",
+             "on other tests, not on every one that went red here: the "
+             "phase's red.")):
+        # a list over the cap is measured by full runs too, by the two lists
+        many = [f"t{n}" for n in range(run_loop.RERUN_TESTS_CAP + 1)]
+        older = outcome == "red"
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, r, code = listing_run(
+                tmp, [V["exec_done"], V["review_signoff"], *TAIL]
+                if older else FIXED, loop=PrintingLoop,
+                suites=one_suite(
+                    [(1, many if names else None), (0, [] if names else None)],
+                    whole_base=[(1, names)]),
+                prints={} if names else {
+                    (component, "gate"): [red, green],
+                    (component, "whole base"): [printed]})
+            assert code == 0 and not r.script, outcome
+            m = measurement(slice_dir)
+            assert m["base"] == {APP_TEST: outcome}
+            assert m["regate"] == {APP_TEST: "green"}
+            assert m["older"] is older
+            assert said in m["text"]
+            outputs = outputs_of(r)
+            assert f"\n=== on the merge base: {label} ===\n" \
+                in (outputs / "measure_r1_base.log").read_text()
+            assert (f"[P1] on the merge base base123: `{APP_TEST}` {label} ("
+                    in (slice_dir / "log.txt").read_text())
+            # the base's whole run is asked for its list as any test run is
+            [env] = [env for argv, env in r.envs if env and "measure_r1_base_"
+                     in env["DEV_FAILED_TESTS"]]
+            assert env == {"DEV_FAILED_TESTS": str(
+                outputs / f"measure_r1_base_{component}_failed-tests.txt")}
+            entries = flat(entries_in_full(slice_dir))
+            assert ("tests went red on P1's gate and on the merge base alike"
+                    in entries) is older
+            assert len(fixer_rows(slice_dir)) == (0 if older else 1)
+
+
+def test_a_doc_gates_red_the_last_green_tree_has_not_is_the_commits():
+    """The selection's whole run on the last green tree, red there on other
+    tests or before it ran one: never older, and the writer is told."""
+    for names, outcome, said in (
+            ([T_OLD], "other_red",
+             "RED, on other tests on {there}. The red is the commits' "
+             "since."),
+            (None, "no_test_ran",
+             "RED with no test run, no measurement on {there}. Nothing there "
+             "weighs it: take it as the commits' since.")):
+        with tempfile.TemporaryDirectory() as tmp, plain_git():
+            r, repo = selecting_tail(tmp, suites=one_suite(
+                [(1, [T_SORT]), (0, [])], component="frontend",
+                tree=[(1, [T_SORT])], base=[(1, None)],
+                whole_base=[(1, names)]))
+            close_out.init_report(r.slice_dir)
+            edit(repo, "frontend/App.tsx", "app, fixed\n")
+            ds = doc_state(r)
+            prompts = doc_ladder(r, ds)
+            [m] = ds["measurements"]
+            assert (m["regate"], m["base"], m["passed"], m["older"]) \
+                == ("green", outcome, True, False)
+            there = (f"{m['base_sha'][:12]}, the tree of its last full green "
+                     "(sweep r1)")
+            assert said.format(there=there) in m["text"]
+            assert prompts == [doc_nudge(r, m["text"])]
+            assert entries_in_full(r.slice_dir) == ""
 
 
 def test_the_failing_tests_alone_on_the_tree_keep_what_they_left():
@@ -9190,12 +9426,12 @@ def test_self_creating_phase_resolves_optimistically():
         slice_dir, repo = make_slice(tmp)
         r = ScriptedLoop(slice_dir, [], repo_root=repo)
         r.project_dirs = {PROJECT: Path(repo)}
-        target = r._resolve_target("newcomp", creates="newcomp")
+        target = r._resolve_target("newcomp", creates=["root", "newcomp"])
         assert target.kind == "project"
         assert target.gate_argv == ["kc", "project", "test",
                                     "--project", "newcomp"]
         assert target.git_root == Path(repo) and target.gate_cwd == Path(repo)
-        for kwargs in ({}, {"creates": "othercomp"}):
+        for kwargs in ({}, {"creates": ["othercomp"]}):
             try:
                 r._resolve_target("newcomp", **kwargs)
             except ValueError as e:
@@ -9245,6 +9481,103 @@ def test_target_errors_wait_for_the_phase_that_creates_the_component():
                           body="Creates: newcomp\n"))
         assert len(late) == 1
         assert "neither a `kc project list` component" in late[0]
+
+
+def test_the_run_stops_a_phase_a_false_claim_would_land_in_a_sibling():
+    """P1 was to create `widget` here and a sibling has a `widget`
+    (AIWF-332). The run does not stop on the plan, since P1's own component
+    will shadow the sibling's. Where P1 merges without registering it, P2's
+    name resolves in the sibling, and the run stops on the plan instead of
+    dispatching P2 there."""
+    phases = [("1", "Stand it up", PROJECT, False, "Creates: widget\n"),
+              ("2", "Build it out", "widget")]
+    for registers in (True, False):
+        with tempfile.TemporaryDirectory() as tmp:
+            sib = make_sibling(tmp, name="Deploy")
+            slice_dir, repo = make_slice(tmp, phases=phases)
+            mine = [PROJECT]
+
+            def load(cwd, mine=mine):
+                names = ["widget"] if Path(cwd).name == "Deploy" else mine
+                return dict.fromkeys(names, Path(cwd))
+
+            def build(loop, mine=mine, registers=registers):
+                if registers:
+                    mine.append("widget")
+
+            script = [("code-writer", {"outcome": "done", "summary": "built"},
+                       build)]
+            script += [V["exec_done"], V["review_signoff"], *TAIL] \
+                if registers else []
+            r = ScriptedLoop(slice_dir, script, repo_root=repo)
+            if not registers:   # the plan-doc nudge fixes nothing
+                r._nudge = lambda *a, **kw: None
+            with patched(run_loop, load_project_dirs=load):
+                code = run_to_exit(r)
+            assert not r.script
+            state = load_state(slice_dir)
+            if registers:
+                assert code == 0
+                assert state["phases"]["2"]["landed"]["root"] == str(repo)
+                continue
+            assert code == 4
+            assert "2" not in state["phases"]
+            bail = json.loads((slice_dir / "bailout.json").read_text())
+            assert bail["reason"] == "plan_doc"
+            assert "phase P2: Target `widget` is already a component of " \
+                f"{sib}, and phase P1 declares" in bail["details"]
+            assert f"P1 is stamped ✅ DONE and `kc project list` in {repo} " \
+                "does not know that component" in bail["details"]
+
+
+def test_the_plan_check_takes_a_declared_name_for_the_repo_creating_it():
+    """A name a phase has still to create is that phase's, not a sibling's
+    of the same name: the run's repos are the ones its phases will work in
+    (AIWF-332)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        deploy = make_sibling(tmp, name="Deploy")
+        lib = make_sibling(tmp, name="Lib")
+        slice_dir, repo = make_slice(tmp)
+        r = ScriptedLoop(slice_dir, [], repo_root=repo)
+
+        def check(*sections):
+            (slice_dir / "plan.md").write_text(creating_plan(*sections))
+            phases, structure = parse_plan(r.plan_path.read_text())
+            assert structure == []
+            roots, errors, not_cloned = r._plan_targets(phases)
+            assert not_cloned == []
+            return roots, errors, r._tool_roots()
+
+        with patched(run_loop, load_project_dirs=kc_lists(
+                Deploy=["root", "widget"], Lib=["lib"])):
+            r.project_dirs = {PROJECT: Path(repo)}
+            # created here, by the phase itself and by one before it
+            assert check(
+                phase_section("1", "Generate", "root", body="Creates: root\n"),
+                phase_section("2", "Build on it", "root")) == (
+                    [str(repo)], [], [repo, repo])
+            # created in a sibling: the name would be two siblings'
+            roots, errors, tools = check(
+                phase_section("1", "Stand it up", "../Lib",
+                              body="Creates: widget\n"),
+                phase_section("2", "Use it", "widget"))
+            assert (roots, tools) == ([str(lib)], [lib])
+            assert len(errors) == 1 and errors[0].startswith("phase P2:")
+            assert str(deploy) in errors[0] and str(lib) in errors[0]
+            # this repo's own, whatever a phase created in a sibling: the
+            # driver appends a fix phase on a Target as the plan wrote it
+            assert check(
+                phase_section("1", "Stand it up", "../Lib", done=True,
+                              body=f"Creates: root, {PROJECT}\n"),
+                phase_section("2", "Fix it", PROJECT)) == (
+                    [str(repo)], [], [repo])
+            # created here, but only once the phase naming it has run
+            roots, errors, _ = check(
+                phase_section("1", "Use it", "widget"),
+                phase_section("2", "Stand it up", PROJECT,
+                              body="Creates: widget\n"))
+            assert roots == [str(repo)]
+            assert len(errors) == 1 and errors[0].startswith("phase P1:")
 
 
 def test_plan_load_re_reads_the_component_set():
@@ -9635,6 +9968,22 @@ def test_the_invoking_repos_components_shadow_a_siblings():
         assert r._gate_hint(target, "base123").startswith(
             ": `kc project test --project root`, and bare")
         assert lists.asked == ["repo"]
+
+
+def test_the_invoking_repos_own_path_is_a_target_and_no_sibling():
+    """What a `Creates:` clash has the author write (AIWF-332): the repo as
+    a whole, gated by bare `kc project test`, in the tree the session is
+    in."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        (repo / ".git").mkdir()
+        r = ScriptedLoop(slice_dir, [], repo_root=repo)
+        target = r._resolve_target("../repo")
+        assert target.git_root == repo
+        assert target.gate_argv == ["kc", "project", "test"]
+        assert r._executor_where(target) == ""
+        assert r._gate_hint(target, "base123").startswith(
+            ": `kc project test` and `kc project lint` from")
 
 
 def test_a_component_two_siblings_define_must_name_its_repo():
@@ -13633,7 +13982,7 @@ def test_a_red_with_and_without_the_wrap_up_is_measured_over_the_paths_it_ran():
             red = (1, names)
             r, repo = selecting_tail(tmp, suites=one_suite(
                 [red, red, red, (0, [])], component="frontend",
-                tree=[red], base=[red], whole_base=[red]))
+                tree=[red], base=[red], whole_base=[(1, names or [])]))
             close_out.init_report(r.slice_dir)
             wrap_up_branches(repo)
             ds = doc_state(r)
@@ -13931,8 +14280,8 @@ def test_a_doc_gates_red_with_no_list_is_measured_by_its_selection_again():
                        ([], "the gate's run went red with an empty "
                             "DEV_FAILED_TESTS list")):
         for base, setup, said in (
-                ((1, None), 0, "RED on {there}. The red is older than the "
-                               "commits since."),
+                ((1, names), 0, "RED on {there}. The red is older than the "
+                                "commits since."),
                 ((0, None), 0, "GREEN on {there}. The red is the commits' "
                                "since."),
                 (None, 1, "not run on {there}. Nothing there weighs it: take "
@@ -13961,7 +14310,7 @@ def test_a_doc_gates_red_with_no_list_is_measured_by_its_selection_again():
                 [m] = ds["measurements"]
                 assert m["tests"] is None and m["full_runs"] == why
                 assert m["list"] is None and m["regate"] == "green"
-                assert m["older"] is (base == (1, None))
+                assert m["older"] is (base == (1, names))
                 there = (f"{m['base_sha'][:12]}, the tree of its last full "
                          "green (sweep r1)")
                 assert (f"The driver ran `{BACK}` again, over the same "
@@ -20057,6 +20406,16 @@ def test_session_limit_reset_parsing():
     # a reset already past today is tomorrow's
     reset = parse("resets 8pm (Europe/Amsterdam)", now=now)
     assert reset == datetime(2026, 7, 21, 20, 0, tzinfo=tz)
+    # a reset over a day away has its date, and never a year
+    assert parse("resets Dec 3, 11am (Europe/Amsterdam)", now=now) \
+        == datetime(2026, 12, 3, 11, 0, tzinfo=tz)
+    assert parse("resets Jul 20, 8pm (Europe/Amsterdam)", now=now) \
+        == datetime(2026, 7, 20, 20, 0, tzinfo=tz), "just past, not next year"
+    assert parse("resets Jan 2, 9:30am (Europe/Amsterdam)", now=now) \
+        == datetime(2027, 1, 2, 9, 30, tzinfo=tz)
+    for unread in ("resets Feb 30, 9am", "resets Foo 3, 9am",
+                   "resets Thu 10am"):
+        assert parse(f"{unread} (Europe/Amsterdam)", now=now) is None
     assert parse("resets sometime later") is None
     assert parse("resets 9:75pm (Europe/Amsterdam)", now=now) is None
     assert parse("resets 9pm (Mars/Olympus)", now=now) is None
@@ -20070,6 +20429,72 @@ def test_session_limit_notice_detection():
     class R2:
         result_text = "all done, verdict written"
     assert run_loop.session_limit_notice(R2()) is None
+    # as kc hands a failed turn over: no reply, the text an error
+    failed = run_loop.SessionResult()
+    failed.error_text = SESSION_LIMIT_TEXT
+    assert run_loop.session_limit_notice(failed) == SESSION_LIMIT_TEXT
+
+
+def test_usage_limit_notice_detection():
+    """Every rejection on record in the transcripts of 2026 but the session
+    limit's, where a turn failed on it; no prose that quotes one."""
+    def notice(error="", reply=""):
+        result = run_loop.SessionResult()
+        result.error_text, result.result_text = error, reply
+        return run_loop.usage_limit_notice(result)
+
+    for text in (WEEKLY_LIMIT_TEXT,
+                 "You've hit your weekly limit · resets Dec 3, 11am "
+                 "(Europe/Amsterdam)",
+                 "You've hit your limit · resets 4pm (UTC)",
+                 "You\u2019ve hit your Opus limit · resets 9am (UTC)",
+                 "You're out of extra usage · resets 1pm (Europe/Amsterdam)",
+                 "You're out of usage credits · resets 1pm (UTC)"):
+        assert notice(text) == text
+        assert notice(f"I started on the plan.\n\n{text}\n") == text, (
+            "a turn that answered before it failed")
+        assert notice(reply=text) is None, "a turn that did not fail"
+    for text in ("", SESSION_LIMIT_TEXT, "API Error: 529 Overloaded",
+                 "Usage credits are required for this model.",
+                 f"The log says: {WEEKLY_LIMIT_TEXT}",
+                 f"{WEEKLY_LIMIT_TEXT}\n\nAPI Error: 500"):
+        assert notice(text) is None, text
+
+
+def test_a_failed_turns_text_is_what_kc_prints_after_its_log():
+    """kc writes no response file for a turn that failed, and prints its text
+    as an error after the condensed log. PilotApp slice 074's P4: every
+    rejection reached the driver as an empty reply."""
+    class FakeSubprocess:
+        @staticmethod
+        def run(args, **_):
+            return types.SimpleNamespace(returncode=0, stdout="headless-1\n",
+                                         stderr="")
+
+    log = ["[0s] [init] Session started (claude-opus-5-5)",
+           "[3m21s] [tool_use: Bash] Read the plan",
+           "[3m21s] [rate_limit] rejected",
+           f"[3m21s] [text] {WEEKLY_LIMIT_TEXT}",
+           f"[3m21s] [result] Failed (201.7s): {WEEKLY_LIMIT_TEXT}"]
+    said = ["I read the plan.", "", WEEKLY_LIMIT_TEXT]
+    for returncode, lines, text in ((1, log + said, "\n".join(said)),
+                                    (1, log, ""), (0, log + said, "")):
+        heard = []
+
+        def send(name, prompt, cwd, timeout, progress, tick=None,
+                 rc_=returncode, lines=lines):
+            for line in lines:
+                progress(line)
+            return rc_, ""
+
+        with patched(run_loop, subprocess=FakeSubprocess, _kc_send=send,
+                     _kc_session_id=lambda name, cwd: "sess-1"):
+            code, result = run_loop.run_kc_session("p", "/tmp", 60,
+                                                   progress=heard.append)
+        assert (code, result.error_text) == (returncode, text)
+        assert heard == lines, "every line still streams"
+        assert run_loop.usage_limit_notice(result) \
+            == (WEEKLY_LIMIT_TEXT if text else None)
 
 
 def test_protocol_failure_detail_reports_rc_and_verdict_separately():
@@ -20469,6 +20894,144 @@ def test_dry_run_accepts_a_target_a_phase_creates():
         assert "target=newcomp [project]  (created by P1)" in text
         assert "target=othercomp [project]  (created by P3)" in text
         assert "INVALID" not in text
+
+
+def dry_run_of(tmp, *sections, mine=(PROJECT,), **siblings):
+    """(exit code, stdout, stderr) of a dry run over `sections` in tmp/repo,
+    whose components are `mine`, beside a sibling per keyword, whose
+    components are its value (None: it has no manifest)."""
+    for name, components in siblings.items():
+        make_sibling(tmp, name=name, manifest=components is not None)
+    slice_dir, _ = make_slice(tmp, repo=False)
+    (slice_dir / "plan.md").write_text(creating_plan(*sections))
+    root = dry_run_repo(tmp)
+    (root / ".git").mkdir()
+    lists = {name: c for name, c in siblings.items() if c is not None}
+    with patched(run_loop, load_project_dirs=kc_lists(repo=mine, **lists)):
+        return dry_run_from(RunLoop(slice_dir, resume=False), root)
+
+
+def test_dry_run_refuses_a_created_target_another_repo_already_has():
+    """3DHouse slice 001 (AIWF-332): P1 generates the app and its `root`,
+    and the deploy repo beside it already had a `root`. All three phases on
+    `root` resolved there, and the dry run exited 0."""
+    def plan(target):
+        return [phase_section("1", "Generate the app", target,
+                              body="Creates: root\n"),
+                phase_section("2", "Render the template", target),
+                phase_section("3", "Chart", "../Deploy"),
+                phase_section("5", "Serve it", target)]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        code, out, err = dry_run_of(tmp, *plan("root"), Deploy=["root"])
+        repo, deploy = Path(tmp) / "repo", Path(tmp) / "Deploy"
+        assert code == 2
+        assert out.count("target=INVALID") == 3
+        assert f"target=root [project]  root={deploy}" not in out
+        assert f"target=../Deploy [sibling]  root={deploy}" in out
+        assert (f"phase P1: Target `root` is already a component of {deploy}, "
+                f"and it declares `Creates: root` in {repo}.") in err
+        for pid in ("P2", "P5"):
+            assert (f"phase {pid}: Target `root` is already a component of "
+                    f"{deploy}, and phase P1 declares `Creates: root` in "
+                    f"{repo}.") in err
+        assert err.count("`Target: ../repo` or `Target: ../Deploy`.") == 3
+    # the way out the message gives
+    with tempfile.TemporaryDirectory() as tmp:
+        code, out, err = dry_run_of(tmp, *plan("../repo"), Deploy=["root"])
+        assert code == 0, err
+        assert out.count(f"root={Path(tmp) / 'repo'}  gate: kc project test"
+                         ) == 3
+
+
+def test_dry_run_holds_a_created_target_against_the_repo_creating_it():
+    """What passes and what does not, by the repo the declaring phase
+    creates the component in (AIWF-332)."""
+    def verdict(*sections, **repos):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, err = dry_run_of(tmp, *sections, **repos)
+            return code, (out + err).replace(f"{tmp}/", "")
+
+    def stand_up(name, target="../New", pid="1", **kwargs):
+        return phase_section(pid, "Stand it up", target,
+                             body=f"Creates: {name}\n", **kwargs)
+
+    def use(name, pid="2"):
+        return phase_section(pid, "Use it", name)
+
+    # a sibling's first manifest declares its `root`; `Target: root` is this
+    # repo's own all the same (plan-template.md)
+    code, said = verdict(stand_up("root"), use("root"),
+                         mine=[PROJECT, "root"], New=None, Deploy=["root"])
+    assert code == 0, said
+    assert "target=root [project]  root=repo" in said
+    # created in a sibling and registered there since: the same repo
+    for done in (True, False):
+        code, said = verdict(stand_up("lib", done=done), use("lib"),
+                             New=["root", "lib"])
+        assert code == 0, said
+        assert "target=lib [project]  root=New" in said
+    # created in a sibling while another has it
+    code, said = verdict(stand_up("lib"), use("lib"), New=["root"],
+                         Other=["lib"])
+    assert code == 2
+    assert ("phase P2: Target `lib` is already a component of Other, and "
+            "phase P1 declares `Creates: lib` in New.") in said
+    # created in a sibling while this repo has it: P2 may mean either, and
+    # a phase before the creating one means this repo's
+    code, said = verdict(use("lib", pid="0"), stand_up("lib"), use("lib"),
+                         mine=["lib"], New=None)
+    assert code == 2
+    assert "target=lib [project]  root=repo" in said
+    assert "phase P0:" not in said
+    assert ("phase P2: Target `lib` is already a component of repo, and "
+            "phase P1 declares `Creates: lib` in New.") in said
+    # several siblings have it: one more must not make a refused plan pass
+    code, said = verdict(stand_up("root", target="root"), New=["root"],
+                         Other=["root"])
+    assert code == 2
+    assert ("phase P1: Target `root` is already a component of New and "
+            "Other, and it declares `Creates: root` in repo.") in said
+    assert "`Target: ../repo` or `Target: ../New` or `Target: ../Other`" \
+        in said
+    # the declaring phase comes later: the name means the sibling's until
+    # then, and this repo's from then on
+    code, said = verdict(use("root", pid="1"),
+                         stand_up("root", target=PROJECT, pid="2"),
+                         New=["root"])
+    assert code == 2
+    assert "phase P1:" in said and "phase P2 declares" in said
+    # two phases create one, here and in a sibling: the name will be this
+    # repo's, which shadows the sibling's
+    code, said = verdict(stand_up("root", target="../repo"),
+                         stand_up("root", pid="2"), use("root", pid="3"),
+                         New=None, Deploy=["root"])
+    assert code == 2
+    assert ("phase P3: Target `root` is already a component of Deploy, and "
+            "phase P1 declares `Creates: root` in repo.") in said
+    # declared through a component an earlier phase creates
+    code, said = verdict(stand_up("lib"),
+                         stand_up("tools", target="lib", pid="2"),
+                         use("tools", pid="3"), New=["root"],
+                         Other=["tools"])
+    assert code == 2
+    assert ("phase P3: Target `tools` is already a component of Other, and "
+            "phase P2 declares `Creates: tools` in New.") in said
+
+
+def test_dry_run_accepts_every_component_a_phase_creates():
+    """A monorepo's generation adds `root`, `backend` and `frontend`, and a
+    later phase targets the one it works on (AIWF-332)."""
+    for body in ("Creates: root\nCreates: backend\nCreates: frontend\n",
+                 "Creates: root, backend, frontend\n"):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, err = dry_run_of(
+                tmp, phase_section("1", "Generate the app", "root", body=body),
+                phase_section("2", "The API", "backend"),
+                phase_section("3", "The page", "frontend"))
+        assert code == 0, err
+        for name in ("root", "backend", "frontend"):
+            assert f"target={name} [project]  (created by P1)" in out
 
 
 def test_dry_run_flags_a_component_a_done_phase_never_created():
@@ -21558,8 +22121,9 @@ def test_phase_scope_cuts_every_other_phase():
 
 
 FULL_ITEM = {"id": "V01", "area": "a", "description": "it works",
-             "owed_after": "../HelmCharts", "verdict": None, "rationale": "",
-             "evidence": []}
+             "owed_after": "the promotion", "owed_act": "Promote it",
+             "owed_how": "Run the job.", "owed_work": "card: measure it",
+             "verdict": None, "rationale": "", "evidence": []}
 
 
 def test_an_unknown_verification_key_bails():
@@ -22102,7 +22666,7 @@ def test_a_github_target_is_never_a_component_name():
         _, _, patch = fake_clone(tmp)
         r = ScriptedLoop(slice_dir, [], repo_root=repo)
         with patch:
-            target = r._resolve_target(GITHUB, creates=GITHUB)
+            target = r._resolve_target(GITHUB, creates=[GITHUB])
         assert target.kind == "sibling"
         phases, _ = parse_plan("# p\n\n" + phase_section("1", "X", GITHUB)
                                + "\nCreates: " + GITHUB + "\n")
@@ -26443,6 +27007,212 @@ def test_a_halt_ends_the_session_limit_sleep_and_stops_before_the_redispatch():
             "before the [P1] [code-writer] session"
         log = (slice_dir / "log.txt").read_text()
         assert "halt requested — the session-limit sleep ends early" in log
+
+
+# -- a usage limit no wait covers: the driver's own halt (AIWF-327) ----------
+#
+# PilotApp slice 074 P4 (2026-12-10): the weekly limit ended the code-writer's
+# session before Pilot had written its halt file. The driver spent the nudge
+# and two recoveries on it, bailed `blocked`, and the stage was sent to
+# diagnose it.
+
+def limited(slice_dir, script, resume_of=None, **kw):
+    """A SpawningLoop run to its exit, `resume_of` the one it resumes: (the
+    loop, its exit code, what it printed on stderr)."""
+    r = SpawningLoop(slice_dir, script, resume=resume_of is not None, **kw)
+    if resume_of is not None:   # the repo as that run left it
+        r.fake_git = r.git = resume_of.fake_git
+        r.git_ok, r.git_raw = r.fake_git.ok, r.fake_git.raw
+    err = io.StringIO()
+    with patched(run_loop, run_kc_session=r.run_kc_session), \
+            contextlib.redirect_stderr(err):
+        code = run_to_exit(r)
+    return r, code, err.getvalue()
+
+
+def halted_at_the_limit(slice_dir, where):
+    """The record of the run's last halt, checked: at `where`, with the
+    notice and its reset, and no bail beside it."""
+    state = load_state(slice_dir)
+    stop = state["halts"][-1]
+    assert (stop["at"], stop["limit"]) == (where, WEEKLY_LIMIT_TEXT)
+    reset = datetime.fromisoformat(stop["resets_at"])
+    assert reset == run_loop.parse_session_limit_reset(WEEKLY_LIMIT_TEXT)
+    assert state["exit"]["code"] == 7 and not state.get("bailouts")
+    assert not (slice_dir / "bailout.json").exists()
+    return stop
+
+
+DONE, SIGNOFF, CLEAN = (
+    {"outcome": outcome, "summary": "ok"}
+    for outcome in ("done", "signoff", "clean"))
+
+
+def test_the_weekly_limit_halts_the_run_and_the_resume_takes_the_round_up():
+    """The session that met it, one its verdict nudge met it in, and a resume
+    before the reset: exit 7 with no nudge, no wait and no bail, and then the
+    same round, in the same session."""
+    for first in ([("code-writer", WEEKLY_LIMIT_TEXT)],
+                  [("code-writer", "worked, and forgot the verdict"),
+                   ("code-writer", WEEKLY_LIMIT_TEXT)]):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, repo = make_slice(tmp)
+            r, code, err = limited(slice_dir, first, repo_root=repo)
+            assert code == 7 and not r.script and r.sleeps == []
+            nudged = len(first) == 2
+            stop = halted_at_the_limit(slice_dir, (
+                "in a nudge of the [P1] [code-writer] session" if nudged
+                else "in the [P1] [code-writer] session"))
+            state = load_state(slice_dir)
+            assert (stop["run_phase"], state["history"]) == ("phases", [])
+            # the session's id is its first one: a nudge learns no other
+            flight = state["in_flight"]
+            assert (flight["role"], flight["phase"], flight["round"],
+                    flight["session"]) == ("code-writer", "1", 1, "sess-1")
+            said = (f"the account's usage limit ended the session "
+                    f"({WEEKLY_LIMIT_TEXT})")
+            lifts = f"once it has reset, {stop['resets_at']}"
+            assert f"HALTED {stop['at']}: {said} — state.json is current; " \
+                f"resume with --resume {lifts}\n" \
+                in (slice_dir / "log.txt").read_text()
+            assert f"Halted {stop['at']}: {said} — resume with --resume " \
+                f"{lifts}." in err
+            assert run_loop._ended_lines(7, slice_dir) == [
+                "ended: exit 7",
+                f"halted: {stop['at']} — the account's usage limit, resets "
+                f"{stop['resets_at']}: {WEEKLY_LIMIT_TEXT}"]
+
+            # too early: the same halt again, and nothing drawn
+            r, code, _ = limited(slice_dir, [
+                ("code-writer", WEEKLY_LIMIT_TEXT)], r, repo_root=repo)
+            assert code == 7
+            assert r.session_resumes[0][:2] == ("code-writer", "sess-1")
+            halted_at_the_limit(slice_dir, "in the [P1] [code-writer] session")
+
+            r, code, _ = limited(slice_dir, [
+                ("code-writer", DONE), ("code-reviewer", SIGNOFF),
+                ("test-agent", CLEAN), ("doc-writer", DONE)],
+                r, repo_root=repo)
+            assert code == 0 and not r.script
+            assert r.session_resumes[0][:2] == ("code-writer", "sess-1")
+            assert "was interrupted mid-run" in r.session_prompts[0][1]
+            state = load_state(slice_dir)
+            assert state["phases"]["1"]["executor_rounds"] == 1
+            assert [(h["round"], h["outcome"]) for h in state["history"]
+                    if h["role"] == "code-writer"] == [(1, "done")]
+            assert len(state["halts"]) == 2
+
+
+def test_the_weekly_limit_counts_no_round_of_any_role():
+    """The review, the test phase and the doc-writer, each met by the limit
+    once."""
+    script = [("code-writer", DONE), ("code-reviewer", SIGNOFF),
+              ("test-agent", CLEAN), ("doc-writer", DONE)]
+    for i, (role, _) in enumerate(script[1:], 1):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, repo = make_slice(tmp)
+            r, code, _ = limited(
+                slice_dir, [*script[:i], (role, WEEKLY_LIMIT_TEXT)],
+                repo_root=repo)
+            assert code == 7 and not r.script, role
+            r, code, _ = limited(slice_dir, script[i:], r, repo_root=repo)
+            assert code == 0 and not r.script, role
+            resumed = r.session_resumes[0][1]
+            assert resumed is not None, role
+            state = load_state(slice_dir)
+            assert [h["outcome"] for h in state["history"]
+                    if h["role"] == role] == [script[i][1]["outcome"]]
+            assert (state["review"]["runs"], state["test_rounds"],
+                    state["phases"]["1"]["executor_rounds"]) == (1, 1, 1)
+
+
+def test_a_verdict_written_before_the_limit_stands():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+
+        def wrote(loop):
+            loop._pending[1].write_text(json.dumps(DONE))
+
+        r, code, _ = limited(slice_dir, [
+            ("code-writer", WEEKLY_LIMIT_TEXT, wrote),
+            ("code-reviewer", WEEKLY_LIMIT_TEXT)], repo_root=repo)
+        assert code == 7 and not r.script
+        halted_at_the_limit(slice_dir, "in the [slice review] session")
+        assert [h["outcome"] for h in load_state(slice_dir)["history"]
+                if h["role"] == "code-writer"] == ["done"]
+
+
+def test_the_weekly_limit_in_the_wrap_up_leaves_it_for_the_resume():
+    """No soft failure and no leave-out: the stage starts over."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo, sib = sibling_phase_slice(tmp)
+        plant_waiting(slice_dir)
+        r = ScriptedLoop(slice_dir, wrap_script(repo, sib), repo_root=repo,
+                         wrap_ups=[(WEEKLY_LIMIT_TEXT,)])
+        with contextlib.redirect_stderr(io.StringIO()):
+            assert run_to_exit(r) == 7
+        halted_at_the_limit(slice_dir, "in the [wrap-up] session")
+        state = load_state(slice_dir)
+        assert state["doc_phase"]["stage"] == "wrap-up"
+        assert state["wrap_up"]["outcome"] is None and not state["in_flight"]
+        r2 = ScriptedLoop(slice_dir, [], resume=True, repo_root=repo,
+                          wrap_ups=[(WRAP_DONE, wrap_up_fixes(repo, sib))])
+        for name in ("refs", "parents", "branch_at", "dirty_roots",
+                     "spec_head", "specs_committed", "spec_snapshots"):
+            setattr(r2.fake_git, name, getattr(r.fake_git, name))
+        assert run_to_exit(r2) == 0
+        assert load_state(slice_dir)["wrap_up"]["outcome"] == "landed"
+
+
+def test_a_doc_gate_nudge_the_limit_ended_is_no_fix_round():
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        r, repo = selecting_tail(tmp, reds=["frontend lint"])
+        edit(repo, "frontend/App.tsx", "app, fixed\n")
+        ds = doc_state(r)
+
+        def rejected(loop):
+            raise run_loop.UsageLimitHalt("in a nudge", WEEKLY_LIMIT_TEXT)
+
+        try:
+            doc_ladder(r, ds, fix=rejected)
+        except run_loop.UsageLimitHalt:
+            pass
+        else:
+            raise AssertionError("the gate went on past the limit")
+        assert ds["nudges"] == 0
+        assert load_state(r.slice_dir)["doc_phase"]["nudges"] == 0
+
+
+def test_the_weekly_limit_halts_the_fixes_pass_and_the_same_command_goes_on():
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        w = fixes_world(tmp, plant=lambda w: ruled_fix(w.slice_dir, "a page"))
+        r = FixesLoop(w.slice_dir, [], repo_root=w.repo,
+                      wrap_ups=[(WEEKLY_LIMIT_TEXT,)])
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            assert fixes_to_exit(r) == 7
+        stop = halted_at_the_limit(w.slice_dir, "in the [fixes] session")
+        assert stop["run_phase"] == "fixes"
+        assert "— run `fixes` again once it has reset, " in err.getvalue()
+        assert run_loop._wait_ended({"code": 7, "pass": "fixes"},
+                                    w.slice_dir) == [
+            "ended: exit 7",
+            f"halted: in the [fixes] session — the account's usage limit, "
+            f"resets {stop['resets_at']}: {WEEKLY_LIMIT_TEXT}"]
+        assert load_state(w.slice_dir)["fixes"]["stage"] == "dispatch"
+
+
+def test_a_limit_with_no_reset_to_read_is_named_by_its_notice():
+    halt = run_loop.UsageLimitHalt("in the [P1] session",
+                                   "You've hit your monthly spend limit")
+    assert run_loop.halted_said(run_loop.halt_facts(halt)) == (
+        "in the [P1] session — the account's usage limit, no reset time "
+        "read: You've hit your monthly spend limit")
+    assert run_loop.halt_cause(halt)[1] == "once it has reset"
+    pilots = run_loop.Halted("before P2")
+    assert run_loop.halt_facts(pilots) == {"at": "before P2"}
+    assert run_loop.halted_said({}) == "at a safe point"
 
 
 def test_a_halt_in_the_devlock_wait_lets_go_with_nothing_held():

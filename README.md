@@ -61,7 +61,7 @@ answers out.
 
 - **`plugins/dev/`** — the plugin: 7 skills, 11 agents, the tools (`run_loop.py`,
   `run_prompts.py`, `loop_errors.py`, `plan_loop.py`, `asks.py`, `close_out.py`, `checks.py`,
-  `github_target.py`, `close_slice.py`, `slice_cards.py`, `turn_profile.py`,
+  `github_target.py`, `close_slice.py`, `slice_cards.py`, `find_quote.py`, `turn_profile.py`,
   `preflight.py`, `project_config.py`, `refactor_check.py`, `redact_secrets.py`,
   `spec_check.py`, `long_run.py`,
   `pilot_progress.py`, `debrief.py`, `seed_run_records.py`, `seed_timings.py`, `labeller.py`

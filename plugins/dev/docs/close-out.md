@@ -15,7 +15,8 @@ the document Pilot reads, and `close-out-record.md`, the record attached to it**
 whole life, from the plan loop's first append to the continuation's last ruling.
 `${CLAUDE_PLUGIN_ROOT}/tools/close_out.py` is the one pen: it writes every author's entries
 (`append`), notes (`note`) and strikes (`strike`); the corrections of an entry (`amend`), of its
-labels (`relabel`) and of its proposal (`propose`); the section the document shows for an entry
+labels (`relabel`), of its proposal (`propose`) and of a note (`note --replaces`); the section the
+document shows for an entry
 (`restate`); the wrap-up's marks (`propose --card`, `propose --word`, `note --left`); the fold of an entry into a later slice's `slice.md`, or
 its `incoming_rulings.md` once its requirements are put (`fold`, which stages that file and
 writes nothing else); the render (`render`); the answers Pilot wrote
@@ -27,17 +28,24 @@ report's path — which the tool takes as its positional, the slice directory or
 itself, so the first call works — with the labels each kind carries and how they pair, from the
 tables `append` refuses by, and the arguments of `append`, `note` and `strike`, rendered from the
 tool's own parser (`close_out.verb_usage`), so no `--help` turn or refused call is spent;
-`amend`, whose flags are `append`'s, is named without them. No agent edits any of the three
-files by hand.
+`amend` is named with the flags of its own, the rest being `append`'s. No agent edits any of the
+three files by hand.
 
 **The write model.** Until the report is rendered at the run's end, the store is open to
 everyone with the pen — an entry's appender, the reviewers, the wrap-up: `amend`
-corrects any live entry, each field given replacing its own and checked as `append` checks it,
-`relabel` its labels, `propose` its proposal, and nothing is taken back — what was written wrong
-is written again. So are a strike, what `rule --did` recorded and a criterion `settle` gave
-`pass` or `fail`: the same verb on the same id replaces the first, which the store keeps as a
-history note, on a closed report too; one that would change nothing is refused. Nothing renders
-on a write. The loops render when they stop and at the run's
+corrects any live entry, `relabel` its labels, `propose` its proposal, `note --replaces` a note
+someone wrote on it, and nothing is taken back — what was written wrong is written again, and the
+entry's notes keep what it replaced. So are a strike, what `rule --did` recorded and a criterion
+`settle` gave `pass` or `fail`: the same verb on the same id replaces the first, on a closed report
+too; one that would change nothing is refused.
+
+An `amend` gives a field whole, or with `--replace OLD NEW` one passage of a field, refused unless
+OLD stands exactly once in the entry's fields; the result is checked as `append` checks it. Every
+one says who amends (`--amended-by`) and why (`--note`), and its history note holds both and what
+stood in each field it changed. `--by` is the entry's author, given only where that is recorded
+wrong.
+
+Nothing renders on a write. The loops render when they stop and at the run's
 end, after the wrap-up; the last render is the one the run registers. After it, only the run's
 continuation writes, through `absorb`, `fix-now`, `rule`, `fold`, `settle` and `close`, and
 the fixes pass it starts: the wrap-up's card requests, and the driver's record of what landed. A
@@ -230,6 +238,9 @@ tree or the pod says so as a fact (`--check`, repeated for each): `env <NAME>` s
 that runs the slice, `file <repo>:<path>` present, `origin <repo> <branch>:<path> contains
 <text>` after a fetch, `slice <NNN> completed` — never a commit, which a push can rebase, nor an
 environment, which may not be the one that runs the slice; `manual` where no check captures it.
+`<repo>` is written as a `Target:` names one, since it resolves against the repo the run starts
+from: `.` for that repo, `../<Repo>` for one beside it, as in `file ../PilotApp:package.json`. A
+bare `PilotApp` would be a directory inside the run's own repo, where the check could never hold.
 An action owed before the run carries one, which the run loop evaluates before it starts
 ([run-loop.md](run-loop.md) § Protocol invariants). Its words call the environment it changes
 the run's environment, never by an id: the planning environment's may not be the one that runs
@@ -242,8 +253,8 @@ answers (`--option`).
   the one it recommends, or with a proposal; an improvement whose headline is a question;
 - an option, a recommendation or a check on a kind that does not take it, a recommendation
   naming no option, a due that is no step of the run;
-- a check outside the vocabulary, one naming a commit or an environment, `manual` beside another
-  check; an action owed before the run without one;
+- a check outside the vocabulary, one naming a commit or an environment, one whose `<repo>` is no
+  existing directory, `manual` beside another check; an action owed before the run without one;
 - an entry without the labels its kind carries;
 - a proposal naming a phase of the running slice that has not run yet, unless the entry is `for`
   another slice: a fix wanted from that phase goes into its section of `plan.md`, where its
@@ -398,8 +409,9 @@ invariants).
   done; the run loop strikes it when its checks hold and does not start while one is open
   ([run-loop.md](run-loop.md) § Protocol invariants).
 - **the plan loop** — at its exit 0, one action per repo the plan's `## Push holds` holds,
-  listing the criteria `verification.json` marks `owed_after` that push, and one per criterion
-  owed after anything else ([plan-template.md](plan-template.md)). Each is entered once: the
+  listing the criteria `verification.json` marks `owed_after` that push, and one per other act a
+  criterion is owed after, which settles every criterion that shares it and is worded by the
+  plan-writer ([plan-template.md](plan-template.md) § verification.json). Each is entered once: the
   push check notes the seeded hold entry instead of writing its own.
 - **code-writer** — anything out of the phase's scope it noticed; events in its session; a
   `note` naming the commit on an entry the phase's commit resolved.
@@ -527,8 +539,9 @@ the CLI enforces). Four rules are the store's own:
 - **One entry per thing, not per turn.** A later observation about an entry that already exists —
   its premise moved, its symptom was re-tested, a phase resolved it, a reviewer refuted it — is
   `close_out.py note <close-out.md> <id>`: a dated paragraph under that entry, never a new
-  entry. Everything about B1 is under B1, in the record; what the operator reads in B1's section
-  is the wrap-up's to bring up to date (`restate`).
+  entry. A note that was wrong when it was written is replaced (`--replaces`, a passage only that
+  note holds), not answered by another. Everything about B1 is under B1, in the record; what the
+  operator reads in B1's section is the wrap-up's to bring up to date (`restate`).
 - **In doubt, add it.** Nobody pre-dedups: every agent runs `list` before it writes, and the
   operator merges what is left by reading.
 
@@ -581,9 +594,12 @@ there is one), which closes the entry, and closes the report.
   that is not on the upstream of the branch checked out in `--repo`, the repo that holds the
   slice folder when omitted.
 - **`close`** — nothing to do but record it; the operator's reason is part of their words.
-- **An owed-after action, done** — `close_out.py settle <Vnn> --verdict pass|fail --evidence
-  "<their words, or what you observed>"` per criterion, which writes it into
-  `verification.json`; a hold's action lists every criterion its push owes.
+- **An owed-after action, done** — the one whose section has a `**Settles:**` line:
+  `close_out.py settle <Vnn> --verdict pass|fail --evidence "<their words, or what you observed>"`
+  per criterion that line names, which writes it into `verification.json`. Where its proposal names
+  work after the act, the `done` does not settle the criterion that work is for: carry the work out
+  by the vehicle the proposal names, a card as a `card` ruling is but titled by the work, and the
+  criterion stays `owed` until the work's result settles it.
 - **What cannot be carried out as ruled** — a fold into a running slice, a `fix now` Pilot chose
   on a request for the operator's word without their standing word — is a new document with the
   alternatives as a decision, never a quiet substitute. Its answers are carried out as the

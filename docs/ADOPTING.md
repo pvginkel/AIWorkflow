@@ -62,8 +62,8 @@ plan = "<path to the project's slice-doc-plan doc>"
 
 - **`spec_repo`** — where slices and each run's `state.json`/`log.txt` live (a separate
   git repo). Required by all three profiles.
-- **`design_philosophy`** — the change-discipline doc `code-writer` and `code-reviewer` are
-  handed. Required by `run`.
+- **`design_philosophy`** — the change-discipline doc the code and plan writers and reviewers are
+  handed, and `/dev:plan-slice` reads before it commits a ruling. Required by `run`.
 - **`test_phase.strategy`** — the project-owned deploy-verification procedure the run loop's
   test phase resolves to (nothing else names the doc). Required by `run`, unless the phase is off.
 - **`doc_phase.plan`** — the project-owned doc procedure its doc phase resolves to, the same way.
