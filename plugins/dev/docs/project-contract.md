@@ -332,8 +332,9 @@ check finds over any of them is a finding, and every kind of finding is treated 
   The decision a run writes for a finding a writer left names the entry to add.
 - **A run fixes what it grew:** once the plan's last phase has merged, the run loop appends a
   phase that fixes every finding ([run-loop.md](run-loop.md) § After the last phase).
-- **Planning refuses** while the check finds anything, and `/dev:refactor` is the fix; before a
-  run, preflight only warns ([preflight.md](preflight.md) § Notes on the refactor check).
+- **Planning refuses** while the check finds anything. The fix is `/dev:refactor`, or a plain
+  commit where all it finds is one or two functions over the complexity bar. Before a run,
+  preflight only warns ([preflight.md](preflight.md) § Notes on the refactor check).
 - With no table, nothing is held to a bar and nothing changes.
 
 ## 3. Host conventions (`~/.claude/CLAUDE.md`)

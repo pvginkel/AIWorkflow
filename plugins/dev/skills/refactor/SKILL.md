@@ -1,6 +1,6 @@
 ---
 name: refactor
-description: The ad hoc refactoring run, as a stage Pilot runs — a headless session that writes a slice for what the refactor check finds over the bars of a project's `[refactor]` table, its plan.md with no phases, and runs it through ${CLAUDE_PLUGIN_ROOT}/tools/run_loop.py as /dev:run-slice does, the run's split step appending the phases. Started by a work item whose brief opens `/dev:refactor`, the fix preflight names when it refuses planning on a file over the limit; without Pilot, the operator starts it the same way and writes the answers into the documents.
+description: The ad hoc refactoring run, as a stage Pilot runs — a headless session that writes a slice for what the refactor check finds over the bars of a project's `[refactor]` table, its plan.md with no phases, and runs it through ${CLAUDE_PLUGIN_ROOT}/tools/run_loop.py as /dev:run-slice does, the run's split step appending the phases. Started by a work item whose brief opens `/dev:refactor`, the fix preflight names when it refuses planning on more than one or two functions over the complexity bar; without Pilot, the operator starts it the same way and writes the answers into the documents.
 argument-hint: the brief
 ---
 
@@ -8,10 +8,11 @@ argument-hint: the brief
 
 The ad hoc refactoring run, as a stage of Pilot. Preflight refuses to plan any slice while the
 refactor check finds something over the bars of `.aiworkflowrc`'s `[refactor]` table, and names
-this stage as the fix (`${CLAUDE_PLUGIN_ROOT}/docs/preflight.md`). The stage writes a slice and
-runs it. The contract every stage keeps is `${CLAUDE_PLUGIN_ROOT}/docs/pilot.md`, and the run is
-`/dev:run-slice`'s. This skill restates neither: it says how the slice is written, and where the
-run takes over.
+this stage as the fix for what a plain commit does not settle
+(`${CLAUDE_PLUGIN_ROOT}/docs/preflight.md` § Notes on the refactor check). The stage writes a
+slice and runs it. The contract every stage keeps is `${CLAUDE_PLUGIN_ROOT}/docs/pilot.md`, and
+the run is `/dev:run-slice`'s. This skill restates neither: it says how the slice is written, and
+where the run takes over.
 
 **The count is the plan.** The slice has no plan loop, and its `plan.md` has no phases. The run
 loop starts on such a plan where the check finds something. Its split step counts, appends one

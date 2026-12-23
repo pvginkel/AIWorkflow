@@ -25,7 +25,8 @@ The slice pipeline: **`/dev:triage` → `/dev:plan-slice` → `/dev:run-slice`**
   refactor check finds something over the project's bars, a file over its line limit or, with
   qlty on, a function over its complexity bar or identical code, and this stage fixes it: it
   writes a slice with no plan loop and no phases, and runs it as `/dev:run-slice` does, the run's
-  split step appending the phases from its own count.
+  split step appending the phases from its own count. One or two functions over the bar and
+  nothing else take a plain commit instead.
 - **Beside them,** `/dev:onboard` brings a repo onto the pipeline, and `/dev:arch-design`
   writes a design with its options.
 - **Two skills are no workflow.** `/dev:document-format` is the format of a document Pilot reads,

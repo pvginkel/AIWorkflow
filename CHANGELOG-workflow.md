@@ -4,6 +4,20 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-23 — Preflight sends one or two complex functions to a plain commit (v0.10.172, AIWF-343)
+
+Preflight refuses to plan while the refactor check finds anything over a project's bars, and it
+always named `/dev:refactor` as the fix. A direct commit took `main` in PilotApp's
+`scripts/roll-check.py` to complexity 37 against a bar of 35. The planning of an unrelated slice
+stopped, and the fix named was a slice and a run for one function.
+
+- **Where the check finds one or two functions over the complexity bar and nothing else,** the fix
+  is to split them in a plain commit with the repo's gate green, then plan again.
+- **Anything more keeps `/dev:refactor`:** a third function, a file over its line limit, identical
+  code.
+- **Preflight refuses as before.** The check, its exit code, the findings it lists and the warning
+  before a run do not change.
+
 ## 2026-12-23 — A code phase may correct a doc the run itself works from (v0.10.171, AIWF-321)
 
 The doc phase runs after the code and test phases. So a doc those phases are handed or execute
