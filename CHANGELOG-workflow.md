@@ -4,6 +4,24 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-23 — A check names a repository that is there (v0.10.176, AIWF-324)
+
+An action's check written `file RecipeImportClient:<path>` resolves inside the run's own repo, so it
+could never hold, and the run stopped as if the fact were missing. Seven reports from five
+repositories told of it. One run stopped on photos that had been on the spec repo's `main` for an
+hour.
+
+- **`close_out.py append` and `amend` refuse a `file` or `origin` check whose repo is no existing
+  directory.** The refusal says what the repo resolved to and how to write it: `../<Repo>` for a
+  sibling, by name where that sibling is there, and `.` for the run's own repo. An `amend` that gives
+  no `--check` leaves the entry's own check alone.
+- **The repo is resolved against the repo the run starts from,** wherever the author's shell stands:
+  the checkout beside the spec repo whose `.aiworkflowrc` names that spec repo.
+- **The `--check` help, `close-out.md` and the plan-writer's definition show the sibling form.** The
+  help is also in every dispatch that names the report.
+- **A check stored before this version says the same when the run evaluates it,** in place of
+  reporting the file as missing.
+
 ## 2026-12-23 — A model's output is measured before a check compares it exactly (v0.10.175, AIWF-341)
 
 RecipeImportServer's slice 003 held a recipe page's draft card to an exact comparison with a kept

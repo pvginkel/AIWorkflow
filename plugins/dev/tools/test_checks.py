@@ -44,6 +44,7 @@ def test_the_vocabulary_refuses_what_it_does_not_read():
             ("env A;; env B", "an empty check"),
             ("manual; env A", "`manual` stands alone"),
             ("cmd kubectl get pods", "is no check"),
+            ("file PilotApp", "`../<Repo>` for one beside it"),
             ("restart once 45a9ab3 is on main", "45a9ab3, a commit"),
             ("env A; origin . main:x contains e91fc82d", "e91fc82d, a commit"),
             ("restart pvginkel-pilotapp-addac6", "pvginkel-pilotapp-addac6, an "
@@ -84,6 +85,40 @@ def test_env_file_and_slice_are_read_where_the_run_runs():
         assert checks.evaluate(checks.parse("manual")[0], **kw)[0] is None
 
 
+def test_a_repo_that_is_no_directory_is_named_with_the_form_that_would_be_one():
+    """AIWF-324: `file RecipeImportClient:<path>` resolved inside the run's own
+    repo, so it could never hold, and the run stopped as if the fact were
+    missing."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        repo = root / "Server"
+        for d in (repo / "backend", root / "Client"):
+            d.mkdir(parents=True)
+        (root / "Client" / "a.json").write_text("x")
+        # `.`, a sibling, an absolute path and a directory of the repo's own resolve
+        for good in ("file .:x", "file ../Client:x", f"file {root}/Client:x",
+                     "file backend:x", "origin ../Client main:x contains y",
+                     "env A", "slice 7 completed", "manual"):
+            assert checks.repo_problems(good, repo) == [], good
+        assert checks.repo_problems("file Client:a.json; env A; "
+                                    "origin Client main:x contains y", repo) == [
+            f"`{check}`: {repo}/Client is no directory: write a repo beside Server as "
+            "`../<Repo>`, here `../Client`, and Server itself as `.`"
+            for check in ("file Client:a.json", "origin Client main:x contains y")]
+        # no sibling of that name to offer, the repo's own name among them
+        for bad, at in (("../Nope", f"{root}/Nope"), ("Server", f"{repo}/Server")):
+            assert checks.repo_problems(f"file {bad}:x", repo) == [
+                f"`file {bad}:x`: {at} is no directory: write a repo beside Server as "
+                "`../<Repo>`, and Server itself as `.`"]
+        # what the vocabulary does not read is `problems`'
+        assert checks.repo_problems("the job runs", repo) == []
+        # one stored before it was refused says so when the run evaluates it
+        kw = {"repo_root": repo, "spec_root": root, "env": {}}
+        for text in ("file Client:a.json", "origin Client main:x contains y"):
+            (holds, why), = _evaluate(text, **kw)
+            assert holds is False and "here `../Client`" in why, why
+
+
 def _git(*args, cwd):
     subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
 
@@ -107,6 +142,7 @@ def test_origin_is_read_after_a_fetch():
                 "origin . main:config.yaml contains use: go; "
                 "origin . main:absent.yaml contains x; "
                 "origin ../NotARepo main:x contains y")
+        (root / "NotARepo").mkdir()
         said = _evaluate(text, **kw)
         # `Other` never pulled: the check fetches before it reads
         assert [ok for ok, _ in said] == [True, False, False, False], said

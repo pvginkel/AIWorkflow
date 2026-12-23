@@ -13,6 +13,7 @@ import difflib
 import importlib.util
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -44,6 +45,16 @@ def make_slice(tmp, name="007_argocd_tools_presync_hook", later=("012_later_slic
     (root / "backlog" / "031_in_the_backlog").mkdir(parents=True)
     (root / "completed" / "002_done_long_ago").mkdir(parents=True)
     return slice_dir
+
+
+def run_repo(slice_dir, name="App", siblings=("PilotApp",), spec_repo="../specs"):
+    """The repo the slice's run starts from, beside the spec repo it names, with
+    its siblings."""
+    beside = slice_dir.parents[2]
+    for repo in (name, *siblings):
+        (beside / repo).mkdir(exist_ok=True)
+    (beside / name / ".aiworkflowrc").write_text(f'spec_repo = "{spec_repo}"\n')
+    return beside / name
 
 
 def report(slice_dir):
@@ -1256,6 +1267,7 @@ def test_an_actions_check_is_the_vocabularys_and_one_before_the_run_needs_one():
     or says `manual`."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir = make_slice(tmp)
+        run_repo(slice_dir)
         close_out.init_report(slice_dir)
         _refused(slice_dir, [*ACTION, "--check", "the job runs"],
                  "--check: `the job runs` is no check", "`slice <NNN> completed`")
@@ -1293,6 +1305,63 @@ def test_an_actions_check_is_the_vocabularys_and_one_before_the_run_needs_one():
         assert [a["struck"] for a in close_out.prerun_actions(slice_dir)] == \
             [False, True, False]
     assert close_out.prerun_actions(Path("/nonexistent")) == []
+
+
+
+def test_a_check_whose_repo_is_no_directory_is_refused_when_it_is_written():
+    """AIWF-324: seven reports of a run stopped on a check that could never
+    hold, its sibling written without the `../`."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = make_slice(tmp)
+        app = run_repo(slice_dir).resolve()
+        close_out.init_report(slice_dir)
+        bare = [*ACTION, "--check", "env A", "--check", "file PilotApp:package.json"]
+        _refused(slice_dir, bare, "Error: --check: `file PilotApp:package.json`: "
+                 f"{app}/PilotApp is no directory: write a repo beside App as "
+                 "`../<Repo>`, here `../PilotApp`, and App itself as `.`")
+        # named together with every other refusal
+        _refused(slice_dir, [*with_flags(bare, proposal=None), "--check", "the job runs"],
+                 "an action needs --proposal", "is no check", "here `../PilotApp`")
+        _refused(slice_dir, [*ACTION, "--check", "origin ../Gone main:x contains y"],
+                 f"{app.parent}/Gone is no directory")
+        assert run_cli("append", slice_dir, *ACTION, "--check",
+                       "file ../PilotApp:package.json")[0] == 0                  # A1
+        _amend_refused(slice_dir, "A1", ["--check", "file PilotApp:package.json"],
+                       "here `../PilotApp`")
+        # an amend of another field leaves the entry's own check alone
+        (app.parent / "PilotApp").rmdir()
+        assert _amend(slice_dir, "A1", "--due", "push")[0] == 0
+        assert _amend(slice_dir, "A1", "--check", "")[0] == 0
+
+
+def test_a_checks_repo_resolves_against_the_run_repo_wherever_the_author_stands():
+    was = os.getcwd()
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = make_slice(tmp)
+        beside = slice_dir.parents[2].resolve()
+        try:
+            # no repo names the spec repo: the checkout the author stands in
+            (beside / "Lone" / "src").mkdir(parents=True)
+            os.chdir(beside / "Lone" / "src")
+            assert close_out._run_repo(slice_dir) not in (beside / "Lone", beside)
+            (beside / "Lone" / ".git").write_text("gitdir: elsewhere\n")
+            assert close_out._run_repo(slice_dir) == beside / "Lone"
+            # one names it: that one, from the spec repo and from a worktree
+            app = run_repo(slice_dir).resolve()
+            run_repo(slice_dir, name="Other", spec_repo="../otherspecs")
+            (beside / "Broken").mkdir()
+            (beside / "Broken" / ".aiworkflowrc").write_text("not toml")
+            for stand in (beside / "Lone", slice_dir, app):
+                os.chdir(stand)
+                assert close_out._run_repo(slice_dir) == app
+            # two do: the one the author stands in, else the first
+            web = run_repo(slice_dir, name="Web").resolve()
+            assert close_out._run_repo(slice_dir) == app
+            (web / ".git").mkdir()
+            os.chdir(web)
+            assert close_out._run_repo(slice_dir) == web
+        finally:
+            os.chdir(was)
 
 
 def test_append_asks_a_proposal_of_an_action_a_decision_and_an_improvement():
@@ -3714,8 +3783,11 @@ def test_verb_usage_renders_append_compactly_with_its_help_strings():
             ("--check", "an action: the fact that shows it done — `env <NAME>`, `file "
                         "<repo>:<path>`, `origin <repo> <branch>:<path> contains <text>`, "
                         "`slice <NNN> completed`, or `manual` where none captures it; "
-                        "repeat it for each fact. Never a commit or an environment. An "
-                        "action owed before the run needs one"),
+                        "repeat it for each fact. `<repo>` is `.` for the repo the run "
+                        "starts from, `../<Repo>` for one beside it, as in `file "
+                        "../PilotApp:package.json`; one that is no existing directory is "
+                        "refused. Never a commit or an environment. An action owed before "
+                        "the run needs one"),
             ("--due", "what must not happen before the entry is dealt with: the phase's "
                       "merge, the test phase, the push, or the report's close"),
             ("--by", "who appends — role, phase and round"),
@@ -3914,7 +3986,7 @@ def _every_place(tmp):
         "# Plan\n\n### P1 — the hook ✅ DONE 2026-08-14\n\nTarget: app\n\n"
         "### P2 — the docs\n\nTarget: app\n")
     close_out.init_report(slice_dir)
-    run_cli("append", slice_dir, *ACTION, "--check", "file deploy:jobs/nightly.yaml",
+    run_cli("append", slice_dir, *ACTION, "--check", "file .:jobs/nightly.yaml",
             "--due", "push", "--option", "Done", "--option", "Not possible",
             "say why")                                                          # A1
     run_cli("append", slice_dir, *DECISION)                                     # D1
@@ -3991,7 +4063,7 @@ def test_render_writes_the_asks_as_the_document_pilot_reads():
         assert "**The wrap-up** fixed B9, a commit each." in record
         # the blocks, each as its kind takes it
         assert ("```action id=A1\noptions:\n  - Done\n  - Not possible: say why\n"
-                "check: file deploy:jobs/nightly.yaml\n```") in doc
+                "check: file .:jobs/nightly.yaml\n```") in doc
         assert ("```decision id=D1\noptions:\n  - Keep it: nothing changes\n"
                 "  - Change it: costs a release\nrecommend: Keep it\n```") in doc
         assert "```decision id=B1\nproposal: \"Card it: it needs a design.\"\n```" in doc

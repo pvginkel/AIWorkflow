@@ -24,8 +24,9 @@ the agents and the skills:
                naming the flag, when one is missing, belongs to another
                kind, or contradicts the Consequence line. `--check` and
                `--due` are an action's check and what an entry must land
-               before. Prints the id: the kind's letter and the next number
-               under it.
+               before; a check whose repo is no existing directory is
+               refused, here and by `amend` (`_check_repos`). Prints the id:
+               the kind's letter and the next number under it.
   list         the view an agent takes before it appends: per kind, ids,
                headlines and Consequence lines, struck entries marked.
   note         add a dated paragraph `<who>, <date> — <text>` to one entry;
@@ -167,6 +168,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import asks  # noqa: E402
 import checks  # noqa: E402
+import project_config  # noqa: E402
 
 REPORT_NAME = "close-out.md"
 RECORD_NAME = "close-out-record.md"
@@ -4180,7 +4182,8 @@ def author_problems(entry: dict) -> list[str]:
     if is_prerun(entry) and entry.get("check") is None:
         found.append("an action owed before the run needs --check: the fact that shows "
                      "it done, one of " + ", ".join(f"`{v}`" for v in checks.VOCABULARY)
-                     + f" — `{checks.MANUAL}` where no check captures it")
+                     + f" — `{checks.MANUAL}` where no check captures it; "
+                     + checks.REPO_FORMS)
     return found + _ask_problems(entry)
 
 
@@ -4262,8 +4265,10 @@ def _add_ask_args(p: argparse.ArgumentParser) -> None:
                    help="an action: the fact that shows it done — `env <NAME>`, `file "
                         "<repo>:<path>`, `origin <repo> <branch>:<path> contains <text>`, "
                         "`slice <NNN> completed`, or `manual` where none captures it; "
-                        "repeat it for each fact. Never a commit or an environment. An "
-                        "action owed before the run needs one")
+                        "repeat it for each fact. " + checks.REPO_FORMS + ", as in `file "
+                        "../PilotApp:package.json`; one that is no existing directory is "
+                        "refused. Never a commit or an environment. An action owed before "
+                        "the run needs one")
     p.add_argument("--due", choices=DUES, type=_label_value,
                    help="what must not happen before the entry is dealt with: the "
                         "phase's merge, the test phase, the push, or the report's "
@@ -4583,6 +4588,39 @@ def _check_of(args) -> str | None:
     return None if given is None else checks.join(given)
 
 
+def _run_repo(slice_dir: Path | str) -> Path | None:
+    """The repo the slice's run starts from, which the repo of a check
+    resolves against, found from where the slice folder is: the checkout
+    beside the spec repo whose `.aiworkflowrc` names that spec repo, since an
+    author's shell may stand in the spec repo or in a phase's worktree. Where
+    several name it, the one this process stands in, else the first — each
+    has the same siblings. Without one, the checkout this process stands in;
+    None outside any."""
+    cwd = Path.cwd()
+    here = next((p for p in (cwd, *cwd.parents) if (p / ".git").exists()), None)
+    slices = _slices_root(slice_dir)
+    named: list[Path] = []
+    if slices is not None:
+        spec = slices.parent
+        for rc in sorted(spec.parent.glob(f"*/{project_config.CONFIG_NAME}")):
+            with contextlib.suppress(project_config.ConfigError, OSError):
+                repo = project_config.load(rc.parent).spec_repo
+                if repo is not None and repo.resolve() == spec:
+                    named.append(rc.parent)
+    return here if here in named or not named else named[0]
+
+
+def _check_repos(slice_dir: Path | str, check: str | None) -> list[str]:
+    """A `--check` as `append` and `amend` take it, where the repo of a
+    `file` or `origin` check is no existing directory: it could never hold,
+    and the run would stop as if the fact were missing (AIWF-324). A check
+    not given is not looked at: an entry's own may have been written where
+    the repo was there."""
+    root = _run_repo(slice_dir) if check else None
+    return [] if root is None else [f"--check: {fault}"
+                                    for fault in checks.repo_problems(check, root)]
+
+
 def _stdin_or(value: str) -> str:
     return sys.stdin.read() if value == "-" else value
 
@@ -4672,6 +4710,7 @@ def _append_cli(slice_dir: Path, args) -> str:
     _set_ask_fields(candidate, options, args.recommend, _check_of(args), args.due)
     errors = check_labels(kind, labels, args.consequence, slice_dir)
     errors += author_problems(candidate)
+    errors += _check_repos(slice_dir, _check_of(args))
     errors += _citations(args, body)
     errors += asks.proposal_problems(_collapse(args.proposal), "--proposal")
     errors += unrun_phase_problems(slice_dir, args.proposal, "--proposal",
@@ -4706,7 +4745,7 @@ def _refuse_citations(what: str, text: str) -> str:
 
 def _amend_cli(slice_dir: Path, args) -> str:
     body = None if args.body is None else _stdin_or(args.body)
-    errors = _citations(args, body)
+    errors = _citations(args, body) + _check_repos(slice_dir, _check_of(args))
     if args.proposal is not None:
         errors += asks.proposal_problems(_collapse(args.proposal), "--proposal")
         given = _labels_from(args).get("for")

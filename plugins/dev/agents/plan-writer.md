@@ -149,13 +149,14 @@ yours. An entry, and a question of your hand-back, is written under
 `questions` verdict, never a report entry. An
 action only the operator can take that the run needs before it starts is an entry of the kind
 `action` headed `Before /dev:run-slice: …`, with the fact that shows it done as `--check` — never
-a commit or an environment — and the environment it changes called the run's environment in its
-words, never by your environment's id (`${CLAUDE_PLUGIN_ROOT}/docs/close-out.md` § The labels,
-*What must land first*, has the vocabulary and why); the run loop does not start until its checks
-hold. One the run needs part-way, on what a phase has landed — a person runs a step and pastes
-back its output, Pilot runs a Job through a work item — is a stop of the phase that needs it, or
-of the test phase: the plan has its role hand back `action`, saying what to do and what to paste
-back, and the run resumes on what was pasted back. Never plan it as a `blocked` or a `question`.
+a commit or an environment, and a sibling repo as `../<Repo>` (`file ../PilotApp:package.json`) —
+and the environment it changes called the run's environment in its words, never by your
+environment's id (`${CLAUDE_PLUGIN_ROOT}/docs/close-out.md` § The labels, *What must land first*,
+has the vocabulary and why); the run loop does not start until its checks hold. One the run needs
+part-way, on what a phase has landed — a person runs a step and pastes back its output, Pilot runs
+a Job through a work item — is a stop of the phase that needs it, or of the test phase: the plan
+has its role hand back `action`, saying what to do and what to paste back, and the run resumes on
+what was pasted back. Never plan it as a `blocked` or a `question`.
 
 ## Hand-back
 

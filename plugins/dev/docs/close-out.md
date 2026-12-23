@@ -230,6 +230,9 @@ tree or the pod says so as a fact (`--check`, repeated for each): `env <NAME>` s
 that runs the slice, `file <repo>:<path>` present, `origin <repo> <branch>:<path> contains
 <text>` after a fetch, `slice <NNN> completed` — never a commit, which a push can rebase, nor an
 environment, which may not be the one that runs the slice; `manual` where no check captures it.
+`<repo>` is written as a `Target:` names one, since it resolves against the repo the run starts
+from: `.` for that repo, `../<Repo>` for one beside it, as in `file ../PilotApp:package.json`. A
+bare `PilotApp` would be a directory inside the run's own repo, where the check could never hold.
 An action owed before the run carries one, which the run loop evaluates before it starts
 ([run-loop.md](run-loop.md) § Protocol invariants). Its words call the environment it changes
 the run's environment, never by an id: the planning environment's may not be the one that runs
@@ -242,8 +245,8 @@ answers (`--option`).
   the one it recommends, or with a proposal; an improvement whose headline is a question;
 - an option, a recommendation or a check on a kind that does not take it, a recommendation
   naming no option, a due that is no step of the run;
-- a check outside the vocabulary, one naming a commit or an environment, `manual` beside another
-  check; an action owed before the run without one;
+- a check outside the vocabulary, one naming a commit or an environment, one whose `<repo>` is no
+  existing directory, `manual` beside another check; an action owed before the run without one;
 - an entry without the labels its kind carries;
 - a proposal naming a phase of the running slice that has not run yet, unless the entry is `for`
   another slice: a fix wanted from that phase goes into its section of `plan.md`, where its
