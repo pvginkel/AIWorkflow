@@ -125,7 +125,9 @@ The completion consult is retired (§9, R8). Each kind of red row has a rule of 
   `in_slice`): its commits are taken back and the driver appends a red phase.
 - **A red older than the slice, or unplaced:** the defect entry with its `card:` proposal and the
   row accepted on that commit, as the flake round does today.
-- **`blocked`:** the bail it is today.
+- **`blocked`:** the bail it is today, with the one exception the operator ruled on AIWF-335: a
+  fixer that answers `blocked` on a red its re-gate passed, because the cause lies outside what
+  the slice may change, is an event in the report and the run goes on (W6b).
 
 **A red phase** is a phase the driver appends by its own rule, as it appends a split phase:
 its own record in `state.json` first (`red_phases`), then the section at the end of the plan,
@@ -189,7 +191,9 @@ Its four jobs from the consult, in `wrap-up.md`:
    operator's ruling on AIWF-329, built here for the wrap-up where the card says the consult:
    - it takes an entry marked `--due push` or whose area is sensitive, not every `severe` one;
    - an entry noted as not owed stays out of a later list, unless it was amended or a commit
-     touched the files it names;
+     touched the files it names. An amendment leaves no trace in the store until AIWF-323, a card
+     of the Fieldnotes round, has landed on `main`; W3 builds this clause on that record, and
+     where `main` does not hold it yet, leaves the clause to W6b and says so in its report;
    - every bucket lets the wrap-up strike an entry a commit already resolved, naming the commit.
 4. **Entries owed before the test** (`owed_before_test`). A criterion worded otherwise than the
    plan and its rulings require is reworded to them, no further, and the entry struck. A
@@ -470,27 +474,38 @@ blocking finding of a review is fixed before the next build item starts.
   writes; the session where `test_phase` is off; the generation bar reworded for Acceptance
   alone.
 - [ ] **W6. The fixes pass through Delivery.** §2.8.
-- [ ] **W6b. The Fieldnotes round's run-loop cards, on the new tail.** Four cards the operator
-  ruled on 2026-12-22, taken out of the Fieldnotes round of that day because they change code this
-  project rewrites. Each card is read in full, comments included, and built as its ruling says:
+- [ ] **W6b. The Fieldnotes round's run-loop cards, on the new tail.** Cards the operator ruled
+  on 2026-12-22, asked out of the Fieldnotes round of that day because they change code this
+  project rewrites. The move is the operator's to rule, in that round's item 10; a card the
+  ruling leaves with the round is not built here. Each card is read in full, comments included,
+  and built as its ruling says:
   - AIWF-335, its second half: a test-fixer that answers `blocked` on a red its re-gate passed is
     an event and the run goes on. Its first half is in W3;
-  - AIWF-337: a component whose `cwd` lies in a sibling repo is refused as a Target, and the full
-    test run keys that component's reuse on the repo that holds its `cwd`;
+  - AIWF-337: a component whose `cwd` lies in a sibling repo is refused as a Target, the full
+    test run keys that component's reuse on the repo that holds its `cwd`, preflight warns on
+    such a component, and `/dev:onboard` stops recommending one;
   - AIWF-342: each repo's review diff file takes every commit a phase made there, whatever the
     phase's Target;
-  - AIWF-332: the dry run fails on a Target that a phase `Creates:` and that already resolves to
-    another repository, and a phase may declare more than one `Creates:`.
+  - AIWF-332, only if the operator moves it: the dry run fails on a Target that a phase
+    `Creates:` and that already resolves to another repository, and a phase may declare more than
+    one `Creates:`. Nothing in this project rewrites that code, and Pilot recommends it stays
+    with the round.
 - [ ] **W7. The tail's mark, the names and the tools.** §3, §6. `tail: 2` and the refusal of an
   old state; the seeded steps and the kinds; `pilot_progress.py`, `debrief.py`, `seed_timings.py`,
   the labeller with its version, the close-out's owed readers and run header, preflight's report.
+  Two cards of the Fieldnotes round reach these readers through the merge of `main` and are
+  carried, not rebuilt: AIWF-326, which changes how `settle` finds its action, and AIWF-340, which
+  changes the merge-base measurement Delivery's gate reuses.
 - [ ] **W8. The prose, read whole.** `run-loop.md` § After the last phase, § The fixes pass and §
   The steps Pilot shows rewritten as one account of the new tail; `runner-state.md`,
   `project-contract.md`, `plan-template.md`, `close-out.md`, `agent-dispatch.md`, `pilot.md`,
   `labeller.md`, `preflight.md`; the agents and the skills that name the consult, the test phase's
   push or the doc gate; this repo's `CLAUDE.md` (its "Settled rulings" on the one review and on
   the gates at the tail), `README.md` and `docs/rationale/`. One fact, one place
-  (`docs/AUTHORING.md`).
+  (`docs/AUTHORING.md`). One passage loses part of its reason: AIWF-321, a card of the Fieldnotes
+  round, lets a code phase correct the test strategy because the doc phase runs after the test
+  phase. Here the docs come before Acceptance, so that passage in `plan-template.md` and
+  `/dev:onboard` is reworded to the new order.
 - [ ] **P1. PilotApp's half** (P-665, with P-662), on PilotApp's branch `tail-redesign`:
   - `.aiworkflowrc`: `[migrations]`, `take_origin`, and the `[delivery]` table for PilotApp and
     for PilotDeploy;
@@ -518,8 +533,9 @@ blocking finding of a review is fixed before the next build item starts.
   from `origin/main` and one changelog entry from the list below; pushed; the plugin updated in
   both shared homes and the dev home's `ref` taken out; PilotApp's branch merged and pushed, its
   build followed; the first real slice watched through its tail; AIWF-346, P-665 and P-662
-  closed, and with them the six cards taken from the Fieldnotes round (AIWF-322, AIWF-329,
-  AIWF-335, AIWF-332, AIWF-337, AIWF-342).
+  closed, and with them the cards taken from the Fieldnotes round (AIWF-322, AIWF-329,
+  AIWF-335, AIWF-337, AIWF-342, and AIWF-332 if it moved), each in the form Fieldnotes reads:
+  Done, Resolved, and a comment whose first line is `Resolved: pvginkel/AIWorkflow@<sha>`.
 - [ ] **After G: the driver split.** A card, not an item of this project: `run_loop.py` cut into
   modules by step, behaviour unchanged, the suite as its proof (§9, C1).
 
@@ -580,9 +596,9 @@ phase is auto docs only; every Opus role at `xhigh`, the test agent and the test
 - **C8. Acceptance runs in a project with no test phase**, in the consult's place.
 - **C9. A red phase is capped at one per red row**, then the operator's question.
 - **C11. `main` stays open while this project runs.** The operator wants the Fieldnotes round of
-  2026-12-22 started soon, and its plugin work lands on `main` as it goes. Six of its cards
-  change code this project rewrites and move into it (W3, W6b); the rest lands on `main`, and each
-  item here merges `main` in first (§0).
+  2026-12-22 started soon, and its plugin work lands on `main` as it goes. Five of its cards
+  change code this project rewrites and are asked into it (W3, W6b), a sixth with them if the
+  operator rules so; the rest lands on `main`, and each item here merges `main` in first (§0).
 - **C10. The spec repo still goes out after each session.** The docs and the feature ledger reach
   origin before Delivery. R1 gives that up for the docs; this is the same thing for their push.
 
