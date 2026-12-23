@@ -4,6 +4,36 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-23 — A phase that merges origin is gated and reviewed on the slice's own work (v0.10.187, AIWF-358)
+
+PilotApp slice 091's last phase merged 60 commits of origin's. Its gate selected 5,491 backend and
+1,047 browser tests by the 231 paths those commits had changed, ran them all as one command, took 59
+minutes, and was cut off at the hour on its second run. No test showed a fault in the slice.
+
+- **A phase whose branch merged origin's commits selects by the slice's own changes.**
+  `DEV_CHANGED_FILES` lists what differs between the origin commit the branch took in and its head:
+  76 paths for that phase, by a replay of its merge. Every other phase's list is as it was. The full
+  suites run on the merged tree at the sweep, and catch what this leaves out.
+- **Where `root` declares no tests, a `Target: root` gate runs each component's tests as a command
+  of its own,** each with its own hour, its own list of failing tests and its own entry in
+  `gate_projects`. It was one bare `kc project test`. A re-gate runs the red components alone, the
+  measurement on the merge base runs those and nothing else, and the sweep takes the green ones on
+  the same tree. A `gate` ruling on one component now holds there too.
+- **Root's lint still falls back to the bare `kc project lint`.** It takes minutes, and no gate has
+  met the hour over it.
+- **The slice review reads what such a phase did itself.** Its section was the whole landed range:
+  172 files for slice 052's P19, of which 22 were the phase's. It is now the phase's head against
+  git's own merge of the two sides, so the conflict resolutions and the phase's own edits. Both
+  sides of a conflict are on the removed lines, git's list of the conflicts stands above, and the
+  section says that origin's commits are left out. A phase already landed keeps the whole range.
+- **The redactor reads a file with conflict markers in it.** Such a diff can hold a conflicted
+  `kind: Secret`, and the markers hid its data lines from the redactor. Each side of a conflict is
+  now read as a file of its own.
+- **The contract no longer has a selection run on one process.** How many workers it takes is the
+  project's choice, and a project whose full suites take a lock has its selection take it too. The
+  operator: "Single worker runs circumvent the lock. The lock is there to manage load on the
+  system." A run of the listed failing tests, `DEV_RERUN_TESTS`, stays on one process.
+
 ## 2026-12-23 — The dry run fails on a created Target another repo already has (v0.10.186, AIWF-332)
 
 3DHouse slice 001's P1 was to generate the app and its `root`, and the deploy repo beside it already

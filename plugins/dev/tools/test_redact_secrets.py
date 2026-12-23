@@ -427,6 +427,80 @@ def test_flow_style_data_and_a_json_secret_are_refused_by_line():
                            absent=("aHVudGVy", "password", "toYaml"))
 
 
+def merged_apart(ours, theirs, base="kind: Secret\n", style="merge"):
+    """git's own merge of two commits that changed s.yaml apart, as a commit,
+    and the resolution after it: what a conflicted Secret looks like in the
+    diff between them."""
+    repo, tmp, (a, b) = repo_with({"s.yaml": base}, {"s.yaml": ours})
+    repo.git("checkout", "-q", "-b", "other", a)
+    c = repo.commit({"s.yaml": theirs})
+    merged = subprocess.run(
+        ["git", "-c", f"merge.conflictStyle={style}", "merge-tree",
+         "--write-tree", b, c], cwd=repo.root, env=GIT_ENV,
+        capture_output=True, text=True)
+    assert merged.returncode == 1, "a conflict"
+    return repo, tmp, merged.stdout.split("\n")[0], c
+
+
+def test_a_conflicted_secret_is_stubbed_on_both_sides():
+    """git's own merge of two commits holds conflict markers, and both sides'
+    data is on the diff's removed lines."""
+    head = "kind: Secret\nmetadata:\n  name: db\n"
+    for style in ("merge", "diff3"):
+        repo, tmp, tree, c = merged_apart(
+            f"{head}data:\n  a: T1VSUw==\n  z: S0VQVA==\n",
+            f"{head}data:\n  a: VEhFSVJT\n  z: S0VQVA==\n",
+            f"{head}data:\n  a: QkFTRQ==\n  z: S0VQVA==\n", style)
+        with tmp:
+            assert "T1VSUw==" in repo.diff(tree, c)
+            text, stubbed = repo.redact(tree, c)
+            for value in ("T1VSUw==", "VEhFSVJT", "QkFTRQ==", "S0VQVA=="):
+                assert value not in text, (style, value)
+            assert "-<<<<<<< " in text and "->>>>>>> " in text
+            assert text.count("[Secret db: ") == stubbed == (
+                3 if style == "merge" else 4), text
+
+
+def test_a_conflicts_side_that_ends_the_data_block_leaves_the_others_stubbed():
+    """`type:` on the first side ends its `data:` block there, and the second
+    side's lines and the shared ones after them are in one all the same."""
+    head = "kind: Secret\nmetadata:\n  name: db\ndata:\n  a: QQ==\n"
+    repo, tmp, tree, c = merged_apart(
+        f"{head}  o: T1VSUw==\ntype: Opaque\nstringData:\n  z: S0VQVA==\n",
+        f"{head}  t: VEhFSVJT\n  u: VFdP\n  z: S0VQVA==\n",
+        f"{head}  z: S0VQVA==\n")
+    with tmp:
+        text, _ = repo.redact(tree, c, "-U9")
+        for value in ("T1VSUw==", "VEhFSVJT", "VFdP", "S0VQVA==", "QQ=="):
+            assert value not in text, value
+        assert "-type: Opaque" in text
+
+
+def test_markers_out_of_gits_order_are_refused_where_a_secret_is_named():
+    lines = ("<<<<<<< a", "data:", "  a: b", ">>>>>>> b")
+    for text in ("\n".join(("kind: Secret", *lines)),
+                 "\n".join(("kind: Secret", *lines[:3])),
+                 "\n".join(("kind: Secret", "<<<<<<< a", *lines))):
+        try:
+            secret_data_lines(text, "s.yaml")
+        except RedactionError as e:
+            assert "s.yaml, line " in str(e) and "out of git's order" in str(e)
+        else:
+            raise AssertionError(text)
+    # no Secret in it, or no conflict: read as it stands
+    assert secret_data_lines("\n".join(("kind: ConfigMap", *lines))) == {}
+    assert secret_data_lines("kind: Secret\n=======\ndata:\n  a: b\n") \
+        == {4: "<unnamed>"}
+    # a refusal within a conflict names the file's own line
+    try:
+        secret_data_lines("<<<<<<< a\nx: 1\n=======\nkind: Secret\n"
+                          "data: {a: b}\n>>>>>>> b\n", "s.yaml")
+    except RedactionError as e:
+        assert "s.yaml, line 5: the Secret's `data:`" in str(e)
+    else:
+        raise AssertionError("a flow-style data block")
+
+
 def test_a_diff_of_another_range_is_refused():
     repo, tmp, (a, b, c) = repo_with(
         {"s.yaml": long_secret()}, {"s.yaml": long_secret(changed=15)},

@@ -539,9 +539,9 @@ SPEC_CHECK_HINT = ("the plugin's spec check, `{argv}`, which lists every "
                    "each")
 
 
-# The component `Target: root` names — the repo as a whole to a plan's
-# authors — and the gate it falls back to when root declares no tests, or,
-# for the lint beside it, no lint.
+# The component `Target: root` names, the repo as a whole to a plan's authors;
+# the test gate of a Target that is a repo's path; and that one's lint, which
+# is also the lint a `Target: root` falls back to where root declares none.
 ROOT_COMPONENT = "root"
 REPO_GATE_ARGV = ["kc", "project", "test"]
 REPO_LINT_ARGV = ["kc", "project", "lint"]
@@ -569,7 +569,8 @@ RERUN_TESTS_ENV = "DEV_RERUN_TESTS"
 # `[phase_gate] selection`, AIWF-318): two more variables, on a phase gate's
 # `kc project test` alone. CHANGED_FILES_ENV names a file of the paths the phase
 # changed, relative to the repo's root, one per line, those it deleted among
-# them; NAMED_TESTS_ENV one of the tests its code-writers named, one per line,
+# them, or the slice's where the phase merged origin's commits (AIWF-358);
+# NAMED_TESTS_ENV one of the tests its code-writers named, one per line,
 # empty where they named none. What runs for them is the project's own: the
 # driver reads neither a path nor a name. Never beside RERUN_TESTS_ENV. The doc
 # gate sets the same two where `[doc_gate] selection` is on (AIWF-345): the
@@ -3030,9 +3031,10 @@ def gate_cmd_key(argv: Sequence[str]) -> tuple[str | None, str] | None:
 
 # A `gate_projects` entry's outcome; its `lint`'s (AIWF-105) is one of these
 # or `accepted`, not run because an accept ruling covers it. `covered` is a
-# touched component's verb the bare command `Target: root`'s step fell back to
-# already ran, every component once — not run again (AIWF-154): neither green
-# nor red, no part of the gate's outcome, and never named uncovered.
+# component's lint the bare `kc project lint` that `Target: root`'s fell back
+# to already ran, every component once — not run again (AIWF-154): neither
+# green nor red, no part of the gate's outcome, and never named uncovered. A
+# run before 0.10.187 may have it on a test, for root's bare `kc project test`.
 GATE_ENTRY_OUTCOMES = ("green", "red", "nothing_ran", "waived", "covered")
 GATE_LINT_OUTCOMES = (*GATE_ENTRY_OUTCOMES, "accepted")
 
@@ -9019,16 +9021,17 @@ class RunLoop:
         unverified. The history row says `nothing_ran`, never green.
 
         `Target: root`'s own gate is two steps: root's own `test:` first,
-        the bare `kc project test` — every component once — only when that
-        ran nothing. Root's own statement is what the manifest's author made
-        root's gate (KubeCoder's is the uv workspace's one pytest run; bare
-        there would also run every component's disjoint suite for a
-        Python-only phase); where root declares none (FieldnotesApp, on
-        purpose: its CI runner runs both component suites itself), the
-        whole repo is the gate instead of an unverified pass. Either way no
-        suite runs twice. The second run appends to the same log, and
-        `gate_cmd` records the command whose outcome stands, for the
-        reviewer's line and the fix round's.
+        then every other component's, only when that ran nothing. Root's own
+        statement is what the manifest's author made root's gate (KubeCoder's
+        is the uv workspace's one pytest run; every component's there would
+        also run the disjoint suites for a Python-only phase); where root
+        declares none (FieldnotesApp, on purpose: its CI runner runs both
+        component suites itself), the whole repo is the gate instead of an
+        unverified pass. Either way no suite runs twice. Each component's is
+        a command of its own, as in the full test run, GATE_TIMEOUT to itself
+        and its own entry in `gate_projects`, so a re-gate and the merge base
+        run the red ones alone. As one bare `kc project test` they shared an
+        hour, and PilotApp slice 091's P7 ran past it (AIWF-358).
 
         Every component Target, `root` included, gates every component its
         diff touches as well (AIWF-91 — PilotApp's `Target: frontend` phase
@@ -9038,10 +9041,10 @@ class RunLoop:
         worker's suite): each `kc project test --project <c>` after the
         Target's own, into the same log, every one run so every red is
         known; one a gate ruling covers is waived, not run. Where root's
-        step on a verb fell back to the bare command and that ran, it ran
-        every component's already, so a touched component's own of that
-        verb is not run again and is recorded `covered` — each verb apart,
-        and not where an accept ruling kept the bare lint from running.
+        lint fell back to the bare command and that ran, it ran every
+        component's already, so a component's own is not run again and is
+        recorded `covered` — not where an accept ruling kept the bare lint
+        from running.
         `gate_projects` records each project's command and outcome, the
         Target first — and its `test_counts`, what that test's own output
         counted, where it counted any (D7), and its `artifacts`, the
@@ -9057,8 +9060,9 @@ class RunLoop:
         gated, while the plans said tsc was green at the phase's gate and
         the reviewer was told not to re-run it): `kc project lint` over the
         test's own scope right after it, into the same log, recorded as the
-        entry's `lint`. `Target: root` lints in the same two steps as it
-        tests, each step taken on its own verb's outcome. A red lint reds
+        entry's `lint`. `Target: root` lints in two steps too, root's own and
+        then the bare `kc project lint`, on the lint's own outcome: a lint
+        takes minutes, so one command holds them all. A red lint reds
         the gate, a fix round like a red test; a lint that ran nothing is a
         project with no lint to run, and neither reds the gate, nor makes it
         nothing ran, nor is named uncovered; a clean one never makes green
@@ -9166,10 +9170,14 @@ class RunLoop:
                  + (f" — the re-gate of {rerun['run']}'s red" if rerun
                     else "")
                  + (f" — its tests a selection, by {selection['changed']} "
-                    f"and {selection['named']}" if selection else ""))
+                    f"and {selection['named']}" if selection else "")
+                 + (", the paths that differ from origin's "
+                    f"{selection['origin'][:12]}, which the phase merged"
+                    if selection and selection.get("origin") else ""))
         t0 = time.monotonic()
         projects: list[dict] = []
         runs: list[tuple[str, str]] = []   # (outcome, tail), command by command
+        first = 0   # the run whose tail the history row has where none is red
         self._gate_counts = {}
         self._gate_named = {}
         self._gate_kept = {}
@@ -9199,15 +9207,21 @@ class RunLoop:
                                  "cmd": " ".join(argv), "outcome": outcome,
                                  "lint": {"cmd": " ".join(lint),
                                           "outcome": lint_outcome}})
-                # the verbs root's step fell back to the bare command on, and
-                # it ran: every component's, a touched one's too (AIWF-154)
-                bare = ((argv == REPO_GATE_ARGV,
-                         lint == REPO_LINT_ARGV and lint_outcome != "accepted")
-                        if self._is_root(target) else (False, False))
-                for component in touched or ():
-                    projects.append(self._gate_touched_component(
+                # root's lint fell back to the bare command, and it ran:
+                # every component's, a touched one's too (AIWF-154)
+                bare_lint = (self._is_root(target) and lint == REPO_LINT_ARGV
+                             and lint_outcome != "accepted")
+                # root declares no tests: every component's are its gate
+                whole = (self._other_components(phase_id, target)
+                         if outcome == "nothing_ran" and self._is_root(target)
+                         else [])
+                if whole:   # a suite's tail is the row's, not that
+                    first = len(runs)
+                for component in whole or touched or ():
+                    projects.append(self._gate_component(
                         phase_id, component, target, gates, accepts,
-                        log_file, log_path, runner, runs, bare, selection))
+                        log_file, log_path, runner, runs, bare_lint,
+                        selection, component in (touched or ()), bool(whole)))
             if migration is not None:
                 projects.append(self._gate_migration_check(
                     phase_id, migration, target, log_file, log_path, runner,
@@ -9231,8 +9245,10 @@ class RunLoop:
         everything = [o for p in projects for _, o in gate_entry_cmds(p)]
         outcome = ("red" if "red" in everything
                    else "green" if "green" in tests else "nothing_ran")
-        # the first red command's tail, else the first command's
-        tail = next((t for o, t in runs if o == "red"), runs[0][1])
+        # the first red command's tail, else the first command's, or the first
+        # component's where root declares no tests
+        tail = next((t for o, t in runs if o == "red"),
+                    (runs[first:] or runs)[0][1])
         # every test that was run, and every lint that ran green or red
         ran = [f"{cmd} {GATE_OUTCOME_LABELS[o]}"
                for p in projects for i, (cmd, o) in enumerate(gate_entry_cmds(p))
@@ -9286,16 +9302,16 @@ class RunLoop:
         """The Target's test, or — given `accepts`, the accept rulings on
         lint — the lint beside it (AIWF-105), run into the gate's log, its
         (outcome, tail) appended to `runs`: (the command whose outcome
-        stands, that outcome). `Target: root` takes two steps on each verb,
-        each on its own outcome — root's own statement, then the bare `kc
-        project <verb>`, every component once, only when that ran nothing;
-        the second step's run takes the first's place in `runs`, so the
-        history row's summary is the standing command's. A lint an accept
-        ruling covers is not run (`_lint_accepted`), and stands `accepted`:
-        root's own by a ruling on root or the repo, the bare one by any
-        ruling in the repo, as `_covering` reads a whole-repo command. The
-        lint is never the gate's first command, so it opens under a header
-        of its own. `selection` is `_gate_cmd_outcome`'s."""
+        stands, that outcome). `Target: root`'s lint takes two steps — root's
+        own statement, then the bare `kc project lint`, every component once,
+        only when that ran nothing; the second step's run takes the first's
+        place in `runs`. Its test takes the first alone: every component's,
+        where root declares none, is the caller's (`_run_gate`). A lint an
+        accept ruling covers is not run (`_lint_accepted`), and stands
+        `accepted`: root's own by a ruling on root or the repo, the bare one
+        by any ruling in the repo, as `_covering` reads a whole-repo command.
+        The lint is never the gate's first command, so it opens under a
+        header of its own. `selection` is `_gate_cmd_outcome`'s."""
         lint = accepts is not None
         if lint:
             ruling = self._target_lint_ruling(accepts, target)
@@ -9307,24 +9323,38 @@ class RunLoop:
         runs.append(self._gate_cmd_outcome(phase_id, argv, target, log_file,
                                            log_path, replay,
                                            selection=selection))
-        if runs[-1][0] != "nothing_ran" or not self._is_root(target):
+        if not lint or runs[-1][0] != "nothing_ran" \
+                or not self._is_root(target):
             return argv, runs[-1][0]
-        whole, noun, gate = ((REPO_LINT_ARGV, "lint", "the gate lints") if lint
-                             else (REPO_GATE_ARGV, "tests", "the gate is"))
-        if lint and (ruling := self._covering(accepts, target.git_root,
-                                              None)) is not None:
+        whole = REPO_LINT_ARGV
+        if (ruling := self._covering(accepts, target.git_root,
+                                     None)) is not None:
             self._lint_accepted(phase_id, whole, ruling, log_file)
             return list(whole), "accepted"
         self.log(f"[P{phase_id}] `{' '.join(argv)}` ran nothing — root "
-                 f"declares no {noun}, so {gate} the whole repo: "
+                 "declares no lint, so the gate lints the whole repo: "
                  f"`{' '.join(whole)}`")
         log_file.write(f"\n=== `{' '.join(argv)}` ran nothing (exit 3) — "
-                       f"{gate} the whole repo: `{' '.join(whole)}` ===\n")
+                       "the gate lints the whole repo: "
+                       f"`{' '.join(whole)}` ===\n")
         log_file.flush()
         runs[-1] = self._gate_cmd_outcome(phase_id, whole, target, log_file,
-                                          log_path, replay,
-                                          selection=selection)
+                                          log_path, replay)
         return list(whole), runs[-1][0]
+
+    def _other_components(self, phase_id: str,
+                          target: ResolvedTarget) -> list[str]:
+        """The components whose tests are the gate of a `Target: root` that
+        declares none: every other one kc lists in the phase's tree, in
+        manifest order. Empty where root is the only one: the repo defines
+        no tests."""
+        others = [name for name in load_project_dirs(target.gate_cwd)
+                  if name != target.name]
+        if others:
+            self.log(f"[P{phase_id}] root declares no tests, so the gate runs "
+                     "every component's, each a command of its own: "
+                     + ", ".join(others))
+        return others
 
     def _lint_accepts(self) -> list[tuple[Ruling, ResolvedTarget]]:
         """The accept rulings on `lint` as plan.md stands now: the phase
@@ -9474,16 +9504,27 @@ class RunLoop:
         (`_touched_components`) — and `named`, the file NAMED_TESTS_ENV
         names, every test the phase's code-writers named so far
         (`_keep_named_tests`). Absolute paths. None where the repo's gates do
-        not select, or the gate runs no kc command."""
+        not select, or the gate runs no kc command.
+
+        A phase whose branch merged origin's commits (`_origin_merged`) has
+        the paths that differ between the origin commit it took in and its
+        head instead, and that commit as `origin`: the slice's own changes,
+        those of its earlier phases among them, which now stand on origin's.
+        What origin's commits changed was tested where they were made, and
+        the full test run has the suites whole on the two together."""
         if target.gate_argv is None \
                 or not self._gate_selects(target.work_root):
             return None
+        origin = self._origin_merged(
+            target.work_root, self._base_branch(target.git_root), merge_base)
         # -z, so that git quotes no name
         changed = [name for name in self.git_raw(
             "diff", "--name-only", "--no-renames", "-z",
-            f"{merge_base}..HEAD", root=target.work_root).split("\0") if name]
-        return self._selection_files(log_path, changed,
-                                     ps.get("named_tests") or [])
+            f"{origin or merge_base}..HEAD",
+            root=target.work_root).split("\0") if name]
+        files = self._selection_files(log_path, changed,
+                                      ps.get("named_tests") or [])
+        return {**files, "origin": origin} if origin else files
 
     def _spec_check_argv(self, target: ResolvedTarget,
                          merge_base: str) -> list[str] | None:
@@ -9656,71 +9697,71 @@ class RunLoop:
                 if name.strip()}
         return owned
 
-    def _gate_touched_component(self, phase_id: str, component: str,
-                                target: ResolvedTarget, gates: list,
-                                accepts: list, log_file, log_path: Path,
-                                replay: Callable | None, runs: list,
-                                bare: tuple[bool, bool] = (False, False),
-                                selection: dict | None = None
-                                ) -> dict:
-        """One component the phase's diff touches, gated as the Target is —
-        `kc project test --project <c>`, then the lint beside it (AIWF-105),
+    def _gate_component(self, phase_id: str, component: str,
+                        target: ResolvedTarget, gates: list, accepts: list,
+                        log_file, log_path: Path, replay: Callable | None,
+                        runs: list, bare_lint: bool = False,
+                        selection: dict | None = None, touched: bool = True,
+                        whole: bool = False) -> dict:
+        """One component gated beside the Target, as the Target is — `kc
+        project test --project <c>`, then the lint beside it (AIWF-105),
         from the Target's tree, into the same log, each under a header, each
         run's (outcome, tail) appended to `runs` — or, where a gate ruling
         covers it, both waived unrun as `_phase_gate` waives a Target; a
         lint an accept ruling covers alone is not run (`_lint_accepted`).
-        A verb `bare` marks — the test's, the lint's — is one `Target:
-        root`'s step fell back to the bare command on, which ran every
-        component's: not run again, said under its header, and recorded
-        `covered` (AIWF-154). Its `gate_projects` entry either way. `replay`
-        and `selection` are `_gate_cmd_outcome`'s."""
+        The phase's diff touches it (`touched`), or `Target: root` declares
+        no tests and every component's are its gate (`whole`): one the diff
+        does not touch is there for its test, and has no `lint` where root's
+        own lint ran. With `bare_lint`, root's lint fell back to the bare
+        command, which ran every component's: not run again, said under its
+        header, and recorded `covered` (AIWF-154). Its `gate_projects` entry
+        either way. `replay` and `selection` are `_gate_cmd_outcome`'s."""
         argv, lint = component_gate_argv(component), component_lint_argv(component)
         cmd, lint_cmd = " ".join(argv), " ".join(lint)
+        touches = f"the phase's diff touches {component}: "
+        where = "root declares no tests: " if whole else touches
         ruling = self._covering(gates, target.git_root, component)
         if ruling is not None:
-            self.log(f"[P{phase_id}] test gate for {component} (the phase's "
-                     "diff touches it) waived by plan.md's `## Driver "
-                     f"rulings` (substitute: {ruling.substitute_text}) — not "
-                     "run")
+            why = ("root declares none of its own" if whole
+                   else "the phase's diff touches it")
+            self.log(f"[P{phase_id}] test gate for {component} ({why}) waived "
+                     "by plan.md's `## Driver rulings` (substitute: "
+                     f"{ruling.substitute_text}) — not run")
             self._report_ruling(ruling, "phase gate")
-            log_file.write(f"\n=== the phase's diff touches {component}: "
+            log_file.write(f"\n=== {where}"
                            f"`{cmd}` and `{lint_cmd}` waived by plan.md's `## "
                            f"Driver rulings` (substitute: "
                            f"{ruling.substitute_text}) — not run ===\n")
             log_file.flush()
             return {"project": component, "cmd": cmd, "outcome": "waived",
                     "lint": {"cmd": lint_cmd, "outcome": "waived"}}
-        where = f"the phase's diff touches {component}: "
-        outcomes, covered = [], []
-        for verb_argv, linting, went_bare in ((argv, False, bare[0]),
-                                              (lint, True, bare[1])):
-            ruling = (self._covering(accepts, target.git_root, component)
-                      if linting else None)
-            if ruling is not None:
-                self._lint_accepted(phase_id, lint, ruling, log_file, where)
-                outcomes.append("accepted")
-                continue
-            if went_bare:
-                whole = " ".join(REPO_LINT_ARGV if linting else REPO_GATE_ARGV)
-                covered.append(f"`{' '.join(verb_argv)}`")
-                log_file.write(f"\n=== {where}`{' '.join(verb_argv)}` not run "
-                               f"— the bare `{whole}` above ran every "
-                               "component ===\n")
-                log_file.flush()
-                outcomes.append("covered")
-                continue
-            log_file.write(f"\n=== {where}`{' '.join(verb_argv)}` ===\n")
+
+        def run(verb_argv: list[str], why: str) -> str:
+            log_file.write(f"\n=== {why}`{' '.join(verb_argv)}` ===\n")
             log_file.flush()
             runs.append(self._gate_cmd_outcome(phase_id, verb_argv, target,
                                                log_file, log_path, replay,
                                                selection=selection))
-            outcomes.append(runs[-1][0])
-        if covered:
-            self.log(f"[P{phase_id}] {' and '.join(covered)} not run (the "
-                     f"phase's diff touches {component}) — root's gate fell "
-                     "back to the bare command, which ran every component")
-        return {"project": component, "cmd": cmd, "outcome": outcomes[0],
-                "lint": {"cmd": lint_cmd, "outcome": outcomes[1]}}
+            return runs[-1][0]
+
+        entry = {"project": component, "cmd": cmd, "outcome": run(argv, where)}
+        ruling = self._covering(accepts, target.git_root, component)
+        if ruling is not None and touched:
+            self._lint_accepted(phase_id, lint, ruling, log_file, touches)
+            outcome = "accepted"
+        elif bare_lint:
+            bare = " ".join(REPO_LINT_ARGV)
+            log_file.write(f"\n=== `{lint_cmd}` not run — the bare `{bare}` "
+                           "above ran every component ===\n")
+            log_file.flush()
+            self.log(f"[P{phase_id}] `{lint_cmd}` not run — root's gate fell "
+                     f"back to the bare `{bare}`, which ran every component")
+            outcome = "covered"
+        elif touched:
+            outcome = run(lint, touches)
+        else:
+            return entry
+        return {**entry, "lint": {"cmd": lint_cmd, "outcome": outcome}}
 
     def _gate_cmd_outcome(self, phase_id: str, argv: list[str],
                           target: ResolvedTarget, log_file,
@@ -10537,12 +10578,12 @@ class RunLoop:
         where = "" if work == self.repo_root else f" from {work}"
         if self._is_root(target):
             return (f": {first}`kc project test --project root`{where}, and "
-                    "bare `kc project test`, every component once, when that "
-                    "runs nothing (exit 3), and the same two steps for `kc "
-                    "project lint`; then both, `--project <c>`, for every "
-                    "other component the phase's diff touches, but not a verb "
-                    "that went bare, which ran every component already"
-                    f"{last}. {NOTHING_RAN_HINT}")
+                    "every other component's own, `--project <c>`, when that "
+                    "runs nothing (exit 3); `kc project lint --project root`, "
+                    "and bare `kc project lint`, every component once, when "
+                    "that runs nothing; and both, `--project <c>`, for every "
+                    "other component the phase's diff touches, but nothing "
+                    f"twice{last}. {NOTHING_RAN_HINT}")
         if target.kind == "project":
             return (f": {first}`kc project test --project {target.name}` and "
                     f"`kc project lint --project {target.name}`{where}, and "
@@ -10872,6 +10913,25 @@ class RunLoop:
         self._merge_bases[phase_id] = merge_base
         return merge_base
 
+    def _origin_merged(self, root: Path, base: str, merge_base: str,
+                       head: str = "HEAD") -> str | None:
+        """The commit of `origin/<base>` that a phase's branch, at `head` in
+        `root`, merged and its merge base does not have, None where it merged
+        none (AIWF-358).
+
+        A phase that merges a moved origin has every commit origin gained in
+        `<merge_base>..HEAD`, beside its own work. PilotApp slice 091's P7
+        merged 60: its gate selected tests by the 231 paths the other slices
+        had changed, and ran past the hour. A base that took origin itself
+        (`_sync_base`, `_take_origin`) has those commits in the merge base,
+        and is not this."""
+        taken = self.git("merge-base", f"refs/remotes/origin/{base}", head,
+                         root=root, check=False)
+        if not taken or taken == merge_base or self.git_ok(
+                "merge-base", "--is-ancestor", taken, merge_base, root=root):
+            return None
+        return taken
+
     def _run_phase(self, phase: Phase) -> None:
         phase_id = phase.id
         ps = self._phase_state(phase_id)
@@ -11053,6 +11113,9 @@ class RunLoop:
             # the base: once the branch is in it, `merge-base <base>
             # <branch>` is the branch's own head, and the range is empty.
             merge_base = self._merge_base(phase_id, root, base, branch)
+            # Before a rebase onto a moved base, which flattens the merge
+            # origin's commits came in by.
+            origin = self._origin_merged(root, base, merge_base, branch)
             if work != root:
                 head = self._merge_shared(phase_id, ps, outputs, target, base,
                                           branch, merge_base)
@@ -11077,7 +11140,8 @@ class RunLoop:
             ps.pop("rebase_requested", None)
             ps.update(status="merged", stage=None,
                       landed={"root": str(root), "base": merge_base,
-                              "head": head})
+                              "head": head,
+                              **({"origin": origin} if origin else {})})
             self._save_state()
             merged_at = _now_iso()
             self._progress(lambda steps: pilot_progress.finish_phase(
@@ -12961,7 +13025,8 @@ class RunLoop:
         `<slice>/review/diff_r<n>/`, a section per phase of `subject`:
         `git diff --stat`, then the phase's own diff over the range it
         landed — never the base branch since the slice began, which in
-        parallel lanes carries the other lanes' merges — and the commits its
+        parallel lanes carries the other lanes' merges, and of a phase that
+        merged origin what it did itself (`_own_side`) — and the commits its
         `Review:` file gained outside its Target (`_doc_ledger_commits`).
         Every section is redacted (`_redact`, AIWF-51), a phase's `Never
         print:` paths held out of its sections, and the spec repo's
@@ -12995,10 +13060,14 @@ class RunLoop:
             for pid in subject if pid in phases}
         by_repo: dict[str, list[tuple[str, str, str, str, list[str]]]] = {}
         named: dict[Path, str] = {}
+        notes: dict[str, str] = {}
         for pid, landed in ranged:
+            label, base, note = self._own_side(f"slice review {n}", pid,
+                                               landed)
+            if note:
+                notes[label] = note
             by_repo.setdefault(landed["root"], []).append(
-                (f"P{pid}", pid, landed["base"], landed["head"],
-                 never.get(pid, [])))
+                (label, pid, base, landed["head"], never.get(pid, [])))
             named.setdefault(Path(landed["root"]).resolve(), landed["root"])
         ledgered, ledger_rows = self._doc_ledger_commits(
             ranged, only=set(subject), who="slice review")
@@ -13026,6 +13095,9 @@ class RunLoop:
             for label, pid, base, head, held in items:
                 stat, diff, stubbed = self._section_diff(repo, base, head,
                                                          held, pid)
+                note = notes.get(label, "")
+                if note:
+                    stat = stat or "The phase made no edit of its own."
                 if not stat:
                     continue
                 shown.add(pid)
@@ -13034,7 +13106,7 @@ class RunLoop:
                              f"{stubbed} Secret data line(s) stubbed")
                 sections.append(
                     f"{repo} — {label}: git diff {base[:12]}..{head[:12]}"
-                    f"\n\n{stat}\n\n{diff}\n")
+                    f"\n\n{note}{stat}\n\n{diff}\n")
                 summaries.append(f"{label}: {stat.splitlines()[-1].strip()}")
             held = held_there.get(Path(repo).resolve(), [])
             closing, blocks, stubbed = self._own_commits_section(
@@ -13090,6 +13162,55 @@ class RunLoop:
                  f"({len(used)} repo file(s))")
         return (rows, held_out,
                 REVIEW_OWN_COMMITS if closed or own_rows else "", clones)
+
+    def _own_side(self, who: str, pid: str,
+                  landed: dict) -> tuple[str, str, str]:
+        """How a diff file's section over phase `pid`'s `landed` range is
+        labelled, what the phase's head is diffed against there, and what
+        the section says before its stat: the range's base and nothing, but
+        for a phase whose branch merged origin's commits (`origin`, AIWF-358).
+
+        That range is all of origin's commits and the phase's work among
+        them: 172 files in PilotApp slice 052's P19, 22 of them the phase's.
+        Its head is diffed against git's own merge of the range's base and
+        origin's commit instead, a tree `git merge-tree` writes: what is left
+        is the conflict resolutions and the phase's own edits, whatever
+        commits hold them. A conflict stands in that tree with its markers,
+        so the diff shows a side the resolution dropped, which a diff against
+        either side alone does not. The conflicts git named are listed, since
+        one resolved as git left it (a file one side deleted) shows no diff.
+        Where git writes no such tree the section is over the whole range,
+        and the narration, as `who`, says so."""
+        origin, base = landed.get("origin"), landed["base"]
+        if not origin:
+            return f"P{pid}", base, ""
+        root = Path(landed["root"])
+        rc, out = self._git_attempt("merge-tree", "--write-tree", base, origin,
+                                    root=root)
+        tree = out.partition("\n")[0].strip()
+        if rc not in (0, 1) or not re.fullmatch(r"[0-9a-f]{40,64}", tree):
+            self.log(f"warning: {who}: P{pid} merged origin's {origin[:12]}, "
+                     "and git could not redo that merge, so its section holds "
+                     "origin's commits too — " + " ".join(out.split())[:300])
+            return f"P{pid}", base, ""
+        count = self.git("rev-list", "--count", f"{base}..{origin}", root=root)
+        conflicts = [line for line in out.splitlines()
+                     if line.startswith("CONFLICT")]
+        note = (f"P{pid} merged origin's {origin[:12]} into its branch. This "
+                "section leaves origin's commits out: it is the phase's head "
+                f"against git's own merge of {base[:12]} and {origin[:12]}, "
+                "which is what the phase did itself, its conflict resolutions "
+                "and its own edits. Origin's commits are context, not review "
+                "scope.")
+        if conflicts:
+            note += (" A conflict is on the removed lines as git marks it, "
+                     "the slice's side first, then origin's; a line of either "
+                     "that is not removed is one the phase kept. The "
+                     "conflicts git found:\n\n" + "\n".join(conflicts))
+        else:
+            note += " Git found no conflict."
+        return (f"P{pid}, what it did itself beside the {count} commit(s) of "
+                "origin's it merged", tree, note + "\n\n")
 
     def _review_own_commits(
             self, n: int, merged: list[tuple[str, dict]],
@@ -21105,7 +21226,7 @@ def _dry_run_target(loop: RunLoop, target: ResolvedTarget,
     else:
         gate = None
     if loop._is_root(target):
-        gate += f" (else {' '.join(REPO_GATE_ARGV)} when it runs nothing)"
+        gate += " (else every other component's own when it runs nothing)"
     try:
         on_spec = loop._is_spec_root(target.git_root)
     except Bailout:   # a slice folder git cannot place

@@ -279,23 +279,25 @@ Per phase: `status` (`pending` | `in_progress` | `merged`), `stage` (`executor` 
 worktree, from its creation to the merge that removes it), `executor_rounds`, `gate_fix_rounds`,
 `gate_runs`, the gate's evidence pair `gate_green_commit` /
 `gate_green_log`,
-`gate_cmd` (the command whose outcome stands — bare `kc project test` when a root phase's
-`--project root` ran nothing; on a spec-repo phase the repo's own command, or the spec check's
-where it has no manifest), `gate_projects` (the last gate run, one entry per kc project it ran
-or waived — the Target first, then every other component the phase's diff touches, a root
-phase's from 0.10.52 on — each with its `project`, `cmd` and `outcome`, `green` | `red` |
-`nothing_ran` | `waived` | `covered` (a touched component's verb that root's bare second step
-already ran, not run again), its `test_counts` where its test's own output counted any (as
+`gate_cmd` (the Target's own test command; before 0.10.187 bare `kc project test` when a root
+phase's `--project root` ran nothing; on a spec-repo phase the repo's own command, or the spec
+check's where it has no manifest), `gate_projects` (the last gate run, one entry per kc project it
+ran or waived — the Target first, then every other component the phase's diff touches, a root
+phase's from 0.10.52 on, or every other one where root declares no tests, from 0.10.187 on — each
+with its `project`, `cmd` and `outcome`, `green` | `red` | `nothing_ran` | `waived` (before 0.10.187
+also `covered`, as a lint's), its `test_counts` where its test's own output counted any (as
 a sweep row's), its `artifacts` where its test went red and left files in a component's
 `test-results/` (the copies' folders, from 0.10.93), and its `lint` beside it, `cmd` and `outcome` — `green` | `red` |
-`nothing_ran` | `waived` | `covered` | `accepted`; on a
+`nothing_ran` | `waived` | `covered` (a component's that root's bare second step already ran, not
+run again) | `accepted`; a component the diff does not touch has a `lint` only where root's went
+bare; on a
 spec-repo phase the spec check's entry first, `project` `spec_check`, with no `lint`, then the
 repo's own `kc project test` where it has a manifest; where the phase owes the migration
 check, its entry last, `project` `migration_check`, with no `lint`; a gate-fix
 round's prompt names the red ones; each gate history row carries its run's copy as `projects`.
 A whole-repo Target records its one entry from 0.9.145 on; before, it recorded none. Absent or
-`null` on a phase begun before 0.9.125, where `gate_cmd` is what both name, and an entry with
-no `lint` is from before 0.9.145),
+`null` on a phase begun before 0.9.125, where `gate_cmd` is what both name, and before 0.9.145 no
+entry has a `lint`),
 `origin_taken` (how the phase's start took a moved origin into a diverged base — `how`,
 `rebased` or `merged`, `base`, the `own` and `behind` counts, and the slice's `migrations` there
 when origin came in over them, which the phase's gate then owes the check for; every
@@ -321,7 +323,8 @@ read, the `test-results/` copies of the red gate and of the measurement's runs o
 `verdict` file, its `outcome` as answered and `as` the driver took it, `summary`, `head_before` and
 how many commits it had `taken_back`), `named_tests` (the tests the phase's code-writer rounds
 named, each once in the order first named; absent where they named none) and `gate_selection` (the
-last gate's two files as `changed` and `named`), both only in a repo whose phase gates select,
+last gate's two files as `changed` and `named`, and as `origin` the origin commit `changed` is
+counted from where the phase's branch merged it), both only in a repo whose phase gates select,
 `gate_fix_open` (a banked gate-fix round whose measurement or
 fixer has not finished, so that a resume redoes it without banking another), `gate_tree` (the
 content hash the last gate began on, set only where the tree was the same at its end — what the
@@ -329,10 +332,12 @@ re-gate takes the greens of), and `landed` — set at
 the merge: the phase's `root` (the shared repo, for a worktree phase), the `base` — the
 branch's merge base with the base branch, taken before the merge, since after it that is the
 branch's own head: the sha it was cut from, or the base commit a rebase carried it onto —
-and the `head` of the branch that merged — fast-forwarded into the base, or taken by a merge
-commit for a shared target. That range is the phase's
-own commits and nothing else, which is what the executor digest's touched list, the slice
-review's and the doc phase's diff files read; a phase whose merge landed before its record did
+the `head` of the branch that merged — fast-forwarded into the base, or taken by a merge
+commit for a shared target — and, from 0.10.187 and only where the branch merged commits of
+`origin/<base>` that `base` has not got, the last of them as `origin`. That range is the phase's
+own commits, with origin's among them where `origin` stands. The executor digest's touched list and
+the doc phase's diff files read it as it is, and the slice review's leave origin's out;
+a phase whose merge landed before its record did
 (the reconcile path) has none, and the slice review and the doc dispatch name it as missing from
 the files.
 
@@ -393,8 +398,8 @@ earlier gate's green has `reused` as a map of each such command to that run, and
 over a command whose red is not the wrap-up's has `older`, each such command to the log of its run
 without the commits; a
 phase gate's row
-whose tests ran over a selection has it as `selection`, the `repo`, the `cmds` that did and the two
-files, `changed` and `named`; a doc gate's has the `repo`, the `cmds` and, as `by`, what each command
+whose tests ran over a selection has it as `selection`, the `repo`, the `cmds` that did, the two
+files, `changed` and `named`, and the `origin` commit `gate_selection` has; a doc gate's has the `repo`, the `cmds` and, as `by`, what each command
 selected by, as `gate_selection` below keeps it). Every row also
 records `started_at`, when the round or the driver's own work began (`ts` is when it ended);
 `plugin_version`, the plugin the process that wrote the row runs, which a resume may make a later
@@ -440,7 +445,8 @@ the `root` of every landed phase and the `target_roots`. What goes in the report
 Session outputs live under `<slice>/phases/P<id>/` (gate logs, verdict files; a run before
 0.10.145 also has its phase's review docs there), under `<slice>/review/` for the slice review
 (`code_review_r<N>.md`, `review_result_r<N>.json`, and `diff_r<N>/<repo>.diff`, `N` the review's
-number: a section per reviewed phase over its `landed` range and one per commit its `Review:`
+number: a section per reviewed phase over its `landed` range, less any commits of origin's that it
+merged, and one per commit its `Review:`
 ledger gained past `review_set_start`, every `kind: Secret`'s data lines stubbed and every `Never
 print:` path held out, in a folder that ignores itself), and at
 the slice root for the full test run's test-fixer and the test and doc stages, the wrap-up (`wrap_up_result.json`,
