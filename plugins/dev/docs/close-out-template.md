@@ -57,8 +57,18 @@ an entry's words are `/dev:writing`'s; this doc is the shape.
   decision's options (`{label, line?}`, two or more) and the label it recommends; an action's
   options, the answers it asks for, and its check; any entry's `due` — `merge`, `test`, `push`
   or `close`, what it must land before, which the document never shows.
-- **`by`** is the `--by` the entry was appended with, or `amend --by`'s; `author` is the
-  provenance's own text. Neither is matched.
+- **`by`** is the `--by` the entry was appended with, or `amend --by`'s, which corrects it; who
+  amended an entry is in the amend's note. `author` is the provenance's own text. Neither is
+  matched.
+- **`notes`** stand in the order they were written, a date being a day's alone: what came after a
+  note is what stands after it. One with a `history` key is the tool's own record of a change, its
+  `text` holding what was replaced: `amend`, one per `amend`, by who amended it, opening
+  `amended (<the fields>): <why>`; `note`, a note someone replaced, in its own place under its
+  first writer and date, the note that replaced it standing last; and `proposal`, `restated`,
+  `wrap-up`, `strike` and the rest, each what a later write took the place of. So an entry was
+  amended after a given note where a note with `"history": "amend"` stands after it. A relabel's
+  note has `relabel`, each label it changed as `[old, new]`; one with neither key is what somebody
+  wrote.
 - **`created_at`** is when the entry was appended, the process's wall clock, offset-aware; no
   later change touches it, and an entry of an older store has none. No rendering shows it.
 - **`restated`** is the section the document shows for the entry, where someone gave it one
@@ -210,9 +220,9 @@ what was done, and a `**Fix now:**` line under it where the continuation marked 
 the fixes pass; then its trail, as Asked has it. **Asked** is what the document asks and nobody
 has answered, under the heading it is asked by, each with the trail its section leaves out: the
 author's own text where a restatement took its place, then every note in order — a consult's, a
-relabel's, a replaced proposal or restatement — and the wrap-up's mark last. A card its author
-asked for, where a close would have stood, carries its Route line under its heading, in Ruled as
-in Asked: what the close rested on ("the table alone would close it: it needs a fault").
+relabel's, an amend's, a replaced proposal or restatement — and the wrap-up's mark last. A card
+its author asked for, where a close would have stood, carries its Route line under its heading, in
+Ruled as in Asked: what the close rested on ("the table alone would close it: it needs a fault").
 **Closed** is what the table closed, with the ground of the close. **Record** is the run's
 events that describe no problem, then what was struck and not ruled on, each by id, a struck
 one's reason up to its first `; ` (`show` has it whole); an entry the table closed and the
@@ -230,9 +240,9 @@ Every verb but `labels` takes the slice directory or the report's path as its fi
 | `append` | an author | adds one entry with its labels and what its kind owes — a proposal, or a decision's options and the one it recommends; `--check`, `--due`; prints its id |
 | `list` | an author | ids, headlines and Consequence lines by kind, struck entries marked |
 | `show` | the wrap-up, the continuation | one or more entries in full — a restatement, then the author's body, notes, fields, labels, marks, ruling; without an id, every live entry; `--card`, the card each named entry files: the section's heading, then its body |
-| `note` | anyone | adds a dated paragraph to one entry; `--left` is the wrap-up's mark that it looked and changed nothing |
+| `note` | anyone | adds a dated paragraph to one entry; `--replaces`, a passage of the one note it takes the place of, whose text stays as a history note — refused where no note somebody wrote holds the passage, or several do; `--left` is the wrap-up's mark that it looked and changed nothing |
 | `strike` | whoever resolved the entry | strikes it, with the reason and the commit |
-| `amend` | anyone, until the render | corrects a live entry: each field given replaces the entry's, checked as `append` checks it; no note is left, and the id and the kind stay |
+| `amend` | anyone, until the render | corrects a live entry: each field given replaces the entry's, or `--replace OLD NEW` one passage that stands exactly once in its headline, body, consequence, proposal, provenance, options and check, checked as `append` checks it; leaves a history note of who amended it (`--amended-by`), why (`--note`) and what stood there, the option lines and the author (`--by`) among it; the id and the kind stay |
 | `relabel` | the wrap-up, a role offered it | gives an entry its labels or corrects them, with a note of what it found; `--for none` clears a `for`; `--dry-run` prints the note and the route, and writes nothing |
 | `restate` | the wrap-up | gives an entry the section the document shows for it — the heading, the body, and the consequence and the provenance where given — in place of the author's text, which stays; the one before is kept as a note |
 | `propose` | the wrap-up, an author | gives an entry its proposal, one line of at most 300 characters, or replaces it — the one before is kept as a note; `--card` makes it a card request, `--word` a request for the operator's word on an edit, which brings the entry to them; both take an entry restated first |

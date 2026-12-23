@@ -30,14 +30,19 @@ the agents and the skills:
   list         the view an agent takes before it appends: per kind, ids,
                headlines and Consequence lines, struck entries marked.
   note         add a dated paragraph `<who>, <date> — <text>` to one entry;
-               `--left` is the wrap-up's mark that it looked and changed
-               nothing — refused on an entry marked a card request, whose
-               mark is `propose --card`.
+               `--replaces` names, by a passage it alone holds, the note
+               this one takes the place of, whose text stays as a history
+               note; `--left` is the wrap-up's mark that it looked and
+               changed nothing — refused on an entry marked a card request,
+               whose mark is `propose --card`.
   strike       strike one entry, with the reason and the commit; a second
                strike replaces the first, kept as a note.
   amend        correct a live entry: each field given replaces the entry's,
-               checked as `append` checks it, no note left. The id and the
-               kind never change.
+               or `--replace OLD NEW` one passage of a field, checked as
+               `append` checks it. A history note says who amended it
+               (`--amended-by`), why (`--note`) and what stood there;
+               `--by` corrects who wrote the entry. The id and the kind
+               never change.
   relabel      give an entry its labels or correct them, with a note of what
                changed and why. The id never changes, not even with the kind.
                `--dry-run` prints the note and the route it would give the
@@ -194,13 +199,15 @@ LABELS_HEADING = "## The labels"
 DISPATCH_LINE = """\
 The slice's close-out report is {report}, rendered from its store,
 {store}, once, at the run's end. Write to it only through `python3 {tool}
-<verb> {report} …` — `append`, `note`, `strike`, and `amend <id>`, which
-corrects an entry (any of `append`'s flags but --kind, each replacing its
-field);{relabel_line} `list` shows what is there (ids, headlines,
-Consequence lines) and `show <id>…` an entry in full, read-only (body,
-notes, proposal, options) — never edit either file by hand, and commit the
-store with your own commit, staged by name. An entry carries labels that say
-what it is, and the tool routes it from them: you state what you know and
+<verb> {report} …` — `append`, `note`, `strike`, and `amend <id>
+--amended-by <who> --note <why>`, which corrects an entry and keeps the old
+text as a note: any of `append`'s flags but --kind, each replacing its
+field, or `--replace <old> <new>` for one passage;{relabel_line} `list`
+shows what is there (ids, headlines, Consequence lines) and `show <id>…` an
+entry in full, read-only (body, notes, proposal, options) —
+never edit either file by hand, and commit the store with your own commit,
+staged by name. An entry carries labels that say what it is, and the tool
+routes it from them: you state what you know and
 what you would do (`--proposal`; a decision's `--option` lines and the one it
 `--recommend`s) — never where the entry goes. `python3 {tool} labels` prints
 what each label means — read it before your first append. The labels each
@@ -419,10 +426,10 @@ def dispatch_line(report: Path | str, *, relabel: bool = False) -> str:
     """The report pointer a dispatch prompt carries — the path, the store,
     the tool, the labels each kind carries and how they pair, as
     `check_labels` holds them, and the arguments of three of the verbs it
-    names, rendered from the parser; `amend`, whose flags are `append`'s,
-    is named without them. With `relabel`, it offers `relabel` too, for
-    an entry whose labels the role can show wrong, and gives its
-    arguments."""
+    names, rendered from the parser; `amend`, whose other flags are
+    `append`'s, is named with those of its own. With `relabel`, it offers
+    `relabel` too, for an entry whose labels the role can show wrong, and
+    gives its arguments."""
     verbs = ("append", "note", "strike") + (("relabel",) if relabel else ())
     return DISPATCH_LINE.format(report=report, store=STORE_NAME, tool=TOOL_PATH,
                                 relabel_line=DISPATCH_RELABEL if relabel else "",
@@ -857,6 +864,62 @@ def add_note(slice_dir: Path | str, eid: str, by: str, text: str,
     return _note_text(note)
 
 
+def _spans(old: str, text: str) -> list[tuple[int, int]]:
+    """Where `old` stands in `text`, overlaps included; a run of whitespace
+    in it matches any other, since `show` wraps a proposal."""
+    pattern = "".join(r"\s+" if part.isspace() else re.escape(part)
+                      for part in re.split(r"(\s+)", old) if part)
+    ends: dict[int, int] = {}
+    for m in re.finditer(f"(?=({pattern}))", text):
+        ends.setdefault(m.end(1), m.start(1))
+    return [(start, end) for end, start in ends.items()]
+
+
+def _quoted(passage: str) -> str:
+    return f"`{textwrap.shorten(passage, 80, placeholder=' …')}`"
+
+
+def replace_note(slice_dir: Path | str, eid: str, by: str, text: str, passage: str,
+                 date: str | None = None) -> str:
+    """Write an entry's note again: the one note holding `passage` keeps its
+    place, its writer and its date, and becomes a history note that says who
+    replaced it, over its old text; the new note stands last, where it was
+    written. Only a note someone wrote is replaced: a history note and a
+    relabel's are the tool's own record. Refused where no such note holds
+    the passage or several do, and where the note says that already."""
+    lines = _lines(text.strip())
+    if not lines:
+        raise ReportError("a note needs text")
+    who = _collapse(by)
+    if not who:
+        raise ReportError("a note needs --by")
+    if not passage.strip():
+        raise ReportError("--replaces needs a passage of the note to replace")
+    day = _date(date)
+    with _writing(slice_dir) as store:
+        entry = _find(store, eid)
+        holding = [n for n in entry["notes"] if _spans(passage, "\n".join(n["text"]))]
+        written = [n for n in holding if not n.get("history") and not n.get("relabel")]
+        if not written:
+            raise ReportError(
+                f"--replaces: no note of {entry['id']} holds {_quoted(passage)}"
+                + (" but the tool's own record of a change, which stays" if holding else ""))
+        if len(written) > 1:
+            raise ReportError(
+                f"--replaces: {len(written)} notes of {entry['id']} hold "
+                f"{_quoted(passage)} — give a passage only the one you mean holds")
+        old = written[0]
+        if (old["by"], old["text"]) == (who, lines):
+            raise ReportError(f"note changes nothing on {entry['id']}: that note says so "
+                              "already")
+        old["text"] = [f"note replaced by {who}, {day} — was: {old['text'][0]}",
+                       *old["text"][1:]]
+        old["history"] = "note"
+        note = {"by": who, "date": day, "text": lines}
+        entry["notes"].append(note)
+    return _note_text(note)
+
+
 def _strike_tail(strike: dict) -> str:
     """What a struck heading carries after its `~~…~~`: the reason, the
     commit where the reason does not name it, the striker."""
@@ -934,6 +997,11 @@ def _label_changes(old: dict | None, new: dict) -> dict:
             if old.get(k) != new.get(k)}
 
 
+def _changes_text(changes: dict) -> str:
+    return ", ".join(f"{k}: {o or UNLABELLED_MARK} → {n or UNLABELLED_MARK}"
+                     for k, (o, n) in changes.items())
+
+
 def _relabel(entry: dict, who: str, day: str, note_lines: list[str],
              kind: str | None, labels: dict | None,
              slice_dir: Path | str) -> dict:
@@ -969,8 +1037,7 @@ def _relabel(entry: dict, who: str, day: str, note_lines: list[str],
                           "are already those")
     entry["kind"] = new_kind
     entry["labels"] = merged
-    said = ", ".join(f"{k}: {o or UNLABELLED_MARK} → {n or UNLABELLED_MARK}"
-                     for k, (o, n) in changes.items())
+    said = _changes_text(changes)
     if dropped:
         said += (f"; dropped {_join(dropped)}, which a"
                  f"{'n' if new_kind[0] in 'aeiou' else ''} {new_kind} does not carry")
@@ -1066,7 +1133,104 @@ def _amended(entry: dict, slice_dir: Path | str, headline: str | None,
     return new
 
 
-def amend_entry(slice_dir: Path | str, eid: str, *, by: str | None = None,
+def _passage_texts(entry: dict) -> dict[tuple, str]:
+    """The texts of an entry `amend --replace` looks in, by the field each is
+    — the keys of `_replaced`'s result — and for an option its place and
+    which half it is."""
+    texts = {("headline",): entry["headline"], ("body",): "\n".join(entry["body"]),
+             ("consequence",): entry.get("consequence"),
+             ("proposal",): entry.get("proposal"), ("provenance",): _provenance(entry),
+             ("check",): entry.get("check")}
+    for i, opt in enumerate(entry.get("options") or []):
+        texts |= {("options", i, half): opt.get(half) for half in ("label", "line")}
+    return {key: text for key, text in texts.items() if text}
+
+
+def _replaced(entry: dict, pairs) -> tuple[dict, list[tuple[str, str, str]]]:
+    """What `--replace OLD NEW`, given once or more, makes of an entry's
+    fields: each field it changes, whole, as `amend_entry` takes it, and per
+    pair the field, the passage as it stood and what stands there now. An OLD
+    that is not in the entry's fields exactly once is refused, every pair's
+    fault in one error; a later pair reads what an earlier one wrote."""
+    texts = _passage_texts(entry)
+    passages: list[tuple[str, str, str]] = []
+    errors: list[str] = []
+    for old, new in pairs:
+        if not old.strip():
+            errors.append("--replace needs OLD: the passage to replace")
+            continue
+        hits = [(key, *span) for key, text in texts.items() for span in _spans(old, text)]
+        if len(hits) == 1:
+            (key, start, end), = hits
+            passages.append((key[0], texts[key][start:end], new))
+            texts[key] = texts[key][:start] + new + texts[key][end:]
+        elif hits:
+            named = ", ".join(dict.fromkeys(key[0] for key, _, _ in hits))
+            errors.append(f"--replace: {_quoted(old)} stands {len(hits)} times in "
+                          f"{entry['id']} ({named}): give more of the text around the one "
+                          "you mean")
+        else:
+            told = entry.get("restated") or {}
+            where = ""
+            if any(_spans(old, "\n".join(n["text"])) for n in entry["notes"]):
+                where = " — a note is written again with `note --replaces`"
+            elif _spans(old, "\n".join([told.get("headline", ""), *told.get("body", ()),
+                                        told.get("consequence", "")])):
+                where = " — the restatement is written again with `restate`"
+            errors.append(f"--replace: {_quoted(old)} is nowhere in {entry['id']}'s "
+                          "headline, body, consequence, proposal, provenance, options or "
+                          f"check{where}")
+    if errors:
+        raise ReportError("\n".join(errors))
+    fields: dict = {name: texts[(name,)] for name, _, _ in passages if name != "options"}
+    if any(name == "options" for name, _, _ in passages):
+        fields["options"] = [{half: texts.get(("options", i, half), "")
+                              for half in ("label", "line")}
+                             for i in range(len(entry["options"]))]
+    return fields, passages
+
+
+def _amendable(entry: dict) -> dict[str, list[str]]:
+    """What `amend` can change of an entry but its labels, each in lines
+    under its flag's name; no lines for a field the entry does not have."""
+    return {"by": _lines(entry.get("by") or ""), "headline": [entry["headline"]],
+            "body": entry["body"], "consequence": _lines(entry.get("consequence") or ""),
+            "proposal": _lines(entry.get("proposal") or ""),
+            "options": _option_lines(entry),
+            **{key: _lines(entry.get(key) or "") for key in ("recommend", "check", "due")},
+            "provenance": _lines(_provenance(entry) or ""),
+            "severity": _lines(entry.get("grade") or "")}
+
+
+def _amend_note(who: str, day: str, why: list[str], old: dict, new: dict,
+                passages: list[tuple[str, str, str]]) -> dict:
+    """The history note an amend leaves: who made it, why, and what stood in
+    each field it changed — for a passage replaced (`_replaced`) the passage
+    alone, with what took its place."""
+    names = list(dict.fromkeys(name for name, _, _ in passages))
+    was: list[str] = []
+    for name, before, after in passages:
+        was += ["", *f"{name}, a passage — was: {before}".split("\n"),
+                *f"now: {after or '(taken out)'}".split("\n")]
+    now = _amendable(new)
+    for name, before in _amendable(old).items():
+        if before == now[name] or name in names:
+            continue
+        names.append(name)
+        if name in ("body", "options") and before:
+            was += ["", f"{name} — was:", "", *before]
+        else:
+            was += ["", f"{name} — was: {' '.join(before) or UNLABELLED_MARK}"]
+    changes = _label_changes(old.get("labels"), new.get("labels") or {})
+    if changes:
+        names.append("labels")
+        was += ["", "labels — " + _changes_text(changes)]
+    return {"by": who, "date": day, "history": "amend",
+            "text": [f"amended ({', '.join(names)}): {why[0]}", *why[1:], *was]}
+
+
+def amend_entry(slice_dir: Path | str, eid: str, *, amended_by: str, note: str,
+                replace=(), date: str | None = None, by: str | None = None,
                 headline: str | None = None, body: str | None = None,
                 consequence: str | None = None, proposal: str | None = None,
                 provenance: str | None = None, severity: str | None = None,
@@ -1075,30 +1239,50 @@ def amend_entry(slice_dir: Path | str, eid: str, *, by: str | None = None,
                 due: str | None = None) -> str:
     """Correct a live entry: each field given replaces the entry's, the
     labels merged over its own (`for` given as `none`, the FOR_CLEAR,
-    removes the label), and the result checked as `append` checks an
+    removes the label), each (old, new) pair of `replace` one passage of a
+    field (`_replaced`), and the result checked as `append` checks an
     author's entry (`_amended`); `by` replaces who wrote it. Anyone with the
-    pen amends, until the
-    report is rendered at the run's end. No note is left; the id and the
-    kind never change. Returns the entry's heading."""
-    asked = {"options": options, "recommend": recommend, "check": check, "due": due}
-    fields = (by, headline, body, consequence, proposal, provenance, severity,
-              *asked.values())
-    if all(f is None for f in fields) and not any(
-            v is not None for v in (labels or {}).values()):
+    pen amends, until the report is rendered at the run's end. The amend
+    stays in the entry's notes, in the order of what was written there, as a
+    history note of `amended_by` with the reason, `note`, and what it
+    replaced (`_amend_note`). The id and the kind never change. Returns the
+    entry's heading."""
+    who = _collapse(amended_by)
+    if not who:
+        raise ReportError("amend needs --amended-by: who corrects the entry")
+    why = _lines(note.strip())
+    if not why:
+        raise ReportError("amend needs a --note: why the entry is corrected")
+    day = _date(date)
+    given = {"headline": headline, "body": body, "consequence": consequence,
+             "proposal": proposal, "provenance": provenance, "options": options,
+             "check": check}
+    if not replace and all(v is None for v in (
+            *given.values(), by, severity, recommend, due, *(labels or {}).values())):
         raise ReportError("amend needs a field to replace: any of `append`'s flags "
-                          "but --kind")
+                          "but --kind, or --replace for one passage")
     with _writing(slice_dir) as store:
         entry = _find(store, eid)
         eid = entry["id"]
         if entry.get("strike"):
             raise ReportError(f"{eid} is struck — a struck entry is settled; a note "
                               "adds to it")
-        new = _amended(entry, slice_dir, headline, body, consequence, proposal,
-                       provenance, severity, labels, asked)
+        fields, passages = _replaced(entry, replace)
+        twice = [name for name in fields if given[name] is not None]
+        if twice:
+            raise ReportError(f"--replace changes a passage of the {_join(twice)}, which "
+                              "this call also gives whole: one or the other")
+        given |= fields
+        new = _amended(entry, slice_dir, given["headline"], given["body"],
+                       given["consequence"], given["proposal"], given["provenance"],
+                       severity, labels,
+                       {"options": given["options"], "recommend": recommend,
+                        "check": given["check"], "due": due})
         if _collapse(by):
             new["by"] = _collapse(by)
         if new == entry:
             raise ReportError(f"amend changes nothing on {eid}: it already holds that")
+        new["notes"].append(_amend_note(who, day, why, entry, new, passages))
         entry.clear()
         entry.update(new)
         return _heading(entry)
@@ -1334,9 +1518,7 @@ def _wrap_up_did(before: dict, after: dict) -> tuple[list[str], list[list[str]],
             words.append(list(mark["text"]))
     for note in (after.get("notes") or [])[len(before.get("notes") or []):]:
         if note.get("relabel"):
-            said = ", ".join(f"{k}: {o or UNLABELLED_MARK} → {n or UNLABELLED_MARK}"
-                             for k, (o, n) in note["relabel"].items())
-            did.append(f"relabelled it ({said})")
+            did.append(f"relabelled it ({_changes_text(note['relabel'])})")
         elif not note.get("history") and note.get("text"):
             did.append("added a note")
             words.append(list(note["text"]))
@@ -1988,8 +2170,12 @@ def restore_wrap_up_writes(slice_dir: Path | str, before: dict, left: dict,
             for key in (("restated",) if ruled else _RESTORED):
                 if after.get(key) != old.get(key) and cur.get(key) == old.get(key):
                     cur[key] = copy.deepcopy(after.get(key))
-            cur["notes"].extend(copy.deepcopy(
-                (after.get("notes") or [])[len(old.get("notes") or []):]))
+            prior, left_notes = old.get("notes") or [], after.get("notes") or []
+            for i, (note, then) in enumerate(zip(prior, left_notes, strict=False)):
+                if note != then and cur["notes"][i:i + 1] == [note]:
+                    # a note it replaced, a history note in its place
+                    cur["notes"][i] = copy.deepcopy(then)
+            cur["notes"].extend(copy.deepcopy(left_notes[len(prior):]))
             text = [f"What the wrap-up wrote on this entry is back, now that {landed}."]
             strike = after.get("strike")
             if strike and strike != old.get("strike"):
@@ -3256,14 +3442,20 @@ def _proposal_lines(entry: dict) -> list[str]:
     return [*_wrap(f"**Proposal:** {entry['proposal']}"), ""]
 
 
-def _ask_field_lines(entry: dict) -> list[str]:
-    """An entry's options, the recommended one marked, its check and what it
-    is due before, as `show` and the record give them."""
+def _option_lines(entry: dict) -> list[str]:
+    """An entry's options, a line each, the recommended one marked."""
     out: list[str] = []
     for opt in entry.get("options") or []:
         mark = " (recommended)" if opt.get("label") == entry.get("recommend") else ""
         line = f": {opt['line']}" if opt.get("line") else ""
         out.append(f"- **{opt.get('label')}**{mark}{line}")
+    return out
+
+
+def _ask_field_lines(entry: dict) -> list[str]:
+    """An entry's options, its check and what it is due before, as `show` and
+    the record give them."""
+    out = _option_lines(entry)
     if out:
         out = ["**Options:**", "", *out, ""]
     if entry.get("check"):
@@ -3363,8 +3555,8 @@ def _asked_heading(entry: dict) -> str:
 def _trail(entry: dict) -> list[str]:
     """What the document's section leaves to the record, in paragraphs:
     the author's own text where a restatement took its place, then every
-    note in order — the consults', the relabels', a replaced proposal or
-    restatement — and the wrap-up's mark last."""
+    note in order — the consults', the relabels', the amends', a replaced
+    proposal or restatement — and the wrap-up's mark last."""
     paras: list[str] = []
     if entry.get("restated"):
         paras.append(f"**As its author wrote it:** {entry['headline']}")
@@ -4355,9 +4547,13 @@ def build_parser() -> tuple[argparse.ArgumentParser,
     p = verb("note", "add a dated paragraph to one entry", entry=True)
     p.add_argument("--by", required=True, help="who notes — role and round")
     p.add_argument("--text", required=True, help="the note, or - for stdin")
-    p.add_argument("--left", action="store_true",
-                   help="the wrap-up: you looked at the entry and changed nothing — "
-                        "the note says why, and is the entry's mark")
+    form = p.add_mutually_exclusive_group()
+    form.add_argument("--replaces", metavar="PASSAGE",
+                      help="this note takes the place of the entry's one note that holds "
+                           "the passage, whose text stays as a history note")
+    form.add_argument("--left", action="store_true",
+                      help="the wrap-up: you looked at the entry and changed nothing — "
+                           "the note says why, and is the entry's mark")
     p.add_argument("--date", help="YYYY-MM-DD; today when omitted")
 
     p = verb("strike", "strike one entry, or replace its strike; prints its heading",
@@ -4368,9 +4564,19 @@ def build_parser() -> tuple[argparse.ArgumentParser,
     p.add_argument("--commit", help="the commit that resolved the entry")
     p.add_argument("--date", help="YYYY-MM-DD; today when omitted")
 
-    p = verb("amend", "correct a live entry: each field given replaces the entry's; "
-                      "prints its heading", entry=True)
-    p.add_argument("--by", help="who wrote the entry, in place of who appended it")
+    p = verb("amend", "correct a live entry: each field given replaces the entry's, "
+                      "whose old text stays as a history note; prints its heading",
+             entry=True)
+    p.add_argument("--amended-by", required=True, help="who corrects it — role and round")
+    p.add_argument("--note", required=True,
+                   help="why: what was found that the entry said wrong, or - for stdin")
+    p.add_argument("--replace", action="append", nargs=2, metavar=("OLD", "NEW"),
+                   help="one passage of a field, for a small correction: OLD, which has to "
+                        "stand exactly once in the headline, body, consequence, proposal, "
+                        "provenance, options and check together, becomes NEW; repeat it "
+                        "for each passage")
+    p.add_argument("--by", help="who wrote the entry, where that is recorded wrong — "
+                                "never who amends it")
     p.add_argument("--headline", help=headline_help)
     p.add_argument("--body", help=body_help)
     p.add_argument("--consequence", help=consequence_help)
@@ -4379,6 +4585,7 @@ def build_parser() -> tuple[argparse.ArgumentParser,
     p.add_argument("--provenance", help=provenance_help)
     p.add_argument("--severity", choices=SEVERITIES, type=_label_value, help=severity_help)
     _add_label_args(p, relabel=True)
+    p.add_argument("--date", help="YYYY-MM-DD; today when omitted")
 
     p = verb("relabel", "give an entry its labels or correct them", entry=True)
     p.add_argument("--by", required=True, help="who relabels")
@@ -4743,19 +4950,47 @@ def _refuse_citations(what: str, text: str) -> str:
     return text
 
 
+def _replace_citations(entry: dict, fields: dict) -> list[str]:
+    """The citations a `--replace` brings into the fields it changes
+    (`_replaced`), read in place, so that a fence round the passage counts;
+    one the field held before is left, as an amend is checked on what it
+    changes. The provenance and the check are not read, as `_citations`
+    reads neither."""
+    changed = {**entry, **{k: v for k, v in fields.items() if k != "provenance"}}
+    if "body" in fields:
+        changed["body"] = fields["body"].split("\n")
+    was = _passage_texts(entry)
+    found: list[str] = []
+    for key, text in _passage_texts(changed).items():
+        if key != ("check",):
+            had = asks.citation_problems(was.get(key), "--replace")
+            found += [f for f in asks.citation_problems(text, "--replace") if f not in had]
+    return found
+
+
 def _amend_cli(slice_dir: Path, args) -> str:
     body = None if args.body is None else _stdin_or(args.body)
-    errors = _citations(args, body) + _check_repos(slice_dir, _check_of(args))
-    if args.proposal is not None:
-        errors += asks.proposal_problems(_collapse(args.proposal), "--proposal")
+    note = _stdin_or(args.note)
+    proposal, check = args.proposal, _check_of(args)
+    errors = _citations(args, body) + asks.citation_problems(note, "--note")
+    if args.replace:
+        entry = _find(_read_store(slice_dir), args.id)
+        fields, _ = _replaced(entry, args.replace)
+        errors += _replace_citations(entry, fields)
+        proposal, check = fields.get("proposal", proposal), fields.get("check", check)
+    errors += _check_repos(slice_dir, check)
+    if proposal is not None:
+        errors += asks.proposal_problems(_collapse(proposal), "--proposal")
         given = _labels_from(args).get("for")
         found, target = ((True, given) if given is not None
                          else _stored_for(slice_dir, args.id))
         if found:
-            errors += unrun_phase_problems(slice_dir, args.proposal, "--proposal", target)
+            errors += unrun_phase_problems(slice_dir, proposal, "--proposal", target)
     if errors:
         raise ReportError("\n".join(errors))
-    return amend_entry(slice_dir, args.id, by=args.by, headline=args.headline,
+    return amend_entry(slice_dir, args.id, amended_by=args.amended_by, note=note,
+                       replace=args.replace or (), date=args.date,
+                       by=args.by, headline=args.headline,
                        body=body,
                        consequence=args.consequence, proposal=args.proposal,
                        provenance=args.provenance, severity=args.severity,
@@ -4808,6 +5043,10 @@ def main(argv=None) -> int:
             text = _refuse_citations("the note", _stdin_or(args.text))
             if args.left:
                 print(leave_entry(slice_dir, args.id, args.by, text, date=args.date))
+            elif args.replaces is not None:
+                replace_note(slice_dir, args.id, args.by, text, args.replaces,
+                             date=args.date)
+                print(f"{args.id} noted, the note before it kept as history")
             else:
                 add_note(slice_dir, args.id, args.by, text, date=args.date)
                 print(f"{args.id} noted")

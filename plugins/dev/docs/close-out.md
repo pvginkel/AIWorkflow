@@ -15,7 +15,8 @@ the document Pilot reads, and `close-out-record.md`, the record attached to it**
 whole life, from the plan loop's first append to the continuation's last ruling.
 `${CLAUDE_PLUGIN_ROOT}/tools/close_out.py` is the one pen: it writes every author's entries
 (`append`), notes (`note`) and strikes (`strike`); the corrections of an entry (`amend`), of its
-labels (`relabel`) and of its proposal (`propose`); the section the document shows for an entry
+labels (`relabel`), of its proposal (`propose`) and of a note (`note --replaces`); the section the
+document shows for an entry
 (`restate`); the wrap-up's marks (`propose --card`, `propose --word`, `note --left`); the fold of an entry into a later slice's `slice.md`, or
 its `incoming_rulings.md` once its requirements are put (`fold`, which stages that file and
 writes nothing else); the render (`render`); the answers Pilot wrote
@@ -27,17 +28,24 @@ report's path — which the tool takes as its positional, the slice directory or
 itself, so the first call works — with the labels each kind carries and how they pair, from the
 tables `append` refuses by, and the arguments of `append`, `note` and `strike`, rendered from the
 tool's own parser (`close_out.verb_usage`), so no `--help` turn or refused call is spent;
-`amend`, whose flags are `append`'s, is named without them. No agent edits any of the three
-files by hand.
+`amend` is named with the flags of its own, the rest being `append`'s. No agent edits any of the
+three files by hand.
 
 **The write model.** Until the report is rendered at the run's end, the store is open to
 everyone with the pen — an entry's appender, the reviewers, the consults, the wrap-up: `amend`
-corrects any live entry, each field given replacing its own and checked as `append` checks it,
-`relabel` its labels, `propose` its proposal, and nothing is taken back — what was written wrong
-is written again. So are a strike, what `rule --did` recorded and a criterion `settle` gave
-`pass` or `fail`: the same verb on the same id replaces the first, which the store keeps as a
-history note, on a closed report too; one that would change nothing is refused. Nothing renders
-on a write. The loops render when they stop and at the run's
+corrects any live entry, `relabel` its labels, `propose` its proposal, `note --replaces` a note
+someone wrote on it, and nothing is taken back — what was written wrong is written again, and the
+entry's notes keep what it replaced. So are a strike, what `rule --did` recorded and a criterion
+`settle` gave `pass` or `fail`: the same verb on the same id replaces the first, on a closed report
+too. A write that would change nothing is refused.
+
+An `amend` gives a field whole, or with `--replace OLD NEW` one passage of a field, refused unless
+OLD stands exactly once in the entry's fields; the result is checked as `append` checks it. Every
+one says who amends (`--amended-by`) and why (`--note`), and its history note holds both and what
+stood in each field it changed. `--by` is the entry's author, given only where that is recorded
+wrong.
+
+Nothing renders on a write. The loops render when they stop and at the run's
 end, after the wrap-up; the last render is the one the run registers. After it, only the run's
 continuation writes, through `absorb`, `fix-now`, `rule`, `fold`, `settle` and `close`, and
 the fixes pass it starts: the wrap-up's card requests, and the driver's record of what landed. A
@@ -536,7 +544,8 @@ the CLI enforces). Four rules are the store's own:
 - **One entry per thing, not per turn.** A later observation about an entry that already exists —
   its premise moved, its symptom was re-tested, a phase resolved it, a reviewer refuted it — is
   `close_out.py note <close-out.md> <id>`: a dated paragraph under that entry, never a new
-  entry. Everything about B1 is under B1, in the record; what the operator reads in B1's section
+  entry. A note that was wrong when it was written is replaced (`--replaces`, a passage only that
+  note holds), not answered by another. Everything about B1 is under B1, in the record; what the operator reads in B1's section
   is the wrap-up's to bring up to date (`restate`).
 - **In doubt, add it.** Nobody pre-dedups: every agent runs `list` before it writes, the
   completion consult strikes duplicates it is sure of, the operator merges the rest by reading.

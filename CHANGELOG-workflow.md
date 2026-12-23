@@ -4,6 +4,25 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-23 — A correction of a close-out entry keeps the old text (v0.10.177, AIWF-323)
+
+`amend` overwrote whatever it was given: a whole body for one figure, a decision's option lines, and
+with `--by` the author. It left no note, and a note could not be corrected at all. In nine reports
+from five repositories, agents retyped whole bodies, put authors back by hand, and copied option
+lines into a note before each `amend`.
+
+- **Every `amend` leaves a history note.** It says who amended the entry (`--amended-by`), why
+  (`--note`) and what stood in each field it changed, a decision's option lines among them. Both
+  flags are required. `--by` stays the correction of the author.
+- **`amend --replace OLD NEW` changes one passage of a field.** It is refused unless OLD stands
+  exactly once in the entry's headline, body, consequence, proposal, provenance, options and check
+  together. It can be repeated, and what it makes of a field is checked as `append` checks it.
+- **`note --replaces PASSAGE` writes a note again,** the one note that holds the passage. The old one
+  stays in its place, under its writer and date, as a history note.
+- **The store shows whether an entry was amended after a given note.** The notes stand in the order
+  they were written, and an amend's has `"history": "amend"`.
+- **Every dispatch that names the report gives `amend`'s new form.**
+
 ## 2026-12-23 — A check names a repository that is there (v0.10.176, AIWF-324)
 
 An action's check written `file RecipeImportClient:<path>` resolves inside the run's own repo, so it

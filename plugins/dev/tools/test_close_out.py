@@ -963,10 +963,21 @@ def test_the_cli_refuses_an_authors_line_number_and_the_loops_api_does_not():
             DEFECT, body="the runtime is mcr.microsoft.com/dotnet/aspnet:9.0 still"))
         assert code == 0, err
         # an amend is checked on what it changes
-        code, _, err = run_cli("amend", slice_dir, eid, "--body", "now in x.py:3")
+        code, _, err = run_cli("amend", slice_dir, eid, *AMENDS, "--body", "now in x.py:3")
         assert code == 2 and "--body cites" in err, err
-        code, _, err = run_cli("amend", slice_dir, eid, "--headline", "controller: wrong")
+        code, _, err = run_cli("amend", slice_dir, eid, *AMENDS, "--headline",
+                               "controller: wrong")
         assert code == 0, err
+        code, _, err = run_cli("amend", slice_dir, eid, "--amended-by", "me", "--note",
+                               "see z.py:9", "--headline", "controller: still wrong")
+        assert code == 2 and "--note cites" in err, err
+        # a passage is read where it lands: evidence in the fence, a citation outside
+        code, _, err = run_cli("amend", slice_dir, eid, *AMENDS, "--replace",
+                               "tests/t.py:4", "tests/t.py:7")
+        assert code == 0, err
+        code, _, err = run_cli("amend", slice_dir, eid, *AMENDS, "--replace",
+                               "the gate:", "the gate, in y.py:8:")
+        assert code == 2 and "--replace cites" in err and "t.py" not in err, err
         for argv, says in [
             (("note", slice_dir, eid, "--by", "me", "--text", "see w.py:1"), "the note cites"),
             (("note", slice_dir, eid, "--by", "me", "--left", "--text", "w.py:1"),
@@ -976,7 +987,9 @@ def test_the_cli_refuses_an_authors_line_number_and_the_loops_api_does_not():
         ]:
             code, _, err = run_cli(*argv)
             assert code == 2 and says in err, (argv, err)
-        assert entry_of(slice_dir, eid)["notes"] == []
+        # nothing refused left a note: these are the two amends that were taken
+        assert [n.get("history") for n in entry_of(slice_dir, eid)["notes"]] == \
+            ["amend", "amend"]
         # the loops' API quotes tool output and is not checked
         close_out.add_note(slice_dir, eid, "the run loop", "the gate said x.py:3")
         close_out.append_entry(slice_dir, "event", "the gate failed", "at y.py:9",
@@ -1788,14 +1801,18 @@ def git(cwd, *args):
                    cwd=cwd, check=True, capture_output=True)
 
 
-# -- amend: the appender corrects an entry that is not committed -------------------
+# -- amend: a live entry corrected, the old text kept ------------------------------
 
 BY = "code-reviewer P3 r1"
 
 
+# Who amends and why, which every amend says.
+AMENDS = ("--amended-by", "consult 1", "--note", "it read wrong")
+
+
 def _amend(slice_dir, eid, *flags, by=BY, stdin=None):
-    return run_cli("amend", slice_dir, eid, *(("--by", by) if by is not None else ()),
-                   *flags, stdin=stdin)
+    return run_cli("amend", slice_dir, eid, *AMENDS,
+                   *(("--by", by) if by is not None else ()), *flags, stdin=stdin)
 
 
 def _amend_refused(slice_dir, eid, flags, *needles, by=BY):
@@ -1808,7 +1825,7 @@ def _amend_refused(slice_dir, eid, flags, *needles, by=BY):
     return err
 
 
-def test_amend_replaces_each_field_given_and_leaves_no_note():
+def test_amend_replaces_each_field_given_and_checks_it_as_append_does():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir = make_slice(tmp)
         close_out.init_report(slice_dir)
@@ -1824,7 +1841,7 @@ def test_amend_replaces_each_field_given_and_leaves_no_note():
         assert b1["headline"] == "controller: the roll's status line is wrong"
         assert b1["body"] == ["  new first line", "", "second"]
         assert (b1["evidence"], b1["author"]) == ("read", "code-reviewer, P3 r2")
-        assert b1["notes"] == [] and (b1["id"], b1["kind"], b1["by"]) == ("B1", "defect", BY)
+        assert (b1["id"], b1["kind"], b1["by"]) == ("B1", "defect", BY)
         assert not (slice_dir / "close-out.md").exists()
         # the rest, the same way: the entry is what an append of it would be
         code, out, err = _amend(slice_dir, "B1", "--consequence", "an  operator misreads",
@@ -1838,18 +1855,225 @@ def test_amend_replaces_each_field_given_and_leaves_no_note():
             severity="nit", by=BY))                                                 # B2
         b1, b2 = entry_of(slice_dir, "B1"), entry_of(slice_dir, "B2")
         assert b1["created_at"] <= b2["created_at"]
-        assert {**b1, "id": "B2", "created_at": b2["created_at"]} == b2
+        assert [n["history"] for n in b1["notes"]] == ["amend", "amend"]
+        assert {**b1, "id": "B2", "created_at": b2["created_at"], "notes": []} == b2
         # a defect owes no proposal: an empty one takes it off
         assert _amend(slice_dir, "B1", "--proposal", "")[0] == 0
         assert entry_of(slice_dir, "B1")["proposal"] is None
         # the Python API is the same call, and anyone amends: --by replaces the author
-        assert close_out.amend_entry(slice_dir, "B1", headline="h") == "### B1 — h · nit"
+        assert close_out.amend_entry(slice_dir, "B1", amended_by="w", note="n",
+                                     headline="h") == "### B1 — h · nit"
         assert entry_of(slice_dir, "B1")["headline"] == "h"
         assert _amend(slice_dir, "B1", "--severity", "minor", by="wrap-up")[0] == 0
         assert entry_of(slice_dir, "B1")["by"] == "wrap-up"
         # a struck entry is settled: a note adds to it
         close_out.strike_entry(slice_dir, "B1", "fixed")
         _amend_refused(slice_dir, "B1", ["--headline", "x"], "B1 is struck")
+
+
+def _amend_notes(slice_dir, eid):
+    return [n for n in entry_of(slice_dir, eid)["notes"] if n.get("history") == "amend"]
+
+
+def test_every_amend_leaves_who_why_and_what_stood_there():
+    """AIWF-323: whole bodies, options and authors were overwritten, and put back
+    by hand."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = make_slice(tmp)
+        close_out.init_report(slice_dir)
+        run_cli("append", slice_dir, *with_flags(DEFECT, body="one\n\n  two"), "--by", BY)
+        # neither may be left out
+        for drop, flag in ((0, "--amended-by"), (2, "--note")):
+            code, _, err = run_cli("amend", slice_dir, "B1", *AMENDS[:drop],
+                                   *AMENDS[drop + 2:], "--headline", "x")
+            assert code == 2 and f"required: {flag}" in err, err
+        for flag, says in (("--amended-by", "amend needs --amended-by"),
+                           ("--note", "amend needs a --note")):
+            code, _, err = run_cli("amend", slice_dir, "B1", "--headline", "x",
+                                   *with_flags(AMENDS, **{flag[2:]: " "}))
+            assert code == 2 and says in err, err
+        close_out.add_note(slice_dir, "B1", "consult 1", "not owed", date="2026-12-01")
+        code, _, err = run_cli(
+            "amend", slice_dir, "B1", "--amended-by", " the  wrap-up", "--note", "-",
+            "--headline", "controller: the roll is wrong", "--body", "three",
+            "--proposal", "Card it.", "--severity", "minor", "--provenance", "read — P4",
+            "--date", "2026-12-02", stdin="the log says so\nand the code\n")
+        assert code == 0, err
+        b1 = entry_of(slice_dir, "B1")
+        # the author stays the author; the amend stands after the note it came after
+        assert b1["by"] == BY and [n.get("history") for n in b1["notes"]] == [None, "amend"]
+        assert b1["notes"][1] == {
+            "by": "the wrap-up", "date": "2026-12-02", "history": "amend",
+            "text": ["amended (headline, body, proposal, provenance, severity): the log "
+                     "says so", "and the code",
+                     "", "headline — was: controller: the status line is wrong",
+                     "", "body — was:", "", "one", "", "  two",
+                     "", "proposal — was: —",
+                     "", "provenance — was: witnessed — code-reviewer, P3 r1",
+                     "", "severity — was: —"]}
+        # `show` and the record have it
+        for text in (close_out.show_view(slice_dir, ["B1"]),
+                     (close_out.render_report(slice_dir),
+                      (slice_dir / "close-out-record.md").read_text())[1]):
+            assert "body — was:\n\none\n\n  two\n\nproposal — was: —" in text, text
+        # --by corrects the author, and says who it was
+        assert _amend(slice_dir, "B1", by="code-writer P3")[0] == 0
+        assert _amend_notes(slice_dir, "B1")[-1]["text"] == [
+            "amended (by): it read wrong", "", f"by — was: {BY}"]
+        # one that changes nothing leaves nothing
+        _amend_refused(slice_dir, "B1", ["--severity", "minor"], "amend changes nothing",
+                       by=None)
+        _amend_refused(slice_dir, "B1", [], "amend needs a field to replace", by=None)
+
+
+def test_amend_keeps_the_option_lines_it_replaces():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = make_slice(tmp)
+        close_out.init_report(slice_dir)
+        run_cli("append", slice_dir, *DECISION, "--by", BY)                         # D1
+        code, _, err = _amend(slice_dir, "D1", "--option", "Keep it", "a yearly bill",
+                              "--option", "Drop it", "--recommend", "Drop it")
+        assert code == 0, err
+        assert _amend_notes(slice_dir, "D1")[0]["text"] == [
+            "amended (options, recommend): it read wrong",
+            "", "options — was:", "",
+            "- **Keep it** (recommended): nothing changes",
+            "- **Change it**: costs a release",
+            "", "recommend — was: Keep it"]
+        # one passage of one option's line: the others are not given again
+        code, _, err = _amend(slice_dir, "D1", "--replace", "yearly", "monthly")
+        assert code == 0, err
+        d1 = entry_of(slice_dir, "D1")
+        assert d1["options"] == [{"label": "Keep it", "line": "a monthly bill"},
+                                 {"label": "Drop it"}]
+        assert d1["recommend"] == "Drop it"
+        assert _amend_notes(slice_dir, "D1")[1]["text"] == [
+            "amended (options): it read wrong", "",
+            "options, a passage — was: yearly", "now: monthly"]
+        # a label renamed under the recommendation: checked as append checks it
+        _amend_refused(slice_dir, "D1", ["--replace", "Drop it", "Remove it"],
+                       "--recommend 'Drop it' names no --option")
+        assert _amend(slice_dir, "D1", "--replace", "Drop it", "Remove it",
+                      "--recommend", "Remove it")[0] == 0
+
+
+def test_amend_replace_changes_the_one_passage_and_is_refused_on_none_or_two():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = make_slice(tmp)
+        run_repo(slice_dir)
+        close_out.init_report(slice_dir)
+        body = "12 of 40 runs failed.\n\n  12 of  41\nwere aaa."
+        run_cli("append", slice_dir, *with_flags(
+            DEFECT, body=body, consequence="12 runs fail", proposal="Card it: a design."),
+            "--by", BY)                                                             # B1
+        code, out, err = _amend(slice_dir, "B1", "--replace", "12 of 40", "14 of 40",
+                                "--replace", "runs fail", "runs in 40 fail")
+        # each pair in a field of its own, and `runs fail` is the body's too
+        assert code == 2 and "`runs fail` stands 2 times in B1 (body, consequence): give " \
+            "more of the text" in err, err
+        assert _amend_notes(slice_dir, "B1") == []
+        code, out, err = _amend(slice_dir, "B1", "--replace", "12 of 40", "14 of 40",
+                                "--replace", "12 runs", "14 runs")
+        assert code == 0 and out.startswith("### B1 — "), err
+        b1 = entry_of(slice_dir, "B1")
+        assert b1["body"] == ["14 of 40 runs failed.", "", "  12 of  41", "were aaa."]
+        assert b1["consequence"] == "14 runs fail"
+        assert _amend_notes(slice_dir, "B1")[0]["text"] == [
+            "amended (body, consequence): it read wrong",
+            "", "body, a passage — was: 12 of 40", "now: 14 of 40",
+            "", "consequence, a passage — was: 12 runs", "now: 14 runs"]
+        # a passage over a line break, its whitespace as `show` wrapped it; one taken out
+        code, _, err = _amend(slice_dir, "B1", "--replace", "of 41 were", "of 41\nare",
+                              "--replace", ": a design", "")
+        assert code == 0, err
+        b1 = entry_of(slice_dir, "B1")
+        assert b1["body"][2:] == ["  12 of 41", "are aaa."]
+        assert b1["proposal"] == "Card it."
+        assert _amend_notes(slice_dir, "B1")[1]["text"][2:] == [
+            "body, a passage — was: of  41", "were", "now: of 41", "are",
+            "", "proposal, a passage — was: : a design", "now: (taken out)"]
+        close_out.add_note(slice_dir, "B1", "me", "a word of mine")
+        restated(slice_dir, "B1", body="as it is told")
+        for pair, says in (
+                (("nope", "x"), "`nope` is nowhere in B1's headline, body, consequence, "
+                                "proposal, provenance, options or check\n"),
+                (("a word of mine", "x"), "written again with `note --replaces`"),
+                (("as it is told", "x"), "the restatement is written again with `restate`"),
+                (("aa", "b"), "`aa` stands 2 times"),            # overlapping
+                ((" ", "x"), "--replace needs OLD"),
+                (("aaa", "aaa"), "amend changes nothing on B1"),
+                (("14 runs fail", " "), "--consequence needs text")):
+            _amend_refused(slice_dir, "B1", ["--replace", *pair], says)
+        # a field is given whole or in a passage
+        _amend_refused(slice_dir, "B1", ["--replace", "aaa", "b", "--body", "c"],
+                       "a passage of the body, which this call also gives whole")
+        # what a passage makes of a field is checked as the field is
+        _amend_refused(slice_dir, "B1", ["--replace", "Card it.", "x" * 301],
+                       "--proposal is")
+        run_cli("append", slice_dir, *ACTION, "--check", "file ../PilotApp:x")      # A1
+        _amend_refused(slice_dir, "A1", ["--replace", "../PilotApp", "PilotApp"],
+                       "here `../PilotApp`")
+        assert _amend(slice_dir, "A1", "--replace", "PilotApp:x", "PilotApp:y")[0] == 0
+        assert entry_of(slice_dir, "A1")["check"] == "file ../PilotApp:y"
+        assert _amend(slice_dir, "B1", "--replace", "witnessed", "read")[0] == 0
+        b1 = entry_of(slice_dir, "B1")
+        assert (b1["evidence"], b1["author"]) == ("read", "code-reviewer, P3 r1")
+
+
+def test_a_note_is_replaced_and_its_old_text_stays_as_history():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = make_slice(tmp)
+        close_out.init_report(slice_dir)
+        run_cli("append", slice_dir, *DEFECT)                                       # B1
+        note = ("note", slice_dir, "B1", "--by", "code-writer P4")
+        close_out.add_note(slice_dir, "B1", "consult 1", "resolved by P3\nre-run green",
+                           date="2026-12-01")
+        assert _amend(slice_dir, "B1", "--severity", "nit")[0] == 0
+        close_out.relabel_entry(slice_dir, "B1", "wrap-up", "one edit after all",
+                                labels={"fix": "one-edit"})
+        code, out, err = run_cli(*note, "--text", "resolved by P4", "--replaces",
+                                 "by P3", "--date", "2026-12-03")
+        assert (code, out) == (0, "B1 noted, the note before it kept as history\n"), err
+        notes = entry_of(slice_dir, "B1")["notes"]
+        # the old one in its place, its writer and date kept; the new one last
+        assert [n.get("history") for n in notes] == ["note", "amend", None, None]
+        assert notes[0] == {"by": "consult 1", "date": "2026-12-01", "history": "note",
+                            "text": ["note replaced by code-writer P4, 2026-12-03 — was: "
+                                     "resolved by P3", "re-run green"]}
+        assert notes[3] == {"by": "code-writer P4", "date": "2026-12-03",
+                            "text": ["resolved by P4"]}
+        close_out.add_note(slice_dir, "B1", "me", "resolved twice")
+        before = _files(slice_dir)
+        for passage, says in (("by P3", "holds `by P3` but the tool's own record"),
+                              ("one edit after all", "but the tool's own record"),
+                              ("nope", "no note of B1 holds `nope`\n"),
+                              ("resolved", "2 notes of B1 hold `resolved`"),
+                              (" ", "--replaces needs a passage")):
+            code, _, err = run_cli(*note, "--text", "t", "--replaces", passage)
+            assert code == 2 and says in err, (passage, err)
+        code, _, err = run_cli(*note, "--text", "resolved by P4", "--replaces", "by P4")
+        assert code == 2 and "note changes nothing on B1" in err, err
+        code, _, err = run_cli(*note, "--text", "t", "--replaces", "x", "--left")
+        assert code == 2 and "not allowed with" in err, err
+        assert _files(slice_dir) == before
+
+
+def test_a_note_the_left_out_wrap_up_replaced_comes_back_replaced():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = make_slice(tmp)
+        close_out.init_report(slice_dir)
+        run_cli("append", slice_dir, *DEFECT)                                       # B1
+        close_out.add_note(slice_dir, "B1", "consult 1", "resolved by P3")
+        close_out.add_note(slice_dir, "B1", "consult 1", "still there")
+        before = store(slice_dir)
+        close_out.replace_note(slice_dir, "B1", WU, "not resolved", "by P3")
+        left = store(slice_dir)
+        (slice_dir / "close-out.json").write_text(json.dumps(before))
+        assert close_out.restore_wrap_up_writes(slice_dir, before, left, {}, "it landed") \
+            == ["B1"]
+        notes = entry_of(slice_dir, "B1")["notes"]
+        assert notes[:3] == left["entries"][0]["notes"]
+        assert [n.get("history") for n in notes] == ["note", None, None, close_out.LANDED]
 
 
 def test_amend_runs_appends_checks_on_the_entry_as_it_would_be():
@@ -1920,7 +2144,9 @@ def test_amend_merges_the_labels_over_the_entrys_and_for_none_clears_for():
                                 "signal": "silent", "fix": "one-edit", "area": "plain",
                                 "repo": "KubeCoder", "for": "012"}
         assert list(b1["labels"]) == [k for k in close_out.LABELS if k in b1["labels"]]
-        assert b1["notes"] == []
+        assert b1["notes"][0]["text"] == [
+            "amended (labels): it read wrong", "",
+            "labels — fix: design → one-edit, area: sensitive → plain"]
         assert _amend(slice_dir, "B1", "--for", "none")[0] == 0
         assert "for" not in entry_of(slice_dir, "B1")["labels"]
         _amend_refused(slice_dir, "B1", ["--for", "NONE"], "amend changes nothing on B1")
@@ -2277,7 +2503,7 @@ def test_a_proposal_is_one_line_of_at_most_the_bound():
         assert code == 2 and "a proposal is a line of at most 300" in err, err
         assert store(slice_dir)["entries"] == []
         run_cli("append", slice_dir, *DEFECT)                                    # B1
-        code, _, err = run_cli("amend", slice_dir, "B1", "--proposal", long)
+        code, _, err = run_cli("amend", slice_dir, "B1", *AMENDS, "--proposal", long)
         assert code == 2 and "--proposal is" in err, err
         code, _, err = run_cli("propose", slice_dir, "B1", "--by", WU, "--text", long)
         assert code == 2 and "the proposal is" in err, err
@@ -3704,13 +3930,18 @@ def test_dispatch_line_is_the_text_with_the_labels_and_the_verbs_usage_in_it():
     assert line.startswith(f"The slice's close-out report is {report_md}, rendered from "
                            "its store,\nclose-out.json, once, at the run's end. Write to it "
                            f"only through `python3 {tool}\n<verb> {report_md} …` —")
-    assert ("`append`, `note`, `strike`, and `amend <id>`, which\ncorrects an entry "
-            "(any of `append`'s flags but --kind, each replacing its\nfield); `list` "
-            "shows what is there") in line
+    assert ("`append`, `note`, `strike`, and `amend <id>\n--amended-by <who> --note "
+            "<why>`, which corrects an entry and keeps the old\ntext as a note: any of "
+            "`append`'s flags but --kind, each replacing its\nfield, or `--replace <old> "
+            "<new>` for one passage; `list`\nshows what is there") in line
+    # the flags of its own that it names are the ones it cannot go without
+    _, subs = close_out.build_parser()
+    assert [a.option_strings[0] for a in subs["amend"]._actions
+            if a.required and a.option_strings] == ["--amended-by", "--note"]
     # a consult reads an entry in full through the tool, never the store's JSON
-    assert ("`list` shows what is there (ids, headlines,\nConsequence lines) and "
-            "`show <id>…` an entry in full, read-only (body,\nnotes, proposal, options) "
-            "— never edit either file by hand") in line
+    assert ("`list`\nshows what is there (ids, headlines, Consequence lines) and "
+            "`show <id>…` an\nentry in full, read-only (body, notes, proposal, options) "
+            "—\nnever edit either file by hand") in line
     assert ("— never where the entry goes. "
             f"`python3 {tool} labels` prints\nwhat each label means —") in line
     assert ("The labels each\nkind carries, every one of them, `unknown` where you "
@@ -3730,17 +3961,17 @@ def test_dispatch_line_without_relabel_does_not_offer_it():
     report_md = "/specs/slices/007_x/close-out.md"
     line = close_out.dispatch_line(report_md)
     assert close_out.dispatch_line(report_md, relabel=False) == line
-    assert "field); `list` shows what is there" in line
+    assert "for one passage; `list`\nshows what is there" in line
     assert "`relabel <id>" not in line and "close_out.py relabel" not in line
 
 
 def test_dispatch_line_with_relabel_offers_it_and_its_arguments():
     report_md = "/specs/slices/007_x/close-out.md"
     line = close_out.dispatch_line(report_md, relabel=True)
-    assert ("field); `relabel <id> --by <who> --note\n"
+    assert ("for one passage; `relabel <id> --by <who> --note\n"
             "<what you found>` corrects an entry's labels where you can show they are\n"
             "wrong, whoever appended it: the tool routes an entry from its labels,\n"
-            "never from a note; `list` shows what is there") in line
+            "never from a note; `list`\nshows what is there") in line
     assert ("\nThe verbs take:\n"
             + close_out.verb_usage("append", "note", "strike", "relabel")
             + "\nThe report is about the work;") in line
@@ -5001,7 +5232,8 @@ def test_an_entry_is_stamped_when_created_and_keeps_the_time_through_every_updat
         assert entry_of(slice_dir, eid)["created_at"] == T1
         with clock(T2):
             close_out.add_note(slice_dir, "B1", "code-reviewer", "a note")
-            close_out.amend_entry(slice_dir, "B1", headline="controller: amended")
+            close_out.amend_entry(slice_dir, "B1", amended_by="w", note="n",
+                                  headline="controller: amended")
             close_out.propose_entry(slice_dir, "B1", WU, "Card it: a design.")
             close_out.render_report(slice_dir)
             close_out.strike_entry(slice_dir, "B1", "fixed", by=WU, commit="a" * 40)
@@ -5049,7 +5281,8 @@ def test_a_store_from_before_the_creation_time_loads_renders_and_stays_without_o
         assert (report(slice_dir), (slice_dir / close_out.RECORD_NAME).read_text(),
                 close_out.show_view(slice_dir), close_out.list_view(slice_dir)) == rendered
         close_out.add_note(slice_dir, "B1", "code-reviewer", "a note")
-        close_out.amend_entry(slice_dir, "A1", headline="controller: amended")
+        close_out.amend_entry(slice_dir, "A1", amended_by="w", note="n",
+                              headline="controller: amended")
         assert not any("created_at" in e for e in store(slice_dir)["entries"])
 
 
