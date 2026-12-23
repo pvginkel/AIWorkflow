@@ -4,6 +4,15 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-23 — A person is they/them until their pronouns are stated (v0.10.169, AIWF-333)
+
+A requirements ask of MyDownloads' slice 002 called a user "her" because of a username. The
+stage's session caught it before the ask was registered, but no rule of the plugin's forbade it.
+
+- **`/dev:writing` says it,** under what an ask rests on: anyone whose pronouns are not stated is
+  they/them, since a name, a username or a handle says nothing about them. Every role loads that
+  skill before it writes something the operator reads, so the line stands there alone.
+
 ## 2026-12-23 — The doc gate can run a selection of the project's tests (v0.10.168, AIWF-345)
 
 The doc gate ran the whole suite of every component the doc phase's and the wrap-up's commits

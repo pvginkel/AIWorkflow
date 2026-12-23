@@ -163,6 +163,11 @@ version and whether it can be reached, and one that is stale or out of reach sai
 replaced by a confident description. A cause is a claim like any other: shown, or said to be
 read. In a close-out entry the class opens the `Provenance:` line, before the body.
 
+**A person is they/them until their pronouns are stated.** A requirements ask called a user "her"
+because of a username. A name, a username or a handle "says nothing about them" (the operator,
+2026-12-22), so a pronoun taken from one is a premise nobody checked. Anyone whose pronouns are
+not stated is they/them, in every line the operator reads.
+
 **A product choice names the record it would overrule.** Pilot's pass rules a requirement that
 overrules the project's design record only where the operator's own words ask for that change and
 the passage is the record of that very behaviour; a ruling whose side effect lands on another
