@@ -293,7 +293,7 @@ to a phase was a tracker card the operator had to open and relate to nine others
 
 **Change.** The first generation appends only work the plan owes and no phase delivered, priced
 plainly: a phase costs an executor round, a review round and the consult the generation forces; a
-close-out entry costs the operator one word (`GENERATION_BARS` in `run_loop.py`; `run-loop.md`
+close-out entry costs the operator one word (`GENERATION_BARS` in `run_prompts.py`; `run-loop.md`
 § The generation bar). The second generation appends blocking work only; a third pending generation
 bails to the operator (`GENERATION_CAP = 2`).
 

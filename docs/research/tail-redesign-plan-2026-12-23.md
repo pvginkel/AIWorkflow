@@ -447,7 +447,7 @@ Worked in this order, one at a time in this repo, since every plugin item change
 P1 is in PilotApp and runs beside them. Each build item is followed by a review item (§0), and a
 blocking finding of a review is fixed before the next build item starts.
 
-- [ ] **W1. A leaf for the driver's errors, and the prompts in a module of their own.** No
+- [x] **W1. A leaf for the driver's errors, and the prompts in a module of their own.** No
   behaviour changes. `Bailout` and `Halted` move to a leaf module that `run_loop` re-exports, so
   that a new module can raise what `_run` catches. The prompt constants (§10: 4596–6378) move to
   a module `run_loop` re-exports. Every test passes unchanged.
@@ -542,6 +542,9 @@ blocking finding of a review is fixed before the next build item starts.
 ### For the changelog
 
 Each item appends a line here for what it changed, in the changelog's own voice.
+
+- **W1.** The run loop's prompts are a module of their own, `run_prompts.py`, and `Bailout` and
+  `Halted` another, `loop_errors.py`; `run_loop.py` re-exports both. No behaviour changes.
 
 ## 9. Rulings
 
@@ -677,8 +680,10 @@ read 239 distinct names from it. Other suites that name the tail: `test_close_ou
 
 **Why a module cannot import the driver.** The driver runs as `__main__`, and the tests load it
 by path without registering it in `sys.modules`. A module that imports `run_loop` loads a second
-copy, whose `Bailout` the `except Bailout` in `_run` does not catch. So a new module takes the
-loop as an argument and imports only leaves, and W1 moves the errors to one.
+copy, whose own `Bailout` the `except Bailout` in `_run` did not catch. So a new module takes the
+loop as an argument and imports only leaves. W1 made two: `loop_errors.py`, the errors, and
+`run_prompts.py`, the prompts. The review's funding rule (5107–5352) and the steps' codes for Pilot
+(6178–6198), which stood among the prompts, are still in `run_loop.py`.
 
 **Other files the rebuild touches.**
 

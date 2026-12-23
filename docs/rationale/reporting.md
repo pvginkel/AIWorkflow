@@ -124,7 +124,7 @@ deleted (`../research/status.md` C7, 2026-08-15 log line; **measured**).
 v0.5.1 re-priced it in the consult's own prompt: a phase costs an executor round, a review round
 and the consult the generation forces; a close-out entry costs the operator one word. Generation 1
 appends only work the plan *owes* and no phase delivered; generation 2 blocking work only; a third
-pending generation bails to the operator (`GENERATION_BARS` in `plugins/dev/tools/run_loop.py`;
+pending generation bails to the operator (`GENERATION_BARS` in `plugins/dev/tools/run_prompts.py`;
 the rule in [`run-loop.md`](../../plugins/dev/docs/run-loop.md) § The generation bar). The
 six-report read of 2026-08-17 counted zero generation-1 appended phases in six runs
 (`status.md` C7).

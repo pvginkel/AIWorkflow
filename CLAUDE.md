@@ -56,8 +56,11 @@ kc project lint        # cexec python uv run --with ruff ruff check .
 
 ## Architecture
 
-- **`plugins/dev/tools/`** — the drivers, each with a `test_*.py` beside it. `run_loop.py` (~19k
-  lines) and `plan_loop.py` carry most of the logic, and their suites ~29k of the ~68k lines of suite; plus
+- **`plugins/dev/tools/`** — the drivers, each with a `test_*.py` beside it. `run_loop.py` (~21k
+  lines) and `plan_loop.py` carry most of the logic, and their suites ~35k of the ~57k lines of suite; plus
+  `run_prompts.py` (the run loop's prompts, and the lines they are filled with) and
+  `loop_errors.py` (`Bailout` and `Halted`), two leaves `run_loop` re-exports, so that a step in
+  a module of its own needs no import of the driver, which would load a second copy of it;
   `asks.py` (the store of a stage's asks, rendered as the document Pilot reads, and the
   read-back of the answers Pilot writes into it), `close_out.py` (the close-out report: its
   store, the policy tables that route an entry from its labels, the rendering; imported by both
