@@ -22376,8 +22376,9 @@ def test_phase_scope_cuts_every_other_phase():
 
 
 FULL_ITEM = {"id": "V01", "area": "a", "description": "it works",
-             "owed_after": "../HelmCharts", "verdict": None, "rationale": "",
-             "evidence": []}
+             "owed_after": "the promotion", "owed_act": "Promote it",
+             "owed_how": "Run the job.", "owed_work": "card: measure it",
+             "verdict": None, "rationale": "", "evidence": []}
 
 
 def test_an_unknown_verification_key_bails():

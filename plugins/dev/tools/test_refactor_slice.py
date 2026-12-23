@@ -246,10 +246,11 @@ def test_the_criteria_hold_the_schemas_keys_and_name_the_check():
         code, _ = repos(tmp)
         folder = Path(write(code)["slice"])
         items = json.loads((folder / "verification.json").read_text())["items"]
-        # every key of the schema but `owed_after`, which a criterion the
+        # every key of the schema but the `owed_` ones, which a criterion the
         # run settles leaves out (plan-template.md § verification.json)
         for item in items:
-            assert set(item) == run_loop.VERIFICATION_ITEM_KEYS - {"owed_after"}
+            assert set(item) == {key for key in run_loop.VERIFICATION_ITEM_KEYS
+                                 if not key.startswith("owed_")}
             assert (item["verdict"], item["rationale"], item["evidence"]) == \
                 (None, "", [])
         run_loop.assert_verification_keys(folder)

@@ -1355,8 +1355,8 @@ def assert_plugin_current(script: str, rerun: str) -> str | None:
 # A key outside it is one this driver does not act on — the agent that wrote
 # it loads a plugin that does.
 VERIFICATION_ITEM_KEYS = frozenset({
-    "id", "area", "description", "owed_after", "verdict", "rationale",
-    "evidence"})
+    "id", "area", "description", "owed_after", "owed_act", "owed_how",
+    "owed_work", "verdict", "rationale", "evidence"})
 
 # The verdicts a criterion takes, in the order the check's log counts them.
 # `pass` and `fail` each rest on a rationale and evidence; `owed` is a

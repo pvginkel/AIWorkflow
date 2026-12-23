@@ -3169,8 +3169,8 @@ def _verification(slice_dir):
 
 
 def _seed_owed(slice_dir, vid, after):
-    """The action plan_loop.py seeds for a criterion owed after anything
-    but a push hold (`_owed_entries`)."""
+    """The action plan_loop.py seeded before 0.10.178 for a criterion owed
+    after anything but a push hold: no `settles`, known by its headline."""
     return close_out.append_entry(
         slice_dir, "Outstanding actions", f"Settle {vid} after {after}",
         f"{vid} — d\n\n`verification.json` marks {vid} owed after: {after}. The run "
@@ -3182,8 +3182,8 @@ def _seed_owed(slice_dir, vid, after):
 
 
 def _seed_hold(slice_dir, rows):
-    """The action plan_loop.py seeds for a `## Push holds` repo with
-    criteria owed after the push."""
+    """The action plan_loop.py seeded before 0.10.178 for a `## Push holds`
+    repo with criteria owed after the push: no `settles`, known by its rows."""
     return close_out.append_entry(
         slice_dir, "Outstanding actions", "Push HelmCharts by hand when its hold lifts",
         "`plan.md`'s `## Push holds` section holds `../HelmCharts`: review first\n\n"
@@ -3225,6 +3225,42 @@ def test_settle_writes_the_verdict_and_strikes_the_action_that_waited_on_it():
         assert a2["strike"] is None                                    # V171 is not V17
         close_out.render_report(slice_dir)
         assert "### ~~A1 — Settle V17 after" in (slice_dir / "close-out-record.md").read_text()
+
+
+def test_settle_finds_its_action_by_the_field_whatever_its_headline_says():
+    """The field wins over the words an action without it is read by, and
+    every such action shows its criteria, a restatement or not."""
+    act = "Open a shared link on the live site"
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = _owed_slice(tmp, [
+            _criterion("V01", DEPLOY, "owed"), _criterion("V06b", DEPLOY, "owed"),
+            _criterion("V09", DEPLOY, "owed")])
+        seeded = {"consequence": "V01, V06b stay unproven until then; the test phase does "
+                                 "not settle them.",
+                  "provenance": f"read — verification.json, {close_out.SEEDED}",
+                  "proposal": "When that has happened, say so: the session settles V01, "
+                              "V06b in verification.json."}
+        assert close_out.seed_action(slice_dir, act, "1. Open it.", **seeded,
+                                     settles=["V01", "V06b"]) == ("A1", "entered")
+        assert close_out.seed_action(slice_dir, "Settle V01 after the deploy", "b", **seeded,
+                                     settles=["V09"]) == ("A2", "entered")
+        assert "**Settles:** V01, V06b" in close_out.show_view(slice_dir, ["A1"])
+        close_out.restate_entry(slice_dir, "A1", "wrap-up", "Try the link", "Try it.")
+        close_out.render_report(slice_dir)
+        text = (slice_dir / "close-out.md").read_text()
+        assert "## Try the link\n\nTry it.\n\n**Settles:** V01, V06b\n" in text
+        close_out.settle_criterion(slice_dir, "V01", "pass", ["opened"])
+        a1, a2 = store(slice_dir)["entries"]
+        assert a1["strike"] is None and a2["strike"] is None
+        assert a1["notes"][-1]["text"] == [
+            "V01 settled pass in verification.json; V06b still owed."]
+        close_out.settle_criterion(slice_dir, "V06b", "fail", ["a 404"])
+        a1, a2 = store(slice_dir)["entries"]
+        assert a1["strike"]["reason"] == \
+            "settled V01 pass, V06b fail in verification.json"
+        assert a2["strike"] is None
+        close_out.settle_criterion(slice_dir, "V09", "pass", ["seen"])
+        assert close_out.live_ids(slice_dir) == set()
 
 
 def test_settle_replaces_the_rationale_adds_the_evidence_and_needs_no_store():

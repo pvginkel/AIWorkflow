@@ -57,6 +57,11 @@ an entry's words are `/dev:writing`'s; this doc is the shape.
   decision's options (`{label, line?}`, two or more) and the label it recommends; an action's
   options, the answers it asks for, and its check; any entry's `due` — `merge`, `test`, `push`
   or `close`, what it must land before, which the document never shows.
+- **`settles`** is on an action the plan loop seeded: the ids of the criteria in
+  `verification.json` it settles once it is done, `["V01", "V03"]`, empty for a push hold no
+  criterion waits on. `settle` finds the action by it, whatever its headline says. An entry
+  without the field, seeded before 0.10.178, is read by its words: the id in its
+  `Settle <Vnn> after …` headline, or the rows of a push hold's body.
 - **`by`** is the `--by` the entry was appended with, or `amend --by`'s, which corrects it; who
   amended an entry is in the amend's note. `author` is the provenance's own text. Neither is
   matched.
@@ -151,13 +156,20 @@ out, **Reached, not landed.** or **Not landed.** with the run loop's note), what
 then the kind in the order of [its table](close-out.md#the-labels), then the id. A section is
 the entry as it now stands, told once: the restatement's headline, body, consequence and
 provenance where it has one, else the author's. The heading is that headline, without the id or
-the grade; an action the plan loop seeded for a criterion owed
-after an operator's step is headed `Settle <Vnn> (<its area>) after <owed_after>`, both from
-`verification.json`, the wait in full, and its stock proposal and consequence, the same on every
-one, are left off. A line of an entry's text Markdown would read as a heading, outside a fence,
-is escaped. No note stands in a section: every note, the wrap-up's mark among them, is the
-record's, and what a note changed is the restatement's to say. Answered, the block carries
-Pilot's answer lines after its keys.
+the grade.
+
+**An action owed after the run** is known by its `**Settles:** V01, V03` line, which stands under
+its consequence, before its provenance, on every one that settles a criterion, restated or not. Its
+heading is the act, as the plan-writer worded it: "Open a shared link on the live site in a private
+window". Only where the plan words no act is it `Settle <Vnn> (<its area>) after <owed_after>`, or
+`Settle <Vnn>, <Vnn> after <owed_after>` for several. A push hold's is
+`Push <repo> by hand when its hold lifts`. The stock proposal and consequence, the same on every
+one, are left off; a proposal that names work after the act stays.
+
+A line of an entry's text Markdown would read as a heading, outside a fence, is escaped. No note
+stands in a section: every note, the wrap-up's mark among them, is the record's, and what a note
+changed is the restatement's to say. Answered, the block carries Pilot's answer lines after its
+keys.
 
 ## The record
 
@@ -252,7 +264,7 @@ Every verb but `labels` takes the slice directory or the report's path as its fi
 | `render` | the loops, `/dev:run-slice` | writes the record, and the document unless Pilot wrote it back; `--step`, `--summary` and `--context` set the document's own fields |
 | `absorb` | the continuation | reads `close-out.md`, as Pilot wrote it back, into the store: each block's answer lines into its entry's ruling; `deferred` and an action's `done` close the entry; refused on a document whose blocks are no entries of the store |
 | `rule` | the continuation | records what was done on an entry's ruling, which strikes it |
-| `settle` | the continuation | settles a criterion owed after an operator's action: writes its `pass` or `fail`, rationale and evidence into `verification.json` in the file's own escaping, `owed_after` kept ([plan-template.md](plan-template.md) § verification.json) — the `Settled <verdict> after <owed_after>, <date>.` sentence goes after the rationale the criterion holds, replacing it only where it is empty or a one-sentence `Needs …` placeholder, and a settle again replaces the sentence an earlier settle wrote; `--rationale` replaces the whole rationale — and strikes the action that waited on it — a push hold's action listing several criteria takes a note until the last of them is settled; refused on a criterion without `owed_after`, or where it would change nothing |
+| `settle` | the continuation | settles a criterion owed after an operator's action: writes its `pass` or `fail`, rationale and evidence into `verification.json` in the file's own escaping, `owed_after` kept ([plan-template.md](plan-template.md) § verification.json) — the `Settled <verdict> after <owed_after>, <date>.` sentence goes after the rationale the criterion holds, replacing it only where it is empty or a one-sentence `Needs …` placeholder, and a settle again replaces the sentence an earlier settle wrote; `--rationale` replaces the whole rationale — and strikes the action that waited on it, found by its `settles` — one that settles several criteria takes a note until the last of them is settled; refused on a criterion without `owed_after`, or where it would change nothing |
 | `close` | the continuation | closes the report: every entry still live is struck, but one whose ruling nobody carried out — that one stays, and the report stays open over it |
 
 No verb renders: the store changes, and the files follow at the next `render`.

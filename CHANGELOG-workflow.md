@@ -4,6 +4,32 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-23 — An owed-after action says what the operator is to do, once per act (v0.10.178, AIWF-326)
+
+The plan loop headed each action for a criterion owed after an operator's act `Settle Vnn after …`,
+cut at 90 characters, with nothing on how to do the act and one action per criterion. In seven slices
+from six repositories the wrap-up rewrote every one, and MyDownloads slice 003 asked three times for
+one check on a phone.
+
+- **The plan-writer words the act.** A criterion with an `owed_after` takes `owed_act`, the act as an
+  imperative in the operator's terms, and `owed_how`, how to do it and what shows it worked. Where
+  settling it is work after the act, a run or a measurement, `owed_work` names that work and who or
+  what does it.
+- **The plan loop seeds the close-out action from those words, whole.** Criteria that share one
+  `owed_after` get one action. The proposal is the work after the act where there is some, and asks
+  for the operator's word where there is none.
+- **An act nobody worded goes back to the writer once.** What is still missing is logged and never
+  stops the plan.
+- **`close_out.py settle` finds its action by a field, `settles`,** the criteria's ids, and no longer
+  by the headline. An action that settles several is struck with the last of them.
+- **An owed-after action shows a `**Settles:** V01, V03` line** in `close-out.md`, the record and
+  `show`, since its heading is now the act. The run's continuation settles from that line, and leaves
+  a criterion `owed` while the work after the act is still to be done.
+- **A plan completed again brings its action up to date:** a criterion added, an act reworded. It used
+  to enter a second action, or to leave a new criterion out of a held push's.
+- **Plans and stores from before this version still run and settle.** A criterion that words no act is
+  headed by its whole `owed_after`, and an entry without the field is read by its headline or its rows.
+
 ## 2026-12-23 — A correction of a close-out entry keeps the old text (v0.10.177, AIWF-323)
 
 `amend` overwrote whatever it was given: a whole body for one figure, a decision's option lines, and

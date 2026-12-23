@@ -409,8 +409,9 @@ invariants).
   done; the run loop strikes it when its checks hold and does not start while one is open
   ([run-loop.md](run-loop.md) § Protocol invariants).
 - **the plan loop** — at its exit 0, one action per repo the plan's `## Push holds` holds,
-  listing the criteria `verification.json` marks `owed_after` that push, and one per criterion
-  owed after anything else ([plan-template.md](plan-template.md)). Each is entered once: the
+  listing the criteria `verification.json` marks `owed_after` that push, and one per other act a
+  criterion is owed after, which settles every criterion that shares it and is worded by the
+  plan-writer ([plan-template.md](plan-template.md) § verification.json). Each is entered once: the
   push check notes the seeded hold entry instead of writing its own.
 - **code-writer** — anything out of the phase's scope it noticed; events in its session; a
   `note` naming the commit on an entry the phase's commit resolved.
@@ -599,9 +600,12 @@ there is one), which closes the entry, and closes the report.
   that is not on the upstream of the branch checked out in `--repo`, the repo that holds the
   slice folder when omitted.
 - **`close`** — nothing to do but record it; the operator's reason is part of their words.
-- **An owed-after action, done** — `close_out.py settle <Vnn> --verdict pass|fail --evidence
-  "<their words, or what you observed>"` per criterion, which writes it into
-  `verification.json`; a hold's action lists every criterion its push owes.
+- **An owed-after action, done** — the one whose section has a `**Settles:**` line:
+  `close_out.py settle <Vnn> --verdict pass|fail --evidence "<their words, or what you observed>"`
+  per criterion that line names, which writes it into `verification.json`. Where its proposal names
+  work after the act, the `done` does not settle the criterion that work is for: carry the work out
+  by the vehicle the proposal names, a card as a `card` ruling is but titled by the work, and the
+  criterion stays `owed` until the work's result settles it.
 - **What cannot be carried out as ruled** — a fold into a running slice, a `fix now` Pilot chose
   on a request for the operator's word without their standing word — is a new document with the
   alternatives as a decision, never a quiet substitute. Its answers are carried out as the

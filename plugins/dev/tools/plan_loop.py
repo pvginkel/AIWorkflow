@@ -47,8 +47,9 @@ slice's close-out report (<slice>/close-out.json, the store — the
 close-out.md and close-out-record.md rendered from it are docs/close-out.md's)
 before its first dispatch. At exit 0 it seeds that report's actions from the plan: one entry
 per `## Push holds` repo, listing the criteria verification.json marks
-`owed_after` that push, and one per criterion owed after anything else —
-each entered once, however often the loop reruns. It renders nothing: the
+`owed_after` that push, and one per other act a criterion is owed after, in
+the plan-writer's words (`owed_act`, `owed_how`, `owed_work`) — each entered
+once, however often the loop reruns. It renders nothing: the
 report is the run's to render, and registering it the run's continuation.
 
 The loop pushes the spec repo after each commit of its own and after each
@@ -133,12 +134,12 @@ import pilot_progress  # noqa: E402
 import project_config  # noqa: E402
 import run_loop  # noqa: E402
 from close_out import (  # noqa: E402
+    SEEDED,
     ReportError,
-    append_entry,
     dispatch_line,
-    find_by_headline,
     init_report,
     report_path,
+    seed_action,
     store_path,
 )
 from run_loop import (  # noqa: E402
@@ -182,6 +183,7 @@ from run_loop import (  # noqa: E402
 )
 
 SCRIPT = Path(__file__).resolve()
+PLAN_TEMPLATE_DOC = SCRIPT.parents[1] / "docs" / "plan-template.md"
 
 TIMEOUTS = {"plan-writer": 7200, "plan-reviewer": 3600}
 NUDGE_TIMEOUT = 900
@@ -241,12 +243,12 @@ LOOP_OWNED_FILES = frozenset({
 # above. The store itself is an agent's commit and stays checked.
 RENDERED_FILES = frozenset({"close-out.md", "close-out-record.md"})
 
-# The kind the exit-0 seed enters, by its old section name, and the widths it
-# shortens to: a headline (a free-text `owed_after` can run long) and a
-# criterion quoted in a hold's entry.
-OUTSTANDING = "Outstanding actions"
-SEED_HEADLINE_WIDTH = 90
+# The width a criterion quoted in a push hold's action is shortened to.
 SEED_CRITERION_WIDTH = 100
+
+# How a criterion words the act it waits on (docs/plan-template.md
+# § verification.json): the act, how to do it, and the work after it.
+OWED_TEXTS = ("owed_act", "owed_how", "owed_work")
 
 # A slice folder's name — its number, then its slug (`NNN_slug`).
 SLICE_FOLDER_RE = re.compile(r"^\d{3,}_")
@@ -292,6 +294,91 @@ def _target_key(target: str) -> str:
     """A hold target or an `owed_after` as the seed compares them — the
     backticks and trailing slash a hand-written one may carry set aside."""
     return target.strip().strip("`").strip().rstrip("/")
+
+
+def _owed_text(item: dict, key: str) -> str:
+    """A text the plan-writer gave a criterion, its outer blanks off; empty
+    where it gave none, or no text."""
+    value = item.get(key)
+    return value.strip() if isinstance(value, str) else ""
+
+
+def owed_groups(items: list[dict]) -> dict[str, list[dict]]:
+    """The criteria marked `owed_after`, by the act they wait on
+    (`_target_key` of the `owed_after`, on one line), each in file order."""
+    groups: dict[str, list[dict]] = {}
+    for item in items:
+        after = " ".join(_owed_text(item, "owed_after").split())
+        if after:
+            groups.setdefault(_target_key(after), []).append(item)
+    return groups
+
+
+def _ids(items: list[dict]) -> list[str]:
+    return [str(item.get("id") or "?") for item in items]
+
+
+def _owed_words(owed: list[dict], headline: str = "") -> list[str]:
+    """What the criteria sharing an act say of it, a paragraph each and none
+    twice: each one's `owed_act` but the action's `headline`, and its
+    `owed_how`, whole."""
+    texts = [text for item in owed
+             for text in (_owed_text(item, "owed_act"), _owed_text(item, "owed_how"))]
+    return [text for text in dict.fromkeys(texts)
+            if text and " ".join(text.split()) != headline]
+
+
+def _owed_proposal(owed: list[dict], stock: str, act: str = "") -> str:
+    """The proposal of an owed act: `stock`, which asks for the operator's
+    word that it has happened; or, where settling a criterion is work after
+    the act, `act`, that work, and what their word settles of the rest."""
+    works = list(dict.fromkeys(
+        work for item in owed
+        if (work := " ".join(_owed_text(item, "owed_work").split()))))
+    if not works:
+        return stock
+    rest = _ids([item for item in owed if not _owed_text(item, "owed_work")])
+    said = [work if work.endswith((".", "!", "?")) else f"{work}."
+            for work in works]
+    if rest:
+        said.append("Your word that it has happened settles "
+                    f"{', '.join(rest)}: the session writes it into "
+                    "verification.json.")
+    return " ".join([act, *said] if act else said)
+
+
+def owed_faults(items: list[dict], held: set[str]) -> list[str]:
+    """What keeps the criteria's own words from seeding the actions they are
+    owed after, one line each; `held` are the push holds' targets, by
+    `_target_key`. An act takes its `owed_act` and its `owed_how` from any
+    of the criteria that share it, and a held push takes neither, since the
+    loop words that act itself."""
+    faults: list[str] = []
+    for item in items:
+        vid = item.get("id") or "?"
+        for key in OWED_TEXTS:
+            if key not in item:
+                continue
+            if not _owed_text(item, key):
+                faults.append(f"{vid}: `{key}` holds no text")
+            elif not _owed_text(item, "owed_after"):
+                faults.append(f"{vid}: `{key}` without `owed_after`")
+    for after, group in owed_groups(items).items():
+        who = f"{', '.join(_ids(group))}, owed after `{after}`"
+        acts = {_owed_text(item, "owed_act") for item in group} - {""}
+        how = any(_owed_text(item, "owed_how") for item in group)
+        if after in held:
+            if acts or how:
+                faults.append(f"{who}: a held push, which the loop words, "
+                              "takes no `owed_act` or `owed_how`")
+            continue
+        if not acts:
+            faults.append(f"{who}: no `owed_act`")
+        elif len(acts) > 1:
+            faults.append(f"{who}: {len(acts)} different `owed_act`s for one act")
+        if not how:
+            faults.append(f"{who}: no `owed_how`")
+    return faults
 
 
 def scratch_citations(text: str) -> list[tuple[int, str]]:
@@ -601,6 +688,17 @@ COMMIT_NUDGE_PROMPT = """\
 Your session ended leaving uncommitted changes in the slice folder. Commit
 them now (stage by name — the spec repo is a shared working tree). Do not
 start new work.
+"""
+
+# Criteria owed after an act nobody worded for the operator (owed_faults):
+# one nudge, and what is left is seeded from the `owed_after`.
+OWED_NUDGE_PROMPT = """\
+These criteria in {path} do not say what the operator is to do:
+{faults}
+Their words become the operator's action in the close-out report as you write
+them. {contract} § verification.json says what `owed_act`, `owed_how` and
+`owed_work` hold and which criteria carry them. Do not start new work: edit
+only the `owed_` keys, commit the file (stage by name), and end.
 """
 
 # A completed plan citing a scratch clone (scratch_citations): its lines,
@@ -1408,6 +1506,7 @@ class PlanLoop:
         self.state.pop("fold_pass", None)
         self._save_state()
         self._check_scratch(w)
+        self._check_owed(w)
 
     def _read_scratch(self) -> list[tuple[int, str]]:
         """plan.md's scratch citations; an unreadable plan is the GO
@@ -1443,6 +1542,40 @@ class PlanLoop:
             raise Bailout("plan_doc", details=scratch_details(
                 "plan.md cites a scratch clone"
                 + (" after a nudge" if nudged else ""), hits))
+
+    def _owed_faults(self) -> list[str]:
+        """`owed_faults` of the plan as it stands; an unreadable plan is the
+        GO check's to report."""
+        try:
+            holds, _ = parse_push_holds(self.plan_path.read_text())
+        except OSError:
+            holds = []
+        return owed_faults(self._criteria(),
+                           {_target_key(target) for target, _ in holds})
+
+    def _check_owed(self, round_: int) -> None:
+        """Criteria that do not word the act they are owed after go back to
+        the writer's session once. What is still missing is logged, never a
+        bail: the seed then heads the action by its `owed_after`."""
+        faults = self._owed_faults()
+        if not faults or not self._session:
+            return
+        label = f"[plan-writer r{round_}]"
+        self.log(f"{label} verification.json: {len(faults)} fault(s) in what "
+                 "the operator is asked to do")
+        self._nudge(OWED_NUDGE_PROMPT.format(
+            path=self.slice_dir / "verification.json",
+            faults="\n".join(f"- {fault}" for fault in faults),
+            contract=PLAN_TEMPLATE_DOC),
+            self._session, label, "plan-writer")
+        dirty = self._slice_dirty_paths()
+        if dirty:
+            raise Bailout(
+                "protocol_failure",
+                details="plan-writer left the slice folder uncommitted after "
+                        "its owed-action nudge: " + ", ".join(dirty))
+        for fault in self._owed_faults():
+            self.log(f"{label} not worded after a nudge: {fault}")
 
     def _review_round(self) -> None:
         self.state["review_rounds"] += 1
@@ -1800,105 +1933,127 @@ class PlanLoop:
             return []
         return [item for item in items if isinstance(item, dict)]
 
-    def _owed_entries(self) -> list[tuple[str, str, str, str, str]]:
-        """(headline, body, consequence, provenance, proposal) per
-        Outstanding action the plan owes the operator, as it stands at exit 0: one per `## Push
-        holds` repo, naming the criteria verification.json marks `owed_after`
-        that target; one per criterion whose `owed_after` names anything
-        else — an operator action the run cannot take either."""
+    def _owed_actions(self) -> list[dict]:
+        """The actions the plan owes the operator, as it stands at exit 0,
+        each as `seed_action` takes it: one per repo `## Push holds` holds,
+        with the criteria verification.json marks `owed_after` that push; one
+        per other act a criterion is `owed_after`, with every criterion that
+        shares it."""
         try:
             holds, errors = parse_push_holds(self.plan_path.read_text())
         except OSError:
             holds, errors = [], []
         for error in errors:
             self.log(f"push holds: {error} — not seeded")
-        owed: list[tuple[str, str, str]] = []   # (id, description, after)
-        for item in self._criteria():
-            after = item.get("owed_after")
-            if isinstance(after, str) and after.strip():
-                owed.append((str(item.get("id") or "?"),
-                             " ".join(str(item.get("description") or "").split()),
-                             " ".join(after.split())))
+        groups = owed_groups(self._criteria())
+        pushes: dict[str, list[tuple[str, str]]] = {}
+        for target, why in holds:
+            pushes.setdefault(self._held_repo_name(target), []).append(
+                (target, why))
+        held = {_target_key(target) for target, _ in holds}
+        return [
+            *(self._push_action(name, of, [
+                item for target, _ in of
+                for item in groups.get(_target_key(target), [])])
+              for name, of in pushes.items()),
+            *(self._act_action(group) for after, group in groups.items()
+              if after not in held)]
 
-        def row(vid: str, desc: str) -> str:
+    @staticmethod
+    def _push_action(name: str, holds: list[tuple[str, str]],
+                     owed: list[dict]) -> dict:
+        """The action of a held repo: the push is the act, and its headline
+        the one the run loop's push check looks for."""
+        def row(item: dict) -> str:
+            desc = " ".join(_owed_text(item, "description").split())
             short = textwrap.shorten(desc, SEED_CRITERION_WIDTH,
                                      placeholder=" …")
-            return f"- {vid} — {short}" if desc else f"- {vid}"
+            return f"- {item.get('id') or '?'}" + (f" — {short}" if desc else "")
 
-        entries: list[tuple[str, str, str, str, str]] = []
-        for target, why in holds:
-            name = self._held_repo_name(target)
-            after = [o for o in owed if _target_key(o[2]) == _target_key(target)]
-            body = f"`plan.md`'s `## Push holds` section holds `{target}`: {why}"
-            consequence = (f"until you push it, nothing {name} deploys "
-                           "carries the slice")
-            provenance = "read — `plan.md`'s `## Push holds`"
-            proposal = "Push it when the hold lifts."
-            if after:
-                ids = ", ".join(vid for vid, _, _ in after)
-                body += (
-                    "\n\nCriteria owed after that push — the run cannot "
-                    "prove them, so they stay open until the push lands and "
-                    "are settled after it:\n\n"
-                    + "\n".join(row(vid, desc) for vid, desc, _ in after))
-                consequence += (f", and {ids} "
-                                + ("stays" if len(after) == 1 else "stay")
-                                + " unproven")
-                provenance += " and `verification.json`'s `owed_after`"
-                proposal = ("Push it when the hold lifts, then say so: the "
-                            f"session settles {ids} after the push.")
-            entries.append((f"Push {name} by hand when its hold lifts", body,
-                            consequence + ".",
-                            provenance + ", seeded by the plan loop", proposal))
+        body = [f"`plan.md`'s `## Push holds` section holds `{target}`: {why}"
+                for target, why in holds]
+        consequence = f"until you push it, nothing {name} deploys carries the slice"
+        provenance = "read — `plan.md`'s `## Push holds`"
+        proposal = "Push it when the hold lifts."
+        if owed:
+            ids = ", ".join(_ids(owed))
+            body += [*_owed_words(owed),
+                     "Criteria owed after that push — the run cannot prove "
+                     "them, so they stay open until the push lands and are "
+                     "settled after it:",
+                     "\n".join(row(item) for item in owed)]
+            consequence += (f", and {ids} "
+                            + ("stays" if len(owed) == 1 else "stay")
+                            + " unproven")
+            provenance += " and `verification.json`'s `owed_after`"
+            proposal = _owed_proposal(
+                owed, "Push it when the hold lifts, then say so: the session "
+                      f"settles {ids} after the push.", proposal)
+        return {"headline": f"Push {name} by hand when its hold lifts",
+                "body": "\n\n".join(body), "consequence": consequence + ".",
+                "provenance": f"{provenance}, {SEEDED}", "proposal": proposal,
+                "settles": _ids(owed), "push": True}
 
-        held = {_target_key(target) for target, _ in holds}
-        for vid, desc, after in owed:
-            if _target_key(after) in held:
-                continue
-            entries.append((
-                textwrap.shorten(f"Settle {vid} after {after}",
-                                 SEED_HEADLINE_WIDTH, placeholder=" …"),
-                (f"{vid} — {desc}\n\n" if desc else "")
-                + f"`verification.json` marks {vid} owed after: {after}. "
-                "The run cannot take that action; settle the criterion once "
-                "it has happened.",
-                f"{vid} stays unproven until then; the test phase does not "
-                "settle it.",
-                "read — `verification.json`'s `owed_after`, seeded by the "
-                "plan loop",
-                f"When that has happened, say so: the session settles {vid} "
-                "in verification.json."))
-        return entries
+    @staticmethod
+    def _act_action(owed: list[dict]) -> dict:
+        """The action of any other act, for the criteria that share it: its
+        headline the `owed_act`, whole, its body the `owed_how` and what has
+        to hold once it is done. Criteria that word no act, as those of a plan
+        completed before 0.10.178, are headed by their `owed_after`."""
+        ids = ", ".join(_ids(owed))
+        after = " ".join(_owed_text(owed[0], "owed_after").split())
+        one = len(owed) == 1
+        act = next((" ".join(text.split()) for item in owed
+                    if (text := _owed_text(item, "owed_act"))), "")
+        words = _owed_words(owed, act)
+        if not act:
+            words.append(f"`verification.json` marks {ids} owed after: {after}. "
+                         "The run cannot take that action; settle "
+                         f"{'the criterion' if one else 'the criteria'} once "
+                         "it has happened.")
+        rows = [f"- {item.get('id') or '?'} — "
+                + " ".join(_owed_text(item, "description").split())
+                for item in owed if _owed_text(item, "description")]
+        if rows:
+            words.append("What has to hold once it is done:\n\n" + "\n".join(rows))
+        return {
+            "headline": act or f"Settle {ids} after {after}",
+            "body": "\n\n".join(words),
+            "consequence": f"{ids} {'stays' if one else 'stay'} unproven until "
+                           "then; the test phase does not settle "
+                           f"{'it' if one else 'them'}.",
+            "provenance": f"read — `verification.json`'s `owed_after`, {SEEDED}",
+            "proposal": _owed_proposal(
+                owed, "When that has happened, say so: the session settles "
+                      f"{ids} in verification.json."),
+            "settles": _ids(owed)}
 
     def _seed_outstanding(self) -> None:
         """At exit 0, enter the actions the plan already owes into the
         close-out report, so the operator's runbook does not hang on
-        a later role noticing them. A headline the section already carries,
-        live or struck, is left be: the loop reruns after questions and
-        adjudication, and a slice may be replanned. Appended entries are
-        committed under the same branch check as `_ensure_report`;
-        a report that refuses an entry is logged, never a failed plan."""
-        entries = self._owed_entries()
-        if not entries:
+        a later role noticing them. One the report already holds is not
+        entered again (`seed_action`): the loop reruns after questions and
+        adjudication, and a slice may be replanned. What changed is committed
+        under the same branch check as `_ensure_report`; a report that
+        refuses an entry is logged, never a failed plan."""
+        actions = self._owed_actions()
+        if not actions:
             return
         self._assert_on_base()
         seeded = 0
-        for headline, body, consequence, provenance, proposal in entries:
+        for action in actions:
+            headline = action["headline"]
             try:
-                eid = find_by_headline(self.slice_dir, OUTSTANDING,
-                                       headline)
-                if eid is not None:
-                    self.log(f"close-out {eid} already holds: {headline}")
-                    continue
-                eid = append_entry(self.slice_dir, OUTSTANDING, headline,
-                                   body, consequence=consequence,
-                                   provenance=provenance,
-                                   proposal=proposal)
+                eid, did = seed_action(self.slice_dir, **action)
             except ReportError as e:
                 self.log(f"close-out entry not written ({e}): {headline}")
                 continue
+            if did == "held":
+                self.log(f"close-out {eid} already holds: {headline}")
+                continue
             seeded += 1
-            self.log(f"close-out {eid}: {headline}")
+            self.log(f"close-out {eid}: {headline}"
+                     + (" (the plan changed)" if did == "amended" else ""))
         if seeded:
             self.git("add", str(store_path(self.slice_dir)))
             self.git("commit", "-m",

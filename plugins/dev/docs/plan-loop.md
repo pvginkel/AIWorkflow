@@ -202,6 +202,12 @@ pass goes back once to that writer's session, with the lines. A hit that survive
 and any hit at GO, bails `plan_doc` with the lines. The operator edits them in `plan.md` and
 reruns, and the loop resumes after the pass that wrote them.
 
+**An act the operator owes is worded by the writer.** After every writer pass that completes the
+plan, a criterion marked `owed_after` without the `owed_act` and `owed_how` its action is seeded
+from ([plan-template.md](plan-template.md) § verification.json), or with two acts for one, goes
+back once to that writer's session with what is missing. What survives the nudge is logged and
+never stops the plan.
+
 **The spec repo is pushed after every commit**, as the run loop pushes it
 ([run-loop.md](run-loop.md) § Protocol invariants): after each of the loop's own commits — the
 close-out report's creation, a fold of a sibling's rulings, the seeded actions — and after each
@@ -218,11 +224,15 @@ The loop is the first thing to run on a slice, so it creates the slice's **close
 (its store `close-out.json`) and commits it before its first dispatch, and every dispatch names
 the report and `close_out.py`, the only way to write to it; what the planning agents write there
 is [close-out.md](close-out.md)'s. At exit 0 the loop seeds the report's actions from the plan:
-one entry per push-hold repo, listing the criteria owed after that push, and one per criterion
-owed after anything else. It commits them under the same branch check, and a headline an action
-already carries, live or struck, is not entered again, however often the loop reruns. A seed
-that `close_out.py` refuses is logged and left out, never a failed plan. The loop renders
-nothing: the report is the run's to render ([run-loop.md](run-loop.md)), so a stop leaves no
+one entry per push-hold repo, listing the criteria owed after that push, and one per other act a
+criterion is owed after, in the words the plan-writer gave it
+([plan-template.md](plan-template.md) § verification.json). Each holds the ids of the criteria it
+settles, in its `settles` field. It commits them under the same branch check, and however often
+the loop reruns, an act has one action: a rerun knows a push hold's by its headline and any other
+by a criterion it settles. Where the plan changed since, it brings its own action to the plan's
+words, unless somebody else wrote on it and it settles the same criteria; one struck is not
+entered again. A seed that `close_out.py` refuses is logged and left out, never a failed plan.
+The loop renders nothing: the report is the run's to render ([run-loop.md](run-loop.md)), so a stop leaves no
 rendered file in the folder for the promotion to find untracked. Every dispatch also names the project's
 **change-discipline doc** (`.aiworkflowrc`'s `design_philosophy`) — the same pointer the run
 loop's dispatches carry, so the rules a plan's phases will be held to are in view while the plan

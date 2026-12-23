@@ -99,12 +99,12 @@ the agents and the skills:
                sentence put after the rationale the test phase wrote (in
                place of an empty one or a `Needs …` placeholder;
                `--rationale` replaces it whole), and the action that waited
-               on it struck — a push hold's action that lists more criteria
-               takes a note until the last is settled. A criterion settled
-               already is settled again, on a closed report too: the
-               `Settled …` sentence an earlier settle wrote replaced, and
-               its earlier verdict kept as a note on the actions that
-               answered it.
+               on it struck, known by its `settles` field — an action that
+               settles more criteria takes a note until the last is
+               settled. A criterion settled already is settled again, on a
+               closed report too: the `Settled …` sentence an earlier settle
+               wrote replaced, and its earlier verdict kept as a note on the
+               actions that answered it.
   close        close the report once its answers are carried out: every
                live entry struck, but one whose ruling nobody carried out;
                a report closed puts its entries by fate in the slice's
@@ -804,9 +804,82 @@ def find_by_headline(slice_dir: Path | str, section: str,
     return None
 
 
+# How the plan loop signs what it seeds: the end of the entry's provenance,
+# and the writer of its history notes.
+SEEDER = "the plan loop"
+SEEDED = f"seeded by {SEEDER}"
+
+
+def _seed_alone(entry: dict) -> bool:
+    """Whether nobody but the plan loop has written on an action it seeded."""
+    return not (entry.get("restated") or entry.get("wrap_up") or entry.get("ruling")
+                or any(note.get("by") != SEEDER for note in entry["notes"]))
+
+
+def seed_action(slice_dir: Path | str, headline: str, body: str, *,
+                consequence: str, provenance: str, proposal: str,
+                settles: list[str], push: bool = False) -> tuple[str, str]:
+    """Enter an action the plan owes the operator once, however often the plan
+    loop runs. `settles` are the criteria it settles, the field
+    `settle_criterion` finds it by; `provenance` ends in SEEDED. An action
+    the store holds is the same one where it settles any of them
+    (`action_criteria`), a `push` hold's where it has the headline, which the
+    run loop's push check finds it by too.
+
+    One struck, or one the loop did not write, is left be, and the criteria it
+    alone answers get no other. A live one of the loop's is brought to the plan's
+    words where the plan changed since — it settles other criteria now, or
+    nobody has written on it — with a history note of what stood there; a
+    second one nobody has written on, its criteria all among these, is struck,
+    since one act is one action. Returns the id and `entered`, `amended` or
+    `held`."""
+    day, did = _today(), "held"
+    with _writing(slice_dir) as store:
+        actions = [e for e in store["entries"] if _home_kind(e) == "action"]
+        if push:
+            found = [e for e in actions
+                     if _collapse(headline) in (e["headline"], _headline_with_grade(e))]
+        else:
+            found = [e for e in actions if set(action_criteria(e)) & set(settles)]
+        ours, theirs = [], []
+        for entry in found:
+            seeded = (entry.get("author") or "").endswith(SEEDED)
+            (ours if seeded and not entry.get("strike") else theirs).append(entry)
+        if not push:
+            answered = ({vid for e in theirs for vid in action_criteria(e)}
+                        - {vid for e in ours for vid in action_criteria(e)})
+            settles = [vid for vid in settles if vid not in answered]
+        if theirs and (not settles or (push and not ours)):
+            return theirs[0]["id"], did
+        new = _entry(ours[0]["id"] if ours else _next_id(store, KINDS["action"]),
+                     "action", headline, _lines(body), consequence, provenance, None,
+                     tool_labels("action", consequence), proposal)
+        new["settles"] = settles
+        if not ours:
+            store["entries"].append(new)
+            return new["id"], "entered"
+        entry, *others = ours
+        for other in others:
+            if _seed_alone(other) and set(action_criteria(other)) <= set(settles):
+                _strike(other, f"the same act as {entry['id']}, which settles its criteria",
+                        SEEDER, None, day)
+                did = "amended"
+        old = json.loads(json.dumps(entry))
+        entry.update({key: new[key] for key in ("headline", "body", "consequence",
+                                                "proposal", "evidence", "author", "settles")})
+        if entry != old:
+            if _seed_alone(old) or set(action_criteria(old)) != set(settles):
+                entry["notes"].append(_amend_note(
+                    SEEDER, day, ["the plan was completed again"], old, entry, []))
+                return entry["id"], "amended"
+            entry.clear()
+            entry.update(old)
+        return entry["id"], did
+
+
 # An action the run needs before it starts — the plan-writer heads it
 # `Before /dev:run-slice: …`. After-run ones (the plan loop's push-hold and
-# settle-V entries) never match.
+# owed-after entries) never match.
 PRERUN_HEADLINE_RE = re.compile(r"^before\s+`?/dev:run-slice\b`?", re.IGNORECASE)
 
 
@@ -1198,6 +1271,7 @@ def _amendable(entry: dict) -> dict[str, list[str]]:
             "proposal": _lines(entry.get("proposal") or ""),
             "options": _option_lines(entry),
             **{key: _lines(entry.get(key) or "") for key in ("recommend", "check", "due")},
+            "settles": _lines(", ".join(entry.get("settles") or [])),
             "provenance": _lines(_provenance(entry) or ""),
             "severity": _lines(entry.get("grade") or "")}
 
@@ -2351,10 +2425,22 @@ def _dump_like(raw: str, data) -> str:
     return dump(data, *fmt)
 
 
+def action_criteria(entry: dict) -> list[str]:
+    """The criteria an action settles once it is done: its `settles` field.
+    An entry without the field, seeded before 0.10.178, is read by its
+    words: the criterion its `Settle <Vnn> after …` headline names, else the
+    rows of a push hold's body (`_hold_criteria`). None for any other."""
+    if "settles" in entry:
+        return list(entry["settles"])
+    m = _OWED_HEADLINE_RE.match(entry.get("headline") or "")
+    return [m.group("vid")] if m else list(dict.fromkeys(_hold_criteria(entry)))
+
+
 def _hold_criteria(entry: dict) -> list[str]:
     """The criteria a push hold's action lists as owed after the push: the
     `- V01 — …` rows under its `Criteria owed after that push` paragraph,
-    up to the first other line after them; none for any other entry."""
+    up to the first other line after them; none for any other entry. For an
+    entry without `settles` (`action_criteria`)."""
     vids: list[str] = []
     under = False
     for line in entry.get("body") or []:
@@ -2369,11 +2455,10 @@ def _hold_criteria(entry: dict) -> list[str]:
     return vids
 
 
-def _settled_reason(vid: str, listed: list[str] | None, verdicts: dict) -> str:
+def _settled_reason(listed: list[str], verdicts: dict) -> str:
     """The reason a settle strikes an action with: `settled V17 pass in
-    verification.json` for the `Settle V17 after …` one (`listed` None), every
-    criterion a push hold's lists, with its verdict, for that one."""
-    settled = ", ".join(f"{v} {verdicts.get(v)}" for v in (listed or [vid]))
+    verification.json`, every criterion it settles with its verdict."""
+    settled = ", ".join(f"{v} {verdicts.get(v)}" for v in listed)
     return f"settled {settled} in {VERIFICATION_NAME}"
 
 
@@ -2424,21 +2509,18 @@ def _resettled_note(vid: str, prior: dict, by: str | None, day: str,
 
 def _settle_entries(store: dict, vid: str, verdicts: dict, by: str | None,
                     day: str, prior: dict | None = None) -> list[str]:
-    """The live actions a settle of `vid` answers: the `Settle <vid> after …`
-    one is struck; a push hold's that lists `vid` is struck once every
-    criterion it lists is `pass` or `fail` in `verdicts` (verification.json
-    as the settle leaves it), and takes a note naming what is still owed
-    until then. With `prior` — the verdict and rationale a settle of `vid`
-    again replaces — a struck action that answers `vid` takes a history note
-    of them too: a strike a settle wrote is written again from `verdicts`,
-    the note keeping the one it replaces; any other strike stays. Returns
-    one line per entry changed."""
+    """The live actions a settle of `vid` answers, each one that settles it
+    (`action_criteria`): struck once every criterion it settles is `pass` or
+    `fail` in `verdicts` (verification.json as the settle leaves it), and
+    given a note naming what is still owed until then. With `prior` — the
+    verdict and rationale a settle of `vid` again replaces — a struck action
+    that answers `vid` takes a history note of them too: a strike a settle
+    wrote is written again from `verdicts`, the note keeping the one it
+    replaces; any other strike stays. Returns one line per entry changed."""
     done: list[str] = []
     for entry in store["entries"]:
-        m = _OWED_HEADLINE_RE.match(entry.get("headline") or "")
-        own = bool(m) and m.group("vid") == vid
-        listed = None if own else list(dict.fromkeys(_hold_criteria(entry)))
-        if not own and vid not in listed:
+        listed = action_criteria(entry)
+        if vid not in listed:
             continue
         struck = entry.get("strike")
         if struck:
@@ -2448,19 +2530,15 @@ def _settle_entries(store: dict, vid: str, verdicts: dict, by: str | None,
             note = _resettled_note(vid, prior, by, day, struck if rewrite else None)
             entry["notes"].append(note)
             if rewrite:
-                entry["strike"] = _strike_record(_settled_reason(vid, listed, verdicts), by,
+                entry["strike"] = _strike_record(_settled_reason(listed, verdicts), by,
                                                  struck.get("commit"), day)
                 done.append(_struck_heading(entry))
             else:
                 done.append(f"{entry['id']} noted: {_note_text(note)}")
             continue
-        if own:
-            _strike(entry, _settled_reason(vid, None, verdicts), by, None, day)
-            done.append(_struck_heading(entry))
-            continue
         owed = [v for v in listed if verdicts.get(v) not in SETTLE_VERDICTS]
         if not owed:
-            _strike(entry, _settled_reason(vid, listed, verdicts), by, None, day)
+            _strike(entry, _settled_reason(listed, verdicts), by, None, day)
             done.append(_struck_heading(entry))
             continue
         note = {"by": _collapse(by) or "settle", "date": day,
@@ -3453,8 +3531,8 @@ def _option_lines(entry: dict) -> list[str]:
 
 
 def _ask_field_lines(entry: dict) -> list[str]:
-    """An entry's options, its check and what it is due before, as `show` and
-    the record give them."""
+    """An entry's options, its check, what it is due before and the criteria
+    it settles, as `show` and the record give them."""
     out = _option_lines(entry)
     if out:
         out = ["**Options:**", "", *out, ""]
@@ -3462,7 +3540,18 @@ def _ask_field_lines(entry: dict) -> list[str]:
         out += [f"**Check:** {entry['check']}", ""]
     if entry.get("due"):
         out += [f"**Due:** before the {entry['due']}", ""]
+    settles = _settles_line(entry)
+    if settles:
+        out += [settles, ""]
     return out
+
+
+def _settles_line(entry: dict) -> str | None:
+    """`**Settles:** V16, V17`, the criteria an owed-after action settles:
+    the line such an action is known by wherever it is shown, whatever its
+    heading says. None for any other entry."""
+    vids = action_criteria(entry) if entry.get("kind") == "action" else []
+    return f"**Settles:** {', '.join(vids)}" if vids else None
 
 
 def _tail(entry: dict, route_words: str | None) -> list[str]:
@@ -3483,12 +3572,17 @@ def _tail(entry: dict, route_words: str | None) -> list[str]:
     return out
 
 
-# What plan_loop.py writes into every owed-after action: true of each one,
-# so the document leaves it out (`show` keeps it).
+# The headline plan_loop.py gives an owed-after action whose criterion holds
+# no `owed_act`, as every one had before 0.10.178, cut at 90 characters.
 _OWED_HEADLINE_RE = re.compile(r"^Settle (?P<vid>V\d+) after\b")
-_OWED_CONSEQUENCE_RE = re.compile(r"^V\d+ stays unproven until then; the test phase "
-                                  r"does not settle it\.?$")
-_OWED_PROPOSAL_RE = re.compile(r"^When that has happened, say so: the session settles V\d+")
+# What plan_loop.py writes into every owed-after action: true of each one,
+# so the document leaves it out (`show` keeps it). The proposal is matched
+# whole: one that goes on names work of its own (`owed_work`).
+_VIDS = r"V\w+(?:, V\w+)*"
+_OWED_CONSEQUENCE_RE = re.compile(rf"^{_VIDS} stays? unproven until then; the test phase "
+                                  r"does not settle (?:it|them)\.?$")
+_OWED_PROPOSAL_RE = re.compile(r"^When that has happened, say so: the session settles "
+                               rf"{_VIDS} in verification\.json\.?$")
 
 
 def _verification(slice_dir: Path | str) -> dict[str, dict]:
@@ -3715,8 +3809,9 @@ def _prose(lines: list[str]) -> str:
 
 def _ask_headline(entry: dict, vmap: dict[str, dict]) -> str:
     """The ask's heading: the restatement's, else the entry's headline, its
-    grade left off; an owed-after action's criterion named by its area and
-    its owed-after in full, where plan_loop.py shortened them."""
+    grade left off; for an owed-after action whose criterion holds no
+    `owed_act`, the criterion named by its area and its owed-after in full,
+    which plan_loop.py shortened before 0.10.178."""
     if entry.get("restated"):
         return entry["restated"]["headline"]
     m = _OWED_HEADLINE_RE.match(entry.get("headline") or "")
@@ -3796,10 +3891,10 @@ def _ask_proposal(entry: dict, key: str) -> str | None:
 
 def _section(entry: dict) -> list[str]:
     """The paragraphs of the entry's section, the current story told once:
-    the body, an action's proposal, the consequence and the provenance —
-    each the restatement's where it gives one, else the author's. No note:
-    every note is the record's, and what one changed is the restatement's
-    to say."""
+    the body, an action's proposal, the consequence, the criteria an action
+    settles and the provenance — each the restatement's where it gives one,
+    else the author's. No note: every note is the record's, and what one
+    changed is the restatement's to say."""
     told = entry.get("restated") or {}
     paras = [_prose(told.get("body") or entry.get("body") or [])]
     proposal = entry.get("proposal")
@@ -3808,6 +3903,8 @@ def _section(entry: dict) -> list[str]:
     consequence = told.get("consequence") or entry.get("consequence")
     if consequence and not _OWED_CONSEQUENCE_RE.match(consequence):
         paras.append(f"**Consequence:** {consequence}")
+    if settles := _settles_line(entry):
+        paras.append(settles)
     provenance = _provenance(told) or _provenance(entry)
     if provenance:
         paras.append(f"**Provenance:** {provenance}")
@@ -4712,8 +4809,8 @@ def build_parser() -> tuple[argparse.ArgumentParser,
                         "`Settled <verdict> after <owed_after>, <date>.` goes after the "
                         "rationale it holds, replacing it only where it is empty or a "
                         "one-sentence `Needs …` placeholder")
-    p.add_argument("--by", help="who settles — signs the strike, and the note on a push "
-                                "hold's action that still waits on another criterion")
+    p.add_argument("--by", help="who settles — signs the strike, and the note on an "
+                                "action that still waits on another criterion")
 
     p = verb("close", "close the report once its answers are carried out: every live "
                       "entry struck, but one whose ruling nobody carried out")

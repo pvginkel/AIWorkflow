@@ -254,6 +254,9 @@ The mechanical rules the parser holds every author to:
       "area": "<subsystem or requirement cluster>",
       "description": "<outcome-level criterion, in the operator's wording>",
       "owed_after": "<optional: what the run cannot do that settles it — e.g. ../HelmCharts>",
+      "owed_act": "<that act, as an imperative to the operator; none for a held push>",
+      "owed_how": "<how they do it, and what shows it worked; none for a held push>",
+      "owed_work": "<optional: the work after the act that settles it, and who or what does it>",
       "verdict": null,
       "rationale": "",
       "evidence": []
@@ -290,9 +293,30 @@ The mechanical rules the parser holds every author to:
 - **`owed_after` marks a criterion the run cannot settle** because it waits on an action no role
   in the run may take: a push the plan holds (the hold's target exactly as `## Push holds`
   writes it, e.g. `../HelmCharts`), or, as free text, another operator action. Leave it out
-  everywhere else; almost every criterion has none. The plan loop turns it into the close-out
-  report's actions, listing the criterion in its hold's entry or giving it a
-  `Settle <id> after …` entry of its own, so the operator's runbook carries it from planning on.
+  everywhere else, with the other `owed_` keys; almost every criterion has none. The plan loop
+  seeds the close-out report's actions from it, so the operator's runbook carries them from
+  planning on: the criterion goes in its hold's action, or in the one action of the act it waits
+  on.
+- **`owed_act` and `owed_how` are that action as the operator reads it**, seeded whole and written
+  under `/dev:writing` (`${CLAUDE_PLUGIN_ROOT}/skills/writing/SKILL.md`). `owed_act` is its
+  heading, in one line: what they do, and where, as an imperative ("Open a shared link on the live
+  site in a private window"), with no criterion's id. `owed_how` is its body, in Markdown without a
+  heading: what has to have happened first; the steps in their order, with the page, the job, the
+  command or the commit each needs; what shows it worked, and what looks like a failure and is
+  none; what to answer with. A criterion owed after a held push carries neither, since the loop
+  words the push.
+- **Criteria that one act settles share one `owed_after`, word for word**, and are one action. The
+  first of them carries `owed_act` and `owed_how` for all. The same act worded two ways reaches
+  the operator as two asks.
+- **`owed_work` is for a criterion the act alone does not settle**: a run, a measurement or a
+  commit has to follow it. It says that work and its vehicle, as a proposal does: "card: once
+  production runs the slice, put the trial's five questions to production's data tools in fresh
+  sessions, and settle V02 with the counts". It becomes the action's proposal. Without it, the
+  action asks for the operator's word that the act has happened, and that word settles the
+  criterion.
+- **A criterion whose act nobody worded runs and settles all the same**, as those of every plan
+  completed before 0.10.178 do: its action is headed by the `owed_after`
+  ([close-out-template.md](close-out-template.md) § The document).
 - **No other keys.** Both loops bail on an item key outside this schema.
 - `verdict`/`rationale`/`evidence` stay empty at planning time — the run loop's test phase
   checks items off (`pass`/`fail` with rationale and evidence), the completion consult where the
