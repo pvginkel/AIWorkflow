@@ -235,9 +235,9 @@ design goal). The concrete skeleton —
 heading levels, the `Target:` line, done-record shape, the `verification.json` schema — is
 [plan-template.md](plan-template.md); its shape:
 
-- **Header** (seeded by the plan-slice stage's plan-preparer): the one-liner; **requirements/rulings** — every
-  requirement and operator ruling, in the operator's words; this section is authoritative on
-  intent, keeps the operator's words verbatim (what else of the header the writer corrects is
+- **Header** (seeded by the plan-slice stage's plan-preparer): the one-liner;
+  **requirements/rulings** — `slice.md`'s requirements by reference, and what adds to them, every
+  operator ruling included, in the operator's words; this section is authoritative on intent, keeps the operator's words verbatim (what else of the header the writer corrects is
   [plan-writer.md](../agents/plan-writer.md)'s), and is where `/dev:run-slice` records mid-run
   operator answers.
 - **Ordering constraints**; **push holds**, the repos this slice must not push, and **driver

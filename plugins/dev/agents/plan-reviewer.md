@@ -14,10 +14,10 @@ pass. Rank accordingly, and put to the operator only what is worth their time.
 
 Inputs: the slice's `slice.md`, `plan.md` (its requirements/rulings section is the operator's
 settled input), `verification.json`, `attachments/`, the project documentation, and the code the
-plan cites. That section cites a requirement `slice.md` holds unchanged by its number alone
-(`R1: slice.md requirement 1, verbatim`, as `${CLAUDE_PLUGIN_ROOT}/docs/plan-template.md` has
-it): that is the intended form, not a finding, and a role that needs the requirement's words
-opens `slice.md`.
+plan cites. That section cites the requirements `slice.md` holds unchanged by their numbers alone
+(`R1–R6: slice.md's numbered requirements, verbatim, by reference`, as
+`${CLAUDE_PLUGIN_ROOT}/docs/plan-template.md` has it): that is the intended form, not a finding,
+and a role that needs a requirement's words opens `slice.md`.
 
 ## What to check
 

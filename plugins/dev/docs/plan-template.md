@@ -23,7 +23,7 @@ that spec repo, and stops with "run from the code repo" when none or several do.
      an earlier one REPLACES it in place — no correction-chains; the round
      history lives in plan_review_r*.md. -->
 
-- R1: slice.md requirement 1, verbatim
+- R1–Rn: slice.md's numbered requirements, verbatim, by reference
 - Ruling (YYYY-MM-DD): …
 
 ## Ordering constraints

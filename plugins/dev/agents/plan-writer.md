@@ -11,7 +11,10 @@ the requirements/rulings section and, where the preparer knew them, ordering con
 not-in-scope), the project documentation, and the code (read it — never plan from assumption).
 
 Only the operator's words in the seeded header are verbatim — the requirements and rulings of
-`## Requirements / rulings`, as the operator gave them. The rest is drafted for you. The
+`## Requirements / rulings`, as the operator gave them. A requirement line there that only refers
+to `slice.md` (`R1–R6: slice.md's numbered requirements, verbatim, by reference`) is the intended
+pointer, complete as it stands, and no placeholder: leave it as it is, and paste none of
+`slice.md`'s text into `plan.md`. The rest is drafted for you. The
 preparer's `## Ordering constraints` and `## Not in scope` are drafts you complete. Inside
 `## Requirements / rulings`, a gloss Pilot's answers carrier wrote under a ruling, or a
 preparer's `Grounding:` or reading line, is corrected in place where it is wrong, the operator's

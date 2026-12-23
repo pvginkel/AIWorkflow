@@ -4,6 +4,21 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-23 — A plan refers to its slice's requirements in one line (v0.10.173, AIWF-325)
+
+The plan-preparer seeded `plan.md` with a line per unchanged requirement, `- R1: slice.md requirement
+1, verbatim`, which was letter for letter the template's own line. Six reports from plan-writers took
+the lines for placeholders nobody had filled in. On PilotAppSpecs slice 094 the writer pasted
+`slice.md`'s text into the plan and needed a second commit to put the pointers back.
+
+- **The preparer seeds one line for them all,** `- R1–Rn: slice.md's numbered requirements, verbatim,
+  by reference`, with a requirement that is not left unchanged kept out of the range. The template
+  has the same line.
+- **The plan-writer's definition says what the line is:** the intended pointer, complete as it
+  stands. The writer leaves it and pastes none of `slice.md` into the plan. That goes for the older
+  line per requirement too, which a plan seeded before this version still holds.
+- **The plan-reviewer and `plan-loop.md` name the new form.**
+
 ## 2026-12-23 — Preflight sends one or two complex functions to a plain commit (v0.10.172, AIWF-343)
 
 Preflight refuses to plan while the refactor check finds anything over a project's bars, and it

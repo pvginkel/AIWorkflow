@@ -1128,7 +1128,8 @@ def test_slice_stages_carries_each_slice_still_to_run_with_its_stage():
 
 # A plan.md as the plan-preparer seeds it: the rulings section, and no phase yet.
 SEEDED_PLAN = ("# Slice 061 — the seeded one\n\n## Requirements / rulings\n\n"
-               "- R1: the ask, as slice.md puts it.\n\n## Task shape\n\nOne phase.\n")
+               "- R1–R3: slice.md's numbered requirements, verbatim, by reference\n\n"
+               "## Task shape\n\nOne phase.\n")
 
 
 def test_a_plan_md_its_preparer_seeded_with_no_phase_is_planning():
