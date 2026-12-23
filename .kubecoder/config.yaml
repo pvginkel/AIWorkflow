@@ -15,5 +15,10 @@ capabilities:
   github: rw
 
 tools:
-  # The plugin's suites and ruff; the dev container has no uv.
+  # The plugin's suites and ruff; the dev container has no uv. Over the
+  # catalog's 1Gi, to give the suites room for four pytest workers, each a
+  # process of its own beside the git and shell commands its tests start.
   - use: python
+    resources:
+      limits:
+        memory: 4Gi
