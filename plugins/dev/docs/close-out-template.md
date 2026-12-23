@@ -30,7 +30,7 @@ an entry's words are `/dev:writing`'s; this doc is the shape.
       "by": "code-writer P3",
       "created_at": "2026-09-30T14:02:11.418203+02:00",
       "labels": {"trigger": "ordinary-condition", "impact": "degraded", "signal": "silent"},
-      "notes": [{"by": "consult 1", "date": "2026-09-30", "text": ["<one string per line>"]}],
+      "notes": [{"by": "wrap-up", "date": "2026-09-30", "text": ["<one string per line>"]}],
       "wrap_up": null,
       "strike": null,
       "ruling": null,
@@ -177,7 +177,7 @@ Closed: 2026-10-30
 
 <the author's body>
 
-**consult 1, 2026-09-30.** <a note, in full>
+**wrap-up, 2026-09-30.** <a note, in full>
 
 **wrap-up, 2026-09-30.** asks for a card: <its one-line proposal>
 
@@ -195,7 +195,7 @@ Closed: 2026-10-30
 
 ### E2 — The run stopped at P4 r2: the session hit its cap
 
-### ~~B5 — <headline> · minor~~ — resolved by P4 (19640d9): suite re-run; struck by consult 1
+### ~~B5 — <headline> · minor~~ — resolved by P4 (19640d9): suite re-run; struck by wrap-up
 
 ### ~~B8 — <headline> · nit~~ — closed with the report, 2026-10-30, as the table routed it: it needs a fault
 ```
@@ -209,7 +209,7 @@ once it is carried out, the ruling on one line, never wrapped: the answer lines,
 what was done, and a `**Fix now:**` line under it where the continuation marked the entry for
 the fixes pass; then its trail, as Asked has it. **Asked** is what the document asks and nobody
 has answered, under the heading it is asked by, each with the trail its section leaves out: the
-author's own text where a restatement took its place, then every note in order — a consult's, a
+author's own text where a restatement took its place, then every note in order — a writer's, a
 relabel's, a replaced proposal or restatement — and the wrap-up's mark last. A card its author
 asked for, where a close would have stood, carries its Route line under its heading, in Ruled as
 in Asked: what the close rested on ("the table alone would close it: it needs a fault").

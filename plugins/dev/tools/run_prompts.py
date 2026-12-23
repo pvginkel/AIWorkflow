@@ -4,10 +4,10 @@ blocks a prompt is filled with, and what the driver writes into a review's
 file and the wrap-up's event in the close-out report.
 
 Role contracts live in the agent definitions; prompts carry only instance
-data. Consults run bare, so their prompt is the protocol.
+data.
 
-run_loop.py fills these and re-exports them, so that a step in a module of its
-own takes its text from here and never imports the driver. A name in a comment
+run_loop.py fills most of these, and a step in a module of its own (red_run.py)
+takes its own from here and never imports the driver. A name in a comment
 below that this file does not define is run_loop.py's: the method that fills
 the line, or the cap it states. The plan loop's prompts are its own
 (plan_loop.py), and the sentences the review's funding rule is told in stand
@@ -221,8 +221,8 @@ GATE_COPIED_LINE = ("What the red suites left in their test-results/ folders "
                     "was copied before anything ran them again: {paths}. "
                     "Every later run empties test-results/; the copies stay.")
 
-# The bullet of all three of the driver's test-fixer dispatches
-# (GATE_FIXER_PROMPT, SWEEP_FIXER_PROMPT, FLAKE_FIX_PROMPT) that says how to
+# The bullet of both of the driver's test-fixer dispatches
+# (GATE_FIXER_PROMPT, SWEEP_FIXER_PROMPT) that says how to
 # run a list of tests, where the driver ran one of the red command itself and
 # it measured (`rerun_list_line`), so that the fixer's repeats are the
 # project's own and not the whole suite. `{runs}` is each such command with
@@ -450,7 +450,7 @@ command below holds them out too, with `-- . {excludes}` in place of
 REVIEW_OWN_COMMITS = """
 A repo's file may close with a section of the run's own commits: those a
 round outside every phase made on the base branch, named in its row as
-`consult <n>`, `test phase r<n>` or `test-fixer r<n>`, each block headed by
+`test phase r<n>` or `test-fixer r<n>`, each block headed by
 the commit and its maker. No review has read them, and they are this review's
 to judge as the phases' work is. A test-fixer's commit changes what an
 existing test asserts: hold each such change against the plan line it rests
@@ -466,6 +466,13 @@ REVIEW_EMPTY_ROW = ("- P{phase_id}: changed nothing in {target} and has no "
                     "commit in a `Review:` file — report it: either its work "
                     "is somewhere else (find it and name where) or it "
                     "delivered nothing toward its outcome")
+
+# That row for a red phase (red_run.py), which changes nothing by design where
+# its red did not come for its writer: no review runs before the full test run
+# after it has passed.
+REVIEW_RED_EMPTY_ROW = ("- P{phase_id}: changed nothing — the red of the full "
+                        "test run it was appended for did not come for its "
+                        "writer, and the run after it passed")
 
 # Closes the sweep block where the subject has commits in repos the sweep
 # did not run in — a `Review:` file's clones (AIWF-37: slice 036's reviewer
@@ -522,7 +529,7 @@ commands that print none of their content: the stat, counts, names.
 
 """
 
-# The generation bar on appended work (completion consult + test phase).
+# The generation bar on the work the test phase appends.
 # `{cap}` is GENERATION_CAP (`_generation_bar`).
 GENERATION_BARS = {
     1: """\
@@ -531,8 +538,8 @@ appended past the last one stops the run for the operator. Append a phase
 only for work the plan owes and no phase delivered — a requirement or
 ruling nothing carried out, an acceptance criterion with no implementing
 work to point at.
-Price it: a phase costs an executor round, a review of its work and the
-consult this generation forces; a close-out entry costs the operator one word.
+Price it: a phase costs an executor round, a review of its work and another
+test phase; a close-out entry costs the operator one word.
 Everything else — out of scope, advisory, in scope but not owed — goes in
 the close-out report, never a phase.\
 """,
@@ -552,135 +559,16 @@ Exception, at every generation: mechanical residue — comment or formatting
 fixes with no behaviour change, in files this slice's diff already touched —
 is neither reported nor appended. Fix it in this session: make the edit, keep
 gofmt honest where the change is Go, and commit to the checked-out branch.
-The driver's lint+build+test sweep re-runs on any commit it has not seen, so
-the fix is gated before the loop closes — but never before a push your own
-procedure doc orders, so keep the tree green as you commit.\
+The driver's full test run does not run again for that commit, and a push your
+own procedure doc orders may carry it, so run what the edit touches and keep
+the tree green as you commit.\
 """
 
-COMPLETION_CONSULT_SITUATION = """\
-Every phase of the plan is stamped done. Judge honestly, against both the
-plan and the repo: does the plan describe outstanding work? Signals worth
-checking: an acceptance criterion in {verification_path} whose implementing
-work you cannot point at; a done-record that admits a leftover; a
-requirement or ruling in the plan not delivered by any phase; a later phase
-edited to depend on something nothing produced.
-
-{sweep_block}
-
-{push_owed_block}{test_owed_block}{generation_bar}
-
-If outstanding work clears that bar, append new phases to {plan_path}
-(`### P<id> — <title>` with a `Target:` line; a suffix like P3a inserts
-between P3 and P4 — document order is authoritative) and answer `appended`.
-An appended phase gets no plan review: where you offer it an approach — a
-mechanism, an example of the change — first check the project's design
-record for what constrains that mechanism, and cite the passage in the
-phase; where you have not checked, state the outcome alone, with no
-example.
-Record everything that does not clear the bar as entries in the close-out
-report — and you are the one pass that reconciles that report, through
-close_out.py (its path and its verbs' arguments are in this prompt) and
-never by editing the file: strike, `--by "consult <n>"`, what you absorbed
-into an appended phase (`--reason "absorbed by P<x> (<commit>)"`),
-duplicates you are sure of (`--reason "duplicate of B3"`), and what a phase
-resolved (`--reason "resolved by P<x> (<commit>): <what was re-run>"`).
-Mechanical residue that is already an entry, as the exception above defines
-residue, is fixed in this session like any other, and its entry struck as
-resolved by your commit (`--reason "resolved by <commit>: <what changed>"`).
-Record any other observation about an entry with `note`. If nothing is
-outstanding, answer `complete`.{verdicts_block}\
-"""
-
-# The close-out entries close_out.owed_before_push picks, as they ride the
-# completion consult: the report is worked after the push, and nothing reads
-# it before (DHCPApp slice 001's B3 — production IPs in public tests).
-PUSH_OWED_BLOCK = """\
-Owed before the push. The push that follows this consult — the test
-phase's, or the driver's where the project runs none — publishes what this
-slice committed, and nothing reads the close-out report before it. These
-live entries may describe something that push must not carry:
-
-{rows}
-
-For each, judge what the push would carry. Where it carries what the entry
-describes — a secret, production data, anything a push exposes — that is
-outstanding work on this consult's table, as a RED row is: append a phase
-that removes it, or answer `bail` with the question; where a phase already
-removed it, strike the entry naming the commit. Where it carries none of it
-— the content is on origin already, or nothing in it is exposed by a push —
-say why in a `note` on the entry and leave it.\
-"""
-
-# The close-out entries close_out.owed_before_test picks, as they ride the
-# completion consult where the project runs a test phase: that phase checks
-# every criterion as worded, and the report is worked after it (AnsibleSpecs
-# slice 058's P3 — V15 worded against ruling D2, reworded only because the
-# consult happened to read the entry).
-TEST_OWED_BLOCK = """\
-Fix before the test phase. The test phase that follows this consult checks
-every criterion in {verification_path} as it is worded and marks one the
-slice has not earned `fail`, and nothing reads the close-out report before
-it. These live entries say a criterion of this slice is worded wrong:
-
-{rows}
-
-For each, judge the criterion against the plan and its rulings. Where they
-show the wording wrong, reword it to what they require and no further — a
-reword never asks less than the plan does — commit it, and strike the entry
-naming the commit. Where the wording is right and the slice falls short of
-it, that is outstanding work on this consult's table: append a phase, or
-answer `bail` with the question. Where neither holds, say why in a `note`
-on the entry and leave it.\
-"""
-
-# The completion consult's `{verdicts_block}` where the project runs no test
-# phase: the consult records the criteria's verdicts, which nothing else
-# would, and the driver checks them on the answer that goes on
-# (`_assert_verdicts`). Empty where the project runs one: the test agent
-# records them, and the consult's prompt is unchanged.
-COMPLETION_VERDICTS_BLOCK = """\
-
-
-This project runs no test phase, so this consult records the acceptance
-criteria's verdicts. Before you answer `complete`, or `flake` where it is
-offered, give each criterion in {verification_path} its `verdict`,
-`rationale` and `evidence`. A criterion you can show met is `pass`, with at
-least one evidence entry: a path and the line quoted, or a command and what
-it printed. A criterion you cannot show met is `fail`, with the evidence of
-what you found, and it is outstanding work under the bar above. A criterion
-marked `owed_after` is `owed` once you have shown what the run can prove of
-it, its rationale saying what that was. Commit the file, staged by name. On
-either answer the driver checks that every criterion has its verdict: one
-without comes back to this session once, and still without one, the run
-stops.\
-"""
-
-# The actions among those entries, as their own block beside TEST_OWED_BLOCK:
-# an action due before the test phase is a precondition the operator sets up
-# for it, not a criterion worded wrong (SonosController slice 002's A1, "Put
-# the Garage at the first or last track of its queue, stopped", sent the
-# consult hunting for a reword). The consult reads whether each holds and
-# strikes none: the wrap-up strikes one a criterion records met (AIWF-244).
-TEST_PRECONDITION_BLOCK = """\
-Operator preconditions for the test phase. The test phase that follows
-this consult runs on what these live actions ask the operator to set up,
-and nothing reads the close-out report before it:
-
-{rows}
-
-For each, read whether it holds now — through its check where the row
-names one, otherwise as its body says — reading only: what the action asks
-is the operator's to do, never yours. Where it holds, say what you read in
-a `note` on the entry and leave it; strike none, since the wrap-up strikes
-it once a criterion records it met. Where it does not hold, answer `bail`
-with the question: the action is the operator's.\
-"""
-
-# The loop-tail sweep's report, as it rides the completion-consult and
-# test-phase dispatches. Same contract as _gate_line's green claim: stated
-# only about the exact commits it ran on (the driver re-sweeps whenever a
-# swept HEAD moves, so the report a dispatch carries always describes the
-# tree that dispatch sees).
+# The full test run's report, as it rides the slice review's and the test
+# phase's dispatches, both of which start on a run with no red left in it.
+# Stated only about the exact commits it ran on: a green run stands for the
+# rest of the run, and `{moved}` (SWEEP_MOVED_LINE) says where the tree has
+# moved since.
 SWEEP_BLOCK = """\
 Deterministic fact from the driver — the loop-tail gate sweep: `kc project
 lint` + `build` + `test`, run per component so every red is visible, on
@@ -688,54 +576,15 @@ exactly these commits:
 
 {rows}
 
-{stance}\
+{moved}{stance}\
 """
 
-SWEEP_STANCE_CONSULT_GREEN = """\
-{every_row} is GREEN: those commands pass on the merged tree — an
-established input to your judgment, not something to re-derive or re-run.
-A `nothing ran` row found nothing to run for its verb and proves nothing
-about it.\
-"""
+# SWEEP_BLOCK's `{moved}`, empty while every swept repo stands where it was
+# swept. `{repos}` is each that does not, by name.
+SWEEP_MOVED_LINE = """\
+{repos} moved since that run: each phase merged there since passed its own
+gate, and the suites have not run whole on the tree as it stands.
 
-SWEEP_STANCE_CONSULT_RED = """\
-One principle, no special cases: a branch whose gates are red is not
-pushed — and the test phase, which runs next, is where this slice is
-pushed. A RED row above is therefore outstanding work on this consult's
-table: append a phase that fixes it, or answer `bail` with the question.
-Either is acceptable; what `complete` asserts is that the tree is pushable
-exactly as it stands. A test older than this slice, which no phase names, is
-no exception.\
-"""
-
-# Appended to the completion consult's sweep block, and `flake` offered, when
-# every RED row is a `test` row and none is in a suite the test-fixer placed
-# in the slice (AIWF-141, AIWF-294): PilotApp slice 027's consult diagnosed a
-# test race and appended P9 for it — two writer and review rounds and a
-# second sweep, 72 minutes, for what the test-fixer is for.
-SWEEP_FLAKE_ROUTE = """\
-A RED test row whose red is a flake or a test race — the tests' own timing,
-order or shared state, not the product — owes no phase. Where every RED row
-is one, answer `flake`: the driver hands each to the test-fixer, which
-measures the red before it edits. A red it places before the slice it makes
-deterministic, and the driver sweeps again and goes on as after `complete`;
-one it cannot settle there, or cannot place, becomes a card request in the
-close-out report. A red it places in this slice's work comes back to a fresh
-consult as a red that owes a phase, its measurement under the row. A red the
-product causes is no flake, however intermittent: it owes a phase.
-
-A red that begins at a phase of this slice — tests that passed before it
-and fail after it, at any rate — is that phase's bug until a measurement
-shows otherwise. A re-run that passed, a pass on its own, a done-record or a
-close-out entry that met the failure before: none of them is that
-measurement, and a record or an entry a phase of this slice wrote dates
-where the red began. The measurement is the failing tests' red rate before
-the phase against after it — their reds counted in the slice folder's gate
-logs phase by phase, or the tests run as often on the tree before the phase
-as on this one — or a cause the failed run's own files show, those kept
-under the row. A `flake`, and a red you put down to load, names that
-evidence in your summary, which is also the fixer's brief: name the failing
-tests and the race.\
 """
 
 SWEEP_STANCE_TEST_GREEN = """\
@@ -748,30 +597,13 @@ principle, no special cases: a branch whose gates are red is not pushed —
 a red you find after the rebase routes as a finding, without pushing.\
 """
 
-SWEEP_STANCE_TEST_RED = """\
-One principle, no special cases: a branch whose gates are red is not
-pushed. A RED row above means this tree does not leave the machine as it
-stands: route the red as a finding (append the fixing phase — a red gate
-is blocking by definition), and push nothing until every gate is green.
-The same holds for any red you find after the rebase.\
-"""
-
-# The slice review's stances: the sweep it runs after is the gate paragraph
-# it reads as fact (AIWF-290). A red that would block the push goes to the
-# completion consult before any review, so a red row here is one the
-# consult has already routed.
+# The slice review's stance: the full test run it starts on is the gate
+# paragraph it reads as fact (AIWF-290).
 SWEEP_STANCE_REVIEW_GREEN = """\
 {every_row} is GREEN: those commands pass on the slice's merged tree —
 an established input, so do not re-run them to confirm it. A `nothing ran`
 row found nothing to run and proves nothing. Targeted runs remain yours
 where they buy a finding.\
-"""
-
-SWEEP_STANCE_REVIEW_RED = """\
-A RED row above was the completion consult's to route — a fixing phase, a
-flake or the operator's question — and is not a finding of yours. Every
-other row stands as fact: a GREEN row passes on the slice's merged tree,
-and needs no re-run to confirm it.\
 """
 
 # The green stances' subject — which rows the GREEN claim covers. A row a
@@ -780,10 +612,10 @@ and needs no re-run to confirm it.\
 SWEEP_EVERY_ROW = "Every row that ran"
 SWEEP_EVERY_UNRULED_ROW = "Every row that ran and no ruling covers"
 SWEEP_EVERY_UNMARKED_ROW = ("Every row that ran, but those a ruling covers or "
-                            "marked an unsettled flake,")
+                            "marked noted,")
 
 # Appended to the stance when a row renders WAIVED or accepted, so the
-# consult and the test phase read those rows as rulings, not reds.
+# review and the test phase read those rows as rulings, not reds.
 SWEEP_RULINGS_NOTE = """\
 A WAIVED or accepted row is the operator's ruling in plan.md's `## Driver
 rulings`, not a gate this tree failed: it does not block the push. A waived
@@ -791,7 +623,7 @@ test gate's substitute is the evidence the test phase cites for it — the
 driver never verified those tests.\
 """
 
-# Appended to the stance when a row is UNRUNNABLE, so the consult and the
+# Appended to the stance when a row is UNRUNNABLE, so the review and the
 # test phase neither read it as a red to fix nor try to add the tool.
 SWEEP_UNRUNNABLE_NOTE = """\
 An UNRUNNABLE row did not run: its statement calls a `cexec` tool container
@@ -800,97 +632,22 @@ the tool (a `.kubecoder/config.yaml` line and `kc env restart`, which ends
 every session here) is the operator's — never this session's.\
 """
 
-# Appended to the stance when a RED row names a container killed while it ran
-# (AIWF-259), so the consult and the test phase read it as the environment's —
-# no test result, so neither a phase's work nor a flake — and leave the memory
-# to the operator. PilotApp slice 066's frontend row read `RED (reproduced)`
-# when the modern-app tool container had died at its 8Gi limit.
-SWEEP_KILLED_NOTE = """\
-A RED row that names a container — `<name> OOMKilled at <limit>`, `<tool>
-tool container lost mid-run` — is no test failure: a service the suite used
-was killed for memory, or the tool container it ran in was lost while it
-ran, so that run has no test result. It is neither a phase's work nor a
-flake, and the driver did not re-run it: the same tree meets the same
-memory limit. More memory for the container (`resources.limits.memory` on
-its entry in `.kubecoder/config.yaml`, then `kc env restart`, which ends
-every session here) is the operator's — never this session's.\
+# Appended to the stance when a row is a red the driver noted (`red_run.note`),
+# so the review and the test phase read it as what it is, the card request its
+# route, never as a red owing a phase.
+SWEEP_NOTED_NOTE = """\
+A RED row marked noted is a red nobody could show to be this slice's: the
+test-fixer's measurement, or the driver's own, put it before the slice or
+could not place it, and no fix of it held. The close-out entry named beside
+it asks for its card. It does not block the push: those tests failing again
+are that red, not a finding and not a phase.\
 """
 
-# Appended to the red stance when a RED row carries its re-run (AIWF-94), so
-# the consult and the test phase read the mark as information, never as a
-# reason to drop the row, and know where the failure cause was kept.
-SWEEP_RERUN_NOTE = """\
-The driver re-ran each RED test row once: `reproduced` failed again, `flaky:
-passed on re-run` passed. A flaky row is still RED and yours to judge — a
-flake can be a real bug. Under a RED row are its re-run log and copies of
-what each run left (`{results_name}`, Playwright's `{results_dir}/`), taken
-before anything else ran: read the failure there.\
-"""
-
-# Appended after it where a row's failing tests ran alone (AIWF-314): what was
-# re-run then, and what a red the tests alone do not show is.
-SWEEP_LISTED_NOTE = """\
-Where a mark says `the failing tests alone`, the driver ran the tests that
-row's run listed as red again by themselves, each repeated on one process,
-and the mark counts those that went red again. Where one did, that run was
-the row's re-run. Where none did, the whole suite ran again as well, and the
-mark first gives what that came to: how many of those tests it listed again,
-and how many others, as `new`. A test red in both whole runs and green alone
-fails only with other tests beside it. That is no flake.\
-"""
-
-# Appended to the stance when the driver's own runs placed every failing test
-# of a RED row before the slice (`older_red`), so the consult neither looks
-# for the phase that caused it nor measures it again.
-SWEEP_OLDER_NOTE = """\
-A RED row whose failing tests are all `older than the slice` was red before
-this slice: the driver ran those tests alone on this tree and on the commit
-before the slice, and each went red on that commit too. That is a
-measurement, so no phase of this slice caused the red, and none is appended
-to look for its cause. Where the tests themselves are at fault, by their
-timing, their order or the state they share, `flake` has them made sound, and
-this measurement is the evidence that answer names. It is a RED row all the
-same.\
-"""
-
-# Appended to the stance when a row is a flake the test-fixer could not
-# settle (AIWF-141), so the consult and the test phase read it as the noted
-# flake it is — the card request is its route — never as a red owing a phase.
-SWEEP_FLAKE_NOTE = """\
-A RED row marked an unsettled flake ran red on tests the completion consult
-judged flaky — their own timing, order or shared state, not the product —
-and the test-fixer's round did not make them deterministic. The close-out
-entry named beside it asks for its card. It does not block the push: those
-tests failing again are that flake, not a finding and not a phase.\
-"""
-
-# Appended to the stance when a RED row is in a suite the test-fixer measured
-# as the slice's own after a `flake` (AIWF-294), so the consult routes it as
-# the product's red it is. PilotApp slice 039's consult ruled a product
-# regression a flake, the fixer traced it to the product and handed back
-# `issues`, and the red went to a card request that was never filed while
-# the branch went out with the bug.
-SWEEP_IN_SLICE_NOTE = """\
-A RED row with the test-fixer's measurement under it is one the completion
-consult judged a flake and the measurement put in this slice's work: its
-tests fail on this tree and pass, or fail far less often, on the commit
-before the slice. It is the slice's bug, not a flake, and owes a phase as
-any red the product causes does; `flake` is no answer for it. The
-measurement is that phase's brief.\
-"""
-
-# Appended to the stance when a RED row's suite had its test-fixer before the
-# consult (SWEEP_FIXER_PROMPT, AIWF-318), whose hand-back is under the row.
-SWEEP_FIXER_NOTE = """\
-A RED row with a test-fixer's round under it had that round before this
-consult: in a repo whose phase gates run a selection of its tests, the driver
-gives a suite's red that its re-run reproduced to a test-fixer first, one
-round a suite a run. Handed back as `issues`, the round left nothing
-committed, and its summary is what it measured and why the fix was not its
-own. After a `clean` the driver swept again on its commit, and the suite is
-red on this sweep all the same. Either way the test-fixer takes this suite no
-more: it is a RED row like any other, and the round's summary belongs in the
-brief of a phase appended for it.\
+# The stance of a run in which no row passed though one was waived, accepted or
+# noted.
+SWEEP_STANCE_NO_GREEN = """\
+No row above passed: each ran nothing or is covered by a note below — so treat
+the tree's lint/build/test state as unverified.\
 """
 
 SWEEP_STANCE_NONE = """\
@@ -899,87 +656,26 @@ defines a lint, build or test statement — so treat the tree's
 lint/build/test state as unverified.\
 """
 
-# The test-fixer's dispatch on a sweep row the completion consult answered
-# `flake` on (AIWF-141): the driver's own, one round per suite per run. The
-# consult's reasoning is no measurement: slice 039's consult ruled a product
-# regression "a flake or a test race", and on that brief the fixer edited
-# after 13 seconds, raised one spec's waits from 10 to 30 seconds and left
-# the commit on the base branch when it handed back `issues`. Its verdict's
-# `placed` routes the red (`_settle_flake`, AIWF-294). `{before}` is
-# FLAKE_BEFORE_KNOWN or FLAKE_BEFORE_UNKNOWN, `{measurement}`
-# SWEEP_MEASUREMENT_LINE and `{listing}` RERUN_LIST_LINE, both over the row's
-# re-run and both empty where its failing tests never ran alone.
-FLAKE_FIX_PROMPT = """\
-The loop-tail gate sweep of slice {slice_name} is red on one test suite, and
-the completion consult judged the red a flake or a test race in the tests,
-not a fault of the product. Its reasoning follows. It is a diagnosis, not a
-measurement, and a consult's has been wrong before:
+# The values a test-fixer's verdict on a red of the full test run takes as
+# `placed`: where its measurement put the red.
+PLACEMENTS = ("before_slice", "in_slice", "unplaced")
 
-{diagnosis}
-
-The failing command is `{command}`, run in {root} on {base_branch}. What its
-runs left, copied before anything else ran:
-{evidence}{measurement}{listing}
-
-Measure before you edit: the failing tests on {base_branch} as it stands,
-and as often on {before}, in a worktree of your own. The measurement places
-the red, and where it places it decides what happens to it:
-- Red as often on {before}: the red is older than the slice, and making
-  those tests deterministic is yours. Fix the race, the order dependence or
-  the shared state in the tests, their fixtures or their helpers, without
-  weakening what they assert. Repeat the failing tests until the fix holds,
-  then run `{command}` once. A fix the product's code would need is not
-  mechanical: hand it back with `issues`.
-- Red only on {base_branch}, or far more often there: the red is this
-  slice's bug. Edit nothing, and hand it back with `issues`, naming the
-  tests, the two rates and the commits. A fresh completion consult is handed
-  your measurement and appends a phase for it.
-- A measurement you cannot make (tests that will not run in the worktree)
-  places nothing: hand it back with `issues` or `blocked`, saying why.
-
-Commit on {base_branch} in {root}, the branch the sweep ran on, staged by
-name, and only once the fix holds; never branch, never push. The driver
-sweeps again on your commit. A red you hand back unsettled leaves nothing
-committed. One you placed before the slice, or could not place, goes into
-the slice's close-out report as a card request, and the run goes on without
-it.
-
-Before you hand back, add a debrief: a few lines, in your own words, on how
-you feel this went for you.
-
-Write your verdict to {verdict_path} as JSON, with your debrief as its
-`debrief`:
-  {{"outcome": "clean" | "issues" | "blocked",
-    "placed": "before_slice" | "in_slice" | "unplaced",
-    "summary": "<what you measured, and what you fixed and committed, or why not>",
-    "commits": [{{"repo": "{root}",
-                 "sha": "<the full sha of each commit you made, oldest first>"}}],
-    "debrief": "<your debrief>"}}
-`clean` only with your fix committed. `placed` is where your measurement put
-the red: `before_slice`, `in_slice`, or `unplaced` where you could not
-measure. `commits` is `[]` where you committed nothing; the doc phase
-credits you with these commits and no other.
-"""
-
-# FLAKE_FIX_PROMPT's `placed` values; anything else, or none, reads as
-# `unplaced`, today's card (`_settle_flake`).
-FLAKE_PLACEMENTS = ("before_slice", "in_slice", "unplaced")
-
-# FLAKE_FIX_PROMPT's `{before}`: the commit the base branch stood at before
+# SWEEP_FIXER_PROMPT's `{before}`: the commit the base branch stood at before
 # the slice's first phase landed in the row's repo (`_slice_starts`), or,
 # with no landing on record there, how to find it.
-FLAKE_BEFORE_KNOWN = ("`{sha}`, where {base_branch} stood before this "
-                      "slice's first phase merged there")
-FLAKE_BEFORE_UNKNOWN = ("the commit {base_branch} stood at before this "
-                        "slice's first phase merged there, which no landing "
-                        "on record names: find it in `git log`")
+BEFORE_KNOWN = ("`{sha}`, where {base_branch} stood before this "
+                "slice's first phase merged there")
+BEFORE_UNKNOWN = ("the commit {base_branch} stood at before this "
+                  "slice's first phase merged there, which no landing "
+                  "on record names: find it in `git log`")
 
-# The two sweep dispatches' `{measurement}`, the driver's own runs of the row's
+# SWEEP_FIXER_PROMPT's `{measurement}`, the driver's own runs of the row's
 # suite (`sweep_measurement_line`): `{text}` says what each failing test came
 # to alone and in the whole suite's re-run. It closes on SWEEP_MEASURED where
 # a run on the commit before the slice placed them; else on SWEEP_SUITE_ONLY,
 # whose `{tests}` are those green alone and red in both whole runs, and on
-# SWEEP_NOT_PLACED, whose `{tests}` are the others, or `them` for all.
+# SWEEP_NOT_PLACED, whose `{tests}` are the others, or `them` for all. A red
+# phase's section takes the text with none of the three.
 SWEEP_MEASUREMENT_LINE = "\n- The driver's measurement: {text}"
 SWEEP_MEASURED = ("That is the measurement of those tests asked for below: "
                   "take it, and do not repeat it.")
@@ -990,34 +686,33 @@ SWEEP_SUITE_ONLY = ("Passing alone and failing in the suite: {tests}. More "
 SWEEP_NOT_PLACED = ("No run on the commit before the slice places {tests}: "
                     "that is yours to measure.")
 
-# The test-fixer's dispatch on a sweep `test` row its re-run reproduced, in a
-# repo whose phase gates run a selection of its tests (AIWF-318), before any
-# completion consult: one round per suite per run (`_fix_sweep_reds`). There a
-# test that still pins what the slice changed on purpose first goes red at
-# the sweep: seven of the eight real reds over 22 PilotApp slices, each a
-# whole phase had the consult appended one. `{again}` is what went red again,
-# the command (`it`) or its failing tests alone, `{evidence}` the row's
-# logs and kept files (`_flake_evidence`), `{measurement}` and `{listing}` as
-# in FLAKE_FIX_PROMPT, `{tests}` the tests its run listed, the first
-# RERUN_TESTS_CAP and the file with the rest, or SWEEP_UNLISTED, `{gates}` the
-# phase gates that ran that suite over a selection, or that none did,
-# `{handovers}` every merged phase's (`handover_text`) and `{work}` each one's
-# landed range in the row's repo (`_landed_here`), the evidence, the handovers
-# and the work indented under their bullet; `{secrets}` as
-# GATE_FIXER_PROMPT's, over those ranges, and `{before}` FLAKE_BEFORE_KNOWN or
-# FLAKE_BEFORE_UNKNOWN. The rules it cites are the test-fixer's own.
+# The test-fixer's dispatch on a red `test` row of the full test run, in every
+# repo but a shared one: one round per suite per run (`_fix_sweep_red`). A
+# test that still pins what the slice changed on purpose first goes red there
+# where the phase gates run a selection: seven of the eight real reds over 22
+# PilotApp slices, each a whole phase had one been appended. A red that passed
+# on its re-run takes the same round, and the pass is no measurement: slice
+# 039's product regression was ruled a flake on one, and went out with the
+# branch. `{again}` says what the driver's re-run came to, `{evidence}` the
+# row's logs and kept files (`_red_evidence`), `{measurement}` and `{listing}`
+# (RERUN_LIST_LINE) are over that re-run, both empty where its failing tests
+# never ran alone, `{tests}` is the tests its run listed, the first
+# RERUN_TESTS_CAP and the file with the rest, or SWEEP_UNLISTED, `{gates}`
+# SWEEP_GATES_LINE where the repo's phase gates select, `{handovers}` every
+# merged phase's (`handover_text`) and `{work}` each one's landed range in the
+# row's repo (`_landed_here`), the evidence, the handovers and the work
+# indented under their bullet; `{secrets}` as GATE_FIXER_PROMPT's, over those
+# ranges, `{before}` BEFORE_KNOWN or BEFORE_UNKNOWN, and `{target}` the row's
+# component as a plan names it. The rules it cites are the test-fixer's own.
 SWEEP_FIXER_PROMPT = """\
-The loop-tail gate sweep of slice {slice_name} is red on one test suite, and
-you take it first, before the completion consult. The plan: {plan_path}.
+The full test run of slice {slice_name}, the driver's run of every suite once
+the plan's phases have merged, is red on one suite, and you take it first. The
+plan: {plan_path}.
 
-- `{command}`, run in {root} on {base_branch}, went red in the sweep, and red
-  again when the driver ran {again} once more on the same tree. What the two
+- `{command}`, run in {root} on {base_branch}, went red, and {again}. What the
   runs left, copied before anything else ran:
 {evidence}{measurement}{listing}
-- The tests the sweep's run listed as red: {tests}.
-- This slice's phase gates ran a selection of the project's tests, never its
-  whole suites: {gates}. So this sweep is most likely the first run of these
-  tests on the slice's work.
+- The tests that run listed as red: {tests}.{gates}
 - The code-writers' handovers, phase by phase — each behaviour a phase
   changed on purpose, with the plan line that asks for it, and the existing
   tests it expected that to break:
@@ -1029,28 +724,31 @@ you take it first, before the completion consult. The plan: {plan_path}.
 Measure before you edit: the failing tests on {base_branch} as it stands, and
 as often on that base, in a worktree of your own. Where the measurement
 places the red decides what happens to it:
-- Red only on {base_branch}, in a test that still asserts what the slice
-  changed on purpose: bringing the test along is yours (rules 2 and 5). An
-  existing test's expectation changes only on a plan line; a behaviour a
-  handover names with its plan line is that line, which you quote.
-- Red only on {base_branch}, and no plan line asks for what the test now
-  sees: the red is this slice's bug. Edit nothing, and hand it back with
-  `issues`, naming the tests, what they see and the phase whose work it is.
-  The completion consult reads your summary and appends a phase for it.
-- Red as often on the base: the red is older than the slice. A fix in the
+- Red only on {base_branch}, or far more often there, in a test that still
+  asserts what the slice changed on purpose: `in_slice`, and bringing the test
+  along is yours (rules 2 and 5). An existing test's expectation changes only
+  on a plan line; a behaviour a handover names with its plan line is that
+  line, which you quote.
+- Red only on {base_branch}, or far more often there, and no plan line asks
+  for what the test now sees: `in_slice`, this slice's bug. Edit nothing, and
+  hand it back with `issues`, naming the tests, what they see, the two rates
+  and the phase whose work it is. The driver appends a phase for it, with
+  your summary in its brief.
+- Red as often on the base: `before_slice`, older than the slice. A fix in the
   tests, their fixtures or their helpers that weakens nothing they assert is
-  yours; one the product's code would need is `issues`, and your summary
-  says the base is red too.
+  yours; one the product's code would need is `issues`.
 - A measurement you cannot make (tests that will not run in the worktree)
-  places nothing: hand it back with `issues` or `blocked`, saying why.
+  places nothing: `unplaced`, handed back with `issues`, saying why.
 
-Commit on {base_branch} in {root}, the branch the sweep ran on, staged by
-name, and only once the fix holds; never branch, never push. The driver
-sweeps again on your commit, so do not run `{command}` whole yourself: the
+A red you leave unsettled as `before_slice` or `unplaced` goes into the
+slice's close-out report as a card request, and the run goes on without it.
+
+Commit on {base_branch} in {root}, the branch the run was on, staged by name,
+and only once the fix holds; never branch, never push. The driver runs
+everything again on your commit, so do not run `{command}` whole yourself: the
 failing tests repeated green is your fix holding. A hand-back that is not
 `clean` leaves no commit: the driver takes back what you leave. This suite
-gets one such round a run: a red you hand back, and one that is there again
-after your fix, goes to the completion consult.
+gets one such round a run.
 
 Before you hand back, add a debrief: a few lines, in your own words, on how
 you feel this went for you.
@@ -1058,18 +756,73 @@ you feel this went for you.
 Write your verdict to {verdict_path} as JSON, with your debrief as its
 `debrief`:
   {{"outcome": "clean" | "issues" | "blocked",
+    "placed": "before_slice" | "in_slice" | "unplaced",
+    "target": "<the Target the fix belongs in>",
     "summary": "<what you measured, what you fixed and committed, or the escalation>",
     "commits": [{{"repo": "{root}",
                  "sha": "<the full sha of each commit you made, oldest first>"}}],
     "debrief": "<your debrief>"}}
-`clean` only with your fix committed on {base_branch}; `issues` hands the red
-to the completion consult, with your summary under it. `commits` is `[]`
-where you committed nothing; the doc phase credits you with these commits and
-no other.
+`clean` only with your fix committed on {base_branch}; `blocked` only on rule
+7. `target` is where the fault is, as a phase's `Target:` line names it: a `kc
+project list` component, or a sibling repo's path (`../Repo`). It is
+`{target}` where the fault is in the suite's own component. `commits` is `[]`
+where you committed nothing; the review and the doc phase credit you with
+these commits and no other.
 """
+
+# SWEEP_FIXER_PROMPT's `{again}`, by what the driver's re-run of the red suite
+# came to: red again, on the failing tests alone or whole; green; or nothing
+# that reads as either, `{mark}` saying what.
+SWEEP_AGAIN_LISTED = ("red again when the driver ran its failing tests alone "
+                      "once more on the same tree")
+SWEEP_AGAIN_WHOLE = "red again when the driver ran it once more on the same tree"
+SWEEP_AGAIN_PASSED = ("passed when the driver ran it once more on the same "
+                      "tree. That pass is no measurement: it may be a race in "
+                      "the tests, or a fault of the product that shows only at "
+                      "times")
+SWEEP_AGAIN_UNREAD = ("the driver's second run of it on the same tree says "
+                      "nothing ({mark})")
+
+# SWEEP_FIXER_PROMPT's `{gates}`, in a repo whose phase gates run a selection
+# of its tests: `{ran}` is the phase gates that ran part of this suite, or that
+# none did.
+SWEEP_GATES_LINE = """
+- This slice's phase gates ran a selection of the project's tests, never its
+  whole suites: {ran}. So this run is most likely the first of these tests on
+  the slice's work."""
 
 # SWEEP_FIXER_PROMPT's `{tests}` for a run that left no list.
 SWEEP_UNLISTED = "it listed none, so read them in its output"
+
+# The writer's dispatch in a red phase, the one the driver appends for a red of
+# the full test run (red_run.py): the phase's first round, gated and merged
+# like any phase's. The phase's own section, in the digest after it, carries
+# the red rows, what their runs left, the measurement and the test-fixer's
+# hand-back (`red_run.section`).
+EXECUTOR_RED_FIX_PROMPT = """\
+Execute phase P{phase_id} of slice {slice_name}: the driver appended it for a
+red of its full test run, to resolve in {target}. The plan: {plan_path},
+digested below. Work on branch {branch}{where}, cut from the base the slice's
+phases merged into.
+
+The phase's section names each red command, what its runs left, what the
+driver measured, and what the test-fixer handed back where one ran. Those are
+your brief; the fix design is yours. Resolve each red failure-first: see it red
+before you change code — the failing tests alone where it is a test, the
+command itself where it is a lint or a build. Then fix what is at fault. The
+failing test stays as the regression test: what it asserts changes only where
+the slice's plan says that behaviour changed, and your done-record quotes the
+line. Skip no test, add no retry, raise no timeout. Where a red does not come
+for you, change no code for it, and say in your done-record and your summary
+what you ran, and how often.
+
+Once this phase has merged the driver runs every suite again, and a command of
+the section still red there goes to the operator, not to a second phase. So
+before you hand back, repeat the failing tests green, and run each red lint or
+build to green yourself: no phase gate runs a build. The driver gates after
+you hand back{gate_hint}. Commit your fixes, append this phase's done-record,
+then write your verdict, with its handover, to {verdict_path}.
+{pointers}"""
 
 TEST_PHASE_PROMPT = """\
 The phases of slice {slice_name} are all merged on {base_branch}. Run the
@@ -1110,10 +863,10 @@ Deterministic facts from the driver:
   merged phase and one per commit a phase's `Review:` ledger lists outside
   its Target — `git diff --stat` at the top of each, then that phase's or
   that commit's own diff — and, closing the file, a section for the
-  slice's own commits after its phases: each commit the completion
-  consult, a test-agent round or a sweep's test-fixer reported
-  making, a rebase's and a fix's among them, headed by the commit and its
-  maker. The files carry exactly what this slice merged and committed:
+  slice's own commits after its phases: each commit a test-agent round
+  or the full test run's test-fixer reported making, a rebase's and a
+  fix's among them, headed by the commit and its maker. The files carry
+  exactly what this slice merged and committed:
   nothing another slice or session put on the base branch meanwhile,
   nothing under the spec repo's `slices/` tree, and never your own doc
   commits. Write
@@ -1387,9 +1140,8 @@ makes — a rebase's, a fix's — goes into `commits` in your verdict file,
 {verdict_path}, as well.
 """
 
-# The verdict check's one nudge (`_assert_verdicts`), to the session whose
-# answer goes on to the push and the doc phase: the test agent's, or the
-# completion consult's where the project runs no test phase.
+# The verdict check's one nudge (`_assert_verdicts`), to the test agent's
+# session, whose answer goes on to the push check and the doc phase.
 VERDICTS_NUDGE_PROMPT = """\
 These acceptance criteria in {verification_path} have no verdict the driver
 accepts:
@@ -1434,43 +1186,6 @@ or its verdict is wrong. Correct one or the other, for each:
 Commit what you change, staged by name, and write your verdict again to
 {verdict_path}. Do not start other work. This is the one nudge: a clean pass
 still over a failed criterion after it stops the run.
-"""
-
-# The completion consult's prompt, the one consult the run dispatches. Its
-# session works on the base branches, so the commits it reports in `commits`
-# are the only ones the doc diff credits it with.
-CONSULT_PROMPT = """\
-You are the workflow consult for slice {slice_name}. The run loop hit a
-decision point it does not decide itself.
-
-Situation: {situation}
-Slice folder: {slice_dir} (state.json holds the run history)
-{close_out_line} Out-of-scope findings and sub-bar leftovers go there as
-entries; `list` before you write, add if in doubt.
-
-Investigate as needed — read the material below, the plan, git log/diff.
-{material}
-
-Choose exactly one action:
-{actions}
-
-Before you hand back, add a debrief: a few lines, in your own words, on how
-you feel this went for you.
-
-Write {verdict_path} as JSON, with your debrief as its `debrief`:
-  {{"outcome": "<action>", "summary": "<your reasoning, 1-5 sentences>",
-    "why": "<one line>",
-    "commits": [{{"repo": "<the repo's path>", "sha": "<its full sha>"}}],
-    "debrief": "<your debrief>"}}
-`commits` lists every commit this session made, in any repo, oldest first —
-`[]` where you made none. The doc phase credits you with these commits and
-no other: other sessions commit to the same trees, and nothing else tells
-yours from theirs.
-`why` is the line the round your ruling starts opens with on Pilot's
-progress list — a fix round, the phases you appended, a sweep run again after
-your commit: what of the situation that round must still settle, in at most
-120 characters. Leave it out where your ruling starts no round.
-Optionally write a longer write-up next to it as {consult_md_name}.
 """
 
 PLAN_DOC_NUDGE_PROMPT = """\

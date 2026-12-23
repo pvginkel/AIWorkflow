@@ -169,8 +169,8 @@ The mechanical rules the parser holds every author to:
   the diffs it writes for the slice review, the gate's test-fixer and the doc phase (there, out
   of every section of the Target's file), and their dispatches give the command shape that
   prints none of them: the diff with those paths held out, piped through
-  `tools/redact_secrets.py`. A fix phase the slice review appends on that Target carries the line
-  too. A `kind: Secret`'s data needs no line: the driver stubs it in every diff it hands an agent
+  `tools/redact_secrets.py`. A fix phase or a red phase the run appends on that Target carries the
+  line too. A `kind: Secret`'s data needs no line: the driver stubs it in every diff it hands an agent
   ([run-loop.md](run-loop.md) § After the last phase, the slice review).
 - **A skill the work keeps is named, never restated.** Where a convention a phase must keep is
   a skill's — a host style guide such as `kubecoder:jenkins-pipelines` — the phase names it as
@@ -291,8 +291,8 @@ The mechanical rules the parser holds every author to:
   `Settle <id> after …` entry of its own, so the operator's runbook carries it from planning on.
 - **No other keys.** Both loops bail on an item key outside this schema.
 - `verdict`/`rationale`/`evidence` stay empty at planning time — the run loop's test phase
-  checks items off (`pass`/`fail` with rationale and evidence), the completion consult where the
-  project runs none, and the driver lets no slice past either with a criterion left without its
+  checks items off (`pass`/`fail` with rationale and evidence), and the driver lets no slice past
+  it with a criterion left without its
   verdict ([run-loop.md](run-loop.md) § After the last phase). A criterion marked `owed_after`
   whose offline half the test phase has earned takes `owed` — never null, which reads as untested,
   and never free text — until the action it waits on settles it `pass` or `fail`.

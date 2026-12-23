@@ -22,7 +22,7 @@ v0.4.0 after four pilot slices ran it end to end.
 
 **Every agent may edit the plan; only the driver stamps `✅ DONE`.** Executors append
 done-records and edit later phases their work changes, and append a phase for a flaky older test
-their gate met that their own phase cannot fix; consults and the test agent append phases; the
+their gate met that their own phase cannot fix; the test agent appends phases; the
 operator edits at will. The stamp is mechanical, after the gate passed and the merge landed.
 *Origin:* the shared, writable plan is what lets work grow without an orchestrator; the
 driver-only stamp is what keeps a self-declared "done" from ever counting. Both are design
@@ -135,12 +135,12 @@ test. 0.10.152 dropped the severity
 (`docs/research/epic16-first-slices-read-2026-12-12.md`; **measured**).
 *Stated in:* `run-loop.md` § After the last phase.
 
-**The generation bar.** The completion consult's first follow-up generation appends only work the
+**The generation bar.** The test phase's first follow-up generation appends only work the
 plan owes and no phase delivered; the second, blocking work only; a third pending generation
 bails to the operator. A touch-up the slice ships without is a close-out entry — one operator
 word — not a phase.
-*Origin:* named in v0.4.0; re-priced in v0.5.1 after slice 146's consult appended a phase for a
-test nit, with the consult it forced, reasoning "cheaper to fix than to card" against a
+*Origin:* named in v0.4.0, for the completion consult too until the tail redesign retired it;
+re-priced in v0.5.1 after slice 146's consult appended a phase for a test nit, with the consult it forced, reasoning "cheaper to fix than to card" against a
 card cost that no longer existed (**measured**).
 *Stated in:* `run-loop.md` § The generation bar.
 
@@ -162,9 +162,9 @@ the body leads with the symptom and states a cause only where it was shown.
 *Stated in:* `skills/writing/SKILL.md` § What an ask rests on, and `close-out.md` § Writing an
 entry for the `Provenance:` line.
 
-**Reading the report is never a license to act on it.** Phase agents append only; the completion
-consult is the one reconciler, and only through `strike` and `note`; the operator answers the
-document in Pilot, and the run's continuation carries the answers out.
+**Reading the report is never a license to act on it.** Phase agents append only; reconciling was
+the completion consult's, and is the wrap-up's to take over (the tail redesign, W3); the operator
+answers the document in Pilot, and the run's continuation carries the answers out.
 *Origin:* the scope-bleed argument — a writer "fixing while here" what an earlier phase reported
 turns the report into a second work queue (**ruled**, `close-out.md` § Who writes what).
 *Stated in:* `close-out.md`.
@@ -172,8 +172,13 @@ turns the report into a second work queue (**ruled**, `close-out.md` § Who writ
 ## Git and gates
 
 **The per-phase gate runs each gated project's tests and its lint; lint, build and test run per
-component at loop tail; a branch whose gates are red is not pushed.** The sweep runs before any
-loop-tail dispatch and rides those dispatches as deterministic fact.
+component at loop tail; a branch whose gates are red is not pushed.** The full run is made before
+the slice review and routed until it holds no red; then it stands, and rides the review's and the
+test phase's dispatches as deterministic fact. **What a command and its exit code decide is the
+driver's, and a session is dispatched only for a judgment**: a red's road is a table
+(`red_run.py`), with the test-fixer's measurement as its one judgment. Before, any commit had the
+suites run whole again, some five times a slice, and a consult ruled on each red (**measured**,
+PilotApp's 78 slices; `docs/research/tail-redesign-plan-2026-12-23.md`).
 *Origin:* slice 152 reached the completion consult with a known-red manual build "owed to the doc
 phase"; the consult answered `complete`, the test phase pushed, and CI failed a build the tree
 could never pass (comment above `_sweep_targets` in `run_loop.py`; **measured**). The

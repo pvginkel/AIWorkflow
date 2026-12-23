@@ -55,9 +55,9 @@ is missing, empty on a red, or longer than 25 tests, which is a suite broken who
 ### A selection at the phase gate (optional)
 
 A project whose suites take long can have each phase's gate run a selection of them, on one
-process, and leave the full suites to the loop-tail sweep, which runs once a slice on the merged
-tree. It trades attribution for time: a red the selection did not run shows at the sweep, not at
-the phase that made it. `[phase_gate] selection = true` in `.aiworkflowrc` turns it on
+process, and leave the full suites to the full test run, once a slice after its last phase. It
+trades attribution for time: a red the selection did not run shows at that run, not at
+the phase that made it; one a later phase makes, a fix after the review's, at the doc gate. `[phase_gate] selection = true` in `.aiworkflowrc` turns it on
 ([§ 2](#the-switches)), and the project's `test:` statements then read two more variables:
 
 - **`DEV_CHANGED_FILES=<file>`**: the paths the phase changed in this repository, from the commit
@@ -242,7 +242,7 @@ every phase and nobody loses one by omission. Each switch is an opt-*out*:
   sets it higher.
 
 - **`phase_gate.selection`** (default false) — a phase's gate runs a selection of the project's
-  tests, and the full suites run once a slice, at the loop-tail sweep. This one defaults **off**:
+  tests, and the full suites run once a slice, at the full test run. This one defaults **off**:
   it takes a `test:` statement that selects, which [§ 1](#a-selection-at-the-phase-gate-optional)
   describes, and nothing can check that the statement does. Preflight's `run` pass reports the
   key where it is on. A sibling repo or a clone follows its own file.

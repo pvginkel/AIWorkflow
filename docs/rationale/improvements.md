@@ -536,10 +536,10 @@ such an entry carries.
 
 **Change.** The code-writer fixes what must not be pushed in its own phase, whichever phase put
 it there ([`code-writer.md`](../../plugins/dev/agents/code-writer.md) rule 1). The backstop is the
-completion consult: the driver hands it every live entry graded `severe` in a repo the slice
+completion consult: the driver handed it every live entry graded `severe` in a repo the slice
 touched, or whose proposal says "before the push", as owed — remove it or bail, or say why the
-push does not carry it ([`run-loop.md`](../../plugins/dev/docs/run-loop.md) § After the last
-phase). A new label was considered and dropped: B3 carried `severe` already, and a label every
+push does not carry it. The tail redesign retired the consult; the wrap-up and a hold of the
+driver's take the entries over ([the plan](../research/tail-redesign-plan-2026-12-23.md) § 2.4). A new label was considered and dropped: B3 carried `severe` already, and a label every
 author must state costs every append for a case this rare.
 
 ### The shared spec tree is leased (v0.9.36)
@@ -675,14 +675,17 @@ tree could never pass (the comment above `_sweep_targets` in `run_loop.py`).
 
 **Change.** After the last phase the driver runs lint + build + test per component across every repo
 in the run's `bases`, so the tree's whole gate state is a driver-run fact before any loop-tail
-dispatch and the fix-or-bail decision is made at the consult, where it costs nothing, never at push
-time (`run-loop.md` § After the last phase). The sweep is reused only while every swept HEAD matches.
+dispatch, and what becomes of a red was decided at the consult, where it costs nothing, never at push
+time. The sweep was reused only while every swept HEAD matched. Since the tail redesign
+(2026-12-23) the driver routes a red by rule, and a run that holds none stands for the rest of the
+run (`run-loop.md` § After the last phase).
 
 **Readout.** The generation rider then told the consult and the test agent that "the driver's later
 full-sweep gate covers" the mechanical residue they fix on the spot — false in one direction, since
-the test phase pushes before anything re-sweeps. v0.7.5 corrected it to what is true: the sweep
-re-runs on any commit it has not seen, never before a push the agent's own procedure doc orders.
-Prompt and doc wording only.
+the test phase pushes before anything re-sweeps. v0.7.5 corrected it to what was true: the sweep
+re-ran on any commit it had not seen, never before a push the agent's own procedure doc ordered.
+Prompt and doc wording only. With a green run standing, no sweep follows such a commit at all, and
+the rider says that.
 
 ### Preflight owns the pull (v0.9.13)
 

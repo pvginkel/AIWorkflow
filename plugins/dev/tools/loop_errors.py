@@ -17,14 +17,13 @@ class Bailout(Exception):
     the block's fields; without them the reason's own are put."""
 
     def __init__(self, reason: str, phase: str | None = None,
-                 details: str = "", consult: str | None = None,
-                 question: bool = False, asks: list[dict] | None = None,
+                 details: str = "", question: bool = False,
+                 asks: list[dict] | None = None,
                  attach: list[str] | None = None):
         super().__init__(reason)
         self.reason = reason
         self.phase = phase
         self.details = details
-        self.consult = consult
         self.question = question
         self.asks = asks
         # files the question's document carries, slice-relative

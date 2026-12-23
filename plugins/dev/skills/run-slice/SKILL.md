@@ -11,8 +11,8 @@ the four ways a turn opens, the documents, the continuation, the clarification, 
 halt, the cards, the fallback without Pilot — is `${CLAUDE_PLUGIN_ROOT}/docs/pilot.md`. This skill
 restates none of it: it says what the run does in each turn, and where the turn ends.
 
-**The loop drives the slice, not you.** `run_loop.py` owns every phase's round, the completion
-consult, the test phase (it holds the devlock and pushes, on the brief's grants or the
+**The loop drives the slice, not you.** `run_loop.py` owns every phase's round, the full test
+run and the slice review, the test phase (it holds the devlock and pushes, on the brief's grants or the
 operator's word at the start's step 3), the doc phase and the wrap-up
 (`${CLAUDE_PLUGIN_ROOT}/docs/run-loop.md`). What it records is `${CLAUDE_PLUGIN_ROOT}/docs/runner-state.md`, and the close-out report is
 `${CLAUDE_PLUGIN_ROOT}/docs/close-out.md`. This session launches, waits, registers, carries out
@@ -191,6 +191,12 @@ ask is read back with `asks.py absorb <document>`, and its ruling lands by what 
   <their words>` bullet under `## Driver rulings`, `<n>` the review the question's headline
   names, which is what the driver reads: without it the resume spends a fix round and asks
   again. `Stop the slice`: as stop here, below.
+- **The driver's question on a red** (`reason: red_question`), one decision per red command —
+  `Fix once more`: their words into `plan.md`'s requirements and rulings section, and the resume
+  appends the further phase. `Go on`: their words there too, and the bullet `bailout.json`'s
+  details give for that command, `- accept <target> <verb> — <their words>`, under `## Driver
+  rulings`: without it the resume spends a phase and asks again. `Stop the slice`: as stop here,
+  below.
 - **A run's action, done** — what was pasted back with its Done, the block's `note`, into
   `plan.md`'s requirements and rulings section, under the action's headline, as a question's
   ruling lands and committed the same way before the resume: the role the run resumes reads it
@@ -311,7 +317,7 @@ as the continuation reads it.
   uncommitted work on it or is another run's branch, and the log says which.
 - **The suite is green before every slice** — preflight does not run it. A failure during the run
   is the slice's regression until a measurement places it before the slice — the driver's on a
-  phase gate's red, the test-fixer's on a sweep's; never accept "flaky" or "pre-existing" on
+  phase gate's red, the test-fixer's or the driver's on the full test run's; never accept "flaky" or "pre-existing" on
   anyone's word.
 - **Promotion is the operator's; pushing is not.** The brief's grants, or the operator's word on
   the start's push ask, authorize the pushes the slice needs — for dev verification, and to

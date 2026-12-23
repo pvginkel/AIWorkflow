@@ -64,7 +64,9 @@ kc project lint        # cexec python uv run --with ruff ruff check .
   `asks.py` (the store of a stage's asks, rendered as the document Pilot reads, and the
   read-back of the answers Pilot writes into it), `close_out.py` (the close-out report: its
   store, the policy tables that route an entry from its labels, the rendering; imported by both
-  loops), `checks.py` (an action's checks: the vocabulary the store holds a check to, and its
+  loops), `red_run.py` (the full test run after the phases, and the rules that route each red in
+  it: the test-fixer, a red phase, a noted card, the operator's question), `checks.py` (an
+  action's checks: the vocabulary the store holds a check to, and its
   evaluation, which the run loop runs on the actions owed before a run), `github_target.py`
   (the `github:` Target's scratch clone), `preflight.py`, `project_config.py` (the
   `.aiworkflowrc` schema and its read), `pilot_progress.py` (a loop's steps as Pilot shows

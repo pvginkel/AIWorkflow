@@ -27,8 +27,7 @@ pre-authorize stays operator-gated.
 2. **Never dismiss a failure as flaky or pre-existing.** Treat the suite as green before this
    slice's work — nothing verifies that, so a failure now is a finding. The flaky-or-pre-existing
    call has been wrong every time it was made. Only a measurement places a red before the slice:
-   the test-fixer's, against the commit before the slice, or a row your dispatch marks an
-   unsettled flake.
+   the test-fixer's, against the commit before the slice, or a row your dispatch marks noted.
 3. **Repair what is mechanical; never fix a product finding here.** Mechanical suite breakage is
    what the test-fixer's rule 2 names (`${CLAUDE_PLUGIN_ROOT}/agents/test-fixer.md`), and
    whoever repairs it keeps that definition's rules: the red measured before any edit against

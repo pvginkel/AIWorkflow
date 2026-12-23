@@ -608,21 +608,14 @@ def test_a_step_carries_its_why_and_a_restart_without_one_keeps_it():
         assert edit(steps)[1]["why"] == WHY
 
 
-def test_a_step_is_taken_once_started_and_follows_the_step_started_last():
+def test_a_step_is_taken_once_started():
     steps = pp.start(seeded(), "P1.code", "P1 · First")
     assert pp.taken(steps, "P1.code")
     # seeded but not reached, and not on the list at all
     assert not pp.taken(steps, "P1.review")
     assert not pp.taken(steps, "P1.code-2")
-    assert pp.follows(steps, "code", "1")
-    assert not pp.follows(steps, "code", "2")
-    assert not pp.follows(steps, "review", "1")
-    assert not pp.follows(steps, "code")
-    # done, it is still the step started last
-    assert pp.follows(pp.finish_active(steps), "code", "1")
-    steps = pp.start(pp.finish_phase(steps, "1"), "sweep-2", "Gate sweep 2")
-    assert pp.follows(steps, "sweep") and not pp.follows(steps, "sweep", "1")
-    assert not pp.follows(seeded(), "code", "1") and not pp.follows([], "code")
+    # done, it is still a step that was started
+    assert pp.taken(pp.finish_active(steps), "P1.code")
 
 
 def test_the_active_summary_names_the_phase_the_step_and_its_minutes():

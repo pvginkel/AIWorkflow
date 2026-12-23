@@ -490,13 +490,32 @@ blocking finding of a review is fixed before the next build item starts.
   there are 8 and 9, `docs/rationale/overview.md` (236–237) the same, `plugin.json`'s description
   leaves out `/dev:refactor`, and the comment on `SWEEP_BLOCK` names a `_gate_line` that no longer
   exists.
-- [ ] **W2. The red full run without the consult, and the consult removed.** §2.2, §2.2.1, §2.3,
+- [x] **W2. The red full run without the consult, and the consult removed.** §2.2, §2.2.1, §2.3,
   §5. The driver's rules for a red row; the red phase, its record, its writer's contract and its
   cap; the fixer first in every unshared repo and its verdict's `target`; the flake round without
   the consult's answer; the review waiting for green, its rounds on the fix phases' gates, and
   its two new checks; `_completion_consult`, its prompts, its record and its resume rule deleted.
   Until W3 lands, the consult's jobs in the close-out report have no owner on this branch: that
   is expected.
+
+  **Left by W2**, each for the item that owns it. The consult's texts are in `run_prompts.py` as
+  of `8036556`.
+  - **W3**: `owed_before_push` and `owed_before_test` (`close_out.py`) have no caller. The texts
+    that put those entries to the consult were `PUSH_OWED_BLOCK`, `TEST_OWED_BLOCK` and
+    `TEST_PRECONDITION_BLOCK`. `close-out.md` says in two places that the owed entries and the
+    reconciling wait for W3.
+  - **W4**: the full run made again on origin's commits, and its red routed by §2.2.1, are in
+    place before the lease and in the wait for it (`_full_run_for_push`, `gate_sweep.origin_since`).
+    The commits of the green full run are `gate_sweep.commits` of a run that holds no red; there is
+    no key of their own. `red_run.py` counts one fixer's round per suite per run, and Delivery's own
+    count is still to add.
+  - **W5**: with no test phase nothing rules the criteria, and `_assert_verdicts` is the test
+    round's alone. The text that had the consult rule them was `COMPLETION_VERDICTS_BLOCK`.
+  - **W7**: the labeller does not know a code-writer round of kind `red-fix` and gives it no
+    `occasioned_by`, where it is the sweep before it (`labeller_records.py`, `labeller.md`);
+    `debrief.py` prints `Consults: 0 at the completion check` for every new run and files a
+    test-fixer with no active step under `consult`; `seed_timings.py` makes up a consult step for
+    a test-fixer with no phase.
 - [ ] **W3. The wrap-up before the docs, with the consult's jobs, and the doc phase without its
   gate and landing.** §2.4, §2.5. The wrap-up's branch, gate and merge; its four jobs; the hold
   on owed entries; the doc phase after it, its diff files, its merge with no push, and its second
@@ -584,6 +603,16 @@ Each item appends a line here for what it changed, in the changelog's own voice.
 
 - **W1.** The run loop's prompts are a module of their own, `run_prompts.py`, and `Bailout` and
   `Halted` another, `loop_errors.py`; `run_loop.py` re-exports both. No behaviour changes.
+- **W2.** The completion consult is retired, and the driver routes a red full test run by its own
+  rules (`red_run.py`). A red suite goes to the test-fixer in every repo that is not shared, a red
+  that passed on its re-run included, and the fixer's verdict says where the red belongs and which
+  Target its fix is for. What is the slice's own, a red lint or build and a red in a shared repo
+  become a red phase, at most one for a red command, which spends no generation; what is older than the
+  slice, or could not be placed, is noted with a card request, and the run goes on; a command red
+  again after its red phase is the operator's question (`red_question`). The slice review starts on
+  a full run that holds no red, and that run stands: no later commit has the suites run whole
+  again, only origin's commits taken in since, before the push. The reviewer also holds the plan's
+  done-records and what each phase depends on against the diff.
 
 ## 9. Rulings
 

@@ -36,9 +36,10 @@ The slice pipeline: **`/dev:triage` → `/dev:plan-slice` → `/dev:run-slice`**
 drives a plan-writer/plan-reviewer round (`plan_loop.py`) to a reviewed **phase queue**;
 `run-slice` launches a kc-native run loop (`run_loop.py`) that takes each phase through a bounded
 loop — fetch → branch → code-writer → test gate + test-fixer → ff-merge → `✅ DONE` — then closes
-the slice out with a loop-tail gate sweep, one review of the whole slice (its blocking findings
+the slice out with a full test run (each red routed by rule: the test-fixer, a phase the driver
+appends, or a card), one review of the whole slice (its blocking findings
 fixed in phases the driver appends, funded by rule, three rounds before the operator is asked), a
-completion consult, a test phase, a doc phase and the wrap-up of its close-out report,
+test phase, a doc phase and the wrap-up of its close-out report,
 spawning every agent as a headless `kc session`; its continuation runs a fixes pass for what the
 operator ruled `fix now`. Both loops run inside the stage's turn and stop at a question with a
 document for the stage to register. The gate is `kc project test` and `lint`, run by the loop
@@ -112,7 +113,7 @@ contract and tells a new repo exactly what is missing. See **[`docs/ADOPTING.md`
   its documents.
 - **[`plugins/dev/docs/`](plugins/dev/docs/)** — the plugin's own contract: `pilot.md` (a stage
   as a Pilot work item: the turns, the brief, the documents, the continuation), `run-loop.md` (the
-  phase queue and the consult/test/doc ladder) with `runner-state.md`, `plan-loop.md`,
+  phase queue and the ladder after it) with `runner-state.md`, `plan-loop.md`,
   `plan-template.md`, `agent-dispatch.md`, and `close-out.md` / `close-out-template.md` (the
   per-slice report every agent writes its out-of-scope observations to) beside it, plus
   `project-contract.md`, `preflight.md`, `spec-tree.md` (the rule for every commit into the

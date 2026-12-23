@@ -43,7 +43,7 @@ second one replaces the first, which the store keeps as history.
 
 **What the operator reads of an entry is its section**: its heading, its body, its
 `Consequence:` and its `Provenance:`, and the block with its proposal. No note is on it — every
-note, the consult's, a relabel's and your marks among them, is the record's, attached and read
+note, a relabel's and your marks among them, is the record's, attached and read
 on a doubt. So where what you found changes what the section should say — a reach wider than its
 author saw, a fix that is more than one edit, a claim fixed since — `restate` the entry: the
 heading the ask, the body the story as it now stands, told once, and the consequence and the

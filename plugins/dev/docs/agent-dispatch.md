@@ -16,8 +16,7 @@ validation.
 
 - **`--agent dev:<role>`** for the dev, plan, test, doc and wrap-up agents — the definitions ship with the
   plugin (`${CLAUDE_PLUGIN_ROOT}/agents/`) and are dispatched **namespaced**, so the lookup cannot
-  land on a same-named agent the target repo happens to ship. Consults run bare: no
-  agent definition, the prompt is the whole protocol. `create-headless` does **not** validate the
+  land on a same-named agent the target repo happens to ship. `create-headless` does **not** validate the
   agent name — an unknown one spawns a plain SDK session that answers anyway — so both scripts
   assert their definitions exist before dispatching anything.
 - **cwd** is the invoking repo's root for every dispatch but the driver's test-fixer, which runs
@@ -94,7 +93,7 @@ validation.
 
 **Everything runs Opus at `xhigh`**, set explicitly via `--model`/`--reasoning-effort` on every
 outer dispatch from a single config per script (`MODELS` in `run_loop.py` / `plan_loop.py`):
-code-writer, code-reviewer, doc-writer, wrap-up, plan-writer, plan-reviewer, and every consult.
+code-writer, code-reviewer, doc-writer, wrap-up, plan-writer and plan-reviewer.
 Sub-agents
 inherit from the dispatching session — the intended mechanism; ambient inheritance is the
 *absence* of the explicit flags.
@@ -102,8 +101,7 @@ inherit from the dispatching session — the intended mechanism; ambient inherit
 The only exceptions are the **always-Sonnet agents**, which additionally pin `model: sonnet` in
 their own definitions so they stay Sonnet even as sub-agents: **test-agent** (the test phase)
 and **test-fixer** (mechanical suite repair; the run loop also dispatches it itself,
-`--model sonnet`, first on a phase gate's red, on a sweep's red where the phase gates select, and on a sweep
-flake). Two Opus agents pin
+`--model sonnet`, first on a phase gate's red and on the full test run's). Two Opus agents pin
 their model too. The
 **plan-preparer** pins `model: opus` and `effort: xhigh`: it grounds the slice and writes the
 requirements asks the operator rules on, and that work does not inherit the model of the stage's
@@ -118,7 +116,7 @@ whenever mechanical turned out to mean judgment.
 ## Timeouts
 
 Run-loop sessions: code-writer, code-reviewer, doc-writer and wrap-up 7200s (the reviewer reads
-the whole slice), test-fixer 3600s, consults 1800s, test-agent 14400s (it waits out a CI build). Plan-loop sessions:
+the whole slice), test-fixer 3600s, test-agent 14400s (it waits out a CI build). Plan-loop sessions:
 plan-writer 7200s, plan-reviewer 3600s. Both scripts give a protocol nudge 900s, and the gate
 subprocess 3600s. The doc gate's fix round is sent as a nudge into the doc-writer's session but
 is a fix job, and runs under the doc-writer's 7200s. A timeout is a
@@ -146,7 +144,7 @@ prompt of the role it binds, with what happens at the cap:
   nudge says which it is;
 - the doc gate's fix round says which round it is of three, and carries the driver's measurement of
   the red where that gate runs a selection;
-- the generation bar the completion consult and the test phase are given names the cap on
+- the generation bar the test phase is given names the cap on
   follow-up generations.
 
 A single nudge that is itself the repair (a verdict file, a commit, a hand-back) and the
@@ -170,7 +168,7 @@ notice as its whole output instead of doing any work. The driver detects it (onl
 verdict is invalid, so a completed session is never mistaken for one), records a `session_limit`
 history row, sleeps until the stated reset plus a five-minute grace — half an hour when the reset
 does not parse, and never more than twelve hours in one wait — and then **redispatches the same
-round**. No nudge, no consult into the same wall, and nothing counted.
+round**. No nudge into the same wall, and nothing counted.
 
 ## Nested delegation
 

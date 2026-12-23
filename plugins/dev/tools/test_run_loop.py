@@ -709,7 +709,7 @@ class ScriptedLoop(RunLoop):
                 "log": str(log_path), "duration_s": 0}
 
     def _spawn(self, role, prompt, cwd, verdict_path, phase_id, round_,
-               agent=None, display=None, kind=None, site=None, cycle=None):
+               agent=None, display=None, kind=None, cycle=None):
         # The real _spawn's preamble, kept in step so the scripted loop
         # exercises the resume's stop entries, the salvage of an interrupted
         # round, and the spec tree's base assertion.
@@ -764,11 +764,11 @@ class SpawningLoop(ScriptedLoop):
         self._pending = None
 
     def _spawn(self, role, prompt, cwd, verdict_path, phase_id, round_,
-               agent=None, display=None, kind=None, site=None, cycle=None):
+               agent=None, display=None, kind=None, cycle=None):
         self._pending = (role, Path(verdict_path))
         verdict, session = RunLoop._spawn(
             self, role, prompt, cwd, Path(verdict_path), phase_id, round_,
-            agent=agent, display=display, kind=kind, site=site, cycle=cycle)
+            agent=agent, display=display, kind=kind, cycle=cycle)
         self.prompts.append((role, prompt))
         self.spawned.append((role, phase_id, round_, verdict["outcome"],
                              None))
@@ -1006,21 +1006,19 @@ V = {
                                          "summary": "ok"}),
     "review_issues": ("code-reviewer", {"outcome": "issues",
                                         "summary": "gaps"}),
-    "consult_complete": ("consult", {"outcome": "complete",
-                                     "summary": "nothing outstanding"}),
     "test_clean": ("test-agent", {"outcome": "clean",
                                   "summary": "all verified"}),
     "doc_done": ("doc-writer", {"outcome": "done", "summary": "docs done"}),
 }
 
-# The tail every completed slice runs: completion consult → test → docs.
-TAIL = [V["consult_complete"], V["test_clean"], V["doc_done"]]
+# The tail every completed slice runs after its review: test → docs.
+TAIL = [V["test_clean"], V["doc_done"]]
 
 
 def records_verdicts(loop):
     """A step's effect: every criterion in verification.json gets a `pass`
-    with its rationale and evidence — what the test agent's round, or a
-    no-test-phase consult's `complete`, records before the driver checks."""
+    with its rationale and evidence — what the test agent's round records
+    before the driver checks."""
     data = json.loads(loop.verification_path.read_text())
     for item in data["items"]:
         item.update(verdict="pass", rationale="Shown.",
@@ -1028,19 +1026,32 @@ def records_verdicts(loop):
     loop.verification_path.write_text(json.dumps(data))
 
 
-# The tail after a red sweep: the consult routes the red first, then the
-# slice review reads the phases (AIWF-290), then test and docs.
-RED_TAIL = [V["consult_complete"], V["review_signoff"], V["test_clean"],
-            V["doc_done"]]
-
 # TAIL for a slice with criteria: its test round records their verdicts.
-VERDICT_TAIL = [V["consult_complete"], (*V["test_clean"], records_verdicts),
-                V["doc_done"]]
+VERDICT_TAIL = [(*V["test_clean"], records_verdicts), V["doc_done"]]
 
 # A red phase gate goes to the test-fixer first (`_gate_fixer`): its
 # hand-back of a red it leaves to the executor's fix round.
 FIXER_ISSUES = ("test-fixer", {"outcome": "issues",
                                "summary": "the phase's change broke it"})
+
+# Its hand-backs of a red of the full test run, by where it put it: a red
+# nobody placed is noted, the slice's own becomes a red phase (red_run.py).
+FIXER_UNPLACED = ("test-fixer", {"outcome": "issues", "placed": "unplaced",
+                                 "summary": "never red here again"})
+FIXER_IN_SLICE = ("test-fixer", {"outcome": "issues", "placed": "in_slice",
+                                 "summary": "the slice's change broke it"})
+
+# The tail after a red of the full test run that nobody placed: the driver
+# notes it, and the slice review, the test and the docs go on over it.
+RED_TAIL = [FIXER_UNPLACED, V["review_signoff"], *TAIL]
+
+
+def mends(*rows):
+    """A red phase's effect: its commands (component, verb) are red no more,
+    every one of the sweep's where none is named."""
+    def effect(loop):
+        loop.sweep_reds -= set(rows) or set(loop.sweep_reds)
+    return effect
 
 
 def fixer_commits(head="fixer1"):
@@ -4308,7 +4319,7 @@ def test_a_red_older_than_the_phase_skips_the_fixer_and_asks_for_a_card():
         assert ps["gate_green_commit"] == r.fake_git.head
         [m] = ps["measurements"]
         assert m["older"] is True and "fixer" not in m
-        entry, route = flake_entry(slice_dir)
+        entry, route = the_one_entry(slice_dir)
         assert entry["kind"] == "defect" and route == "card:author"
         assert entry["headline"] == (
             f"{repo.name}/{PROJECT}'s tests went red on P1's gate and on the "
@@ -5019,7 +5030,7 @@ def test_a_red_whose_every_test_is_older_gates_whole_once_for_the_phase():
             [green] = [g for g in load_state(slice_dir)["gate_greens"]
                        if g["verb"] == "test"]
             assert green["run"] == "P1 gate r2"
-            entry, route = flake_entry(slice_dir)
+            entry, route = the_one_entry(slice_dir)
             assert route == "card:author" and entry["headline"] == (
                 f"repo/{PROJECT}'s tests went red on P1's gate and on the "
                 "merge base alike, and green on its re-gate")
@@ -5544,8 +5555,9 @@ def test_the_gate_hint_of_a_repo_that_selects_asks_for_the_tests():
 def test_a_gate_that_selects_nothing_is_as_it_was():
     """The switch off, unstated or stated: no variable, no file, no state key
     and no log line of a selection, whatever the writer's verdict names, over
-    a red measured whole and a red sweep, which lists its reds and runs them
-    alone as in any repo; and a gate's green is the sweep's."""
+    a red measured whole and a red sweep, which lists its reds, runs them
+    alone and has its fixer as in any repo; and a gate's green is the
+    sweep's."""
     off = rc() + "\n[phase_gate]\nselection = false\n"
     logs = []
     for config in (rc(), off):
@@ -5553,8 +5565,8 @@ def test_a_gate_that_selects_nothing_is_as_it_was():
             with tempfile.TemporaryDirectory() as tmp:
                 slice_dir, r, code = selecting_run(
                     tmp, [("code-writer", {**DONE, "tests": tests}),
-                          FIXER_FIXES, V["consult_complete"],
-                          V["review_signoff"], *TAIL[1:]],
+                          FIXER_FIXES, sweep_fix(head="fixer2"),
+                          V["review_signoff"], *TAIL],
                     config=config, touched=["frontend/a.ts", "backend/b.py"],
                     target="frontend", components=split_components, suites={
                         **one_suite([(1, None), (1, None)],
@@ -5566,7 +5578,8 @@ def test_a_gate_that_selects_nothing_is_as_it_was():
                     ("frontend", "gate"), ("frontend", "whole base"),
                     ("frontend", "gate"),
                     ("root", "sweep"), ("worker", "sweep"),
-                    ("worker", "sweep alone"), ("worker", "sweep again")]
+                    ("worker", "sweep alone"), ("worker", "sweep again"),
+                    ("worker", "sweep")]
                 assert not any(selected for *_, selected in r.selections)
                 listing = {run_loop.FAILED_TESTS_ENV}
                 alone = {*listing, run_loop.RERUN_TESTS_ENV}
@@ -5574,7 +5587,7 @@ def test_a_gate_that_selects_nothing_is_as_it_was():
                 assert not any(env for argv, env in r.kc_envs
                                if argv[2] != "test")
                 assert [set(env) for *_, env in r.swept_envs] == [
-                    listing, listing, alone, listing]
+                    listing, listing, alone, listing, listing]
                 state = load_state(slice_dir)
                 text = json.dumps(state)
                 for key in ("gate_selection", "named_tests",
@@ -5698,7 +5711,7 @@ def test_a_full_green_on_the_tree_stands_for_a_gate_that_selects():
     """What the sweep ran whole is taken by a phase appended after it on the
     same tree; nothing of that gate ran over a selection."""
     with tempfile.TemporaryDirectory() as tmp:
-        appends = ("consult", {"outcome": "appended", "summary": "more"},
+        appends = ("test-agent", {"outcome": "findings", "summary": "more"},
                    append_phase("2", "Second"))
         slice_dir, r, code = selecting_run(
             tmp, [V["exec_done"], V["review_signoff"], appends, V["exec_done"],
@@ -5888,17 +5901,21 @@ def test_the_switch_is_the_gates_own_trees():
 def test_a_red_sweep_after_gates_that_selected_is_on_record():
     """The command, its tests, the gates that ran it over a selection and its
     re-run's outcome, which is its failing tests' alone where it listed any. A
-    suite no phase gate ran says so, one that lists nothing has no tests, and
-    a sweep again adds to the record."""
+    suite no phase gate ran says so, one that lists nothing has no tests, a
+    red lint is none of it, and a sweep again adds to the record."""
     touched = ["frontend/a.ts", "backend/b.py"]
     front, back, worker = (" ".join(component_argv(c)) for c in (
         "frontend", "backend", "worker"))
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, r, code = selecting_run(
-            tmp, [V["exec_done"], FIXER_ISSUES, *RED_TAIL], touched,
+            tmp, [V["exec_done"], FIXER_UNPLACED, FIXER_UNPLACED, *RED_TAIL],
+            touched, setup=lambda lp: ruled_plan(
+                lp.slice_dir, "accept root lint — red on the base too",
+                body=phase_section("1", "First phase", "frontend")),
             target="frontend", components=split_components, suites={
                 ("frontend", "sweep"): [(1, [T_RACE, T_SORT])],
                 ("frontend", "sweep alone"): [(1, [T_RACE])],
+                ("frontend", "sweep base"): [(1, [T_RACE])],
                 ("backend", "sweep"): [(1, None)],
                 ("worker", "sweep"): [(1, [T_OLD])]},
             sweep_rcs={("root", "lint"): 1})
@@ -5910,9 +5927,9 @@ def test_a_red_sweep_after_gates_that_selected_is_on_record():
              "tests": [T_RACE, T_SORT], "gates": ["P1 gate r1"],
              "rerun": "red", "fixer": "issues"},
             {"sweep": 1, "repo": repo, "cmd": back, "tests": None,
-             "gates": ["P1 gate r1"], "rerun": "green"},
+             "gates": ["P1 gate r1"], "rerun": "green", "fixer": "issues"},
             {"sweep": 1, "repo": repo, "cmd": worker, "tests": [T_OLD],
-             "gates": [], "rerun": "green"}]
+             "gates": [], "rerun": "green", "fixer": "issues"}]
         # the first run lists its reds beside its log and is given no more,
         # and so does the whole re-run of a suite that listed none
         sweeps = slice_dir / "sweeps" / "r1"
@@ -5959,12 +5976,12 @@ def test_a_sweep_row_that_is_no_test_gone_red_is_not_on_record():
              "gates": [], "rerun": None}]
 
 
-# -- a sweep's red where the gates select: the test-fixer first (AIWF-318) ----
+# -- a red suite of the full test run: the test-fixer first (AIWF-318) --------
 #
 # With the full suites run once, at the sweep, that is where a test the
-# slice's change left behind first goes red. The consult could only append a
-# phase for it, about half an hour; the test-fixer takes it first, once per
-# suite per run, and what it hands back is the consult's as before.
+# slice's change left behind first goes red. A phase for it is about half an
+# hour; the test-fixer takes it first, once per suite per run, and only what
+# it hands back as the slice's own is a red phase's (red_run.py).
 
 SWEEP_RED = {(PROJECT, "sweep"): [(1, [T_SORT])],
              (PROJECT, "sweep alone"): [(1, [T_SORT])]}
@@ -5978,6 +5995,7 @@ def sweep_fix(sha="f1" * 20, head="fixer1", repo=None):
     its verdict reports the commit, made in `repo`, else in the loop's own
     (which a verdict written before the effect runs cannot take)."""
     verdict = {"outcome": "clean", "summary": "the new order",
+               "placed": "in_slice", "target": PROJECT,
                "commits": reported(repo, sha) if repo else []}
 
     def effect(loop):
@@ -6010,9 +6028,9 @@ def run_spawning(r):
         return run_to_exit(r)
 
 
-def test_a_sweeps_reproduced_red_goes_to_the_test_fixer_before_any_consult():
-    """Its `clean` is swept again, reviewed and consulted on as a green
-    sweep: no consult for the red, no phase, no generation."""
+def test_a_sweeps_red_goes_to_the_test_fixer_and_its_fix_is_swept_again():
+    """Its `clean` is swept again and reviewed as a green sweep: no phase for
+    the red, no generation, no close-out entry."""
     with tempfile.TemporaryDirectory() as tmp:
         active = []
         role, verdict, commits_it = sweep_fix()
@@ -6025,8 +6043,8 @@ def test_a_sweeps_reproduced_red_goes_to_the_test_fixer_before_any_consult():
             suites=SWEEP_RED)
         assert code == 0 and not r.script
         assert [role for role, *_ in r.spawned] == [
-            "code-writer", "test-fixer", "code-reviewer", "consult",
-            "test-agent", "doc-writer"]
+            "code-writer", "test-fixer", "code-reviewer", "test-agent",
+            "doc-writer"]
         state = load_state(slice_dir)
         assert state["sweep_runs"] == 2 and state["generation"] == 0
         assert state["gate_sweep"]["outcome"] == "green"
@@ -6037,8 +6055,10 @@ def test_a_sweeps_reproduced_red_goes_to_the_test_fixer_before_any_consult():
             "repo": str(r.repo_root), "component": PROJECT,
             "tests": [T_SORT], "head_before": "abc123", "verdict": path,
             "outcome": "clean", "as": "clean", "summary": "the new order",
-            "taken_back": 0, "commits": reported(r.repo_root, "f1" * 20)}]
-        assert "flakes" not in state and state["test_fixer_rounds"] == 1
+            "taken_back": 0, "placed": "in_slice", "target": PROJECT,
+            "commits": reported(r.repo_root, "f1" * 20)}]
+        assert not {"red_phases", "noted_reds"} & set(state)
+        assert state["test_fixer_rounds"] == 1
         [red] = state["selection_reds"]
         assert (red["sweep"], red["tests"], red["rerun"], red["fixer"]) \
             == (1, [T_SORT], "red", "clean")
@@ -6049,19 +6069,20 @@ def test_a_sweeps_reproduced_red_goes_to_the_test_fixer_before_any_consult():
         # inside the sweep's own step, and the sweep after it says why
         assert active == [["sweep"]]
         assert [c for c, _ in progress_of(state)] == [
-            "P1.code", "sweep", "sweep-2", "review", "consult", "test",
-            "docs", "wrap-up"]
+            "P1.code", "sweep", "sweep-2", "review", "test", "docs",
+            "wrap-up"]
         assert whys(state) == {"sweep-2": (
             "The test-fixer committed in repo on gate sweep 1's red, so the "
             "sweep runs again")}
-        # the consult and the test phase read a green sweep, nothing beside it
-        for role in ("consult", "test-agent"):
+        # the review and the test phase read a green sweep, nothing beside it
+        for role in ("code-reviewer", "test-agent"):
             prompt = next(p for rl, p in r.prompts if rl == role)
             assert f"{PROJECT} test → GREEN" in prompt
-            assert "had its round on this suite" not in prompt
+            assert "RED" not in prompt.partition("test → GREEN")[0]
+            assert "marked noted" not in prompt
         log = (slice_dir / "log.txt").read_text()
-        assert (f"[test-fixer] repo/{PROJECT} test: red again on its re-run — "
-                "the test-fixer takes it before the consult (r1)\n") in log
+        assert (f"[test-fixer] repo/{PROJECT} test: {SWEEP_RED_MARK} — the "
+                "test-fixer takes it (r1)\n") in log
         assert (f"[test-fixer] repo/{PROJECT} test → `clean`: the sweep runs "
                 "again on its commit\n") in log
 
@@ -6077,14 +6098,14 @@ def test_the_sweeps_fixer_is_told_the_red_and_what_the_slice_changed():
         text = flat(prompt)
         sweeps = slice_dir / "sweeps" / "r1"
         assert text.startswith(
-            "The loop-tail gate sweep of slice 074_test_slice is red on one "
-            "test suite, and you take it first, before the completion "
-            f"consult. The plan: {slice_dir / 'plan.md'}.")
+            "The full test run of slice 074_test_slice, the driver's run of "
+            "every suite once the plan's phases have merged, is red on one "
+            f"suite, and you take it first. The plan: {slice_dir / 'plan.md'}.")
         assert f"- `{APP_TEST}`, run in {repo} on main, went red" in text
         listed = sweeps / f"repo_{PROJECT}_test_{PROJECT}_failed-tests.txt"
         alone, before = (sweeps / f"repo_{PROJECT}_test_rerun_{where}"
                          for where in ("tree", "base"))
-        assert ("What the two runs left, copied before anything else ran:\n"
+        assert ("What the runs left, copied before anything else ran:\n"
                 f"  - the sweep's run: {sweeps / f'repo_{PROJECT}_test.log'}\n"
                 f"  - the tests it listed as red: {listed}\n"
                 f"  - its re-run ({SWEEP_RED_MARK}): {alone}.log, its reds in "
@@ -6093,14 +6114,14 @@ def test_the_sweeps_fixer_is_told_the_red_and_what_the_slice_changed():
                 f"{before}.log, its reds in "
                 f"{before}_{PROJECT}_failed-tests.txt\n"
                 "- The driver's measurement: ") in prompt.replace(
-                    "What the two\n  runs", "What the two runs")
+                    "What the\n  runs", "What the runs")
         assert ("red again when the driver ran its failing tests alone once "
                 "more on the same tree.") in text
-        assert f"The tests the sweep's run listed as red: `{T_SORT}`." in text
+        assert f"The tests that run listed as red: `{T_SORT}`." in text
         assert ("ran a selection of the project's tests, never its whole "
-                "suites: P1 gate r1 ran part of this one. So this sweep is "
-                "most likely the first run of these tests on the slice's "
-                "work.") in text
+                "suites: P1 gate r1 ran part of this one. So this run is "
+                "most likely the first of these tests on the slice's work."
+                ) in text
         assert (f"expected that to break:\n  P1, on `{PROJECT}`:\n"
                 "    Code-writer round 1:\n"
                 "    - changed on purpose: the list sorts by name — the plan "
@@ -6110,19 +6131,24 @@ def test_the_sweeps_fixer_is_told_the_red_and_what_the_slice_changed():
         assert (f"- The slice's work in {repo}, each phase's own:\n"
                 "  - P1: git diff base123..abc123\n- The base") in prompt
         assert ("The base your rule 4 measures against is "
-                + run_loop.FLAKE_BEFORE_KNOWN.format(
+                + run_loop.BEFORE_KNOWN.format(
                     sha="base123", base_branch="main") + ".") in text
-        assert f"Commit on main in {repo}, the branch the sweep ran on" in text
+        assert f"Commit on main in {repo}, the branch the run was on" in text
         assert f"so do not run `{APP_TEST}` whole yourself" in text
         assert str(slice_dir / "test_fixer_result_r1.json") in prompt
         assert f'"commits": [{{"repo": "{repo}",' in prompt
+        # where the red is and where its fix belongs, on every hand-back
+        assert '"placed": "before_slice" | "in_slice" | "unplaced",' in prompt
+        assert (f"It is `{PROJECT}` where the fault is in the suite's own"
+                in text)
         assert DEBRIEF_ASK in text and '"debrief": "<your debrief>"' in prompt
 
 
 def test_the_sweeps_fixer_is_told_what_is_not_on_record():
     """Every merged phase's handover, wherever it landed, and the landed
     ranges in the red's repo alone; a phase with no range on record, no list,
-    no gate of that suite, no base."""
+    no gate of that suite, no word of the gates where they do not select, no
+    base."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp, config=SELECTING_RC, phases=[
             ("1", "One", PROJECT, True, "Never print: keys.txt\n"),
@@ -6138,7 +6164,7 @@ def test_the_sweeps_fixer_is_told_what_is_not_on_record():
             "3": merged, "4": {"status": "pending", "target": PROJECT}}}
         row = {"repo": str(repo), "component": PROJECT, "verb": "test",
                "log": str(Path(tmp) / "t.log")}
-        prompt = r._sweep_fixer_prompt(1, 1, row, "main", {},
+        prompt = r._sweep_fixer_prompt(row, "main", {}, None, 1,
                                        Path(tmp) / "v.json")
         assert ("  P2, on `../Sib`:\n    (the code-writer gave no handover)\n"
                 f"  P3, on `{PROJECT}`:\n") in prompt
@@ -6153,16 +6179,17 @@ def test_the_sweeps_fixer_is_told_what_is_not_on_record():
         assert "whole suites: none of them ran this one." in flat(prompt)
         # a suite broken wholesale is not listed whole
         many = [f"t{i}" for i in range(run_loop.RERUN_TESTS_CAP + 3)]
-        prompt = r._sweep_fixer_prompt(1, 1, row, "main", {"tests": many},
+        prompt = r._sweep_fixer_prompt(row, "main", None, many, 1,
                                        Path(tmp) / "v.json")
+        assert "phase gates" not in prompt
         assert (f"`{many[-4]}` and 3 more, all in "
                 f"{Path(tmp) / f't_{PROJECT}_failed-tests.txt'}.") in prompt
         assert many[-3] not in prompt
         r.state["phases"] = {}
-        bare = r._sweep_fixer_prompt(1, 1, row, "main", {},
+        bare = r._sweep_fixer_prompt(row, "main", None, None, 1,
                                      Path(tmp) / "v.json")
         assert "  - (no phase of the slice landed in it)\n- The base" in bare
-        assert run_loop.FLAKE_BEFORE_UNKNOWN.format(base_branch="main") in bare
+        assert run_loop.BEFORE_UNKNOWN.format(base_branch="main") in bare
 
 
 def test_the_slices_secret_data_reaches_the_sweeps_fixer_stubbed():
@@ -6178,7 +6205,7 @@ def test_the_slices_secret_data_reaches_the_sweeps_fixer_stubbed():
         out.mkdir()
         row = {"repo": str(repo), "component": PROJECT, "verb": "test",
                "log": str(out / "t.log")}
-        prompt = r._sweep_fixer_prompt(1, 4, row, "main", {},
+        prompt = r._sweep_fixer_prompt(row, "main", None, None, 4,
                                        Path(tmp) / "v.json")
         assert "STUBBED" in (out / "test_fixer_r4.diff").read_text()
         assert f"{out / 'test_fixer_r4.diff'} holds `git diff --stat`" \
@@ -6187,9 +6214,11 @@ def test_the_slices_secret_data_reaches_the_sweeps_fixer_stubbed():
                 "data line(s) stubbed") in (slice_dir / "log.txt").read_text()
 
 
-def test_a_red_the_sweeps_fixer_does_not_settle_goes_to_the_consult():
+def test_a_red_the_sweeps_fixer_hands_back_as_the_slices_becomes_a_red_phase():
     """`issues`, and a `clean` that committed nothing: no commit stays, none
-    is credited, and the consult reads the red with the hand-back under it."""
+    is credited, and the driver appends a phase whose section carries the
+    hand-back. It spends no generation; the sweep after it is green, and the
+    slice review reads it with the rest."""
     def commits_two(loop):
         loop.fake_git.head = "fixer2"
         loop.fake_git.ahead["abc123..HEAD"] = "2"
@@ -6202,41 +6231,52 @@ def test_a_red_the_sweeps_fixer_does_not_settle_goes_to_the_consult():
             ({"outcome": "clean", "summary": "green now"},
              lambda loop: None, 0, idle)):
         with tempfile.TemporaryDirectory() as tmp:
-            verdict["commits"] = reported("/r", SHA_A)
+            verdict.update(placed="in_slice", commits=reported("/r", SHA_A))
             slice_dir, r, code = selecting_run(
                 tmp, [V["exec_done"], ("test-fixer", verdict, effect),
-                      *RED_TAIL], suites=SWEEP_RED)
+                      V["exec_done"], V["review_signoff"], *TAIL],
+                suites=SWEEP_RED)
             if taken:
-                # the fake's reset moves nothing: the head stays the fixer's,
-                # and the loop's next sweep is a green one
                 assert (r.repo_root, ("reset", "--hard", "abc123")) \
                     in r.fake_git.mutations("reset")
             assert code == 0 and not r.script
-            assert [role for role, *_ in r.spawned][1:3] == ["test-fixer",
-                                                             "consult"]
+            assert [(role, phase) for role, phase, *_ in r.spawned][1:4] == [
+                ("test-fixer", None), ("code-writer", "2"),
+                ("code-reviewer", None)]
             state = load_state(slice_dir)
             [rec] = sweep_fixer_records(state)
             assert (rec["outcome"], rec["as"], rec["taken_back"],
-                    rec["commits"]) == (verdict["outcome"], "issues", taken, [])
+                    rec["placed"], rec["commits"]) == (
+                verdict["outcome"], "issues", taken, "in_slice", [])
             assert state["selection_reds"][0]["fixer"] == "issues"
             [row] = fixer_rows(slice_dir)
             assert row.get("as") == (None if taken else "issues")
             assert row.get("taken_back") == (taken or None)
-            assert ("leaves no commit (their tip was fixer2)" in (
-                slice_dir / "log.txt").read_text()) is bool(taken)
-            consult = next(p for role, p in r.prompts if role == "consult")
-            assert (f"  - {PROJECT} test → RED ({SWEEP_RED_MARK}) — ") \
-                in consult
-            assert ("    - the test-fixer had its round on this suite, at "
-                    f"gate sweep r1 (r1, "
-                    f"{slice_dir / 'test_fixer_result_r1.json'}): `issues` — "
-                    f"{said}\n") in consult
-            assert run_loop.SWEEP_FIXER_NOTE in consult
-            assert "- `flake` — " in consult, "the consult's answers as ever"
+            log = (slice_dir / "log.txt").read_text()
+            assert ("leaves no commit (their tip was fixer2)" in log) \
+                is bool(taken)
             assert ("→ `issues`"
                     + ("" if taken else " (it answered `clean`)")
-                    + ": the red goes to the completion consult\n") \
-                in (slice_dir / "log.txt").read_text()
+                    + ": it placed the red in_slice\n") in log
+            # the phase, its writer's brief, and what the run made of it
+            assert state["generation"] == 0 and state["sweep_runs"] == 2
+            assert state["gate_sweep"]["outcome"] == "green"
+            assert (state["red_phases"]["2"]["target"],
+                    state["red_phases"]["2"]["sweep"]) == (PROJECT, 1)
+            text = (slice_dir / "plan.md").read_text()
+            assert (f"### P2 — Resolve the full test run's red in {PROJECT} "
+                    "✅ DONE") in text
+            handed = ("- The test-fixer's round (r1) answered "
+                      f"`{verdict['outcome']}`"
+                      + ("" if taken else ", taken as `issues`")
+                      + f": {said}\n")
+            assert handed in text
+            writer = [p for role, p in r.prompts if role == "code-writer"][1]
+            assert handed in writer
+            assert "Resolve each red failure-first" in writer
+            assert whys(state)["sweep-2"] == (
+                f"Follows P2, for gate sweep 1's red: repo/{PROJECT} test")
+            assert state["review"]["reviewed"] == ["1", "2"]
             assert "made by the test-fixer" not in "".join(
                 f.read_text() for f in (slice_dir / "doc_phase").glob("*.diff"))
 
@@ -6287,7 +6327,7 @@ def test_a_blocked_sweep_fixer_stops_the_run_and_the_resume_sweeps_again():
     """It bails as a phase gate's does, its commit taken back. What blocked it
     is outside the tree, so the resume sweeps again on the same commit: green,
     the run goes on; red again, the suite has its round then, a `blocked` one
-    being none, and only what that hands back goes to the consult."""
+    being none, and what that hands back is what the red phase is told."""
     def commits_one(loop):
         loop.fake_git.head = "fixer4"
         loop.fake_git.ahead["abc123..HEAD"] = "1"
@@ -6297,7 +6337,8 @@ def test_a_blocked_sweep_fixer_stops_the_run_and_the_resume_sweeps_again():
              commits_one)
     again = ("test-fixer", {"outcome": "issues", "summary": "a race"})
     for suites, tail in (({}, [V["review_signoff"], *TAIL]),
-                         (SWEEP_RED, [again, *RED_TAIL])):
+                         (SWEEP_RED, [again, V["exec_done"],
+                                      V["review_signoff"], *TAIL])):
         with tempfile.TemporaryDirectory() as tmp:
             slice_dir, r, code = selecting_run(
                 tmp, [V["exec_done"], stuck], suites=SWEEP_RED)
@@ -6320,25 +6361,26 @@ def test_a_blocked_sweep_fixer_stops_the_run_and_the_resume_sweeps_again():
             with tree_is(TREE):
                 assert run_to_exit(r) == 0 and not r.script
             state = load_state(slice_dir)
-            assert state["sweep_runs"] == 2
+            assert state["sweep_runs"] == (3 if suites else 2)
             assert [(rec["round"], rec["sweep"], rec["as"])
                     for rec in sweep_fixer_records(state)] == [
                 (1, 1, "blocked"), *([(2, 2, "issues")] if suites else [])]
-            consult = next(p for role, p in r.prompts if role == "consult")
-            assert "the harness cannot start" not in consult
-            assert ("at gate sweep r2 (r2, "
-                    f"{slice_dir / 'test_fixer_result_r2.json'}): `issues` — "
-                    "a race\n" in consult) is bool(suites)
+            text = (slice_dir / "plan.md").read_text()
+            assert "the harness cannot start" not in text
+            assert ("- The test-fixer's round (r2) answered `issues`: a race\n"
+                    in text) is bool(suites)
 
 
-def test_a_suite_red_again_after_its_fix_goes_to_the_consult_and_another_has_its():
+def test_a_suite_red_again_after_its_fix_is_a_red_phase_and_another_has_its_round():
     """One round per suite per run: the second sweep's red on the fixed suite
-    is the consult's, told of the round; another suite's gets its own."""
+    is a red phase's, told of the round; another suite's gets its own, and a
+    phase on its own Target."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, r, code = selecting_run(
             tmp, [V["exec_done"], sweep_fix(),
                   ("test-fixer", {"outcome": "issues", "summary": "a race"}),
-                  *RED_TAIL],
+                  V["exec_done"], V["exec_done"], V["review_signoff"],
+                  *TAIL],
             target="frontend", components=split_components, suites={
                 ("frontend", "sweep"): [(1, [T_SORT]), (1, [T_RACE])],
                 ("frontend", "sweep alone"): [(1, [T_SORT]), (1, [T_RACE])],
@@ -6354,12 +6396,13 @@ def test_a_suite_red_again_after_its_fix_goes_to_the_consult_and_another_has_its
                 for red in state["selection_reds"]] == [
             (1, "frontend", "clean"), (2, "frontend", None),
             (2, "backend", "issues")]
-        [consult] = [p for role, p in r.prompts if role == "consult"]
-        assert ("at gate sweep r1 (r1, "
-                f"{slice_dir / 'test_fixer_result_r1.json'}): `clean` — the "
-                "new order\n") in consult
-        assert "at gate sweep r2 (r2, " in consult
-        assert state["sweep_runs"] == 2
+        assert [(pid, rec["target"], rec["rows"][0]["fixer"])
+                for pid, rec in state["red_phases"].items()] == [
+            ("2", "frontend", "The test-fixer's round (r1) answered `clean`: "
+                              "the new order"),
+            ("3", "backend", "The test-fixer's round (r2) answered `issues`: "
+                             "a race")]
+        assert state["sweep_runs"] == 3
 
 
 def test_two_reds_of_one_sweep_have_a_round_each_and_one_sweep_after_them():
@@ -6380,90 +6423,74 @@ def test_two_reds_of_one_sweep_have_a_round_each_and_one_sweep_after_them():
         assert state["sweep_runs"] == 2
 
 
-def test_a_red_that_is_no_reproduced_test_row_is_the_consults_as_before():
-    """A re-run that passed, that timed out or ran nothing, a kill's row, a
-    row older than re-runs, a lint, a ruled row, a shared repo, a repo that
-    does not select."""
+def test_a_red_suite_has_its_fixer_whatever_its_re_run_came_to():
+    """A re-run red again, one that passed, that timed out or ran nothing, and
+    a row older than re-runs: a pass is no measurement (slice 039), and
+    neither is any other. A row a ruling covers, a noted one and a green one
+    are no red."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp, config=SELECTING_RC)
         r = SelectingLoop(slice_dir, [], repo_root=repo)
+        taken = []
+        r._fix_sweep_red = lambda n, row, rec: taken.append(
+            row.get("rerun")) or {"as": "clean", "sweep": n}
+        r.state = {}
         row = {"repo": str(repo), "component": PROJECT, "verb": "test",
-               "outcome": "red", "rerun": {"outcome": "red"}}
-        assert r._fixer_takes(row, "red")
-        for over in ({"rerun": {"outcome": "green"}},
-                     {"rerun": {"outcome": "timeout"}},
-                     {"rerun": {"outcome": "nothing_ran"}},
-                     {"rerun": None, "killed": [{"name": "postgres"}]},
-                     {"rerun": None}, {"verb": "lint"}):
-            assert not r._fixer_takes({**row, **over}, "red"), over
-        for outcome in ("accepted", "waived", "flake", "green"):
-            assert not r._fixer_takes(row, outcome)
-        r._shared = {repo.resolve()}
-        assert not r._fixer_takes(row, "red")
-        r._shared = set()
-        (repo / ".aiworkflowrc").write_text(rc())
-        assert not r._fixer_takes(row, "red")
+               "outcome": "red"}
+        reruns = [{"outcome": "red"}, {"outcome": "green"},
+                  {"outcome": "timeout"}, {"outcome": "nothing_ran"}, None]
+        for rerun in reruns:
+            assert run_loop.red_run.course(r, 1, {**row, "rerun": rerun}) \
+                == run_loop.red_run.FIXED
+        assert taken == reruns
+        rows = [row] * 5
+        outcomes = ["accepted", "waived", "noted", "green", "red"]
+        r._ruled_rows = lambda *a: [(o, None) for o in outcomes]
+        assert len(r._sweep_reds({"results": rows})) == 1
 
 
-def test_a_flaky_red_where_the_gates_select_goes_to_the_consult_and_its_flake():
-    """The whole of the path a flake takes today: the consult's `flake`, then
-    the test-fixer inside its step, its record in `flakes`."""
+def test_a_flaky_red_has_the_same_round_and_its_fix_is_swept_again():
+    """The driver's re-run passed: the fixer has the red all the same, told
+    that the pass is no measurement, and its fix is swept as any."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, r, code = selecting_run(
-            tmp, [V["exec_done"], FLAKE, sweep_fix(), V["review_signoff"],
-                  V["test_clean"], V["doc_done"]],
+            tmp, [V["exec_done"], sweep_fix(), V["review_signoff"], *TAIL],
             suites={(PROJECT, "sweep"): [(1, [T_RACE])],
                     (PROJECT, "sweep alone"): [(0, [])]})
         assert code == 0 and not r.script
         state = load_state(slice_dir)
-        assert sweep_fixer_records(state) == []
-        assert "fixer" not in state["selection_reds"][0]
-        [rec] = state["flakes"]
-        assert rec["settled"] and rec["round"] == 1
-        prompt = fixer_prompt(r)
-        assert "judged the red a flake" in prompt
+        [rec] = sweep_fixer_records(state)
+        assert (rec["as"], rec["round"], rec["tests"]) == ("clean", 1,
+                                                           [T_RACE])
+        assert state["selection_reds"][0]["fixer"] == "clean"
+        assert rec["commits"] == reported(r.repo_root, "f1" * 20)
+        assert state["sweep_runs"] == 2 and state["generation"] == 0
+        assert not {"noted_reds", "red_phases"} & set(state)
+        assert not json.loads((slice_dir / "close-out.json").read_text())[
+            "entries"], "a settled flake asks for no card"
+        assert ("went red, and " + run_loop.SWEEP_AGAIN_PASSED + ".") \
+            in flat(fixer_prompt(r))
 
 
-def test_a_reproduced_red_where_the_gates_do_not_select_changes_nothing():
-    """The run is the one it is with the new step taken out: its dispatches
-    and their words, its log, its state, key for key."""
-    class Without(SelectingLoop):
-        def _fix_sweep_reds(self, sweep):
-            return False
-
-        def _finish_sweep_fixer(self):
-            pass
-
-    def plain(text, tmp):
-        """Without what differs between any two runs: the folder, the times,
-        what took how long, the driver's process."""
-        for pattern, name in (
-                (r"\d{4}-\d\d-\d\dT[0-9:.+-]+", "TS"),
-                (r"\d\d:\d\d:\d\d", "HMS"), (r"\b\d+s\b", "N s"),
-                (r'("(?:spent|duration|\w+_s)": )[\d.]+', r"\1N"),
-                (r"\bpid \d+", "pid N")):
-            text = re.sub(pattern, name, text.replace(tmp, "TMP"))
-        return text
-
-    runs = []
-    for loop in (SelectingLoop, Without):
-        with tempfile.TemporaryDirectory() as tmp:
-            slice_dir, r, code = listing_run(
-                tmp, [V["exec_done"], *RED_TAIL], ("app.py",), config=rc(),
-                loop=loop, suites=SWEEP_RED, tree=None)
-            assert code == 0 and not r.script
-            state = load_state(slice_dir)
-            assert state["gate_sweep"]["results"][-1]["rerun"]["outcome"] \
-                == "red"
-            assert not {"selection_reds", "test_fixer_rounds"} & set(state)
-            state = {k: v for k, v in state.items() if k != "driver"}
-            runs.append((
-                r.spawned, [(role, plain(p, tmp)) for role, p in r.prompts],
-                plain(json.dumps(state, sort_keys=True), tmp),
-                plain((slice_dir / "log.txt").read_text(), tmp)))
-    assert "test-fixer" not in [role for role, *_ in runs[0][0]]
-    for ours, without in zip(*runs, strict=True):
-        assert ours == without
+def test_a_red_where_the_gates_do_not_select_has_its_fixer_too():
+    """Every phase gate ran the whole suite there, and the red still goes to
+    the test-fixer first: told nothing of a selection, and `selection_reds`,
+    which judges the choice to select, holds nothing of it."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, r, code = listing_run(
+            tmp, [V["exec_done"], sweep_fix(), V["review_signoff"], *TAIL],
+            ("app.py",), config=rc(), loop=SelectingLoop, suites=SWEEP_RED,
+            tree=None)
+        assert code == 0 and not r.script
+        state = load_state(slice_dir)
+        assert "selection_reds" not in state
+        [rec] = sweep_fixer_records(state)
+        assert (rec["as"], rec["sweep"], rec["tests"]) == ("clean", 1,
+                                                           [T_SORT])
+        assert state["sweep_runs"] == 2
+        text = flat(fixer_prompt(r))
+        assert f"The tests that run listed as red: `{T_SORT}`. - The" in text
+        assert "phase gates" not in text
 
 
 def test_a_resume_mid_fixer_finishes_the_round_before_anything_sweeps():
@@ -6593,7 +6620,7 @@ def test_a_resume_of_a_fixer_never_dispatched_runs_its_round():
         assert r.session_resumes[0][:2] == ("test-fixer", None)
 
 
-def test_a_sweep_fixer_out_of_time_is_over_and_its_red_the_consults():
+def test_a_sweep_fixer_out_of_time_is_over_and_its_red_is_a_phases():
     """The timeout bails as any session's does, what the round left taken
     back first; the resume dispatches no second one."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -6618,60 +6645,57 @@ def test_a_sweep_fixer_out_of_time_is_over_and_its_red_the_consults():
         [rec] = sweep_fixer_records(load_state(slice_dir))
         assert (rec["as"], rec["taken_back"], rec["commits"]) \
             == ("issues", 1, [])
-        r, code = spawning_selecting(slice_dir, repo, list(RED_TAIL),
-                                     resume=True)
+        assert rec["placed"] is None, "nobody measured it"
+        r, code = spawning_selecting(
+            slice_dir, repo, [V["exec_done"], V["review_signoff"], *TAIL],
+            resume=True)
         assert code == 0 and not r.script
-        consult = next(p for role, p in r.prompts if role == "consult")
-        assert "`issues` — no verdict: test-fixer exceeded 3600s" in consult
-        assert load_state(slice_dir)["sweep_runs"] == 1
+        assert ("answered `issues`: no verdict: test-fixer exceeded 3600s"
+                in (slice_dir / "plan.md").read_text())
+        assert load_state(slice_dir)["sweep_runs"] == 2
 
 
-def test_a_red_sweep_an_older_plugin_recorded_gets_its_fixer_on_the_resume():
-    """0.10.163 was stopped in the consult on a red its sweep reproduced: the
-    resume takes that sweep's record as it stands, the fixer first."""
+def test_a_red_on_record_at_a_stop_gets_its_fixer_on_the_resume():
+    """The run is killed once the sweep's red is on record and before anything
+    took it: the resume takes that record as it stands, the fixer first."""
     with tempfile.TemporaryDirectory() as tmp:
-        def killed(loop):
-            raise KeyboardInterrupt
-
-        class Older(SelectingLoop):
-            def _fix_sweep_reds(self, sweep):
-                return False
-
         slice_dir, repo = make_slice(tmp, config=SELECTING_RC)
         with tree_is(TREE), contextlib.redirect_stderr(io.StringIO()):
-            r = Older(slice_dir, [V["exec_done"],
-                                  (*V["consult_complete"], killed)],
-                      repo_root=repo, suites=SWEEP_RED)
+            r = SelectingLoop(slice_dir, [V["exec_done"]],
+                              repo_root=repo, suites=SWEEP_RED)
+
+            def killed(sweep):
+                raise KeyboardInterrupt
+
+            r._sweep_reds = killed
             assert run_to_exit(r) == 130
-            assert [d["role"] for d in load_state(slice_dir)[
-                "base_dispatches"]] == ["consult"]
+            assert "base_dispatches" not in load_state(slice_dir)
             r = SelectingLoop(slice_dir, [sweep_fix(), V["review_signoff"],
                                           *TAIL], repo_root=repo, resume=True)
             assert run_to_exit(r) == 0 and not r.script
         state = load_state(slice_dir)
         assert state["sweep_runs"] == 2
         assert [(d["role"], d["round"]) for d in state["base_dispatches"]] \
-            == [("consult", 1), ("test-fixer", 1), ("consult", 2),
-                ("test-agent", 1)]
+            == [("test-fixer", 1), ("test-agent", 1)]
 
 
-def test_a_flakes_interrupted_session_is_never_the_sweep_fixers():
-    """The two fixers share a role: a reattach a flake's round left, whose
-    consult's answer the plan has outrun, is dropped before a new round."""
+def test_another_reds_interrupted_session_is_never_this_ones():
+    """Every sweep fixer has the one role: a reattach the round on another
+    red left, which the run has gone past, is dropped before a new round."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, r, code = selecting_run(
             tmp, [V["exec_done"], sweep_fix(), V["review_signoff"], *TAIL],
             suites=SWEEP_RED, setup=lambda lp: setattr(lp, "_reattach", {
                 "role": "test-fixer", "phase": None, "round": 7,
-                "session": "sess-flake", "verdict_path": "/elsewhere.json"}))
+                "session": "sess-other", "verdict_path": "/elsewhere.json"}))
         assert code == 0
         fixer = next(s for s in r.spawned if s[0] == "test-fixer")
         assert fixer[4] is None, "a session of its own"
 
 
 def test_the_sweep_fixers_commits_are_the_doc_diffs_and_none_taken_back():
-    """In dispatch order, between the consults it ran between, by the sha it
-    reported; one the driver took back is credited nothing."""
+    """In dispatch order, before the test round that followed it, by the sha
+    it reported; one the driver took back is credited nothing."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp, phases=[("1", "One", PROJECT, True)])
         doc_phase_resume(slice_dir, repo,
@@ -6680,9 +6704,10 @@ def test_the_sweep_fixers_commits_are_the_doc_diffs_and_none_taken_back():
             {"role": "test-fixer", "round": 1, "sweep": 1, "as": "clean",
              "repo": str(repo), "component": PROJECT,
              "commits": reported(repo, SHA_A)},
-            {"role": "consult", "round": 1, "commits": reported(repo, SHA_B)},
             {"role": "test-fixer", "round": 2, "sweep": 2, "as": "issues",
-             "repo": str(repo), "component": "other", "commits": []}])
+             "repo": str(repo), "component": "other", "commits": []},
+            {"role": "test-agent", "round": 1,
+             "commits": reported(repo, SHA_B)}])
         r = ScriptedLoop(slice_dir, [V["doc_done"]], resume=True,
                          repo_root=repo)
         g = r.fake_git
@@ -6696,7 +6721,7 @@ def test_the_sweep_fixers_commits_are_the_doc_diffs_and_none_taken_back():
             repo,
             (SHA_A, "the test-fixer on a sweep's red (r1)", stat,
              one_line_diff("fix.py")),
-            (SHA_B, "the completion consult (consult 1)", stat,
+            (SHA_B, "the test agent (test phase r1)", stat,
              one_line_diff("c.py"))))
         prompt = next(p for role, p in r.prompts if role == "doc-writer")
         assert f"; test-fixer r1 {SHA_A[:12]}: {LEDGER_SUMMARY}; " in prompt
@@ -6823,11 +6848,10 @@ def test_review_issues_round1_appends_a_fix_phase_and_reviews_it():
             == [(None, 1, 1), (None, 2, 2)]
         log = (slice_dir / "log.txt").read_text()
         assert "appended fix phase(s) P2 to the plan" in log
-        # the slice review sits between the sweep and the consult
+        # the cycle runs out before the test phase
         order = [role for role, *_ in r.spawned]
         assert order == ["code-writer", "code-reviewer", "code-writer",
-                         "code-reviewer", "consult", "test-agent",
-                         "doc-writer"]
+                         "code-reviewer", "test-agent", "doc-writer"]
 
 
 def test_findings_across_two_targets_get_a_fix_phase_each():
@@ -6996,8 +7020,8 @@ def test_review_question_ask_offers_the_three_courses():
                  "round 4: a finding that still clears the bar there asks "
                  "you again."},
         {"label": "Go on",
-         "line": "The slice goes on to its completion check with the "
-                 "findings as they stand, recorded in the close-out report."},
+         "line": "The slice goes on with the findings as they stand, "
+                 "recorded in the close-out report."},
         {"label": "Stop the slice", "line": "The run stays stopped here."}]
     assert run_loop.asks.entry_problems(dict(ask, id="1")) == []
     # a critical before the last round goes on by the loop's own rule
@@ -7209,9 +7233,9 @@ def test_a_round_whose_findings_clear_no_bar_passes_with_them_recorded():
         state = load_state(slice_dir)
         assert sorted(state["phases"]) == ["1", "2"]
         assert state["review"]["round"] == 0
-        # no session decided it: the one consult is the completion check's
-        assert [p for role, p in r.prompts if role == "consult"
-                and "Review round" in p] == []
+        # no session decided it
+        assert [role for role, *_ in r.spawned][3:] == [
+            "code-reviewer", "test-agent", "doc-writer"]
         report = entries_in_full(slice_dir)
         assert ("### E1 — The slice goes on with slice review 2's findings "
                 "unresolved") in report
@@ -7492,14 +7516,14 @@ def test_a_proceed_ruling_names_a_slice_review():
 
 
 def test_work_landed_after_a_cycle_closed_gets_a_cycle_of_its_own():
-    """A phase the consult appends after the review passed is read by a
-    review of its own at the next tail, from round 1, before the consult
+    """A phase the test round appends after the review passed is read by a
+    review of its own at the next tail, from round 1, before the test phase
     runs again; the review before it is context."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         script = [V["exec_done"], V["review_signoff"],
-                  ("consult", {"outcome": "appended", "summary": "owed",
-                               "why": "R2 is owed"},
+                  ("test-agent", {"outcome": "findings", "summary": "owed",
+                                  "why": "R2 is owed"},
                    append_phase("2", "Owed work")),
                   V["exec_done"], V["review_issues"], V["exec_done"],
                   V["review_signoff"], *TAIL]
@@ -7518,23 +7542,24 @@ def test_work_landed_after_a_cycle_closed_gets_a_cycle_of_its_own():
         assert run_loop.reviewer_round_line(2) in flat(reviews_of(r)[2])
 
 
-def test_a_red_sweep_goes_to_the_consult_before_the_review():
-    """A red no ruling covers is the consult's to route first; the review
-    runs once a `complete` stands on the plan as it is."""
+def test_the_slice_review_waits_for_a_full_run_that_holds_no_red():
+    """A red is routed first: the test-fixer's round, then the red phase that
+    round's hand-back becomes. The review starts on the green run after it,
+    and reads that phase with the rest."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
-        r = ScriptedLoop(slice_dir, [V["exec_done"], V["consult_complete"],
-                                     V["review_signoff"], V["test_clean"],
-                                     V["doc_done"]],
-                         repo_root=repo, sweep_reds={(PROJECT, "test")})
+        r = ScriptedLoop(
+            slice_dir, [V["exec_done"], FIXER_IN_SLICE,
+                        (*V["exec_done"], mends()), V["review_signoff"],
+                        *TAIL],
+            repo_root=repo, sweep_reds={(PROJECT, "test")})
         assert run_to_exit(r) == 0 and not r.script
-        assert [role for role, *_ in r.spawned][:3] == [
-            "code-writer", "consult", "code-reviewer"]
-        log = (slice_dir / "log.txt").read_text()
-        assert ("the slice review waits — the sweep is RED, and the "
-                "completion consult routes a red first") in log
-        prompt = reviews_of(r)[0]
-        assert "RED" in prompt
+        assert [role for role, *_ in r.spawned][:4] == [
+            "code-writer", "test-fixer", "code-writer", "code-reviewer"]
+        [prompt] = reviews_of(r)
+        assert "RED" not in prompt and f"{PROJECT} test → GREEN" in prompt
+        assert "shipped: P1 and P2 in `app`." in flat(prompt)
+        assert load_state(slice_dir)["review"]["reviewed"] == ["1", "2"]
 
 
 def unresolved_event(slice_dir):
@@ -7657,7 +7682,6 @@ def test_finding_telemetry_persists_to_history():
             ("code-writer",
              {"outcome": "done", "summary": "refuted",
               "refuted": [{"id": "F1", "evidence": "cannot fail"}]}),
-            ("consult", {"outcome": "complete", "summary": "done"}),
             ("test-agent", {"outcome": "clean", "summary": "ok"}),
             ("doc-writer", {"outcome": "done", "summary": "docs"}),
         ]
@@ -7723,7 +7747,15 @@ def swept(tmp, suites, landed=True, components=None, loop=SelectingLoop,
 
 
 def sweep_block_of(r, sweep):
-    return r._sweep_block(sweep, "GREEN-STANCE", "RED-STANCE")
+    """The sweep as the review's and the test phase's dispatches carry it."""
+    return r._sweep_block(sweep, "GREEN-STANCE")
+
+
+def red_facts_of(r, sweep, component=PROJECT):
+    """What a red phase, the operator's question and a noted red's close-out
+    entry say of a red row: (the lines of its runs' files, the driver's
+    measurement)."""
+    return r._red_facts(sweep_row(sweep, component))
 
 
 def sweep_base_tree(loop):
@@ -7784,7 +7816,7 @@ def test_a_red_suite_of_the_sweep_runs_its_failing_tests_alone():
             in base_log.read_text()
         # no green of the suite: another sweep of the tree runs it whole
         assert {g["verb"] for g in r.state["gate_greens"]} == {"lint", "build"}
-        # what the operator, the log and a dispatch read
+        # what the operator, the log and whoever has the red read
         assert f"RED (repo/{PROJECT} test (reproduced, 1 of 1 failing tests " \
                "alone))" in out
         log = (slice_dir / "log.txt").read_text()
@@ -7793,19 +7825,21 @@ def test_a_red_suite_of_the_sweep_runs_its_failing_tests_alone():
         assert (f"[sweep] repo/{PROJECT} test → RED ({SWEEP_RED_MARK}) after "
                 "its re-run (") in log
         assert "whole suite runs again" not in log
-        block = sweep_block_of(r, sweep)
-        assert (f"  - {PROJECT} test → RED ({SWEEP_RED_MARK}) — {row['log']}\n"
-                f"    - re-run, the failing tests alone, as listed in {listed}"
-                f": {tree_log}\n"
-                "    - the same tests on the commit before the slice, base123: "
-                f"{base_log}\n"
-                f"    - the tests: `{T_SORT}` red on the tree and green on "
-                "that commit: the slice's red (a test the slice added has no "
-                "run there to compare, and is the slice's by that alone)\n"
-                ) in block
-        assert run_loop.SWEEP_LISTED_NOTE in block
-        assert run_loop.SWEEP_OLDER_NOTE not in block
-        assert r._flake_rows(sweep) == [row], "`flake` offered as before"
+        evidence, measured = red_facts_of(r, sweep)
+        assert evidence == [
+            f"- the sweep's run: {row['log']}",
+            f"- the tests it listed as red: {listed}",
+            f"- its re-run ({SWEEP_RED_MARK}): {tree_log}, its reds in "
+            f"{tree_list}",
+            "- the same tests on the commit before the slice, base123: "
+            f"{base_log}, its reds in {base_list}"]
+        assert measured == (
+            f"`{APP_TEST}` went red in the sweep on 1 test, which the driver "
+            "ran again alone on the same tree and on base123, the commit "
+            f"before the slice: `{T_SORT}` red on the tree and green on that "
+            "commit: the slice's red (a test the slice added has no run there "
+            "to compare, and is the slice's by that alone).")
+        assert run_loop.red_run.placed_by_driver(row) == "in_slice"
 
 
 def test_a_red_no_test_shows_alone_has_the_whole_suites_re_run():
@@ -7820,7 +7854,6 @@ def test_a_red_no_test_shows_alone_has_the_whole_suites_re_run():
 
     flaky, reproduced = ("flaky: passed on re-run",
                          "reproduced in the whole suite")
-    both = "    - the whole suite's two runs: "
     for again, outcome, reds, mark, short, runs in (
             ((0, []), "green", [], flaky, "flaky", None),
             ((0, None), "green", None, flaky, "flaky", None),
@@ -7866,17 +7899,21 @@ def test_a_red_no_test_shows_alone_has_the_whole_suites_re_run():
                            "placed": "suite_only"}
                           for name in (T_RACE, T_SORT)],
                 "alone": {"log": str(alone), "duration_s": 0}}
-            block = sweep_block_of(r, sweep)
-            assert (f"  - {PROJECT} test → RED ({mark}; the failing tests "
-                    f"alone: 0 of 2 red again) — {row['log']}\n"
-                    f"    - re-run, the whole suite: {whole}\n"
-                    "    - re-run, the failing tests alone, as listed in "
-                    f"{listed}: {alone}\n"
-                    f"    - the tests: `{T_RACE}`, `{T_SORT}` green alone\n"
-                    + (f"{both}{runs}\n" if runs else "")) in block, mark
-            assert (both in block) is bool(runs)
-            assert run_loop.SWEEP_LISTED_NOTE in block
-            assert run_loop.SWEEP_OLDER_NOTE not in block
+            evidence, measured = red_facts_of(r, sweep)
+            assert evidence == [
+                f"- the sweep's run: {row['log']}",
+                f"- the tests it listed as red: {listed}",
+                f"- those tests alone, none red again: {alone}",
+                f"- its re-run ({mark}; the failing tests alone: 0 of 2 red "
+                f"again): {whole}"
+                + (f", its reds in {again_list}" if reds else "")], mark
+            came_to = {"green": "GREEN", "red": "RED",
+                       "timeout": "timed out"}[outcome]
+            assert measured == (
+                f"`{APP_TEST}` went red in the sweep on 2 tests, which the "
+                f"driver ran again alone on the same tree: `{T_RACE}`, "
+                f"`{T_SORT}` green alone. The whole suite then ran again: "
+                f"{came_to}" + (f", {runs}" if runs else "") + "."), mark
             assert (f"(repo/{PROJECT} test ({short}, 0 of 2 failing tests "
                     "alone))") in out
             log = (slice_dir / "log.txt").read_text()
@@ -7886,8 +7923,8 @@ def test_a_red_no_test_shows_alone_has_the_whole_suites_re_run():
             assert (f"[sweep] repo/{PROJECT} test → RED ({mark}; the failing "
                     "tests alone: 0 of 2 red again) after its re-run (") in log
             # what the whole re-run came to is what everything after reads
-            assert r._flake_rows(sweep) == [row]
-            assert r._fixer_takes(row, "red") is (outcome == "red")
+            assert run_loop.red_run.passed_again(row) is (outcome == "green")
+            assert run_loop.red_run.placed_by_driver(row) is None
             assert r.state["selection_reds"][0]["rerun"] == outcome
             # the tests' green is not the suite's: no gate may take it
             assert {g["verb"] for g in r.state["gate_greens"]} == {"lint",
@@ -7905,8 +7942,8 @@ def test_a_red_no_test_shows_alone_has_the_whole_suites_re_run():
 
 
 def test_a_red_of_the_whole_suite_alone_goes_to_the_test_fixer_first():
-    """Reproduced by the whole re-run, in a repo whose gates select: the
-    fixer before any consult, told that the tests pass alone."""
+    """Reproduced by the whole re-run: the fixer is told that the tests pass
+    alone."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, r, code = selecting_run(
             tmp, [V["exec_done"], sweep_fix(), V["review_signoff"], *TAIL],
@@ -7982,11 +8019,9 @@ def test_a_list_the_sweep_cannot_run_alone_takes_the_whole_re_run():
                 assert row["rerun"] == {
                     "outcome": "red" if rc_ else "green", "duration_s": 0,
                     "log": str(log_path), "reds": None, "artifacts": []}, why
-                block = sweep_block_of(r, sweep)
-                assert "two runs: " not in block
-                assert (f"  - {PROJECT} test → RED ({mark}) — {row['log']}\n"
-                        f"    - re-run: {log_path}\n") in block
-                assert run_loop.SWEEP_LISTED_NOTE not in block
+                assert red_facts_of(r, sweep) == ([
+                    f"- the sweep's run: {row['log']}",
+                    f"- its re-run ({mark}): {log_path}"], ""), why
                 log = (slice_dir / "log.txt").read_text()
                 said = f"[sweep] repo/{PROJECT} test: its whole suite runs " \
                        "again: "
@@ -8003,9 +8038,9 @@ def test_a_list_the_sweep_cannot_run_alone_takes_the_whole_re_run():
 
 def test_the_whole_re_runs_reds_are_held_against_the_first_runs():
     """Where no list ran alone and both whole runs listed theirs: the mark,
-    the lines and the fixers say which were red again and which are new, the
-    first tests of a suite broken wholesale by name and the rest by their
-    number, and no test is said to pass alone."""
+    the measurement and the fixer's dispatch say which were red again and
+    which are new, the first tests of a suite broken wholesale by name and the
+    rest by their number, and no test is said to pass alone."""
     cap = run_loop.RERUN_TESTS_CAP
     many = [f"t{n:02}" for n in range(cap + 3)]
     named = ", ".join(f"`{name}`" for name in many[:cap])
@@ -8027,29 +8062,25 @@ def test_the_whole_re_runs_reds_are_held_against_the_first_runs():
             assert (row["rerun"]["first"], row["rerun"]["reds"]) == (first,
                                                                      reds)
             assert "tests" not in row["rerun"] and "list" not in row["rerun"]
-            block = sweep_block_of(r, sweep)
-            assert (f"  - {PROJECT} test → RED (reproduced, {mark}) — "
-                    f"{row['log']}\n    - re-run: {row['rerun']['log']}\n"
-                    f"    - the whole suite's two runs: {runs}\n") in block
-            assert run_loop.SWEEP_LISTED_NOTE not in block
             out_dir = slice_dir / "sweeps" / "r1"
             listed, again = (
                 out_dir / f"repo_{PROJECT}_test{of}_{PROJECT}_failed-tests.txt"
                 for of in ("", "_rerun"))
-            evidence = "\n".join(r._flake_evidence(row))
-            assert (f"- the tests it listed as red: {listed}\n" in evidence) \
-                is bool(first)
-            assert f"{row['rerun']['log']}, its reds in {again}" in evidence
+            said = (f"`{APP_TEST}` went red in the sweep {went}. The whole "
+                    f"suite then ran again: RED, {runs}.")
+            assert red_facts_of(r, sweep) == ([
+                f"- the sweep's run: {row['log']}",
+                *([f"- the tests it listed as red: {listed}"] if first
+                  else []),
+                f"- its re-run (reproduced, {mark}): {row['rerun']['log']}, "
+                f"its reds in {again}"], said)
         with tempfile.TemporaryDirectory() as tmp:
-            prompts, _ = sweep_fixer_prompts(tmp, {"rerun": row["rerun"]})
-            for prompt in prompts:
-                assert flat(
-                    f"- The driver's measurement: `{APP_TEST}` went red in "
-                    f"the sweep {went}. The whole suite then ran again: RED, "
-                    f"{runs}. " + run_loop.SWEEP_NOT_PLACED.format(
-                        tests="them")) in prompt
-                assert "Passing alone" not in prompt
-                assert "DEV_RERUN_TESTS" not in prompt
+            prompt, _ = told_of_a_sweep_row(tmp, {"rerun": row["rerun"]})
+            assert flat(f"- The driver's measurement: {said} "
+                        + run_loop.SWEEP_NOT_PLACED.format(tests="them")) \
+                in prompt
+            assert "Passing alone" not in prompt
+            assert "DEV_RERUN_TESTS" not in prompt
 
 
 def test_a_sweeps_red_the_base_cannot_place_stands_as_the_tree_said():
@@ -8079,11 +8110,15 @@ def test_a_sweeps_red_the_base_cannot_place_stands_as_the_tree_said():
             assert rerun["outcome"] == "red" and "base" not in rerun
             assert rerun["tests"] == [{"test": T_SORT, "tree": "red"},
                                       {"test": T_RACE, "tree": "green"}]
-            block = sweep_block_of(r, sweep)
-            assert (f"{PROJECT} test → RED (reproduced, the failing tests "
-                    "alone: 1 of 2 red again) — ") in block
-            assert (f"    - the tests: `{T_SORT}` red again; `{T_RACE}` green "
-                    "alone\n") in block
+            assert run_loop.red_run.placed_by_driver(
+                sweep_row(sweep, PROJECT)) is None
+            evidence, measured = red_facts_of(r, sweep)
+            assert evidence[2].startswith(
+                "- its re-run (reproduced, the failing tests alone: 1 of 2 "
+                "red again): ")
+            assert measured.endswith(
+                " which the driver ran again alone on the same tree: "
+                f"`{T_SORT}` red again; `{T_RACE}` green alone.")
             log = (slice_dir / "log.txt").read_text()
             said = (f"[sweep] repo/{PROJECT} test: its red not placed: its "
                     "failing tests alone on the commit before the slice ")
@@ -8093,54 +8128,53 @@ def test_a_sweeps_red_the_base_cannot_place_stands_as_the_tree_said():
             assert not r.fake_git.worktrees
 
 
-def test_the_sweeps_reds_are_placed_each_and_the_consult_told_of_an_older_one():
+def test_the_sweeps_reds_are_placed_each_by_its_own_two_runs():
     """Each test by its two runs, whichever way the command's exit codes
-    went; the stance says a red is older than the slice only where every one
-    of its tests is."""
+    went; the row is older than the slice only where every one of its tests
+    is, and the slice's where one is."""
     order = [T_OLD, T_SORT, T_RACE]
     with tempfile.TemporaryDirectory() as tmp:
         # red by the list, the command green: a test that passed on a retry
         _, r, sweep, _ = swept(tmp, suite_steps(
             (1, order), alone=[(0, [T_SORT, T_OLD])], base=[(0, [T_OLD])]))
-        rerun = sweep_row(sweep, PROJECT)["rerun"]
-        assert rerun["outcome"] == "red"
+        row = sweep_row(sweep, PROJECT)
+        assert row["rerun"]["outcome"] == "red"
         assert [(x["test"], x["tree"], x["base"], x["placed"])
-                for x in rerun["tests"]] == [
+                for x in row["rerun"]["tests"]] == [
             (T_OLD, "red", "red", "older"), (T_SORT, "red", "green", "phase"),
             (T_RACE, "green", "green", "suite_only")]
-        block = sweep_block_of(r, sweep)
-        assert ("RED (reproduced, the failing tests alone: 2 of 3 red again; "
+        assert run_loop.red_run.placed_by_driver(row) == "in_slice"
+        evidence, measured = red_facts_of(r, sweep)
+        assert ("(reproduced, the failing tests alone: 2 of 3 red again; "
                 "1 the slice's, 1 red only in the whole suite, 1 older than "
-                "the slice) — ") in block
-        assert (f"    - the tests: `{T_SORT}` red on the tree and green on "
-                "that commit: the slice's red (a test the slice added has no "
-                "run there to compare, and is the slice's by that alone); "
-                f"`{T_RACE}` red in neither: red only in the whole suite, "
-                "which a pass alone does not make green; "
-                f"`{T_OLD}` red on that commit: older than the slice by this "
-                "measurement\n") in block
-        assert run_loop.SWEEP_OLDER_NOTE not in block
+                "the slice): ") in evidence[2]
+        assert measured.endswith(
+            f": `{T_SORT}` red on the tree and green on that commit: the "
+            "slice's red (a test the slice added has no run there to compare, "
+            "and is the slice's by that alone); "
+            f"`{T_RACE}` red in neither: red only in the whole suite, which a "
+            "pass alone does not make green; "
+            f"`{T_OLD}` red on that commit: older than the slice by this "
+            "measurement.")
     for alone in ([T_OLD, T_RACE], [T_RACE]):
         with tempfile.TemporaryDirectory() as tmp:
             _, r, sweep, _ = swept(tmp, suite_steps(
                 (1, [T_OLD, T_RACE]), alone=[(1, alone)],
                 base=[(1, [T_RACE, T_OLD])]))
-            block = sweep_block_of(r, sweep)
-            assert (f"the failing tests alone: {len(alone)} of 2 red again; 2 "
-                    "older than the slice) — ") in block
-            assert block.endswith(run_loop.SWEEP_LISTED_NOTE + "\n\n"
-                                  + run_loop.SWEEP_OLDER_NOTE)
-            # under a ruling the row is no red of the consult's
             row = sweep_row(sweep, PROJECT)
+            assert run_loop.red_run.placed_by_driver(row) == "before_slice"
+            mark = (f"the failing tests alone: {len(alone)} of 2 red again; 2 "
+                    "older than the slice)")
+            assert mark in red_facts_of(r, sweep)[0][2]
+            # under a ruling the row is no red, and reads as it was measured
             r._ruled_rows = lambda results, commits=None, row=row: [
                 ("accepted" if x is row else "green",
                  types.SimpleNamespace(why="w") if x is row else None)
                 for x in results]
             r._report_ruling = lambda ruling, where: None
             block = sweep_block_of(r, sweep)
-            assert "older than the slice), accepted by ruling (w) — " in block
-            assert run_loop.SWEEP_OLDER_NOTE not in block
-            assert run_loop.SWEEP_LISTED_NOTE not in block
+            assert f"{mark}, accepted by ruling (w) — " in block
+            assert "GREEN-STANCE" in block
 
 
 def test_the_sweeps_failing_tests_alone_keep_what_they_left():
@@ -8183,24 +8217,19 @@ def test_the_sweeps_failing_tests_alone_keep_what_they_left():
             == "the suite again"
 
 
-def sweep_fixer_prompts(tmp, row):
-    """What the two test-fixers on sweep row `row` are told, flat: the one
-    before a consult, and the one on a consult's `flake`."""
+def told_of_a_sweep_row(tmp, row):
+    """What the test-fixer on sweep row `row` is told, flat, and the repo."""
     slice_dir, repo = make_slice(tmp, config=SELECTING_RC)
     row = {"repo": str(repo), "component": PROJECT, "verb": "test",
            "outcome": "red", "log": "/s/t.log", **row}
     r = SelectingLoop(slice_dir, [], repo_root=repo)
     r.state = {"phases": {"1": {"status": "merged", "target": PROJECT,
                                 **landed_in(repo, "base123", "abc123")}}}
-    prompts = [r._sweep_fixer_prompt(1, 1, row, "main", {"tests": [T_SORT]},
-                                     Path(tmp) / "v.json")]
-    r._spawn = lambda role, prompt, *a, **kw: (prompts.append(prompt),
-                                               ({"outcome": "issues"}, None))[1]
-    r._test_fixer_round(row, 2, "a race")
-    return [flat(p) for p in prompts], repo
+    return flat(r._sweep_fixer_prompt(row, "main", None, [T_SORT], 1,
+                                      Path(tmp) / "v.json")), repo
 
 
-def test_both_sweep_fixers_are_told_what_the_driver_ran_alone():
+def test_the_sweeps_fixer_is_told_what_the_driver_ran_alone():
     """Where each test's red belongs, or that nothing placed it; how to run a
     list of their own; the runs' logs and lists."""
     base = {"sha": "base123", "log": "/s/t_rerun_base.log", "duration_s": 3}
@@ -8218,35 +8247,33 @@ def test_both_sweep_fixers_are_told_what_the_driver_ran_alone():
              f"`{T_SORT}` red again; `{T_RACE}` green alone. "
              + run_loop.SWEEP_NOT_PLACED.format(tests="them"))):
         with tempfile.TemporaryDirectory() as tmp:
-            prompts, repo = sweep_fixer_prompts(tmp, {"rerun": {
+            prompt, repo = told_of_a_sweep_row(tmp, {"rerun": {
                 "outcome": "red", "log": "/s/t_rerun_tree.log",
                 "duration_s": 3, "artifacts": [], "list": "/s/list.txt",
                 "tests": tests, **extra}})
-            for prompt in prompts:
-                assert (f" - The driver's measurement: `{APP_TEST}` went red "
-                        f"in the sweep on {flat(said)} - "
-                        "`DEV_RERUN_TESTS=<file> "
-                        f"{APP_TEST}`, run from {repo}, runs only the tests "
-                        "named in `<file>`, repeated on one process. The "
-                        "driver's own list is /s/list.txt. A list of yours is "
-                        "written the same way: one name a line, as that file "
-                        "has them. ") in prompt
-                assert "- the tests it listed as red: /s/list.txt " in prompt
-                assert (f"/s/t_rerun_tree.log, its reds in /s/t_rerun_tree_"
-                        f"{PROJECT}_failed-tests.txt") in prompt
-                assert ("- the same tests on the commit before the slice, "
-                        "base123: /s/t_rerun_base.log, its reds in "
-                        f"/s/t_rerun_base_{PROJECT}_failed-tests.txt"
-                        in prompt) is bool(extra)
-            assert "when the driver ran its failing tests alone once more" \
-                in prompts[0]
+            assert (f" - The driver's measurement: `{APP_TEST}` went red "
+                    f"in the sweep on {flat(said)} - "
+                    "`DEV_RERUN_TESTS=<file> "
+                    f"{APP_TEST}`, run from {repo}, runs only the tests "
+                    "named in `<file>`, repeated on one process. The "
+                    "driver's own list is /s/list.txt. A list of yours is "
+                    "written the same way: one name a line, as that file "
+                    "has them. ") in prompt
+            assert "- the tests it listed as red: /s/list.txt " in prompt
+            assert (f"/s/t_rerun_tree.log, its reds in /s/t_rerun_tree_"
+                    f"{PROJECT}_failed-tests.txt") in prompt
+            assert ("- the same tests on the commit before the slice, "
+                    "base123: /s/t_rerun_base.log, its reds in "
+                    f"/s/t_rerun_base_{PROJECT}_failed-tests.txt"
+                    in prompt) is bool(extra)
+            assert f"went red, and {run_loop.SWEEP_AGAIN_LISTED}. " in prompt
 
 
-def test_both_sweep_fixers_are_told_what_the_suite_did_after_its_tests_passed():
+def test_the_sweeps_fixer_is_told_what_the_suite_did_after_its_tests_passed():
     """The whole re-run after a list with no red: only a test red in both
     whole runs passes alone and fails in the suite; the others, and all where
-    the re-run says nothing of them, nothing placed. The list is theirs to
-    run either way."""
+    the re-run says nothing of them, nothing placed. The list is the fixer's
+    to run either way, and what the re-run itself came to opens it."""
     tests = [{"test": name, "tree": "green", "placed": "suite_only"}
              for name in (T_SORT, T_OLD)]
     none = run_loop.SWEEP_NOT_PLACED.format(tests="them")
@@ -8273,54 +8300,53 @@ def test_both_sweep_fixers_are_told_what_the_suite_did_after_its_tests_passed():
                 "reds": reds, "artifacts": [], "list": "/s/list.txt",
                 "tests": tests,
                 "alone": {"log": "/s/t_rerun_tree.log", "duration_s": 1}}}
-            prompts, repo = sweep_fixer_prompts(tmp, row)
+            prompt, repo = told_of_a_sweep_row(tmp, row)
             again = (f", its reds in /s/t_rerun_{PROJECT}_failed-tests.txt"
                      if reds else "")
-            for prompt in prompts:
-                assert (" - the sweep's run: /s/t.log - the tests it listed "
-                        "as red: /s/list.txt - those tests alone, none red "
-                        "again: /s/t_rerun_tree.log - its re-run "
-                        f"({run_loop.rerun_mark(row)}): /s/t_rerun.log{again}"
-                        f" - The driver's measurement: `{APP_TEST}` went red "
-                        "in the sweep on 2 tests, which the driver ran again "
-                        f"alone on the same tree: `{T_SORT}`, `{T_OLD}` green "
-                        f"alone. The whole suite then ran again: {said} - "
-                        f"`DEV_RERUN_TESTS=<file> {APP_TEST}`, run from {repo}"
-                        ", runs only") in prompt, (outcome, reds)
-                assert "The driver's own list is /s/list.txt." in prompt
-            assert "when the driver ran it once more on the same tree" \
-                in prompts[0]
+            assert (" - the sweep's run: /s/t.log - the tests it listed "
+                    "as red: /s/list.txt - those tests alone, none red "
+                    "again: /s/t_rerun_tree.log - its re-run "
+                    f"({run_loop.rerun_mark(row)}): /s/t_rerun.log{again}"
+                    f" - The driver's measurement: `{APP_TEST}` went red "
+                    "in the sweep on 2 tests, which the driver ran again "
+                    f"alone on the same tree: `{T_SORT}`, `{T_OLD}` green "
+                    f"alone. The whole suite then ran again: {said} - "
+                    f"`DEV_RERUN_TESTS=<file> {APP_TEST}`, run from {repo}"
+                    ", runs only") in prompt, (outcome, reds)
+            assert "The driver's own list is /s/list.txt." in prompt
+            opens = {"red": run_loop.SWEEP_AGAIN_WHOLE,
+                     "green": run_loop.SWEEP_AGAIN_PASSED,
+                     "timeout": run_loop.SWEEP_AGAIN_UNREAD.format(
+                         mark=run_loop.rerun_mark(row))}[outcome]
+            assert f"went red, and {opens}. " in prompt
 
 
 def test_a_whole_re_runs_row_reads_as_it_did_before_the_lists():
     """A row a run on 0.10.164 recorded, and one whose suite lists nothing: in
-    the marks, the block and both fixers' prompts a re-run is the suite's."""
+    the marks, the fixer's prompt and what the red's record says a re-run is
+    the suite's."""
     row = {"rerun": {"outcome": "red", "log": "/s/t_rerun.log",
                      "duration_s": 3, "artifacts": ["/s/kept"]}}
     assert run_loop.rerun_mark(row) == "reproduced"
     assert run_loop.rerun_mark(row, short=True) == "reproduced"
-    assert not run_loop.older_red(row) and not run_loop.older_red({})
+    assert run_loop.red_run.placed_by_driver(row) is None
+    evidence = ["- the sweep's run: /s/t.log",
+                "- its re-run (reproduced): /s/t_rerun.log",
+                "- copied: /s/kept"]
     with tempfile.TemporaryDirectory() as tmp:
-        (first, flake), repo = sweep_fixer_prompts(tmp, row)
-        evidence = ("- the sweep's run: /s/t.log {0}- its re-run "
-                    "(reproduced): /s/t_rerun.log {0}- copied: /s/kept")
-        assert ("red again when the driver ran it once more on the same tree. "
-                "What the two runs left, copied before anything else ran: "
-                f"{evidence.format('')} - The tests the sweep's run listed as "
-                f"red: `{T_SORT}`.") in first
-        assert ("What its runs left, copied before anything else ran: "
-                f"{evidence.format('')} Measure before you edit") in flake
-        for prompt in (first, flake):
-            assert "The driver's measurement" not in prompt
-            assert "DEV_RERUN_TESTS" not in prompt
+        prompt, repo = told_of_a_sweep_row(tmp, row)
+        assert (f"went red, and {run_loop.SWEEP_AGAIN_WHOLE}. What the runs "
+                "left, copied before anything else ran: "
+                f"{' '.join(evidence)} - The tests that run listed as red: "
+                f"`{T_SORT}`.") in prompt
+        assert "The driver's measurement" not in prompt
+        assert "DEV_RERUN_TESTS" not in prompt
         r = SweepRunLoop(slice_dir := Path(tmp) / "specs" / "slices"
                          / "074_test_slice", [], repo_root=repo)
         assert slice_dir.is_dir()
-        kept = r._kept_lines({"repo": str(repo), "component": PROJECT,
-                              "verb": "test", "outcome": "red",
-                              "log": "/s/t.log", **row})
-        assert kept == ["    - re-run: /s/t_rerun.log",
-                        "    - copied: /s/kept"]
+        assert r._red_facts({"repo": str(repo), "component": PROJECT,
+                             "verb": "test", "outcome": "red",
+                             "log": "/s/t.log", **row}) == (evidence, "")
 
 
 def test_a_resume_takes_a_whole_re_run_an_older_plugin_recorded():
@@ -8336,7 +8362,7 @@ def test_a_resume_takes_a_whole_re_run_an_older_plugin_recorded():
                               suites=suite_steps((1, [T_SORT]),
                                                  alone=[(1, None)],
                                                  again=[(1, None)]))
-            r._fix_sweep_reds = killed
+            r._sweep_reds = killed
             assert run_to_exit(r) == 130
             state = load_state(slice_dir)
             rerun = sweep_row(state["gate_sweep"], PROJECT)["rerun"]
@@ -8472,7 +8498,6 @@ def test_every_dispatch_carries_the_report_path():
         assert all(pointer in p for p in by_role["code-reviewer"])
         assert all(pointer in p for p in by_role["test-agent"])
         assert all(pointer in p for p in by_role["doc-writer"])
-        assert all(pointer in p for p in by_role["consult"])
         # …and the tool, in the one dispatch line — the installed
         # close_out.py by absolute path, in the invocation and in the
         # pointer to its labels, the ban on hand edits, and `append`'s
@@ -8519,7 +8544,7 @@ def test_report_is_rendered_before_the_doc_phase_and_at_completion():
             loop.slice_dir / "close-out-record.md").read_text()
 
     script = [
-        V["exec_done"], V["review_signoff"], V["consult_complete"],
+        V["exec_done"], V["review_signoff"],
         ("test-agent", {"outcome": "clean", "summary": "ok"}, plant_entries),
         ("doc-writer", {"outcome": "done", "summary": "docs"}, snapshot),
     ]
@@ -8568,10 +8593,10 @@ def test_bail_outs_and_appended_phases_are_recorded_for_the_header():
         assert state["bailouts"][0]["phase"] == "1"
         assert state["bailouts"][0]["question"] is False
         # The count survives the resume that unlinks bailout.json, and a
-        # consult's appended phase is recorded as appended, not planned.
+        # test round's appended phase is recorded as appended, not planned.
         script = [
             V["exec_done"], V["review_signoff"],
-            ("consult", {"outcome": "appended", "summary": "one gap"},
+            ("test-agent", {"outcome": "findings", "summary": "one gap"},
              append_phase("2", "The gap")),
             V["exec_done"], V["review_signoff"],
             *TAIL,
@@ -8589,7 +8614,7 @@ def test_bail_outs_and_appended_phases_are_recorded_for_the_header():
         header = " ".join(header.split())
         assert "2 phases (1 planned, P2 appended)" in header
         assert "1 bail-out" in header
-        assert "1 test round" in header
+        assert "2 test rounds" in header
         assert "doc phase done" in header
         assert "$" not in header      # the header carries no cost
         log = (slice_dir / "log.txt").read_text()
@@ -8916,7 +8941,7 @@ def test_a_nudge_commits_the_drivers_entries_before_it_resumes_the_session():
                                     "body", consequence="none"))
 
         r = ScriptedLoop(slice_dir, [
-            V["exec_done"], V["review_signoff"], V["consult_complete"],
+            V["exec_done"], V["review_signoff"],
             (*V["test_clean"], tests_then_the_driver_writes), V["doc_done"]],
             repo_root=repo)
         r.fake_git.unpushed[str(sib)] = "1"
@@ -9022,7 +9047,7 @@ def test_appended_phase_is_picked_up_next_iteration():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         # the executor for P1 appends P2 mid-run (a settlement its work
-        # surfaced); the driver picks it up before the consult
+        # surfaced); the driver picks it up before the full test run
         script = [
             ("code-writer", {"outcome": "done", "summary": "built"},
              append_phase("2", "Appended by executor")),
@@ -9110,7 +9135,7 @@ def test_operator_broken_plan_on_resume_is_an_operator_question():
             "orchestrator": None, "run_phase": "phases",
             "bases": {}, "known_phases": [],
             "phases": {}, "generation": 0, "test_rounds": 0,
-            "consult_seq": 0, "in_flight": None, "history": [],
+            "in_flight": None, "history": [],
         }
         (slice_dir / "state.json").write_text(json.dumps(state))
         r = ScriptedLoop(slice_dir, [], resume=True, repo_root=repo)
@@ -9891,7 +9916,7 @@ def resume_state(target, stage="review"):
                          "review_rounds": 0, "gate_runs": 0,
                          "gate_green_commit": None, "gate_green_log": None,
                          "reviewed_head": None}},
-        "generation": 0, "test_rounds": 0, "consult_seq": 0,
+        "generation": 0, "test_rounds": 0,
         "in_flight": None, "history": [],
     }
 
@@ -10316,7 +10341,7 @@ def real_shared_slice(tmp, body=""):
     the specs carrying a manifest (so the phase has a gate) and api.md, ten
     lines the phase and the other writers of these tests edit. The project
     runs neither a test nor a doc phase and never pushes, so a run ends at
-    its completion consult."""
+    its slice review."""
     slice_dir, repo = make_slice(
         tmp, phases=[("1", "Contract", "../specs", False, body)],
         config=rc(test=False, doc=False, push=False))
@@ -10369,7 +10394,7 @@ def base_edit(n, text):
 def shared_run(slice_dir, repo, specs, *also, loop=RealGitLoop, **kw):
     """One phase on the shared specs repo, its writer doing `phase_work`."""
     r = loop(slice_dir, [(*V["exec_done"], phase_work(*also)),
-                         V["review_signoff"], V["consult_complete"]],
+                         V["review_signoff"]],
              repo_root=repo, **kw)
     with patched(run_loop, shared_repo_dirs=lambda: {specs}):
         code = run_to_exit(r)
@@ -10506,8 +10531,7 @@ def test_a_conflict_bails_for_a_hand_merge_and_the_resume_stamps_it():
         sh(specs, "add", "api.md")
         sh(specs, "commit", "-qm", "merge P1 by hand")
 
-        r2 = RealGitLoop(slice_dir, [V["review_signoff"],
-                                     V["consult_complete"]], resume=True,
+        r2 = RealGitLoop(slice_dir, [V["review_signoff"]], resume=True,
                          repo_root=repo)
         with patched(run_loop, shared_repo_dirs=lambda: {specs}):
             assert run_to_exit(r2) == 0
@@ -11171,8 +11195,8 @@ def test_a_branch_gone_with_its_work_merged_is_stamped_not_redone():
                          repo_root=repo)
         r.fake_git.merged.add("abc123")
         assert run_to_exit(r) == 0
-        assert [s[0] for s in r.spawned] == ["code-reviewer", "consult",
-                                             "test-agent", "doc-writer"]
+        assert [s[0] for s in r.spawned] == ["code-reviewer", "test-agent",
+                                             "doc-writer"]
         assert "✅ DONE" in (slice_dir / "plan.md").read_text()
         assert load_state(slice_dir)["phases"]["1"]["status"] == "merged"
 
@@ -11195,26 +11219,6 @@ def test_a_pending_phase_never_deletes_a_branch_the_run_cannot_account_for():
 
 # -- follow-up generations ----------------------------------------------------
 
-def test_completion_consult_appends_phases_and_loops():
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        script = [
-            V["exec_done"], V["review_signoff"],
-            ("consult", {"outcome": "appended", "summary": "missing test"},
-             append_phase("2", "Missing test")),
-            V["exec_done"], V["review_signoff"],
-            *TAIL,
-        ]
-        r = ScriptedLoop(slice_dir, script, repo_root=repo)
-        assert run_to_exit(r) == 0
-        assert not r.script
-        state = load_state(slice_dir)
-        assert state["generation"] == 1
-        assert state["phases"]["2"]["status"] == "merged"
-        consult_prompt = next(p for role, p in r.prompts
-                              if role == "consult")
-        assert "first follow-up generation" in consult_prompt
-
 
 def test_generation_bar_carries_trivia_rider():
     with tempfile.TemporaryDirectory() as tmp:
@@ -11223,60 +11227,15 @@ def test_generation_bar_carries_trivia_rider():
                          [V["exec_done"], V["review_signoff"], *TAIL],
                          repo_root=repo)
         assert run_to_exit(r) == 0
-        consult_prompt = next(p for role, p in r.prompts
-                              if role == "consult")
-        test_prompt = next(p for role, p in r.prompts
-                           if role == "test-agent")
-        assert "mechanical residue" in consult_prompt
+        test_prompt = flat(next(p for role, p in r.prompts
+                                if role == "test-agent"))
+        assert "first follow-up generation" in test_prompt
         assert "mechanical residue" in test_prompt
-        # the rider states the sweep's limit rather than promising cover the
-        # loop does not have: the test phase pushes before anything re-sweeps
-        assert "never before a push your own\nprocedure doc orders" \
-            in test_prompt
-
-
-def test_consults_get_the_report_path_and_a_cards_list_is_ignored():
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        script = [
-            V["exec_done"], V["review_signoff"],
-            ("consult", {"outcome": "appended", "summary": "one gap",
-                         "cards": ["byte-order sort in the picker"]},
-             append_phase("2", "The gap")),
-            V["exec_done"], V["review_signoff"],
-            *TAIL,
-        ]
-        r = ScriptedLoop(slice_dir, script, repo_root=repo)
-        assert run_to_exit(r) == 0
-        for _, prompt in [(role, p) for role, p in r.prompts
-                          if role == "consult"]:
-            assert f"close-out report is {slice_dir / 'close-out.md'}" in prompt
-            assert "Already carded" not in prompt
-            assert '"cards"' not in prompt
-        completion = next(p for role, p in r.prompts
-                          if role == "consult" and "stamped done" in p)
-        assert "one pass that reconciles" in completion
-        # The reconcile goes through the tool — strike with a reason that
-        # names the phase/commit, note for anything else — never a hand
-        # edit of another agent's entry.
-        flat = " ".join(completion.split())
-        assert ('strike, `--by "consult <n>"`, what you absorbed into an appended '
-                'phase (`--reason "absorbed by P<x> (<commit>)"`)') in flat
-        # the verbs' shapes are the tool's, in the dispatch line — not typed
-        # by hand in the situation
-        assert "`strike <close-out.md>" not in flat
-        assert ("close_out.py strike <close-out.md> <id> --reason REASON "
-                "[--by BY]") in completion
-        assert ("close_out.py note <close-out.md> <id> --by BY --text TEXT"
-                in completion)
-        assert '"resolved by P<x> (<commit>): <what was re-run>"' in flat
-        assert "observation about an entry with `note`" in flat
-        assert "never by editing the file" in flat
-        # A stale register's `cards` list is not state and never reaches
-        # the report.
-        state = load_state(slice_dir)
-        assert "cards" not in state
-        assert "byte-order sort" not in load_report(slice_dir)
+        # the rider promises no cover the loop does not have: nothing sweeps
+        # that commit, and a push of the test phase's own may carry it
+        assert ("The driver's full test run does not run again for that "
+                "commit, and a push your own procedure doc orders may carry "
+                "it") in test_prompt
 
 
 def test_a_cards_list_in_a_verdict_is_logged_and_dropped():
@@ -11289,7 +11248,6 @@ def test_a_cards_list_in_a_verdict_is_logged_and_dropped():
             ("code-writer", {"outcome": "done", "summary": "built",
                              "cards": ["stale line pointer in D31"]}),
             ("code-reviewer", {"outcome": "signoff", "summary": "ok"}),
-            ("consult", {"outcome": "complete", "summary": "done"}),
             ("test-agent", {"outcome": "clean", "summary": "ok"}),
             ("doc-writer", {"outcome": "done", "summary": "docs"}),
         ]
@@ -11302,34 +11260,13 @@ def test_a_cards_list_in_a_verdict_is_logged_and_dropped():
         assert "stale line pointer" not in load_report(slice_dir)
 
 
-def test_consult_appended_without_phases_treated_complete():
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        script = [
-            V["exec_done"], V["review_signoff"],
-            ("consult", {"outcome": "appended", "summary": "hm"}),
-            V["test_clean"], V["doc_done"],
-        ]
-        r = ScriptedLoop(slice_dir, script, repo_root=repo)
-        assert run_to_exit(r) == 0
-        assert load_state(slice_dir)["generation"] == 0
-
-
-# DHCPApp slice 001: a code-writer filed production addresses in a public
-# repo's tests as a `severe` defect proposing the fix "before the push" — and
-# the report is worked after the push. The completion consult, the last
-# reader before it, carries every live entry that may describe what the push
-# must not carry.
-
-B3_PROPOSAL = ("fix now, before the push: swap the 10.1.3.x addresses in "
-               "test_reader.py for documentation-range ones")
 GEN_BAR_OPENING = "This is the loop's first follow-up generation"
 
 
 def test_each_generation_bar_names_the_cap_and_what_follows_it():
-    """The completion consult and the test agent are told which
-    follow-up generation of the cap they append in, and that work appended
-    past the last stops the run for the operator."""
+    """The test agent is told which follow-up generation of the cap it
+    appends in, and that work appended past the last stops the run for the
+    operator."""
     cap = run_loop.GENERATION_CAP
 
     def bar(generation):
@@ -11347,276 +11284,17 @@ def test_each_generation_bar_names_the_cap_and_what_follows_it():
     assert "{" not in first + second
 
 
-def test_completion_consult_carries_the_entries_owed_before_the_push():
-    def files_b1(loop):
-        run_loop.append_entry(
-            loop.slice_dir, "defect", "test_reader.py carries production IPs",
-            "b", consequence="the push publishes them",
-            labels={"trigger": "normal-use", "impact": "severe",
-                    "signal": "silent", "fix": "one-edit", "area": "plain",
-                    "repo": "repo"},
-            proposal=B3_PROPOSAL, due="push")
-        run_loop.append_entry(loop.slice_dir, "defect", "a wrong log line", "b",
-                              consequence="c",
-                              labels={"trigger": "normal-use",
-                                      "impact": "degraded", "signal": "silent",
-                                      "fix": "one-edit", "area": "plain",
-                                      "repo": "repo"})
-
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        script = [(*V["exec_done"], files_b1), V["review_signoff"], *TAIL]
-        r = ScriptedLoop(slice_dir, script, repo_root=repo)
-        assert run_to_exit(r) == 0
-        consult = next(p for role, p in r.prompts
-                       if role == "consult" and "stamped done" in p)
-        assert "about it.\n\nOwed before the push. The push that follows" in consult
-        assert ("- B1 — test_reader.py carries production IPs (impact severe; "
-                "due before the push)") in consult
-        assert "B2" not in consult
-        assert ("say why in a `note` on the entry and leave it.\n\n"
-                + GEN_BAR_OPENING) in consult
-        log = (slice_dir / "log.txt").read_text()
-        assert "completion consult: 1 close-out entry owed before the push: B1" in log
-
-
-def test_completion_consult_without_entries_owed_reads_as_before():
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"], *TAIL],
-                         repo_root=repo)
-        assert run_to_exit(r) == 0
-        consult = next(p for role, p in r.prompts if role == "consult")
-        assert "Owed before the push" not in consult
-        # the sweep's stance, one blank line, the generation bar — no stray
-        # blank line where the block would sit
-        assert "about it.\n\n" + GEN_BAR_OPENING in consult
-        assert "owed before the push" not in (slice_dir / "log.txt").read_text()
-
-    # A report that cannot be read is logged; the consult goes on without it.
-    def unreadable(slice_dir):
-        raise run_loop.ReportError("close-out.json is not valid JSON")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"], *TAIL],
-                         repo_root=repo)
-        with patched(run_loop, owed_before_push=unreadable):
-            assert run_to_exit(r) == 0
-        consult = next(p for role, p in r.prompts if role == "consult")
-        assert "Owed before the push" not in consult
-        assert ("close-out not read for what is owed before the push "
-                "(close-out.json is not valid JSON)"
-                in (slice_dir / "log.txt").read_text())
-
-
-# AnsibleSpecs slice 058: a criterion worded against the plan's ruling D2 was
-# reworded before the test phase only because the completion consult
-# happened to read the entry — the test phase checks every criterion as
-# worded, and the report is worked after it. The consult now carries every
-# live entry that says a criterion of this slice is worded wrong.
-
-V15_HEADLINE = "074 verification.json V15 is worded against ruling D2"
-
-
-def files_p1(loop):
-    run_loop.append_entry(
-        loop.slice_dir, "prose", V15_HEADLINE, "b",
-        consequence="the test phase fails a criterion the slice met",
-        labels={"trigger": "normal-use", "impact": "degraded", "signal": "silent",
-                "fix": "one-edit", "area": "plain", "repo": "specs"},
-        proposal="reword V15 to what D2 rules", due="test")
-
-
-def with_criteria(slice_dir):
-    (slice_dir / "verification.json").write_text(json.dumps({"items": [
-        {"id": vid, "area": "core", "description": "It ships."}
-        for vid in ("V01", "V15")]}))
-
-
-def test_completion_consult_carries_the_entries_to_fix_before_the_test_phase():
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        with_criteria(slice_dir)
-        script = [(*V["exec_done"], files_p1), V["review_signoff"],
-                  *VERDICT_TAIL]
-        r = ScriptedLoop(slice_dir, script, repo_root=repo)
-        assert run_to_exit(r) == 0
-        consult = next(p for role, p in r.prompts
-                       if role == "consult" and "stamped done" in p)
-        assert "about it.\n\nFix before the test phase. The test phase that" in consult
-        assert f"- P1 — {V15_HEADLINE} (V15)" in consult
-        assert f"every criterion in {slice_dir / 'verification.json'} as it" in consult
-        assert "on the entry and leave it.\n\n" + GEN_BAR_OPENING in consult
-        log = (slice_dir / "log.txt").read_text()
-        assert ("completion consult: 1 close-out entry to fix before the test "
-                "phase: P1") in log
-
-    # Beside an entry owed before the push: that block first, one blank line
-    # between them.
-    def files_both(loop):
-        files_p1(loop)
-        run_loop.append_entry(
-            loop.slice_dir, "defect", "test_reader.py carries production IPs",
-            "b", consequence="the push publishes them",
-            labels={"trigger": "normal-use", "impact": "severe",
-                    "signal": "silent", "fix": "one-edit", "area": "plain",
-                    "repo": "repo"},
-            proposal=B3_PROPOSAL, due="push")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        with_criteria(slice_dir)
-        script = [(*V["exec_done"], files_both), V["review_signoff"],
-                  *VERDICT_TAIL]
-        r = ScriptedLoop(slice_dir, script, repo_root=repo)
-        assert run_to_exit(r) == 0
-        consult = next(p for role, p in r.prompts
-                       if role == "consult" and "stamped done" in p)
-        assert "about it.\n\nOwed before the push. The push that follows" in consult
-        assert ("say why in a `note` on the entry and leave it.\n\n"
-                "Fix before the test phase. The test phase that") in consult
-        assert "on the entry and leave it.\n\n" + GEN_BAR_OPENING in consult
-
-
-def test_completion_consult_with_no_test_phase_leaves_the_entry_to_the_wrap_up():
-    def not_read(slice_dir):
-        raise AssertionError("a project with no test phase reads nothing for one")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp, config=rc(test=False))
-        with_criteria(slice_dir)
-        script = [(*V["exec_done"], files_p1), V["review_signoff"],
-                  (*V["consult_complete"], records_verdicts), V["doc_done"]]
-        r = ScriptedLoop(slice_dir, script, repo_root=repo)
-        with patched(run_loop, owed_before_test=not_read):
-            assert run_to_exit(r) == 0
-        consult = next(p for role, p in r.prompts if role == "consult")
-        assert "Fix before the test phase" not in consult
-        assert "about it.\n\n" + GEN_BAR_OPENING in consult
-        assert "before the test phase" not in (slice_dir / "log.txt").read_text()
-
-
-def test_completion_consult_goes_on_when_the_report_cannot_be_read_for_the_test_phase():
-    def unreadable(slice_dir):
-        raise run_loop.ReportError("close-out.json is not valid JSON")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        with_criteria(slice_dir)
-        script = [(*V["exec_done"], files_p1), V["review_signoff"],
-                  *VERDICT_TAIL]
-        r = ScriptedLoop(slice_dir, script, repo_root=repo)
-        with patched(run_loop, owed_before_test=unreadable):
-            assert run_to_exit(r) == 0
-        consult = next(p for role, p in r.prompts if role == "consult")
-        assert "Fix before the test phase" not in consult
-        assert "about it.\n\n" + GEN_BAR_OPENING in consult
-        assert ("close-out not read for what to fix before the test phase "
-                "(close-out.json is not valid JSON)"
-                in (slice_dir / "log.txt").read_text())
-
-
-# SonosController slice 002: an action due before the test phase — "Put the
-# Garage at the first or last track of its queue, stopped" — rode the consult
-# as a criterion worded wrong and sent it hunting for a reword. An action is
-# the operator's precondition for the phase: it rides as one, its check named.
-
-A1_HEADLINE = "Put the Garage at the first or last track of its queue, stopped"
-A2_HEADLINE = "Pair the test speaker with the dev instance"
-
-
-def files_actions(loop):
-    for headline, check in ((A1_HEADLINE, "manual"), (A2_HEADLINE, None)):
-        run_loop.append_entry(
-            loop.slice_dir, "action", headline, "b", consequence="the test fails",
-            labels={"trigger": "normal-use", "impact": "degraded",
-                    "signal": "loud"},
-            proposal="set it up before the test phase", check=check, due="test")
-
-
-def test_completion_consult_carries_the_actions_as_preconditions_of_the_test_phase():
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        with_criteria(slice_dir)
-        script = [(*V["exec_done"], files_actions), V["review_signoff"],
-                  *VERDICT_TAIL]
-        r = ScriptedLoop(slice_dir, script, repo_root=repo)
-        assert run_to_exit(r) == 0
-        consult = next(p for role, p in r.prompts
-                       if role == "consult" and "stamped done" in p)
-        assert "Fix before the test phase" not in consult
-        assert ("about it.\n\nOperator preconditions for the test phase. The test "
-                "phase that follows") in consult
-        assert (f"- A1 — {A1_HEADLINE} (check: manual)\n"
-                f"- A2 — {A2_HEADLINE}\n\nFor each") in consult
-        assert "the action is the operator's.\n\n" + GEN_BAR_OPENING in consult
-        log = (slice_dir / "log.txt").read_text()
-        assert ("completion consult: 2 close-out actions as preconditions of the "
-                "test phase: A1, A2") in log
-        assert "to fix before the test phase" not in log
-
-    # Beside a criterion worded wrong: that block first, one blank line
-    # between them; the actions are not its rows.
-    def files_both(loop):
-        files_p1(loop)
-        run_loop.append_entry(
-            loop.slice_dir, "action", A1_HEADLINE, "b", consequence="the test fails",
-            labels={"trigger": "normal-use", "impact": "degraded",
-                    "signal": "loud"},
-            proposal="set it up before the test phase", due="test")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        with_criteria(slice_dir)
-        script = [(*V["exec_done"], files_both), V["review_signoff"],
-                  *VERDICT_TAIL]
-        r = ScriptedLoop(slice_dir, script, repo_root=repo)
-        assert run_to_exit(r) == 0
-        consult = next(p for role, p in r.prompts
-                       if role == "consult" and "stamped done" in p)
-        assert "about it.\n\nFix before the test phase. The test phase that" in consult
-        assert (f"- P1 — {V15_HEADLINE} (V15)\n\nFor each, judge the "
-                "criterion") in consult
-        assert ("on the entry and leave it.\n\nOperator preconditions for the "
-                "test phase.") in consult
-        assert f"- A1 — {A1_HEADLINE}\n\nFor each, read whether" in consult
-        assert "the action is the operator's.\n\n" + GEN_BAR_OPENING in consult
-        log = (slice_dir / "log.txt").read_text()
-        assert ("completion consult: 1 close-out entry to fix before the test "
-                "phase: P1") in log
-        assert ("completion consult: 1 close-out action as a precondition of the "
-                "test phase: A1") in log
-
-
-def test_completion_consult_with_no_test_phase_carries_no_precondition():
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp, config=rc(test=False))
-        with_criteria(slice_dir)
-        script = [(*V["exec_done"], files_actions), V["review_signoff"],
-                  (*V["consult_complete"], records_verdicts), V["doc_done"]]
-        r = ScriptedLoop(slice_dir, script, repo_root=repo)
-        assert run_to_exit(r) == 0
-        consult = next(p for role, p in r.prompts if role == "consult")
-        assert "Operator preconditions" not in consult
-        assert "about it.\n\n" + GEN_BAR_OPENING in consult
-        assert "precondition" not in (slice_dir / "log.txt").read_text()
-
-
 def test_test_phase_findings_loop_with_rising_bar_then_third_generation_bails():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         script = [
             V["exec_done"], V["review_signoff"],
-            V["consult_complete"],
             ("test-agent", {"outcome": "findings", "summary": "broken flow"},
              append_phase("f1", "Fix the flow")),                # gen 1
             V["exec_done"], V["review_signoff"],
-            V["consult_complete"],
             ("test-agent", {"outcome": "findings", "summary": "still off"},
              append_phase("f2", "Fix again")),                   # gen 2
             V["exec_done"], V["review_signoff"],
-            V["consult_complete"],
             ("test-agent", {"outcome": "findings", "summary": "more"},
              append_phase("f3", "Never absorbed")),              # gen 3 → bail
         ]
@@ -11637,7 +11315,7 @@ def test_test_phase_prompt_routes_sub_bar_findings_to_the_report():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         script = [
-            V["exec_done"], V["review_signoff"], V["consult_complete"],
+            V["exec_done"], V["review_signoff"],
             ("test-agent", {"outcome": "clean", "summary": "ok",
                             "cards": ["cosmetic: banner typo"]}),
             V["doc_done"],
@@ -11664,14 +11342,15 @@ def test_test_phase_prompt_states_devlock_and_procedure_doc():
         assert "verification.json" in prompt
 
 
-# -- the loop-tail gate sweep ---------------------------------------------------
+# -- the full test run ----------------------------------------------------------
 #
-# Slice 152 reached the completion consult with the manual known-red ("owed
-# to the doc phase"); the consult answered `complete`, the test agent pushed
-# "to confirm", and CI failed a build the tree could never pass. The driver
-# now sweeps lint+build+test per component at loop-tail entry: the report
-# rides the consult and test dispatches as deterministic fact, and a red
-# tree is decided on at the consult — never discovered at push time.
+# Slice 152 reached the end of its phases with a manual known-red ("owed to
+# the doc phase"), the test agent pushed "to confirm", and CI failed a build
+# the tree could never pass. The driver sweeps lint+build+test per component
+# once the last phase has merged: a red is routed before the slice review
+# starts (red_run.py), never discovered at push time, and a run that holds
+# none stands for the rest of the slice and rides the review's and the test
+# phase's dispatches as deterministic fact.
 
 def test_gate_sweep_runs_at_loop_tail_and_is_commit_stamped():
     with tempfile.TemporaryDirectory() as tmp:
@@ -11680,7 +11359,7 @@ def test_gate_sweep_runs_at_loop_tail_and_is_commit_stamped():
                                      *TAIL], repo_root=repo)
         assert run_to_exit(r) == 0
         # per component (the stub manifest has one), per verb, exactly once:
-        # the record is reused for the test dispatch while HEAD is unmoved
+        # the record is the review's and the test dispatch's too
         assert r.sweep_calls == [(str(repo), PROJECT, v)
                                  for v in ("lint", "build", "test")]
         state = load_state(slice_dir)
@@ -11692,102 +11371,82 @@ def test_gate_sweep_runs_at_loop_tail_and_is_commit_stamped():
         assert all(Path(res["log"]).is_file() for res in sweep["results"])
 
 
-def test_gate_sweep_report_rides_the_consult_and_test_dispatches():
+def test_gate_sweep_report_rides_the_review_and_test_dispatches():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
                                      *TAIL], repo_root=repo)
         assert run_to_exit(r) == 0
-        consult = next(p for role, p in r.prompts if role == "consult")
-        assert "loop-tail gate sweep" in consult
-        assert f"{PROJECT} lint → GREEN" in consult
-        assert str(slice_dir / "sweeps" / "r1") in consult
-        assert "not something to re-derive or re-run" in consult
-        test_prompt = next(p for role, p in r.prompts
-                           if role == "test-agent")
+        [review] = reviews_of(r)
+        assert "loop-tail gate sweep" in review
+        assert f"{PROJECT} lint → GREEN" in review
+        assert str(slice_dir / "sweeps" / "r1") in review
+        assert "do not re-run them to confirm it" in flat(review)
+        test_prompt = flat(next(p for role, p in r.prompts
+                                if role == "test-agent"))
         assert f"{PROJECT} test → GREEN" in test_prompt
-        flat = test_prompt.replace("\n", " ")
-        assert "do not re-run them to confirm it" in flat
-        assert "a rebase produces a tree nothing has run against" in flat
-        assert "a branch whose gates are red is not pushed" in flat
+        assert "do not re-run them to confirm it" in test_prompt
+        assert "a rebase produces a tree nothing has run against" \
+            in test_prompt
+        assert "a branch whose gates are red is not pushed" in test_prompt
 
 
-def test_gate_sweep_reruns_when_a_consult_moves_head():
-    """A consult that commits (the mechanical-residue rider) invalidates
-    the sweep: the test dispatch must describe the tree it actually sees."""
+def test_a_green_full_run_stands_over_what_a_test_round_commits():
+    """The test round commits mechanical residue and appends a phase, whose
+    merge moves the head once more: neither has the suites run again, and the
+    next test round is told that the tree has moved since the run."""
+    def commits_and_appends(loop):
+        loop.fake_git.head = "def456"
+        append_phase("2", "The gap")(loop)
+
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         script = [
             V["exec_done"], V["review_signoff"],
-            ("consult", {"outcome": "complete", "summary": "done"},
-             lambda lp: setattr(lp.fake_git, "head", "def456")),
-            V["test_clean"], V["doc_done"],
+            ("test-agent", {"outcome": "findings", "summary": "one gap"},
+             commits_and_appends),
+            (*V["exec_done"], lambda lp: setattr(lp.fake_git, "head",
+                                                 "p2fix9")),
+            V["review_signoff"], *TAIL,
         ]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
-        assert run_to_exit(r) == 0
-        assert len(r.sweep_calls) == 6, "one sweep per tree state"
+        assert run_to_exit(r) == 0 and not r.script
+        assert len(r.sweep_calls) == 3, "one full run"
         state = load_state(slice_dir)
-        assert state["sweep_runs"] == 2
-        assert state["gate_sweep"]["commits"] == {str(repo): "def456"}
-        assert (slice_dir / "sweeps" / "r2").is_dir()
+        assert state["sweep_runs"] == 1
+        assert state["gate_sweep"]["commits"] == {str(repo): "abc123"}
+        first, second = (flat(p) for role, p in r.prompts
+                         if role == "test-agent")
+        moved = f"{repo.name} moved since that run"
+        assert moved not in first and moved in second
+        assert str(slice_dir / "sweeps" / "r1") in second
 
 
-def test_gate_sweep_record_survives_a_resume_when_heads_match():
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        script = [V["exec_done"], V["review_signoff"], V["consult_complete"],
-                  ("test-agent", {"outcome": "blocked", "summary": "stuck"})]
-        r1 = ScriptedLoop(slice_dir, script, repo_root=repo)
-        assert run_to_exit(r1) == 3
-        assert len(r1.sweep_calls) == 3
-        # the bail stopped in the test stage, so the resume re-enters there;
-        # the sweep record is not replayed — same heads, same report
-        r2 = ScriptedLoop(slice_dir, [V["test_clean"], V["doc_done"]],
-                          resume=True, repo_root=repo)
-        assert run_to_exit(r2) == 0
-        assert r2.sweep_calls == [], \
-            "an unmoved tree reuses the recorded sweep across a resume"
+def test_a_green_full_run_stands_across_a_resume():
+    """The heads match, or the tree moved while the run was stopped: the
+    resume re-enters the test stage on the run on record."""
+    for head in ("abc123", "def456"):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, repo = make_slice(tmp)
+            script = [V["exec_done"], V["review_signoff"],
+                      ("test-agent", {"outcome": "blocked",
+                                      "summary": "stuck"})]
+            r1 = ScriptedLoop(slice_dir, script, repo_root=repo)
+            assert run_to_exit(r1) == 3
+            assert len(r1.sweep_calls) == 3
+            r2 = ScriptedLoop(slice_dir, [V["test_clean"], V["doc_done"]],
+                              resume=True, repo_root=repo)
+            r2.fake_git.head = head
+            assert run_to_exit(r2) == 0
+            assert r2.sweep_calls == []
 
 
-def test_red_sweep_states_the_principle_and_never_blocks_by_itself():
-    """No driver enforcement, deliberately: the consult and the test agent
-    get the red rows and the principle; the decision is theirs."""
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        r = ScriptedLoop(slice_dir, [V["exec_done"], *RED_TAIL],
-                         repo_root=repo,
-                         sweep_reds={(PROJECT, "test")})
-        assert run_to_exit(r) == 0
-        state = load_state(slice_dir)
-        assert state["gate_sweep"]["green"] is False
-        consult = next(p for role, p in r.prompts if role == "consult")
-        flat = consult.replace("\n", " ")
-        assert f"{PROJECT} test → RED" in consult
-        assert "a branch whose gates are red is not pushed" in flat
-        assert "append a phase that fixes it" in flat
-        test_prompt = next(p for role, p in r.prompts
-                           if role == "test-agent").replace("\n", " ")
-        assert "does not leave the machine" in test_prompt
-
-
-# -- after the consult's `complete` -------------------------------------------
+# -- a run made again after a red's fix ----------------------------------------
 #
-# PilotApp slice 008: consult 2 answered `complete` with a one-line comment
-# fix committed (the generation rider's residue), the driver was killed in
-# the re-sweep, and the resume dispatched a third consult on the same plan —
-# a full sweep first, and the same `complete` out of it. A `complete` is
-# recorded before anything else runs; the residue commit is re-swept before
-# the test phase (or, with none, the push and the doc phase), and only a red
-# re-sweep goes to a fresh consult. None of it spends a generation.
-
-def residue_commit(red=None):
-    """A consult step's effect: it committed mechanical residue — HEAD moves
-    — and, given a (component, verb), that commit turns the row red."""
-    def effect(loop):
-        loop.fake_git.head = "def456"
-        if red is not None:
-            loop.sweep_reds.add(red)
-    return effect
+# PilotApp slice 008's driver was killed in a sweep that a commit made at the
+# tail owed. What was done about a red is on record before the run it owes is
+# made, so a resume makes that run and repeats nothing before it. None of it
+# spends a generation.
 
 
 def killed_at_sweep_call(loop, n):
@@ -11803,188 +11462,70 @@ def killed_at_sweep_call(loop, n):
 
 
 def killed_in_the_resweep(slice_dir, repo):
-    """A first run whose consult answers `complete` with a residue commit,
-    killed in the re-sweep that commit owes (its second command)."""
-    r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
-                                 (*V["consult_complete"], residue_commit())],
-                     repo_root=repo)
+    """A first run whose test-fixer committed the fix of a red suite, killed
+    in the sweep that commit owes (its second command)."""
+    r = ScriptedLoop(slice_dir, [V["exec_done"], ("test-fixer", {
+        "outcome": "clean", "summary": "awaited it"}, fixes_the_suite)],
+                     repo_root=repo, sweep_reds={(PROJECT, "test")})
     killed_at_sweep_call(r, 4)
     with contextlib.redirect_stderr(io.StringIO()):
         assert run_to_exit(r) == 130
     return r
 
 
-def test_a_resume_after_complete_dispatches_no_consult():
+def test_a_resume_in_the_resweep_makes_it_and_dispatches_no_second_fixer():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         killed_in_the_resweep(slice_dir, repo)
         state = load_state(slice_dir)
-        assert state["run_phase"] == "consult"
-        assert state["consult_complete"] == {"consult": 1, "phases": ["1"],
-                                             "sweep": 1}
+        assert state["run_phase"] == "sweep"
+        assert sweep_fixer_records(state)[0]["as"] == "clean"
 
-        r = ScriptedLoop(slice_dir, [V["test_clean"], V["doc_done"]],
+        r = ScriptedLoop(slice_dir, [V["review_signoff"], *TAIL],
                          resume=True, repo_root=repo)
-        r.fake_git.head = "def456"   # the residue commit is still there
+        r.fake_git.head = "fix456"   # the fixer's commit is still there
         assert run_to_exit(r) == 0
-        assert [role for role, *_ in r.spawned] == ["test-agent", "doc-writer"]
-        assert len(r.sweep_calls) == 3, "the residue commit is swept, once"
+        assert [role for role, *_ in r.spawned] == [
+            "code-reviewer", "test-agent", "doc-writer"]
+        assert len(r.sweep_calls) == 3, "the fix is swept, once"
         state = load_state(slice_dir)
-        assert state["consult_seq"] == 1
         assert state["generation"] == 0
-        assert state["gate_sweep"]["commits"] == {str(repo): "def456"}
-        log = (slice_dir / "log.txt").read_text()
-        assert ("the completion consult already answered `complete` (consult "
-                "1) and the plan has gained nothing since — not dispatched "
-                "again") in log
-        assert (f"the completion consult answered `complete` with a commit in "
-                f"{repo.name} — re-sweeping before the test phase") in log
+        assert state["gate_sweep"]["commits"] == {str(repo): "fix456"}
         test_prompt = next(p for role, p in r.prompts if role == "test-agent")
         assert str(slice_dir / "sweeps" / "r3") in test_prompt
         assert GEN_BAR_OPENING in test_prompt
 
 
-def test_a_residue_commit_swept_green_goes_on_to_the_test_phase():
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        script = [V["exec_done"], V["review_signoff"],
-                  (*V["consult_complete"], residue_commit()),
-                  V["test_clean"], V["doc_done"]]
-        r = ScriptedLoop(slice_dir, script, repo_root=repo)
-        assert run_to_exit(r) == 0
-        assert not r.script
-        assert [role for role, *_ in r.spawned].count("consult") == 1
-        assert len(r.sweep_calls) == 6
-        state = load_state(slice_dir)
-        assert state["sweep_runs"] == 2
-        assert state["generation"] == 0
-        log = (slice_dir / "log.txt").read_text()
-        assert "re-sweeping before the test phase" in log
-        assert ("gate sweep r2 after the consult's `complete` → GREEN — on to "
-                "the test phase, no new consult") in log
-        test_prompt = next(p for role, p in r.prompts if role == "test-agent")
-        assert str(slice_dir / "sweeps" / "r2") in test_prompt
-        assert GEN_BAR_OPENING in test_prompt
-
-    # A `complete` that committed nothing re-sweeps nothing.
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
-                                     *TAIL], repo_root=repo)
-        assert run_to_exit(r) == 0
-        assert len(r.sweep_calls) == 3
-        log = (slice_dir / "log.txt").read_text()
-        assert "re-sweeping" not in log
-        assert "after the consult's `complete`" not in log
-
-
-def test_with_no_test_phase_a_residue_commit_is_swept_before_the_push():
-    """Before this, the commit went unswept: the test phase's own re-check
-    runs only where there is one, so the driver pushed it, and the doc gate
-    saw it after the push in the primary repo alone."""
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp, config=rc(test=False))
-        script = [V["exec_done"], V["review_signoff"],
-                  (*V["consult_complete"], residue_commit()), V["doc_done"]]
-        r = ScriptedLoop(slice_dir, script, repo_root=repo)
-        assert run_to_exit(r) == 0
-        assert not r.script
-        assert [role for role, *_ in r.spawned][-2:] == ["consult",
-                                                         "doc-writer"]
-        assert len(r.sweep_calls) == 6
-        state = load_state(slice_dir)
-        assert state["gate_sweep"]["commits"] == {str(repo): "def456"}
-        assert state["generation"] == 0
-        log = (slice_dir / "log.txt").read_text()
-        resweep = log.index("re-sweeping before the push and the doc phase")
-        green = log.index("gate sweep r2 after the consult's `complete` → "
-                          "GREEN — on to the push and the doc phase, no new "
-                          "consult")
-        pushed = log.index(f"pushed main in {repo}")
-        assert resweep < green < pushed
-
-
-def test_a_residue_commit_swept_red_goes_to_a_fresh_consult():
-    """The red a loop-tail sweep always takes: a completion consult handed
-    it, whose stance makes a red outstanding work — at the bar the first
-    consult had, since its `complete` spent no generation."""
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        script = [V["exec_done"], V["review_signoff"],
-                  (*V["consult_complete"],
-                   residue_commit(red=(PROJECT, "lint"))),
-                  V["consult_complete"],
-                  V["test_clean"], V["doc_done"]]
-        r = ScriptedLoop(slice_dir, script, repo_root=repo)
-        assert run_to_exit(r) == 0
-        assert not r.script
-        consults = [p for role, p in r.prompts if role == "consult"]
-        assert len(consults) == 2
-        assert f"{PROJECT} lint → GREEN" in consults[0]
-        assert f"{PROJECT} lint → RED" in consults[1]
-        assert str(slice_dir / "sweeps" / "r2") in consults[1]
-        assert "append a phase that fixes it" in consults[1].replace("\n", " ")
-        assert GEN_BAR_OPENING in consults[0]
-        assert GEN_BAR_OPENING in consults[1]
-        state = load_state(slice_dir)
-        assert state["generation"] == 0
-        # the second consult committed nothing, so its `complete` over the
-        # red it was handed goes on to a test phase handed the same red
-        assert state["sweep_runs"] == 2
-        assert state["consult_complete"] == {"consult": 2, "phases": ["1"],
-                                             "sweep": 2}
-        test_prompt = next(p for role, p in r.prompts if role == "test-agent")
-        assert "does not leave the machine" in test_prompt.replace("\n", " ")
-        log = (slice_dir / "log.txt").read_text()
-        assert ("gate sweep r2 after the consult's `complete` → RED — a fresh "
-                "completion consult is handed it; no generation spent") in log
-
-    # A fresh consult that appends the fix spends the generation it always
-    # would — the first.
-    def fixes_lint(loop):
-        loop.fake_git.head = "fed789"
-        loop.sweep_reds.clear()
+def test_a_fix_that_turns_another_row_red_has_that_red_routed():
+    """The sweep on the fixer's commit holds a red of its own, and it goes the
+    way of any: a red lint is a red phase, the run after it green, and no
+    generation is spent."""
+    def turns_the_lint_red(loop):
+        loop.fake_git.head = "def456"
+        loop.sweep_reds = {(PROJECT, "lint")}
 
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
-        script = [V["exec_done"], V["review_signoff"],
-                  (*V["consult_complete"],
-                   residue_commit(red=(PROJECT, "lint"))),
-                  ("consult", {"outcome": "appended", "summary": "lint red"},
-                   append_phase("2", "Fix the lint")),
-                  (*V["exec_done"], fixes_lint), V["review_signoff"],
-                  *TAIL]
-        r = ScriptedLoop(slice_dir, script, repo_root=repo)
-        assert run_to_exit(r) == 0
-        assert not r.script
+        r = ScriptedLoop(slice_dir, [
+            V["exec_done"],
+            ("test-fixer", {"outcome": "clean", "summary": "awaited it"},
+             turns_the_lint_red),
+            (*V["exec_done"], mends()), V["review_signoff"], *TAIL],
+            repo_root=repo, sweep_reds={(PROJECT, "test")})
+        assert run_to_exit(r) == 0 and not r.script
+        assert [role for role, *_ in r.spawned][:4] == [
+            "code-writer", "test-fixer", "code-writer", "code-reviewer"]
         state = load_state(slice_dir)
-        assert state["generation"] == 1
-        consults = [p for role, p in r.prompts if role == "consult"]
-        assert GEN_BAR_OPENING in consults[1]
-        assert "blocking work only" in consults[2]
+        assert state["sweep_runs"] == 3 and state["generation"] == 0
+        assert state["gate_sweep"]["outcome"] == "green"
+        [(pid, rec)] = state["red_phases"].items()
+        assert (pid, rec["sweep"]) == ("2", 2)
+        assert [row["verb"] for row in rec["rows"]] == ["lint"]
 
 
-def test_a_state_from_before_the_record_dispatches_the_consult_again():
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        killed_in_the_resweep(slice_dir, repo)
-        state = load_state(slice_dir)
-        del state["consult_complete"]
-        (slice_dir / "state.json").write_text(json.dumps(state))
-
-        r = ScriptedLoop(slice_dir, [V["consult_complete"], V["test_clean"],
-                                     V["doc_done"]],
-                         resume=True, repo_root=repo)
-        r.fake_git.head = "def456"
-        assert run_to_exit(r) == 0
-        assert [role for role, *_ in r.spawned] == ["consult", "test-agent",
-                                                    "doc-writer"]
-        assert len(r.sweep_calls) == 3, "the consult's sweep, reused after it"
-        assert load_state(slice_dir)["generation"] == 0
-        assert "already answered" not in (slice_dir / "log.txt").read_text()
-
-
-def test_a_phase_appended_after_complete_drops_the_record():
+def test_a_phase_added_while_the_resweep_was_stopped_merges_before_it():
+    """The operator's own, put in the plan while the run was down: the resume
+    runs it first, and the run the fix owed is made once, on both."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         r1 = killed_in_the_resweep(slice_dir, repo)
@@ -11992,40 +11533,32 @@ def test_a_phase_appended_after_complete_drops_the_record():
 
         r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
                                      *TAIL], resume=True, repo_root=repo)
-        r.fake_git.head = "def456"
+        r.fake_git.head = "fix456"
         assert run_to_exit(r) == 0
         assert [role for role, *_ in r.spawned] == [
-            "code-writer", "code-reviewer", "consult", "test-agent",
-            "doc-writer"]
+            "code-writer", "code-reviewer", "test-agent", "doc-writer"]
+        assert len(r.sweep_calls) == 3
         state = load_state(slice_dir)
-        assert state["consult_complete"]["consult"] == 2
-        assert state["consult_complete"]["phases"] == ["1", "2"]
+        assert state["known_phases"] == ["1", "2"]
         assert state["generation"] == 0
-        assert "already answered" not in (slice_dir / "log.txt").read_text()
 
 
 # -- a flake in the sweep: the test-fixer, then a card (AIWF-141) -------------
 #
 # PilotApp slice 027: the frontend sweep was red twice on a spec a phase had
-# already seen flake, the completion consult found "a test race, not a
-# product bug" and appended P9 for it — two writer and review rounds and a
-# second sweep, 72 minutes. The consult now answers `flake`: the
-# test-fixer takes the row inside the consult's step, and a flake it cannot
-# settle is a card request in the close-out report, never a phase.
+# already seen flake, found to be "a test race, not a product bug", and P9 was
+# appended for it: two writer and review rounds and a second sweep, 72
+# minutes. A red the test-fixer places before the slice or nowhere, and cannot
+# settle, is a card request in the close-out report, never a phase.
 
-FLAKE = ("consult", {"outcome": "flake",
-                     "summary": "create-project.spec.ts races the seen-mark's "
-                                "refetch against the role swap"})
-
-
-def fixes_the_flake(loop):
-    """A test-fixer step's effect: it committed a fix — HEAD moves — and the
+def fixes_the_suite(loop):
+    """A step's effect: the session committed a fix — HEAD moves — and the
     suite is green on it."""
     loop.fake_git.head = "fix456"
     loop.sweep_reds.discard((PROJECT, "test"))
 
 
-def flake_entry(slice_dir):
+def the_one_entry(slice_dir):
     """The store's one entry, with its route."""
     entries = json.loads((slice_dir / "close-out.json").read_text())["entries"]
     assert len(entries) == 1, [e["headline"] for e in entries]
@@ -12033,204 +11566,114 @@ def flake_entry(slice_dir):
     return entry, close_out.route(entry, close_out.touched_repos(slice_dir))[0]
 
 
-def test_flake_is_offered_only_where_every_red_row_is_a_test_row():
-    for reds, offered in (({(PROJECT, "test")}, True),
-                          ({(PROJECT, "test"), (PROJECT, "lint")}, False),
-                          ({(PROJECT, "build")}, False),
-                          (set(), False)):
+def test_a_red_the_fixer_places_elsewhere_and_cannot_settle_is_a_card_request():
+    """Before the slice, nowhere, a value it does not know, and a `clean` with
+    no commit that places nothing: noted, its card asked for, no phase and no
+    second sweep, and the review and the test phase go on over it."""
+    since = "fail, and nobody could tell since when"
+    for verdict, placed, headline, why in (
+            ({"outcome": "issues", "placed": "before_slice"}, "before_slice",
+             "fail, and did before this slice", "answered `issues`: "),
+            ({"outcome": "issues", "placed": "unplaced"}, "unplaced", since,
+             "answered `issues`: "),
+            ({"outcome": "issues", "placed": "elsewhere"}, "unplaced", since,
+             "answered `issues`: "),
+            ({"outcome": "clean"}, "unplaced", since,
+             "answered `clean`, taken as `issues`: it answered clean and "
+             "committed nothing")):
         with tempfile.TemporaryDirectory() as tmp:
             slice_dir, repo = make_slice(tmp)
-            tail = RED_TAIL if reds else [V["review_signoff"], *TAIL]
-            r = ScriptedLoop(slice_dir, [V["exec_done"], *tail],
-                             repo_root=repo, sweep_reds=reds)
-            assert run_to_exit(r) == 0
-            consult = next(p for role, p in r.prompts if role == "consult")
-            flat = consult.replace("\n", " ")
-            assert ("- `flake` — " in consult) is offered, reds
-            assert ("answer `flake`: the driver hands each to the test-fixer"
-                    in flat) is offered, reds
-            assert ("is that phase's bug until a measurement shows otherwise"
-                    in flat) is offered, reds
-            if reds:
-                # the old stance's flaky clause is gone: a phase is owed by a
-                # red the product causes, not by a flake
-                assert "a flaky RED row from it owes the phase" not in flat
-                assert "append a phase that fixes it" in flat
-
-
-def test_a_flake_the_test_fixer_settles_is_swept_again_and_appends_no_phase():
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        active = []
-        fixed = [{"repo": str(repo), "sha": SHA_A}]
-        script = [V["exec_done"], FLAKE,
-                  ("test-fixer", {"outcome": "clean", "summary": "awaited it",
-                                  "commits": fixed},
-                   lambda lp: (active.append(
-                       [c for c, s in progress_of(lp.state) if s == "active"]),
-                       fixes_the_flake(lp))),
-                  V["review_signoff"], V["test_clean"], V["doc_done"]]
-        r = ScriptedLoop(slice_dir, script, repo_root=repo,
-                         sweep_reds={(PROJECT, "test")})
-        assert run_to_exit(r) == 0
-        assert not r.script
-        assert [role for role, *_ in r.spawned] == [
-            "code-writer", "consult", "test-fixer", "code-reviewer",
-            "test-agent", "doc-writer"]
-        assert active == [["consult"]], "the fixer is the consult's step"
-        fixer = next(p for role, p in r.prompts if role == "test-fixer")
-        assert FLAKE[1]["summary"] in fixer
-        # the commits it made are the ones the doc diff credits it with
-        assert f'"commits": [{{"repo": "{repo}",' in fixer
-        assert "`clean` only with your fix committed." in flat(fixer)
-        assert ("`commits` is `[]` where you committed nothing; the doc "
-                "phase credits you with these commits and no other.") \
-            in flat(fixer)
-        # where the measurement put the red is the verdict's to say
-        assert ('"placed": "before_slice" | "in_slice" | "unplaced"'
-                in fixer)
-        assert f"`kc project test --project {PROJECT}`, run in {repo}" in fixer
-        assert str(slice_dir / "sweeps" / "r1" / f"repo_{PROJECT}_test.log") \
-            in fixer
-        assert str(slice_dir / "test_fixer_result_r1.json") in fixer
-        assert ("and as often on `base123`, where main stood before this "
-                "slice's first phase merged there, in a worktree of your "
-                "own") in fixer.replace("\n", " ")
-        state = load_state(slice_dir)
-        assert state["generation"] == 0
-        assert state["sweep_runs"] == 2
-        assert state["test_fixer_rounds"] == 1
-        assert state["consult_complete"]["flakes"]["diagnosis"] \
-            == FLAKE[1]["summary"]
-        [rec] = state["flakes"]
-        assert (rec["repo"], rec["component"], rec["round"], rec["outcome"],
-                rec["settled"], rec["head"], rec["commits"]) \
-            == (str(repo), PROJECT, 1, "clean", True, "fix456", fixed)
-        assert not (slice_dir / "close-out.json").exists() \
-            or not json.loads((slice_dir / "close-out.json").read_text())[
-                "entries"]
-        test_prompt = next(p for role, p in r.prompts if role == "test-agent")
-        assert f"{PROJECT} test → GREEN" in test_prompt
-        log = (slice_dir / "log.txt").read_text()
-        assert "settled — the re-sweep runs on its commit" in log
-        assert ("the completion consult's `flake` and the test-fixer left "
-                f"commits in {repo.name} — re-sweeping before the test "
-                "phase") in log
-        assert ("gate sweep r2 after the consult's `flake` → GREEN — on to "
-                "the test phase, no new consult") in log
-
-
-def test_a_flake_the_test_fixer_cannot_settle_becomes_a_card_request():
-    for fixer, why in ((("test-fixer", {"outcome": "issues",
-                                        "summary": "the page refetches"}),
-                        "answered `issues`: the page refetches"),
-                       (("test-fixer", {"outcome": "clean",
-                                        "summary": "could not reproduce"}),
-                        "answered `clean` and committed nothing")):
-        with tempfile.TemporaryDirectory() as tmp:
-            slice_dir, repo = make_slice(tmp)
-            script = [V["exec_done"], FLAKE, fixer, V["review_signoff"],
-                      V["test_clean"], V["doc_done"]]
+            fixer = ("test-fixer", {**verdict, "summary": "the page refetches"})
+            script = [V["exec_done"], fixer, V["review_signoff"], *TAIL]
             r = ScriptedLoop(slice_dir, script, repo_root=repo,
                              sweep_reds={(PROJECT, "test")})
             assert run_to_exit(r) == 0
             assert not r.script
             assert "code-writer" not in [role for role, *_ in r.spawned[2:]]
             state = load_state(slice_dir)
-            assert state["generation"] == 0
+            assert state["generation"] == 0 and "red_phases" not in state
             assert state["sweep_runs"] == 1, "nothing moved: nothing to sweep"
-            [rec] = state["flakes"]
-            assert rec["settled"] is False and rec["entry"] == "B1"
-            assert rec["head"] == r.fake_git.head
-            entry, route = flake_entry(slice_dir)
+            assert state["noted_reds"] == [{
+                "repo": str(repo), "component": PROJECT, "sweep": 1,
+                "placed": placed, "entry": "B1", "head": r.fake_git.head}]
+            entry, route = the_one_entry(slice_dir)
             assert route == "card:author"
             assert entry["kind"] == "defect"
+            assert entry["headline"] == f"repo/{PROJECT}'s tests {headline}"
             assert entry["labels"] == {**run_loop.FLAKE_LABELS,
                                        "repo": repo.name}
             assert entry["proposal"].startswith("card: ")
-            shown = entries_in_full(slice_dir)
-            assert FLAKE[1]["summary"] in shown
-            assert why in shown
-            # the row stays red, noted: the test phase reads the flake, not
-            # a red that owes a phase
-            test_prompt = next(p for role, p in r.prompts
-                               if role == "test-agent")
-            flat = test_prompt.replace("\n", " ")
-            assert (f"{PROJECT} test → RED, an unsettled flake (close-out "
-                    "B1) — ") in test_prompt
-            assert "does not leave the machine" not in flat
-            assert "It does not block the push" in flat
-            assert ("Every row that ran, but those a ruling covers or marked "
-                    "an unsettled flake, is GREEN") in flat
+            shown = flat(entries_in_full(slice_dir))
+            assert f"The test-fixer's round (r1) {why}" in shown
+            # the row stays red, noted: the review and the test phase read
+            # that, not a red that owes a phase
+            for role in ("code-reviewer", "test-agent"):
+                prompt = next(p for rl, p in r.prompts if rl == role)
+                assert (f"{PROJECT} test → RED, noted (close-out B1) — ") \
+                    in prompt
+                assert "It does not block the push" in flat(prompt)
+                assert ("Every row that ran, but those a ruling covers or "
+                        "marked noted, is GREEN") in flat(prompt)
             log = (slice_dir / "log.txt").read_text()
-            assert ("not settled — close-out B1 asks for its card; the row "
-                    "stays red, noted, and no phase is appended") in log
+            assert ("close-out B1 asks for its card; the run goes on over it"
+                    ) in log
 
 
-def test_a_suite_the_fixer_had_is_carded_when_it_goes_red_again():
-    """One fixer round per suite per run: a fix that did not hold goes to
-    the card, not to a second round."""
-    def fixes_but_not_for_long(loop):
-        loop.fake_git.head = "fix456"   # committed; the suite stays red
-
+def test_a_flake_whose_fix_did_not_hold_is_carded_and_not_fixed_twice():
+    """One fixer round per suite per run: red again on the fixer's own commit,
+    and again passing on its re-run, the suite goes to the card, not to a
+    second round."""
     with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        script = [V["exec_done"], FLAKE,
-                  ("test-fixer", {"outcome": "clean", "summary": "awaited it"},
-                   fixes_but_not_for_long),
-                  FLAKE, V["review_signoff"], V["test_clean"], V["doc_done"]]
-        r = ScriptedLoop(slice_dir, script, repo_root=repo,
-                         sweep_reds={(PROJECT, "test")})
-        assert run_to_exit(r) == 0
-        assert not r.script
-        roles = [role for role, *_ in r.spawned]
-        assert roles.count("test-fixer") == 1 and roles.count("consult") == 2
-        consults = [p for role, p in r.prompts if role == "consult"]
-        assert "- `flake` — " in consults[1]
+        slice_dir, r, code = selecting_run(
+            tmp, [V["exec_done"], sweep_fix(), V["review_signoff"], *TAIL],
+            suites={(PROJECT, "sweep"): [(1, [T_RACE]), (1, [T_RACE])]})
+        assert code == 0 and not r.script
+        assert [role for role, *_ in r.spawned].count("test-fixer") == 1
         state = load_state(slice_dir)
-        assert state["generation"] == 0
+        assert state["generation"] == 0 and "red_phases" not in state
         assert state["sweep_runs"] == 2
-        first, second = state["flakes"]
-        assert (first["round"], first["settled"]) == (1, True)
-        assert (second["round"], second["outcome"], second["settled"],
-                second["entry"], second["head"]) \
-            == (None, "not_dispatched", False, "B1", "fix456")
-        _, route = flake_entry(slice_dir)
+        [rec] = sweep_fixer_records(state)
+        assert (rec["round"], rec["as"], rec["sweep"]) == (1, "clean", 1)
+        assert state["noted_reds"] == [{
+            "repo": str(r.repo_root), "component": PROJECT, "sweep": 2,
+            "placed": "unplaced", "entry": "B1", "head": "fixer1"}]
+        entry, route = the_one_entry(slice_dir)
         assert route == "card:author"
-        assert "the suite went red again in gate sweep r2" \
-            in entries_in_full(slice_dir)
+        assert entry["headline"] == (f"repo/{PROJECT}'s tests are flaky, and "
+                                     "nobody made them deterministic")
+        shown = flat(entries_in_full(slice_dir))
+        assert f"red in full test run r2, on `{APP_TEST}`" in shown
+        assert "The test-fixer's round (r1) answered `clean`: the new order" \
+            in shown
         test_prompt = next(p for role, p in r.prompts if role == "test-agent")
-        assert "RED, an unsettled flake (close-out B1)" in test_prompt
-        assert "had its round on this suite already (r1, `clean`) — not " \
-            "dispatched again" in (slice_dir / "log.txt").read_text()
+        assert ", noted (close-out B1) — " in test_prompt
 
 
-def test_a_noted_flake_is_red_again_on_a_commit_nobody_judged():
+def test_a_noted_red_is_red_again_on_a_commit_nobody_judged():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         r = ScriptedLoop(slice_dir, [], repo_root=repo)
         row = {"repo": str(repo), "component": PROJECT, "verb": "test",
                "outcome": "red", "green": False, "log": "t.log",
                "duration_s": 1}
-        r.state = {"flakes": [{"repo": str(repo), "component": PROJECT,
-                               "consult": 1, "sweep": 1, "round": 1,
-                               "outcome": "issues", "settled": False,
-                               "head": "abc123", "entry": "B1"}]}
+        r.state = {"noted_reds": [{"repo": str(repo), "component": PROJECT,
+                                   "sweep": 1, "placed": "unplaced",
+                                   "head": "abc123", "entry": "B1"}]}
         noted = r._ruled_rows([row], {str(repo): "abc123"})
         moved = r._ruled_rows([row], {str(repo): "def456"})
-        assert noted == [("flake", None)] and moved == [("red", None)]
-        assert r._flake_rows({"results": [row],
+        assert noted == [("noted", None)] and moved == [("red", None)]
+        assert r._sweep_reds({"results": [row],
                               "commits": {str(repo): "abc123"}}) == []
-        assert r._flake_rows({"results": [row],
+        assert r._sweep_reds({"results": [row],
                               "commits": {str(repo): "def456"}}) == [row]
 
 
 # -- a flake the fixer places in the slice owes a phase (AIWF-294) -----------
 #
-# PilotApp slice 039: the consult ruled a product regression a flake, the
-# fixer named the product side and handed back `issues`, and the card it
-# became let the branch go out red. The fixer's measurement now routes it:
-# placed in the slice, the row stays red and a fresh consult appends a phase.
+# PilotApp slice 039: a product regression was ruled a flake on a re-run that
+# passed, the fixer named the product side and handed back `issues`, and the
+# card it became let the branch go out red. The fixer's measurement routes it:
+# placed in the slice, the red is a red phase's, and no card.
 
 IN_SLICE = ("test-fixer", {"outcome": "issues", "placed": "in_slice",
                            "summary": "red 6 of 10 on main, 0 of 10 on "
@@ -12238,165 +11681,73 @@ IN_SLICE = ("test-fixer", {"outcome": "issues", "placed": "in_slice",
 
 
 def fixes_in_p2(loop):
-    """The appended phase's effect: its merge moves HEAD and the suite is
-    green on it."""
+    """The red phase's effect: its merge moves HEAD and the suite is green on
+    it."""
     loop.fake_git.head = "p2fix9"
     loop.sweep_reds.discard((PROJECT, "test"))
 
 
-def test_a_flake_the_fixer_places_in_the_slice_goes_to_a_fresh_consult():
+def test_a_flake_the_fixer_places_in_the_slice_is_a_red_phase_and_no_card():
     with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        script = [V["exec_done"], FLAKE, IN_SLICE,
-                  ("consult", {"outcome": "appended", "summary": "deadlock"},
-                   append_phase("2", "The pool deadlock")),
-                  (*V["exec_done"], fixes_in_p2), V["review_signoff"],
-                  *TAIL]
-        r = ScriptedLoop(slice_dir, script, repo_root=repo,
-                         sweep_reds={(PROJECT, "test")})
-        assert run_to_exit(r) == 0
-        assert not r.script
+        slice_dir, r, code = selecting_run(
+            tmp, [V["exec_done"], IN_SLICE, (*V["exec_done"], fixes_in_p2),
+                  V["review_signoff"], *TAIL],
+            suites={(PROJECT, "sweep"): [(1, [T_RACE])]})
+        assert code == 0 and not r.script
         assert [role for role, *_ in r.spawned] == [
-            "code-writer", "consult", "test-fixer", "consult", "code-writer",
-            "code-reviewer", "consult", "test-agent", "doc-writer"]
+            "code-writer", "test-fixer", "code-writer", "code-reviewer",
+            "test-agent", "doc-writer"]
         state = load_state(slice_dir)
-        [rec] = state["flakes"]
-        assert (rec["placed"], rec["settled"], rec.get("entry")) \
-            == ("in_slice", False, None)
-        assert state["generation"] == 1, "the fresh consult's append spends one"
+        [rec] = sweep_fixer_records(state)
+        assert (rec["placed"], rec["as"]) == ("in_slice", "issues")
+        assert state["generation"] == 0
         assert state["phases"]["2"]["status"] == "merged"
+        assert "noted_reds" not in state
         assert not (slice_dir / "close-out.json").exists() \
             or not json.loads((slice_dir / "close-out.json").read_text())[
                 "entries"], "no card for the slice's own red"
-        # the fresh consult is handed the measurement, the row red, and no
-        # `flake` to answer
-        fresh = [p for role, p in r.prompts if role == "consult"][1]
-        flat_fresh = flat(fresh)
-        assert f"{PROJECT} test → RED" in fresh
-        assert "an unsettled flake" not in fresh
-        assert "- `flake` — " not in fresh
-        assert ("the test-fixer's measurement (r1, "
-                f"{slice_dir / 'test_fixer_result_r1.json'}): red in this "
-                f"slice's work — {IN_SLICE[1]['summary']}") in fresh
-        assert ("It is the slice's bug, not a flake, and owes a phase"
-                in flat_fresh)
-        assert "append a phase that fixes it" in flat_fresh
+        # the phase is told that the re-run passed, and what the fixer
+        # measured, which outweighs it
+        section = run_loop.phase_section_text(
+            (slice_dir / "plan.md").read_text(), "2")
+        assert "- its re-run (flaky: passed on re-run; " in section
+        assert ("- The test-fixer's round (r1) answered `issues`: "
+                f"{IN_SLICE[1]['summary']}") in section
         log = (slice_dir / "log.txt").read_text()
-        assert ("measured red in this slice's work — no flake and no card; "
-                "the row stays red and owes a phase") in log
-        assert (f"the test-fixer measured {repo.name}/{PROJECT} red in this "
-                "slice's work — the consult's `flake` is dropped") in log
+        assert (f"[test-fixer] repo/{PROJECT} test → `issues`: it placed the "
+                "red in_slice\n") in log
 
 
-def test_a_flake_the_fixer_places_before_the_slice_is_still_a_card():
-    for placed in ("before_slice", "unplaced", "elsewhere"):
+def test_a_resume_after_an_in_slice_placement_goes_on_in_its_red_phase():
+    """Killed in the red phase's writer, and killed before the phase was in
+    the plan: the resume runs that phase, with no second fixer round."""
+    def killed(*args):
+        raise KeyboardInterrupt
+
+    for in_the_writer in (True, False):
         with tempfile.TemporaryDirectory() as tmp:
             slice_dir, repo = make_slice(tmp)
-            script = [V["exec_done"], FLAKE,
-                      ("test-fixer", {"outcome": "issues", "placed": placed,
-                                      "summary": "red on both trees"}),
-                      V["review_signoff"], V["test_clean"], V["doc_done"]]
-            r = ScriptedLoop(slice_dir, script, repo_root=repo,
-                             sweep_reds={(PROJECT, "test")})
+            r1 = ScriptedLoop(slice_dir, [
+                V["exec_done"], IN_SLICE,
+                *([(*V["exec_done"], killed)] if in_the_writer else [])],
+                repo_root=repo, sweep_reds={(PROJECT, "test")})
+            if not in_the_writer:
+                r1._append_phases = lambda kind, why, records, *_: (
+                    killed() if kind == "red" and records else False)
+            with contextlib.redirect_stderr(io.StringIO()):
+                assert run_to_exit(r1) == 130
+            state = load_state(slice_dir)
+            assert state["red_phases"]["2"]["appended"] is in_the_writer
+            assert sweep_fixer_records(state)[0]["placed"] == "in_slice"
+
+            r = ScriptedLoop(slice_dir, [
+                (*V["exec_done"], fixes_in_p2), V["review_signoff"], *TAIL],
+                resume=True, repo_root=repo, sweep_reds={(PROJECT, "test")})
             assert run_to_exit(r) == 0
             assert not r.script
-            assert r.spawned[3][0] == "code-reviewer", "no fresh consult"
-            [rec] = load_state(slice_dir)["flakes"]
-            assert rec["placed"] == ("unplaced" if placed == "elsewhere"
-                                     else placed)
-            assert rec["entry"] == "B1"
-            _, route = flake_entry(slice_dir)
-            assert route == "card:author"
-            test_prompt = next(p for role, p in r.prompts
-                               if role == "test-agent")
-            assert "RED, an unsettled flake (close-out B1)" in test_prompt
-            assert "the test-fixer's measurement" not in test_prompt
-
-
-def test_a_suite_placed_in_the_slice_is_never_a_flake_again():
-    """The measurement holds for the run, not for one commit: a later red
-    of that suite is still a red, and `flake` is not offered on it."""
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        r = ScriptedLoop(slice_dir, [], repo_root=repo)
-        row = {"repo": str(repo), "component": PROJECT, "verb": "test",
-               "outcome": "red", "green": False, "log": "t.log",
-               "duration_s": 1}
-        r.state = {"flakes": [{"repo": str(repo), "component": PROJECT,
-                               "consult": 1, "sweep": 1, "round": 1,
-                               "outcome": "issues", "placed": "in_slice",
-                               "settled": False, "head": "abc123"}]}
-        for head in ("abc123", "def456"):
-            commits = {str(repo): head}
-            assert r._ruled_rows([row], commits) == [("red", None)]
-            assert r._flake_rows({"results": [row], "commits": commits}) == []
-
-
-def test_a_resume_after_an_in_slice_placement_goes_to_the_fresh_consult():
-    def killed(loop):
-        raise KeyboardInterrupt
-
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        r1 = ScriptedLoop(slice_dir, [V["exec_done"], FLAKE, IN_SLICE,
-                                      ("consult", {"outcome": "bail",
-                                                   "summary": "-"}, killed)],
-                          repo_root=repo, sweep_reds={(PROJECT, "test")})
-        with contextlib.redirect_stderr(io.StringIO()):
-            assert run_to_exit(r1) == 130
-        state = load_state(slice_dir)
-        assert "consult_complete" not in state
-        assert state["flakes"][0]["placed"] == "in_slice"
-
-        r = ScriptedLoop(slice_dir, [
-            ("consult", {"outcome": "appended", "summary": "deadlock"},
-             append_phase("2", "The pool deadlock")),
-            (*V["exec_done"], fixes_in_p2), V["review_signoff"], *TAIL],
-            resume=True, repo_root=repo, sweep_reds={(PROJECT, "test")})
-        assert run_to_exit(r) == 0
-        assert not r.script
-        assert [role for role, *_ in r.spawned][:2] == ["consult",
-                                                        "code-writer"]
-        assert "test-fixer" not in [role for role, *_ in r.spawned]
-        fresh = next(p for role, p in r.prompts if role == "consult")
-        assert "- `flake` — " not in fresh
-        assert IN_SLICE[1]["summary"] in fresh
-
-
-def test_a_resume_mid_fixer_dispatches_its_round_and_no_consult():
-    def killed(loop):
-        raise KeyboardInterrupt
-
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        r1 = ScriptedLoop(slice_dir, [V["exec_done"], FLAKE,
-                                      ("test-fixer", {"outcome": "clean",
-                                                      "summary": "-"}, killed)],
-                          repo_root=repo, sweep_reds={(PROJECT, "test")})
-        with contextlib.redirect_stderr(io.StringIO()):
-            assert run_to_exit(r1) == 130
-        state = load_state(slice_dir)
-        assert state["flakes"][0]["round"] == 1
-        assert state["flakes"][0]["outcome"] is None
-
-        r = ScriptedLoop(slice_dir, [("test-fixer", {"outcome": "clean",
-                                                     "summary": "fixed"},
-                                      fixes_the_flake),
-                                     V["review_signoff"], V["test_clean"],
-                                     V["doc_done"]],
-                         resume=True, repo_root=repo,
-                         sweep_reds={(PROJECT, "test")})
-        assert run_to_exit(r) == 0
-        assert [(role, rnd) for role, _, rnd, *_ in r.spawned] == [
-            ("test-fixer", 1), ("code-reviewer", 1), ("test-agent", 1),
-            ("doc-writer", 1)]
-        state = load_state(slice_dir)
-        assert state["consult_seq"] == 1
-        assert state["test_fixer_rounds"] == 1
-        [rec] = state["flakes"]
-        assert rec["settled"] is True
-        assert ("the completion consult already answered `flake` (consult "
-                "1)") in (slice_dir / "log.txt").read_text()
+            assert (r.spawned[0][0], r.spawned[0][1]) == ("code-writer", "2")
+            assert IN_SLICE[1]["summary"] in r.prompts[0][1]
+            assert load_state(slice_dir)["sweep_runs"] == 2
 
 
 def test_sweep_targets_exclude_the_spec_repo_and_manifestless_repos():
@@ -12421,8 +11772,7 @@ def test_sweep_with_no_targets_reports_unverified():
         assert run_to_exit(r) == 0
         assert r.sweep_calls == []
         assert load_state(slice_dir)["gate_sweep"]["results"] == []
-        consult = next(p for role, p in r.prompts if role == "consult")
-        assert "unverified" in consult
+        assert "unverified" in reviews_of(r)[0]
 
 
 def test_a_sweep_row_that_ran_nothing_is_neither_green_nor_red():
@@ -12442,7 +11792,7 @@ def test_a_sweep_row_that_ran_nothing_is_neither_green_nor_red():
         row = next(h for h in state["history"] if h["role"] == "sweep")
         assert row["outcome"] == "green"
         assert row["summary"] == "3 command(s), 1 of them ran nothing"
-        for role in ("consult", "test-agent"):
+        for role in ("code-reviewer", "test-agent"):
             prompt = next(p for rl, p in r.prompts if rl == role)
             assert f"{PROJECT} lint → nothing ran — " in prompt
             assert f"{PROJECT} test → GREEN — " in prompt
@@ -12462,10 +11812,10 @@ def test_a_sweep_in_which_nothing_ran_reads_as_unverified():
         assert run_to_exit(r) == 0
         sweep = load_state(slice_dir)["gate_sweep"]
         assert sweep["outcome"] == "nothing_ran" and sweep["green"] is False
-        consult = next(p for role, p in r.prompts if role == "consult")
-        assert f"{PROJECT} build → nothing ran" in consult
-        assert run_loop.SWEEP_STANCE_NONE in consult
-        assert "GREEN" not in consult and "RED row" not in consult
+        [review] = reviews_of(r)
+        assert f"{PROJECT} build → nothing ran" in review
+        assert run_loop.SWEEP_STANCE_NONE in review
+        assert "GREEN" not in review and "RED row" not in review
 
 
 def test_a_red_row_beside_one_that_ran_nothing_is_a_red_sweep():
@@ -12476,29 +11826,33 @@ def test_a_red_row_beside_one_that_ran_nothing_is_a_red_sweep():
                                                   (PROJECT, "test"): 1})
         assert run_to_exit(r) == 0
         assert load_state(slice_dir)["gate_sweep"]["outcome"] == "red"
-        consult = next(p for role, p in r.prompts if role == "consult")
-        assert f"{PROJECT} test → RED" in consult
-        assert "append a phase that fixes it" in consult.replace("\n", " ")
+        assert not r.script, "the red had its fixer"
+        [review] = reviews_of(r)
+        assert f"{PROJECT} lint → nothing ran" in review
+        assert f"{PROJECT} test → RED (reproduced), noted (" in review
 
 
-def test_a_sweep_recorded_before_rows_had_an_outcome_still_renders():
-    """A resume reuses the recorded sweep while the heads match — one an
-    older plugin wrote carries `green` alone."""
+def test_a_sweep_recorded_before_rows_had_an_outcome_still_reads():
+    """A resume takes the recorded sweep as it stands — one an older plugin
+    wrote carries `green` alone."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         r = ScriptedLoop(slice_dir, [], repo_root=repo)
+        row = {"repo": str(repo), "component": PROJECT, "verb": "test",
+               "green": False, "log": "t.log"}
         old = {"commits": {str(repo): "abc123"}, "green": False,
-               "results": [{"repo": str(repo), "component": PROJECT,
-                            "verb": "test", "green": False, "log": "t.log"}]}
-        block = r._sweep_block(old, "GREEN-STANCE", "RED-STANCE")
+               "results": [row, {**row, "verb": "lint", "green": True,
+                                 "log": "l.log"}]}
+        assert r._sweep_reds(old) == [row]
+        block = r._sweep_block(old, "GREEN-STANCE")
         assert f"{PROJECT} test → RED — t.log" in block
-        assert block.endswith("RED-STANCE")
+        assert f"{PROJECT} lint → GREEN — l.log" in block
 
 
 # -- a sweep test row keeps its suite's files; a red one re-runs (AIWF-94) -----
 #
 # The sweep kept kc's lines alone. A ModernAppTemplate repo's frontend suite
-# overwrote the backend's test_results.md at the repo root; the consult's own
+# overwrote the backend's test_results.md at the repo root; a session's own
 # re-run deleted Playwright's test-results/ minutes after; and nothing said
 # whether a red reproduced — a flake got a phase appended, and another
 # "flake" was a real bug. Every test row now keeps the files its run wrote,
@@ -12597,15 +11951,15 @@ def test_a_red_sweep_test_row_that_passes_its_rerun_is_red_and_flaky():
         assert summary == f"repo/{PROJECT} test (flaky)"
         assert f"gate sweep r1 → RED (repo/{PROJECT} test (flaky))" \
             in out.getvalue()
-        for role in ("consult", "test-agent"):
+        # the fixer has both runs; whoever goes on over it, that it is noted
+        fixer = fixer_prompt(r)
+        assert f"- the sweep's run: {row['log']}\n" in fixer
+        assert (f"- its re-run (flaky: passed on re-run): {rerun['log']}\n"
+                ) in fixer
+        for role in ("code-reviewer", "test-agent"):
             prompt = next(p for rl, p in r.prompts if rl == role)
-            assert (f"  - {PROJECT} test → RED (flaky: passed on re-run) — "
-                    f"{row['log']}\n    - re-run: {rerun['log']}") in prompt
-            flat = prompt.replace("\n", " ")
-            assert "A flaky row is still RED and yours to judge" in flat
-            assert "`test_results.md`, Playwright's `test-results/`" in flat
-        assert "append a phase that fixes it" in next(
-            p for rl, p in r.prompts if rl == "consult").replace("\n", " ")
+            assert (f"  - {PROJECT} test → RED (flaky: passed on re-run), "
+                    f"noted (close-out B1) — {row['log']}\n") in prompt
         assert "test → RED (flaky: passed on re-run) after its re-run" \
             in (slice_dir / "log.txt").read_text()
 
@@ -12619,9 +11973,8 @@ def test_a_red_sweep_test_row_that_fails_its_rerun_is_reproduced():
         row = sweep_row(sweep, PROJECT)
         assert row["outcome"] == "red" and row["rerun"]["outcome"] == "red"
         assert f"gate sweep r1 → RED (repo/{PROJECT} test (reproduced))" in out
-        block = r._sweep_block(sweep, "GREEN-STANCE", "RED-STANCE")
-        assert f"{PROJECT} test → RED (reproduced) — " in block
-        assert "A flaky row is still RED" in block.replace("\n", " ")
+        assert red_facts_of(r, sweep)[0][1] == (
+            f"- its re-run (reproduced): {row['rerun']['log']}")
 
 
 def test_a_sweep_rerun_that_times_out_is_recorded_not_bailed():
@@ -12635,8 +11988,8 @@ def test_a_sweep_rerun_that_times_out_is_recorded_not_bailed():
         assert row["rerun"]["outcome"] == "timeout"
         assert sweep["outcome"] == "red"
         assert f"repo/{PROJECT} test (re-run timed out)" in out
-        block = r._sweep_block(sweep, "GREEN-STANCE", "RED-STANCE")
-        assert f"{PROJECT} test → RED (re-run timed out) — " in block
+        assert red_facts_of(r, sweep)[0][1] == (
+            f"- its re-run (re-run timed out): {row['rerun']['log']}")
     # the first run's timeout still bails, as before
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
@@ -12702,10 +12055,9 @@ def test_each_test_row_keeps_the_test_results_md_its_own_run_wrote():
         # the frontend's, a moment old at the root, is its
         assert sweep_row(sweep, "worker")["artifacts"] == []
         assert not (out_dir / "repo_worker_test_results.md").exists()
-        # the dispatch lists a red row's copies, never a green row's
-        block = r._sweep_block(sweep, "GREEN-STANCE", "RED-STANCE")
-        assert f"    - copied: {kept}, {kept_rerun}" in block
-        assert "repo_frontend_test_results.md" not in block
+        # whoever has the red is told of its row's copies, no other row's
+        evidence, _ = red_facts_of(r, sweep, "backend")
+        assert evidence[-1] == f"- copied: {kept}, {kept_rerun}"
 
 
 def test_the_component_directory_is_looked_in_before_the_repo_root():
@@ -13237,9 +12589,9 @@ def test_lint_and_build_rows_never_rerun_or_keep_files():
         assert not list((slice_dir / "sweeps" / "r1").glob("*test_results*"))
         assert not list((slice_dir / "sweeps" / "r1").glob("*test-results*"))
         assert f"RED (repo/{PROJECT} lint, repo/{PROJECT} build)" in out
-        block = r._sweep_block(sweep, "GREEN-STANCE", "RED-STANCE")
-        assert f"{PROJECT} lint → RED — " in block
-        assert "re-run" not in block and "copied:" not in block
+        lint = sweep_row(sweep, PROJECT, "lint")
+        assert r._red_facts(lint) == ([f"- the sweep's run: {lint['log']}"],
+                                      "")
 
 
 def test_a_red_row_an_accept_ruling_covers_reruns_and_carries_its_mark():
@@ -13253,17 +12605,17 @@ def test_a_red_row_an_accept_ruling_covers_reruns_and_carries_its_mark():
         assert run_to_exit(r) == 0
         row = sweep_row(load_state(slice_dir)["gate_sweep"], PROJECT)
         assert row["rerun"]["outcome"] == "green"
-        consult = next(p for rl, p in r.prompts if rl == "consult")
+        [review] = reviews_of(r)
         assert (f"{PROJECT} test → RED (flaky: passed on re-run), accepted "
-                "by ruling (flaky before this slice, ANS-7) — ") in consult
-        # accepted is not red: no copies listed, no note about them
-        assert "re-run:" not in consult
-        assert "A flaky row is still RED" not in consult.replace("\n", " ")
+                "by ruling (flaky before this slice, ANS-7) — ") in review
+        # accepted is not red: no fixer had it, and nothing is noted
+        assert "test-fixer" not in [role for role, *_ in r.spawned]
+        assert "marked noted" not in review
 
 
-def test_sweep_rows_recorded_before_reruns_still_render():
-    """A resume reuses a sweep an older plugin recorded while the heads
-    match: its red rows carry no `rerun` and no `artifacts`."""
+def test_sweep_rows_recorded_before_reruns_still_read():
+    """A resume takes the sweep an older plugin recorded: its red rows carry
+    no `rerun` and no `artifacts`, and are reds all the same."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         r = SweepRunLoop(slice_dir, [], repo_root=repo)
@@ -13273,25 +12625,23 @@ def test_sweep_rows_recorded_before_reruns_still_render():
                             "verb": verb, "outcome": "red", "green": False,
                             "log": f"{verb}.log", "duration_s": 3}
                            for verb in ("build", "test")]}
-        block = r._sweep_block(old, "GREEN-STANCE", "RED-STANCE")
+        assert r._sweep_reds(old) == old["results"]
+        for row in old["results"]:
+            assert r._red_facts(row) == ([f"- the sweep's run: {row['log']}"],
+                                         "")
+        block = r._sweep_block(old, "GREEN-STANCE")
         assert f"  - {PROJECT} build → RED — build.log\n" in block
         assert f"  - {PROJECT} test → RED — test.log\n" in block
-        assert "    - " not in block
-        assert block.endswith("RED-STANCE")
         assert r._red_name(old["results"][1]) == f"repo/{PROJECT} test"
         assert run_loop.rerun_mark(old["results"][1]) is None
-        # beside a row recorded with its re-run, each renders as it was kept
+        # one recorded with its re-run reads as it was kept
         new = {**old["results"][1], "log": "new.log",
                "rerun": {"outcome": "red", "log": "rerun.log",
                          "duration_s": 3, "artifacts": []},
                "artifacts": ["kept.md"]}
-        block = r._sweep_block({**old, "results": [old["results"][1], new]},
-                               "GREEN-STANCE", "RED-STANCE")
-        assert f"  - {PROJECT} test → RED — test.log\n  - {PROJECT} test" \
-            in block
-        assert (f"  - {PROJECT} test → RED (reproduced) — new.log\n"
-                "    - re-run: rerun.log\n    - copied: kept.md") in block
-        assert "A flaky row is still RED" in block.replace("\n", " ")
+        assert r._red_facts(new) == ([
+            "- the sweep's run: new.log",
+            "- its re-run (reproduced): rerun.log", "- copied: kept.md"], "")
 
 
 def test_doc_gate_sweeps_lint_build_test_fail_fast():
@@ -13359,7 +12709,7 @@ def test_doc_gate_goes_on_past_a_verb_that_ran_nothing():
 #
 # Slice 034's doc gate ran lint, build and test for 575 s over a diff of docs
 # alone, minutes after the sweep had run them green; slice 033 re-ran the whole
-# sweep for 6.6 minutes after a consult's two small edits. Every gate records
+# sweep for 6.6 minutes after two small edits at the tail. Every gate records
 # what it ran green, with the content hash of the tree it ran on, and a later
 # gate takes it: on the same tree, and a `test` across Markdown files, or Python
 # comments and formatting, alone (AIWF-223).
@@ -13454,9 +12804,9 @@ def test_a_sweep_takes_an_earlier_green_and_never_a_red():
         assert row["reused"] == {f"repo/{PROJECT} build": "sweep r1",
                                  f"repo/{PROJECT} test": "sweep r1"}
         assert row["summary"] == "3 command(s) (2 reused from an earlier run)"
-        block = r._sweep_block(sweep, "GREEN-STANCE", "RED-STANCE")
+        block = sweep_block_of(r, sweep)
         assert f"  - {PROJECT} test → GREEN (reused from sweep r1) — " in block
-        # a consult commits a test plan's edit: the suite is taken across it,
+        # a commit edits the test plan alone: the suite is taken across it,
         # lint and build run
         (repo / "test-plan.md").write_text("test procedure, edited\n")
         sh(repo, "commit", "-qam", "test plan")
@@ -13507,7 +12857,7 @@ def test_a_sweep_takes_an_earlier_green_and_never_a_red():
 #
 # PilotApp slices 075–094: the doc gate ran the bare verbs, so the backend's
 # suite ran for 10 minutes behind a commit to the frontend, and the sweep after
-# a consult's two re-wrapped docstrings ran every suite for 34.
+# two re-wrapped docstrings ran every suite for 34.
 
 API = ('def get(x):\n    """Return x, doubled."""\n    return x * 2\n')
 
@@ -13560,9 +12910,9 @@ EVERY = verbs("root", "frontend", "backend", "worker")
 
 
 def test_a_sweep_over_a_docstring_runs_the_suite_that_holds_it_alone():
-    """The sweep after a consult's commit of formatting: a docstring can be
-    what a test of its own component reads, so that suite runs, and no other
-    does. Lint and build read every file and run as before."""
+    """The sweep after a commit of formatting: a docstring can be what a test
+    of its own component reads, so that suite runs, and no other does. Lint
+    and build read every file and run as before."""
     with tempfile.TemporaryDirectory() as tmp, plain_git():
         r, repo = tail_repo(tmp)
         edit(repo, "backend/api.py", API.replace(
@@ -13726,7 +13076,7 @@ def test_a_green_older_than_the_last_sweep_counts_only_as_that_sweep_took_it():
     changed since."""
     with tempfile.TemporaryDirectory() as tmp, plain_git():
         # sweep r1 green; the backend's code changes; sweep r2 leaves the
-        # frontend's suite red, a flake the consult let stand
+        # frontend's suite red, a flake the driver noted
         r, repo = tail_repo(tmp)
         edit(repo, "backend/api.py", API.replace("x * 2", "x + x"))
         r.sweep_steps[("frontend", "test")] = [1, 0]
@@ -14422,8 +13772,7 @@ def test_a_doc_gates_red_older_than_the_commits_is_an_entry_and_no_nudge():
             sh(where, "commit", "-qm", "init")
         r = DocSelectingLoop(
             slice_dir, [(*V["exec_done"], committing("app.py", "app = 1\n")),
-                        V["review_signoff"], V["consult_complete"],
-                        V["test_clean"],
+                        V["review_signoff"], V["test_clean"],
                         (*V["doc_done"], committing("app.py", "app = 2\n"))],
             repo_root=repo, suites=one_suite(
                 [(0, []), (1, [T_OLD]), (0, [])], tree=[(1, [T_OLD])],
@@ -14463,7 +13812,7 @@ def test_a_doc_gates_red_older_than_the_commits_is_an_entry_and_no_nudge():
                 "ran again and came to GREEN.") in text
         # no selection's green, and nothing the measurement ran, is recorded
         assert {run for _, run in suite_greens(r)} == {"sweep r1"}
-        entry, route = flake_entry(slice_dir)
+        entry, route = the_one_entry(slice_dir)
         assert route == "card:author" and entry["kind"] == "defect"
         assert entry["headline"] == (
             f"repo/{PROJECT}'s tests went red on the doc gate and on the tree "
@@ -14566,7 +13915,7 @@ def test_an_older_red_beside_another_or_red_again_is_the_writers():
             edit(repo, "frontend/App.tsx", text)
             assert doc_ladder(r, ds) == []
         assert [m["round"] for m in ds["measurements"]] == [1, 2]
-        flake_entry(r.slice_dir)
+        the_one_entry(r.slice_dir)
         assert ("[doc-phase] the close-out report already says repo/frontend's "
                 "red is older than the commits — no second entry\n") \
             in log_of(r)
@@ -14624,7 +13973,7 @@ def test_a_doc_gates_red_with_no_list_is_measured_by_its_selection_again():
                         f"again: {why}\n") in log_of(r)
                 if m["older"]:
                     assert prompts == []
-                    flake_entry(r.slice_dir)
+                    the_one_entry(r.slice_dir)
                     assert ("The same selection of its tests ran there: red on "
                             f"{m['base_sha']}") in flat(
                                 entries_in_full(r.slice_dir))
@@ -14852,7 +14201,7 @@ def test_test_phase_fetches_every_touched_repo_before_dispatch():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo, sib = sibling_phase_slice(tmp)
         at_dispatch = []
-        script = [V["exec_done"], V["review_signoff"], V["consult_complete"],
+        script = [V["exec_done"], V["review_signoff"],
                   ("test-agent", {"outcome": "clean", "summary": "ok"},
                    lambda loop: at_dispatch.extend(
                        str(root) for root, c in loop.fake_git.calls
@@ -14910,8 +14259,8 @@ def real_code_slice(tmp, push=False):
     """A slice whose one phase works on the code repo in place and names
     `docs/runbook.md`, over real git: the specs and the code repo committed
     on main, the code repo with an origin and another clone of it (the
-    third value). A run ends at its completion consult — and, with `push`,
-    the driver's own push after it, the project running no test phase."""
+    third value). A run ends at its slice review — and, with `push`, the
+    driver's own push after it, the project running no test phase."""
     slice_dir, repo = make_slice(
         tmp, phases=[("1", "Runbook", PROJECT, False,
                       "Rewrite the restart section of `docs/runbook.md`.\n")],
@@ -14966,8 +14315,7 @@ def test_a_base_behind_origin_is_fast_forwarded_before_the_phase_is_cut():
         tip = pushed(other, "src/other.py", "other\n")
         seen = {}
         r = FetchingLoop(slice_dir, [(*V["exec_done"], cuts_and_commits(seen)),
-                                     V["review_signoff"],
-                                     V["consult_complete"]], repo_root=repo)
+                                     V["review_signoff"]], repo_root=repo)
         assert run_to_exit(r) == 0
         assert seen["cut_from"] == tip
         assert sh(repo, "rev-parse", "main~1") == tip
@@ -14986,8 +14334,7 @@ def test_a_base_ahead_of_origin_is_left_and_no_dispatch_says_a_word():
         origin = sh(repo, "rev-parse", "origin/main")
         seen = {}
         r = FetchingLoop(slice_dir, [(*V["exec_done"], cuts_and_commits(seen)),
-                                     V["review_signoff"],
-                                     V["consult_complete"]], repo_root=repo)
+                                     V["review_signoff"]], repo_root=repo)
         assert run_to_exit(r) == 0
         assert seen["cut_from"] == local
         assert sh(repo, "rev-parse", "origin/main") == origin
@@ -15000,7 +14347,7 @@ def test_a_base_ahead_of_origin_is_left_and_no_dispatch_says_a_word():
 def test_diverged_bases_are_never_moved_and_every_writer_dispatch_says_so():
     """One local commit, two on origin — one of them touching the path the
     phase names. The base stays; the first round and the gate's fix round
-    are told, with only the named path; the reviewer and the consult are
+    are told, with only the named path; the test-fixer and the reviewer are
     not."""
     if shutil.which("git") is None:
         return
@@ -15011,7 +14358,7 @@ def test_diverged_bases_are_never_moved_and_every_writer_dispatch_says_so():
         pushed(other, "src/other.py", "other\n")
         seen = {}
         script = [(*V["exec_done"], cuts_and_commits(seen)), FIXER_ISSUES,
-                  V["exec_done"], V["review_signoff"], V["consult_complete"]]
+                  V["exec_done"], V["review_signoff"]]
         r = FetchingLoop(slice_dir, script, gates=[False, True],
                          repo_root=repo)
         assert run_to_exit(r) == 0
@@ -15030,7 +14377,7 @@ def test_diverged_bases_are_never_moved_and_every_writer_dispatch_says_so():
             assert line in flat(prompt)
             assert "src/other.py" not in prompt
         others = [role for role, p in r.prompts if role != "code-writer"]
-        assert others == ["test-fixer", "code-reviewer", "consult"]
+        assert others == ["test-fixer", "code-reviewer"]
         assert not any(AHEAD_WORDS in p for role, p in r.prompts
                        if role != "code-writer")
 
@@ -15049,7 +14396,7 @@ TAKEN_WORDS = "At this phase's start origin/main held"
 def test_a_diverged_base_is_rebased_onto_origin_before_the_phase_is_cut():
     """One local commit, two on origin, a project that pushes: the phase is
     cut from the local commit replayed over origin's tip, and both writer
-    rounds are told; the reviewer and the consult are not. The driver's
+    rounds are told; the reviewer is not. The driver's
     push at the end is a fast-forward."""
     if shutil.which("git") is None:
         return
@@ -15060,7 +14407,7 @@ def test_a_diverged_base_is_rebased_onto_origin_before_the_phase_is_cut():
         tip = pushed(other, "src/other.py", "other\n")
         seen = {}
         script = [(*V["exec_done"], cuts_and_commits(seen)), FIXER_ISSUES,
-                  V["exec_done"], V["review_signoff"], V["consult_complete"]]
+                  V["exec_done"], V["review_signoff"]]
         r = FetchingLoop(slice_dir, script, gates=[False, True],
                          repo_root=repo)
         assert run_to_exit(r) == 0
@@ -15336,8 +14683,7 @@ def test_no_origin_moves_nothing_and_tells_no_writer():
         was = sh(repo, "rev-parse", "main")
         seen = {}
         r = FetchingLoop(slice_dir, [(*V["exec_done"], cuts_and_commits(seen)),
-                                     V["review_signoff"],
-                                     V["consult_complete"]], repo_root=repo)
+                                     V["review_signoff"]], repo_root=repo)
         assert run_to_exit(r) == 0
         assert seen["cut_from"] == was
         log = (slice_dir / "log.txt").read_text()
@@ -15415,9 +14761,9 @@ def pushes_main(loop):
 
 
 def leased_script(*also, test=(pushes_main,)):
-    """One phase, its review, a `complete` and a clean test round; `also` runs
-    in the consult's session, after the sweep it was handed."""
-    def consults(loop):
+    """One phase, its review and a clean test round; `also` runs in the
+    reviewer's session, after the full run it was handed."""
+    def reviews(loop):
         for step in also:
             step()
 
@@ -15425,8 +14771,8 @@ def leased_script(*also, test=(pushes_main,)):
         for step in test:
             step(loop)
 
-    return [(*V["exec_done"], cuts_and_commits({})), V["review_signoff"],
-            (*V["consult_complete"], consults), (*V["test_clean"], tests)]
+    return [(*V["exec_done"], cuts_and_commits({})),
+            (*V["review_signoff"], reviews), (*V["test_clean"], tests)]
 
 
 def agent_prompt(r, nth=0):
@@ -15819,41 +15165,53 @@ def test_a_halt_stops_the_run_before_an_origin_is_taken():
         assert sh(repo, "rev-parse", "main") == was
 
 
-def test_a_red_sweep_on_a_taken_origin_is_the_test_agents_over_a_stop_too():
-    """Pilot's halt ends the wait for the lease after the sweep on the taken
-    head went red. The resume hands that red to the test round, as the run
-    would have with no stop: no fresh consult, no second take or sweep, and
-    the sentence still there."""
+def test_a_red_on_a_taken_origin_is_routed_before_the_lease_over_a_stop_too():
+    """The sweep on the taken head goes red while another slice holds the
+    lease: nobody waits for it, and no test round is handed the red. The run
+    is killed as the test-fixer is to have it, and the resume gives it the red
+    of that record, with no second take; then the sweep on its commit, and the
+    lease."""
     if shutil.which("git") is None:
         return
-    with tempfile.TemporaryDirectory() as tmp, plain_git(), \
-            halt_file(tmp) as halt:
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
         slice_dir, repo, other = leased_slice(tmp)
         tips = []
+
+        def killed(*args):
+            raise KeyboardInterrupt
+
+        def fixes(loop):
+            loop.sweep_reds.clear()
+            (repo / "src" / "fix.py").write_text("fixed = True\n")
+            sh(repo, "add", "-A")
+            sh(repo, "commit", "-qm", "the test follows origin")
+
         r = LeasedLoop(slice_dir, leased_script(
-            lambda: tips.append(pushed(other, "src/one.py", "one = 1\n")))[:3],
+            lambda: tips.append(pushed(other, "src/one.py", "one = 1\n")))[:2],
             repo_root=repo)
+        r._sweep_fixer_prompt = killed
         r.in_sweep[2] = lambda: r.sweep_reds.add((PROJECT, "test"))
-        with lease_held_elsewhere(slice_dir), \
-                slept_clock(r, halt.touch), \
+        with lease_held_elsewhere(slice_dir), slept_clock(r), \
                 contextlib.redirect_stderr(io.StringIO()):
-            assert run_to_exit(r) == 7
+            assert run_to_exit(r) == 130
+        assert not r.script and r.sleeps == []
         state = load_state(slice_dir)
-        assert state["halts"][-1]["at"] == \
-            "waiting for the devlock (slice 074 test phase)"
         [row] = state["test_origin"]
         assert (row["origin"], row["sweep"]) == (tips[0], 2)
         assert state["gate_sweep"]["outcome"] == "red"
 
-        halt.unlink()
-        r2 = LeasedLoop(slice_dir, [(*V["test_clean"], pushes_main)],
-                        resume=True, repo_root=repo)
+        r2 = LeasedLoop(slice_dir, [
+            ("test-fixer", {"outcome": "clean", "summary": "followed it"},
+             fixes), (*V["test_clean"], pushes_main)],
+                        resume=True, repo_root=repo,
+                        sweep_reds={(PROJECT, "test")})
         assert run_to_exit(r2) == 0
-        assert [role for role, *_ in r2.spawned] == ["test-agent"]
-        assert not r2.swept
+        assert [role for role, *_ in r2.spawned] == ["test-fixer",
+                                                     "test-agent"]
+        assert [(n, held) for n, _, held in r2.swept] == [(3, False)]
         assert load_state(slice_dir)["test_origin"] == [row]
         prompt = agent_prompt(r2)
-        assert f"{PROJECT} test → RED" in prompt
+        assert f"{PROJECT} test → GREEN" in prompt
         assert "before the devlock the driver rebased main onto" \
             in flat(prompt)
 
@@ -15868,7 +15226,7 @@ def test_a_stop_between_the_take_and_its_sweep_is_swept_by_the_resume():
             raise KeyboardInterrupt
 
         r = LeasedLoop(slice_dir, leased_script(
-            lambda: pushed(other, "src/one.py", "one = 1\n"))[:3],
+            lambda: pushed(other, "src/one.py", "one = 1\n"))[:2],
             repo_root=repo)
         r.in_sweep[2] = interrupts
         with contextlib.redirect_stderr(io.StringIO()):
@@ -15877,13 +15235,10 @@ def test_a_stop_between_the_take_and_its_sweep_is_swept_by_the_resume():
 
         r2 = LeasedLoop(slice_dir, [(*V["test_clean"], pushes_main)],
                         resume=True, repo_root=repo)
-        r2.sweep_reds = {(PROJECT, "test")}
         assert run_to_exit(r2) == 0
         assert [n for n, *_ in r2.swept] == [3]
         assert load_state(slice_dir)["test_origin"][0]["sweep"] == 3
         assert "before the devlock the driver" in flat(agent_prompt(r2))
-        assert "answered `complete` with a commit" \
-            not in (slice_dir / "log.txt").read_text()
 
 
 def test_a_findings_re_entry_takes_no_origin_and_carries_no_word_of_the_first():
@@ -15910,11 +15265,10 @@ def test_a_findings_re_entry_takes_no_origin_and_carries_no_word_of_the_first():
             pushes_main(loop)
 
         script = leased_script(
-            lambda: pushed(other, "src/one.py", "one = 1\n"))[:3] + [
+            lambda: pushed(other, "src/one.py", "one = 1\n"))[:2] + [
             ("test-agent", {"outcome": "findings", "summary": "one gap"},
              append_phase("2", "The gap")),
-            (*V["exec_done"], fixes), V["review_signoff"],
-            (*V["consult_complete"], moves),
+            (*V["exec_done"], fixes), (*V["review_signoff"], moves),
             (*V["test_clean"], rebases)]
         r = LeasedLoop(slice_dir, script, repo_root=repo)
         assert run_to_exit(r) == 0 and not r.script
@@ -15969,9 +15323,8 @@ def test_the_agent_is_told_nothing_a_hand_has_changed_since():
 # -- the verdict check: every criterion has its verdict before the push -------
 #
 # Before the push check and the doc phase the driver reads verification.json
-# for a verdict on every criterion (`_assert_verdicts`): after the test
-# round that goes on to them, or, with no test phase, after the completion
-# consult's `complete`. One nudge to that session, then the run stops
+# for a verdict on every criterion (`_assert_verdicts`), after the test round
+# that goes on to them. One nudge to that session, then the run stops
 # `unverified`.
 
 PASSED = {"verdict": "pass", "rationale": "Shown.",
@@ -15985,11 +15338,6 @@ def write_criteria(slice_dir, *items):
         {"id": f"V{i:02d}", "area": "core", "description": "It ships.",
          "verdict": None, "rationale": "", "evidence": [], **item}
         for i, item in enumerate(items, 1)]}))
-
-
-def code_pushes(r, repo):
-    return [c for root, c in r.fake_git.mutations("push")
-            if str(root) == str(repo)]
 
 
 def never_nudged(*a, **kw):
@@ -16116,10 +15464,10 @@ def test_a_test_round_that_appends_a_phase_is_not_checked_and_one_that_appends_n
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         write_criteria(slice_dir, {})
-        script = [V["exec_done"], V["review_signoff"], V["consult_complete"],
+        script = [V["exec_done"], V["review_signoff"],
                   ("test-agent", {"outcome": "findings", "summary": "broken"},
                    append_phase("2", "Fix the flow")),
-                  V["exec_done"], V["review_signoff"], V["consult_complete"],
+                  V["exec_done"], V["review_signoff"],
                   ("test-agent", {"outcome": "findings",
                                   "summary": "sub-bar only"}),
                   V["doc_done"]]
@@ -16156,7 +15504,7 @@ def failed_round(slice_dir, repo, *then, answer="clean", correct=None):
                    {"owed_after": "../HelmCharts", "verdict": "owed",
                     "rationale": "The offline half is shown."})
     r = ScriptedLoop(slice_dir, [
-        V["exec_done"], V["review_signoff"], V["consult_complete"],
+        V["exec_done"], V["review_signoff"],
         ("test-agent", {"outcome": answer, "summary": "18 pass, 1 fail"}),
         *then], repo_root=repo)
     nudges = []
@@ -16220,7 +15568,7 @@ def test_a_clean_test_round_over_a_failed_criterion_comes_back_as_findings():
             assert (row["outcome"], row["summary"],
                     row["failed_criteria"]) == (
                 "findings", "V02 is short", ["V02"])
-            assert state["base_dispatches"][1]["commits"] == [commit]
+            assert state["base_dispatches"][0]["commits"] == [commit]
             log = (slice_dir / "log.txt").read_text()
             assert ("[test-phase] a clean pass over failed criteria is "
                     "refused: V02") in log
@@ -16309,112 +15657,7 @@ def test_the_test_phase_is_told_a_criterion_it_fails_becomes_a_phase():
                 ) in prompt
 
 
-def test_with_no_test_phase_the_consult_records_the_verdicts_and_its_complete_is_checked():
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp, config=rc(test=False))
-        write_criteria(slice_dir, {}, PASSED)
-        r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
-                                     V["consult_complete"], V["doc_done"]],
-                         repo_root=repo)
-        seen = []
-
-        def fake_nudge(prompt, cwd, session_id, label, role, **kw):
-            seen.append((prompt, session_id, label, role, kw,
-                         [c for c, s in progress_of(r.state) if s == "active"],
-                         len(code_pushes(r, repo)),
-                         "consult_complete" in r.state))
-            records_verdicts(r)
-
-        r._nudge = fake_nudge
-        assert run_to_exit(r) == 0
-        consult = next(p for role, p in r.prompts if role == "consult")
-        block = run_loop.COMPLETION_VERDICTS_BLOCK.format(
-            verification_path=slice_dir / "verification.json")
-        assert ("If nothing is\noutstanding, answer `complete`." + block
-                + "\nSlice folder: ") in consult
-        assert ("A criterion you cannot show met is `fail`, with the evidence "
-                "of what you found, and it is outstanding work under the bar "
-                "above.") in flat(consult)
-        [(prompt, session_id, label, role, kw, active, pushes,
-          recorded)] = seen
-        assert (session_id, label, role) == ("sess-test",
-                                             "[consult: completion]", "consult")
-        assert kw == {"timeout": run_loop.TIMEOUTS["consult"]}
-        assert "- V01: no verdict" in prompt and "V02" not in prompt
-        assert active == ["consult"], "inside the consult's step"
-        assert pushes == 0 and not recorded, "before the record and the push"
-        assert code_pushes(r, repo), "the driver's push after it"
-        assert ("[consult: completion] every criterion in verification.json "
-                "has its verdict (2 pass)") in (slice_dir / "log.txt").read_text()
-
-
-def test_with_no_test_phase_a_consult_still_without_verdicts_stops_the_run_before_the_push():
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp, config=rc(test=False))
-        write_criteria(slice_dir, {})
-        r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
-                                     V["consult_complete"]], repo_root=repo)
-        nudges = []
-        r._nudge = lambda prompt, *a, **kw: nudges.append(prompt)
-        assert run_to_exit(r) == 3
-        assert len(nudges) == 1
-        bail = json.loads((slice_dir / "bailout.json").read_text())
-        assert bail["reason"] == "unverified" and bail["question"] is False
-        assert bail["details"].startswith(
-            "the completion consult left criteria in verification.json "
-            "without a verdict the driver accepts after a nudge — V01: no "
-            "verdict.")
-        assert bail["details"].endswith(
-            "The resume runs the completion consult again.")
-        state = load_state(slice_dir)
-        assert state["run_phase"] == "consult"
-        assert "consult_complete" not in state
-        assert not code_pushes(r, repo)
-
-
-def test_with_no_test_phase_a_flake_answer_is_checked_before_the_fixer_runs():
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp, config=rc(test=False))
-        write_criteria(slice_dir, {})
-        order = []
-        fixed = [{"repo": str(repo), "sha": SHA_A}]
-        script = [V["exec_done"], FLAKE,
-                  ("test-fixer", {"outcome": "clean", "summary": "awaited it",
-                                  "commits": fixed},
-                   lambda lp: (order.append("fixer"), fixes_the_flake(lp))),
-                  V["review_signoff"], V["doc_done"]]
-        r = ScriptedLoop(slice_dir, script, repo_root=repo,
-                         sweep_reds={(PROJECT, "test")})
-
-        def fake_nudge(prompt, *a, **kw):
-            order.append(("nudge", [c for c, s in progress_of(r.state)
-                                    if s == "active"]))
-            records_verdicts(r)
-
-        r._nudge = fake_nudge
-        assert run_to_exit(r) == 0
-        assert order == [("nudge", ["consult"]), "fixer"]
-        consult = next(p for role, p in r.prompts if role == "consult")
-        assert "or `flake` where it is offered" in flat(consult)
-
-
-def test_with_a_test_phase_the_consult_is_neither_told_nor_checked():
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        write_criteria(slice_dir, {})
-        r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
-                                     *VERDICT_TAIL], repo_root=repo)
-        nudges = []
-        r._nudge = lambda *a, **kw: nudges.append(a)
-        assert run_to_exit(r) == 0
-        assert not nudges, "the test round recorded them; nothing was asked"
-        consult = next(p for role, p in r.prompts if role == "consult")
-        assert "This project runs no test phase" not in consult
-        assert "outstanding, answer `complete`.\nSlice folder: " in consult
-
-
-def test_a_resume_past_the_check_is_not_checked_again():
-    # into the doc phase
+def test_a_resume_into_the_doc_phase_is_not_checked_again():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp, phases=[("1", "First", PROJECT,
                                                    True)])
@@ -16426,21 +15669,6 @@ def test_a_resume_past_the_check_is_not_checked_again():
         assert run_to_exit(r) == 0
         assert "verification.json has its verdict" not in (
             slice_dir / "log.txt").read_text()
-
-    # with no test phase, a consult's `complete` on record
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp, config=rc(test=False))
-        write_criteria(slice_dir, PASSED)
-        killed_in_the_resweep(slice_dir, repo)
-        assert "consult_complete" in load_state(slice_dir)
-        write_criteria(slice_dir, {})
-        r = ScriptedLoop(slice_dir, [V["doc_done"]], resume=True,
-                         repo_root=repo)
-        r.fake_git.head = "def456"
-        r._nudge = never_nudged
-        assert run_to_exit(r) == 0
-        assert [role for role, *_ in r.spawned] == ["doc-writer"]
-        assert code_pushes(r, repo), "on to the driver's push"
 
 
 # -- the push check: every repo the slice touched is on its origin ------------
@@ -16816,8 +16044,7 @@ def test_a_base_that_did_not_move_is_never_rebased():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp, config=rc(test=False, doc=False))
         r = ScriptedLoop(slice_dir,
-                         [V["exec_done"], V["review_signoff"],
-                          V["consult_complete"]],
+                         [V["exec_done"], V["review_signoff"]],
                          repo_root=repo)
         assert run_to_exit(r) == 0
         assert not r.fake_git.mutations("rebase")
@@ -16887,7 +16114,7 @@ def test_a_rebase_the_driver_asked_for_is_taken_on_resume():
         assert r2.gate_calls == [("1", True)], "the gate re-runs"
         assert ps["gate_green_commit"] == "new333"
         assert [s[0] for s in r2.spawned] == [
-            "code-reviewer", "consult", "test-agent", "doc-writer"]
+            "code-reviewer", "test-agent", "doc-writer"]
         assert ("branch rebased by hand as the driver asked (old111 → "
                 "new333); the gate re-runs") \
             in (slice_dir / "log.txt").read_text()
@@ -17006,7 +16233,7 @@ def test_a_resume_takes_a_branch_rewritten_onto_its_base_without_a_request():
         assert r.gate_calls == [("1", True)], "the gate re-runs"
         assert ps["gate_green_commit"] == "new333"
         assert [s[0] for s in r.spawned] == [
-            "code-reviewer", "consult", "test-agent", "doc-writer"]
+            "code-reviewer", "test-agent", "doc-writer"]
         assert "was rewritten onto main under its record" \
             in (slice_dir / "log.txt").read_text()
 
@@ -17232,7 +16459,7 @@ def test_a_merged_phase_without_a_landed_range_is_named_in_the_rows():
                              "gate_green_commit": "abc123",
                              "gate_green_log": "x",
                              "reviewed_head": "abc123"}},
-            "generation": 0, "test_rounds": 1, "consult_seq": 1,
+            "generation": 0, "test_rounds": 1,
             "in_flight": None, "history": [],
             "doc_phase": {"stage": "writer", "gate_runs": 0, "nudges": 0,
                           "session": None},
@@ -17272,7 +16499,7 @@ def doc_phase_resume(slice_dir, repo, phases):
         "run_phase": "docs", "bases": {str(repo): "main"},
         "known_phases": list(phases),
         "phases": {pid: {**record, **extra} for pid, extra in phases.items()},
-        "generation": 0, "test_rounds": 1, "consult_seq": 1,
+        "generation": 0, "test_rounds": 1,
         "in_flight": None, "history": [],
         "doc_phase": {"stage": "writer", "gate_runs": 0, "nudges": 0,
                       "session": None},
@@ -17469,14 +16696,14 @@ def test_a_ledger_section_is_redacted_over_its_commit_and_parent():
 
 # -- the slice's own commits after its phases in the doc diff (AIWF-260/285) --
 #
-# PilotApp slice 066: the completion consult committed a schema, docstring and
+# PilotApp slice 066: a session at the tail committed a schema, docstring and
 # OpenAPI reword straight on main. No phase's range and no ledger carried it,
 # so the doc diff had no section for it and the doc-writer found it by
 # `git log` (AIWF-260). The section that closes each file now credits a
 # commit by the sha its maker reported, never by a range over the base
 # (AIWF-285): in slice 072 other Pilot sessions committed to the shared spec
-# tree inside the consult's and the test round's ranges, and in slice 069 the
-# test round's rebase rewrote main under its own range.
+# tree inside the ranges of the run's own rounds, and in slice 069 the test
+# round's rebase rewrote main under its own range.
 
 SHA_D = "d4" + "5e" * 19
 SHA_OTHER = "0e" * 20
@@ -17504,11 +16731,12 @@ def own_commits(repo, *blocks):
 
 
 def test_only_the_commits_each_round_reported_are_credited_on_a_shared_base():
-    """Slice 072's shape: another session commits on main while the
-    completion consult runs, and again while the test round does. The consult
-    reports its commit in the spec repo, the test round its own in the repo,
-    and those two are all the closing sections hold: what the other session
-    put on main is in no section, and no range over the base is read."""
+    """Slice 072's shape: another session commits on main while the full
+    run's test-fixer works, and again while the test round does. The fixer
+    reports its commit in the repo, the test round one there and one in the
+    spec repo, and those are all the closing sections hold: what the other
+    session put on main is in no section, and no range over the base is
+    read."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         specs = str(run_loop.spec_root_for(slice_dir))
@@ -17516,37 +16744,40 @@ def test_only_the_commits_each_round_reported_are_credited_on_a_shared_base():
         def another_session(head):
             def effect(loop):
                 loop.fake_git.head = head
+                loop.sweep_reds.clear()
             return effect
 
-        script = [V["exec_done"], V["review_signoff"],
-                  ("consult", {"outcome": "complete", "summary": "reworded",
-                               "commits": reported(specs, SHA_A)},
-                   another_session(SHA_OTHER)),
+        tested = [*reported(specs, SHA_B2), *reported(repo, SHA_B)]
+        script = [V["exec_done"],
+                  ("test-fixer", {"outcome": "clean", "summary": "reworded",
+                                  "commits": reported(repo, SHA_A)},
+                   another_session(SHA_OTHER)), V["review_signoff"],
                   ("test-agent", {"outcome": "clean", "summary": "verified",
-                                  "commits": reported(repo, SHA_B)},
+                                  "commits": tested},
                    another_session(SHA_C)),
                   V["doc_done"]]
-        r = ScriptedLoop(slice_dir, script, repo_root=repo)
+        r = ScriptedLoop(slice_dir, script, repo_root=repo,
+                         sweep_reds={(PROJECT, "test")})
         g = r.fake_git
         g.toplevels = {str(repo): str(repo)}
-        g.parents = {SHA_A: "96" * 20, SHA_B: "4e" * 20}
+        g.parents = {sha: sha[:2] * 20 for sha in (SHA_A, SHA_B, SHA_B2)}
         g.stat = f" a.py | 2 +-\n {LEDGER_SUMMARY}"
         g.diff = one_line_diff("x.py")
         assert run_to_exit(r) == 0
-        assert load_state(slice_dir)["base_dispatches"] == [
-            {"role": "consult", "round": 1,
-             "commits": reported(specs, SHA_A)},
-            {"role": "test-agent", "round": 1,
-             "commits": reported(repo, SHA_B)}]
+        assert [(rec["role"], rec["round"], rec["commits"])
+                for rec in load_state(slice_dir)["base_dispatches"]] == [
+            ("test-fixer", 1, reported(repo, SHA_A)),
+            ("test-agent", 1, tested)]
         out_dir = slice_dir / "doc_phase"
         text = (out_dir / "repo.diff").read_text()
         assert [line for line in text.splitlines()
                 if line.startswith(f"{repo} — ")][1:] == [f"{repo} — {OWN}"]
         assert text.endswith(own_commits(
-            repo, (SHA_B, "the test agent (test phase r1)", g.stat, g.diff)))
+            repo,
+            (SHA_A, "the test-fixer on a sweep's red (r1)", g.stat, g.diff),
+            (SHA_B, "the test agent (test phase r1)", g.stat, g.diff)))
         assert (out_dir / "specs.diff").read_text() == own_commits(
-            specs, (SHA_A, "the completion consult (consult 1)", g.stat,
-                    g.diff))
+            specs, (SHA_B2, "the test agent (test phase r1)", g.stat, g.diff))
         # the other session's commits are in no file, and no range over the
         # base was listed
         for path in out_dir.glob("*.diff"):
@@ -17555,17 +16786,18 @@ def test_only_the_commits_each_round_reported_are_credited_on_a_shared_base():
         assert not [c for _, c in g.calls if c[0] == "rev-list"
                     and "--first-parent" in c]
         prompt = next(p for role, p in r.prompts if role == "doc-writer")
-        assert f"; test phase r1 {SHA_B[:12]}: {LEDGER_SUMMARY})\n" in prompt
-        assert (f"- {specs}: {out_dir / 'specs.diff'} (consult 1 {SHA_A[:12]}: "
-                f"{LEDGER_SUMMARY})\n- The plan is") in prompt
+        assert (f"; test-fixer r1 {SHA_A[:12]}: {LEDGER_SUMMARY}; test phase "
+                f"r1 {SHA_B[:12]}: {LEDGER_SUMMARY})\n") in prompt
+        assert (f"- {specs}: {out_dir / 'specs.diff'} (test phase r1 "
+                f"{SHA_B2[:12]}: {LEDGER_SUMMARY})\n- The plan is") in prompt
 
 
 def test_a_rebase_and_its_fixes_the_test_round_reported_close_the_file():
     """Slice 069's shape: the test round rebased main onto origin,
-    rewriting the phases' and the consult's commits, then committed
+    rewriting the phases' and the test-fixer's commits, then committed
     the renumbering of the slice's migrations and two test fixes, and the
     round reported all three. They close the file after P1 — and so does
-    the consult's commit from before the rebase, which main no longer
+    the fixer's commit from before the rebase, which main no longer
     carries: a reported commit is held to no branch's history."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp, phases=[("1", "Migrations", PROJECT,
@@ -17573,7 +16805,8 @@ def test_a_rebase_and_its_fixes_the_test_round_reported_close_the_file():
         doc_phase_resume(slice_dir, repo,
                          {"1": landed_in(repo, "base123", "abc123")})
         with_state(slice_dir, base_dispatches=[
-            {"role": "consult", "round": 1, "commits": reported(repo, SHA_A)},
+            {"role": "test-fixer", "round": 1,
+             "commits": reported(repo, SHA_A)},
             {"role": "test-agent", "round": 1,
              "commits": reported(repo, SHA_B, SHA_C, SHA_B2)}])
         r = ScriptedLoop(slice_dir, [V["doc_done"]], resume=True,
@@ -17584,7 +16817,7 @@ def test_a_rebase_and_its_fixes_the_test_round_reported_close_the_file():
         g.parents = {sha: sha[:2] * 20 for sha in (SHA_A, SHA_B, SHA_C,
                                                    SHA_B2)}
         g.stat = f" a.py | 2 +-\n {LEDGER_SUMMARY}"
-        names = ("p1.py", "consult.py", "renumber.py", "fix1.py", "fix2.py")
+        names = ("p1.py", "fixer.py", "renumber.py", "fix1.py", "fix2.py")
         g.diffs = [one_line_diff(name) for name in names]
         assert run_to_exit(r) == 0
         text = (slice_dir / "doc_phase" / "repo.diff").read_text()
@@ -17594,8 +16827,8 @@ def test_a_rebase_and_its_fixes_the_test_round_reported_close_the_file():
         tested = "the test agent (test phase r1)"
         assert text.endswith(own_commits(
             repo,
-            (SHA_A, "the completion consult (consult 1)", g.stat,
-             one_line_diff("consult.py")),
+            (SHA_A, "the test-fixer on a sweep's red (r1)", g.stat,
+             one_line_diff("fixer.py")),
             (SHA_B, tested, g.stat, one_line_diff("renumber.py")),
             (SHA_C, tested, g.stat, one_line_diff("fix1.py")),
             (SHA_B2, tested, g.stat, one_line_diff("fix2.py"))))
@@ -17605,10 +16838,9 @@ def test_a_rebase_and_its_fixes_the_test_round_reported_close_the_file():
 
 def test_the_slices_own_commits_are_one_section_closing_the_file():
     """After P1's landing and its ledger commit, one section closes the
-    file: a block per reported commit in dispatch order — the completion
-    consult, the test-fixer round its `flake` bought, the test round, then a
-    flake round no recorded consult bought — and the dispatch row a summary
-    per commit."""
+    file: a block per reported commit in dispatch order, the full runs'
+    test-fixers and the test rounds as they came, and the dispatch row a
+    summary per commit. A round that left no commit adds nothing."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp, phases=[
             ("1", "Schema", PROJECT, True, "Review: ledger.md\n")])
@@ -17618,15 +16850,11 @@ def test_the_slices_own_commits_are_one_section_closing_the_file():
             "1": {**landed_in(repo, "base123", "abc123"),
                   "review_set_start": [], "review_set_ambiguous_start": []}})
         with_state(slice_dir, base_dispatches=[
-            {"role": "consult", "round": 2, "commits": reported(repo, SHA_A)},
-            {"role": "test-agent", "round": 1,
-             "commits": reported(repo, SHA_B2)}],
-            flakes=[{"repo": str(repo), "component": PROJECT, "consult": 9,
-                     "round": 2, "commits": reported(repo, SHA_C)},
-                    {"repo": str(repo), "component": PROJECT, "consult": 2,
-                     "round": 1, "commits": reported(repo, SHA_B)},
-                    {"repo": str(repo), "component": PROJECT, "consult": 2,
-                     "round": None, "outcome": "not_dispatched"}])
+            {"role": role, "round": n, "commits": reported(repo, *shas)}
+            for role, n, shas in (
+                ("test-fixer", 1, (SHA_A,)), ("test-fixer", 2, ()),
+                ("test-agent", 1, (SHA_B,)), ("test-fixer", 3, (SHA_B2,)),
+                ("test-agent", 2, (SHA_C,)))])
         r = ScriptedLoop(slice_dir, [V["doc_done"]], resume=True,
                          repo_root=repo)
         g = r.fake_git
@@ -17634,7 +16862,7 @@ def test_the_slices_own_commits_are_one_section_closing_the_file():
         g.parents = {sha: sha[:2] * 20 for sha in (SHA_A, SHA_B, SHA_B2,
                                                    SHA_C, SHA_D)}
         stat = g.stat = f" a.py | 2 +-\n {LEDGER_SUMMARY}"
-        names = ("p1.py", "ledger.py", "consult.py", "fixer.py", "tested.py",
+        names = ("p1.py", "ledger.py", "fixer.py", "tested.py", "again.py",
                  "late.py")
         g.diffs = [one_line_diff(name) for name in names]
         assert run_to_exit(r) == 0
@@ -17646,25 +16874,24 @@ def test_the_slices_own_commits_are_one_section_closing_the_file():
             f"{SHA_D[:12]}\n\n{stat}\n\n" + one_line_diff("ledger.py") + "\n",
             own_commits(
                 repo,
-                (SHA_A, "the completion consult (consult 2)", stat,
-                 one_line_diff("consult.py")),
-                (SHA_B, "the test-fixer on a sweep flake (r1)", stat,
+                (SHA_A, "the test-fixer on a sweep's red (r1)", stat,
                  one_line_diff("fixer.py")),
-                (SHA_B2, "the test agent (test phase r1)", stat,
+                (SHA_B, "the test agent (test phase r1)", stat,
                  one_line_diff("tested.py")),
-                (SHA_C, "the test-fixer on a sweep flake (r2)", stat,
+                (SHA_B2, "the test-fixer on a sweep's red (r3)", stat,
+                 one_line_diff("again.py")),
+                (SHA_C, "the test agent (test phase r2)", stat,
                  one_line_diff("late.py")))])
         prompt = next(p for role, p in r.prompts if role == "doc-writer")
         assert (f"- {repo}: {path} (P1: {LEDGER_SUMMARY}; P1 ledger "
-                f"{SHA_D[:12]}: {LEDGER_SUMMARY}; consult 2 {SHA_A[:12]}: "
-                f"{LEDGER_SUMMARY}; test-fixer r1 {SHA_B[:12]}: "
-                f"{LEDGER_SUMMARY}; test phase r1 {SHA_B2[:12]}: "
-                f"{LEDGER_SUMMARY}; test-fixer r2 {SHA_C[:12]}: "
+                f"{SHA_D[:12]}: {LEDGER_SUMMARY}; test-fixer r1 {SHA_A[:12]}: "
+                f"{LEDGER_SUMMARY}; test phase r1 {SHA_B[:12]}: "
+                f"{LEDGER_SUMMARY}; test-fixer r3 {SHA_B2[:12]}: "
+                f"{LEDGER_SUMMARY}; test phase r2 {SHA_C[:12]}: "
                 f"{LEDGER_SUMMARY})\n- The plan is") in prompt
         assert ("and, closing the file, a section for the slice's own commits "
-                "after its phases: each commit the completion consult, a "
-                "test-agent round or a sweep's test-fixer reported "
-                "making") in flat(prompt)
+                "after its phases: each commit a test-agent round or the "
+                "full test run's test-fixer reported making") in flat(prompt)
 
 
 def test_a_reported_commit_a_phase_or_the_ledger_carries_is_not_repeated():
@@ -17680,7 +16907,7 @@ def test_a_reported_commit_a_phase_or_the_ledger_carries_is_not_repeated():
             "1": {**landed_in(repo, "base123", "abc123"),
                   "review_set_start": [], "review_set_ambiguous_start": []}})
         with_state(slice_dir, base_dispatches=[
-            {"role": "consult", "round": 1,
+            {"role": "test-fixer", "round": 1,
              "commits": reported(repo, SHA_C, SHA_A)},
             {"role": "test-agent", "round": 1,
              "commits": reported(repo, SHA_D, SHA_A, SHA_B)}])
@@ -17699,8 +16926,8 @@ def test_a_reported_commit_a_phase_or_the_ledger_carries_is_not_repeated():
         text = (slice_dir / "doc_phase" / "repo.diff").read_text()
         assert [line for line in text.splitlines()
                 if line.startswith("commit ")] == [
-            f"commit {SHA_A[:12]}, made by the completion consult (consult "
-            f"1): git diff {'96' * 6}..{SHA_A[:12]}",
+            f"commit {SHA_A[:12]}, made by the test-fixer on a sweep's red "
+            f"(r1): git diff {'96' * 6}..{SHA_A[:12]}",
             f"commit {SHA_B[:12]}, made by the test agent (test phase r1): "
             f"git diff {'4e' * 6}..{SHA_B[:12]}"]
         diffs = [c for _, c in g.calls if c[0] == "diff"]
@@ -17716,9 +16943,8 @@ def test_reported_commits_the_driver_cannot_credit_are_rows_and_no_section():
     """A merge commit, a sha the repo lacks, a root commit, a path that is
     no checkout and entries that name no repo and sha are a row each, after
     the repo's; so is a round whose verdict reported no list, and one with
-    no `commits` on record — an older plugin's {before, after} record. A
-    flake record that dispatched no round adds nothing, and the one
-    readable commit closes the file."""
+    no `commits` on record — an older plugin's {before, after} record. The
+    one readable commit closes the file."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp, phases=[("1", "Code", PROJECT,
                                                    True)])
@@ -17728,16 +16954,13 @@ def test_reported_commits_the_driver_cannot_credit_are_rows_and_no_section():
         unreadable = [{"repo": str(repo)}, {"repo": str(repo), "sha": "HEAD"},
                       "abc"]
         with_state(slice_dir, base_dispatches=[
-            {"role": "consult", "round": 1,
+            {"role": "test-agent", "round": 1,
              "commits": [*reported(repo, SHA_B2, SHA_B, SHA_C),
                          *reported(gone, SHA_A), *unreadable,
                          *reported(repo, SHA_A)]},
-            {"role": "test-agent", "round": 1, "before": {str(repo): "0" * 40},
-             "after": {str(repo): "1" * 40}}],
-            flakes=[{"repo": str(repo), "component": PROJECT, "consult": 1,
-                     "round": 1, "commits": None},
-                    {"repo": str(repo), "component": PROJECT, "consult": 1,
-                     "round": None, "outcome": "not_dispatched"}])
+            {"role": "test-fixer", "round": 1, "commits": None},
+            {"role": "test-agent", "round": 2, "before": {str(repo): "0" * 40},
+             "after": {str(repo): "1" * 40}}])
         r = ScriptedLoop(slice_dir, [V["doc_done"]], resume=True,
                          repo_root=repo)
         g = r.fake_git
@@ -17752,34 +16975,34 @@ def test_reported_commits_the_driver_cannot_credit_are_rows_and_no_section():
         tail = "so its changes are not in the files above"
         lost = "any commit it made is not in the files above"
         prompt = next(p for role, p in r.prompts if role == "doc-writer")
-        assert (f"- {repo}: {path} (P1: {LEDGER_SUMMARY}; consult 1 "
+        assert (f"- {repo}: {path} (P1: {LEDGER_SUMMARY}; test phase r1 "
                 f"{SHA_A[:12]}: {LEDGER_SUMMARY})\n"
-                f"- consult 1: {repo} {SHA_B2} — a merge commit, whose diff "
+                f"- test phase r1: {repo} {SHA_B2} — a merge commit, whose diff "
                 f"would carry the branch it brought in, {tail}\n"
-                f"- consult 1: {repo} {SHA_B} — no such commit there, {tail}\n"
-                f"- consult 1: {repo} {SHA_C} — a root commit, with no parent "
+                f"- test phase r1: {repo} {SHA_B} — no such commit there, {tail}\n"
+                f"- test phase r1: {repo} {SHA_C} — a root commit, with no parent "
                 f"to diff against, {tail}\n"
-                f"- consult 1: {gone} {SHA_A} — not a git checkout, {tail}\n"
-                + "".join(f"- consult 1: {json.dumps(entry)} — unreadable: not "
+                f"- test phase r1: {gone} {SHA_A} — not a git checkout, {tail}\n"
+                + "".join(f"- test phase r1: {json.dumps(entry)} — unreadable: not "
                           f"a repo's path and a commit's sha, {tail}\n"
                           for entry in unreadable)
                 + f"- test-fixer r1: its verdict reported no `commits` list — "
                 f"{lost}\n"
-                "- test phase r1: no commits on record (the round handed back "
+                "- test phase r2: no commits on record (the round handed back "
                 "no verdict, or an earlier plugin version recorded it) — "
                 f"{lost}\n- The plan is") in prompt
         text = path.read_text()
         assert text.endswith(own_commits(
-            repo, (SHA_A, "the completion consult (consult 1)", g.stat,
+            repo, (SHA_A, "the test agent (test phase r1)", g.stat,
                    g.diff)))
         assert text.count("commit ") == 1
         assert not [c for _, c in g.calls if c[0] == "diff" and any(
             sha in a for a in c for sha in (SHA_B, SHA_B2, SHA_C))]
         log = (slice_dir / "log.txt").read_text()
-        assert (f"doc phase: consult 1: {repo} {SHA_B2} — a merge commit, "
+        assert (f"doc phase: test phase r1: {repo} {SHA_B2} — a merge commit, "
                 "whose diff would carry the branch it brought in; its changes "
                 "are not in the diff files\n") in log
-        assert ("doc phase: test phase r1 has no commits on record — any "
+        assert ("doc phase: test phase r2 has no commits on record — any "
                 "commit it made is not in the diff files\n") in log
         assert ("doc phase: test-fixer r1's verdict reported no `commits` "
                 "list — any commit it made is not in the diff files\n") in log
@@ -17834,25 +17057,27 @@ def base_dispatch_slice(tmp):
 
 
 def test_a_base_dispatch_is_on_disk_before_its_session_with_no_commits():
-    """The completion consult's record, and the test round's, are written
-    before the session with no `commits`; each takes the commits its verdict
-    reported — the test round's again from its verdict file once the push
-    check's nudge is over, which the nudge told the session to add its own
-    commit to."""
+    """A test round's record is written before the session with no `commits`,
+    and takes the commits its verdict reported — again from its verdict file
+    once the push check's nudge is over, which the nudge told the session to
+    add its own commit to."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo, sib, seen, moves = base_dispatch_slice(tmp)
-        consulted = reported(repo, SHA_A)
+        first = reported(repo, SHA_A)
         tested = reported(sib, SHA_B)
         rebased = [*tested, *reported(sib, SHA_C)]
         script = [V["exec_done"], V["review_signoff"],
-                  ("consult", {"outcome": "complete", "summary": "-",
-                               "commits": consulted}, moves("consulted1")),
+                  ("test-agent", {"outcome": "findings", "summary": "-",
+                                  "commits": first},
+                   lambda loop: (moves("tested1")(loop),
+                                 append_phase("2", "More")(loop))),
+                  V["exec_done"], V["review_signoff"],
                   ("test-agent", {"outcome": "clean", "summary": "-",
-                                  "commits": tested}, moves("tested1")),
+                                  "commits": tested}, moves("tested2")),
                   V["doc_done"]]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         r.fake_git.unpushed[str(sib)] = "1"
-        verdict_path = slice_dir / "test_phase_result_r1.json"
+        verdict_path = slice_dir / "test_phase_result_r2.json"
         nudges = []
 
         def nudge(prompt, cwd, session_id, label, role):
@@ -17863,12 +17088,12 @@ def test_a_base_dispatch_is_on_disk_before_its_session_with_no_commits():
 
         r._nudge = nudge
         assert run_to_exit(r) == 0
-        consult = {"role": "consult", "round": 1}
-        assert seen[0] == [consult]
-        consult["commits"] = consulted
-        assert seen[1] == [consult, {"role": "test-agent", "round": 1}]
+        one = {"role": "test-agent", "round": 1}
+        assert seen[0] == [one]
+        one["commits"] = first
+        assert seen[1] == [one, {"role": "test-agent", "round": 2}]
         assert load_state(slice_dir)["base_dispatches"] == [
-            consult, {"role": "test-agent", "round": 1, "commits": rebased}]
+            one, {"role": "test-agent", "round": 2, "commits": rebased}]
         [prompt] = nudges
         assert ("Do not start other work. A commit this makes — a rebase's, a "
                 "fix's — goes into `commits` in your verdict file, "
@@ -17877,37 +17102,32 @@ def test_a_base_dispatch_is_on_disk_before_its_session_with_no_commits():
 
 def test_a_base_dispatch_takes_a_bails_commits_and_none_at_an_interrupt():
     """A bail is the round's end: the commits its verdict reported are on
-    record. An interrupt hands back no verdict, so the consult the driver
-    was stopped in keeps no `commits`, and the resume's consult is a record
-    of its own."""
+    record. An interrupt hands back no verdict, so a test round the driver
+    was stopped in before it heard a session keeps no `commits`, and the
+    resume's round is a record of its own."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo, sib, seen, moves = base_dispatch_slice(tmp)
 
         def stopped(loop):
-            moves("consulted1")(loop)
+            moves("tested1")(loop)
             raise KeyboardInterrupt
 
         script = [V["exec_done"], V["review_signoff"],
-                  (*V["consult_complete"], stopped)]
+                  (*V["test_clean"], stopped)]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         assert run_to_exit(r) == 130
         assert load_state(slice_dir)["base_dispatches"] == [
-            {"role": "consult", "round": 1}]
+            {"role": "test-agent", "round": 1}]
 
         blocked = ("test-agent", {"outcome": "blocked", "summary": "stuck",
                                   "commits": reported(sib, SHA_B)},
-                   moves("tested1"))
-        r = ScriptedLoop(slice_dir, [("consult", {"outcome": "complete",
-                                                  "summary": "-",
-                                                  "commits": []}),
-                                     blocked],
-                         resume=True, repo_root=repo)
-        r.fake_git.head = "consulted1"
+                   moves("tested2"))
+        r = ScriptedLoop(slice_dir, [blocked], resume=True, repo_root=repo)
+        r.fake_git.head = "tested1"
         assert run_to_exit(r) == 3
         assert load_state(slice_dir)["base_dispatches"] == [
-            {"role": "consult", "round": 1},
-            {"role": "consult", "round": 2, "commits": []},
-            {"role": "test-agent", "round": 1,
+            {"role": "test-agent", "round": 1},
+            {"role": "test-agent", "round": 2,
              "commits": reported(sib, SHA_B)}]
 
 
@@ -17919,7 +17139,7 @@ def test_a_reattached_test_round_keeps_one_record_and_takes_its_commits():
         slice_dir, repo = make_slice(
             tmp, phases=[("1", "First", PROJECT, True)])
         state = merged_state(repo, "test", test_rounds=1, base_dispatches=[
-            {"role": "test-agent", "round": 1}])
+            {"role": "test-agent", "round": 1}], **green_sweep(repo))
         state["in_flight"] = {
             "phase": None, "role": "test-agent", "round": 1,
             "verdict_path": str(slice_dir / "test_phase_result_r1.json"),
@@ -17939,38 +17159,13 @@ def test_a_reattached_test_round_keeps_one_record_and_takes_its_commits():
              "commits": reported(repo, SHA_A)}]
 
 
-def test_the_completion_consult_is_asked_for_the_commits_it_made():
-    """The completion consult works on the base branches: its prompt asks
-    for `commits`, and its round is a record."""
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        script = [V["exec_done"], V["review_signoff"], *TAIL]
-        r = ScriptedLoop(slice_dir, script, repo_root=repo)
-        assert run_to_exit(r) == 0
-        [completion] = [p for role, p in r.prompts if role == "consult"]
-        assert ('    "why": "<one line>",\n'
-                '    "commits": [{"repo": "<the repo\'s path>", "sha": '
-                '"<its full sha>"}],\n'
-                '    "debrief": "<your debrief>"}\n'
-                "`commits` lists every commit") in completion
-        assert ("`commits` lists every commit this session made, in any repo, "
-                "oldest first — `[]` where you made none. The doc phase "
-                "credits you with these commits and no other: other sessions "
-                "commit to the same trees, and nothing else tells yours from "
-                "theirs. `why` is the line") in flat(completion)
-        assert "Phase: P" not in completion
-        assert [(rec["role"], rec["round"]) for rec in load_state(
-            slice_dir)["base_dispatches"]] == [("consult", 1),
-                                               ("test-agent", 1)]
-
-
 # -- the run's own commits in the slice review's diff --------------------------
 #
-# No phase's range carries what the completion consult, a test round or a
-# sweep's test-fixer commits on a base branch, and the slice review read the
-# phases' ranges alone. The fixer's on a sweep's red comes before the first
-# review and changes what a test asserts. A review's files now close as the
-# doc phase's do, with those of these commits no earlier review was handed.
+# No phase's range carries what a test round or a sweep's test-fixer commits on
+# a base branch, and the slice review read the phases' ranges alone. The
+# fixer's on a sweep's red comes before the first review and changes what a
+# test asserts. A review's files now close as the doc phase's do, with those of
+# these commits no earlier review was handed.
 
 OWN_LINE = flat(run_loop.REVIEW_OWN_COMMITS)
 UNREAD = "no slice review read these commits"
@@ -17986,10 +17181,10 @@ def rounds_commit(loop, *shas):
     g.diff = one_line_diff("a.py")
 
 
-def consulted(outcome, commits, *effect):
-    """A completion consult that reports `commits`."""
-    return ("consult", {"outcome": outcome, "summary": "one gap",
-                        "commits": commits}, *effect)
+def agent_round(outcome, commits, *effect):
+    """A test round that reports `commits`."""
+    return ("test-agent", {"outcome": outcome, "summary": "one gap",
+                           "commits": commits}, *effect)
 
 
 def review_diff(slice_dir, n, name="repo"):
@@ -18038,7 +17233,7 @@ def test_the_first_review_reads_what_the_sweeps_fixer_committed():
 
 def test_a_later_review_is_handed_only_the_commits_no_earlier_one_was():
     """A review of fix phases gets none of what the first one had, and one
-    of a phase the consult appended gets that consult's commit alone. The
+    of a phase the test round appended gets that round's commit alone. The
     commits after the last review start no review: the doc phase's start
     names them in one line, and its diff file holds them all as ever."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -18046,12 +17241,10 @@ def test_a_later_review_is_handed_only_the_commits_no_earlier_one_was():
         slice_dir, r, code = selecting_run(
             tmp, [V["exec_done"], sweep_fix(SHA_A), V["review_issues"],
                   V["exec_done"], V["review_signoff"],
-                  consulted("appended", reported(repo, SHA_B),
-                            append_phase("3", "More")),
+                  agent_round("findings", reported(repo, SHA_B),
+                              append_phase("3", "More")),
                   V["exec_done"], V["review_signoff"],
-                  consulted("complete", reported(repo, SHA_C)),
-                  ("test-agent", {"outcome": "clean", "summary": "ok",
-                                  "commits": reported(repo, SHA_D)}),
+                  agent_round("clean", reported(repo, SHA_C, SHA_D)),
                   V["doc_done"]], suites=SWEEP_RED,
             setup=lambda loop: rounds_commit(loop, SHA_A, SHA_B, SHA_C,
                                              SHA_D))
@@ -18066,8 +17259,8 @@ def test_a_later_review_is_handed_only_the_commits_no_earlier_one_was():
         assert handed(slice_dir) == [(1, str(repo), SHA_A),
                                      (3, str(repo), SHA_B)]
         assert unread_lines(slice_dir) == [
-            f"{UNREAD} the run made after the phases it reviewed: consult 2: "
-            f"{repo} {SHA_C}; test phase r1: {repo} {SHA_D}"]
+            f"{UNREAD} the run made after the phases it reviewed: test phase "
+            f"r2: {repo} {SHA_C}; test phase r2: {repo} {SHA_D}"]
         text = (slice_dir / "doc_phase" / "repo.diff").read_text()
         assert text.count(", made by ") == 4
 
@@ -18108,7 +17301,7 @@ def test_a_review_dispatched_again_is_handed_the_same_commits():
 
 
 def test_a_repo_with_the_rounds_commits_alone_gets_a_file_and_a_lost_one_a_row():
-    """The consult commits in the spec repo, which no phase targets: its file
+    """A test round commits in the spec repo, which no phase targets: its file
     holds the closing section alone, `slices/` held out. A commit the repo
     lacks, a path that is no checkout and an entry that names no commit are a
     row each, logged under the review; the two that name one are handed with
@@ -18119,10 +17312,10 @@ def test_a_repo_with_the_rounds_commits_alone_gets_a_file_and_a_lost_one_a_row()
         lost = [*reported(repo, SHA_B), *reported(gone, SHA_C)]
         r = ScriptedLoop(slice_dir, [
             V["exec_done"], V["review_signoff"],
-            consulted("appended", [*lost, "abc", *reported(specs, SHA_A)],
-                      append_phase("2", "Second")),
+            agent_round("findings", [*lost, "abc", *reported(specs, SHA_A)],
+                        append_phase("2", "Second")),
             V["exec_done"], V["review_signoff"],
-            consulted("appended", [], append_phase("3", "Third")),
+            agent_round("findings", [], append_phase("3", "Third")),
             V["exec_done"], V["review_signoff"], *TAIL], repo_root=repo)
         g = r.fake_git
         rounds_commit(r, SHA_A)
@@ -18132,17 +17325,17 @@ def test_a_repo_with_the_rounds_commits_alone_gets_a_file_and_a_lost_one_a_row()
         assert sorted(f.name for f in out.glob("*.diff")) == [
             "repo.diff", "specs.diff"]
         assert review_diff(slice_dir, 2, "specs") == own_commits(specs, (
-            SHA_A, "the completion consult (consult 1)", g.stat, g.diff))
+            SHA_A, "the test agent (test phase r1)", g.stat, g.diff))
         assert ("diff", f"{'96' * 20}..{SHA_A}", "--", ".",
                 ":(exclude)slices") in [c for _, c in g.calls]
         first, second, third = reviews_of(r)
         tail = "so its changes are not in the files above\n"
         assert (f"- {repo}: {out / 'repo.diff'} (P2: {LEDGER_SUMMARY})\n"
-                f"- {specs}: {out / 'specs.diff'} (consult 1 {SHA_A[:12]}: "
+                f"- {specs}: {out / 'specs.diff'} (test phase r1 {SHA_A[:12]}: "
                 f"{LEDGER_SUMMARY})\n"
-                f"- consult 1: {repo} {SHA_B} — no such commit there, {tail}"
-                f"- consult 1: {gone} {SHA_C} — not a git checkout, {tail}"
-                "- consult 1: \"abc\" — unreadable: not a repo's path and a "
+                f"- test phase r1: {repo} {SHA_B} — no such commit there, {tail}"
+                f"- test phase r1: {gone} {SHA_C} — not a git checkout, {tail}"
+                "- test phase r1: \"abc\" — unreadable: not a repo's path and a "
                 f"commit's sha, {tail}{run_loop.REVIEW_OWN_COMMITS}") in second
         for sha in (SHA_A, SHA_B, SHA_C):
             assert sha[:12] not in first and sha[:12] not in third
@@ -18150,13 +17343,13 @@ def test_a_repo_with_the_rounds_commits_alone_gets_a_file_and_a_lost_one_a_row()
             (2, str(repo), SHA_B), (2, str(gone), SHA_C),
             (2, str(specs), SHA_A)]
         log = (slice_dir / "log.txt").read_text()
-        assert (f"slice review 2: consult 1: {gone} {SHA_C} — not a git "
+        assert (f"slice review 2: test phase r1: {gone} {SHA_C} — not a git "
                 "checkout; its changes are not in the diff files\n") in log
         assert unread_lines(slice_dir) == []
 
 
 def test_a_landed_phases_never_print_paths_are_out_of_the_closing_section():
-    """P1's `Never print:` line, reviewed before the consult committed,
+    """P1's `Never print:` line, reviewed before the test round committed,
     holds its paths out of that commit's block, and the second review's
     dispatch names them; P2's own section is as it was."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -18164,8 +17357,8 @@ def test_a_landed_phases_never_print_paths_are_out_of_the_closing_section():
             ("1", "Keys", PROJECT, False, "Never print: keys/x.pem\n")])
         r = ScriptedLoop(slice_dir, [
             V["exec_done"], V["review_signoff"],
-            consulted("appended", reported(repo, SHA_A),
-                      append_phase("2", "Second")),
+            agent_round("findings", reported(repo, SHA_A),
+                        append_phase("2", "Second")),
             V["exec_done"], V["review_signoff"], *TAIL], repo_root=repo)
         rounds_commit(r, SHA_A)
         assert run_to_exit(r) == 0 and not r.script
@@ -18184,7 +17377,7 @@ def test_a_landed_phases_never_print_paths_are_out_of_the_closing_section():
 
 
 def test_the_rounds_commits_reach_the_reviewer_redacted_or_not_at_all():
-    """A Secret's data in the consult's commit is stubbed over the commit and
+    """A Secret's data in a test round's commit is stubbed over the commit and
     its parent. One the redactor cannot redact stops the run before the
     reviewer, the repo's file unwritten and nothing on record as handed."""
     flow = ("apiVersion: v1\nkind: Secret\nmetadata:\n  name: ca-key\n"
@@ -18198,11 +17391,11 @@ def test_the_rounds_commits_reach_the_reviewer_redacted_or_not_at_all():
             slice_dir, repo = make_slice(tmp)
             r = ScriptedLoop(slice_dir, [
                 V["exec_done"], V["review_signoff"],
-                consulted("appended", reported(repo, SHA_A),
-                          append_phase("2", "Second")),
+                agent_round("findings", reported(repo, SHA_A),
+                            append_phase("2", "Second")),
                 V["exec_done"], V["review_signoff"], *TAIL], repo_root=repo)
             rounds_commit(r, SHA_A)
-            # P1 to its review; P2 and the consult's commit to theirs
+            # P1 to its review; P2 and the test round's commit to theirs
             r.fake_git.diffs = [one_line_diff("a.py"), one_line_diff("a.py"),
                                 diff]
             r.fake_git.blobs = blobs
@@ -18239,8 +17432,8 @@ def test_a_review_leaves_a_commit_it_reads_elsewhere_to_that_section():
             (*V["exec_done"], writes(listed, ledger(("App", str(repo),
                                                      SHA_A)))),
             V["review_signoff"],
-            consulted("appended", reported(repo, SHA_C),
-                      append_phase("2", "Second")),
+            agent_round("findings", reported(repo, SHA_C),
+                        append_phase("2", "Second")),
             V["exec_done"], V["review_signoff"], *TAIL], repo_root=repo)
         g = r.fake_git
         rounds_commit(r, SHA_A, SHA_C)
@@ -18275,17 +17468,17 @@ def test_a_review_leaves_a_commit_it_reads_elsewhere_to_that_section():
 
 def test_a_run_whose_rounds_made_no_such_commit_is_as_it_was():
     """A commit to the spec repo's `slices/` tree alone comes out empty, and
-    a consult or a test round that reported no list names none: no section,
+    a test round that reported no list names none: no section,
     no sentence, no row, no key and no line."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         specs = (Path(tmp) / "specs").resolve()
         r = ScriptedLoop(slice_dir, [
             V["exec_done"], V["review_signoff"],
-            consulted("appended", reported(specs, SHA_A),
-                      append_phase("2", "Second")),
+            agent_round("findings", reported(specs, SHA_A),
+                        append_phase("2", "Second")),
             V["exec_done"], V["review_signoff"],
-            ("consult", {"outcome": "appended", "summary": "one gap"},
+            ("test-agent", {"outcome": "findings", "summary": "one gap"},
              append_phase("3", "Third")),
             V["exec_done"], V["review_signoff"], *TAIL], repo_root=repo)
         rounds_commit(r, SHA_A)
@@ -18312,12 +17505,12 @@ def test_the_unread_commits_are_named_once_with_or_without_a_doc_phase():
             slice_dir, repo = make_slice(tmp, config=config)
             r = ScriptedLoop(slice_dir, [
                 V["exec_done"], V["review_signoff"],
-                consulted("complete", reported(repo, SHA_A)),
-                V["test_clean"], *last], repo_root=repo)
+                agent_round("clean", reported(repo, SHA_A)), *last],
+                repo_root=repo)
             rounds_commit(r, SHA_A)
             assert run_to_exit(r) == (3 if last else 0) and not r.script
             unread = [f"{UNREAD} the run made after the phases it reviewed: "
-                      f"consult 1: {repo} {SHA_A}"]
+                      f"test phase r1: {repo} {SHA_A}"]
             assert unread_lines(slice_dir) == unread
             if last:
                 r = ScriptedLoop(slice_dir, [V["doc_done"]], resume=True,
@@ -18468,7 +17661,7 @@ def test_doc_landing_resume_with_merged_branch_only_pushes():
             "phases": {"1": {"status": "merged", "stage": None,
                              "executor_rounds": 1, "review_rounds": 1,
                              "gate_runs": 1, "gate_fix_rounds": 0}},
-            "generation": 0, "test_rounds": 1, "consult_seq": 1,
+            "generation": 0, "test_rounds": 1,
             "in_flight": None, "history": [],
             "doc_phase": {"stage": "landing", "gate_runs": 1, "nudges": 0,
                           "session": "sess-old"},
@@ -18509,8 +17702,8 @@ def doc_writer_commits_in(sib, behind=None, then=None):
 
 
 def sibling_doc_script(sib, behind=None, then=None):
-    return [V["exec_done"], V["review_signoff"], V["consult_complete"],
-            V["test_clean"], doc_writer_commits_in(sib, behind, then)]
+    return [V["exec_done"], V["review_signoff"], V["test_clean"],
+            doc_writer_commits_in(sib, behind, then)]
 
 
 def test_the_doc_landing_pushes_a_siblings_doc_commits_under_the_lease():
@@ -18767,8 +17960,7 @@ def model_repos(loop, repo, *siblings, docs=True):
 def wrap_script(repo, *siblings):
     """The run up to the wrap-up, the doc-writer's hand-back switching the
     ref model on."""
-    return [V["exec_done"], V["review_signoff"], V["consult_complete"],
-            V["test_clean"],
+    return [V["exec_done"], V["review_signoff"], V["test_clean"],
             ("doc-writer", {"outcome": "done", "summary": "docs"},
              lambda loop: model_repos(loop, repo, *siblings))]
 
@@ -18918,7 +18110,7 @@ def test_the_wrap_up_is_told_of_verification_json_where_a_test_phase_ran():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp, config=rc(test=False))
         plant_waiting(slice_dir)
-        script = [V["exec_done"], V["review_signoff"], V["consult_complete"],
+        script = [V["exec_done"], V["review_signoff"],
                   ("doc-writer", {"outcome": "done", "summary": "docs"},
                    lambda loop: model_repos(loop, repo))]
         r = ScriptedLoop(slice_dir, script, repo_root=repo,
@@ -19266,7 +18458,7 @@ def test_a_project_without_a_doc_phase_runs_the_wrap_up_and_lands_it():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp, config=rc(doc=False))
         plant_waiting(slice_dir)
-        script = [V["exec_done"], V["review_signoff"], V["consult_complete"],
+        script = [V["exec_done"], V["review_signoff"],
                   ("test-agent", {"outcome": "clean", "summary": "ok"},
                    lambda loop: model_repos(loop, repo, docs=False))]
         r = ScriptedLoop(slice_dir, script, repo_root=repo,
@@ -19293,7 +18485,7 @@ def test_without_a_doc_phase_a_left_out_wrap_up_lands_nothing():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp, config=rc(doc=False))
         plant_waiting(slice_dir)
-        script = [V["exec_done"], V["review_signoff"], V["consult_complete"],
+        script = [V["exec_done"], V["review_signoff"],
                   ("test-agent", {"outcome": "clean", "summary": "ok"},
                    lambda loop: model_repos(loop, repo, docs=False))]
         r = ScriptedLoop(slice_dir, script, repo_root=repo,
@@ -19311,7 +18503,7 @@ def test_without_a_doc_phase_a_left_out_wrap_up_lands_nothing():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp, config=rc(doc=False))
         plant_waiting(slice_dir)
-        script = [V["exec_done"], V["review_signoff"], V["consult_complete"],
+        script = [V["exec_done"], V["review_signoff"],
                   ("test-agent", {"outcome": "clean", "summary": "ok"},
                    lambda loop: model_repos(loop, repo, docs=False))]
         r = ScriptedLoop(slice_dir, script, repo_root=repo,
@@ -19406,7 +18598,7 @@ def test_a_resume_past_the_wrap_up_never_dispatches_it():
                 "phases": {"1": {"status": "merged", "stage": None,
                                  "executor_rounds": 1, "review_rounds": 1,
                                  "gate_runs": 1, "gate_fix_rounds": 0}},
-                "generation": 0, "test_rounds": 1, "consult_seq": 1,
+                "generation": 0, "test_rounds": 1,
                 "in_flight": None, "history": [],
                 "doc_phase": {"stage": stage, "gate_runs": 0, "nudges": 0,
                               "session": "sess-old"},
@@ -19462,7 +18654,7 @@ def test_a_project_with_no_test_phase_dispatches_none_and_pushes_itself():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp, config=rc(test=False))
         script = [V["exec_done"], V["review_signoff"],
-                  V["consult_complete"], V["doc_done"]]
+                  V["doc_done"]]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         assert run_to_exit(r) == 0
         assert not [role for role, *_ in r.spawned if role == "test-agent"]
@@ -19473,7 +18665,7 @@ def test_a_project_with_no_doc_phase_ends_when_the_test_phase_is_clean():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp, config=rc(doc=False))
         script = [V["exec_done"], V["review_signoff"],
-                  V["consult_complete"], V["test_clean"]]
+                  V["test_clean"]]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         assert run_to_exit(r) == 0
         assert not [role for role, *_ in r.spawned if role == "doc-writer"]
@@ -19484,11 +18676,11 @@ def test_a_project_that_runs_neither_phase_still_pushes_what_it_committed():
     """The Ansible shape: phases merge, the driver pushes, the run ends."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp, config=rc(test=False, doc=False))
-        script = [V["exec_done"], V["review_signoff"], V["consult_complete"]]
+        script = [V["exec_done"], V["review_signoff"]]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         assert run_to_exit(r) == 0
         assert [role for role, *_ in r.spawned] == ["code-writer",
-                                                    "code-reviewer", "consult"]
+                                                    "code-reviewer"]
         assert (str(repo), "main") in pushes(r)
 
 
@@ -19500,7 +18692,7 @@ def test_the_drivers_own_push_honours_a_plan_hold():
         (slice_dir / "plan.md").write_text(
             f"# plan\n\n## Push holds\n\n- {PROJECT} — prd rolls on this "
             "push\n\n" + phase_section("1", "First phase"))
-        script = [V["exec_done"], V["review_signoff"], V["consult_complete"]]
+        script = [V["exec_done"], V["review_signoff"]]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         assert run_to_exit(r) == 0
         assert pushes(r) == []
@@ -19514,7 +18706,7 @@ def test_a_project_that_never_pushes_reports_no_outstanding_keystroke():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(
             tmp, config=rc(test=False, doc=False, push=False))
-        script = [V["exec_done"], V["review_signoff"], V["consult_complete"]]
+        script = [V["exec_done"], V["review_signoff"]]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         assert run_to_exit(r) == 0
         assert "hold lifts" not in load_report(slice_dir)
@@ -19540,7 +18732,7 @@ def test_push_disabled_leaves_every_commit_local():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(
             tmp, config=rc(test=False, doc=False, push=False))
-        script = [V["exec_done"], V["review_signoff"], V["consult_complete"]]
+        script = [V["exec_done"], V["review_signoff"]]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         assert run_to_exit(r) == 0
         assert pushes(r) == []
@@ -19553,7 +18745,7 @@ def test_with_no_push_the_doc_branch_lands_on_the_local_base():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp, config=rc(test=False, push=False))
         script = [V["exec_done"], V["review_signoff"],
-                  V["consult_complete"], V["doc_done"]]
+                  V["doc_done"]]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         r.fake_git.unpushed[str(repo)] = "3"   # would have bailed `blocked`
         assert run_to_exit(r) == 0
@@ -19571,7 +18763,7 @@ def test_the_doc_landing_takes_the_devlock_when_there_is_no_test_phase():
         scripts_dir.mkdir()
         held = []
         script = [
-            V["exec_done"], V["review_signoff"], V["consult_complete"],
+            V["exec_done"], V["review_signoff"],
             ("doc-writer", {"outcome": "done", "summary": "ok"},
              lambda loop: held.append((scripts_dir / "dev-holder").exists())),
         ]
@@ -19612,7 +18804,7 @@ def test_a_phase_that_switches_push_on_gets_the_push_check_and_a_pushing_landing
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp, config=rc(push=False))
         script = [(*V["exec_done"], rewrites_rc(rc())), V["review_signoff"],
-                  V["consult_complete"], V["test_clean"], V["doc_done"]]
+                  V["test_clean"], V["doc_done"]]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         r.fake_git.unpushed[str(repo)] = "3"
         nudges = []
@@ -19647,7 +18839,7 @@ def test_a_phase_that_switches_push_on_without_a_test_phase_gets_the_drivers_pus
         slice_dir, repo = make_slice(
             tmp, config=rc(test=False, doc=False, push=False))
         script = [(*V["exec_done"], rewrites_rc(rc(test=False, doc=False))),
-                  V["review_signoff"], V["consult_complete"]]
+                  V["review_signoff"]]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         assert run_to_exit(r) == 0
         assert pushes(r) == [(str(repo), "main")]
@@ -19657,8 +18849,7 @@ def test_a_phase_that_switches_push_off_lands_the_docs_locally_and_pushes_nothin
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         script = [(*V["exec_done"], rewrites_rc(rc(push=False))),
-                  V["review_signoff"], V["consult_complete"],
-                  V["test_clean"], V["doc_done"]]
+                  V["review_signoff"], V["test_clean"], V["doc_done"]]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         # pushing, this would be nudged and the landing would bail `blocked`
         r.fake_git.unpushed[str(repo)] = "3"
@@ -19680,7 +18871,7 @@ def test_a_config_broken_mid_run_bails_at_the_push_check_and_resumes():
         slice_dir, repo = make_slice(tmp)
         broken = rc() + "[push]\nenable = false\n"
         script = [V["exec_done"], (*V["review_signoff"], rewrites_rc(broken)),
-                  V["consult_complete"], V["test_clean"]]
+                  V["test_clean"]]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         assert run_to_exit(r) == 3
         bail = json.loads((slice_dir / "bailout.json").read_text())
@@ -19706,8 +18897,7 @@ def test_a_phase_that_switches_the_doc_phase_off_still_gets_it():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         script = [(*V["exec_done"], rewrites_rc(rc(doc=False))),
-                  V["review_signoff"], V["consult_complete"],
-                  V["test_clean"], V["doc_done"]]
+                  V["review_signoff"], V["test_clean"], V["doc_done"]]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         assert run_to_exit(r) == 0
         assert not r.script
@@ -19741,7 +18931,7 @@ def test_devlock_held_for_the_test_phase_and_the_doc_landing_only():
         scripts_dir.mkdir()
         events = []
         script = [
-            V["exec_done"], V["review_signoff"], V["consult_complete"],
+            V["exec_done"], V["review_signoff"],
             ("test-agent", {"outcome": "clean", "summary": "ok"},
              lambda loop: events.append(
                  ("test", (scripts_dir / "dev-holder").exists()))),
@@ -19771,8 +18961,7 @@ def test_a_doc_landing_that_does_not_push_never_takes_the_devlock():
         scripts_dir = slice_dir.parent.parent / "scripts"
         scripts_dir.mkdir()
         script = [
-            V["exec_done"], V["review_signoff"], V["consult_complete"],
-            V["test_clean"], V["doc_done"],
+            V["exec_done"], V["review_signoff"], V["test_clean"], V["doc_done"],
         ]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         assert run_to_exit(r) == 0
@@ -19790,7 +18979,7 @@ def test_devlock_released_on_bail():
         scripts_dir = slice_dir.parent.parent / "scripts"
         scripts_dir.mkdir()
         script = [
-            V["exec_done"], V["review_signoff"], V["consult_complete"],
+            V["exec_done"], V["review_signoff"],
             ("test-agent", {"outcome": "blocked", "summary": "no cluster"}),
         ]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
@@ -19887,7 +19076,6 @@ def test_session_limit_waits_then_redispatches_the_same_round():
             ("code-writer", SESSION_LIMIT_TEXT),   # killed by the window
             ("code-writer", {"outcome": "done", "summary": "built"}),
             ("code-reviewer", {"outcome": "signoff", "summary": "ok"}),
-            ("consult", {"outcome": "complete", "summary": "done"}),
             ("test-agent", {"outcome": "clean", "summary": "ok"}),
             ("doc-writer", {"outcome": "done", "summary": "ok"}),
         ]
@@ -20171,8 +19359,7 @@ def test_doc_writer_verdict_on_the_commit_nudge_is_salvaged():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         script = [
-            V["exec_done"], V["review_signoff"], V["consult_complete"],
-            V["test_clean"],
+            V["exec_done"], V["review_signoff"], V["test_clean"],
             ("doc-writer", "wrote the pages, forgot the verdict", dirties()),
             ("doc-writer", "the verdict nudge produced nothing"),
             ("doc-writer", {"outcome": "done", "summary": "docs committed"},
@@ -20201,7 +19388,6 @@ def test_dispatch_passes_model_and_effort_explicitly():
         script = [
             ("code-writer", {"outcome": "done", "summary": "b"}),
             ("code-reviewer", {"outcome": "signoff", "summary": "ok"}),
-            ("consult", {"outcome": "complete", "summary": "d"}),
             ("test-agent", {"outcome": "clean", "summary": "ok"}),
             ("doc-writer", {"outcome": "done", "summary": "ok"}),
         ]
@@ -20212,7 +19398,6 @@ def test_dispatch_passes_model_and_effort_explicitly():
                    for role, _, model, effort in r.sessions}
         assert by_role["code-writer"] == ("opus", "xhigh")
         assert by_role["code-reviewer"] == ("opus", "xhigh")
-        assert by_role["consult"] == ("opus", "xhigh")
         assert by_role["doc-writer"] == ("opus", "xhigh")
         assert by_role["test-agent"] == ("sonnet", None)
 
@@ -20229,7 +19414,6 @@ def test_dispatch_trims_the_prefix_per_role():
         script = [
             ("code-writer", {"outcome": "done", "summary": "b"}),
             ("code-reviewer", {"outcome": "signoff", "summary": "ok"}),
-            ("consult", {"outcome": "complete", "summary": "d"}),
             ("test-agent", {"outcome": "clean", "summary": "ok"}),
             ("doc-writer", {"outcome": "done", "summary": "ok"}),
         ]
@@ -20238,14 +19422,14 @@ def test_dispatch_trims_the_prefix_per_role():
         with home, patched(run_loop, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
             by_role = dict(r.session_flags)
-            for role in ("code-writer", "code-reviewer", "consult",
-                         "doc-writer"):
+            for role in ("code-writer", "code-reviewer", "doc-writer"):
                 assert by_role[role] == [
                     "--disable-slash-commands", "--strict-mcp-config",
                     "--disable-fleet-admin",
                     "--mcp-config", str(home.config_path)], role
             assert by_role["test-agent"] == ["--disable-slash-commands"]
-            assert run_loop.spawn_flags(None) == run_loop.spawn_flags("consult")
+            assert run_loop.spawn_flags(None) \
+                == run_loop.spawn_flags("code-writer")
             assert "--strict-mcp-config" not in run_loop.spawn_flags(
                 "test-agent")
     # No promoted server anywhere: the flags are what they were before the
@@ -20477,7 +19661,6 @@ def test_announce_lines_mark_job_starts():
         script = [
             ("code-writer", {"outcome": "done", "summary": "b"}),
             ("code-reviewer", {"outcome": "signoff", "summary": "ok"}),
-            ("consult", {"outcome": "complete", "summary": "d"}),
             ("test-agent", {"outcome": "clean", "summary": "ok"}),
             ("doc-writer", {"outcome": "done", "summary": "ok"}),
         ]
@@ -20521,7 +19704,6 @@ def test_timed_out_session_keeps_a_verdict_it_had_already_written():
             ("code-writer", timed_out_after({"outcome": "done",
                                              "summary": "built, then wedged"})),
             ("code-reviewer", {"outcome": "signoff", "summary": "ok"}),
-            ("consult", {"outcome": "complete", "summary": "done"}),
             ("test-agent", {"outcome": "clean", "summary": "ok"}),
             ("doc-writer", {"outcome": "done", "summary": "ok"}),
         ]
@@ -20550,7 +19732,6 @@ def test_a_valid_verdict_counts_when_the_session_exits_nonzero():
             ("code-writer", exited_with(143, {"outcome": "done",
                                               "summary": "built, then cut"})),
             ("code-reviewer", {"outcome": "signoff", "summary": "ok"}),
-            ("consult", {"outcome": "complete", "summary": "done"}),
             ("test-agent", {"outcome": "clean", "summary": "ok"}),
             ("doc-writer", {"outcome": "done", "summary": "ok"}),
         ]
@@ -20587,7 +19768,7 @@ def test_resume_reattaches_the_in_flight_session():
                              "gate_green_commit": None,
                              "gate_green_log": None,
                              "reviewed_head": None}},
-            "generation": 0, "test_rounds": 0, "consult_seq": 0,
+            "generation": 0, "test_rounds": 0,
             "in_flight": {"phase": "1", "role": "code-writer", "round": 1,
                           "verdict_path": "x", "session": "sess-crashed"},
             "history": [],
@@ -20618,11 +19799,20 @@ def merged_state(repo, run_phase, **extra):
                          "gate_fix_rounds": 0, "review_rounds": 1,
                          "gate_runs": 1, "gate_green_commit": "abc123",
                          "gate_green_log": "x", "reviewed_head": "abc123"}},
-        "generation": 0, "test_rounds": 0, "consult_seq": 1,
+        "generation": 0, "test_rounds": 0,
         "in_flight": None, "history": [],
     }
     state.update(extra)
     return state
+
+
+def green_sweep(repo):
+    """What the full test run left in the state of a run past it."""
+    return {"sweep_runs": 1, "gate_sweep": {
+        "run": 1, "commits": {str(repo): "abc123"}, "outcome": "green",
+        "green": True, "results": [
+            {"repo": str(repo), "component": PROJECT, "verb": "test",
+             "outcome": "green", "green": True, "log": "t.log"}]}}
 
 
 def test_resume_salvages_a_test_phase_verdict_the_hung_round_had_written():
@@ -20671,7 +19861,6 @@ def test_resume_salvages_an_executor_verdict_the_hung_round_had_written():
             "started_at": "t"}
         (slice_dir / "state.json").write_text(json.dumps(state))
         script = [("code-reviewer", {"outcome": "signoff", "summary": "ok"}),
-                  ("consult", {"outcome": "complete", "summary": "done"}),
                   ("test-agent", {"outcome": "clean", "summary": "ok"}),
                   ("doc-writer", {"outcome": "done", "summary": "ok"})]
         r = SpawningLoop(slice_dir, script, resume=True, repo_root=repo)
@@ -20693,7 +19882,7 @@ def test_a_test_phase_reattach_keeps_its_round():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(
             tmp, phases=[("1", "First", PROJECT, True)])
-        state = merged_state(repo, "test", test_rounds=1)
+        state = merged_state(repo, "test", test_rounds=1, **green_sweep(repo))
         state["in_flight"] = {
             "phase": None, "role": "test-agent", "round": 1,
             "verdict_path": str(slice_dir / "test_phase_result_r1.json"),
@@ -20750,7 +19939,7 @@ def test_a_reattached_gate_fix_round_keeps_its_numbers():
         assert not state["why_next"]
 
 
-def test_resume_at_docs_skips_consult_and_test():
+def test_resume_at_docs_skips_the_full_run_and_the_test():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(
             tmp, phases=[("1", "First", PROJECT, True)])
@@ -20766,7 +19955,7 @@ def test_resume_at_docs_skips_consult_and_test():
                              "gate_green_commit": "abc123",
                              "gate_green_log": "x",
                              "reviewed_head": "abc123"}},
-            "generation": 0, "test_rounds": 1, "consult_seq": 1,
+            "generation": 0, "test_rounds": 1,
             "in_flight": None, "history": [],
         }
         (slice_dir / "state.json").write_text(json.dumps(state))
@@ -20774,18 +19963,18 @@ def test_resume_at_docs_skips_consult_and_test():
                          repo_root=repo)
         assert run_to_exit(r) == 0
         assert [role for role, *_ in r.spawned] == ["doc-writer"]
+        assert r.sweep_calls == []
 
 
 def test_a_bail_leaves_run_phase_at_its_stage_and_resume_reenters_it():
     """Slice 209's second waste: the doc phase bailed, and the resume replayed
-    the whole phases → consult → test ladder (a second full test phase) before
+    the whole ladder after the phases (a second full test phase) before
     reaching the doc writer again. `run_phase` is left where the run stopped,
     so `--resume` re-enters that stage — what the contract always promised."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         script = [
-            V["exec_done"], V["review_signoff"], V["consult_complete"],
-            V["test_clean"],
+            V["exec_done"], V["review_signoff"], V["test_clean"],
             ("doc-writer", {"outcome": "blocked",
                             "summary": "a survey never came back"}),
         ]
@@ -20803,17 +19992,17 @@ def test_a_bail_leaves_run_phase_at_its_stage_and_resume_reenters_it():
                           repo_root=repo)
         assert run_to_exit(r2) == 0
         assert [role for role, *_ in r2.spawned] == ["doc-writer"], (
-            "no consult, no second test phase")
+            "no second test phase")
         assert load_state(slice_dir)["run_phase"] == "done"
 
 
 def test_a_bail_in_the_test_stage_resumes_into_the_test_phase():
     """The same re-entry one stage earlier: a test-phase bail resumes into the
-    test phase, skipping the completion consult it already answered."""
+    test phase, on the full test run it has."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         script = [
-            V["exec_done"], V["review_signoff"], V["consult_complete"],
+            V["exec_done"], V["review_signoff"],
             ("test-agent", {"outcome": "blocked", "summary": "no cluster"}),
         ]
         r1 = ScriptedLoop(slice_dir, script, repo_root=repo)
@@ -20825,6 +20014,7 @@ def test_a_bail_in_the_test_stage_resumes_into_the_test_phase():
         assert run_to_exit(r2) == 0
         assert [role for role, *_ in r2.spawned] == ["test-agent",
                                                      "doc-writer"]
+        assert r2.sweep_calls == []
 
 
 def test_status_says_a_run_bailed():
@@ -20833,7 +20023,7 @@ def test_status_says_a_run_bailed():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         script = [
-            V["exec_done"], V["review_signoff"], V["consult_complete"],
+            V["exec_done"], V["review_signoff"],
             ("test-agent", {"outcome": "blocked", "summary": "no cluster"}),
         ]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
@@ -20993,16 +20183,11 @@ def test_dispatch_namespaces_the_agent_name():
     assert args[args.index("--agent") + 1] == "dev:code-writer"
 
 
-def test_consults_dispatch_with_no_agent_at_all():
-    """Consults are prompt-only: no definition, so no --agent to namespace."""
-    assert "--agent" not in _create_args()
-
-
 def test_every_create_carries_no_orchestration():
     """The operator's session-start hook gives every top-level session its
     delegation prose unless NO_ORCHESTRATION=1 is set; a dispatched session
-    does its work itself. The pair rides on every create — a role's, a
-    consult's with no role, a resume's — whatever env the caller passes."""
+    does its work itself. The pair rides on every create — a role's, one with
+    no role, a resume's — whatever env the caller passes."""
     for kwargs in ({"agent": "code-writer"}, {},
                    {"agent": "code-reviewer", "resume_session": "sess-1"},
                    {"extra_env": run_loop.SPAWN_ENV}):
@@ -21106,7 +20291,7 @@ FRESH_MINUTE = ("This session is stopped 1 minute after it starts. There is "
 def test_a_fresh_session_opens_with_the_headless_wait_line():
     """AIWF-102: a role is a headless session of its own, so a command it
     backgrounds re-invokes it — the first prompt says so, ahead of the
-    role's own, for an agent role and a consult alike."""
+    role's own, with an agent role and with none alike."""
     expected = (f"{run_loop.HEADLESS_WAIT_LINE}\n\nthe role's prompt\n\n"
                 f"{FRESH_MINUTE}\n")
     assert _sent_prompt(agent="code-writer") == expected
@@ -21117,19 +20302,18 @@ def test_every_prompt_closes_with_the_timeout_its_send_runs_under():
     """A role cannot plan around a stop it is never shown.
     The line closes the prompt, after the role's own text, and is read from
     the `timeout` the caller passes — so every dispatch of both loops, the
-    consults, the fixes pass and the test-fixer included, states the one it
-    runs under, and no second copy of a number can drift from it. A fresh
-    session is told there is no hurry inside it; a resumed one is timed per
-    turn and told that alone."""
+    fixes pass and the test-fixer included, states the one it runs under, and
+    no second copy of a number can drift from it. A fresh session is told
+    there is no hurry inside it; a resumed one is timed per turn and told that
+    alone."""
     for role, seconds, words in (
             ("code-writer", 7200, "2 hours"),
             ("code-reviewer", 7200, "2 hours"),
-            ("consult", 1800, "30 minutes"),
+            ("test-fixer", 3600, "1 hour"),
             ("test-agent", 14400, "4 hours")):
         assert run_loop.TIMEOUTS[role] == seconds
         sent = _sent_prompt("Write your verdict to /x.json.\n",
-                            timeout=seconds,
-                            agent=None if role == "consult" else role)
+                            timeout=seconds, agent=role)
         assert sent.endswith(
             "Write your verdict to /x.json.\n\n"
             f"This session is stopped {words} after it starts. There is no "
@@ -21159,8 +20343,7 @@ def test_every_role_is_dispatched_under_its_own_timeout():
         assert not r.script
         roles = [role for role, _, _ in r.session_resumes]
         assert roles == ["code-writer", "test-fixer", "code-writer",
-                         "code-reviewer", "consult", "test-agent",
-                         "doc-writer"]
+                         "code-reviewer", "test-agent", "doc-writer"]
         for role, resume, timeout in r.session_resumes:
             assert (resume, timeout) == (None, run_loop.TIMEOUTS[role]), role
         assert [s["timeout"] for s in r.wrap_up_sessions] == \
@@ -21748,8 +20931,7 @@ def test_the_doc_writers_question_attaches_no_renders():
         (slice_dir / "renders" / "P1").mkdir(parents=True)
         (slice_dir / "renders" / "P1" / "a.png").write_bytes(b"x")
         r = ScriptedLoop(slice_dir, [
-            V["exec_done"], V["review_signoff"], V["consult_complete"],
-            V["test_clean"],
+            V["exec_done"], V["review_signoff"], V["test_clean"],
             ("doc-writer", {"outcome": "question", "summary": "Which page?",
                             "renders": ["renders/P1/a.png"]})],
             repo_root=repo)
@@ -21844,7 +21026,7 @@ def test_a_test_agents_action_bails_run_action_and_its_resume_reruns_it():
         slice_dir, repo = make_slice(tmp)
         (slice_dir / "renders" / "P1").mkdir(parents=True)
         (slice_dir / "renders" / "P1" / "a.png").write_bytes(b"x")
-        script = [V["exec_done"], V["review_signoff"], V["consult_complete"],
+        script = [V["exec_done"], V["review_signoff"],
                   ("test-agent", {"outcome": "action",
                                   "summary": "Run the plan Job at abc123.",
                                   "paste_back": "its last line",
@@ -22548,7 +21730,7 @@ def test_a_waived_phase_gate_runs_nothing_and_says_why():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         ruled_plan(slice_dir, GATE_RULING)
-        # a red gate would spend a fix round: waived, it is never consulted
+        # a red gate would spend a fix round: waived, it is never run
         r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
                                      *TAIL],
                          repo_root=repo, gates=[False] * 4)
@@ -22607,7 +21789,7 @@ def test_a_waived_sweep_test_row_is_not_run_and_lint_build_still_are():
         assert sweep["outcome"] == "green"
         row = next(h for h in state["history"] if h["role"] == "sweep")
         assert row["summary"] == "3 command(s) (1 waived by ruling)"
-        for role in ("consult", "test-agent"):
+        for role in ("code-reviewer", "test-agent"):
             prompt = next(p for rl, p in r.prompts if rl == role)
             flat = prompt.replace("\n", " ")
             assert (f"{PROJECT} test → WAIVED by ruling — substitute: "
@@ -22629,16 +21811,18 @@ def test_an_accepted_red_row_does_not_block():
         slice_dir, repo = make_slice(tmp)
         ruled_plan(slice_dir, "accept app lint — red before this slice, "
                               "ANS-99")
-        r = ScriptedLoop(slice_dir, [V["exec_done"], *RED_TAIL],
-                         repo_root=repo,
-                         sweep_reds={(PROJECT, "lint"), (PROJECT, "build")})
-        # build is red too, and no ruling covers it: still a red sweep
-        assert run_to_exit(r) == 0
-        consult = next(p for rl, p in r.prompts if rl == "consult")
+        r = ScriptedLoop(slice_dir, [
+            V["exec_done"], (*V["exec_done"], mends((PROJECT, "build"))),
+            V["review_signoff"], *TAIL], repo_root=repo,
+            sweep_reds={(PROJECT, "lint"), (PROJECT, "build")})
+        # build is red too, and no ruling covers it: that row alone is owed
+        assert run_to_exit(r) == 0 and not r.script
+        [phase] = load_state(slice_dir)["red_phases"].values()
+        assert [row["verb"] for row in phase["rows"]] == ["build"]
+        [review] = reviews_of(r)
         assert (f"{PROJECT} lint → RED, accepted by ruling (red before this "
-                "slice, ANS-99) — ") in consult
-        assert f"{PROJECT} build → RED — " in consult
-        assert "append a phase that fixes it" in consult.replace("\n", " ")
+                "slice, ANS-99) — ") in review
+        assert f"{PROJECT} build → GREEN — " in review
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         ruled_plan(slice_dir, "accept app lint — red before this slice, "
@@ -22649,46 +21833,47 @@ def test_an_accepted_red_row_does_not_block():
         assert run_to_exit(r) == 0
         # the record keeps what ran; the rulings are applied as it renders
         assert load_state(slice_dir)["gate_sweep"]["outcome"] == "red"
-        for role in ("consult", "test-agent"):
+        assert "red_phases" not in load_state(slice_dir)
+        for role in ("code-reviewer", "test-agent"):
             flat = next(p for rl, p in r.prompts
                         if rl == role).replace("\n", " ")
             assert "Every row that ran and no ruling covers is GREEN" in flat
             assert "A WAIVED or accepted row is the operator's ruling" in flat
-            assert "append a phase that fixes it" not in flat
-            assert "does not leave the machine" not in flat
+            assert "marked noted" not in flat
         events = entries_in_full(slice_dir)
         assert events.count("Red row accepted by ruling: app lint") == 1
         assert "the driver's sweep" in events
 
 
-def test_a_ruling_added_after_the_sweep_is_honoured_when_it_renders():
-    """The sweep record is reused while no head moves — across a resume
-    too — so the rulings are applied when it renders, not when it ran."""
+def test_a_ruling_added_after_the_sweep_is_honoured_when_it_is_read():
+    """The run on record is not made again for a ruling — across a resume
+    too — so the rulings are applied when it is read, not when it ran. The
+    operator waives the suite whose red outlived its red phase, and the slice
+    goes on to its review over that very record."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
-        script = [V["exec_done"], V["consult_complete"], V["review_signoff"],
-                  ("test-agent", {"outcome": "blocked", "summary": "red"})]
-        r1 = ScriptedLoop(slice_dir, script, repo_root=repo,
+        r1 = ScriptedLoop(slice_dir, [V["exec_done"], FIXER_IN_SLICE,
+                                      V["exec_done"]], repo_root=repo,
                           sweep_reds={(PROJECT, "test")})
-        assert run_to_exit(r1) == 3
-        first = next(p for rl, p in r1.prompts if rl == "test-agent")
-        assert "does not leave the machine" in first.replace("\n", " ")
+        assert run_to_exit(r1) == 4 and not r1.script
         # the operator rules while the run sits at the bail — on a state
         # an older plugin wrote, without the reported-rulings record
-        ruled_plan(slice_dir, GATE_RULING,
-                   body=phase_section("1", "First phase", done=True))
+        plan = slice_dir / "plan.md"
+        plan.write_text(plan.read_text().replace(
+            "## Phases", f"## Driver rulings\n\n- {GATE_RULING}\n\n## Phases"))
         state = load_state(slice_dir)
+        assert state["gate_sweep"]["outcome"] == "red"
         del state["rulings_reported"]
         (slice_dir / "state.json").write_text(json.dumps(state))
-        r2 = ScriptedLoop(slice_dir, [V["test_clean"], V["doc_done"]],
+        r2 = ScriptedLoop(slice_dir, [V["review_signoff"], *TAIL],
                           resume=True, repo_root=repo,
                           sweep_reds={(PROJECT, "test")})
-        assert run_to_exit(r2) == 0
-        assert r2.sweep_calls == [], "same heads: the record is reused"
-        prompt = next(p for rl, p in r2.prompts if rl == "test-agent")
-        assert (f"{PROJECT} test → WAIVED by ruling (ran RED) — substitute: "
-                "Jenkins validation build") in prompt
-        assert "does not leave the machine" not in prompt.replace("\n", " ")
+        assert run_to_exit(r2) == 0 and not r2.script
+        assert r2.sweep_calls == [], "the record is taken as it stands"
+        for role in ("code-reviewer", "test-agent"):
+            prompt = next(p for rl, p in r2.prompts if rl == role)
+            assert (f"{PROJECT} test → WAIVED by ruling (ran RED) — "
+                    "substitute: Jenkins validation build") in prompt
         events = entries_in_full(slice_dir)
         assert events.count("Gate waived by ruling: app") == 1
         assert "the driver's sweep" in events
@@ -22698,7 +21883,7 @@ def test_a_withdrawn_gate_ruling_re_runs_the_waived_row():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         ruled_plan(slice_dir, GATE_RULING)
-        script = [V["exec_done"], V["review_signoff"], V["consult_complete"],
+        script = [V["exec_done"], V["review_signoff"],
                   ("test-agent", {"outcome": "blocked", "summary": "stuck"})]
         r1 = ScriptedLoop(slice_dir, script, repo_root=repo)
         assert run_to_exit(r1) == 3
@@ -22788,7 +21973,7 @@ def test_prd_is_authorized_only_by_a_prd_ruling():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         ruled_plan(slice_dir, "prd app — roll prd once dev verifies")
-        script = [V["exec_done"], V["review_signoff"], V["consult_complete"],
+        script = [V["exec_done"], V["review_signoff"],
                   ("test-agent", {"outcome": "blocked", "summary": "stuck"})]
         r1 = ScriptedLoop(slice_dir, script, repo_root=repo)
         assert run_to_exit(r1) == 3
@@ -23422,14 +22607,13 @@ def test_a_sweep_row_that_meets_a_missing_tool_is_unrunnable_not_red():
         assert build["tool"] == "aac-tools"
         assert sweep["outcome"] == "green"
         # nothing else ran green: the sweep proved nothing, never red
-        block = r._sweep_block(
-            {**sweep, "results": [build]}, "GREEN-STANCE", "RED-STANCE")
+        block = sweep_block_of(r, {**sweep, "results": [build]})
         assert run_loop.SWEEP_STANCE_NONE in block
-        assert "RED-STANCE" not in block
-        consult = next(p for role, p in r.prompts if role == "consult")
+        assert "GREEN-STANCE" not in block
+        [review] = reviews_of(r)
         assert (f"{PROJECT} build → UNRUNNABLE (tool missing) — cexec tool "
-                "`aac-tools` is not in this environment") in consult
-        assert "An UNRUNNABLE row did not run" in consult
+                "`aac-tools` is not in this environment") in review
+        assert "An UNRUNNABLE row did not run" in review
         row = next(h for h in load_state(slice_dir)["history"]
                    if h["role"] == "sweep")
         assert "1 unrunnable — tool missing" in row["summary"]
@@ -24517,12 +23701,8 @@ def test_a_sweep_row_a_service_kill_cut_short_names_it_and_is_not_rerun():
                 "at 512Mi))") in out
         assert (f"[sweep] repo/{PROJECT} test → RED: postgres OOMKilled at "
                 "512Mi (") in (slice_dir / "log.txt").read_text()
-        block = r._sweep_block(sweep, "GREEN-STANCE", "RED-STANCE")
-        assert (f"  - {PROJECT} test → RED: postgres OOMKilled at 512Mi — "
-                f"{row['log']}\n") in block
-        assert run_loop.SWEEP_KILLED_NOTE in block
-        assert "A flaky row is still RED" not in block.replace("\n", " ")
-        assert r._flake_rows(sweep) == []
+        assert r._row_label(row, "red", None) \
+            == "RED: postgres OOMKilled at 512Mi"
         # where kc names no limit, the row names none
         r.sweep_steps[(PROJECT, "test")] = [kills_postgres(r, limit=None)]
         with describing(lambda: r.services):
@@ -24532,39 +23712,32 @@ def test_a_sweep_row_a_service_kill_cut_short_names_it_and_is_not_rerun():
 
 
 def test_a_sweep_row_whose_tool_container_was_lost_names_it_everywhere():
-    """In a run: the row, the announce and summary, the consult's and the
-    test phase's sweep block with the note — and no `flake` offered."""
+    """In a run: the announce, the summary and the bail, which is the
+    operator's: no session is dispatched on the red, the review does not
+    start, and the record goes, so that the resume runs the suites again."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
-        r = SweepPrintsLoop(slice_dir, [V["exec_done"], *RED_TAIL],
-                         repo_root=repo,
+        r = SweepPrintsLoop(slice_dir, [V["exec_done"]], repo_root=repo,
                             sweep_steps={(PROJECT, "test"): [1, 1]},
                             prints={(PROJECT, "test"): LOST_LINE})
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            assert run_to_exit(r) == 0
+            assert run_to_exit(r) == 4
         test_argv = ["kc", "project", "test", "--project", PROJECT]
         assert r.sweep_argvs.count(test_argv) == 1, "no re-run"
         state = load_state(slice_dir)
-        row = sweep_row(state["gate_sweep"], PROJECT)
-        assert row["outcome"] == "red" and "rerun" not in row
-        assert row["killed"] == [{"name": "modern-app", "kind": "tool",
-                                  "memoryLimit": None}]
+        assert state["gate_sweep"] is None and state["run_phase"] == "sweep"
         summary = next(h for h in state["history"]
                        if h["role"] == "sweep")["summary"]
         assert summary == f"repo/{PROJECT} test (modern-app tool container " \
                           "lost mid-run)"
         assert (f"gate sweep r1 → RED (repo/{PROJECT} test (modern-app tool "
                 "container lost mid-run))") in out.getvalue()
-        for role in ("consult", "test-agent"):
-            prompt = next(p for rl, p in r.prompts if rl == role)
-            assert (f"  - {PROJECT} test → RED: modern-app tool container "
-                    f"lost mid-run — {row['log']}") in prompt
-            assert run_loop.SWEEP_KILLED_NOTE in prompt
-            assert "A flaky row is still RED" not in prompt.replace("\n", " ")
-        consult = next(p for rl, p in r.prompts if rl == "consult")
-        assert "- `flake` — " not in consult
-        assert "answer `flake`" not in consult.replace("\n", " ")
+        bail = json.loads((slice_dir / "bailout.json").read_text())
+        assert (bail["reason"], bail["question"]) == ("service_oom_killed",
+                                                      True)
+        assert "modern-app" in bail["details"]
+        assert f"`{APP_TEST}` in {repo}" in bail["details"]
 
 
 def test_a_killed_sweep_row_under_a_ruling_reads_the_kill():
@@ -24588,12 +23761,11 @@ def test_a_killed_sweep_row_under_a_ruling_reads_the_kill():
         assert r._red_name(row) == (f"repo/{PROJECT} test (postgres OOMKilled "
                                     "at 512Mi; modern-app tool container lost "
                                     "mid-run)")
-        # the note goes with a row the rulings leave red, and only with one
+        # the kill stops the run where the rulings leave the row red alone
         ruled = {"commits": {str(repo): "abc123def456"}, "results": [row]}
-        assert run_loop.SWEEP_KILLED_NOTE in r._sweep_block(ruled, "G", "R")
+        assert r._sweep_reds(ruled) == [row]
         r._ruled_rows = lambda results, commits=None: [("accepted", ruling)]
-        r._report_ruling = lambda ruling, where: None
-        assert run_loop.SWEEP_KILLED_NOTE not in r._sweep_block(ruled, "G", "R")
+        assert r._sweep_reds(ruled) == []
 
 
 def test_a_sweep_red_with_no_kill_since_it_began_still_reruns():
@@ -24611,10 +23783,7 @@ def test_a_sweep_red_with_no_kill_since_it_began_still_reruns():
         row = sweep_row(sweep, PROJECT)
         assert "killed" not in row and row["rerun"]["outcome"] == "red"
         assert f"gate sweep r1 → RED (repo/{PROJECT} test (reproduced))" in out
-        block = r._sweep_block(sweep, "GREEN-STANCE", "RED-STANCE")
-        assert f"  - {PROJECT} test → RED (reproduced) — " in block
-        assert run_loop.SWEEP_KILLED_NOTE not in block
-        assert r._flake_rows(sweep) == [row]
+        assert r._row_label(row, "red", None) == "RED (reproduced)"
     # kc not answering: a warning, and the row as before
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
@@ -25915,17 +25084,17 @@ def test_a_run_seeds_its_steps_and_takes_them_in_order():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(
             tmp, phases=[("1", "First"), ("2", "Second")])
-        r = ScriptedLoop(slice_dir, [V["exec_done"], V["exec_done"], V["review_signoff"],
-                                     *TAIL], repo_root=repo)
+        r = ScriptedLoop(slice_dir, [V["exec_done"], V["exec_done"],
+                                     V["review_signoff"], *TAIL],
+                         repo_root=repo)
         seeded = []
         r.on_start = lambda: seeded.append(load_state(slice_dir)["progress"])
         seen = watching(r, "_spawn", "_run_gate", "_run_sweep_cmd",
                         "_run_doc_gate")
         assert run_to_exit(r) == 0
         # on disk before the start is reported, for the first `wait`: every
-        # step the run will take, each with its kind, the completion
-        # check's first sweep, the slice review and the consult after the
-        # phases (AIWF-199, AIWF-290)
+        # step the run will take, each with its kind, the full test run and
+        # the slice review after the phases (AIWF-199, AIWF-290)
         assert seeded == [[
             {"code": "P1.code", "label": "P1 · First", "state": "pending",
              "kind": "code-writer"},
@@ -25935,8 +25104,6 @@ def test_a_run_seeds_its_steps_and_takes_them_in_order():
              "kind": "sweep"},
             {"code": "review", "label": "Slice review", "state": "pending",
              "kind": "review"},
-            {"code": "consult", "label": "Completion consult",
-             "state": "pending", "kind": "consult"},
             {"code": "test", "label": "Test phase", "state": "pending",
              "kind": "test"},
             {"code": "docs", "label": "Doc phase", "state": "pending",
@@ -25950,15 +25117,15 @@ def test_a_run_seeds_its_steps_and_takes_them_in_order():
             ("_spawn", ["P2.code"]), ("_run_gate", ["P2.code"]),
             ("_run_sweep_cmd", ["sweep"]), ("_run_sweep_cmd", ["sweep"]),
             ("_run_sweep_cmd", ["sweep"]), ("_spawn", ["review"]),
-            ("_spawn", ["consult"]), ("_spawn", ["test"]),
-            ("_spawn", ["docs"]), ("_run_doc_gate", ["wrap-up"])]
+            ("_spawn", ["test"]), ("_spawn", ["docs"]),
+            ("_run_doc_gate", ["wrap-up"])]
         state = load_state(slice_dir)
         assert progress_of(state) == [
             ("P1.code", "done"), ("P2.code", "done"), ("sweep", "done"),
-            ("review", "done"), ("consult", "done"), ("test", "done"),
-            ("docs", "done"), ("wrap-up", "done")]
-        assert [s["label"] for s in state["progress"]][2:5] == [
-            "Gate sweep", "Slice review", "Completion consult"]
+            ("review", "done"), ("test", "done"), ("docs", "done"),
+            ("wrap-up", "done")]
+        assert [s["label"] for s in state["progress"]][2:4] == [
+            "Gate sweep", "Slice review"]
 
 
 def test_each_step_carries_the_time_the_driver_started_it():
@@ -25979,13 +25146,12 @@ def test_each_step_carries_the_time_the_driver_started_it():
         before = datetime.now().astimezone()
         assert run_to_exit(r) == 0
         after = datetime.now().astimezone()
-        assert said == ["P1 code, <1m", "review, <1m", "consult, <1m",
-                        "test, <1m", "docs, <1m"]
+        assert said == ["P1 code, <1m", "review, <1m", "test, <1m",
+                        "docs, <1m"]
         progress = load_state(slice_dir)["progress"]
         times = [datetime.fromisoformat(s["started"]) for s in progress]
         assert [s["code"] for s in progress] == [
-            "P1.code", "sweep", "review", "consult", "test", "docs",
-            "wrap-up"]
+            "P1.code", "sweep", "review", "test", "docs", "wrap-up"]
         assert times == sorted(times) and before <= times[0] \
             and times[-1] <= after
 
@@ -26076,77 +25242,36 @@ def test_a_why_is_one_line_cut_at_pilots_limit_before_it_is_kept():
         assert why == " ".join(long.split())[:119] + "…"
 
 
-def test_the_checks_and_the_test_phase_open_their_repeat_rounds_with_why():
-    """The completion check's round past the first opens at its sweep, or,
-    where the sweep's record still describes the tree, at its consult; the
-    test phase's at its next round. The consult's or the test agent's line,
-    else the loop's words naming what they appended."""
+def test_the_full_run_and_the_test_phase_open_their_repeat_rounds_with_why():
+    """The full run's round past the first opens at its sweep, with the red
+    phase it follows; the test phase's at its next round, with the test
+    agent's line, else the loop's words naming what it appended. The run that
+    stands opens no round for those findings, and no line waits for one."""
     for given in (True, False):
         with tempfile.TemporaryDirectory() as tmp:
             slice_dir, repo = make_slice(tmp, phases=[("1", "First")])
-            appended = {"outcome": "appended", "summary": "gap"}
             findings = {"outcome": "findings", "summary": "one blocking"}
             if given:
-                appended["why"] = "V12's check is not built"
                 findings["why"] = "The push check fails on the held repo"
-            script = [V["exec_done"], V["review_signoff"],
-                      ("consult", appended, append_phase("2", "The gap")),
-                      V["exec_done"], V["review_signoff"],
-                      V["consult_complete"],
+            script = [V["exec_done"], FIXER_IN_SLICE,
+                      (*V["exec_done"], mends()), V["review_signoff"],
                       ("test-agent", findings, append_phase("3", "The fix")),
                       V["exec_done"], V["review_signoff"],
-                      V["consult_complete"], V["test_clean"], V["doc_done"]]
-            r = ScriptedLoop(slice_dir, script, repo_root=repo)
-            assert run_to_exit(r) == 0
-            assert not r.script
-            state = load_state(slice_dir)
-            assert [c for c, _ in progress_of(state)] == [
-                "P1.code", "sweep", "review", "consult", "P2.code",
-                "review-2", "consult-2", "test", "P3.code", "review-3",
-                "consult-3", "test-2", "docs", "wrap-up"]
-            test_why = ("The push check fails on the held repo" if given
-                        else "The test phase appended P3")
-            assert whys(state) == {
-                "consult-2": ("V12's check is not built" if given
-                              else "The completion consult appended P2"),
-                "consult-3": test_why, "test-2": test_why}
-            assert not state.get("why_next")
-
-
-def test_a_sweep_run_again_opens_its_round_and_its_consult_follows_it():
-    for given in (True, False):
-        with tempfile.TemporaryDirectory() as tmp:
-            slice_dir, repo = make_slice(tmp, phases=[("1", "First")])
-            complete = {"outcome": "complete", "summary": "done"}
-            appended = {"outcome": "appended", "summary": "gap"}
-            if given:
-                complete["why"] = "The lint fix the consult made is unswept"
-                appended["why"] = "V12's check is not built"
-
-            def append_and_move(loop):
-                append_phase("2", "The gap")(loop)
-                loop.fake_git.head = "def456"
-            script = [V["exec_done"], V["review_signoff"],
-                      ("consult", appended, append_and_move),
-                      V["exec_done"], V["review_signoff"],
-                      ("consult", complete,
-                       lambda lp: setattr(lp.fake_git, "head", "fed789")),
                       V["test_clean"], V["doc_done"]]
-            r = ScriptedLoop(slice_dir, script, repo_root=repo)
+            r = ScriptedLoop(slice_dir, script, repo_root=repo,
+                             sweep_reds={(PROJECT, "test")})
             assert run_to_exit(r) == 0
             assert not r.script
             state = load_state(slice_dir)
             assert [c for c, _ in progress_of(state)] == [
-                "P1.code", "sweep", "review", "consult", "P2.code",
-                "sweep-2", "review-2", "consult-2", "sweep-3", "test",
-                "docs", "wrap-up"]
+                "P1.code", "sweep", "P2.code", "sweep-2", "review", "test",
+                "P3.code", "review-2", "test-2", "docs", "wrap-up"]
             assert whys(state) == {
-                "sweep-2": ("V12's check is not built" if given
-                            else "The completion consult appended P2"),
-                "sweep-3": ("The lint fix the consult made is unswept"
-                            if given else
-                            "The completion consult committed in repo, so "
-                            "the sweep runs again")}
+                "sweep-2": "Follows P2, for gate sweep 1's red: "
+                           f"repo/{PROJECT} test",
+                "test-2": ("The push check fails on the held repo" if given
+                           else "The test phase appended P3")}
+            assert not state.get("why_next")
 
 
 def test_a_sweep_nothing_ruled_on_says_what_moved_since_the_last():
@@ -26164,20 +25289,26 @@ def test_a_sweep_nothing_ruled_on_says_what_moved_since_the_last():
 
 
 def test_a_resume_over_a_moved_tree_opens_its_sweep_with_what_moved():
-    """No ruling says why the sweep runs again: its step carries the loop's
-    own words for it (`_resweep_why`)."""
+    """The run is killed with a red on record and nothing done about it, and
+    the operator commits the fix by hand: no ruling and no red phase says why
+    the sweep runs again, so its step carries the loop's own words for it
+    (`_resweep_why`)."""
+    def killed(sweep):
+        raise KeyboardInterrupt
+
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
-        script = [V["exec_done"], V["review_signoff"], V["consult_complete"],
-                  ("test-agent", {"outcome": "blocked", "summary": "stuck"})]
-        assert run_to_exit(ScriptedLoop(slice_dir, script,
-                                        repo_root=repo)) == 3
-        r = ScriptedLoop(slice_dir, [V["test_clean"], V["doc_done"]],
+        r = ScriptedLoop(slice_dir, [V["exec_done"]], repo_root=repo,
+                         sweep_reds={(PROJECT, "test")})
+        r._sweep_reds = killed
+        with contextlib.redirect_stderr(io.StringIO()):
+            assert run_to_exit(r) == 130
+        r = ScriptedLoop(slice_dir, [V["review_signoff"], *TAIL],
                          resume=True, repo_root=repo)
         r.fake_git.head = "def456"
         assert run_to_exit(r) == 0
-        assert whys(load_state(slice_dir))["sweep-2"] == \
-            "The tree moved in repo since gate sweep 1"
+        assert whys(load_state(slice_dir)) == {
+            "sweep-2": "The tree moved in repo since gate sweep 1"}
 
 
 def test_a_first_rounds_step_carries_no_why_left_waiting_for_it():
@@ -26188,7 +25319,7 @@ def test_a_first_rounds_step_carries_no_why_left_waiting_for_it():
         r = ScriptedLoop(slice_dir, [], repo_root=repo)
         r.state["progress"] = []
         r._why_next("P1", "Resumed after the run stopped: blocked")
-        r._why_next("check", "Resumed after the run stopped: consult bail")
+        r._why_next("check", "Resumed after the run stopped: timeout")
         r._progress_start("code", 1, "P1 · First", "1", track="P1")
         r._progress_start("sweep", 1, "Gate sweep", track="check",
                           why="The tree moved in repo since gate sweep 1")
@@ -26283,55 +25414,43 @@ def test_the_whys_of_a_review_and_a_stop_in_the_loops_words():
 def test_a_stopped_runs_active_step_says_where_it_stopped():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp, phases=[("1", "First")])
-        r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
-                                     ("consult", {"outcome": "bail",
-                                                  "summary": "stop"})],
-                         repo_root=repo)
+        r = ScriptedLoop(slice_dir, [
+            V["exec_done"], ("test-fixer", {"outcome": "blocked",
+                                            "summary": "no database"})],
+            repo_root=repo, sweep_reds={(PROJECT, "test")})
         assert run_to_exit(r) == 3
         assert progress_of(load_state(slice_dir)) == [
-            ("P1.code", "done"), ("sweep", "done"), ("review", "done"),
-            ("consult", "active"), ("test", "pending"), ("docs", "pending"),
-            ("wrap-up", "pending")]
-        # the resume's consult is the next one: the first answered
-        r = ScriptedLoop(slice_dir, list(TAIL), resume=True, repo_root=repo)
-        seen = watching(r, "_spawn")
+            ("P1.code", "done"), ("sweep", "active"), ("review", "pending"),
+            ("test", "pending"), ("docs", "pending"), ("wrap-up", "pending")]
+        # the resume's sweep is the next one: the first is over
+        r = ScriptedLoop(slice_dir, [V["review_signoff"], *TAIL], resume=True,
+                         repo_root=repo)
+        seen = watching(r, "_run_sweep_cmd")
         assert run_to_exit(r) == 0
-        assert seen[0] == ("_spawn", ["consult-2"])
-        assert [c for c, _ in progress_of(load_state(slice_dir))][3:5] == [
-            "consult", "consult-2"]
+        assert seen[0] == ("_run_sweep_cmd", ["sweep-2"])
+        assert [c for c, _ in progress_of(load_state(slice_dir))][1:3] == [
+            "sweep", "sweep-2"]
         assert whys(load_state(slice_dir)) == {
-            "consult-2": "Resumed after the run stopped: consult bail"}
+            "sweep-2": "Resumed after the run stopped: blocked"}
 
 
-def test_the_completion_consults_counted_are_those_answered():
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, _ = make_slice(tmp)
-        r = ScriptedLoop(slice_dir, [])
-        r.state = {"history": [
-            {"role": "consult", "phase": "1", "outcome": "fix_round"},
-            {"role": "consult", "phase": None, "outcome": "session_limit"},
-            {"role": "consult", "phase": None, "outcome": "appended"},
-            {"role": "test-agent", "phase": None, "outcome": "clean"}]}
-        assert r._completion_consults() == 1
-
-
-def test_a_phase_the_consult_appends_goes_in_before_the_test_phase():
+def test_a_red_phase_goes_in_before_the_seeded_slice_review():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp, phases=[("1", "First")])
-        script = [V["exec_done"], V["review_signoff"],
-                  ("consult", {"outcome": "appended", "summary": "gap"},
-                   append_phase("2", "The gap")),
-                  V["exec_done"], V["review_signoff"], *TAIL]
-        r = ScriptedLoop(slice_dir, script, repo_root=repo)
+        script = [V["exec_done"], FIXER_IN_SLICE,
+                  (*V["exec_done"], mends()), V["review_signoff"], *TAIL]
+        r = ScriptedLoop(slice_dir, script, repo_root=repo,
+                         sweep_reds={(PROJECT, "test")})
         assert run_to_exit(r) == 0
         state = load_state(slice_dir)
         assert [c for c, _ in progress_of(state)] == [
-            "P1.code", "sweep", "review", "consult", "P2.code",
-            "review-2", "consult-2", "test", "docs", "wrap-up"]
-        assert state["progress"][4]["label"] == "P2 · The gap"
+            "P1.code", "sweep", "P2.code", "sweep-2", "review", "test",
+            "docs", "wrap-up"]
+        assert state["progress"][2]["label"] == \
+            f"P2 · Resolve the full test run's red in {PROJECT}"
 
 
-def test_a_phase_appended_before_the_check_goes_in_ahead_of_its_sweep():
+def test_a_phase_appended_before_the_full_run_goes_in_ahead_of_it():
     """AIWF-199: the seeded sweep is the first pending step of no phase, so
     a phase the plan gains while the phases run is listed before it."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -26342,8 +25461,8 @@ def test_a_phase_appended_before_the_check_goes_in_ahead_of_its_sweep():
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         assert run_to_exit(r) == 0
         assert [c for c, _ in progress_of(load_state(slice_dir))] == [
-            "P1.code", "P2.code", "sweep", "review", "consult", "test",
-            "docs", "wrap-up"]
+            "P1.code", "P2.code", "sweep", "review", "test", "docs",
+            "wrap-up"]
 
 
 def test_the_wrap_up_runs_on_through_the_doc_gate_and_ends_with_the_ladder():
@@ -26362,13 +25481,13 @@ def test_the_wrap_up_runs_on_through_the_doc_gate_and_ends_with_the_ladder():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp, config=rc(doc=False))
         r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
-                                     V["consult_complete"], V["test_clean"]],
+                                     V["test_clean"]],
                          repo_root=repo)
         assert run_to_exit(r) == 0
         progress = load_state(slice_dir)["progress"]
         assert progress_of(load_state(slice_dir)) == [
             ("P1.code", "done"), ("sweep", "done"), ("review", "done"),
-            ("consult", "done"), ("test", "done"), ("wrap-up", "done")]
+            ("test", "done"), ("wrap-up", "done")]
         # reached unrun, it has no time of its own; the steps that ran have
         assert "duration" not in progress[-1]
         assert all(isinstance(s["duration"], int) for s in progress[:-1])
@@ -26395,8 +25514,8 @@ def test_a_resume_keeps_the_list_it_finds():
             ("P1.code", "P1 · as the run began"),
             ("P1.code-2", "P1 · code 2"), ("P1.review", "P1 · review"),
             ("sweep", "Gate sweep"), ("review", "Slice review"),
-            ("consult", "Completion consult"), ("test", "Test phase"),
-            ("docs", "Doc phase"), ("wrap-up", "Wrap-up")]
+            ("test", "Test phase"), ("docs", "Doc phase"),
+            ("wrap-up", "Wrap-up")]
         assert all(s["state"] == "done" for s in progress)
 
 
@@ -26446,7 +25565,6 @@ def test_a_resume_of_a_run_with_no_list_seeds_one_from_where_it_stands():
             ("P2.code", "P2 · Second", "pending"),
             ("sweep", "Gate sweep", "pending"),
             ("review", "Slice review", "pending"),
-            ("consult", "Completion consult", "pending"),
             ("test", "Test phase", "pending"),
             ("docs", "Doc phase", "pending"),
             ("wrap-up", "Wrap-up", "pending")]
@@ -26462,7 +25580,7 @@ def test_a_resume_of_a_run_with_no_list_seeds_one_from_where_it_stands():
             "phases": {"1": {"status": "merged", "stage": None,
                              "executor_rounds": 1, "review_rounds": 1,
                              "gate_runs": 1, "gate_fix_rounds": 0}},
-            "generation": 0, "test_rounds": 1, "consult_seq": 1,
+            "generation": 0, "test_rounds": 1,
             "in_flight": None, "history": [],
             "doc_phase": {"stage": "gate", "gate_runs": 0, "nudges": 0,
                           "session": "sess-old"}}
@@ -26474,8 +25592,7 @@ def test_a_resume_of_a_run_with_no_list_seeds_one_from_where_it_stands():
         assert run_to_exit(r) == 0
         assert [(s["code"], s["state"]) for s in seeded[0]] == [
             ("P1.code", "done"), ("sweep", "done"), ("review", "done"),
-            ("consult", "done"), ("test", "done"), ("docs", "done"),
-            ("wrap-up", "active")]
+            ("test", "done"), ("docs", "done"), ("wrap-up", "active")]
         # seeded done, never run here: no time is theirs
         assert all("duration" not in s for s in seeded[0])
         assert all(s["state"] == "done"
@@ -26519,8 +25636,8 @@ def conversations_on_disk(slice_dir):
 def test_each_rounds_session_is_on_its_step_while_the_round_runs():
     """AIWF-184/188: a round's session is on its step from the moment the
     loop notes it, on disk for the next `wait` — the writer's, the gate's
-    test-fixer's in the code step, the reviewer's, the consult's, the test
-    phase's and the doc phase's."""
+    test-fixer's in the code step, the reviewer's, the test phase's and the
+    doc phase's."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         seen = []
@@ -26534,7 +25651,6 @@ def test_each_rounds_session_is_on_its_step_while_the_round_runs():
             ("code-writer", {"outcome": "done", "summary": "fixed"}, noting),
             ("code-reviewer", {"outcome": "signoff", "summary": "ok"},
              noting),
-            ("consult", {"outcome": "complete", "summary": "done"}, noting),
             ("test-agent", {"outcome": "clean", "summary": "ok"}, noting),
             ("doc-writer", {"outcome": "done", "summary": "ok"}, noting)]
         r = SpawningLoop(slice_dir, script, repo_root=repo,
@@ -26547,12 +25663,9 @@ def test_each_rounds_session_is_on_its_step_while_the_round_runs():
             code, fixed, fixed | {"P1.code-2": ["sess-3"]},
             fixed | {"P1.code-2": ["sess-3"], "review": ["sess-4"]},
             fixed | {"P1.code-2": ["sess-3"], "review": ["sess-4"],
-                     "consult": ["sess-5"]},
+                     "test": ["sess-5"]},
             fixed | {"P1.code-2": ["sess-3"], "review": ["sess-4"],
-                     "consult": ["sess-5"], "test": ["sess-6"]},
-            fixed | {"P1.code-2": ["sess-3"], "review": ["sess-4"],
-                     "consult": ["sess-5"], "test": ["sess-6"],
-                     "docs": ["sess-7"]}]
+                     "test": ["sess-5"], "docs": ["sess-6"]}]
         # the sweep spawns no session of its own
         assert "sweep" not in conversations_on_disk(slice_dir)
 
@@ -26587,7 +25700,6 @@ def test_a_usage_halts_sleep_is_no_time_of_the_step_it_falls_in():
              advancing(clock, 300)),
             ("code-reviewer", {"outcome": "signoff", "summary": "ok"},
              advancing(clock, 30)),
-            ("consult", {"outcome": "complete", "summary": "done"}),
             ("test-agent", {"outcome": "clean", "summary": "ok"}),
             ("doc-writer", {"outcome": "done", "summary": "ok"})]
         r = SpawningLoop(slice_dir, script, repo_root=repo)
@@ -26616,16 +25728,16 @@ def test_a_stop_banks_its_step_and_the_wait_on_the_operator_is_not_its_time():
         slice_dir, repo = make_slice(tmp, phases=[("1", "First")])
         r = ScriptedLoop(slice_dir, [
             V["exec_done"], V["review_signoff"],
-            ("consult", {"outcome": "bail", "summary": "stop"},
+            ("test-agent", {"outcome": "blocked", "summary": "stop"},
              advancing(clock, 100))], repo_root=repo)
         assert run_to_exit(r) == 3
-        consult = step_on_disk(slice_dir, "consult")
-        assert consult["state"] == "active" and consult["spent"] == 100
-        assert "started" not in consult
+        test = step_on_disk(slice_dir, "test")
+        assert test["state"] == "active" and test["spent"] == 100
+        assert "started" not in test
         clock[0] += timedelta(days=2)    # the operator answers
         r = ScriptedLoop(slice_dir, list(TAIL), resume=True, repo_root=repo)
         assert run_to_exit(r) == 0
-        assert step_on_disk(slice_dir, "consult")["duration"] == 100
+        assert step_on_disk(slice_dir, "test")["duration"] == 100
 
 
 def test_a_killed_drivers_round_counts_whole_up_to_its_last_sign_of_life():
@@ -26668,43 +25780,31 @@ def test_a_killed_drivers_round_counts_whole_up_to_its_last_sign_of_life():
             assert "gate_started" not in done
 
 
-def test_a_sweep_and_a_consult_the_run_goes_past_are_done_unrun():
-    """AIWF-199: a seeded sweep or consult the run never takes — here the
-    consult already answered on this plan, and the sweep's record still
-    describes the tree — is done with no time of its own, as an unrun
-    wrap-up is; the steps that ran have theirs."""
+def test_a_sweep_and_a_review_the_run_goes_past_are_done_unrun():
+    """AIWF-199: a seeded sweep or review the run never takes — here the full
+    run on record stands, and every phase was reviewed by the plugin that
+    merged it — is done with no time of its own, as an unrun wrap-up is; the
+    steps that ran have theirs."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(
             tmp, phases=[("1", "First", PROJECT, True)])
-        state = resume_state(PROJECT)
-        state.update(
-            run_phase="consult", sweep_runs=1, consult_seq=1,
-            phases={"1": {"status": "merged", "stage": None,
-                          "executor_rounds": 1, "review_rounds": 1,
-                          "gate_runs": 1, "gate_fix_rounds": 0}},
-            consult_complete={"consult": 1, "phases": ["1"], "sweep": 1},
-            gate_sweep={"run": 1, "commits": {"repo": "h1"},
-                        "outcome": "green", "green": True, "ran_at": "t",
-                        "results": []},
-            progress=[
-                {"code": "P1.code", "label": "P1 · First", "state": "done"},
-                {"code": "P1.review", "label": "P1 · review",
-                 "state": "done"},
-                *[{"code": c, "label": c, "state": "pending"}
-                  for c in ("sweep", "consult", "test", "docs",
-                            "wrap-up")]])
+        state = merged_state(repo, "sweep", **green_sweep(repo), progress=[
+            {"code": "P1.code", "label": "P1 · First", "state": "done"},
+            {"code": "P1.review", "label": "P1 · review", "state": "done"},
+            *[{"code": c, "label": c, "state": "pending"}
+              for c in ("sweep", "review", "test", "docs", "wrap-up")]])
         (slice_dir / "state.json").write_text(json.dumps(state))
         r = ScriptedLoop(slice_dir, [V["test_clean"], V["doc_done"]],
                          resume=True, repo_root=repo)
-        r._sweep_heads = lambda targets: {"repo": "h1"}
         assert run_to_exit(r) == 0
         assert [s[0] for s in r.spawned] == ["test-agent", "doc-writer"]
+        assert r.sweep_calls == []
         progress = load_state(slice_dir)["progress"]
         assert progress_of(load_state(slice_dir)) == [
-            (c, "done") for c in ("P1.code", "P1.review", "sweep", "consult",
+            (c, "done") for c in ("P1.code", "P1.review", "sweep", "review",
                                   "test", "docs", "wrap-up")]
         durations = {s["code"]: s.get("duration") for s in progress}
-        assert durations["sweep"] is None and durations["consult"] is None
+        assert durations["sweep"] is None and durations["review"] is None
         assert all(isinstance(durations[c], int)
                    for c in ("test", "docs", "wrap-up"))
 
@@ -27145,10 +26245,10 @@ def test_a_detached_run_refuses_and_runs_through_the_real_handshake():
 
 # -- where each repo stood before the slice: a test-fixer's measure ----------
 #
-# Slice 039's completion consult ruled a product regression "a flake or a
-# test race", and on that brief the test-fixer edited after 13 seconds. A
-# fixer measures the red first, on the base branch as it stands and on the
-# commit before the slice, which the driver names from its landings.
+# Slice 039's product regression was ruled "a flake or a test race", and on
+# that brief the test-fixer edited after 13 seconds. A fixer measures the red
+# first, on the base branch as it stands and on the commit before the slice,
+# which the driver names from its landings.
 
 def test_the_slice_starts_are_each_repos_first_landing():
     with tempfile.TemporaryDirectory() as tmp:
@@ -27174,34 +26274,6 @@ def test_the_slice_starts_are_each_repos_first_landing():
             rows=f"  - {repo}: `{a}`\n  - {other}: `{c}`")
         r.state = {"phases": {"4": {"status": "merged"}}}
         assert r._slice_starts() == {} and r._starts_line() == ""
-
-
-def test_the_flake_fixer_measures_against_the_commit_before_the_slice():
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        r = ScriptedLoop(slice_dir, [], repo_root=repo)
-        prompts = []
-
-        def spawn(role, prompt, *args, **kwargs):
-            prompts.append(prompt.replace("\n", " "))
-            return {"outcome": "issues", "summary": "not mine"}, None
-
-        r._spawn = spawn
-        r._ensure_committed = lambda *args, **kwargs: None
-        row = {"repo": str(repo), "component": PROJECT, "log": "sweep.log"}
-        sha = "a" * 40
-        for phases in ({"1": {"status": "merged",
-                              **landed_in(repo, sha, "b" * 40)}},
-                       {"1": {"status": "merged"}}):
-            r.state = {"phases": phases, "bases": {str(repo): "main"}}
-            r._test_fixer_round(row, len(prompts) + 1, "a race")
-        known, unknown = prompts
-        before = run_loop.FLAKE_BEFORE_KNOWN.format(sha=sha, base_branch="main")
-        assert f"and as often on {before}, in a worktree of your own" in known
-        before = run_loop.FLAKE_BEFORE_UNKNOWN.format(base_branch="main")
-        assert f"and as often on {before}, in a worktree of your own" \
-            in unknown
-        assert "{before}" not in known + unknown
 
 
 def test_the_test_and_doc_phases_name_where_each_repo_stood_before_the_slice():
@@ -27309,27 +26381,6 @@ def test_a_halt_between_phases_stops_before_the_next_and_the_resume_goes_on():
         assert load_state(slice_dir)["halts"] == [stop]
 
 
-def test_a_halt_before_the_consult_draws_no_consult_number():
-    """A consult never reattaches, so the halt comes before its number: a
-    number drawn and never answered would be a consult_<n>.json nothing
-    wrote."""
-    with tempfile.TemporaryDirectory() as tmp, halt_file(tmp) as halt:
-        slice_dir, repo = make_slice(tmp)
-        script = [V["exec_done"], (*V["review_signoff"],
-                                   raises_the_halt(halt))]
-        r = ScriptedLoop(slice_dir, script, repo_root=repo)
-        with contextlib.redirect_stderr(io.StringIO()):
-            assert run_to_exit(r) == 7
-        state = load_state(slice_dir)
-        assert state["halts"][-1]["at"].startswith("before the consult (")
-        assert state.get("consult_seq", 0) == 0
-
-        halt.unlink()
-        r2 = ScriptedLoop(slice_dir, list(TAIL), resume=True, repo_root=repo)
-        assert run_to_exit(r2) == 0
-        assert load_state(slice_dir)["consult_seq"] == 1
-
-
 def test_a_halt_before_a_session_banks_its_round_for_the_resume():
     """The round's number is drawn and the in-flight record written before
     the halt point, as before an interrupt at the same place: the resume
@@ -27354,7 +26405,6 @@ def test_a_halt_before_a_session_banks_its_round_for_the_resume():
 
         halt.unlink()
         script = [("code-reviewer", {"outcome": "signoff", "summary": "ok"}),
-                  ("consult", {"outcome": "complete", "summary": "done"}),
                   ("test-agent", {"outcome": "clean", "summary": "ok"}),
                   ("doc-writer", {"outcome": "done", "summary": "ok"})]
         r2 = SpawningLoop(slice_dir, script, resume=True, repo_root=repo)
@@ -27428,8 +26478,8 @@ def test_a_halt_in_the_devlock_wait_lets_go_with_nothing_held():
 def test_a_halt_before_a_push_leaves_it_for_the_resume():
     with tempfile.TemporaryDirectory() as tmp, halt_file(tmp) as halt:
         slice_dir, repo = make_slice(tmp, config=rc(test=False))
-        script = [V["exec_done"], V["review_signoff"],
-                  (*V["consult_complete"], raises_the_halt(halt))]
+        script = [V["exec_done"], (*V["review_signoff"],
+                                   raises_the_halt(halt))]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         with contextlib.redirect_stderr(io.StringIO()):
             assert run_to_exit(r) == 7
@@ -27927,8 +26977,7 @@ def test_the_run_loop_pushes_after_its_own_spec_commits():
 
 
 def test_the_run_loop_pushes_after_every_session_and_one_that_bails():
-    roles = ["code-writer", "code-reviewer", "consult", "test-agent",
-             "doc-writer"]
+    roles = ["code-writer", "code-reviewer", "test-agent", "doc-writer"]
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         r = SpawningLoop(slice_dir, [V["exec_done"], V["review_signoff"],
@@ -28096,9 +27145,9 @@ def test_every_role_the_run_dispatches_is_asked_for_its_debrief():
     # the test-fixer is also a sub-agent of the test and doc phases, whose
     # own sub-agents give none: the sweep's dispatch asks it, never its file
     assert "debrief" not in (agents / "test-fixer.md").read_text()
-    for prompt in (run_loop.CONSULT_PROMPT, run_loop.FLAKE_FIX_PROMPT):
-        assert flat(prompt).count(DEBRIEF_ASK) == 1
-        assert '"debrief": "<your debrief>"' in prompt
+    prompt = run_loop.SWEEP_FIXER_PROMPT
+    assert flat(prompt).count(DEBRIEF_ASK) == 1
+    assert '"debrief": "<your debrief>"' in prompt
 
 
 def test_each_dispatch_is_an_entry_of_its_own_in_the_order_dispatched():
@@ -28120,8 +27169,6 @@ def test_each_dispatch_is_an_entry_of_its_own_in_the_order_dispatched():
                              "debrief": "Done now."}),
             ("code-reviewer", {"outcome": "signoff", "summary": "ok",
                                "debrief": "Clean."}),
-            ("consult", {"outcome": "complete", "summary": "done",
-                         "debrief": "It felt done."}),
             ("test-agent", {"outcome": "clean", "summary": "ok",
                             "debrief": "All green."}),
             ("doc-writer", {"outcome": "done", "summary": "docs",
@@ -28145,8 +27192,6 @@ def test_each_dispatch_is_an_entry_of_its_own_in_the_order_dispatched():
             (fix.format(3, 2), 1, "Code writer", "Done now.", None, None),
             ("Slice review", 3, "Code reviewer", "Clean.", None,
              "wrong branch on empty input"),
-            ("Completion check", 1, "Completion consult", "It felt done.",
-             None, None),
             ("Test phase", 1, "Test agent", "All green.", None, None),
             ("Doc phase", 1, "Doc writer", "Small docs.", None, None),
             ("Wrap-up", 1, "Wrap-up", "Quiet one.", None, None)]
@@ -28158,9 +27203,6 @@ def test_each_dispatch_is_an_entry_of_its_own_in_the_order_dispatched():
         # never a field of the history row
         state = load_state(slice_dir)
         assert not any("debrief" in row for row in state["history"])
-        # the consult and the wrap-up were dispatched with the ask
-        consult = next(p for role, p in r.session_prompts if role == "consult")
-        assert DEBRIEF_ASK in flat(consult)
 
 
 def test_a_dispatch_with_no_debrief_or_no_verdict_is_an_entry_with_neither():
@@ -28214,7 +27256,7 @@ def test_a_verdict_salvaged_on_the_commit_nudge_gives_the_rounds_words():
             ("code-writer", {"outcome": "done", "summary": "committed it",
                              "debrief": "Forgot the verdict, then wrote it."},
              commits),
-            V["review_signoff"], V["consult_complete"], V["test_clean"],
+            V["review_signoff"], V["test_clean"],
             ("doc-writer", "wrote the pages, forgot the verdict", dirties()),
             ("doc-writer", "the verdict nudge produced nothing"),
             ("doc-writer", {"outcome": "done", "summary": "docs committed",
@@ -28258,10 +27300,10 @@ def test_the_wrap_ups_timeout_and_invalid_verdict_are_entries_with_neither():
 def test_a_sweeps_entry_is_its_result_and_a_test_fixer_is_the_checks():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
-        script = [V["exec_done"], FLAKE,
+        script = [V["exec_done"],
                   ("test-fixer", {"outcome": "clean", "summary": "awaited it",
                                   "debrief": "Felt like a patch."},
-                   fixes_the_flake),
+                   fixes_the_suite),
                   V["review_signoff"], V["test_clean"], V["doc_done"]]
         r = SpawningLoop(slice_dir, script, repo_root=repo,
                          sweep_reds={(PROJECT, "test")})
@@ -28273,7 +27315,6 @@ def test_a_sweeps_entry_is_its_result_and_a_test_fixer_is_the_checks():
                    if s["code"] == "sweep-2")
         assert check == [
             ("Completion check", 1, "Gate sweep", None, False, None),
-            ("Completion check", 1, "Completion consult", None, None, None),
             ("Completion check", 1, "Test fixer", "Felt like a patch.", None,
              None),
             ("Completion check", 2, "Gate sweep", None, True, why)]
@@ -28411,7 +27452,7 @@ def fixes_world(tmp, plant=None, sibling=False, holds="", clone=False):
     (slice_dir / "state.json").write_text(json.dumps({
         "slice": "074_test_slice", "run_phase": "done", "bases": bases,
         "phases": phases, "known_phases": list(phases), "history": [],
-        "shared_repos": [], "bailouts": [], "consult_seq": 0, "generation": 0,
+        "shared_repos": [], "bailouts": [], "generation": 0,
         "test_rounds": 1, "exit": {"code": 0, "ts": "2026-11-15T10:00:00+00:00"},
         "progress": [{"code": "wrap-up", "label": "Wrap-up", "state": "done"}],
         "doc_phase": {"stage": "done", "gate_runs": 1, "nudges": 0,
@@ -29129,8 +28170,8 @@ def test_a_repo_the_fixes_pass_cannot_set_up_bails_with_every_fix_now_mark_on():
         assert "BAIL-OUT (fixes_setup)" in err.getvalue()
         bail = json.loads((w.slice_dir / "bailout.json").read_text())
         assert {k: v for k, v in bail.items() if k not in ("details", "ts")} == {
-            "reason": "fixes_setup", "phase": None, "consult": None,
-            "question": False, "document": None, "attach": []}
+            "reason": "fixes_setup", "phase": None, "question": False,
+            "document": None, "attach": []}
         assert bail["details"].splitlines() == [
             f"{w.sib} is gone, and it is no scratch clone the pass clones "
             "again — restore it, then run the pass again",
@@ -29846,7 +28887,6 @@ def test_every_history_row_says_when_it_began_and_what_ran_it():
             "first", "gate-fix", "review-fix", "review-fix"]
         for role, rows in (("code-writer", writer),
                            ("code-reviewer", rows_of(slice_dir, "code-reviewer")),
-                           ("consult", rows_of(slice_dir, "consult")),
                            ("test-fixer", rows_of(slice_dir, "test-fixer")),
                            ("test-agent", rows_of(slice_dir, "test-agent")),
                            ("doc-writer", rows_of(slice_dir, "doc-writer"))):
@@ -29855,20 +28895,16 @@ def test_every_history_row_says_when_it_began_and_what_ran_it():
                 assert (row["model"], row["effort"]) == run_loop.MODELS[role]
                 if role != "code-writer":
                     assert "kind" not in row, row
-                if role != "consult":
-                    assert "site" not in row, row
         assert rows_of(slice_dir, "test-agent")[0]["effort"] is None
         [fixer] = rows_of(slice_dir, "test-fixer")
         assert (fixer["phase"], fixer["round"]) == ("1", 1)
-        assert [h["site"] for h in rows_of(slice_dir, "consult")] == [
-            "completion"]
         # a row no agent produced: the driver's gates and its sweep
         for role in ("gate", "sweep"):
             rows = rows_of(slice_dir, role)
             assert rows, role
             for row in rows:
                 assert row["model"] is None and row["effort"] is None
-                assert "kind" not in row and "site" not in row
+                assert "kind" not in row
                 assert iso(row["started_at"]) <= iso(row["ts"])
 
 
@@ -30447,7 +29483,7 @@ def test_the_files_over_the_limit_get_a_split_phase_per_target():
         # before the loop tail: every split phase ran before the sweep, and
         # the one review read them all
         assert [role for role, *_ in r.spawned] == [
-            "code-writer"] * 4 + ["code-reviewer", "consult", "test-agent",
+            "code-writer"] * 4 + ["code-reviewer", "test-agent",
                                   "doc-writer"]
         assert state["review"]["reviewed"] == ["1", "2", "3", "4"]
         steps = [s["code"] for s in state["progress"]]
@@ -30536,7 +29572,7 @@ def test_a_resume_neither_appends_the_split_phases_nor_counts_twice():
 
         r2 = ScriptedLoop(slice_dir, [
             V["exec_done"], V["review_signoff"],
-            ("consult", {"outcome": "bail", "summary": "stop"})],
+            ("test-agent", {"outcome": "blocked", "summary": "stop"})],
             resume=True, repo_root=repo)
         assert run_to_exit(r2) == 3 and not r2.script
         plan = (slice_dir / "plan.md").read_text()
@@ -30682,7 +29718,7 @@ def test_a_run_whose_tail_began_before_the_step_counts_nothing():
         slice_dir, repo = make_slice(tmp)
         r = ScriptedLoop(slice_dir, [
             V["exec_done"], V["review_signoff"],
-            ("consult", {"outcome": "bail", "summary": "stop"})],
+            ("test-agent", {"outcome": "blocked", "summary": "stop"})],
             repo_root=repo)
         # the old plugin's run, which had no split step
         with patched(r, _split_step=lambda: False):
@@ -30784,8 +29820,7 @@ def test_a_plan_with_no_phases_starts_at_the_split_step():
         assert run_loop.refactor_check.phase_text([big]) in section
         assert ("code-writer", "1", "first") in kinds
         assert [role for role, *_ in r.spawned] == [
-            "code-writer", "code-reviewer", "consult", "test-agent",
-            "doc-writer"]
+            "code-writer", "code-reviewer", "test-agent", "doc-writer"]
         assert state["review"]["reviewed"] == ["1"]
         steps = [s["code"] for s in state["progress"]]
         assert steps.index("P1.code") < steps.index("sweep")

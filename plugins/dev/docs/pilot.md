@@ -85,8 +85,9 @@ publication, and a step that spans a halt includes the halt.
 - **The kind** is named to be read, since the work item's line shows it, and two steps have one
   kind when their lengths are comparable, so the plan's review and the run's are apart. One map
   in `pilot_progress.py` gives it from the step's code, for the live publications and the seed
-  alike (the operator, 2026-11-20): the run's `code-writer`, `review`, `sweep`, `consult`,
-  `test`, `docs`, `wrap-up`, `fixes` and `close-out`; the plan's `plan-grounding`,
+  alike (the operator, 2026-11-20): the run's `code-writer`, `review`, `sweep`,
+  `test`, `docs`, `wrap-up`, `fixes` and `close-out`, and the `consult` of the runs that had one;
+  the plan's `plan-grounding`,
   `plan-writer` and `plan-review`. A kind once published is history, so it is never renamed.
 - **The conversations** are the sessions the loops spawn for the step's rounds, each added the
   moment the loop notes it, so a round's session is on its step from the round's start. A
@@ -162,8 +163,8 @@ state files, and passes over a slice whose steps carry a kind, since that run's 
 Each round of a step gives one timing, keyed by the spec repo, the slice, the loop and the step's
 code, so that a second run replaces rather than doubles. Its duration is the sum of the round's
 recorded parts, the session, the gate runs and the fixer's rounds (the operator, 2026-11-20); it
-is listed ahead where a run of today would list it, the first sweep and the first consult
-included, and not for an appended phase's steps or a repeat round's. `--dry-run` prints the
+is listed ahead where the run would have listed it, the first sweep and an older run's first
+consult included, and not for an appended phase's steps or a repeat round's. `--dry-run` prints the
 timings and sends nothing.
 
 ## The debrief
@@ -179,7 +180,7 @@ included.
 
 The session runs `debrief.py input <slice> --stage run|plan`. It prints the loop's ask of the
 session, in the operator's words, then every entry in order and the loop's figures: a run's
-phases, rounds, consults and durations; the plan's rounds and its durations. The session reads
+phases, rounds and durations; the plan's rounds and its durations. The session reads
 that itself, never through a sub-agent, and gives its own on the
 stdin of `debrief.py give <slice> --stage run|plan`. That keeps it as the file's `debrief` and
 hands the whole to Pilot. The turn's last message stays its one line.

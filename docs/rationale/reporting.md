@@ -122,7 +122,8 @@ forced, 8.7 % of the slice — reasoning "cheaper to fix than to card", a compar
 deleted (`../research/status.md` C7, 2026-08-15 log line; **measured**).
 
 v0.5.1 re-priced it in the consult's own prompt: a phase costs an executor round, a review round
-and the consult the generation forces; a close-out entry costs the operator one word. Generation 1
+and the consult the generation forces (with the consult retired, another test phase); a close-out
+entry costs the operator one word. Generation 1
 appends only work the plan *owes* and no phase delivered; generation 2 blocking work only; a third
 pending generation bails to the operator (`GENERATION_BARS` in `plugins/dev/tools/run_prompts.py`;
 the rule in [`run-loop.md`](../../plugins/dev/docs/run-loop.md) § The generation bar). The
@@ -156,7 +157,8 @@ block — idempotently, `stamp` writes the run header from `state.json`, and `co
 smoke checks. Only the completion consult strikes, and only through the tool — until v0.9.56,
 which lets the doc-writer strike what its own commit resolved whole: the doc phase runs after
 the last consult, and 58 live entries in 25 reports had reached the operator already fixed
-(`../research/close-out-read-2026-09-28.md`, finding 9). 0.9.57 kept the pen and changed what
+(`../research/close-out-read-2026-09-28.md`, finding 9). The tail redesign retired the consult
+(2026-12-23), and its reconciling goes to the wrap-up. 0.9.57 kept the pen and changed what
 it writes on: a store, from which the report is rendered ([below](#triage-at-the-source)).
 0.10.2 renders it once, at the run's end, as the document Pilot reads, and 0.10.13 retired
 `stamp` and `counts`, whose one caller was the close-out skill

@@ -13,13 +13,13 @@ here.
 Every measurement below reads two kinds of file, and nothing else.
 
 - **The slice folder.** `state.json` holds an append-only `history`: one row per agent run, gate
-  run, loop-tail sweep, doc gate and consult, each with `role`, `phase`, `round`, `outcome`, a
+  run, loop-tail sweep, doc gate and, in the runs that had one, consult, each with `role`, `phase`, `round`, `outcome`, a
   one-line `summary`, `duration_s`, the session id and the **path of that session's transcript**
   ([runner-state.md § state.json](../../plugins/dev/docs/runner-state.md#statejson)). A
   code-reviewer row also carries the verdict's per-finding `findings` list (id, severity, impact,
   category, anchor) and a fix-round writer row its `refuted` list. `plan_state.json` is the plan
   loop's equivalent. Beside them sit `phases/P<id>/` (review markdown, verdict JSON, gate logs),
-  the consult and test/doc result files, `sweeps/`, `doc_phase/<repo>.diff`, and `close-out.md`.
+  the test-fixer's and the test and doc phases' result files, `sweeps/`, `doc_phase/<repo>.diff`, and `close-out.md`.
   `/dev:run-slice` commits `state.json` and `log.txt` with the slice at close-out, so the folder is
   the run's complete who-did-what record.
 - **The transcripts.** Claude Code writes each session as JSONL under `~/.claude/projects/<cwd

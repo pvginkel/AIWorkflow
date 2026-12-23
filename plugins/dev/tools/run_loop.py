@@ -21,54 +21,50 @@ After the plan's last phase the driver splits what the run grew, once: the
 refactor check (refactor_check.py) counts the files the stage repo's
 `[refactor]` table holds, each Target holding one gets a split phase run like
 any phase, and a file the count after them still finds is a decision in the
-close-out report. Then it runs the loop-tail gate sweep — `kc project
-lint` + `build` + `test`, per component, across every touched repo with a kc
-manifest — and the commit-stamped report rides the loop-tail dispatches as
-deterministic fact, under one principle: a branch whose gates are red is not
-pushed, so a red tree is decided on at the consult (fixing phase or bail),
-never discovered at push time. Then the slice review (AIWF-290): one
+close-out report. Then it makes the full test run, the loop-tail gate sweep —
+`kc project lint` + `build` + `test`, per component, across every touched repo
+with a kc manifest — under one principle: a branch whose gates are red is not
+pushed. A red in it is routed by the driver's own rules (red_run.py): a suite's
+goes to the test-fixer, whose measurement says whose it is; what is the
+slice's own, a red lint or build, and a red in a shared repo becomes a red
+phase the driver appends; what is older than the slice is noted, its card asked
+for in the close-out report; and a row red again after its red phase is the
+operator's question. The run is made again until it holds no red, and from then
+on it stands: what merges after it has its own phase's gate, and only origin's
+commits taken in since have it made again, before the push. With `[devlock]
+take_origin` a moved origin is taken into the slice's repos before it
+(AIWF-319). Then the slice review (AIWF-290), which starts on that run: one
 code-reviewer over every phase no review has read — the whole slice the
 first time — whose funded findings become fix phases the driver appends,
 one per Target, run like any phase and read by the cycle's next round
 (round 1's findings tagged blocking fund them; from round 2 only a finding
 tagged blocking on an anchor does, and at the last round, or on a
 `critical`, the run asks the operator; a Major or a Blocker on a failing
-test or an uncovered criterion counts as tagged blocking, whatever its tag);
-a red sweep goes to the consult before the review, and in a repo whose phase
-gates run a selection of its tests a red the re-run reproduced goes to the
-test-fixer before that (AIWF-318). Then a completion consult
-(may append phases — the loop
-picks them up, and the review reads them before the next consult), then the
-test phase ("read the
-slice-testing-strategy doc and execute" — the driver holds the devlock,
-and with `[devlock] take_origin` has taken a moved origin into the slice's
-repos and swept the result before it, and again while it waited (AIWF-319);
-under that hold pushing and rolling dev for verification is pre-authorized;
+test or an uncovered criterion counts as tagged blocking, whatever its tag).
+Then the test phase ("read the slice-testing-strategy doc and execute" — the
+driver holds the devlock, and with `[devlock] take_origin` has taken origin
+again before it and while it waited, and made the full test run again on what
+that brought; under that hold pushing and rolling dev for verification is pre-authorized;
 a clean pass is checked for a verdict on every acceptance criterion, then
 for none of them ruled `fail`, each one nudge then a bail, and one that left
-any repo the slice touched behind its
-origin is nudged, capped, then bails; with no test phase the completion
-consult records the verdicts and its `complete` is checked for their being
-there),
-then the doc phase ("read the slice-doc-plan
-doc and execute", diff-based, single writer, gated by the driver's own
-lint+build+test sweep) — and between its writer and that sweep the wrap-up:
+any repo the slice touched behind its origin is nudged, capped, then bails),
+then the doc phase ("read the slice-doc-plan doc and execute", diff-based,
+single writer, gated by the driver's own lint+build+test sweep) — and between
+its writer and that sweep the wrap-up:
 one `dev:wrap-up` session on what the close-out report's table gave it, its
 commits on branches of its own, gated and landed with the doc phase or left
 out whole, never a reason to stop the run (a project with no doc phase runs
-it all the same). Phases appended by the consult or the test phase
-re-enter the loop through a generation bar: the first generation appends
-only work the plan owes and no phase delivered, the second blocking work
-only, a third pending generation bails to the operator.
+it all the same). Phases appended by the test phase re-enter the loop
+through a generation bar: the first generation appends only work the plan owes
+and no phase delivered, the second blocking work only, a third pending
+generation bails to the operator.
 
 The driver's part in the slice's close-out report (<slice>/close-out.json,
 the store, and the close-out.md and close-out-record.md rendered from it —
 ${CLAUDE_PLUGIN_ROOT}/docs/close-out.md): create it if the plan loop did
 not, name it and close_out.py (the only way to write to it) in every
 dispatch, enter refuted findings and the findings a slice review leaves
-unresolved through that tool, hand the completion consult the live entries
-owed before the push (close_out.owed_before_push) and, where a test phase
-runs, those due before it (close_out.owed_before_test), dispatch the
+unresolved through that tool, and a red the full test run noted, dispatch the
 wrap-up, render it before the doc phase, after the wrap-up, at every bail
 and at completion, stamp the run header at completion, and commit the store
 before every dispatch that finds it changed, so a role's commit of it holds
@@ -232,6 +228,7 @@ import labeller_tools  # noqa: E402
 import long_run  # noqa: E402
 import pilot_progress  # noqa: E402
 import project_config  # noqa: E402
+import red_run  # noqa: E402
 import refactor_check  # noqa: E402
 from close_out import (  # noqa: E402
     ReportError,
@@ -249,8 +246,6 @@ from close_out import (  # noqa: E402
     fixes_worklist,
     init_report,
     live_entries,
-    owed_before_push,
-    owed_before_test,
     prerun_actions,
     record_path,
     render_report,
@@ -268,11 +263,10 @@ from close_out import (  # noqa: E402
 from loop_errors import Bailout, Halted  # noqa: E402
 from redact_secrets import RedactionError, is_examined, redact  # noqa: E402
 from run_prompts import (  # noqa: E402
+    BEFORE_KNOWN,
+    BEFORE_UNKNOWN,
     CLOSE_OUT_LINE,
     COMMIT_NUDGE_PROMPT,
-    COMPLETION_CONSULT_SITUATION,
-    COMPLETION_VERDICTS_BLOCK,
-    CONSULT_PROMPT,
     DOC_GATE_NUDGE_PROMPT,
     DOC_HELD_OUT,
     DOC_MEASUREMENT_LINE,
@@ -282,10 +276,6 @@ from run_prompts import (  # noqa: E402
     EXECUTOR_REVIEW_FIX_PROMPT,
     FAILED_CRITERIA_NUDGE_PROMPT,
     FIXES_PROMPT,
-    FLAKE_BEFORE_KNOWN,
-    FLAKE_BEFORE_UNKNOWN,
-    FLAKE_FIX_PROMPT,
-    FLAKE_PLACEMENTS,
     GATE_COPIED_LINE,
     GATE_FIXER_LINE,
     GATE_FIXER_PROMPT,
@@ -304,12 +294,12 @@ from run_prompts import (  # noqa: E402
     ORIGIN_TAKEN_MIGRATIONS,
     OWN_COMMITS_HEADER,
     PHILOSOPHY_LINE,
+    PLACEMENTS,
     PLAN_DOC_NUDGE_PROMPT,
     PRD_LINE,
     PRD_RULINGS_LINE,
     PUSH_CHECK_LINE,
     PUSH_NUDGE_PROMPT,
-    PUSH_OWED_BLOCK,
     REATTACH_PROMPT,
     REFUTATION_TAG,
     RERUN_LIST_LINE,
@@ -319,6 +309,7 @@ from run_prompts import (  # noqa: E402
     REVIEW_HELD_OUT,
     REVIEW_OWN_COMMITS,
     REVIEW_QUESTION_TAG,
+    REVIEW_RED_EMPTY_ROW,
     REVIEW_SECRETS_NOTE,
     REVIEW_TARGET_LINE,
     REVIEW_TARGET_NUDGE,
@@ -328,30 +319,26 @@ from run_prompts import (  # noqa: E402
     RULINGS_BLOCK,
     STARTS_LINE,
     STARTS_ROW,
+    SWEEP_AGAIN_LISTED,
+    SWEEP_AGAIN_PASSED,
+    SWEEP_AGAIN_UNREAD,
+    SWEEP_AGAIN_WHOLE,
     SWEEP_BLOCK,
     SWEEP_EVERY_ROW,
     SWEEP_EVERY_UNMARKED_ROW,
     SWEEP_EVERY_UNRULED_ROW,
-    SWEEP_FIXER_NOTE,
     SWEEP_FIXER_PROMPT,
-    SWEEP_FLAKE_NOTE,
-    SWEEP_FLAKE_ROUTE,
-    SWEEP_IN_SLICE_NOTE,
-    SWEEP_KILLED_NOTE,
-    SWEEP_LISTED_NOTE,
+    SWEEP_GATES_LINE,
     SWEEP_MEASURED,
     SWEEP_MEASUREMENT_LINE,
+    SWEEP_MOVED_LINE,
     SWEEP_NOT_PLACED,
-    SWEEP_OLDER_NOTE,
-    SWEEP_RERUN_NOTE,
+    SWEEP_NOTED_NOTE,
     SWEEP_RULINGS_NOTE,
-    SWEEP_STANCE_CONSULT_GREEN,
-    SWEEP_STANCE_CONSULT_RED,
+    SWEEP_STANCE_NO_GREEN,
     SWEEP_STANCE_NONE,
     SWEEP_STANCE_REVIEW_GREEN,
-    SWEEP_STANCE_REVIEW_RED,
     SWEEP_STANCE_TEST_GREEN,
-    SWEEP_STANCE_TEST_RED,
     SWEEP_SUITE_ONLY,
     SWEEP_UNLISTED,
     SWEEP_UNRUNNABLE_NOTE,
@@ -359,9 +346,7 @@ from run_prompts import (  # noqa: E402
     TEST_ORIGIN_SWEPT,
     TEST_ORIGIN_TAKEN,
     TEST_ORIGIN_UNSWEPT,
-    TEST_OWED_BLOCK,
     TEST_PHASE_PROMPT,
-    TEST_PRECONDITION_BLOCK,
     VERDICT_NUDGE_PROMPT,
     VERDICTS_NUDGE_PROMPT,
     WRAP_UP_HOLD_BLOCK,
@@ -391,10 +376,9 @@ MODELS: dict[str, tuple[str, str | None]] = {
     "code-reviewer": ("opus", "xhigh"),
     "doc-writer": ("opus", "xhigh"),
     "wrap-up": ("opus", "xhigh"),
-    "consult": ("opus", "xhigh"),
     "test-agent": ("sonnet", None),
-    # dispatched by the driver itself on a phase gate's red and on a sweep
-    # flake, and as a sub-agent by the test and doc phases
+    # dispatched by the driver itself on a phase gate's red and on the full
+    # test run's, and as a sub-agent by the test and doc phases
     "test-fixer": ("sonnet", None),
 }
 
@@ -419,7 +403,6 @@ TIMEOUTS = {
     "code-writer": 7200,
     # one review reads the whole slice's diff, not one phase's (AIWF-290)
     "code-reviewer": 7200,
-    "consult": 1800,
     "test-agent": 14400,   # includes a CI build wait and live checks
     "test-fixer": 3600,
     "doc-writer": 7200,
@@ -579,7 +562,7 @@ LOST_WAIT_CAP = 2   # mid-wait recoveries per round: the doc-writer yields twice
 # like a `critical` at any round, goes to the operator. A further round is
 # the operator's to fund, one at a time.
 REVIEW_ROUND_CAP = 3
-# Append-phase generations (completion consult + test phase): the first
+# Append-phase generations (the test phase's): the first
 # absorbs in-scope touch-ups, the second appends blocking work only, a third
 # pending generation bails to the operator.
 GENERATION_CAP = 2
@@ -590,7 +573,7 @@ BAIL_DETAILS_CAP = 600
 # Where a stop no phase owns happened, by the `run_phase` it left: the
 # entry's headline. `phases` with no phase is between them, or before any.
 BAIL_STAGES = {"review": "at the slice review",
-               "consult": "at the completion consult",
+               "sweep": "in the full test run",
                "test": "in the test phase", "docs": "in the doc phase"}
 # The spawn environment of every dispatched session (plan_loop imports it).
 # Ephemeral sessions must not pay the 1-hour cache-write premium; and the
@@ -1600,8 +1583,13 @@ QUESTION_DOCS = {
         "review-question", "a review it does not settle on its own",
         "Your answer goes into plan.md's rulings in your words, and the run "
         "resumes where it stopped without reviewing that round again: into "
-        "the further fix round, or on to the completion check. A slice you "
-        "stop stays stopped."),
+        "the further fix round, or on to what follows the review. A slice "
+        "you stop stays stopped."),
+    "red_question": (
+        "red-question", "a red its phase did not settle",
+        "Your answer goes into plan.md's rulings in your words, and the run "
+        "resumes where it stopped: into the further phase, or on to the "
+        "review over the red you accept. A slice you stop stays stopped."),
     "prerun_action": (
         "before-the-run", "owed before its run",
         "The run starts once every action here is done: it evaluates the "
@@ -1796,9 +1784,8 @@ def review_question_ask(review: int, round_: int, call: "ReviewCall",
             "options": [
                 {"label": "Fix once more", "line": fix_line + "."},
                 {"label": "Go on",
-                 "line": "The slice goes on to its completion check with the "
-                         "findings as they stand, recorded in the close-out "
-                         "report."},
+                 "line": "The slice goes on with the findings as they stand, "
+                         "recorded in the close-out report."},
                 {"label": "Stop the slice",
                  "line": "The run stays stopped here."}]}
 
@@ -1867,6 +1854,7 @@ _REASON_WORDS = {
     "operator_question": "a writer's question only you can answer",
     "run_action": "an action that has to be done outside the run",
     "review_question": "review findings only you can rule on",
+    "red_question": "a red its own phase did not settle",
     "prerun_action": "actions owed before it starts",
     "generation_exhausted": "follow-up work appended past its cap",
     "plan_doc": "a plan problem only you can fix",
@@ -3189,8 +3177,10 @@ SWEEP_PLACED_MARKS = {"phase": "the slice's",
                       "suite_only": "red only in the whole suite",
                       "older": "older than the slice"}
 
-# The labels of the driver's close-out entry for a sweep flake the test-fixer
-# could not settle (AIWF-141), `repo` added per entry: a defect of the suite,
+# The labels of the driver's close-out entry for a red of a suite's own, one
+# the full test run noted (`red_run.note`) or a phase gate measured as older
+# than its phase (`_report_older_red`), `repo` added per entry: a defect of
+# the suite,
 # red at random on an ordinary condition and loud when it is, its fix not
 # known. The fix table closes that (row 10, loud), and the entry's `card:`
 # proposal makes it a card request instead (close_out._card_proposed).
@@ -3515,21 +3505,11 @@ def sweep_tests_said(rerun: dict) -> str:
     return tests_by(rerun["tests"], SWEEP_ALONE_PHRASES, "tree")
 
 
-def older_red(row: dict) -> bool:
-    """Whether the driver's runs of a red sweep row's failing tests alone
-    placed every one of them before the slice: false where the re-run was
-    whole, and where no run on the commit before the slice placed them."""
-    tests = (row.get("rerun") or {}).get("tests")
-    return bool(tests) and all(t.get("placed") == "older" for t in tests)
-
-
-def sweep_measurement_line(cmd: str, row: dict) -> str:
-    """What the test-fixer on a red sweep `row` of `cmd` is told of the
-    driver's own runs of it (SWEEP_MEASUREMENT_LINE): its failing tests alone,
-    where a list of them ran, and which tests the whole suite's re-run
-    listed, where one ran and both whole runs listed theirs (`suite_runs`).
-    Empty where there is neither. A test is said to pass alone and fail in
-    the suite only where it was red in both whole runs."""
+def sweep_measurement(cmd: str, row: dict) -> str:
+    """What the driver's own runs say of a red sweep `row` of `cmd`: its failing
+    tests alone, where a list of them ran, and which tests the whole suite's
+    re-run listed, where one ran and both whole runs listed theirs
+    (`suite_runs`). Empty where there is neither."""
     rerun = row.get("rerun") or {}
     tests, base = rerun.get("tests"), rerun.get("base")
     alone, runs = rerun.get("alone"), suite_runs(rerun)
@@ -3542,23 +3522,37 @@ def sweep_measurement_line(cmd: str, row: dict) -> str:
         said += (", which the driver ran again alone on the same tree"
                  + (f" and on {base['sha'][:12]}, the commit before the slice"
                     if base else "") + f": {sweep_tests_said(rerun)}")
-    said += ". "
+    said += "."
     if alone or runs:
         outcome = rerun.get("outcome")
-        said += (f"The whole suite then ran again: "
+        said += (f" The whole suite then ran again: "
                  f"{BASE_OUTCOME_LABELS.get(outcome, outcome)}"
                  + (f", {tests_by(runs, SWEEP_RUNS_PHRASES, 'runs')}" if runs
-                    else "") + ". ")
+                    else "") + ".")
+    return said
+
+
+def sweep_measurement_line(cmd: str, row: dict) -> str:
+    """What the test-fixer on a red sweep `row` of `cmd` is told of the
+    driver's own runs of it (SWEEP_MEASUREMENT_LINE): `sweep_measurement`, and
+    what is left for it to measure. Empty where those runs say nothing. A test
+    is said to pass alone and fail in the suite only where it was red in both
+    whole runs."""
+    said = sweep_measurement(cmd, row)
+    if not said:
+        return ""
+    rerun = row.get("rerun") or {}
+    alone, runs = rerun.get("alone"), suite_runs(rerun)
     suite = [t["test"] for t in runs or () if alone and t["runs"] == "both"]
     rest = [t["test"] for t in runs or () if t["test"] not in suite]
-    if base:
-        said += SWEEP_MEASURED
+    if rerun.get("base"):
+        said += " " + SWEEP_MEASURED
     elif suite:
-        said += SWEEP_SUITE_ONLY.format(tests=_ticked_some(suite))
+        said += " " + SWEEP_SUITE_ONLY.format(tests=_ticked_some(suite))
         if rest:
             said += " " + SWEEP_NOT_PLACED.format(tests=_ticked_some(rest))
     else:
-        said += SWEEP_NOT_PLACED.format(tests="them")
+        said += " " + SWEEP_NOT_PLACED.format(tests="them")
     return SWEEP_MEASUREMENT_LINE.format(text=said)
 
 
@@ -3927,7 +3921,7 @@ def run_kc_session(
 
     `agent` is the bare role (e.g. "code-writer"); it is dispatched namespaced
     (`dev:code-writer`) and resolves to the plugin's own definition wherever
-    `cwd` sits. A falsy `agent` spawns with no agent at all (consults).
+    `cwd` sits. A falsy `agent` spawns with no agent at all.
     `flags` are claude flags kc passes through verbatim (`spawn_flags`).
     A fresh session's prompt opens with HEADLESS_WAIT_LINE and a blank line;
     a resumed session's opens as given. Every prompt closes with a blank
@@ -5596,15 +5590,14 @@ def _ticked(cmds: Sequence[str]) -> str:
 
 # A repeat round's why (pilot_progress): what ended the round before
 # unsettled, on the step that opens the round. The words are the role's
-# where one ruled — a reviewer's findings, a consult's or the test agent's
-# line — and the loop's own where none did.
+# where one ruled — a reviewer's findings, the test agent's line — and the
+# loop's own where none did.
 QUESTION_WHY = "Follows the operator's answer to the question the run stopped on"
 ACTION_WHY = "Follows what was pasted back on the action the run stopped on"
 
 # The track a stop with no phase leaves its why for, by the stage it stopped
-# in: the slice review, the completion check (its sweeps and consults) or the
-# test phase.
-BAIL_TRACKS = {"review": "review", "consult": "check", "test": "test"}
+# in: the slice review, the full test run or the test phase.
+BAIL_TRACKS = {"review": "review", "sweep": "check", "test": "test"}
 
 
 def review_why(verdict: dict, funded: Sequence[str] = ()) -> str:
@@ -6266,8 +6259,7 @@ class RunLoop:
         ended; `started_at` when the round or the driver's own work began —
         a dispatched round's from its `dispatch` (`_round_facts`), which
         also gives the `model` and `effort` it ran on and, where it has
-        one, its `kind`, its consult's `site` or its slice review's
-        `cycle_round`. A row no agent produced
+        one, its `kind` or its slice review's `cycle_round`. A row no agent produced
         has a null model and effort. `plugin_version` is this process's."""
         dispatch = dispatch or {}
         row = {
@@ -6277,7 +6269,7 @@ class RunLoop:
             "started_at": started_at or dispatch.get("started_at"),
             "plugin_version": self._plugin_version,
             "model": dispatch.get("model"), "effort": dispatch.get("effort"),
-            **{key: dispatch[key] for key in ("site", "kind", "cycle_round")
+            **{key: dispatch[key] for key in ("kind", "cycle_round")
                if dispatch.get(key)},
             **(extra or {}),
         }
@@ -6287,22 +6279,20 @@ class RunLoop:
 
     @staticmethod
     def _round_facts(role: str, kind: str | None = None,
-                     site: str | None = None,
                      record: dict | None = None,
                      cycle: int | None = None) -> dict:
         """What a dispatched round's history row and in-flight record say of
         its dispatch: `started_at` (None until its first session starts),
-        the `model` and `effort` MODELS gives the role, and its `kind`,
-        `site` or `cycle_round` where it has one. A reattached round's
+        the `model` and `effort` MODELS gives the role, and its `kind`
+        or `cycle_round` where it has one. A reattached round's
         `record` — the in-flight record the interrupted round left — wins
         for every one it holds: the round began, and was dispatched,
         there."""
         model, effort = MODELS[role]
         facts = {"started_at": None, "model": model, "effort": effort}
-        facts.update({k: v for k, v in (("kind", kind), ("site", site),
+        facts.update({k: v for k, v in (("kind", kind),
                                         ("cycle_round", cycle)) if v})
-        for key in ("started_at", "model", "effort", "kind", "site",
-                    "cycle_round"):
+        for key in ("started_at", "model", "effort", "kind", "cycle_round"):
             if (record or {}).get(key) is not None:
                 facts[key] = record[key]
         return facts
@@ -6663,6 +6653,7 @@ class RunLoop:
             return None
         self.log(f"[P{phase_id}] {base} fast-forwarded {behind} commit(s) to "
                  f"origin/{base} in {root.name}")
+        self._note_origin(root)
         return None
 
     def _take_origin(self, phase_id: str, root: Path, base: str, tip: str,
@@ -6789,6 +6780,7 @@ class RunLoop:
                  + (f"origin/{base} merged into {base}" if shared
                     else f"{base} rebased onto origin/{base}")
                  + f", {was[:12]} → {now[:12]}")
+        self._note_origin(root)
         return {"how": how, "base": base, "own": int(own),
                 "behind": int(behind)}, ""
 
@@ -7431,7 +7423,7 @@ class RunLoop:
                      and pid not in split]
             if fresh and self.state.get("known_phases"):
                 # Phases the plan gained after the run started — appended
-                # by a consult, the test phase, or the operator; the
+                # by the driver, the test phase, or the operator; the
                 # close-out header reads planned vs appended off this. A
                 # split phase is the split step's record instead
                 # (`refactor`): a phase here is rework to the labeller.
@@ -7468,8 +7460,7 @@ class RunLoop:
 
     def _progress_start(self, kind: str, round_: int, label: str,
                         phase_id: str | None = None, track: str | None = None,
-                        why: str | None = None,
-                        after: str | None = None) -> None:
+                        why: str | None = None) -> None:
         """The step of `kind` and round `round_` (of phase `phase_id`)
         active, and the one before it done. It stays active until the next
         start, its phase's merge or its stage's end: a bail, an interrupt or
@@ -7477,20 +7468,15 @@ class RunLoop:
         where it stopped. It carries the time it started, which `wait`'s
         `running` line counts from; a resume restarts that clock.
 
-        A step that opens a round — started for the first time, and not
-        right after a step of kind `after` of its phase, inside whose round
-        it runs — takes the why waiting for its `track` (`_why_next`), else
-        `why`, the caller's own words, and carries it from round 2 on. A step
-        inside a round leaves the why waiting for the round after it. A step
-        started again — a round dispatched again under its number — takes
-        none and keeps the why it has."""
+        A step started for the first time takes the why waiting for its
+        `track` (`_why_next`), else `why`, the caller's own words, and
+        carries it from round 2 on. A step started again — a round dispatched
+        again under its number — takes none and keeps the why it has."""
         code = pilot_progress.step_code(kind, round_, phase_id)
         started = _now_iso()
         steps = self.state.get(self._steps_key)
         steps = steps if isinstance(steps, list) else []
-        if pilot_progress.taken(steps, code) or (
-                after is not None
-                and pilot_progress.follows(steps, after, phase_id)):
+        if pilot_progress.taken(steps, code):
             why = None
         elif track is not None:
             why = self._take_why(track) or why
@@ -7533,7 +7519,7 @@ class RunLoop:
         """Session `sid` among the active step's conversations — the
         round's, from the moment its session is noted (AIWF-188): the
         writer's, the reviewer's, the test-fixer's inside its gate's code
-        step, a consult's, the test phase's, the doc phase's, the wrap-up's.
+        step, the test phase's, the doc phase's, the wrap-up's.
         Whether the list changed; the caller saves the state, so the next
         `wait` publishes it. The fixes pass's session is its step's, in the
         close-out continuation's list (`_steps_key`)."""
@@ -7584,10 +7570,9 @@ class RunLoop:
 
     def _finish_unrun(self, *names: str) -> None:
         """Every step of no phase named one of `names` still pending, done
-        unrun, with no duration — a seeded sweep or consult the run went
-        past without taking (a consult already answered on the plan as it
-        stands, a sweep whose record still describes the tree, a resume into
-        the test phase), as an unrun wrap-up is."""
+        unrun, with no duration — a seeded sweep or review the run went
+        past without taking (a sweep on record that stands, a resume into the
+        test phase), as an unrun wrap-up is."""
         at = _now_iso()
 
         def unrun(step: dict) -> bool:
@@ -7648,11 +7633,11 @@ class RunLoop:
         a fresh run, or a resume of a run started on an older plugin: each
         phase's code step in document order, done where the phase is
         stamped, then the completion check's first gate sweep, the first
-        slice review and the first consult, which every run takes
-        (AIWF-199), the test phase and the doc phase where the project runs
-        them, and the wrap-up, which every run reaches. A resume's closing
-        steps follow the stage it stopped in: the sweep, the review and the
-        consult are behind a run that took one already or is past them, the
+        slice review, which every run takes (AIWF-199), the test phase and the
+        doc phase where the project runs them, and the wrap-up, which every
+        run reaches. A resume's closing
+        steps follow the stage it stopped in: the sweep and the review are
+        behind a run that took one already or is past them, the
         test phase behind a run in the doc phase, the doc writer behind its
         ladder's later stages, and the wrap-up is where the run is from the
         doc gate on. A list the state holds is kept as it is."""
@@ -7669,11 +7654,7 @@ class RunLoop:
                  past_check or bool(self.state.get("sweep_runs"))),
                 ("review", "Slice review",
                  past_check
-                 or bool((self.state.get("review") or {}).get("runs"))
-                 or self.state.get("run_phase") == "consult"),
-                ("consult", "Completion consult",
-                 past_check or bool(self.state.get("consult_complete"))
-                 or self._completion_consults() > 0)):
+                 or bool((self.state.get("review") or {}).get("runs")))):
             steps.append(pilot_progress.make_step(
                 code, label,
                 pilot_progress.DONE if done else pilot_progress.PENDING))
@@ -7713,7 +7694,7 @@ class RunLoop:
 
     def _sync_progress(self, phases: list[Phase]) -> None:
         """The list against the plan as a load parsed it: seeded if it is
-        still absent, the steps of a phase it lacks — one a consult, the
+        still absent, the steps of a phase it lacks — one the driver, the
         test phase or the operator appended — put where the run will take
         them, and every step of a phase stamped done done, which covers the
         merge, the reconcile that stamps a merge already landed, and a
@@ -8068,13 +8049,12 @@ class RunLoop:
                phase_id: str | None, round_: int,
                agent: str | None = None,
                display: str | None = None, kind: str | None = None,
-               site: str | None = None,
                cycle: int | None = None) -> tuple[dict, str | None]:
         """Run one round; return (verdict, session_id). `_dispatch_rounds`
         does the running — this is the ruling on what came back, and the
         round's one history row. `kind` is a code-writer round's kind
-        (`spawn_executor`), `site` a consult's, `cycle` a slice review's
-        round over the work it reads (`_slice_review`); each rides the row
+        (`spawn_executor`), `cycle` a slice review's round over the work
+        it reads (`_slice_review`); each rides the row
         (`_round_facts`).
 
         A round interrupted after it wrote its verdict is never re-run: the
@@ -8097,14 +8077,14 @@ class RunLoop:
             if salvaged is not None:
                 verdict, session_id = salvaged
                 returncode, duration_s, nudged, recoveries = 0, 0, False, 0
-                facts = self._round_facts(role, kind, site, record, cycle)
+                facts = self._round_facts(role, kind, record, cycle)
                 if session_id and self._add_conversation(session_id):
                     self._save_state()
             else:
                 (returncode, verdict, session_id, duration_s, nudged,
                  recoveries, facts) = self._dispatch_rounds(
                     role, prompt, cwd, verdict_path, phase_id, round_, agent,
-                    shown, label, kind=kind, site=site, cycle=cycle)
+                    shown, label, kind=kind, cycle=cycle)
             return self._rule_on_round(
                 role, verdict, verdict_path, cwd, phase_id, round_, label,
                 returncode, session_id, duration_s, nudged, recoveries,
@@ -8114,7 +8094,6 @@ class RunLoop:
                          verdict_path: Path, phase_id: str | None,
                          round_: int, agent: str | None, shown: str,
                          label: str, kind: str | None = None,
-                         site: str | None = None,
                          cycle: int | None = None) -> tuple:
         """Drive one round to something to rule on; return (returncode,
         verdict, session_id, duration_s, nudged, recoveries, facts) — facts
@@ -8134,7 +8113,7 @@ class RunLoop:
         record = self._pending_reattach(role, phase_id)
         prompt, resume_session = self._resolve_reattach(
             role, phase_id, prompt, verdict_path, label)
-        facts = self._round_facts(role, kind, site,
+        facts = self._round_facts(role, kind,
                                   record if resume_session else None, cycle)
         model, effort = MODELS[role]
 
@@ -8379,8 +8358,7 @@ class RunLoop:
                           label: str) -> tuple[str, str | None]:
         """If this spawn matches the session a crashed run left in flight,
         resume that session with a recovery prompt instead of dispatching
-        fresh. Consults never reattach (cheap, and their action vocabulary
-        may have changed). The record is spent either way — a crash that
+        fresh. The record is spent either way — a crash that
         never heard a session id leaves nothing to resume, and this round is
         the one it belonged to."""
         r = self._pending_reattach(role, phase_id)
@@ -8405,7 +8383,7 @@ class RunLoop:
         seconds = max(0.0, min(seconds, float(SESSION_LIMIT_MAX_SLEEP)))
         self.log(f"{label} account session limit — {when}; sleeping "
                  f"{int(seconds)}s, then redispatching the same round "
-                 "(no round spent, no nudge, no consult)")
+                 "(no round spent, no nudge)")
         # The fallback for a wall Pilot's halt did not prevent, and halt-aware
         # itself: the file is looked for every HALT_POLL seconds, and once it
         # is there the sleep ends and the redispatch's halt point stops the run.
@@ -8437,80 +8415,34 @@ class RunLoop:
     def _halt_point(self, where: str) -> None:
         """A safe point: nothing is in flight here, so Pilot's halt file,
         if present, stops the run (`Halted`, caught in `_run`). Every
-        dispatch, every consult, every iteration of the phase loop, every
-        push and every take of origin before the test phase passes one; the
+        dispatch, every iteration of the phase loop, every push and every
+        take of origin before the test phase passes one; the
         devlock wait and the session-limit sleep look for the file as they
         poll."""
         if halt_requested():
             raise Halted(where)
 
-    def _consult(self, site: str, situation: str, actions: dict[str, str],
-                 material: list[Path]) -> tuple[dict, str | None]:
-        """Spawn a fresh bare consult session; return its verdict
-        (validated) and its session, which the verdict check nudges
-        (`_assert_verdicts`). `site` names the decision point in log lines.
-        The one consult is the completion check's: its session works on the base
-        branches, so its prompt asks it for the commits it made, and the
-        round is recorded with them for the diff files (`_base_dispatch`,
-        `_record_commits`) — whatever it answered, a bail included."""
-        # Before its number is drawn: a consult never reattaches, so a halt
-        # any later would leave a number nothing answered.
-        self._halt_point(f"before the consult ({site})")
-        n = self.state["consult_seq"] = self.state.get("consult_seq", 0) + 1
-        self._save_state()
-        verdict_path = self.slice_dir / f"consult_{n}.json"
-        prompt = CONSULT_PROMPT.format(
-            slice_name=self.slice_name,
-            situation=situation,
-            slice_dir=self.slice_dir,
-            close_out_line=dispatch_line(self.report_path, relabel=True),
-            material="\n".join(f"- {p}" for p in material) or "- (state.json only)",
-            actions="\n".join(f"- `{a}` — {why}" for a, why in actions.items()),
-            verdict_path=verdict_path,
-            consult_md_name=f"consult_{n}.md",
-        )
-        record = self._base_dispatch("consult", n)
-        verdict, session = self._spawn(
-            "consult", prompt, self.repo_root, verdict_path, None, n,
-            display=f"consult: {site}", site=site,
-        )
-        self._record_commits(record, verdict)
-        if verdict.get("outcome") not in actions:
-            raise Bailout(
-                "protocol_failure", consult=str(verdict_path),
-                details=f"consult chose {verdict.get('outcome')!r}, "
-                        f"offered {sorted(actions)}",
-            )
-        if verdict["outcome"] == "bail":
-            raise Bailout(
-                "consult_bail", consult=str(verdict_path),
-                details=verdict.get("summary", ""),
-            )
-        return verdict, session
-
     def _base_dispatch(self, role: str, round_: int, **facts) -> dict:
         """The record of a round of this run's own that works on the base
-        branches — the completion consult's, a test-agent round, the
-        test-fixer's on a sweep's red, which adds `facts` of its own
-        (`_fix_sweep_red`) — in `state["base_dispatches"]` as {role, round,
-        commits}, for the section of the slice's own commits after its phases
+        branches — a test-agent round, the test-fixer's on a red of the full
+        test run, which adds `facts` of its own (`_fix_sweep_red`) — in
+        `state["base_dispatches"]` as {role, round, commits}, for the section
+        of the slice's own commits after its phases
         that closes the doc phase's diff files and a slice review's
-        (`_own_commits`). PilotApp slice 066: the completion
-        consult's reword on main was in no section, and the doc-writer
-        found it by `git log`.
+        (`_own_commits`). PilotApp slice 066: a reword such a round made
+        on main was in no section, and the doc-writer found it by `git log`.
 
         On disk before the session, so the records keep dispatch order and
         a test-agent round the resume reattaches finds its own by role and
         round; it has no `commits` until the round's verdict is read
         (`_record_commits`), and a reattached round's is taken again from
-        the verdict it now hands back. A round that hands back none — an
-        interrupted consult, which never reattaches, a timeout — keeps no
-        `commits`, and the doc diff says so.
+        the verdict it now hands back. A round that hands back none, a
+        timeout, keeps no `commits`, and the doc diff says so.
 
         `commits` is what the round's session reported, never a range over
         the base: PilotApp slice 072's ranges in the shared spec tree took
         in some 3,200 lines other Pilot sessions committed meanwhile and
-        credited them to the consult and the test agent, and slice 069's
+        credited them to the run's own rounds, and slice 069's
         test round rebased main under its own range, so its commits were
         left out (AIWF-285)."""
         records = self.state.setdefault("base_dispatches", [])
@@ -9568,7 +9500,7 @@ class RunLoop:
     #
     # Slice 034's doc gate ran lint, build and test for 575 s over a diff of
     # docs alone, minutes after the sweep had run them green; slice 033's
-    # sweep ran again for 6.6 minutes after a consult's comment edit. Every
+    # sweep ran again for 6.6 minutes after a one-line comment edit. Every
     # gate the driver runs records each command that went green or ran
     # nothing, with the content hash of the tree it ran on (`content_tree`,
     # AIWF-93's), in `state["gate_greens"]`; a later gate takes it in place
@@ -9953,11 +9885,6 @@ class RunLoop:
             pending = next((p for p in phases if not p.done), None)
             if pending is None:
                 return
-            # A plan with work in it again — appended by a consult, the test
-            # phase or the operator — is no longer the one a recorded
-            # `complete` judged.
-            if self.state.pop("consult_complete", None) is not None:
-                self._save_state()
             self._halt_point(f"before P{pending.id}")
             self._run_phase(pending)
 
@@ -10504,7 +10431,8 @@ class RunLoop:
             """build_prompt(verdict_path) → prompt, to which the phase digest
             is appended; `kind` is the round's on its history row — `first`
             (a phase's opening prompt), `review-fix` (the opening prompt of
-            a fix phase the slice review appended) or `gate-fix`. Every
+            a fix phase the slice review appended), `red-fix` (of a red
+            phase, red_run.py) or `gate-fix`. Every
             round is a fresh session — fix rounds read their inputs from the
             digest, the plan and the durable outputs dir, never from the
             prior round's context. A round a crash interrupted keeps its
@@ -10551,12 +10479,19 @@ class RunLoop:
         # Every code-writer dispatch, the gate loop's every pass and the
         # merge each re-take the merge base (`_merge_base`): a writer may
         # have moved it since the last read. A fix phase the slice review
-        # appended opens on the review-fix contract (`_fix_phase`).
+        # appended opens on the review-fix contract (`_fix_phase`), a red
+        # phase on its own (red_run.py).
         if ps["stage"] == "executor":
             gate_hint = self._gate_hint(
                 target, self._merge_base(phase_id, root, base, branch))
             fix = self._fix_phase(phase_id)
-            if fix is None:
+            red = red_run.phase(self.state, phase_id)
+            if red is not None:
+                spawn_executor(lambda vp: red_run.writer_prompt(
+                    self, phase_id, red, target, branch, where, gate_hint,
+                    vp), "red-fix")
+                self._after_session_plan_check()
+            elif fix is None:
                 spawn_executor(lambda vp: EXECUTOR_PROMPT.format(
                     phase_id=phase_id, plan_path=self.plan_path,
                     slice_name=self.slice_name, target=phase.target,
@@ -11647,7 +11582,7 @@ class RunLoop:
     def _report_older_red(self, phase_id: str, target: ResolvedTarget,
                           m: dict) -> None:
         """The close-out entry of a red older than the phase (`_measure_red`),
-        one per suite, in `_report_flake`'s shape: a defect of the suite,
+        one per suite, in `red_run.report_noted`'s shape: a defect of the suite,
         labelled FLAKE_LABELS so the fix table closes it, its `card:`
         proposal making it a card request instead. It names the failing tests
         where the measurement ran them alone. Entered once: a phase that
@@ -11804,10 +11739,9 @@ class RunLoop:
         off it is checked back out, its uncommitted edits discarded, and a
         `clean` there is `issues`. A `clean` with a dirty tree takes the
         commit nudge (`_ensure_committed`), and so does a round with no
-        valid verdict, whose verdict the nudge may salvage, as on the
-        sweep's flake route; a tree still dirty after it, or no verdict
-        still, is `issues` — never the bail that route would make, so the
-        executor round, or the consult, still gets its turn. A `clean` that
+        valid verdict, whose verdict the nudge may salvage; a tree still
+        dirty after it, or no verdict still, is `issues` and never a bail, so
+        the executor round, or the red phase, still gets its turn. A `clean` that
         committed nothing is `issues`: a re-run to green is no fix. Whatever
         is not `clean` leaves no commit and no edit: what it committed is
         taken back (`reset --hard` to `head_before`) and what it left
@@ -12059,14 +11993,8 @@ class RunLoop:
         findings."""
         if not findings:
             return
-        try:
-            phases = parse_plan(self.plan_path.read_text())[0]
-        except OSError as e:
-            raise Bailout("plan_unreadable", details=str(e)) from None
         groups = self._split_targets(findings)
-        fixes = (self.state.get("review") or {}).get("fix_phases") or {}
-        fresh = phase_ids_after(phases, set(fixes) | set(rf["phases"]),
-                                len(groups))
+        fresh = self._fresh_phase_ids(len(groups))
         for pid, (target, mine) in zip(fresh, groups.items(), strict=True):
             rf["phases"][pid] = {"target": target,
                                  "findings": [finding_record(f) for f in mine],
@@ -12120,38 +12048,22 @@ class RunLoop:
         return owned
 
     def _spec_target(self) -> str:
-        """The spec repo as a plan's `Target:` names it: its path from the
-        stage repo, `../<SpecRepo>`."""
-        rel = os.path.relpath(self.spec_root, self.repo_root.resolve())
-        return rel if rel.startswith("../") else str(self.spec_root)
+        """The spec repo as a plan's `Target:` names it."""
+        return self._path_target(self.spec_root)
+
+    def _path_target(self, root: Path) -> str:
+        """The repo at `root` as a plan's `Target:` names it: its path from
+        the stage repo, `../<Repo>`."""
+        rel = os.path.relpath(root, self.repo_root.resolve())
+        return rel if rel.startswith("../") else str(root)
 
     def _append_split_sections(self, rf: dict) -> None:
-        """Every split phase on record and not yet in the plan, appended
-        after the plan's last phase section and committed in the spec repo
-        on its base, as a review's fix phases are."""
-        pending = [(pid, ph) for pid, ph in rf["phases"].items()
-                   if not ph.get("appended")]
-        try:
-            text = self.plan_path.read_text()
-        except OSError as e:
-            raise Bailout("plan_unreadable", details=str(e)) from None
-        present = {p.id for p in parse_plan(text)[0]}
-        sections = [split_section(pid, ph["target"],
-                                  [finding_of(d) for d in ph["findings"]])
-                    for pid, ph in pending if pid not in present]
-        if sections:
-            self.plan_path.write_text(append_phase_sections(text, sections))
-            self._assert_spec_on_base()
-            self.specs_git("add", str(self.plan_path))
-            ids = ", ".join(f"P{pid}" for pid, _ in pending)
-            self.specs_git("commit", "-m",
-                           f"slice {self.slice_num}: append split phases "
-                           f"{ids} for the refactor check's findings")
-            self.log(f"appended split phase(s) {ids} to the plan")
-            self._push_spec()
-        for _, ph in pending:
-            ph["appended"] = True
-        self._save_state()
+        """Every split phase on record and not yet in the plan, appended to it
+        (`_append_phases`)."""
+        self._append_phases(
+            "split", "the refactor check's findings", rf["phases"],
+            lambda pid, ph, *_: split_section(
+                pid, ph["target"], [finding_of(d) for d in ph["findings"]]))
 
     @staticmethod
     def _split_phase_of(rf: dict, finding: refactor_check.Finding
@@ -12276,12 +12188,10 @@ class RunLoop:
         A question the run stopped on is answered first
         (`_answer_review_question`). A cycle the fix phases settled by
         refutation alone closes with no review (`_refutation_settles`).
-        Otherwise the sweep runs where its record no longer describes the
-        tree, and a red no ruling covers waits for the completion consult
-        — its fixing phase, its `flake` or its question — unless a
-        `complete` already stands on the plan as it is: the consult has
-        judged that red. A sweep where nothing ran is unverified, and the
-        review is told so.
+        It starts on the full test run, which the loop makes before it
+        (`_full_test_run`) and which holds no red by then; one in which
+        nothing ran is unverified, and the review is told so. No round sweeps
+        again: a fix phase has its own gate.
 
         Round 1 of a cycle reads every unread phase; a later round reads the
         fix phases its cycle appended, which the round before funded. A
@@ -12307,11 +12217,6 @@ class RunLoop:
         if self._refutation_settles(rv, subject):
             return False
         sweep = self._ensure_gate_sweep()
-        if self._sweep_blocks(sweep):
-            self.log("the slice review waits — the sweep is RED, and the "
-                     "completion consult routes a red first")
-            self._defer_step("review")
-            return False
         continuing = rv["round"] > 0 and all(
             (self._fix_phase(pid) or {}).get("cycle") == rv["cycle"]
             for pid in subject)
@@ -12368,37 +12273,6 @@ class RunLoop:
         self._append_fix_phases(rv, n, k, routes)
         return True
 
-    def _sweep_blocks(self, sweep: dict) -> bool:
-        """Whether the sweep holds a red no ruling covers and no `complete`
-        stands on the plan as it is — a red the consult has not judged — or
-        one whose `flake` the test-fixer has not worked through yet, which a
-        resume mid-fixer finishes first."""
-        outcomes = [o for o, _ in self._ruled_rows(sweep.get("results") or [],
-                                                   sweep.get("commits"))]
-        if "red" not in outcomes:
-            return False
-        done = self.state.get("consult_complete")
-        if not (isinstance(done, dict)
-                and done.get("phases") == self.state.get("known_phases")):
-            return True
-        flakes = done.get("flakes") or {}
-        worked = {(rec.get("repo"), rec.get("component"))
-                  for rec in self.state.get("flakes") or []
-                  if rec.get("consult") == done.get("consult")
-                  and rec.get("outcome") is not None}
-        return any((row.get("repo"), row.get("component")) not in worked
-                   for row in flakes.get("rows") or [])
-
-    def _defer_step(self, name: str) -> None:
-        """A seeded step of no phase the run passes over for now, off the
-        list while it is pending: its start puts it back where it is taken,
-        after the steps taken before it."""
-        def drop(steps: list[dict]) -> list[dict]:
-            return [s for s in steps
-                    if not (s.get("code") == name
-                            and s.get("state") == pilot_progress.PENDING)]
-        self._progress(drop)
-
     def _dispatch_review(self, rv: dict, n: int, k: int, subject: list[str],
                          sweep: dict) -> tuple[dict, str | None]:
         """Slice review `n`, round `k` of its cycle, over `subject`: the diff
@@ -12415,8 +12289,7 @@ class RunLoop:
             rows="\n".join(rows) or "- (no diff: every phase below changed "
                                     "nothing the driver could diff)",
             held_out=held_out, own_commits=own_commits, tool=tool)
-        sweep_block = self._sweep_block(sweep, SWEEP_STANCE_REVIEW_GREEN,
-                                        SWEEP_STANCE_REVIEW_RED)
+        sweep_block = self._sweep_block(sweep, SWEEP_STANCE_REVIEW_GREEN)
         if clones:
             sweep_block += "\n" + REVIEW_UNSWEPT_LINE.format(
                 clones=", ".join(clones))
@@ -12614,6 +12487,8 @@ class RunLoop:
                         f"- P{pid}: changed nothing — the fix phase refuted "
                         f"{_join(list(fix['refuted']))} (the refutation is "
                         f"appended to review {fix.get('review')})")
+                elif red_run.phase(self.state, pid):
+                    rows.append(REVIEW_RED_EMPTY_ROW.format(phase_id=pid))
                 else:
                     rows.append(REVIEW_EMPTY_ROW.format(
                         phase_id=pid,
@@ -12688,8 +12563,8 @@ class RunLoop:
     def _log_unread_commits(self) -> None:
         """One log line, as the doc phase starts, naming the run's own
         commits no slice review was handed. Nothing more is done for them: a
-        review runs for a merged phase no review has read, so what the
-        consult or a test round commits after the last one goes unread. A
+        review runs for a merged phase no review has read, so what a
+        test round commits after the last one goes unread. A
         commit that touched the spec repo's `slices/` tree alone is not
         named: no review reads that tree."""
         handed = self._handed_commits()
@@ -12833,11 +12708,7 @@ class RunLoop:
         between appends it on resume. Its id is the number after the
         plan's highest. `broadcast` are ids no Target could be named for,
         funded in every one of them."""
-        try:
-            phases = parse_plan(self.plan_path.read_text())[0]
-        except OSError as e:
-            raise Bailout("plan_unreadable", details=str(e)) from None
-        fresh = phase_ids_after(phases, set(rv["fix_phases"]), len(routes))
+        fresh = self._fresh_phase_ids(len(routes))
         for pid, (target, ids) in zip(fresh, routes.items(), strict=True):
             rv["fix_phases"][pid] = {
                 "review": n, "cycle": rv["cycle"], "round": k,
@@ -12847,59 +12718,95 @@ class RunLoop:
         self._append_fix_sections(rv)
 
     def _append_fix_sections(self, rv: dict) -> None:
-        """Every fix phase on record and not yet in the plan, appended after
-        the plan's last phase section and before whatever section follows
-        it, then committed in the spec repo on its base."""
-        pending = [(pid, fix) for pid, fix in rv.get("fix_phases", {}).items()
-                   if isinstance(fix, dict) and not fix.get("appended")]
+        """Every fix phase on record and not yet in the plan, appended to it
+        (`_append_phases`)."""
+        fixes = rv.get("fix_phases", {})
+        review = next((fix.get("review") for fix in fixes.values()
+                       if isinstance(fix, dict) and not fix.get("appended")),
+                      None)
+        self._append_phases("fix", f"slice review {review}", fixes,
+                            self._fix_section)
+
+    def _fresh_phase_ids(self, n: int) -> list[str]:
+        """`n` ids for phases the driver appends: the numbers after the
+        plan's highest, none of them one it put on record already."""
+        try:
+            phases = parse_plan(self.plan_path.read_text())[0]
+        except OSError as e:
+            raise Bailout("plan_unreadable", details=str(e)) from None
+        fixes = (self.state.get("review") or {}).get("fix_phases") or {}
+        return phase_ids_after(phases, {*fixes, *self._split_ids(),
+                                        *red_run.phases(self.state)}, n)
+
+    def _append_phases(self, kind: str, why: str, records: dict,
+                       section: Callable[[str, dict, str, list[Phase]], str]
+                       ) -> bool:
+        """Every phase of the driver's own in `records` ({its id: its record})
+        not yet `appended`, put after the plan's last phase section and before
+        whatever section follows it, then committed in the spec repo on its
+        base: True where there was one. `section` writes one from its id, its
+        record, the plan's text and its phases; `kind` and `why` are the
+        commit's words, `append <kind> phases P9 for <why>`. The record comes
+        first, so a run killed in between appends the section on resume."""
+        pending = [(pid, rec) for pid, rec in records.items()
+                   if isinstance(rec, dict) and not rec.get("appended")]
         if not pending:
-            return
+            return False
         try:
             text = self.plan_path.read_text()
         except OSError as e:
             raise Bailout("plan_unreadable", details=str(e)) from None
         phases = parse_plan(text)[0]
         present = {p.id for p in phases}
-        sections = [self._fix_section(pid, fix, text, phases)
-                    for pid, fix in pending if pid not in present]
+        sections = [section(pid, rec, text, phases)
+                    for pid, rec in pending if pid not in present]
         if sections:
             self.plan_path.write_text(append_phase_sections(text, sections))
             self._assert_spec_on_base()
             self.specs_git("add", str(self.plan_path))
             ids = ", ".join(f"P{pid}" for pid, _ in pending)
             self.specs_git("commit", "-m",
-                           f"slice {self.slice_num}: append fix phases {ids} "
-                           f"for slice review {pending[0][1].get('review')}")
-            self.log(f"appended fix phase(s) {ids} to the plan")
+                           f"slice {self.slice_num}: append {kind} phases "
+                           f"{ids} for {why}")
+            self.log(f"appended {kind} phase(s) {ids} to the plan")
             self._push_spec()
-        for _, fix in pending:
-            fix["appended"] = True
+        for _, rec in pending:
+            rec["appended"] = True
         self._save_state()
+        return True
 
-    def _fix_section(self, pid: str, fix: dict, plan_text: str,
-                     phases: list[Phase]) -> str:
-        """A fix phase's section: its heading, its Target, the `Never print:`
-        and `Review:` lines and the skills of the reviewed phases on that
-        Target, and what it resolves."""
-        target = fix["target"]
+    def _phase_head(self, pid: str, title: str, target: str, plan_text: str,
+                    phases: list[Phase]) -> tuple[list[str], list[str]]:
+        """The head of a phase the driver appends on a Target the slice may
+        have worked in already: its heading, its Target, and the `Never
+        print:` and `Review:` lines of the slice's phases there; and the
+        skills those phases name."""
         mine = [p for p in phases
                 if (self.state["phases"].get(p.id) or {}).get("target")
                 == target]
         never = list(dict.fromkeys(path for p in mine
                                    for path in p.never_print or []))
         ledger = next((p.review for p in mine if p.review), None)
-        skills = [name for name, _ in resolve_skills("\n".join(
-            phase_section_text(plan_text, p.id) for p in mine))]
-        review = f"review/code_review_r{fix['review']}.md"
-        named = [*fix["ids"], *(fix.get("broadcast") or [])]
-        what = (f"its findings {_join(named)}" if named
-                else "its findings tagged blocking")
-        lines = [f"### P{pid} — Resolve slice review {fix['review']}'s "
-                 f"findings in {target}", "", f"Target: {target}"]
+        lines = [f"### P{pid} — {title}", "", f"Target: {target}"]
         if ledger:
             lines.append(f"Review: {ledger}")
         if never:
             lines.append("Never print: " + ", ".join(never))
+        return lines, [name for name, _ in resolve_skills("\n".join(
+            phase_section_text(plan_text, p.id) for p in mine))]
+
+    def _fix_section(self, pid: str, fix: dict, plan_text: str,
+                     phases: list[Phase]) -> str:
+        """A fix phase's section: its head (`_phase_head`), what it
+        resolves, and the skills of the reviewed phases on its Target."""
+        target = fix["target"]
+        review = f"review/code_review_r{fix['review']}.md"
+        named = [*fix["ids"], *(fix.get("broadcast") or [])]
+        what = (f"its findings {_join(named)}" if named
+                else "its findings tagged blocking")
+        lines, skills = self._phase_head(
+            pid, f"Resolve slice review {fix['review']}'s findings in {target}",
+            target, plan_text, phases)
         lines += ["", f"The driver appended this phase for slice review "
                       f"{fix['review']} (`{review}`): resolve {what} in "
                       f"`{target}`, under the review-fix contract. The next "
@@ -13246,12 +13153,14 @@ class RunLoop:
         return True
 
     # -- the loop-tail gate sweep ---------------------------------------------
-    # Slice 152 reached the completion consult with the manual known-red
-    # ("owed to the doc phase"); the consult answered `complete`, the test
-    # phase pushed to confirm, and CI failed a build the tree could never
-    # pass. The sweep makes the tree's whole gate state a driver-run fact
-    # BEFORE the loop-tail dispatches, so the fix-or-bail decision is made
-    # at the consult — where it costs nothing — never at push time.
+    # Slice 152 reached the end of its phases with a manual known-red ("owed to
+    # the doc phase"), the test phase pushed to confirm, and CI failed a build
+    # the tree could never pass. The sweep makes the tree's whole gate state a
+    # driver-run fact BEFORE the slice review and the push, so a red is routed
+    # (red_run.py) where it costs nothing, never at push time. Once it is green
+    # it stands for the run: what is written after it has the gate of its own
+    # phase, and only origin's commits, taken in since, have it run again
+    # before the push.
 
     def _sweep_targets(self) -> list[Path]:
         """The repos the loop-tail sweep covers: every repo in the run's
@@ -13262,30 +13171,63 @@ class RunLoop:
                 if (root / ".kubecoder" / "project.yaml").is_file()]
 
     def _ensure_gate_sweep(self) -> dict:
-        """The current sweep record, running the sweep if the recorded one
-        no longer describes the tree. Commit-stamped like the per-phase
-        gate's green: the record is reused only while every swept repo's
-        HEAD is exactly the swept commit — any movement (a consult
-        committing mechanical residue, an appended phase merging) re-runs
-        the whole sweep, so the report a dispatch consumes always describes
-        the tree that dispatch sees. Interrupted mid-sweep there is simply
-        no record yet; the next call re-runs it."""
+        """The full test run on record, made where one is owed
+        (`_full_run_owed`). Interrupted in the middle of one there is simply
+        no record yet; the next call makes it."""
+        if not self._full_run_owed():
+            return self.state["gate_sweep"]
         targets = self._sweep_targets()
-        heads = self._sweep_heads(targets)
+        return self._run_gate_sweep(targets, self._sweep_heads(targets))
+
+    def _full_run_owed(self) -> bool:
+        """Whether the full test run has to be made: none is on record, or a
+        waiver it took was withdrawn, or it holds a red (`_sweep_reds`) and
+        something was done about it — a swept repo's HEAD moved, or a red
+        phase it had appended merged, which may have changed nothing. A run
+        that holds no red stands, whatever moved since (tail redesign §2.2):
+        re-running it for every commit had the suites run whole some five
+        times a slice."""
         sweep = self.state.get("gate_sweep")
-        if sweep and sweep.get("commits") == heads \
-                and not self._unruled_waivers(sweep):
-            return sweep
-        return self._run_gate_sweep(targets, heads)
+        if not sweep or self._unruled_waivers(sweep):
+            return True
+        if not self._sweep_reds(sweep):
+            return False
+        return (red_run.spent(self.state, sweep["run"])
+                or sweep.get("commits")
+                != self._sweep_heads(self._sweep_targets()))
+
+    def _sweep_reds(self, sweep: dict) -> list[dict]:
+        """The rows of a full test run still red as the plan's rulings and the
+        noted reds leave them now (`_ruled_rows`)."""
+        rows = sweep.get("results") or []
+        return [row for row, (outcome, _) in zip(
+                    rows, self._ruled_rows(rows, sweep.get("commits")),
+                    strict=True) if outcome == "red"]
+
+    def _note_origin(self, root: Path) -> None:
+        """Origin's commits taken into the base of `root` since the full test
+        run, on that run's record (`origin_since`): it did not have them, so
+        it is made again before the push (`_full_run_for_push`)."""
+        sweep = self.state.get("gate_sweep") or {}
+        here = Path(root).resolve()
+        for repo in sweep.get("commits") or {}:
+            if Path(repo).resolve() == here \
+                    and repo not in sweep.setdefault("origin_since", []):
+                sweep["origin_since"].append(repo)
+                self._save_state()
 
     def _resweep_why(self, heads: dict) -> str | None:
-        """The loop's own words for a sweep run again that no ruling says
-        why of — a resume into the test phase over a moved tree: the repos
-        that moved since the recorded sweep, or the waiver withdrawn since
-        it. None with no sweep on record."""
+        """The loop's own words for a sweep run again that no red says why of:
+        the repos origin was taken in since the recorded sweep, those that
+        moved, or the waiver withdrawn since it. None with no sweep on
+        record."""
         prev = self.state.get("gate_sweep")
         if not prev:
             return None
+        if took := prev.get("origin_since"):
+            return ("Origin was taken in "
+                    f"{', '.join(Path(repo).name for repo in took)} since "
+                    f"gate sweep {prev.get('run')}")
         commits = prev.get("commits") or {}
         moved = [Path(repo).name for repo, sha in heads.items()
                  if commits.get(repo) != sha]
@@ -13338,7 +13280,7 @@ class RunLoop:
             # and a sweep that skipped it would leave it untested (#746).
             components = load_project_dirs(root)
             # A command a green of this run stands for is not run again
-            # (AIWF-142): the sweep after a consult's commit, above all.
+            # (AIWF-142): in the sweep after a red's fix, above all.
             tree = self._tree_now(root)
             if tree:
                 trees[str(Path(root).resolve())] = tree
@@ -13376,6 +13318,10 @@ class RunLoop:
         }
         for row in results:
             self._note_selection_red(n, row)
+        for row in self.state.get("test_origin") or ():
+            if row.get("sweep", 0) is None \
+                    and heads.get(row["repo"]) == row["head"]:
+                row["sweep"] = n
         self._run_records().write(f"sweeps/r{n}.json",
                                   self.state["gate_sweep"])
         reds = [self._red_name(r)
@@ -13825,9 +13771,8 @@ class RunLoop:
         `accepted`. Judged at render time because the record outlives the
         rulings — it is reused while no head moves, and the operator may
         rule on a red after the sweep that found it. Given the sweep's
-        `commits`, a red `test` row no ruling covers is `flake` where the
-        test-fixer could not settle its suite on that commit
-        (`_noted_flake`, AIWF-141) — red, and noted, as an accepted row is."""
+        `commits`, a red `test` row no ruling covers is `noted` where the
+        driver noted its suite's red on that commit (`red_run.noted`)."""
         rulings = self._current_rulings()
         gates = [(r, t) for r, t in rulings if r.kind == "gate"]
         out: list[tuple[str, Ruling | None]] = []
@@ -13846,64 +13791,33 @@ class RunLoop:
                 if ruling is not None:
                     out.append(("accepted", ruling))
                     continue
-                if row["verb"] == "test" \
-                        and self._noted_flake(row, commits) is not None:
-                    out.append(("flake", None))
+                if row["verb"] == "test" and red_run.noted(
+                        self.state, row, commits) is not None:
+                    out.append(("noted", None))
                     continue
             out.append((raw, None))
         return out
 
-    def _noted_flake(self, row: dict, commits: dict | None) -> dict | None:
-        """The record (`state["flakes"]`) of a flake the test-fixer could not
-        settle in this row's suite, noted on the commit the row ran on — or
-        None. A later commit in that repo is a tree nobody judged a flake
-        on, so its red is a red, and so is a red the fixer placed in the
-        slice (`_placed_in_slice`): that is no flake on any commit."""
-        head = (commits or {}).get(row["repo"])
-        if head is None:
-            return None
-        return next((rec for rec in reversed(self.state.get("flakes") or [])
-                     if rec.get("outcome") is not None
-                     and not rec.get("settled")
-                     and rec.get("placed") != "in_slice"
-                     and rec.get("repo") == row["repo"]
-                     and rec.get("component") == row["component"]
-                     and rec.get("head") == head), None)
-
-    def _placed_in_slice(self, row: dict) -> dict | None:
-        """The last record (`state["flakes"]`) of a round in which the
-        test-fixer measured this row's suite red in the slice's own work
-        (AIWF-294) — or None. It holds for the run, not for one commit:
-        the measurement says the slice's work makes those tests fail, and
-        the fixer has one round per suite per run, so a `flake` answer on
-        that suite later would be judged by no measurement at all."""
-        return next((rec for rec in reversed(self.state.get("flakes") or [])
-                     if rec.get("placed") == "in_slice"
-                     and not rec.get("settled")
-                     and rec.get("repo") == row["repo"]
-                     and rec.get("component") == row["component"]), None)
-
     @staticmethod
     def _row_label(row: dict, outcome: str, ruling: Ruling | None,
-                   flake: dict | None = None) -> str:
+                   note: dict | None = None) -> str:
         """A row's label in the sweep block. A red row carries its re-run's
         mark — `RED (reproduced)`, `RED (flaky: passed on re-run)` — where
         it has one, under a ruling too; a row recorded before red rows
         re-ran reads plain `RED`. A red row a container's kill cut short
         reads the kill in place of a mark — `RED: postgres OOMKilled at
         512Mi`, `RED: modern-app tool container lost mid-run` (`killed_label`,
-        AIWF-259). A `flake` row names the close-out entry its record
-        (`flake`) asks for the card in."""
+        AIWF-259). A `noted` row names the close-out entry its record
+        (`note`) asks for the card in."""
         mark = rerun_mark(row)
         killed = row.get("killed")
         red = (killed_label(killed) if killed else
                GATE_OUTCOME_LABELS["red"] + (f" ({mark})" if mark else ""))
         if outcome == "accepted":
             return f"{red}, accepted by ruling ({ruling.why})"
-        if outcome == "flake":
-            entry = (flake or {}).get("entry")
-            return (f"{red}, an unsettled flake"
-                    + (f" (close-out {entry})" if entry else ""))
+        if outcome == "noted":
+            entry = (note or {}).get("entry")
+            return f"{red}, noted" + (f" (close-out {entry})" if entry else "")
         if outcome == "red":
             return red
         if outcome == "unrunnable":
@@ -13933,59 +13847,14 @@ class RunLoop:
         return (f"{Path(row['repo']).name}/{row['component']} {row['verb']}"
                 + (f" ({mark})" if mark else ""))
 
-    def _kept_lines(self, row: dict) -> list[str]:
-        """A RED row's sub-lines in the sweep block: its re-run's log — and,
-        where its failing tests ran alone, that run's, theirs on the commit
-        before the slice and what each test came to; where the whole suite
-        ran again, which tests were red in which run — and the copies
-        both runs kept, none for a row recorded without them; and the
-        test-fixer's measurement where it placed the suite's red in the slice
-        (`_placed_in_slice`), or its hand-back where it took the suite's red
-        before a consult (`_fixed_first`)."""
-        rerun = row.get("rerun") or {}
-        kept = [*(row.get("artifacts") or []), *(rerun.get("artifacts") or [])]
-        lines = []
-        alone = rerun.get("alone")
-        if alone:
-            lines.append(f"    - re-run, the whole suite: {rerun['log']}")
-        if rerun.get("tests"):
-            lines.append("    - re-run, the failing tests alone, as listed in "
-                         f"{rerun['list']}: {(alone or rerun)['log']}")
-            if base := rerun.get("base"):
-                lines.append("    - the same tests on the commit before the "
-                             f"slice, {base['sha'][:12]}: {base['log']}")
-            lines.append(f"    - the tests: {sweep_tests_said(rerun)}")
-        elif rerun.get("log"):
-            lines.append(f"    - re-run: {rerun['log']}")
-        if runs := suite_runs(rerun):
-            lines.append("    - the whole suite's two runs: "
-                         + tests_by(runs, SWEEP_RUNS_PHRASES, "runs"))
-        if kept:
-            lines.append(f"    - copied: {', '.join(kept)}")
-        rec = self._placed_in_slice(row) if row["verb"] == "test" else None
-        if rec is not None:
-            n = rec.get("round")
-            lines.append(
-                f"    - the test-fixer's measurement (r{n}, "
-                f"{self.slice_dir / f'test_fixer_result_r{n}.json'}): red "
-                "in this slice's work — "
-                + " ".join((rec.get("summary") or "(no summary)").split()))
-        rec = self._fixed_first(row)
-        if rec is not None:
-            lines.append(
-                "    - the test-fixer had its round on this suite, at gate "
-                f"sweep r{rec['sweep']} (r{rec['round']}, {rec['verdict']}): "
-                f"`{rec['as']}` — "
-                + " ".join((rec.get("summary") or "(no summary)").split()))
-        return lines
-
-    def _sweep_block(self, sweep: dict, green_stance: str,
-                     red_stance: str) -> str:
+    def _sweep_block(self, sweep: dict, green_stance: str) -> str:
         """The report as a dispatch carries it — every row with its log
-        path, then the stance the caller's dispatch takes on it. A sweep in
-        which nothing ran takes the unverified stance, rows or none. The
-        stance follows the rows as the rulings leave them: red only on a red
-        no ruling covers."""
+        path, the repos whose base moved since (SWEEP_MOVED_LINE), then the
+        stance the caller's dispatch takes on it. A sweep with no green row
+        takes the unverified stance, rows or none. No dispatch is handed a
+        red row that no ruling covers and nobody noted: the review and the test
+        phase both wait until the full test run holds none (red_run.py)."""
+        moved = ""
         if not sweep["results"]:
             rows, stance = "- (nothing ran)", SWEEP_STANCE_NONE
         else:
@@ -13998,56 +13867,37 @@ class RunLoop:
                                                 strict=True):
                     if r["repo"] != repo:
                         continue
-                    flake = (self._noted_flake(r, commits)
-                             if outcome == "flake" else None)
+                    note = (red_run.noted(self.state, r, commits)
+                            if outcome == "noted" else None)
                     lines.append(f"  - {r['component']} {r['verb']} → "
-                                 f"{self._row_label(r, outcome, ruling, flake)}"
+                                 f"{self._row_label(r, outcome, ruling, note)}"
                                  + (f" — {r['log']}" if r.get("log") else ""))
-                    if outcome == "red":
-                        lines.extend(self._kept_lines(r))
             rows = "\n".join(lines)
             outcomes = [outcome for outcome, _ in ruled]
-            outcome = ("red" if "red" in outcomes
-                       else "green" if "green" in outcomes else "nothing_ran")
             ruled_any = any(o in ("waived", "accepted") for o in outcomes)
-            flake_any = "flake" in outcomes
-            every_row = (SWEEP_EVERY_UNMARKED_ROW if flake_any
+            every_row = (SWEEP_EVERY_UNMARKED_ROW if "noted" in outcomes
                          else SWEEP_EVERY_UNRULED_ROW if ruled_any
                          else SWEEP_EVERY_ROW)
-            stance = {"green": green_stance.format(every_row=every_row),
-                      "red": red_stance,
-                      "nothing_ran": SWEEP_STANCE_NONE}[outcome]
-            if any(o == "red" and r.get("rerun") for r, (o, _)
-                   in zip(sweep["results"], ruled, strict=True)):
-                stance += "\n\n" + SWEEP_RERUN_NOTE.format(
-                    results_name=TEST_RESULTS_NAME,
-                    results_dir=TEST_RESULTS_DIR)
-            if any(o == "red" and (r.get("rerun") or {}).get("tests")
-                   for r, (o, _) in zip(sweep["results"], ruled, strict=True)):
-                stance += "\n\n" + SWEEP_LISTED_NOTE
-            if any(o == "red" and older_red(r)
-                   for r, (o, _) in zip(sweep["results"], ruled, strict=True)):
-                stance += "\n\n" + SWEEP_OLDER_NOTE
+            stance = (green_stance.format(every_row=every_row)
+                      if "green" in outcomes and "red" not in outcomes
+                      else SWEEP_STANCE_NO_GREEN
+                      if ruled_any or "noted" in outcomes
+                      else SWEEP_STANCE_NONE)
             if ruled_any:
                 stance += "\n\n" + SWEEP_RULINGS_NOTE
-            if flake_any:
-                stance += "\n\n" + SWEEP_FLAKE_NOTE
-            if any(o == "red" and r["verb"] == "test"
-                   and self._placed_in_slice(r) is not None
-                   for r, (o, _) in zip(sweep["results"], ruled, strict=True)):
-                stance += "\n\n" + SWEEP_IN_SLICE_NOTE
-            if any(o == "red" and self._fixed_first(r) is not None
-                   for r, (o, _) in zip(sweep["results"], ruled, strict=True)):
-                stance += "\n\n" + SWEEP_FIXER_NOTE
+            if "noted" in outcomes:
+                stance += "\n\n" + SWEEP_NOTED_NOTE
             if "unrunnable" in outcomes:
                 stance += "\n\n" + SWEEP_UNRUNNABLE_NOTE
-            if any(o == "red" and r.get("killed") for r, (o, _)
-                   in zip(sweep["results"], ruled, strict=True)):
-                stance += "\n\n" + SWEEP_KILLED_NOTE
             for o, ruling in ruled:
                 if ruling is not None and o in ("waived", "accepted"):
                     self._report_ruling(ruling, "sweep")
-        return SWEEP_BLOCK.format(rows=rows, stance=stance)
+            now = self._sweep_heads([Path(repo) for repo in commits])
+            gone_on = [Path(repo).name for repo, sha in commits.items()
+                       if now[repo] != sha]
+            if gone_on:
+                moved = SWEEP_MOVED_LINE.format(repos=_join(gone_on))
+        return SWEEP_BLOCK.format(rows=rows, moved=moved, stance=stance)
 
     # -- follow-up generations ----------------------------------------------
 
@@ -14059,8 +13909,8 @@ class RunLoop:
         return f"{bar}\n\n{GENERATION_RIDER}"
 
     def _spend_generation(self, source: str) -> None:
-        """A consult/test pass appended phases: spend a generation, or bail
-        to the operator when a third one is pending."""
+        """A test round appended phases: spend a generation, or bail to
+        the operator when a third one is pending."""
         self.state["generation"] += 1
         self._save_state()
         if self.state["generation"] > GENERATION_CAP:
@@ -14077,424 +13927,71 @@ class RunLoop:
         phases = self._load_plan()
         return any(not p.done for p in phases)
 
-    def _push_owed_block(self) -> str:
-        """The close-out entries that may describe what the push after the
-        completion consult must not carry, as PUSH_OWED_BLOCK with its
-        trailing blank line — empty when there are none, so the situation
-        reads as it did without them. A report that cannot be read is
-        logged and carries no block: the consult never stops over it."""
-        try:
-            owed = owed_before_push(self.slice_dir)
-        except ReportError as e:
-            self.log(f"close-out not read for what is owed before the push ({e})")
-            return ""
-        if not owed:
-            return ""
-        ids = [entry["id"] for entry, _ in owed]
-        noun = "entry" if len(ids) == 1 else "entries"
-        self.log(f"completion consult: {len(ids)} close-out {noun} owed before "
-                 f"the push: {', '.join(ids)}")
-        rows = "\n".join(f"- {entry['id']} — {entry.get('headline', '')} "
-                         f"({'; '.join(reasons)})" for entry, reasons in owed)
-        return PUSH_OWED_BLOCK.format(rows=rows) + "\n\n"
+    # -- the full test run, and the test-fixer's round on a red of it ---------
+    # What becomes of a red is red_run.py's: which rows a test-fixer takes, and
+    # what its hand-back makes of them. Here is the round itself, which is
+    # held against what the fixer committed as a phase gate's is.
 
-    def _test_owed_block(self) -> str:
-        """The close-out entries due before the test phase, each block with
-        its trailing blank line: those that say a criterion of this slice is
-        worded wrong as TEST_OWED_BLOCK, then the actions among them — the
-        operator's preconditions for the phase — as TEST_PRECONDITION_BLOCK.
-        Empty when there are none, and where the project runs no test phase,
-        which leaves them to the wrap-up. A report that cannot be read is
-        logged and carries no block, as with _push_owed_block."""
-        if not self.cfg.test_phase:
-            return ""
-        try:
-            owed = owed_before_test(self.slice_dir)
-        except ReportError as e:
-            self.log(f"close-out not read for what to fix before the test phase ({e})")
-            return ""
-        actions = [entry for entry, _ in owed if entry.get("kind") == "action"]
-        wording = [(entry, criteria) for entry, criteria in owed
-                   if entry.get("kind") != "action"]
-        out = ""
-        if wording:
-            ids = [entry["id"] for entry, _ in wording]
-            noun = "entry" if len(ids) == 1 else "entries"
-            self.log(f"completion consult: {len(ids)} close-out {noun} to fix before "
-                     f"the test phase: {', '.join(ids)}")
-            rows = "\n".join(f"- {entry['id']} — {entry.get('headline', '')} "
-                             f"({', '.join(criteria)})" for entry, criteria in wording)
-            out += TEST_OWED_BLOCK.format(verification_path=self.verification_path,
-                                          rows=rows) + "\n\n"
-        if actions:
-            ids = [entry["id"] for entry in actions]
-            what = ("action as a precondition" if len(ids) == 1
-                    else "actions as preconditions")
-            self.log(f"completion consult: {len(ids)} close-out {what} of the test "
-                     f"phase: {', '.join(ids)}")
-            rows = "\n".join(
-                f"- {entry['id']} — {entry.get('headline', '')}"
-                + (f" (check: {entry['check']})" if entry.get("check") else "")
-                for entry in actions)
-            out += TEST_PRECONDITION_BLOCK.format(rows=rows) + "\n\n"
-        return out
+    def _full_test_run(self) -> bool:
+        return red_run.full_test_run(self)
 
-    def _completion_consult(self) -> bool:
-        """After all phases are done: one fresh consult — 'does the plan
-        describe outstanding work?' — carrying the loop-tail sweep and the
-        close-out entries owed before the push and before the test phase.
-        True → loop again: phases were appended, the consult's own commit
-        turned the sweep red (`_resweep_after_complete`), or the test-fixer,
-        which in a repo whose phase gates select takes a red the sweep's
-        re-run reproduced before any consult is asked, committed its fix
-        (`_fix_sweep_reds`): the loop's next sweep runs on it.
-
-        A `complete` is put in state.json (`consult_complete`) before
-        anything else runs, and a resume that finds it, on the plan it was
-        given, dispatches no consult: the answer stands. Called only once
-        `_run_phases` found nothing unfinished, so the plan is unchanged
-        exactly while its phase ids are those the consult judged. PilotApp
-        slice 008: consult 2 answered `complete` with a one-line comment fix
-        committed, the driver was killed in the re-sweep, and the resume
-        re-entered here — a full sweep, then a third consult on the same
-        plan, which answered the same `complete`.
-
-        `flake` is offered where every red row of the sweep is a `test` row
-        (`_flake_rows`, AIWF-141): a `complete` whose red rows the consult
-        judged flakes or test races. It is recorded the same way, with those
-        rows and the consult's summary as `flakes`, and the test-fixer takes
-        them (`_settle_flakes`) — a resume too, for a row it has not finished
-        — before the re-sweep; the consult's step stays active through its
-        rounds. A row the fixer measured as the slice's own drops the answer
-        and loops to a fresh consult instead (`_flake_in_slice`)."""
-        self.state["run_phase"] = "consult"
-        self._save_state()
-        if not self._consult_already_complete():
-            sweep = self._ensure_gate_sweep()
-            if self._fix_sweep_reds(sweep):
-                return True
-            n = self._completion_consults() + 1
-            self._progress_start(
-                "consult", n,
-                "Completion consult" + (f" {n}" if n >= 2 else ""),
-                track="check", after="sweep")
-            actions = {
-                "complete": "the plan describes no outstanding work",
-                "appended": "you appended phases for outstanding work "
-                            "that clears the bar; the loop re-enters",
-                "bail": "something is wrong enough to stop the slice",
-            }
-            sweep_block = self._sweep_block(sweep, SWEEP_STANCE_CONSULT_GREEN,
-                                            SWEEP_STANCE_CONSULT_RED)
-            flaky = self._flake_rows(sweep)
-            if flaky:
-                sweep_block += "\n\n" + SWEEP_FLAKE_ROUTE
-                actions["flake"] = (
-                    "the plan describes no outstanding work, and every RED "
-                    "row is a flake or a test race (above): the test-fixer "
-                    "takes them, and the run goes on as after `complete`")
-            choice, session = self._consult(
-                "completion",
-                COMPLETION_CONSULT_SITUATION.format(
-                    verification_path=self.verification_path,
-                    plan_path=self.plan_path,
-                    sweep_block=sweep_block,
-                    push_owed_block=self._push_owed_block(),
-                    test_owed_block=self._test_owed_block(),
-                    generation_bar=self._generation_bar(),
-                    verdicts_block=(
-                        "" if self.cfg.test_phase else
-                        COMPLETION_VERDICTS_BLOCK.format(
-                            verification_path=self.verification_path))),
-                actions,
-                [self.plan_path, self.verification_path],
-            )
-            if choice["outcome"] == "appended":
-                self._progress_done()
-                self._after_session_plan_check()
-                if self._has_unfinished_phase():
-                    self._why_next("check", pilot_progress.clip_why(
-                        choice.get("why")) or ("The completion consult "
-                                               "appended "
-                                               + self._unfinished_ids()))
-                    self._spend_generation("the completion consult")
-                    return True
-                self.log("consult answered `appended` but no unfinished "
-                         "phase exists — treating as complete")
-            # With no test phase this answer is what goes on to the push and
-            # the doc phase, so its verdicts are checked before it is put on
-            # record, inside the consult's step: a resume that finds the
-            # record is past the check.
-            if not self.cfg.test_phase:
-                self._assert_verdicts(session, "consult",
-                                      "[consult: completion]",
-                                      "the completion consult")
-            if choice["outcome"] == "complete":
-                self._progress_done()
-            self.state["consult_complete"] = {
-                "consult": self.state.get("consult_seq"),
-                "phases": list(self.state.get("known_phases") or []),
-                "sweep": sweep.get("run")}
-            why = pilot_progress.clip_why(choice.get("why"))
-            if why is not None:
-                self.state["consult_complete"]["why"] = why
-            if choice["outcome"] == "flake":
-                self.state["consult_complete"]["flakes"] = {
-                    "rows": flaky, "diagnosis": choice.get("summary", "")}
-            self._save_state()
-        self._settle_flakes()
-        if self._flake_in_slice():
-            return True
-        return self._resweep_after_complete()
-
-    def _completion_consults(self) -> int:
-        """The completion consults answered so far — the consult rows of no
-        phase (an older run's review-funding consult carries its phase), a
-        session-limit wait aside. One a kill cut off left no row, so its redispatch keeps
-        its step."""
-        return sum(1 for row in self.state.get("history", [])
-                   if row.get("role") == "consult" and row.get("phase") is None
-                   and row.get("outcome") != "session_limit")
-
-    def _consult_already_complete(self) -> bool:
-        """Whether the completion consult already answered `complete` on the
-        plan as it stands. A record from before the plan gained a phase is
-        dropped; a state without one (a run older than the record) is
-        dispatched as it always was."""
-        done = self.state.get("consult_complete")
-        if not isinstance(done, dict):
-            return False
-        if done.get("phases") != self.state.get("known_phases"):
-            self.state.pop("consult_complete")
-            self._save_state()
-            return False
-        self.log(f"the completion consult already answered "
-                 f"`{self._complete_answer(done)}` "
-                 f"(consult {done.get('consult')}) and the plan has gained "
-                 "nothing since — not dispatched again")
-        return True
-
-    @staticmethod
-    def _complete_answer(done: dict) -> str:
-        """The answer a `consult_complete` record holds, as the log names
-        it: `flake` where it carries the rows the consult judged flakes."""
-        return "flake" if done.get("flakes") else "complete"
-
-    def _flake_in_slice(self) -> bool:
-        """After a `flake`: True where the test-fixer measured a row's red in
-        the slice's own work (AIWF-294), the answer dropped so the loop
-        hands a fresh completion consult the sweep, that row red with the
-        measurement under it and `flake` not offered on it
-        (`_placed_in_slice`). The measurement outweighs the consult's
-        diagnosis: PilotApp slice 039's product regression, ruled a flake,
-        went out with the branch, its card request never filed. No
-        generation is spent — the `flake` spent none — and the fresh
-        consult's `appended` spends one, as any does. A resume finds the
-        records and drops the answer the same way."""
-        done = self.state.get("consult_complete") or {}
-        if not done.get("flakes"):
-            return False
-        placed = [rec for rec in self.state.get("flakes") or []
-                  if rec.get("consult") == done.get("consult")
-                  and rec.get("placed") == "in_slice"
-                  and not rec.get("settled")]
-        if not placed:
-            return False
-        names = ", ".join(f"{Path(rec['repo']).name}/{rec['component']}"
-                          for rec in placed)
-        self.log(f"the test-fixer measured {names} red in this slice's work "
-                 "— the consult's `flake` is dropped, and a fresh completion "
-                 "consult is handed the measurement")
-        self._why_next("check", f"The test-fixer measured {names} red in "
-                       "this slice's work, not a flake")
-        self.state.pop("consult_complete")
-        self._save_state()
-        return True
-
-    def _resweep_after_complete(self) -> bool:
-        """After a `complete`: the sweep again where the consult's session
-        moved a swept HEAD — GENERATION_RIDER has it commit mechanical
-        residue — before the test phase or, with none, before the driver's
-        push and the doc phase. Before this, a project with no test phase
-        pushed that commit unswept (`_test_phase_under_lock` sweeps only
-        where there is one), and the doc gate saw it after the push, in the
-        primary repo alone.
-
-        Green, or nothing ran: the run goes on with no new consult. Red:
-        True, the record dropped, so the loop hands a fresh completion
-        consult the red sweep, as a red loop-tail sweep always is
-        (SWEEP_STANCE_CONSULT_RED). No generation is spent — `complete`
-        spends none — so that consult's bar is the one this consult had. A
-        sweep the consult was itself handed is never a reason for another:
-        a `complete` over a red that commits nothing goes on, as it always
-        did, to a test phase handed the red. Nor is the sweep on an origin
-        the driver took for the test phase (`_take_test_origin`), which a
-        stop in the wait for the lease brings back here: that phase is
-        handed it, red or green, as without the stop.
-
-        After a `flake` the same, the test-fixer's commits among those that
-        moved a HEAD (`_settle_flakes`); a red row it could not settle is
-        `flake`, not red, on the commit it was noted on (`_ruled_rows`)."""
-        done = self.state["consult_complete"]
-        answer = self._complete_answer(done)
-        after = ("the test phase" if self.cfg.test_phase
-                 else "the push and the doc phase")
-        swept = (self.state.get("gate_sweep") or {}).get("commits") or {}
-        heads = self._sweep_heads(self._sweep_targets())
-        taken = {(row["repo"], row["head"])
-                 for row in self._test_origin(self._test_round())}
-        if taken and all(swept.get(repo) == sha or (repo, sha) in taken
-                         for repo, sha in heads.items()):
-            return False
-        moved = [Path(repo).name for repo, sha in heads.items()
-                 if swept.get(repo) != sha]
-        if moved:
-            self.log(("the completion consult answered `complete` with a "
-                      "commit" if answer == "complete" else
-                      "the completion consult's `flake` and the test-fixer "
-                      "left commits")
-                     + f" in {', '.join(moved)} — re-sweeping before "
-                     f"{after}")
-            self._why_next("check", done.get("why") or (
-                (f"The completion consult committed in {', '.join(moved)}"
-                 if answer == "complete" else
-                 f"The test-fixer committed in {', '.join(moved)} after the "
-                 "consult's flake ruling") + ", so the sweep runs again"))
-        sweep = self._ensure_gate_sweep()
-        if sweep.get("run") == done.get("sweep"):
-            return False
-        outcomes = [o for o, _ in self._ruled_rows(sweep["results"],
-                                                   sweep.get("commits"))]
-        if "red" not in outcomes:
-            self.log(f"gate sweep r{sweep.get('run')} after the consult's "
-                     f"`{answer}` → "
-                     + GATE_OUTCOME_LABELS["green" if "green" in outcomes
-                                           else "nothing_ran"]
-                     + f" — on to {after}, no new consult")
-            return False
-        self.log(f"gate sweep r{sweep.get('run')} after the consult's "
-                 f"`{answer}` → RED — a fresh completion consult is handed "
-                 "it; no generation spent")
-        self.state.pop("consult_complete")
-        self._save_state()
-        return True
-
-    # -- a sweep's red where the phase gates select: the test-fixer first ----
-    # With the full suites run once, at the sweep (AIWF-318), that is where a
-    # test the slice's change left behind first goes red: mechanical work, the
-    # test-fixer's rules 2 and 5, for which the consult could only append a
-    # whole phase, about half an hour. So a red the re-run reproduced goes to
-    # the test-fixer before any consult, as a phase gate's does before an
-    # executor round, and only what it hands back goes to the consult. In a
-    # repo whose gates do not select, every phase gate ran the whole suite,
-    # and nothing here applies.
+    def _finish_sweep_fixer(self) -> None:
+        red_run.finish_open_round(self)
 
     def _suite_fixer(self, row: dict) -> dict | None:
-        """The record of the test-fixer that took a red of this row's suite
-        before a consult (`_fix_sweep_red`), or None: one per suite per run.
-        It has no `as` until its round is over. A round that stopped the run
-        `blocked` is not the suite's one: what blocked it was outside the
-        tree, and the red the resume's sweep finds still gets its round."""
-        return next((rec for rec in self._sweep_fixers()
-                     if (rec.get("repo"), rec.get("component"))
+        """The record of the test-fixer's round on this row's suite
+        (`_fix_sweep_red`), or None: one per suite per run. It has no `as`
+        until its round is over. A round that stopped the run `blocked` is not
+        the suite's one: what blocked it was outside the tree, and the red the
+        resume's sweep finds still gets its round."""
+        return next((rec for rec in self.state.get("base_dispatches") or []
+                     if isinstance(rec, dict)
+                     and rec.get("role") == "test-fixer"
+                     and (rec.get("repo"), rec.get("component"))
                      == (row["repo"], row["component"])
                      and rec.get("as") != "blocked"), None)
 
-    def _sweep_fixers(self) -> list[dict]:
-        """Every such record, in dispatch order: the test-fixer's of
-        `base_dispatches`."""
-        return [rec for rec in self.state.get("base_dispatches") or []
-                if isinstance(rec, dict) and rec.get("role") == "test-fixer"]
-
-    def _fixed_first(self, row: dict) -> dict | None:
-        """`_suite_fixer`'s record for a `test` row, its round over."""
-        rec = self._suite_fixer(row) if row["verb"] == "test" else None
-        return rec if rec is not None and "as" in rec else None
-
-    def _fixer_takes(self, row: dict, outcome: str) -> bool:
-        """Whether a sweep row, its effective `outcome` as the rulings leave
-        it (`_ruled_rows`), is a red the test-fixer takes before the consult:
-        a `test` row red again on its re-run, which a kill's row has none of,
-        in a repo whose phase gates select. Never in a shared repo: its tree
-        holds other sessions' commits and edits, which taking a fixer's back
-        would take too."""
-        root = Path(row["repo"])
-        return (outcome == "red" and row["verb"] == "test"
-                and (row.get("rerun") or {}).get("outcome") == "red"
-                and self._gate_selects(root) and not self._is_shared(root))
-
-    def _fix_sweep_reds(self, sweep: dict) -> bool:
-        """The test-fixer on each red of `sweep` it takes (`_fixer_takes`),
-        one after the other, before the consult is dispatched on that sweep:
-        True where one committed a fix, so that the loop sweeps again
-        (`_ensure_gate_sweep`, which no longer finds the swept heads) and the
-        review and the consult read that sweep. A suite that had its round is
-        passed over, its red the consult's, which is told
-        (`_kept_lines`)."""
-        rows = sweep.get("results") or []
-        fixed = []
-        for row, (outcome, _) in zip(
-                rows, self._ruled_rows(rows, sweep.get("commits")),
-                strict=True):
-            rec = self._suite_fixer(row) if row["verb"] == "test" else None
-            if rec is not None and "as" in rec:
-                continue        # the suite had its round
-            if rec is None and not self._fixer_takes(row, outcome):
-                continue
-            if self._fix_sweep_red(sweep["run"], row, rec) == "clean":
-                fixed.append(Path(row["repo"]).name)
-        if not fixed:
-            return False
-        self._why_next("check", "The test-fixer committed in "
-                       f"{', '.join(dict.fromkeys(fixed))} on gate sweep "
-                       f"{sweep['run']}'s red, so the sweep runs again")
-        return True
-
-    def _finish_sweep_fixer(self) -> None:
-        """A resume's first work: the test-fixer's round a stop left open is
-        finished before a phase runs or anything sweeps, since the commit it
-        may have made moved the head its red was swept on, and a sweep there
-        would replace the record that red is in."""
-        sweep = self.state.get("gate_sweep")
-        if sweep and any("as" not in rec for rec in self._sweep_fixers()):
-            self._fix_sweep_reds(sweep)
-
-    def _fix_sweep_red(self, n: int, row: dict, rec: dict | None) -> str:
-        """The test-fixer's round on one red `row` of sweep `n`, in the row's
-        repo on the base branch the sweep ran on: its outcome as the driver
-        takes it (`_check_fixer`). `clean` leaves its commit there; `issues`
-        nothing, and the red to the consult; `blocked` bails, the sweep's
+    def _fix_sweep_red(self, n: int, row: dict, rec: dict | None) -> dict:
+        """The test-fixer's round on one red `test` row of sweep `n`, in the
+        row's repo on the base branch the sweep ran on: its record, whose `as`
+        is its outcome as the driver takes it (`_check_fixer`). `clean` leaves
+        its commit there; `issues` nothing. `blocked` bails, the sweep's
         record dropped with it: that names something outside the tree, whose
         repair moves no head, so the resume sweeps again as it gates a phase
         again, and a suite still red there has its round then
-        (`_suite_fixer`).
+        (`_suite_fixer`). On a red that passed on its re-run a `blocked` is no
+        stop but an `issues`: the suite ran green in this environment, and the
+        red is routed as any the fixer could not settle.
 
-        Its record is one of `base_dispatches`, on disk before the round:
+        The record is one of `base_dispatches`, on disk before the round:
         `sweep`, `repo`, `component`, the `tests` the sweep's run listed and
-        `head_before`; then what `_check_fixer` returns, and as `commits`
-        those its verdict reported, for the diff files (`_record_commits`), none
-        where the driver took them back. The red's entry in `selection_reds`
-        gets the outcome as `fixer`. It runs inside the sweep's own step.
+        `head_before`; then what `_check_fixer` returns; `placed` and
+        `target`, where the verdict put the red and its fix, both null for a
+        round that handed back none; and as `commits` those its verdict
+        reported, for the diff files (`_record_commits`), none where the
+        driver took them back. The red's entry in `selection_reds` gets the
+        outcome as `fixer`. It runs inside the sweep's own step.
 
         `rec` is that record where a stop left the round open. The round
         keeps its number, so its session is reattached or its verdict taken
         (`_spawn`), and one already ruled on is not run again
         (`_ruled_fixer`). A round that timed out is over: its leftovers are
-        taken back before the bail, and the resume's consult gets the red."""
+        taken back before the bail, and the resume routes the red."""
         root = Path(row["repo"])
         name = f"{root.name}/{row['component']} test"
-        red = self._selection_red(n, row) or {}
+        red = self._selection_red(n, row)
+        tests = read_failed_tests(
+            failed_tests_path(Path(row["log"]), row["component"]))
         ruled = None
         if rec is None:
             if self._reattach_round("test-fixer", None) is not None:
-                # a flake's, whose consult's answer the plan has outrun: its
-                # session knows another red
+                # another red's: its session knows nothing of this one
                 self._reattach = None
             r = self.state["test_fixer_rounds"] = \
                 self.state.get("test_fixer_rounds", 0) + 1
             rec = self._base_dispatch(
                 "test-fixer", r, sweep=n, repo=row["repo"],
-                component=row["component"], tests=red.get("tests"),
+                component=row["component"], tests=tests,
                 head_before=self.git("rev-parse", "HEAD", root=root))
         else:
             r = rec["round"]
@@ -14509,13 +14006,13 @@ class RunLoop:
                      "stopped — not dispatched again")
             verdict, session = ruled
         else:
-            self.log(f"[test-fixer] {name}: red again on its re-run — the "
-                     f"test-fixer takes it before the consult (r{r})")
+            self.log(f"[test-fixer] {name}: {rerun_mark(row) or 'red'} — the "
+                     f"test-fixer takes it (r{r})")
             try:
                 verdict, session = self._spawn(
                     "test-fixer",
-                    self._sweep_fixer_prompt(n, r, row, base, red,
-                                             verdict_path),
+                    self._sweep_fixer_prompt(row, base, red, tests,
+                                             r, verdict_path),
                     root, verdict_path, None, r, agent="test-fixer",
                     display="test-fixer")
             except Bailout as bail:
@@ -14527,10 +14024,20 @@ class RunLoop:
                                     }, None
         fixer = self._check_fixer(None, root, base, rec["head_before"],
                                   verdict, session, verdict_path)
-        rec.update(fixer)
+        if fixer["as"] == "blocked" and red_run.passed_again(row):
+            fixer["as"] = "issues"
+        # the file has the last word: the commit nudge may have added to it
+        given = _read_json(verdict_path)
+        if not _verdict_valid("test-fixer", given):
+            given = verdict
+        if stopped is not None or given.get("_protocol_failure"):
+            given = {}
+        placed = given.get("placed")
+        rec.update(fixer, target=given.get("target"),
+                   placed=placed if placed in PLACEMENTS
+                   else "unplaced" if given else None)
         if fixer["as"] == "clean":
-            # the file has the last word: the commit nudge may have added to it
-            self._record_commits(rec, _read_json(verdict_path) or verdict)
+            self._record_commits(rec, given)
         else:
             rec["commits"] = []
         if red:
@@ -14543,7 +14050,8 @@ class RunLoop:
                  + (f" (it answered `{fixer['outcome']}`)"
                     if fixer["as"] != fixer["outcome"] else "")
                  + {"clean": ": the sweep runs again on its commit",
-                    "issues": ": the red goes to the completion consult",
+                    "issues": f": it placed the red {rec['placed']}"
+                              if rec["placed"] else ": it placed nothing",
                     }.get(fixer["as"], ""))
         if stopped is not None:
             raise stopped
@@ -14552,11 +14060,11 @@ class RunLoop:
                                              f"in gate sweep r{n}: "
                                              f"{fixer['summary']}")
         self._progress_done()
-        return fixer["as"]
+        return rec
 
     def _sweep_fixer_verdict(self, r: int) -> Path:
-        """Where the test-fixer's round `r` on a sweep row, a red's or a
-        flake's, writes its verdict: the two share one count."""
+        """Where the test-fixer's round `r` on a sweep row writes its
+        verdict."""
         return self.slice_dir / f"test_fixer_result_r{r}.json"
 
     def _ruled_fixer(self, r: int) -> tuple[dict, str | None] | None:
@@ -14575,17 +14083,18 @@ class RunLoop:
 
     def _selection_red(self, n: int, row: dict) -> dict | None:
         """Row `row` of sweep `n`'s entry in `selection_reds`
-        (`_note_selection_red`), None for a sweep taken before the repo
-        selected."""
+        (`_note_selection_red`), None in a repo whose phase gates do not
+        select, and for a sweep taken before they did."""
         cmd = " ".join(component_gate_argv(row["component"]))
         return next((red for red in self.state.get("selection_reds") or []
                      if (red.get("sweep"), red.get("repo"), red.get("cmd"))
                      == (n, row["repo"], cmd)), None)
 
-    def _sweep_fixer_prompt(self, n: int, r: int, row: dict, base: str,
-                            red: dict, verdict_path: Path) -> str:
-        """SWEEP_FIXER_PROMPT for round `r` on row `row` of sweep `n`, `red`
-        its entry in `selection_reds`."""
+    def _sweep_fixer_prompt(self, row: dict, base: str, red: dict | None,
+                            tests: list[str] | None, r: int,
+                            verdict_path: Path) -> str:
+        """SWEEP_FIXER_PROMPT for round `r` on the sweep row `row`, whose run
+        listed `tests` as red, `red` its entry in `selection_reds`."""
         root = Path(row["repo"])
         start = self._slice_start(root)
         handovers = []
@@ -14598,242 +14107,48 @@ class RunLoop:
         secrets = self._review_secrets(
             self._never_print_here(root), Path(row["log"]).parent, r, root,
             ranges, stem="test_fixer").strip("\n") if ranges else ""
-        tests, gates = red.get("tests") or [], red.get("gates")
+        tests = tests or []
         listed = _ticked(tests[:RERUN_TESTS_CAP]) or SWEEP_UNLISTED
         if len(tests) > RERUN_TESTS_CAP:
             whole = failed_tests_path(Path(row["log"]), row["component"])
             listed += f" and {len(tests) - RERUN_TESTS_CAP} more, all in {whole}"
+        gates = ""
+        if red is not None:
+            ran = red.get("gates")
+            gates = SWEEP_GATES_LINE.format(
+                ran=(f"{_join(ran)} ran part of this one" if ran
+                     else "none of them ran this one"))
         command = " ".join(component_gate_argv(row["component"]))
         rerun = row.get("rerun") or {}
+        listing = rerun.get("list")
         return SWEEP_FIXER_PROMPT.format(
             slice_name=self.slice_name, plan_path=self.plan_path,
             command=command, root=root, base_branch=base,
-            again=("its failing tests alone"
-                   if rerun.get("tests") and not rerun.get("alone")
-                   else "it"),
-            evidence=textwrap.indent("\n".join(self._flake_evidence(row)),
+            again=(SWEEP_AGAIN_PASSED if red_run.passed_again(row) else
+                   SWEEP_AGAIN_UNREAD.format(mark=rerun_mark(row) or "none")
+                   if rerun.get("outcome") != "red" else
+                   SWEEP_AGAIN_LISTED if rerun.get("tests")
+                   and not rerun.get("alone") else SWEEP_AGAIN_WHOLE),
+            evidence=textwrap.indent("\n".join(self._red_evidence(row)),
                                      "  "),
             measurement=sweep_measurement_line(command, row),
-            listing=self._sweep_listing(command, row),
-            tests=listed,
-            gates=(f"{_join(gates)} ran part of this one" if gates
-                   else "none of them ran this one"),
+            listing=rerun_list_line({command: listing} if listing else {},
+                                    root),
+            tests=listed, gates=gates,
             handovers=textwrap.indent("\n".join(handovers), "  "),
             work=textwrap.indent("\n".join(work), "  "),
             secrets=("\n" + textwrap.indent(secrets, "  ") if secrets
                      else ""),
-            before=(FLAKE_BEFORE_KNOWN.format(sha=start, base_branch=base)
-                    if start else
-                    FLAKE_BEFORE_UNKNOWN.format(base_branch=base)),
-            verdict_path=verdict_path)
+            before=(BEFORE_KNOWN.format(sha=start, base_branch=base)
+                    if start else BEFORE_UNKNOWN.format(base_branch=base)),
+            target=self._row_target(row), verdict_path=verdict_path)
 
     @staticmethod
-    def _sweep_listing(command: str, row: dict) -> str:
-        """RERUN_LIST_LINE for the test-fixer on a sweep `row` of `command`:
-        the list the driver's re-run of it was on, none where that ran the
-        whole suite."""
-        path = (row.get("rerun") or {}).get("list")
-        return rerun_list_line({command: path} if path else {},
-                               Path(row["repo"]))
-
-    def _landed_here(self, root: Path
-                     ) -> tuple[list[tuple[str, str]], list[str]]:
-        """The ranges the merged phases landed in `root`, in merge order, and
-        the lines that name them, each phase's own and never the base branch
-        since the slice began, which in parallel lanes carries the other
-        lanes' merges. A merged phase with no range on record, whichever repo
-        it is in, is a line saying so."""
-        ranged, unranged = self._landed()
-        here = [(pid, landed["base"], landed["head"])
-                for pid, landed in ranged
-                if Path(landed["root"]).resolve() == Path(root).resolve()]
-        lines = [f"- P{pid}: git diff {base}..{head}"
-                 for pid, base, head in here]
-        lines += [f"- P{pid}, on "
-                  f"`{self.state['phases'][pid].get('target') or '?'}`: "
-                  "merged with no range on record — find its commits in "
-                  "`git log`" for pid in unranged]
-        return ([(base, head) for _, base, head in here],
-                lines or ["- (no phase of the slice landed in it)"])
-
-    def _never_print_here(self, root: Path) -> list[str]:
-        """The `Never print:` paths of the phases that landed in `root`
-        (`_doc_never_print`)."""
-        return self._doc_never_print(self._landed()[0]).get(
-            Path(root).resolve(), [])
-
-    # -- a flake in the sweep: the test-fixer's measurement routes it --------
-    # PilotApp slice 027: the frontend sweep was red twice on a spec a phase
-    # had already seen fail 2 times in 15, the completion consult found "a
-    # test race, not a product bug" — and appended P9 for it: two writer and
-    # review rounds and a second full sweep, 72 minutes. A red the
-    # consult judges a flake now goes to the test-fixer inside the consult's
-    # step (AIWF-141). One it measures as older than the slice and cannot
-    # settle, or cannot place, becomes a card request in the close-out
-    # report, its sweep row noted, and no phase is appended. One it measures
-    # as the slice's own goes to a fresh consult as a red that owes a phase
-    # (AIWF-294): slice 039's product regression went out with the branch,
-    # its card request never filed.
-
-    def _flake_rows(self, sweep: dict) -> list[dict]:
-        """The rows a `flake` answer hands the test-fixer: every red row of
-        the sweep as the rulings and the noted flakes leave it — none unless
-        each is a `test` row, since a red lint or build is no flake, none
-        while any names a container's kill (AIWF-259): the fixer is never
-        sent at a memory limit, and none while any is in a suite the fixer
-        placed in the slice (`_placed_in_slice`, AIWF-294)."""
-        ruled = self._ruled_rows(sweep["results"], sweep.get("commits"))
-        reds = [row for row, (outcome, _) in zip(sweep["results"], ruled,
-                                                 strict=True)
-                if outcome == "red"]
-        if not reds or any(row["verb"] != "test" or row.get("killed")
-                           or self._placed_in_slice(row) is not None
-                           for row in reds):
-            return []
-        return reds
-
-    def _settle_flakes(self) -> None:
-        """The test-fixer on each row the consult's `flake` named, in order
-        (`_settle_flake`), and the consult's step, which a `flake` left
-        active, done after them. A resume finishes the row it was on and
-        passes over those done; a record without `flakes` has nothing here.
-
-        A row the fixer could not settle is noted on the HEAD its repo has
-        once every row is through — the tree the re-sweep runs on — so that
-        a fixer's commit for another suite in that repo does not leave the
-        note behind it."""
-        done = self.state.get("consult_complete") or {}
-        flakes = done.get("flakes")
-        if not flakes:
-            return
-        worked = [self._settle_flake(row, done, flakes.get("diagnosis", ""))
-                  for row in flakes.get("rows") or []]
-        for rec in self.state.get("flakes") or []:
-            if rec.get("consult") == done.get("consult") \
-                    and not rec.get("settled"):
-                rec["head"] = self.git("rev-parse", "HEAD",
-                                       root=Path(rec["repo"]))
-        self._save_state()
-        if any(worked):
-            self._progress_done()
-
-    def _settle_flake(self, row: dict, done: dict, diagnosis: str) -> bool:
-        """One row a `flake` answer named: True when it was worked now,
-        False when a record of this consult already settles or notes it.
-
-        Its record goes into `state["flakes"]` before the round, with the
-        round's number and the repo's HEAD, so a resume reattaches to the
-        same round and still knows whether the fixer committed. The round
-        over, the record takes the commits the fixer's verdict reported
-        (`_record_commits`), the only ones the diff files credit it with
-        (AIWF-285); `head_before` and `head` are the settling's alone.
-
-        One round per suite per run: a suite the fixer already had is not
-        dispatched again. Settled is a `clean` that moved the repo's HEAD.
-        Anything else is a red the fixer did not settle, routed by where
-        its verdict's `placed` says its measurement put it: `in_slice` is
-        the slice's own bug, no flake, and gets no entry — a fresh consult
-        is handed it (`_flake_in_slice`, AIWF-294); `before_slice`,
-        `unplaced`, no `placed` at all, or a suite already had is a flake
-        the fixer could not settle, entered once per suite in the close-out
-        report as a card request (`_report_flake`)."""
-        records = self.state.setdefault("flakes", [])
-        suite = (row["repo"], row["component"])
-        consult = done.get("consult")
-        rec = next((r for r in records if r.get("consult") == consult
-                    and (r.get("repo"), r.get("component")) == suite), None)
-        if rec is not None and rec.get("outcome") is not None:
-            return False
-        prior = [r for r in records if r is not rec
-                 and (r.get("repo"), r.get("component")) == suite]
-        had = [r for r in prior if r.get("round") is not None]
-        root = Path(row["repo"])
-        name = f"{root.name}/{row['component']} test"
-        if rec is None:
-            rec = {"repo": row["repo"], "component": row["component"],
-                   "consult": consult, "sweep": done.get("sweep"),
-                   "round": None, "outcome": None}
-            if not had:
-                rec["round"] = self.state["test_fixer_rounds"] = \
-                    self.state.get("test_fixer_rounds", 0) + 1
-                rec["head_before"] = self.git("rev-parse", "HEAD", root=root)
-            records.append(rec)
-            self._save_state()
-        if rec["round"] is None:
-            last = had[-1]
-            self.log(f"[test-fixer] {name}: the test-fixer had its round on "
-                     f"this suite already (r{last['round']}, "
-                     f"`{last['outcome']}`) — not dispatched again")
-            rec["outcome"] = "not_dispatched"
-            settled = False
-        else:
-            verdict = self._test_fixer_round(row, rec["round"], diagnosis)
-            self._record_commits(rec, verdict)
-            rec["outcome"] = verdict.get("outcome", "blocked")
-            rec["summary"] = verdict.get("summary", "")
-            placed = verdict.get("placed")
-            rec["placed"] = (placed if placed in FLAKE_PLACEMENTS
-                             else "unplaced")
-            moved = self.git("rev-parse", "HEAD", root=root) \
-                != rec.get("head_before")
-            settled = rec["outcome"] == "clean" and moved
-            if rec["outcome"] == "clean" and not moved:
-                self.log(f"[test-fixer] {name}: `clean` with no commit in "
-                         f"{root.name} — not settled")
-        rec["settled"] = settled
-        rec["head"] = self.git("rev-parse", "HEAD", root=root)
-        if settled:
-            self.log(f"[test-fixer] {name}: settled — the re-sweep runs on "
-                     "its commit")
-        elif rec.get("placed") == "in_slice":
-            self.log(f"[test-fixer] {name}: measured red in this slice's "
-                     "work — no flake and no card; the row stays red and owes "
-                     "a phase")
-        else:
-            rec["entry"] = (next((r["entry"] for r in reversed(prior)
-                                  if r.get("entry")), None)
-                            or self._report_flake(row, rec, diagnosis, had))
-            self.log(f"[test-fixer] {name}: not settled — "
-                     + (f"close-out {rec['entry']} asks for its card"
-                        if rec["entry"] else "no close-out entry written")
-                     + "; the row stays red, noted, and no phase is "
-                     "appended")
-        self._save_state()
-        return True
-
-    def _test_fixer_round(self, row: dict, r: int, diagnosis: str) -> dict:
-        """The test-fixer's round `r` on a sweep row, in the row's repo on
-        the branch the sweep ran on: its verdict, after the tree is checked
-        committed (`_ensure_committed`)."""
-        root = Path(row["repo"])
-        verdict_path = self._sweep_fixer_verdict(r)
-        base = (self.state.get("bases") or {}).get(row["repo"]) \
-            or self._current_branch(root)
-        start = self._slice_start(root)
-        before = (FLAKE_BEFORE_KNOWN.format(sha=start, base_branch=base)
-                  if start else FLAKE_BEFORE_UNKNOWN.format(base_branch=base))
-        command = " ".join(component_gate_argv(row["component"]))
-        verdict, session = self._spawn(
-            "test-fixer",
-            FLAKE_FIX_PROMPT.format(
-                slice_name=self.slice_name,
-                diagnosis=diagnosis.strip() or "(the consult gave none)",
-                command=command,
-                root=root, base_branch=base, before=before,
-                evidence="\n".join(self._flake_evidence(row)),
-                measurement=sweep_measurement_line(command, row),
-                listing=self._sweep_listing(command, row),
-                verdict_path=verdict_path),
-            root, verdict_path, None, r, agent="test-fixer",
-            display="test-fixer")
-        return self._ensure_committed(None, "test-fixer", session, root,
-                                      verdict, verdict_path) or verdict
-
-    @staticmethod
-    def _flake_evidence(row: dict) -> list[str]:
-        """A sweep row's logs and kept files, as the test-fixer's dispatch
-        and the close-out entry list them, with the lists of failing tests
-        its runs left; where those tests ran alone, those runs' logs too."""
+    def _red_evidence(row: dict) -> list[str]:
+        """A red sweep row's logs and kept files, as the test-fixer's
+        dispatch, a red phase and the close-out entry list them, with the
+        lists of failing tests its runs left; where those tests ran alone,
+        those runs' logs too."""
         rerun = row.get("rerun") or {}
         lines = [f"- the sweep's run: {row.get('log')}"]
         alone = rerun.get("alone")
@@ -14861,51 +14176,78 @@ class RunLoop:
             lines.append(f"- copied: {', '.join(kept)}")
         return lines
 
-    def _report_flake(self, row: dict, rec: dict, diagnosis: str,
-                      had: list[dict]) -> str | None:
-        """The close-out entry of a flake the test-fixer could not settle:
-        a defect of the suite, labelled FLAKE_LABELS so the fix table closes
-        it — loud on an ordinary condition — and its `card:` proposal makes
-        it a card request instead (close_out.table_route)."""
-        root = Path(row["repo"])
-        suite = f"{root.name}/{row['component']}"
-        if rec.get("round") is None:
-            last = had[-1]
-            fixer = (f"The test-fixer had its round on this suite already "
-                     f"(r{last['round']}, `{last['outcome']}`), and the "
-                     f"suite went red again in gate sweep r{rec['sweep']}. "
-                     f"Its hand-back: {last.get('summary') or '(none)'}")
-        elif rec["outcome"] == "clean":
-            fixer = (f"The test-fixer's round (r{rec['round']}) answered "
-                     f"`clean` and committed nothing: "
-                     f"{rec.get('summary') or '(no summary)'}")
-        else:
-            fixer = (f"The test-fixer's round (r{rec['round']}) answered "
-                     f"`{rec['outcome']}`: "
-                     f"{rec.get('summary') or '(no summary)'}")
-        body = (f"The completion consult (consult {rec['consult']}) judged "
-                f"the red of `kc project test --project {row['component']}` "
-                f"in {root.name}, in gate sweep r{rec['sweep']}, a flake or a "
-                f"test race in the tests, not the product: "
-                f"{diagnosis.strip() or '(no reasoning given)'}\n\n{fixer}\n\n"
-                + "\n".join(self._flake_evidence(row)))
-        return self._report(
-            "defect",
-            f"{suite}'s tests are flaky, and the test-fixer could not make "
-            "them deterministic",
-            body,
-            consequence="the suite can go red at random — in a sweep, a "
-                        "phase gate or CI — until those tests are "
-                        "deterministic; this run went on past it, its sweep "
-                        "row red and noted.",
-            provenance=f"witnessed — gate sweep r{rec['sweep']}, consult "
-                       f"{rec['consult']}"
-                       + (f", test-fixer r{rec['round']}"
-                          if rec.get("round") is not None else ""),
-            proposal=f"card: make the flaky tests of {suite} deterministic, "
-                     "starting from the consult's diagnosis and the "
-                     "test-fixer's hand-back above",
-            labels={**FLAKE_LABELS, "repo": root.name})
+    def _red_facts(self, row: dict) -> tuple[list[str], str]:
+        """A red sweep row as red_run.py writes of it: `_red_evidence`, and
+        what the driver's own runs measured (`sweep_measurement`), empty where
+        they say nothing."""
+        return self._red_evidence(row), (
+            sweep_measurement(" ".join(component_gate_argv(row["component"])),
+                              row) if row["verb"] == "test" else "")
+
+    @staticmethod
+    def _noted_labels(row: dict) -> dict:
+        return {**FLAKE_LABELS, "repo": Path(row["repo"]).name}
+
+    def _sweep_killed_bail(self, row: dict) -> None:
+        """Bail `service_oom_killed` on a sweep row a container's kill cut
+        short, the sweep's record dropped with it: the memory the operator
+        gives moves no head, and the resume runs the suites again."""
+        self.state["gate_sweep"] = None
+        self._save_state()
+        raise oom_killed_bailout(
+            None, row["killed"],
+            f"`{red_run.command(row)}` in {row['repo']}", Path(row["log"]),
+            self.repo_root)
+
+    def _row_target(self, row: dict) -> str:
+        """A sweep row's component as a plan's `Target:` names it: by its name
+        where that resolves to it, else the path of its repo, whose own gate
+        holds it."""
+        root = Path(row["repo"]).resolve()
+        named = self._known_target(row["component"])
+        if named and Path(self._resolve_target(named).git_root).resolve() \
+                == root:
+            return named
+        return self._path_target(root)
+
+    def _known_target(self, named) -> str | None:
+        """`named` as a plan's `Target:` line would carry it, where it is one
+        the driver resolves; None where it is not."""
+        text = named.strip().strip("`").strip() if isinstance(named, str) \
+            else ""
+        if not text:
+            return None
+        try:
+            self._resolve_target(text)
+        except (ValueError, Bailout):
+            return None
+        return text
+
+    def _landed_here(self, root: Path
+                     ) -> tuple[list[tuple[str, str]], list[str]]:
+        """The ranges the merged phases landed in `root`, in merge order, and
+        the lines that name them, each phase's own and never the base branch
+        since the slice began, which in parallel lanes carries the other
+        lanes' merges. A merged phase with no range on record, whichever repo
+        it is in, is a line saying so."""
+        ranged, unranged = self._landed()
+        here = [(pid, landed["base"], landed["head"])
+                for pid, landed in ranged
+                if Path(landed["root"]).resolve() == Path(root).resolve()]
+        lines = [f"- P{pid}: git diff {base}..{head}"
+                 for pid, base, head in here]
+        lines += [f"- P{pid}, on "
+                  f"`{self.state['phases'][pid].get('target') or '?'}`: "
+                  "merged with no range on record — find its commits in "
+                  "`git log`" for pid in unranged]
+        return ([(base, head) for _, base, head in here],
+                lines or ["- (no phase of the slice landed in it)"])
+
+    def _never_print_here(self, root: Path) -> list[str]:
+        """The `Never print:` paths of the phases that landed in `root`
+        (`_doc_never_print`)."""
+        return self._doc_never_print(self._landed()[0]).get(
+            Path(root).resolve(), [])
 
     def _test_phase(self) -> bool:
         """The test phase, inside the loop: 'read the slice-testing-strategy
@@ -14965,8 +14307,7 @@ class RunLoop:
                            if self._push_on() else ""),
                 rulings_block=self._rulings_block(),
                 sweep_block=self._sweep_block(self.state["gate_sweep"],
-                                              SWEEP_STANCE_TEST_GREEN,
-                                              SWEEP_STANCE_TEST_RED),
+                                              SWEEP_STANCE_TEST_GREEN),
                 generation_bar=self._generation_bar(),
                 verdict_path=verdict_path),
             self.repo_root, verdict_path, None, r, agent="test-agent",
@@ -14994,12 +14335,8 @@ class RunLoop:
                                           verdict)
                 self._progress_done()
                 return False
-        # The checks again and the next test round both follow these
-        # findings.
-        why = pilot_progress.clip_why(verdict.get("why")) or (
-            "The test phase appended " + self._unfinished_ids())
-        self._why_next("check", why)
-        self._why_next("test", why)
+        self._why_next("test", pilot_progress.clip_why(verdict.get("why")) or (
+            "The test phase appended " + self._unfinished_ids()))
         self._spend_generation("the test phase")
         self._progress_done()
         return True
@@ -15109,9 +14446,8 @@ class RunLoop:
         """Before the push check and the doc phase: every criterion in
         verification.json has a verdict the driver accepts (`verdict_gaps`).
         `who` is the round whose answer goes on to them — the test phase's
-        `clean`, or its `findings` with no phase appended; where the project
-        runs no test phase, the completion consult's `complete` or `flake` —
-        and `session` is its session.
+        `clean`, or its `findings` with no phase appended — and `session` is
+        its session.
 
         A gap goes back to that session once, under its role's own timeout,
         since recording a verdict can mean verifying the criterion; still
@@ -15119,9 +14455,8 @@ class RunLoop:
         naming each. A `fail` is a verdict and passes this check; the test
         phase's then meets `_settle_failed`. The bail
         leaves `run_phase` at the stage that stopped, so the resume runs
-        that round again and meets the check again; a resume past it — into
-        the doc phase, or onto a consult's `complete` on record — is not
-        checked."""
+        that round again and meets the check again; a resume past it, into
+        the doc phase, is not checked."""
         gaps = verdict_gaps(self.verification_path)
         if gaps:
             self.log(f"{label} criteria without a verdict the driver accepts: "
@@ -15670,7 +15005,7 @@ class RunLoop:
         """{a repo, resolved: the `Never print:` paths of every phase that
         landed there}, in plan order. A path is relative to its phase's
         Target, so it is held out of that repo's sections alone; held out
-        of all of them, because a later phase, a fix phase, the consult or
+        of all of them, because a later phase, a fix phase, a red phase or
         a test round may touch the same file without the line."""
         try:
             phases = {p.id: p for p in parse_plan(self.plan_path.read_text())[0]}
@@ -15709,15 +15044,15 @@ class RunLoop:
         report.
 
         So are the slice's own commits after its phases — each commit the
-        completion consult, a test-agent round or a sweep's test-fixer
+        test-agent rounds and the full test run's test-fixer
         reported making, in its verdict's `commits`
         (`_doc_dispatch_commits`) — in one section closing each repo's file,
         a block per commit headed by the commit and its maker (AIWF-260):
-        PilotApp slice 066's consult reworded a schema on main, and the
+        PilotApp slice 066's tail reworded a schema on main, and the
         doc-writer found it by `git log`. A commit is credited by the sha
         its maker reported and nothing else, never by a range over the base
         (AIWF-285): in slice 072 other Pilot sessions committed to the
-        shared spec tree inside the consult's and the test round's ranges,
+        shared spec tree inside the ranges of the run's own rounds,
         and some 3,200 lines of theirs were headed as the slice's, and in
         slice 069 the test round's rebase rewrote main under its own range,
         so its renumbering and its fixes were in no section.
@@ -16050,13 +15385,13 @@ class RunLoop:
         A commit is credited by the sha the round reported and nothing else
         (AIWF-285). No range over the base, no HEAD compared: in PilotApp
         slice 072 other Pilot sessions committed to the shared spec tree
-        inside the consult's and the test round's ranges, and those ranges
+        inside the ranges of the run's own rounds, and those ranges
         headed some 3,200 lines of theirs as the rounds' own; in slice 069
         the test round rebased main onto origin, its range
         no longer started on its end's history, and its renumbering commit
         and its two fixes were left out — a range that took them in would
         have taken origin's 34 commits by others with them. Nor is a
-        reported commit held to be on the base: slice 069's consult reported
+        reported commit held to be on the base: slice 069's tail reported
         a commit the rebase rewrote after it, and that commit still shows
         the change that shipped.
 
@@ -16118,40 +15453,19 @@ class RunLoop:
     def _base_dispatch_log(self) -> list[tuple[str, str, dict]]:
         """This run's own rounds on the base branches, in dispatch order, as
         (who, tag, its record, whose `commits` the diff files credit): the
-        completion consults, the test agent's rounds and the test-fixer's on
-        a sweep's red (`_base_dispatch`), each consult followed by the
-        test-fixer rounds its `flake` answer bought (`state["flakes"]`,
-        `_settle_flake`), and a flake round no recorded consult bought (a run
-        older than the record) last. A flake record that dispatched no round
-        contributes nothing."""
-        flakes = [rec for rec in self.state.get("flakes") or []
-                  if isinstance(rec, dict) and rec.get("round") is not None]
-
-        def flake(rec: dict) -> tuple[str, str, dict]:
-            n = rec["round"]
-            return (f"the test-fixer on a sweep flake (r{n})",
-                    f"test-fixer r{n}", rec)
-
+        test agent's rounds and the test-fixer's on a red of the full test
+        run (`_base_dispatch`)."""
         out: list[tuple[str, str, dict]] = []
-        placed: set[int] = set()
         for rec in self.state.get("base_dispatches") or []:
             if not isinstance(rec, dict):
                 continue
             n = rec.get("round")
-            if rec.get("role") == "consult":
-                out.append((f"the completion consult (consult {n})",
-                            f"consult {n}", rec))
-                for i, other in enumerate(flakes):
-                    if other.get("consult") == n and i not in placed:
-                        placed.add(i)
-                        out.append(flake(other))
-            elif rec.get("role") == "test-agent":
+            if rec.get("role") == "test-agent":
                 out.append((f"the test agent (test phase r{n})",
                             f"test phase r{n}", rec))
             elif rec.get("role") == "test-fixer":
                 out.append((f"the test-fixer on a sweep's red (r{n})",
                             f"test-fixer r{n}", rec))
-        out += [flake(rec) for i, rec in enumerate(flakes) if i not in placed]
         return out
 
     def _doc_gate_until_green(self, ds: dict, branch: str) -> None:
@@ -17989,7 +17303,7 @@ class RunLoop:
         repo is back."""
         path = self.slice_dir / "bailout.json"
         payload = {"reason": "fixes_setup", "phase": None,
-                   "details": failed.details, "consult": None,
+                   "details": failed.details,
                    "question": False, "document": None, "attach": [],
                    "ts": _now_iso()}
         with open(path, "w") as f:
@@ -19101,7 +18415,6 @@ class RunLoop:
                 "sweep_runs": 0,
                 "gate_sweep": None,
                 "rulings_reported": [],
-                "consult_seq": 0,
                 "in_flight": None,
                 "bailouts": [],
                 "appended_phases": [],
@@ -19112,7 +18425,7 @@ class RunLoop:
         (self.slice_dir / "bailout.json").unlink(missing_ok=True)
 
         # A resume re-enters the stage the bail left off in rather than
-        # replaying the consult→test ladder from the top.
+        # replaying the ladder after the phases from the top.
         resume_at = self.state.get("run_phase") if self.resume else None
 
         try:
@@ -19178,20 +18491,16 @@ class RunLoop:
                     if self._split_step():
                         resume_at = None
                         continue
-                    # The slice review before the consult; one a red sweep
-                    # held back runs once the consult judged that red.
-                    if self._slice_review():
-                        resume_at = None
-                        continue
-                    if resume_at != "test" and self._completion_consult():
+                    # The review starts on a full test run that holds no red.
+                    if resume_at != "test" and self._full_test_run():
                         resume_at = None
                         continue
                     resume_at = None
                     if self._slice_review():
                         continue
-                    # The check is behind the run: a seeded sweep, review or
-                    # consult it never took is done unrun (AIWF-199).
-                    self._finish_unrun("sweep", "review", "consult")
+                    # They are behind the run: a seeded sweep or review it
+                    # never took is done unrun (AIWF-199).
+                    self._finish_unrun("sweep", "review")
                     if self._test_phase_under_lock():
                         continue
                     break
@@ -19339,23 +18648,34 @@ class RunLoop:
             self.log(f"close-out header not stamped: {e}")
 
     def _test_phase_under_lock(self) -> bool:
-        """The test phase under the devlock, when the project runs one. The
-        lock is NOT released between a findings-loop re-entry and the next
-        test round — the slice keeps its occupancy while it converges."""
+        """The test phase under the devlock, when the project runs one; True
+        → loop again. The lock is NOT released between a findings-loop
+        re-entry and the next test round — the slice keeps its occupancy while
+        it converges.
+
+        Before the lock, so that its minutes are spent outside the hold, a
+        moved origin is taken and the full test run made again where origin's
+        commits came in since (`_full_run_for_push`): in a project with no
+        test phase too, whose push is the driver's. A run left red there, or
+        in the wait for the lock, goes back to the loop, which routes it, the
+        lock let go. A test-agent session a crash interrupted is reattached
+        with none of it: its work is in those trees."""
+        pending = self._pending_reattach("test-agent", None)
+        if not (pending and pending.get("session")):
+            ahead = self._origin_before_lease()
+            if ahead:
+                self._take_test_origin()
+            if not self._full_run_for_push():
+                return True
+        else:
+            ahead = False
         if not self.cfg.test_phase:
             return False
-        # Re-checked here, before the lock, so the test phase never reads a
-        # report about a tree that no longer exists — and the sweep's minute
-        # is spent outside the hold. After a consult's residue commit the
-        # sweep has already run again (`_resweep_after_complete`); this is
-        # for a resume into the test stage over a moved tree, and for a base
-        # that has just taken origin (AIWF-319).
-        ahead = self._origin_before_lease()
-        if ahead:
-            self._take_test_origin()
-        self._sweep_test_origin()
         self._acquire_devlock(
             "test phase", self._origin_while_waiting if ahead else None)
+        if ahead and self._sweep_reds(self.state["gate_sweep"]):
+            self.devlock.release(self.log)
+            return True
         return self._test_phase()
 
     # -- origin taken before the test phase's lease (AIWF-319) ----------------
@@ -19399,8 +18719,10 @@ class RunLoop:
 
     def _take_test_origin(self) -> bool:
         """Fetch each code repo the run works in and take a moved origin into
-        its base, every phase of the slice merged on it (`_onto_origin`);
-        True where a base moved, whose sweep the caller owes. A repo that
+        its base, every phase of the slice merged on it (`_onto_origin`):
+        before a full test run is made (`red_run.full_test_run`), and before
+        the test phase. True where a base moved, whose sweep the caller
+        owes. A repo that
         took one is set up again, since origin's commits may have changed
         what it installs, and a sweep red on install state would reach the
         test agent as the slice's.
@@ -19416,7 +18738,7 @@ class RunLoop:
         before the next repo: `round`, `repo`, `base`, `origin` (its commit),
         the `own` and `behind` counts, `how` (`rebased`, `merged` or `left`),
         `head` (the base's commit then) and, for one taken, the `sweep` that
-        ran on it (`_sweep_test_origin`), for one left, `why`. Pilot's halt
+        ran on it (`_run_gate_sweep`), for one left, `why`. Pilot's halt
         stops the run before a repo is touched."""
         round_, held = self._test_round(), self._held_roots()
         taken: list[Path] = []
@@ -19485,22 +18807,23 @@ class RunLoop:
         return (f"both sides add migrations, origin {', '.join(theirs)} and "
                 f"the slice {', '.join(ours)}")
 
-    def _sweep_test_origin(self) -> None:
-        """The sweep the test phase's dispatch carries, run again where a
-        base moved (`_ensure_gate_sweep`), and its number on the `test_origin`
-        row of each base it ran on."""
+    def _full_run_for_push(self) -> bool:
+        """The full test run as the push needs it: made again where origin's
+        commits came into a swept repo since (`_note_origin`), by the driver's
+        take or at the start of a phase. True where it stands; False where it
+        holds a red, which the loop's next pass routes (`_full_test_run`)."""
         sweep = self._ensure_gate_sweep()
-        for row in self._test_origin(self._test_round()):
-            if row.get("sweep", 0) is None \
-                    and sweep["commits"].get(row["repo"]) == row["head"]:
-                row["sweep"] = sweep["run"]
-                self._save_state()
+        if sweep.get("origin_since"):
+            self.state["run_phase"] = "sweep"
+            targets = self._sweep_targets()
+            sweep = self._run_gate_sweep(targets, self._sweep_heads(targets))
+        return not self._sweep_reds(sweep)
 
     def _origin_while_waiting(self) -> None:
         """The wait for the lease's work (`DevLock.acquire`): a moved origin
         taken, and swept before the polling goes on."""
         if self._take_test_origin():
-            self._sweep_test_origin()
+            self._full_run_for_push()
 
     def _test_origin_line(self, round_: int) -> str:
         """The test phase's `{origin_line}` in round `round_`: the last
@@ -19571,8 +18894,8 @@ class RunLoop:
 
     def _bail(self, bail: Bailout) -> None:
         # `run_phase` is left at the stage the run stopped in — that is what
-        # `--resume` re-enters in `_run`, instead of replaying the phases →
-        # consult → test ladder from the top. The stop itself is on record
+        # `--resume` re-enters in `_run`, instead of replaying the ladder after
+        # the phases from the top. The stop itself is on record
         # in `bailouts` and in bailout.json.
         # bailout.json is unlinked on resume; the count lives here so the
         # close-out header can say how often the run stopped, and the details
@@ -19606,7 +18929,6 @@ class RunLoop:
             "reason": bail.reason,
             "phase": bail.phase,
             "details": bail.details,
-            "consult": bail.consult,
             "question": bail.question,
             "document": document,
             # slice-relative: the files the session attaches to the document

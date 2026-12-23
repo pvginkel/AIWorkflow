@@ -1,8 +1,8 @@
 # The run loop — the Markdown plan is the queue, the driver is its bookkeeper
 
 `${CLAUDE_PLUGIN_ROOT}/tools/run_loop.py` drives a slice end to end from one operator-legible
-phased plan (`<slice>/plan.md`). It owns the whole flow — every phase's dev round, the slice
-review, the completion consult, the test phase, the doc phase — and bails only on **errors** (exit 3) and **operator
+phased plan (`<slice>/plan.md`). It owns the whole flow — every phase's dev round, the full test
+run, the slice review, the test phase, the doc phase — and bails only on **errors** (exit 3) and **operator
 questions** (exit 4). The `/dev:run-slice` session that launches it is a stage of Pilot's
 ([pilot.md](pilot.md)): it waits on the run inside its turn, registers what the run asks and the
 close-out, carries the answers back, and never drives. What the loop records is [runner-state.md](runner-state.md); session mechanics and models
@@ -13,10 +13,10 @@ where every agent puts what the loop will not act on is [close-out.md](close-out
 while phase := next_unfinished_phase(plan.md):   # re-parsed every iteration, document order
     executor session → gate → merge → driver stamps ✅ DONE
 split step          → once: what is over the [refactor] bars gets a split phase per Target, loop again
-loop-tail gate sweep → driver runs lint+build+test per component; report rides the dispatches
+full test run       → driver runs lint+build+test per component until no red is left; a red goes to
+                      the test-fixer or becomes a red phase, loop again; then it stands
 slice review        → every phase no review read; funded findings become fix phases, loop again
-completion consult  → outstanding work? phases appended (rising bar), loop again
-origin taken        → with `[devlock] take_origin`: a moved origin into the slice's repos, swept again
+origin taken        → with `[devlock] take_origin`: a moved origin into the slice's repos, tested again
 test phase          → "read the slice-testing-strategy doc and execute"; findings gated the same
 doc phase           → "read the slice-doc-plan doc and execute"; diff-based, single writer
 ```
@@ -165,7 +165,7 @@ at the record.
 **The plan doc is writable by every agent in the loop — deliberately; this is load-bearing.**
 Executors append their done-record and edit later phases their work changes, and append the
 phase a flaky test older than the slice needs when it reached their fix round and their own phase
-cannot carry the fix ([code-writer.md](../agents/code-writer.md), rule 1); consult and test sessions
+cannot carry the fix ([code-writer.md](../agents/code-writer.md), rule 1); test sessions
 append phases; the operator edits at will. The driver's mechanical bookkeeping is what
 keeps the shared doc parseable:
 
@@ -175,10 +175,10 @@ keeps the shared doc parseable:
   `Target:` is **nudged back to the session that produced it** ("fix the plan doc" — the same
   resume mechanism as the verdict nudge), never treated as fatal while a session can fix it;
   broken with nobody to nudge, it is an operator question.
-- New phases appearing mid-run (the split step's, the slice review's fix phases, consult, test
-  findings, an executor's flaky-test phase, operator edits) are picked up on the next iteration —
-  the plan is re-parsed before every phase. Only a consult's or the test phase's append spends a
-  generation (the generation bar, § After the last phase).
+- New phases appearing mid-run (the split step's, the full test run's red phases, the slice
+  review's fix phases, test findings, an executor's flaky-test phase, operator edits) are picked up
+  on the next iteration — the plan is re-parsed before every phase. Only the test phase's append
+  spends a generation (the generation bar, § After the last phase).
 
 ## The per-phase round
 
@@ -275,7 +275,8 @@ review, not a cost. Then:
   migrations that reused revision ids origin's already had, and nothing said so until the test
   phase's push was rejected; now the collision is red at the phase that made it, or at the first
   phase start that brings origin's in.
-  A build breakage is caught deterministically by the loop-tail sweep and the doc gate. Green is
+  No phase gate runs a build: a breakage is caught deterministically by the full test run and the
+  doc gate. Green is
   recorded commit+log, and the merge re-gates a head it does not cover. A red gate is measured, goes to the test-fixer,
   and only what that hands back spawns an executor fix round (*A red gate is measured first*, below;
   cap 3 gate-fix rounds, then `gate_red` bails). A red while a service the pod runs was OOM-killed,
@@ -354,8 +355,8 @@ review, not a cost. Then:
   on the tree still stands for the test. The merge's re-gate selects as the phase's gate does, by
   files of its own; of the other gates the doc gate alone can select, by a switch of its own (§ The
   doc gate over a selection). The phase merges on a selection's green, which is no
-  green of the suite: it is never in `gate_greens`, so no later gate takes it, and the sweep runs
-  the suite. Over 22 of PilotApp's slices, 261 gate runs of both its suites, 23 minutes each under a
+  green of the suite: it is never in `gate_greens`, so no later gate takes it, and the full test run
+  runs the suite. Over 22 of PilotApp's slices, 261 gate runs of both its suites, 23 minutes each under a
   lock every environment shares, found eight real reds. The price is attribution: a red the
   selection missed shows at the sweep, not at the phase that made it (§ After the last phase).
 
@@ -422,7 +423,7 @@ review, not a cost. Then:
 
   **A red the re-gate passes that is red on the base too is older than the phase.** The round ends
   there: no fixer runs, the re-gate's green is the phase's gate, and the close-out report gets an
-  entry per suite, labelled as the sweep's unsettled flake is (*A `flake` is a `complete`*, below),
+  entry per suite, labelled as a red the full test run notes is (§ After the last phase),
   with a card request to make the suite deterministic, which names the failing tests where they were
   measured alone. A green on the base is the phase's red, a red the re-gate passed included: a red
   that passes once more is no measurement.
@@ -472,7 +473,7 @@ review, not a cost. Then:
   to a committed copy), so where nothing but docstrings, Markdown, comments and formatting
   changed, the suite of each component holding a changed docstring runs, and the others' greens
   are taken; whose a file is, the gate maps as it maps a phase's diff (*The gate covers what the
-  diff touches*, above). Slice 088's second sweep, over a consult's two re-wrapped docstrings in
+  diff touches*, above). Slice 088's second sweep, over two re-wrapped docstrings in
   the backend, ran every suite for 34 minutes.
 
   Each of these is still a change for every suite: a Python file added, deleted, changed in mode
@@ -565,18 +566,28 @@ review, not a cost. Then:
     nothing or cannot count. The step then runs at once and plans the whole run. `--dry-run`
     prints the split phases it would append, each with its `target=` line, so the start's push
     ask names their repos.
-- **The loop-tail gate sweep** — before any loop-tail dispatch, the driver itself runs
+- **The full test run** — the gate sweep, in the log and in `state.json`. Once the plan's phases
+  and the split phases have merged, the driver itself runs
   `kc project lint` + `build` + `test`, per component so every red is visible (component sets
   re-read at sweep time), across every repo
-  in `state.json`'s `bases` that carries a kc manifest (spec repo excluded). Full logs land in
-  `<slice>/sweeps/r<N>/`; the record is commit-stamped in `state.json` and reused whole only
-  while every swept HEAD is exactly the swept commit — any movement (a consult committing
-  mechanical residue, an appended phase merging) sweeps again, so the report a dispatch carries
-  always describes the tree that dispatch sees; that sweep takes, row by row, a green an
-  earlier gate recorded that stands on the row's tree (§ The per-phase round, *A green the driver
-  ran*). A command kc says ran nothing (exit 3, no statement
-  for that verb) is its own row, `nothing ran`: it neither reds the sweep nor holds the push,
-  and the green stance claims only the rows that ran. A sweep in which nothing ran at all is
+  in `state.json`'s `bases` that carries a kc manifest (spec repo excluded). In a project with
+  `[devlock] take_origin` it takes a moved origin first (*Origin before the lease*, below). Full
+  logs land in `<slice>/sweeps/r<N>/`, and the record is commit-stamped in `state.json`.
+
+  **A run that holds no red stands for the rest of the run**, whatever merges after it: a later
+  phase has its own gate, and the doc gate covers what changed since. While any commit had the
+  suites run whole again, they ran some five times a slice. It is made again only
+
+  - after something was done about a red in it: a swept HEAD moved, or a red phase it had appended
+    has merged (below);
+  - where the `gate` ruling that waived one of its rows was withdrawn;
+  - before the push, where the driver took origin's commits into a swept repo since, at a phase's
+    start or before the lease. No review waits for that one.
+
+  A run made again takes, row by row, a green an earlier gate recorded that stands on the row's
+  tree (§ The per-phase round, *A green the driver ran*). A command kc says ran nothing (exit 3, no
+  statement for that verb) is its own row, `nothing ran`: it neither reds the run nor holds the
+  push, and the green stance claims only the rows that ran. A run in which nothing ran at all is
   unverified, not green. Rows a `gate` or `accept` ruling covers are shown as waived or
   accepted and don't count as red (below). **A red `test` row is run once more, and what each run
   left is kept.** Right after each component's test command the driver copies the
@@ -591,20 +602,15 @@ review, not a cost. Then:
   `kc project test --project <c>` whole where that reproduced nothing (below), and keeps that run's
   files the same way. The row stays red either way and is marked `RED (reproduced)` or `RED (flaky: passed on re-run)` — a flaky row is reported, never dropped: one
   apparent flake was a real bug in a template's test setup. Lint, build and waived rows are not
-  rerun, and neither is a red that a container's death explains: its row names the container (§ Protocol invariants). The
-  completion consult and the test phase both receive
-  it as deterministic fact — green suites are not re-run by agents — under one principle, stated
-  in both dispatches with no special cases: **a branch whose gates are red is not pushed**. A
-  red sweep is the consult's to act on — append a fixing phase, or bail with the question — and
-  deliberately not driver-enforced. A red that is a flake or a test race — the tests' own
-  timing, order or shared state, not the product — owes no phase: where every red row is a
-  `test` row, none of them a container's death, the consult may answer `flake`, and the
-  test-fixer takes it (below). The incident this front-loads: a known-red docs build
-  "owed to the doc phase" was answered `complete`, pushed by the test phase, and failed
-  in CI — a spent test session and a failed build for a fact knowable at loop-tail entry. The
-  sweep runs before the devlock is taken, so its minute never extends the hold. In a
-  project with `[devlock] take_origin` it runs again there on an origin that moved (*Origin before
-  the lease*, below).
+  rerun, and neither is a red that a container's death explains: its row names the container (§ Protocol invariants).
+
+  The slice review and the test phase both receive the run as deterministic fact, with each repo
+  named whose base moved since, and agents do not run a green suite again. Neither is ever handed a
+  red to route, under one principle: **a branch whose gates are red is not pushed**. The incident
+  this front-loads: a known-red docs build "owed to the doc phase" was let through, pushed by the
+  test phase, and failed in CI — a spent test session and a failed build for a fact knowable once
+  the last phase had merged. The run is made before the devlock is taken, so it never extends the
+  hold.
 
   **A red row's rerun is its failing tests alone** (AIWF-314), as a red phase gate's measurement is
   (§ The per-phase round). Every `test` command of the sweep runs with `DEV_FAILED_TESTS`, the list
@@ -618,17 +624,16 @@ review, not a cost. Then:
   slice's first phase merged there, as a red gate's runs on the merge base: in a linked worktree set
   up and removed after (`<NNN>-sweep-base`), into `…_test_rerun_base.log`. Each test is placed by
   the two runs as the gate's are, `phase` here meaning the slice's work. The row's mark counts the
-  tests red again and those of each placement, the lines under it name them, and where every one is
-  older than the slice the stance says so. With no landing of the slice in that repo on record, or a
+  tests red again and those of each placement. With no landing of the slice in that repo on record, or a
   run there that measured nothing, nothing is placed and the tree's result stands: the whole suite
   never runs there. None of these runs is a green of the command.
 
   **Where none of the listed tests went red again, the whole suite runs again**, once, into
   `…_test_rerun.log` and with `DEV_FAILED_TESTS` as it first ran, and its outcome is the rerun's:
   green is the flaky mark, red `reproduced in the whole suite`. A test may pass alone and go red in the suite every
-  time, from what runs beside it, and a `flake` answer can end the run with the suite never green on
-  the tree, so a pass of the tests alone is never the rerun. It stays on the row beside it, each
-  test `suite_only`, and the mark and the lines say both. Nothing runs on the commit before the
+  time, from what runs beside it, and a red the driver notes (below) lets the run go on with the
+  suite never green on the tree, so a pass of the tests alone is never the rerun. It stays on the row beside it, each
+  test `suite_only`, and the mark says both. Nothing runs on the commit before the
   slice then. The whole suite runs again the same way where the run left no list, an empty one or
   one of more than 25 tests, and where the run of the list measured nothing, by the gate's own
   rules: it timed out, left no list, went red on none of its tests, or lost a tool or a container.
@@ -636,8 +641,8 @@ review, not a cost. Then:
   outcome, not a bail.
 
   A suite can go red again on another test than the first time: 5 of the 36 full re-gates counted
-  for the phase gate's measurement did. So where both whole runs left a list, the mark, the lines
-  under the row and the test-fixer's dispatch say which of the first run's tests were red again and
+  for the phase gate's measurement did. So where both whole runs left a list, the mark and the
+  test-fixer's dispatch say which of the first run's tests were red again and
   which are new in the rerun. Only a test red in both and green alone is said to pass alone and fail
   in the suite.
 
@@ -646,50 +651,86 @@ review, not a cost. Then:
   command, the tests it listed, the phase gates that had run that suite over a selection, its rerun's outcome, and what the test-fixer made of it (below). It is what the choice
   to select is judged by.
 
-  **In such a repo a red its rerun reproduced goes to the test-fixer before the consult**
-  (AIWF-318). The full suites run once there, at the sweep, so that is where a test that still pins
-  what the slice changed on purpose first goes red: seven of the eight real reds of those 22 slices,
-  for each of which the consult could only append a phase, about half an hour. In any other repo
-  every phase gate ran the whole suite, and nothing changes. One session per such row, in the row's
-  repo on the base branch the sweep ran on, one row after the other. A row whose rerun passed, timed
-  out or ran nothing, one a container's death explains, one a ruling covers, a lint or a build goes
-  to the consult as ever, and so does every red in a shared repo, whose tree holds other sessions'
-  work that taking a fixer's commit back would take too.
+- **A red full test run** — each red is routed by the driver's own rules, with no session asked
+  (`red_run.py`). A row a ruling covers is no red. Of the rest:
 
-  Its dispatch carries the command, the runs' logs, lists and copies, the tests the run listed, what
-  the driver's runs of those alone came to and how to run a list the same way (neither where no list
-  ran), that the phase gates ran a selection and which of them ran that suite, every merged phase's handover, the
+  | The red row | What the driver does |
+  |---|---|
+  | a `test` row, in a repo that is not shared | the test-fixer's round, whether the rerun reproduced the red or passed |
+  | a `lint` or a `build` row | a red phase on the row's component |
+  | a row in a shared repo | a red phase: a fixer's commit cannot be taken back out of a tree that holds other sessions' work. A suite the driver's own runs put before the slice is noted instead |
+  | a row a container's death explains | the run bails `service_oom_killed`; the resume makes the run again |
+  | a row that had its red phase | the operator's question |
+
+  **The test-fixer's round** is one session in the row's repo, on the base branch the run was on,
+  one row after the other, before any phase is appended: one round per suite per run. Mechanical
+  work goes there first: a test that still pins what the slice changed on purpose was seven of the
+  eight real reds of 22 PilotApp slices, for each of which a phase takes about half an hour. Its
+  dispatch carries the command, the runs' logs, lists and copies, the tests the run listed, what
+  the driver's runs of those alone came to and how to run a list the same way (neither where no
+  list ran), which phase gates ran a selection of that suite, every merged phase's handover, the
   range each phase landed in that repo (its Secret data and `Never print:` paths handled as the
-  phase gate's fixer's), and the commit before the slice. It says what each placement of the red
-  comes to: a test that still asserts what the slice changed on purpose is the fixer's to bring
-  along, on the plan line; a red no plan line asks for is the slice's bug and goes back as
-  `issues`; a red as often on the commit before the slice is older than it. The driver sweeps
-  after it, so it runs the failing tests and not the suite. Its verdict is held against its commits as a phase gate's fixer's
-  is (§ The per-phase round):
+  phase gate's fixer's), and the commit before the slice. The driver runs everything again after
+  it, so it runs the failing tests and not the suite. Its verdict adds two fields to the phase
+  gate's: `placed`, where its measurement put the red (`before_slice`, `in_slice` or `unplaced`),
+  and `target`, the Target the fix belongs in. It is held against its commits as a phase gate's
+  fixer's is (§ The per-phase round), and comes to one of these:
 
-  - `clean`, its fix committed: the loop goes round again, and since a swept HEAD moved the sweep
-    runs again, before the review and the consult. No phase, no generation.
-  - `issues`, or a `clean` that does not hold: what it committed is taken back, the log keeping the
-    tip, and the consult is dispatched as ever, the fixer's summary and its verdict's path under
-    the red row.
-  - `blocked`: the run bails `blocked` with its summary. What blocked it is outside the tree, so the
-    sweep's record is dropped and the resume sweeps again on the same commits, as it gates a phase
-    again. A suite still red there has its round then: a `blocked` round is not the suite's one.
+  - `clean`, its fix committed: the full run is made again. No phase, no generation.
+  - Not settled, and the slice's own: what it committed is taken back, and the red is a red phase's.
+  - Not settled, and older than the slice or placed nowhere: the red is **noted**. The close-out
+    report gets a defect entry with a `card:` proposal, one per suite, so it comes to the operator
+    as a card request. The row reads `RED …, noted (close-out <id>)` on that commit, the push is
+    not held, and no phase is appended. A later commit in that repo is a tree nobody judged: a red
+    there is routed again, and noted again under the same entry unless the driver's runs put it in
+    the slice.
+  - `blocked`: the run bails with its summary. What blocked it is outside the tree, so the record is
+    dropped and the resume makes the run again on the same commits; a suite still red there has its
+    round then. On a red that passed on its rerun a `blocked` stops nothing: the suite ran green
+    here, and its placement routes it.
 
-  **One such round per suite per run.** A suite red again after it, in the sweep on its own commit or
-  a later one, goes to the consult, told of the round. A `flake` answer's round (below) is counted
-  apart. A stop in the round is finished first by the resume, before a phase runs or anything
-  sweeps, since the fixer may have moved the HEAD its red was swept on: under the same number its
-  session is reattached or its verdict taken, and one already ruled on is not run again. A round
-  that runs out of time has its leftovers taken back before the run bails `timeout`, and the
-  resume's consult gets the red.
+  **Where a red belongs** is measured, never argued. The fixer's measurement of that very red
+  comes first. Where it placed nothing, the driver's own runs of the failing tests do: the slice's
+  where one test at least is, older where every one is. Then comes what the fixer found of the
+  suite in an earlier run. With none of these, a round that gave no verdict or a suite red again
+  after its fix, a red that reproduced is the slice's, so that none goes out unlooked at, and one
+  that passed again is noted. A pass is no measurement: PilotApp slice 038's P7 put a deadlock in
+  the database pool, red in 7 of 14 full runs after it and in none of 5 before, that was called a
+  flake under load and hidden by a raised timeout until someone counted the reds per phase, about
+  three hours of a 9.5-hour run; slice 039's product regression was called a flake on one pass and
+  went out with the branch. The code-writer and the test-fixer hold the same presumption, and the
+  test-fixer raises no timeout at all ([code-writer.md](../agents/code-writer.md) rule 7,
+  [test-fixer.md](../agents/test-fixer.md)).
+
+  **A red phase** is appended by the driver as a split phase is: on record first (`red_phases`),
+  then its section at the end of the plan's phases, committed in the spec repo. It spends no
+  generation. There is one per Target, `### P<n> — Resolve the full test run's red in <Target>`:
+  the Target the fixer's verdict names where the driver can resolve it, else the row's component.
+  Its body names each red command, what its runs left, the driver's measurement and the fixer's
+  hand-back. Its writer works failure-first, sees the red before it changes code, and keeps the
+  failing test as the regression test; where the red does not come it changes nothing and says what
+  it ran. The phase is gated and merged as any, the full run is made again, also where the phase
+  changed nothing, and the slice review reads the phase with the rest.
+
+  **One red phase per red row per run.** A row red again after its red phase stops the run with a
+  question (`red_question`, exit 4), one ask per row, that names the phase and the measurement. A
+  suite the driver's own runs by then put before the slice is noted instead. Its three courses:
+  - **fix once more**: the resume appends one further red phase, and red after that asks again;
+  - **go on**: the answer lands as a `- accept <target> <verb> — <why>` bullet under `## Driver
+    rulings`, which the bail's details give, and the row is accepted. An answer of go on with no
+    bullet written costs one phase, and the question comes back;
+  - **stop the slice**: the run stays stopped.
+
+  A stop in a fixer's round is finished first by the resume, before a phase runs or anything sweeps,
+  since the fixer may have moved the HEAD its red was on: under the same number its session is
+  reattached or its verdict taken, and one already ruled on is not run again. A round that runs out
+  of time has its leftovers taken back before the run bails `timeout`, and the resume routes the red.
 - **The slice review** (AIWF-290) — one fresh **code-reviewer** over every merged phase no review
-  has read: the whole slice, the first time, after the sweep and before the consult. It replaced
+  has read: the whole slice, the first time, after the full test run. It replaced
   a review of each phase before its merge: a phase is the gate, merge and rollback unit, and the
-  review reads the finished work once, as the reviewer of a pull request does. **The review
-  waits for the consult where the sweep is red**: a red no ruling covers goes to the consult
-  first (a fixing phase, `flake`, or its question), or to the test-fixer before it (above), and the
-  review runs once the sweep is not red, or once a `complete` stands on the plan as it is; a sweep
+  review reads the finished work once, as the reviewer of a pull request does. **It starts on a
+  full test run that holds no red** (above), and no round after the first has the suites run again:
+  round 2 and later start on the fix phases' own gates. A run
   where nothing ran is unverified, and the review is told so. Its dispatch carries:
   - **the diff, written by the driver**: one file per repo under `<slice>/review/diff_r<N>/`, a
     section per phase — `git diff --stat`, then the phase's own diff over the range it landed
@@ -709,9 +750,9 @@ review, not a cost. Then:
     ([runner-state.md](runner-state.md));
   - **what the run's own rounds committed on the base branches**, closing each repo's file as it
     closes the doc phase's (below, the same section and the same rule of credit): every commit
-    the completion consult, a test-agent round or the test-fixer on a sweep's red or flake
+    a test-agent round or the test-fixer on a red of the full test run
     reported before the review is dispatched and no earlier review was handed. No phase's range
-    carries them, and the test-fixer's on a sweep's red, which can change what an existing test
+    carries them, and the test-fixer's, which can change what an existing test
     asserts, is there before the first review. A repo with such commits and no phase's section
     gets its file for them. A commit a phase's range or its ledger carries is left to that
     section. The `Never print:` paths of every phase that landed in the repo are held out of the
@@ -722,9 +763,9 @@ review, not a cost. Then:
     same ones again. **Such commits start no review**: with no unread phase none runs. The doc
     phase's start logs one line that names those no review was handed, and nothing else is done
     for them;
-  - **the sweep's report as fact**, the gate paragraph the review used to get from each phase's
-    gate: green rows are not re-run; red rows were the consult's to route and are no finding; a
-    ledger clone the sweep did not run in is named unverified;
+  - **the full test run's report as fact**, the gate paragraph the review used to get from each
+    phase's gate: green rows are not re-run; a noted row is no finding; the repos whose base moved
+    since the run are named; a ledger clone the run did not cover is named unverified;
   - the plan, `verification.json`, the repos' conventions, and every phase's skills.
 
   The reviewer may split its reading across sub-agents
@@ -767,13 +808,13 @@ review, not a cost. Then:
   finding's `target` routes it; where the reviewed phases share one Target, every finding goes
   there. A funded finding whose Target matches none of the reviewed phases' gets the reviewer's
   session nudged once to name it, and still unmatched it is a verdict the driver cannot route:
-  the question. Then the tail runs again: the sweep (greens reused), and review round N+1 of the
-  cycle over the fix phases alone, the rest of the slice its context. Fix phases that changed
+  the question. Then comes review round N+1 of the
+  cycle, over the fix phases alone, the rest of the slice its context. Fix phases that changed
   nothing and refuted every finding they were funded for settle the cycle with no review.
 
-  **Work that lands after a cycle closed** — a consult's or the test phase's phases, an
+  **Work that lands after a cycle closed** — the test phase's phases, a red phase, an
   executor's flaky-test phase, an operator's edit — gets a cycle of its own at the next tail,
-  before the consult, from round 1; the cap of 3 rounds is per cycle. `state.json`'s `review`
+  from round 1, on that work's own gates; the cap of 3 rounds is per cycle. `state.json`'s `review`
   records which phases a review has read ([runner-state.md](runner-state.md)). The question
   names the findings and offers three courses:
   - **fix once more**: the ruling lands in the plan's rulings section, and the resume appends
@@ -791,76 +832,6 @@ review, not a cost. Then:
   the driver records them in the close-out report with their listing — the findings a round left
   unfunded while funding others among them, once the cycle closes. That entry's trigger and
   impact are `unknown`, so the wrap-up looks at it.
-- **Completion consult** — one fresh bare session: *"does the plan describe outstanding work?"*,
-  judged against both the plan and the repo. It appends phases (or answers `complete`) through
-  the generation bar below. It is also handed, as owed, every live close-out entry that may
-  describe what the push after it must not carry — an impact of `severe` in a repo the slice
-  touched or that names none, or an entry its author marked due before the push (`--due
-  push`) — because
-  nothing reads the report before that push. Where the push would carry what the entry
-  describes, the consult appends a phase that removes it or bails, as for a red sweep row; where
-  it would not, it says why in a note on the entry. The code-writer fixes such a thing in its
-  own phase ([its definition](../agents/code-writer.md)); this is the backstop for one entered
-  anyway. Where the project runs a test phase, the consult is handed as well, to fix before it,
-  every live entry its author marked due before the test phase (`--due test`), with the criteria
-  of this slice it names — because the test phase checks each criterion as worded and the
-  report is worked after it. Where the plan and its
-  rulings show the wording wrong, the consult rewords the criterion to what they require, no
-  further, commits and strikes the entry; where the wording is right and the slice falls short,
-  that is outstanding work; otherwise it notes why. An action among them is no criterion worded
-  wrong but a precondition the operator sets up for the test phase, and rides under its own
-  heading, with its check where it has one: the consult reads, changing nothing, whether it
-  holds now — a note on the entry where it does, which leaves it for the wrap-up to strike once
-  a criterion records it met ([the wrap-up's definition](../agents/wrap-up.md)), and `bail`
-  with the question where it does not, since the action is the operator's. Without a test phase
-  the entry stays with the wrap-up. **A `complete` is final on the plan it judged.** The driver records it in
-  `state.json` before anything else runs — with no test phase, once the verdict check (below)
-  has passed — and a resume that finds it, with the plan's phase ids
-  unchanged, dispatches no consult (PilotApp slice 008: a driver killed in the re-sweep after a
-  `complete` resumed into a full sweep and a third consult that answered the same). Where the
-  consult's session committed — the residue rider's comment fix — the driver sweeps again before
-  the test phase or, with none, before its push and the doc phase. Green, or nothing ran, goes
-  straight on with no new consult. Red goes to a fresh consult handed that red, as a red sweep
-  always does. No generation is spent either way. A phase appended since drops the record.
-  **A `flake` is a `complete` whose red rows are flaky.** It is offered only where every red row
-  is a `test` row, and the consult's summary, which names the failing tests and the race, is the
-  brief: PilotApp slice 027's consult found "a test race, not a product bug" and appended a phase
-  for it, two writer and review rounds and a second sweep, 72 minutes. **A red that
-  begins at a phase of the slice is that phase's bug until a measurement shows otherwise**:
-  the failing tests' red rate before that phase against after it, or a cause the failed run's
-  own files show. A re-run that passed, a pass on its own, or an entry or done-record that met
-  the failure before is none, and one a phase of the slice wrote dates where the red began; a
-  `flake`, or a red put down to load, names its evidence in the consult's summary. PilotApp
-  slice 038's P7 put a deadlock in the database pool that showed as ten-second timeouts, red in
-  7 of 14 full runs after it and in none of 5 before. Its writer re-ran to green and entered it
-  in the report, a consult answered "flake … under load", and the test-fixer raised a
-  template-owned timeout from 10 to 30 seconds, which hid it, until a third consult counted the
-  reds per phase and instrumented the pool: about three hours of a 9.5-hour run. The code-writer
-  and the test-fixer hold the same presumption, and the test-fixer raises no timeout at all
-  ([code-writer.md](../agents/code-writer.md) rule 7, [test-fixer.md](../agents/test-fixer.md)).
-  The driver dispatches the test-fixer on each such suite, in the repo and on the branch the
-  sweep ran on, inside the consult's step. The consult's summary is its brief and no
-  measurement: the dispatch names the commit the branch stood at before the slice's first phase
-  merged in that repo, and the fixer runs the failing tests on both trees before it edits,
-  the old one in a worktree of its own. Where the driver ran the row's failing tests alone, the
-  dispatch says what each came to and how to run a list the same way, and the tests it placed by the
-  commit before the slice are measured already. PilotApp slice 039's consult ruled a product regression
-  "a flake or a test race"; the fixer edited after 13 seconds of reading, raised one spec's
-  waits from 10 to 30 seconds, failed again, named the product side and handed back `issues`,
-  and its commit stayed on main. It commits only a fix that holds, and a hand-back that is not
-  `clean` leaves nothing committed. The re-sweep above runs on its commit. One
-  round per suite per run. **Its verdict's `placed` says where the measurement put the red, and
-  that routes a red it did not settle.** `in_slice` — red only on the slice's tree, or far more
-  often there — is the slice's own bug and no flake: the consult's answer is dropped, and the loop
-  hands a fresh completion consult the sweep with that row red, the measurement under it, and
-  `flake` not offered on that suite for the rest of the run. That consult appends the phase, as
-  for any red the product causes, and its `appended` spends a generation. Slice 039's regression,
-  which its fixer traced to the product, went to a card request that was never filed, and the
-  branch went out with the bug.
-  `before_slice`, `unplaced`, or a suite it already had becomes a defect entry in the close-out
-  report with a `card:` proposal, so it comes to the operator as a card request, and its row reads
-  `RED, an unsettled flake (close-out <id>)`: accepted on that commit only, the push not held, no
-  phase appended. A later commit in that repo is a tree nobody judged, and its red is a red.
 - **Test phase** — a fresh `test-agent` session told to read the project's slice-testing-strategy
   doc (`.aiworkflowrc`'s `test_phase.strategy`) and execute it. **The driver holds the devlock**
   for this phase (a `flock` on the inode `devlock.lease` names; it releases on crash): taken
@@ -893,11 +864,11 @@ review, not a cost. Then:
   the wait does nothing but poll. With `[devlock] take_origin = true` in `.aiworkflowrc`, in a
   project that names a lease, runs a test phase and pushes, the driver does both before it takes
   the lease:
-  - **Before the sweep**, it fetches every code repo the run works in and takes a moved origin into
+  - **Before a full test run, and once more before the lease**, it fetches every code repo the run works in and takes a moved origin into
     the base, every phase of the slice merged on it, as a fresh phase's start does (§ The per-phase
     round, *Fetch*): a rebase, or a merge in a shared repo. It runs `kc project setup` in each repo
-    that took one, since origin's commits may have changed what the repo installs. The sweep then
-    runs on the head that will be pushed.
+    that took one, since origin's commits may have changed what the repo installs. The full run is
+    then made on the head that will be pushed: again, where one stood already.
   - **While it waits for the lease**, it looks again: once the first attempt has found the lease
     taken, and every five minutes after that. An origin that moved is taken and swept before the
     polling goes on. A free lease is taken at once, and a flock has no queue, so a sweep in the wait
@@ -917,26 +888,23 @@ review, not a cost. Then:
   in a sentence per repo: the driver took origin at that commit and swept the result, so the rebase
   and the gate after it are owed only where origin has moved since; or the driver left it, and why,
   so both are the agent's. The procedure's own rebase under the lease is the backstop, for an origin
-  that moves after the last sweep. A red sweep on a taken head goes to the test agent, never back to
-  the consult, over a stop in the wait too. A findings re-entry, which kept the lease, takes nothing,
+  that moves after the last sweep. A red on a taken head is routed as any red of the full run is,
+  before the test phase starts; one found in the wait lets the lease go first. A findings re-entry, which kept the lease, takes nothing,
   nor does a resume that reattaches a test-agent session, whose work is in those trees.
 - **The phase is optional** (`test_phase.enabled = false`), as is the doc phase below and the
   devlock — see [project-contract.md](project-contract.md). A project with nothing deployed to
-  verify runs neither, and the loop ends when the completion consult answers `complete`. With the
-  phase off, the completion consult records the criteria's verdicts in its place: its prompt
-  says so, in that case only.
+  verify runs neither, and the loop ends with the slice review. With the phase off nothing rules
+  the criteria: the acceptance session will (the tail redesign, W5).
 - **The verdict check** — no slice lands with a criterion nobody ruled on. Before the push
   check and the doc phase, the driver reads `verification.json` and holds every criterion to a
   verdict: `pass` or `fail` with a rationale and at least one evidence entry, or `owed` with
   its `owed_after` and a rationale ([plan-template.md](plan-template.md)). It runs on the
-  answer that goes on: the test phase's `clean`, or its `findings` that appended no phase;
-  with no test phase, the completion consult's `complete`, its `flake`, or an `appended` that
-  left no phase, before the `complete` is recorded. A criterion without its verdict goes back
+  answer that goes on: the test phase's `clean`, or its `findings` that appended no phase. A criterion without its verdict goes back
   to that round's session once, named with what it lacks, under the role's own timeout, since
   recording a verdict can mean verifying the criterion. Still without one, or with no session
   to nudge, the run bails `unverified`, and the resume runs the round again. This check is of
   completeness, not of the outcome: a `fail` is a verdict. A resume past the check,
-  into the doc phase or onto a recorded `complete`, is not checked again.
+  into the doc phase, is not checked again.
 - **No clean test pass over a failed criterion** (AIWF-315). Right after the verdict check, a test
   round about to go on as clean with a criterion ruled `fail` is a contradiction the driver
   refuses: the criterion is a finding, or its verdict is wrong. PilotApp slice 094's round ruled
@@ -948,12 +916,11 @@ review, not a cost. Then:
   - an `action` or a `blocked`, for a failure outside the slice's work, stops the run as from a
     first answer;
   - a verdict it corrects lets the round go on, and so does a criterion reworded to a ruling in the
-    plan that already accepts what it failed on, as the completion consult rewords one.
+    plan that already accepts what it failed on, reworded to the ruling and no further.
 
   A criterion still `fail` with no phase, or no session to nudge, bails `unverified`. The
   run-slice session puts that to the operator as its diagnosis, their ruling lands in the plan,
-  and the resume runs the test phase again. An `owed` criterion is no failure. With no test phase
-  the completion consult's `fail` is not refused here: its prompt makes it outstanding work.
+  and the resume runs the test phase again. An `owed` criterion is no failure.
 - **The push check** — nothing in the driver pushes a code phase (`_run_phase` ff-merges into the
   base branch locally, primary repo and siblings alike), so pushing what the slice committed is
   the test phase's job **when there is one**. Before the doc phase the driver verifies it
@@ -993,7 +960,7 @@ review, not a cost. Then:
     whole repo is covered by any gate ruling in that repo, because its gate can't leave one
     component out.
   - An **`accept`** ruling turns one red sweep row (target plus verb) non-blocking. It is
-    rendered as accepted and drops out of the stances' red, and the doc gate honours it too. At
+    rendered as accepted and is no red to route, and the doc gate honours it too. At
     the per-phase gate it covers the lint alone, which is then not run, so a repo whose
     environment cannot run a lint stays gated on its tests. It never covers a phase gate's
     tests: a test gate the environment can't pass needs a `gate` ruling.
@@ -1001,7 +968,7 @@ review, not a cost. Then:
     Every target it doesn't name keeps its promotion operator-gated; a push needs no ruling,
     production included.
 
-  The sweep's red is worked out when a dispatch renders it, against the rulings as they stand
+  The full run's red is worked out each time it is read, against the rulings as they stand
   then, so a ruling added after the sweep ran still counts. The test phase's dispatch lists the
   gate rulings with their substitutes, whose results are its evidence. The driver never runs or
   polls a substitute: it is a name the driver passes on, and a phase branch isn't pushed at gate
@@ -1033,14 +1000,14 @@ review, not a cost. Then:
   outside its Target — the slice review's set, over the commit's parent to it, a commit a landed
   range already carries left to that range's section (AIWF-67: slice 057's two runbook
   corrections were on the doc branch and in no section), and, closing the file, one section
-  for the slice's own commits after its phases: each commit the completion consult, a
-  test-agent round (its sub-agents' commits among them) or the test-fixer on a sweep's red or flake
-  reported in its result file's `commits` (recorded in `base_dispatches` and `flakes`), headed
+  for the slice's own commits after its phases: each commit a
+  test-agent round (its sub-agents' commits among them) or the test-fixer on a red of the full test
+  run reported in its result file's `commits` (recorded in `base_dispatches`), headed
   by the commit and the role that made it, over the commit's parent to it (AIWF-260: PilotApp
-  slice 066's consult reworded a schema, a docstring and the OpenAPI cache, and the writer
+  slice 066's tail reworded a schema, a docstring and the OpenAPI cache, and the writer
   found it only by `git log`). A role is credited with the commits it reports and with no
   other, never by a range or a time window over the base (AIWF-285): in the spec tree other
-  sessions commit to, PilotApp slice 072's consult and test round were credited with two Pilot
+  sessions commit to, PilotApp slice 072's own rounds were credited with two Pilot
   tasks' design-record commits, and slice 069's test round rebased the base, which broke its
   range and left the renumbered migrations and two fixes it made in no section. A reported
   commit a later rebase rewrote is still credited, its diff the change that shipped; a commit
@@ -1154,23 +1121,22 @@ review, not a cost. Then:
 **The generation bar** terminates the append loop: the first follow-up generation appends only
 work the plan *owes* and no phase delivered — a requirement, ruling or acceptance criterion left
 undelivered; a touch-up the slice ships without is a close-out entry (one operator word), not a
-phase (an executor round, a review of its work and the consult the generation forces) — the second
+phase (an executor round, a review of its work and another test phase) — the second
 appends blocking work only, a third pending generation bails to the operator. Advisory leftovers
 go in the close-out report as they are found. One rider holds at every generation: mechanical
 residue — comment or formatting fixes with no behaviour change, in files the slice's diff already
-touched — is neither reported nor appended; the finder fixes it in place and commits, and the
-driver's sweep re-runs on any commit it has not seen, which gates the fix before the loop closes
-but never before a push the test phase's own procedure doc orders. Residue a reviewer already
-entered in the report is fixed the same way: the consult fixes it and strikes the entry as
-resolved by its commit.
+touched — is neither reported nor appended; the finder fixes it in place, runs what the edit
+touches and commits, since the full test run does not run again for that commit and a push the
+test phase's own procedure doc orders may carry it.
 
 **Close-out.** Nothing from a run is carded per finding: everything an agent noticed but the
 loop did not act on is in the slice's close-out report — who writes what there is
 [close-out.md](close-out.md). The driver's own part is deterministic: it creates the report at
 run start when planning left none, names the report and `close_out.py` (the only way to write to
 it) in every dispatch, with the labels each kind carries and the arguments of `append`, `note`
-and `strike` — and, to the code-reviewer and the consult, `relabel`, for an entry whose labels
-they can show wrong — enters refuted findings, the findings a slice review leaves unresolved,
+and `strike` — and, to the code-reviewer, `relabel`, for an entry whose labels
+it can show wrong — enters refuted findings, the findings a slice review leaves unresolved, a red
+the full test run noted,
 a finding the split phases left over its bar, and every stop of the run (written by the resume
 that follows the stop, from `state.json`'s `bailouts`, at that resume's first dispatch), dispatches the wrap-up, and renders the report — before the doc
 phase, after the wrap-up and after the fixes pass, whenever the run stops, and when it completes,
@@ -1324,9 +1290,9 @@ operator, 2026-11-20); codes never change, since the debrief and the labeller re
 | Name | Kind | Codes and labels | Active from, until the next step starts |
 |---|---|---|---|
 | `code` | `code-writer` | `P3.code` "P3 · \<title\>", `P3.code-2` "P3 · code 2" | a code-writer round's dispatch (the first, a fix phase's, a gate fix), through the gate and the merge after it |
-| `sweep` | `sweep` | `sweep` "Gate sweep", `sweep-2` "Gate sweep 2" | a loop-tail sweep that runs, to its record, and again through the test-fixer's rounds on its reds, where one takes them before the consult; the first is listed from the start, and one the run passes over, its record reused, is finished unrun |
-| `review` | `review` | `review` "Slice review", `review-2` "Slice review 2" | a slice review's dispatch, through the driver's funding rule and the fix phases it appends; the first is listed from the start, taken off the list while a red sweep holds it back, and finished unrun where the run passes over it. A run before 0.10.145 reviewed each phase: `P3.review` "P3 · review" |
-| `consult` | `consult` | `consult` "Completion consult", `consult-2` "Completion consult 2" | the completion consult's dispatch, to its answer — with no test phase, through the verdict check — or after a `flake` through the test-fixer's rounds; the first is listed from the start, and one a resume finds answered is finished unrun |
+| `sweep` | `sweep` | `sweep` "Gate sweep", `sweep-2` "Gate sweep 2" | a full test run that is made, to its record, and again through the test-fixer's rounds on its reds; the first is listed from the start, and one the run passes over, its record reused, is finished unrun |
+| `review` | `review` | `review` "Slice review", `review-2` "Slice review 2" | a slice review's dispatch, through the driver's funding rule and the fix phases it appends; the first is listed from the start, and finished unrun where the run passes over it. A run before 0.10.145 reviewed each phase: `P3.review` "P3 · review" |
+| `consult` | `consult` | `consult` "Completion consult" | nothing any more: the session that ruled on outstanding work after the phases, retired with the tail redesign. The name and the kind stay for the runs that had one |
 | `test` | `test` | `test` "Test phase", `test-2` "Test phase 2" | a test round's dispatch, to its verdict and the verdict and push checks after it |
 | `docs` | `docs` | `docs` "Doc phase" | the doc-writer's dispatch |
 | `wrap-up` | `wrap-up` | `wrap-up` "Wrap-up" | the wrap-up, then the doc gate and its nudges, the landing and the other repos' pushes, to the ladder's end |
@@ -1334,19 +1300,18 @@ operator, 2026-11-20); codes never change, since the debrief and the labeller re
 | `fixes` | `fixes` | `fixes` "Fixes", "Fixes · 2 landed, 1 carded" once done | the fixes pass, after the close-out is answered: its dispatch, gate, landing and record; on the continuation's list (§ The fixes pass) |
 
 The round is the one the run counts: the phase's code-writer rounds, the sweep runs, the slice
-reviews, the completion consults answered, the test rounds. A reattached round keeps its number and
+reviews, the test rounds. A reattached round keeps its number and
 so its step.
 
 At the start, on disk before the start is reported, so that the first `wait` finds it, the whole
-known list goes in `pending`: each phase's `code` in the plan's order, then the completion
-check's first `sweep`, the first slice `review` and the first `consult`, which every run takes,
-then `test` and
+known list goes in `pending`: each phase's `code` in the plan's order, then the first `sweep` and
+the first slice `review`, which every run takes, then `test` and
 `docs` where the project runs those phases, then `wrap-up`. A resume keeps the list it finds, and
 one whose state has none, a run started before 0.10.29, seeds it from where the run stands: each
-phase already `✅ DONE` as `done`, the sweep, the review and the consult `done` behind a run that
+phase already `✅ DONE` as `done`, the sweep and the review `done` behind a run that
 took one or is past them, the steps of the stages behind it `done`, and the wrap-up `active` from the doc
-gate on. A list from before 0.10.91, with no sweep or consult in it, is kept as it is, and gains
-them as steps that start. A phase the plan gains, a split phase, a fix phase, a consult's, the
+gate on. A list from before 0.10.91, with no sweep in it, is kept as it is, and gains
+one as a step that starts. A phase the plan gains, a split phase, a red phase, a fix phase, the
 test phase's or the operator's, has its step added `pending` at the next parse, before the first pending step
 of a later phase or of the run's tail, the first sweep's now among them. A step that starts goes
 in before the first pending step, or is the pending one of its code, so the list reads in the
@@ -1354,9 +1319,8 @@ order the run went, and starting it marks the step before it `done`. A merged ph
 all `done`, and so is a run's every step at exit 0.
 
 **A step the run passes over** is finished unrun, `done` with no duration, never left `pending`
-on a run that went past it: the sweep, the review and the consult once the completion check is
-behind the run, the consult already answered on the plan as it stands, a sweep whose record still describes
-the tree, a resume into the test phase; and the wrap-up that a run with no doc phase and nothing
+on a run that went past it: the sweep and the review once the run is past both, over a sweep on
+record that stands or on a resume into the test phase; and the wrap-up that a run with no doc phase and nothing
 waiting passes over, which the run reached. A step of a run that stops before it stays `pending`.
 
 **The launch's list.** A fresh `run --detach` publishes the seeded list, every step `pending`,
@@ -1387,7 +1351,7 @@ that fails is a line in `log.txt` and never fails the launch.
 
 What fits no name is folded into the step it happens in, never given a step of its own: the gate,
 the merge and a rebase onto a moved base into the code round before it; the test-fixer that takes a
-sweep's red before the consult into that sweep; the review's funding
+sweep's red into that sweep; the review's funding
 rule and its fix phases' append into the review; the doc gate and the landing into the
 wrap-up. The run's start
 (preflight, the tool and service checks, the setup) and the driver's push where there is no test
@@ -1395,7 +1359,7 @@ phase are in no step.
 
 **The conversations.** A step carries the sessions that did its work, each added to the active
 step the moment the loop notes the session, from the round's start: the writer's, the
-reviewer's, a gate-fix's, the consult's, the test agent's, the doc writer's, the wrap-up's and the
+reviewer's, a gate-fix's, the test agent's, the doc writer's, the wrap-up's and the
 test-fixer's, a sub-agent's work being its session's. A sweep spawns no session, so its step names
 only those of the test-fixers on its reds.
 They are kept as noted and sent clipped as pilot.md § The progress says.
@@ -1426,10 +1390,8 @@ in `log.txt`.
 **A repeat round's why.** The step that opens a round past the first carries `why`, one line of
 at most 120 characters saying what the round before left unsettled, cut with an ellipsis past
 that. A round opens at its first step: a phase's at its `code` step, the slice review's at its
-`review`, the completion check's at its `sweep` or, where the sweep's record still describes the
-tree, at its `consult`, the test phase's at `test`. A step that follows another inside its round
-— the consult after its sweep — carries none, nor does a round dispatched again under its
-number. The run keeps the why in `state.json`'s `why_next` from the moment the round before ends
+`review`, the full test run's at its `sweep`, the test phase's at `test`. A round dispatched again
+under its number carries none. The run keeps the why in `state.json`'s `why_next` from the moment the round before ends
 unsettled until the step takes it off as it starts ([runner-state.md](runner-state.md) §
 state.json), so that a halt or a resume in between loses none; a stop in between puts its own line
 in its place (the table's last row), the last line set standing. Whose words the why is:
@@ -1439,15 +1401,13 @@ in its place (the table's last row), the last line set standing. Whose words the
 | A slice review's blocking findings, its round 1 fix phases automatic (on the next review) | the findings' own one-line summaries, in the review's order, joined by `;`; with none listed, "The reviewer found blocking issues" (or "critical problems") |
 | Fix phases funded for some of a review's findings, from round 2 on (on the next review) | the funded findings' summaries, as above |
 | A red phase gate | "The gate went red: " and the commands that went red |
-| The completion consult's `appended` | the consult's `why`; without one, "The completion consult appended P9, P10" |
-| The test-fixer's `clean` on a sweep's red, before any consult | "The test-fixer committed in " and the repos, then " on gate sweep 1's red, so the sweep runs again" |
-| The completion consult's `complete` or `flake` with a commit, so the sweep runs again | the consult's `why`; without one, which of the consult and the test-fixer committed, and where |
-| The test-fixer placing a `flake`'s red in the slice, so a fresh consult is handed it | "The test-fixer measured " and the suites, then " red in this slice's work, not a flake" |
-| The test phase's `findings` | the test agent's `why`, on both the completion check's next round and the next test round; without one, "The test phase appended P9" |
-| A sweep run again with nothing above | the repos that moved since the recorded sweep, or the gate ruling withdrawn |
+| The test-fixer's `clean` on a sweep's red | "The test-fixer committed in " and the repos, then " on gate sweep 1's red, so the sweep runs again" |
+| Red phases appended for a sweep's red (on the next sweep) | "Follows P9, for gate sweep 1's red: " and the red rows |
+| The test phase's `findings` | the test agent's `why`, on the next test round; without one, "The test phase appended P9" |
+| A sweep run again with nothing above | the repos origin was taken in since the recorded sweep, those that moved, or the gate ruling withdrawn |
 | A stop the resume follows | an operator question: "Follows the operator's answer to the question the run stopped on"; a run's action: "Follows what was pasted back on the action the run stopped on"; a timeout: "The round before ran out of time: " and what ran out; any other: "Resumed after the run stopped: " and its reason |
 
-The consult's verdict and the test agent's carry `why` for this; the reviewer's findings carry
+The test agent's verdict carries `why` for this; the reviewer's findings carry
 their summaries already. The doc phase, the wrap-up and the fixes pass have one step each, and so no why.
 
 ## Protocol invariants
@@ -1459,7 +1419,7 @@ ended without one routinely writes it while committing on the commit nudge (slic
 committed its code, its done-record and a valid verdict there; the driver's earlier `blocked`
 ruling stood, bailed the run, and `--resume` spent a fresh executor round on finished work).
 Only after both nudges does a missing verdict count `blocked`, and a tree still dirty bails —
-save for the test-fixer on a phase gate's red, or on a sweep's before the consult, whose miss is
+save for the test-fixer on a phase gate's red or the full test run's, whose miss is
 `issues` and whose leftovers the driver takes back (§ The per-phase round), and the wrap-up, whose
 miss is a soft failure. A nudge whose answer is the harness's synthetic no-op — no response, or "No response requested." —
 never reached the model: the session's last turn ended with a background task whose completion
@@ -1487,8 +1447,7 @@ create-headless --agent` does not validate names).
 halt or the project's pause holds ([pilot.md](pilot.md) § The nudge and the halt). The run loop
 looks for it at its safe points, where nothing is in flight: each iteration of the phase loop;
 every dispatch, once the round's number is drawn and its in-flight record written, so the resume
-dispatches it fresh under that number, as after an interrupt there; every consult, before its
-number is drawn, since a consult never reattaches; every push; every take of origin before the test
+dispatches it fresh under that number, as after an interrupt there; every push; every take of origin before the test
 phase (`[devlock] take_origin`); every poll of the devlock wait; and every minute of the
 session-limit sleep, which then ends early and leaves the redispatch's check to stop the run. A
 running role's turn, a running gate and a push in flight finish first. So does the work of the
@@ -1566,6 +1525,8 @@ into the slice's `asks/<n>-<slug>.md` through `asks.py` before it exits, and nam
 ([pilot.md](pilot.md) § The documents): a writer's question as a decision where its verdict gives
 `options` (and the `recommend`), a question otherwise, its options said in the body where
 `asks.py` refuses them; a role's `action` as an `action`, what to paste back closing its body;
+the driver's own question on a review and on a red its phase did not settle as a decision with
+its courses;
 a plan problem and an exhausted generation as a decision with the
 driver's proposal; a missing tool container or service as an `action` with the details' fix; the
 pre-run actions as above. The document carries `run --step`'s plan task as its `step`. One that
@@ -1649,8 +1610,8 @@ command began, and reads the command's own output for cexec's line.
   out, with the kill as the reason.
 - **In the loop-tail sweep** the row stays red, is not re-run — the same tree meets the same
   limit — and reads `RED: <name> OOMKilled at <limit>` or `RED: <tool> tool container lost
-  mid-run`. The completion consult and the test phase are told that it is no test failure and
-  that the memory is the operator's. `flake` is not offered. A kill during a red row's rerun of its
+  mid-run`. The run bails `service_oom_killed` on it as a gate does, with no fixer and no red phase,
+  and drops the sweep's record, so that the resume runs the suites again. A kill during a red row's rerun of its
   failing tests alone makes that run no measurement, and the whole suite runs again.
 - **On the merge base**, in a red gate's measurement, a kill makes that run no measurement
   (`oom_killed`) rather than a bail. On the tree, a run of the failing tests alone bails as the gate
@@ -1662,8 +1623,8 @@ differently in each driver and language, and the call is one kc read. Where kc d
 a warning is logged and only cexec's line counts. PilotApp slice 036's postgres was killed at its
 512Mi limit during 4 of P2's 5 gate runs. The writer spent 46 to 96 minutes treating the dropped
 connection as a regression, and P4's gate died 4 times in 5 before it bailed after 77 minutes.
-Seven kills cost about 3 hours (AIWF-139). PilotApp slice 066's sweep handed the completion
-consult `frontend test → RED (reproduced)` when the modern-app tool container had died at its
+Seven kills cost about 3 hours (AIWF-139). PilotApp slice 066's sweep reported
+`frontend test → RED (reproduced)` when the modern-app tool container had died at its
 8Gi limit and no test had failed (AIWF-259).
 
 **The loop sets up its Target repos before the first dispatch.** At startup, fresh or `--resume`,

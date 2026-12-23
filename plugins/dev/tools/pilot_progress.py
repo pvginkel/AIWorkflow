@@ -268,15 +268,6 @@ def taken(steps: list[dict], code: str) -> bool:
                for s in steps)
 
 
-def follows(steps: list[dict], kind: str, phase: str | None = None) -> bool:
-    """Whether the step started last — the last on the list not pending,
-    as `start` keeps it — is one named `kind` (of phase `phase`)."""
-    last = next((s for s in reversed(steps) if s.get("state") != PENDING),
-                None)
-    match = _CODE_RE.match((last or {}).get("code") or "")
-    return bool(match) and match.group(1) == phase and match.group(2) == kind
-
-
 # -- the clock -----------------------------------------------------------------
 
 def _moment(at) -> datetime | None:

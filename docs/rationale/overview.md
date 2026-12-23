@@ -13,7 +13,9 @@ origin is [`principles.md`](principles.md), and the numbers behind every claim a
 Since the 0.10 line (2026-10-30), Pilot, the project manager, runs planning and the run as
 stages: each is a work item whose session puts every ask into a document the operator answers
 in the app. The pipeline and the touch points below are that shape; the slice walked end to end
-ran on 0.9.12, before it, and the loops it shows are the same today.
+ran on 0.9.12, before it, when a completion consult still ruled on what the phases had left. The
+tail redesign retired it (2026-12-23): the driver routes a red by rule, and the review and the
+test phase read the plan and its criteria.
 
 ## The problem
 
@@ -67,8 +69,9 @@ tracker cards ──► /dev:triage, in chat ──► slice.md
                                               ▼
                   Pilot work item: /dev:run-slice (run_loop.py)
                   per phase: fetch → branch → code-writer → gate → ff-merge → ✅ DONE;
-                  then: gate sweep → slice review (its fixes appended as phases) →
-                  completion consult → test phase → push check → doc phase → wrap-up →
+                  then: full test run (a red to the test-fixer, or appended as a phase) →
+                  slice review (its fixes appended as phases) →
+                  test phase → push check → doc phase → wrap-up →
                   close-out.md
                                               │
                                               ▼
@@ -84,7 +87,7 @@ the answers back, and the stage carries on.
 |---|---|---|---|---|
 | **Triage** (`/dev:triage`) | The interactive session as intake clerk; the operator rules | Tracker cards, findings docs, chat | A verbatim raw dump under `handovers/` (the archive `slice.md` quotes from); one `slice.md` per surviving subject under `slices/backlog/`, with `needs:` where it must follow other slices | Once, on one chat message — the numbered questions first, each with its recommendation, then a line per slice; no item is ever closed by machine judgment alone |
 | **Plan** (`/dev:plan-slice`, a Pilot work item) | The stage's session coordinates and keeps its context small; the `plan-preparer` grounds the slice and writes the requirements asks; `plan_loop.py` runs one plan-writer pass and one plan-reviewer pass | `slice.md` and the cards routed to it — read by the preparer, the last time anything reads them | `grounding.md`; `plan.md` (header with the rulings in the operator's words, then the writer's phases); `verification.json`; the close-out store (created here); the asks' documents | The requirements asks; writer questions; a review with blocking or operator-decidable findings (exit 4) — each a document in Pilot; never auto-starts the run |
-| **Run** (`/dev:run-slice`, a Pilot work item) | `run_loop.py` drives; fresh code-writer, code-reviewer, consult, test-agent, doc-writer and wrap-up sessions per job; the stage's session waits on the loop inside its turn and never drives | `plan.md` (re-parsed before every phase), `verification.json`, the target repo | Phase branches merged into the base, done-records in `plan.md`, `✅ DONE` stamps, `state.json` history, review files, close-out entries, pushes (test phase; the doc landing), `close-out.md` at the end | An executor's `question`, a generation-bar exhaustion, an action owed before the run, a broken plan nobody can fix (exit 4) — each a document in Pilot; an error (exit 3) goes to a diagnosis sub-agent first |
+| **Run** (`/dev:run-slice`, a Pilot work item) | `run_loop.py` drives; fresh code-writer, code-reviewer, test-fixer, test-agent, doc-writer and wrap-up sessions per job; the stage's session waits on the loop inside its turn and never drives | `plan.md` (re-parsed before every phase), `verification.json`, the target repo | Phase branches merged into the base, done-records in `plan.md`, `✅ DONE` stamps, `state.json` history, review files, close-out entries, pushes (test phase; the doc landing), `close-out.md` at the end | An executor's `question`, a review's finding or a red the loop does not settle on its own, a generation-bar exhaustion, an action owed before the run, a broken plan nobody can fix (exit 4) — each a document in Pilot; an error (exit 3) goes to a diagnosis sub-agent first |
 | **Close out** (the run's continuation) | The operator answers in Pilot; the run's session reads the answers back and carries them out | `close-out.md` as Pilot wrote it back | Tracker cards parented to the ticket, folds into an unplanned slice, fixes, strikes; `close-out-record.md`; the slice card to done | Every answer is the operator's own words, quoted verbatim; an answer Pilot gave is marked as Pilot's |
 
 Two things the table hides. First, **every stage is a preflight away from portable**: each skill

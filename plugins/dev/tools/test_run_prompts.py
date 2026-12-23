@@ -23,19 +23,26 @@ def test_it_is_a_leaf():
     assert imported <= set(sys.stdlib_module_names), imported
 
 
+def taken_from_here():
+    """Every name a module of the plugin's imports from here: the driver, and
+    a step in a module of its own (red_run.py)."""
+    return {a.name for path in TOOLS.glob("*.py")
+            if not path.name.startswith("test_")
+            for n in ast.parse(path.read_text()).body
+            if isinstance(n, ast.ImportFrom) and n.module == "run_prompts"
+            for a in n.names}
+
+
 def test_no_text_is_left_behind():
-    """Every name defined here is one run_loop imports or another here reads:
-    the linter flags an import the driver stopped using, and nothing flags
-    the text behind it."""
+    """Every name defined here is one a module takes or another here reads:
+    the linter flags an import a module stopped using, and nothing flags the
+    text behind it."""
     defined = {t.id for n in TREE.body if isinstance(n, ast.Assign)
                for t in n.targets if isinstance(t, ast.Name)}
     defined |= {n.name for n in TREE.body if isinstance(n, ast.FunctionDef)}
     read = {n.id for n in ast.walk(TREE)
             if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
-    driver = ast.parse((TOOLS / "run_loop.py").read_text())
-    read |= {a.name for n in driver.body
-             if isinstance(n, ast.ImportFrom) and n.module == "run_prompts"
-             for a in n.names}
+    read |= taken_from_here()
     assert defined <= read, sorted(defined - read)
 
 

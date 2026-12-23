@@ -31,7 +31,7 @@ tool's own parser (`close_out.verb_usage`), so no `--help` turn or refused call 
 files by hand.
 
 **The write model.** Until the report is rendered at the run's end, the store is open to
-everyone with the pen — an entry's appender, the reviewers, the consults, the wrap-up: `amend`
+everyone with the pen — an entry's appender, the reviewers, the wrap-up: `amend`
 corrects any live entry, each field given replacing its own and checked as `append` checks it,
 `relabel` its labels, `propose` its proposal, and nothing is taken back — what was written wrong
 is written again. So are a strike, what `rule --did` recorded and a criterion `settle` gave
@@ -222,10 +222,10 @@ comes to the operator as a card request ([below](#the-routes)).
 
 **What must land first.** An entry whose fix must not wait for the run's end says what it must
 land before (`--due`): the phase's merge, the test phase, the push, or the report's close. The
-run loop hands the completion consult every live entry due before the push or the test phase
-([run-loop.md](run-loop.md) § After the last phase) — an action due before the test phase as a
-precondition of it, which the consult reads and notes and the wrap-up strikes once a criterion
-records its purpose met ([below](#the-wrap-up)). An action whose being done shows in the
+tool picks the live entries due before the push and before the test phase (`owed_before_push`,
+`owed_before_test`); the wrap-up is to be handed them (the tail redesign, W3), and since the
+completion consult went no session is. An action due before the test phase is a precondition of
+it, which the wrap-up strikes once a criterion records its purpose met ([below](#the-wrap-up)). An action whose being done shows in the
 tree or the pod says so as a fact (`--check`, repeated for each): `env <NAME>` set in the pod
 that runs the slice, `file <repo>:<path>` present, `origin <repo> <branch>:<path> contains
 <text>` after a fetch, `slice <NNN> completed` — never a commit, which a push can rebase, nor an
@@ -373,8 +373,8 @@ from one line; and the record — the run's events, then every entry struck, wit
 which keeps the route of an entry the table closed when the report's close struck it.
 
 `close_out.py show <id>` prints an entry in full — its restatement, its author's body, every
-note, its fields, labels, marks and ruling — and is how the wrap-up, the continuation, a consult
-and a clarification read one, which is why the dispatch line names it beside `list`;
+note, its fields, labels, marks and ruling — and is how the wrap-up, the continuation and a
+clarification read one, which is why the dispatch line names it beside `list`;
 `show <id> --card` prints the card an agreed card request files.
 `close_out.py list` is the view an agent takes before it appends: ids, headlines and
 Consequence lines, without the bodies.
@@ -408,19 +408,11 @@ invariants).
   fix — the fix label asks for it; "describe the problem, never the fix" governs review files, not
   the report. The same `note` as the writer's, on an entry the slice's diff resolved that no
   writer noted.
-- **consults** — sub-bar findings. The **completion consult reconciles the report**,
-  and only through `close_out.py strike` and `note`: it strikes an entry it absorbed into an
-  appended phase (the reason names the phase and commit), duplicates it is sure of, and what a
-  later phase resolved (the reason names the commit and what was re-run); anything else it has
-  to say about an entry is a `note`. It edits nobody's text. It is the one reader of the report
-  before the slice's push, and is handed what is due before it ([run-loop.md](run-loop.md)
-  § After the last phase).
 - **test-agent** — below-bar findings; live-check events — what its pass met that an uneventful
   one would not have, never the record of a round that passed.
 - **doc-writer** — doc debt, every claim it could not verify among it; a strike on an entry its
   own commit resolved whole (the reason names the commit), a `note` on one it resolved in part,
-  which stays live — the doc phase runs after the last consult, and what it fixed would
-  otherwise reach the operator as open work.
+  which stays live — what it fixed would otherwise reach the operator as open work.
 - **the driver and the plan loop** — deterministic entries only, and no labels of their own
   choosing: the tool labels what a loop enters, an action as an action and an event as one that
   describes no problem, unless its `Consequence:` says otherwise — then its trigger and impact are
@@ -430,8 +422,9 @@ invariants).
   resume that follows it) each become an event, as does each `## Driver rulings` bullet, once, the
   first time it takes effect ([run-loop.md](run-loop.md)), and a scratch clone the driver left for a
   `github:` Target. Two are defects, each a suite's, with labels the driver fixes and a `card:`
-  proposal: a sweep's red the test-fixer did not settle, and a phase gate's red older than the
-  phase ([run-loop.md](run-loop.md) § The per-phase round). One is a decision, with labels the
+  proposal: a red of the full test run the driver noted, older than the slice or placed nowhere
+  ([run-loop.md](run-loop.md) § After the last phase), and a phase gate's red older than the
+  phase (§ The per-phase round there). One is a decision, with labels the
   driver fixes, its two options and the one it recommends: a file the run's split phases left
   over the project's line limit, excluded from the table or split ([run-loop.md](run-loop.md)
   § After the last phase). **Each loop renders when it stops, for
@@ -451,10 +444,11 @@ invariants).
 entry, a note, a correction of what is wrong in one — and never do the work an entry describes:
 otherwise the report becomes a new source of scope bleed, a writer "fixing while here" what an
 earlier
-phase reported. Reconcile is the completion consult's; render is the loops'; fixing what the
-table sends it is the wrap-up's, and only that; ruling is the operator's. A strike is for
-whoever resolved the entry — the consult for what a phase resolved, the doc-writer for what its
-own commit did — and records work that was the striker's to do anyway; it never licenses the
+phase reported. Render is the loops'; fixing what the
+table sends it is the wrap-up's, and only that; ruling is the operator's. Reconciling — striking
+what a later phase resolved, and duplicates — is to be the wrap-up's (the tail redesign, W3); it
+was the completion consult's, and nobody does it in between. A strike is for
+whoever resolved the entry — the doc-writer for what its own commit did — and records work that was the striker's to do anyway; it never licenses the
 work.
 
 ## The wrap-up
@@ -535,8 +529,8 @@ the CLI enforces). Four rules are the store's own:
   `close_out.py note <close-out.md> <id>`: a dated paragraph under that entry, never a new
   entry. Everything about B1 is under B1, in the record; what the operator reads in B1's section
   is the wrap-up's to bring up to date (`restate`).
-- **In doubt, add it.** Nobody pre-dedups: every agent runs `list` before it writes, the
-  completion consult strikes duplicates it is sure of, the operator merges the rest by reading.
+- **In doubt, add it.** Nobody pre-dedups: every agent runs `list` before it writes, and the
+  operator merges what is left by reading.
 
 ## The continuation
 
@@ -610,8 +604,7 @@ question back answered.
 
 1. The plan loop creates the store at its first dispatch; planning agents append; the loop
    seeds the actions the plan already owes at its exit 0, and renders.
-2. The run loop creates it if planning did not, appends throughout; the completion consult
-   reconciles; the wrap-up works on what the table gave it, after the doc-writer and before the
+2. The run loop creates it if planning did not, appends throughout; the wrap-up works on what the table gave it, after the doc-writer and before the
    render the run completes with — in a project with no doc phase the ladder starts at it — so
    the close-out a run registers always comes after it, and an entry it did not reach, its
    session left out, renders as that. The driver renders before the doc phase, after the

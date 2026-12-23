@@ -131,8 +131,9 @@ preparer, with no phase yet; planned or running; or not created yet)
 against the two tables of the contract (§ The routes) — the
 policy is the operator's and lives here only. So do the run loop's triggers
 for what is owed before the push (`owed_before_push()`) and before the test
-phase (`owed_before_test()`), which read the `due` an author set: the live
-entries it hands the completion consult.
+phase (`owed_before_test()`), which read the `due` an author set. The
+completion consult was handed them; with it gone no dispatch is, until the
+wrap-up takes them (tail redesign, W3).
 
 Every read-modify-write of the store holds an exclusive flock on the slice
 directory itself (no lock file lands in the spec repo's tree). A filesystem
@@ -186,9 +187,8 @@ LABELS_HEADING = "## The labels"
 # is the only way to write to it, the two verbs that read it (`list`, and
 # `show` for an entry in full), the labels, `append`'s arguments, and what
 # does not belong in it (close-out.md § What it is). Both loops use it
-# as-is; it is the one text a bare consult, which has no agent definition,
-# is sure to read — so it names `show`, or the consult reads the store's
-# JSON by hand (AIWF-258).
+# as-is; it is the one text every role is sure to read — so it names `show`,
+# or a role reads the store's JSON by hand (AIWF-258).
 DISPATCH_LINE = """\
 The slice's close-out report is {report}, rendered from its store,
 {store}, once, at the run's end. Write to it only through `python3 {tool}
@@ -2926,11 +2926,11 @@ def report_section(key: str) -> str:
 
 
 # What the slice's push must not carry, and what its test phase would fail
-# as worded. The report is worked after the doc phase, the push follows the
-# completion consult, the test phase checks every criterion as worded, and
-# nothing reads the report between them — so the run loop hands that consult
-# the entries whose author said they are due before the push or the test
-# phase (`--due`), and those whose labels say a push would expose them
+# as worded. The report is worked after the doc phase, the push comes before
+# that, the test phase checks every criterion as worded, and nothing reads the
+# report between them — so these pick the entries whose author said they are
+# due before the push or the test phase (`--due`), and those whose labels say
+# a push would expose them
 # (DHCPApp slice 001's B3: production addresses in a public repo's tests;
 # AnsibleSpecs slice 058's P3: V15 worded against ruling D2).
 _CRITERION_RE = re.compile(r"\bV(\d+)\b")
@@ -4359,7 +4359,7 @@ def build_parser() -> tuple[argparse.ArgumentParser,
              entry=True)
     p.add_argument("--reason", required=True,
                    help="why — resolved/refuted names the commit and the re-run")
-    p.add_argument("--by", help="who strikes, e.g. `consult 1`")
+    p.add_argument("--by", help="who strikes, e.g. `wrap-up`")
     p.add_argument("--commit", help="the commit that resolved the entry")
     p.add_argument("--date", help="YYYY-MM-DD; today when omitted")
 
