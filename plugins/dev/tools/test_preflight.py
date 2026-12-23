@@ -298,23 +298,26 @@ def test_a_lease_with_nowhere_to_live_bails():
 
 def test_origin_taken_with_no_migrations_named_is_one_warning_and_no_refusal():
     """The run loop knows a migration by `[migrations]` alone. Said only where
-    the switch is on and the table missing, with a lease or without, and by
-    the lease's check, which the run profile alone runs."""
+    the loop takes origin and the table is missing, with a lease or without,
+    and by the lease's check, which the run profile alone runs."""
     with tempfile.TemporaryDirectory() as tmp:
         leased = {"devlock_lease": Path(tmp) / ".devlock.lock"}
         named = {"migration_paths": ("db/*.py",), "migration_check": "true"}
         for lease in (leased, {}):
             for over, said in (({"take_origin": True}, True),
                                ({"take_origin": True, **named}, False),
+                               ({"test_phase": False}, True),
+                               ({"test_phase": False, **named}, False),
+                               ({"test_phase": False, "push": False}, False),
                                ({}, False), (named, False)):
                 out = io.StringIO()
                 with contextlib.redirect_stdout(out):
                     preflight.check_devlock(a_config(**lease, **over))
                 assert out.getvalue() == (
-                    "warning: `devlock.take_origin` is on in "
-                    "/repo/.aiworkflowrc, which has no `[migrations]` table, "
-                    "so the run loop takes a moved origin whatever migrations "
-                    "both sides carry\n" if said else ""), (lease, over)
+                    "warning: /repo/.aiworkflowrc has no `[migrations]` "
+                    "table, so the run loop, which takes a moved origin in "
+                    "before it pushes, takes it whatever migrations both "
+                    "sides carry\n" if said else ""), (lease, over)
     assert [p for p, checks in preflight.PROFILES.items()
             if "devlock" in checks] == ["run"]
 
@@ -2170,8 +2173,11 @@ def test_a_run_pass_under_json_says_that_the_doc_gate_selects():
 
 
 def test_a_run_pass_under_json_says_that_the_run_takes_origin():
-    for on in (True, False):
-        cfg = a_config(take_origin=on)
+    for over, on in (({"take_origin": True}, True),
+                     ({"test_phase": False}, True),
+                     ({"test_phase": False, "push": False}, False),
+                     ({}, False)):
+        cfg = a_config(**over)
         with patched(preflight, run_profile=lambda args, cfg=cfg: cfg):
             _, run, _ = run_json("run", fake_subprocess())
             _, plan, _ = run_json("plan", fake_subprocess())

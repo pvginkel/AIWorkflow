@@ -314,10 +314,10 @@ def check_devlock(cfg: project_config.ProjectConfig) -> None:
     the inode), so only its directory has to exist; a typo'd path would
     otherwise take a lock nothing else contends for, coordinating nothing.
 
-    Where the run loop takes a moved origin (`take_origin`, with a lease or
+    Where the run loop takes a moved origin (`takes_origin`, with a lease or
     without) and no `[migrations]` says what a migration is, a note: the loop
-    cannot leave a repo where both sides add migrations to the test phase's
-    session, which would renumber the slice's."""
+    cannot tell a repo where both sides add migrations, whose origin it would
+    leave out."""
     if cfg.devlock_lease is not None \
             and not cfg.devlock_lease.parent.is_dir():
         fail(1, "devlock",
@@ -326,11 +326,11 @@ def check_devlock(cfg: project_config.ProjectConfig) -> None:
              f"Point it at a directory that exists: the lease is relative to "
              f"the spec repo and must sit where every contending repo can see "
              f"it (the project contract: {CONTRACT_DOC}).")
-    if cfg.take_origin and not cfg.migration_paths:
+    if cfg.takes_origin and not cfg.migration_paths:
         note("devlock",
-             f"`devlock.take_origin` is on in {cfg.path}, which has no "
-             "`[migrations]` table, so the run loop takes a moved origin "
-             "whatever migrations both sides carry")
+             f"{cfg.path} has no `[migrations]` table, so the run loop, which "
+             "takes a moved origin in before it pushes, takes it whatever "
+             "migrations both sides carry")
 
 
 def check_migrations(root: Path, cfg: project_config.ProjectConfig) -> None:
@@ -1295,7 +1295,7 @@ def main() -> None:
                 report["doc_gate"] = {"selection": True}
             # That the run takes a moved origin before it pushes; no key
             # where it takes none.
-            if cfg.take_origin:
+            if cfg.takes_origin:
                 report["devlock"] = {"take_origin": True}
             # The repos that name each command of `[delivery]`; no key for a
             # command none names, nor without the table.

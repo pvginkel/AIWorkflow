@@ -677,8 +677,9 @@ PLACEMENTS = ("before_slice", "in_slice", "unplaced")
 
 # SWEEP_FIXER_PROMPT's words for the run its red is of. In a red of the full
 # test run: `{opening}`, `{went}` (whose `{again}` is one of the four below),
-# `{unsettled}`, what becomes of a red the round leaves, `{after}`, what runs
-# on its commit, and `{per}`, what a suite gets one round a.
+# `{unsettled}`, what becomes of a red the round leaves, `{mine}`, of one it
+# says is the slice's own, `{after}`, what runs on its commit, and `{per}`, what
+# a suite gets one round a.
 FIXER_RUN_OPENING = """\
 The full test run of slice {slice_name}, the driver's run of every suite once
 the plan's phases have merged, is red on one suite, and you take it first."""
@@ -692,6 +693,13 @@ report as a card request, and the run goes on without it. One you leave
 slice, the same card request where it is not or they do not say."""
 FIXER_RUN_AFTER = ("The driver runs\neverything again on your commit, so do "
                    "not run `{command}` whole yourself")
+
+# `{mine}`: what becomes of a red the round hands back as this slice's bug. A
+# phase of the slice; but of Delivery's gate, the operator is asked first.
+FIXER_MINE_PHASE = ("The driver appends a phase for it, with\n  your summary in "
+                    "its brief.")
+FIXER_MINE_ASKED = ("The operator is asked what becomes\n  of it, with your "
+                    "summary in front of them.")
 
 # In a red of Delivery's gate, the driver's run right before the push over what
 # the slice committed since its full test run (delivery.py).
@@ -802,8 +810,7 @@ places the red decides what happens to it:
 - Red only on {base_branch}, or far more often there, and no plan line asks
   for what the test now sees: `in_slice`, this slice's bug. Edit nothing, and
   hand it back with `issues`, naming the tests, what they see, the two rates
-  and the phase whose work it is. The driver appends a phase for it, with
-  your summary in its brief.
+  and the phase whose work it is. {mine}
 - Red as often on the base: `before_slice`, older than the slice. A fix in the
   tests, their fixtures or their helpers that weakens nothing they assert is
   yours; one the product's code would need is `issues`.
@@ -1052,20 +1059,27 @@ TEST_ORIGIN_LEFT = """\
 
 # The test phase's `{delivered_block}` where the driver delivered the slice
 # (delivery.py): `{first}` DELIVERED_FAILED where a rollout failed, else empty,
-# and `{rows}` a DELIVERED_ROW per push. It stands in the place of the push
-# check's line, of the held repos' and of origin's, which are about pushes the
-# session makes.
+# and `{rows}` a DELIVERED_ROW per repo pushed, a DELIVERED_WAITS per repo still
+# to be, a DELIVERED_HELD per one the plan holds back. It stands in the place of
+# the push check's line, of the held repos' and of origin's, which are about
+# pushes the session makes.
 DELIVERED_BLOCK = """\
-{first}- The driver delivered this slice: it pushed what the slice committed, and
-  followed each build and rollout to its end. The rebases, the pushes and the
-  waits for them that your procedure doc orders are done, so make none of them:
+{first}- The driver delivers this slice, so make no push of your own, and no rebase
+  before one. What your procedure doc orders of those is done as told here, and
+  so is each wait for a build or a rollout, but where a line leaves it to you:
 {rows}
 """
-# And where it left the session the rest of a round it had begun, beside those
-# lines, a DELIVERED_ROW per push it made in that round.
+# And where the session delivers: `{why}` it does, and `{order}` DELIVERY_ORDER
+# where the plan gives one. Not in a project that names no `follow` command
+# and a plan that gives no order, where nothing is out of the ordinary.
+DELIVERY_YOURS = """\
+- This slice's pushes, and the waits for what they start, are yours: {why}.{order}
+"""
+DELIVERY_ORDER = """
+  plan.md's `## Push order` gives the order they go out in: {order}."""
+# Beside those lines, a DELIVERED_ROW per repo with nothing left to push.
 DELIVERED_PART_BLOCK = """\
-- The driver pushed and followed these before it left the rest of this delivery
-  to you:
+- These are out already, and no push of theirs is left to you:
 {rows}
 """
 DELIVERED_FAILED = """\
@@ -1073,6 +1087,9 @@ DELIVERED_FAILED = """\
   what the stage runs now before you check anything on it.
 """
 DELIVERED_ROW = "  - {root}: `{commit}` is on origin/{base}, {ended}{facts}"
+DELIVERED_WAITS = ("  - {root}: NOT PUSHED YET. Its commits go out once you have "
+                   "handed back, with a test round\n    after them, so a criterion "
+                   "that needs them is `owed` to that push here")
 DELIVERED_HELD = "  - {root}: held by the plan, not pushed — {why}"
 DELIVERED_NOTHING = "  - nothing was left to push"
 # What the project's checks before a push wrote (`[delivery] before`), a row

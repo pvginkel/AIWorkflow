@@ -55,7 +55,8 @@ A work item of the project builds one item of §8, and its session works to thes
 - **The report** is the session's last message, under 300 words: the commit, the files, what was
   left out and why, every call this page does not rule, and anything in the code that contradicts
   this page.
-- **A review item** (§8) changes no code. It reads the build item's commit against this page and
+- **A review item** (§8) changes no code, so it runs beside whatever item does, in an environment of
+  its own, on the commit it reviews. It reads the build item's commit against this page and
   writes its findings under the item in §8, each tagged blocking or advisory, a blocking one with
   the line of this page or the test that shows it. It commits that and reports the count.
 
@@ -96,7 +97,8 @@ run, so its phases are swept and reviewed with the rest.
 The loop-tail gate sweep, with these changes.
 
 - **Origin first.** In a project with `[devlock] take_origin`, the driver takes a moved origin
-  before the run, as 0.10.167 built it. Delivery by the driver needs that switch on (§4).
+  before the run, as 0.10.167 built it. A `[delivery]` table needs that switch on (§4). In a project
+  with no test phase the driver takes origin without it, since nobody else would (§2.6, step 4).
 - **Once green, it stands for the run.** Today any movement of a swept HEAD sweeps again. After
   this change a green full run is recorded with the commit of each swept repo, and what is
   written after it is covered by the gates of §2.3 to §2.6, never by another full run. It runs
@@ -264,7 +266,7 @@ The driver's own step, with no session, in a module of its own. One round:
      bails with the question (`red_question`). A `lint`, a `build` and a suite in a shared repo have
      no fixer: a red phase, by §2.2.1's table.
 3. **The project's checks before a push** (§4, `before`). Each runs in its repo with the range to
-   be pushed, and again once that range changed, so that no commit goes out unread. A check that
+   be pushed, and again once that range changed, so that the driver pushes no commit unread. A check that
    exits non-zero holds the push: the run bails with exit 4 and a
    document that carries the check's output (`delivery_hold`). The driver cannot take a commit
    out of merged history, so this is always a stop. Each check's output is kept in
@@ -285,6 +287,9 @@ The driver's own step, with no session, in a module of its own. One round:
    ahead of its origin and that the plan does not hold:
    - the push, through the project's wrapper where it names one, else `git push origin <base>`;
    - the project's follow command for that repo, where it names one, waited on to its end.
+
+   What is followed is every commit of the slice's that reached origin, whoever pushed it: the operator
+   after a refusal, or the test phase's session in a round of its own.
 
    The pushed commit, the wrapper's exit and output, and the follow's exit and output go on
    record in `state.json` (`delivery`), a row per push.
@@ -308,7 +313,12 @@ The build is the second full run (§9, R6), and its red is routed as the first o
 - From there the table of §2.2.1 applies, with a fixer round count of Delivery's own.
 - **A red that does not reproduce in the environment**, or a build that left no list, goes to the
   test-fixer with the build's log.
-- A fix lands on the base, the gate of step 2 runs on it, and the round goes on from step 4.
+- A fix lands on the base, and the round goes over its steps again from the hold, since the fix changes
+  the range the checks read.
+- **A commit whose build went red is followed again** once nothing is left to push in its repo: a red
+  phase that found nothing to change there, a fix that went into another repo, which is pushed first,
+  or something outside the tree put right. Red again after its red phase, it is the same question as
+  the next line's.
 - **A red that is noted** (older than the slice, or unplaced) is the operator's question
   (`delivery_red`), beside its entry: the build deployed nothing, and nothing is left to push that
   would start another. The resume follows the same commit again, which may have a new build by then.
@@ -319,7 +329,8 @@ The build is the second full run (§9, R6), and its red is routed as the first o
 Three cases keep today's shape, in which the acceptance session pushes and waits by the project's
 procedure doc and the driver's push check follows it:
 
-- **the project names no follow command.** Every project other than PilotApp starts here;
+- **the project names no follow command.** Every project other than PilotApp that runs a test phase
+  starts here. With no test phase there is no session, and the driver takes origin and pushes;
 - **the plan says this slice's delivery is by hand**: a stage's first deploy, pushes that
   interleave with something only a session can do;
 - **the driver could not take origin** for a repo this round: a rebase that conflicts, or
@@ -419,8 +430,9 @@ needs no lease and no test phase beside it any more.
 **The plan's push order.** `plan.md` gains a list the driver reads, `## Push order`, beside
 `## Push holds`: the
 repos in the order they are pushed, and whether this slice's delivery is by hand. The plan-writer
-writes it where the slice needs an order, the plan loop validates it against the run's repos, and
-with none the driver pushes in path order, as `_settle_push` does today.
+writes it where the slice needs an order, `run_loop.py --dry-run` validates it against the run's repos,
+at the plan-writer's own check and at the stage's GO, and with none the driver pushes in path order, as
+`_settle_push` does today.
 
 **`[doc_gate] selection` keeps its name.** It governs the tests of the wrap-up's gate, Delivery's
 gate and the fixes pass's.
@@ -491,9 +503,17 @@ green, one red.
 
 ## 8. The items
 
-Worked in this order, one at a time in this repo, since every plugin item changes `run_loop.py`.
-P1 is in PilotApp and runs beside them. Each build item is followed by a review item (§0), and a
-blocking finding of a review is fixed before the next build item starts.
+**The order of the work**, as the operator changed it on 2026-12-23: "Why can't the review run in
+parallel to other work? I think that would gain more."
+
+- **One session at a time changes the code in this repo**, a build item or a fix item, in the order
+  below, since every plugin item changes `run_loop.py`. P1 is in PilotApp and runs beside them.
+- **Each build item gets a review item** (§0), which runs beside the next build or fix item, in an
+  environment of its own, on the commit it reviews. Both push to `tail-redesign`: fetch before a
+  push, and take the other's commit in where it came first.
+- **A build item does not wait for a review that still runs.**
+- **The blocking findings of a review that has ended are fixed before another build item starts.**
+- **Every blocking finding is fixed before the rehearsal**, E1 and E2.
 
 - [x] **W1. A leaf for the driver's errors, and the prompts in a module of their own.** No
   behaviour changes. `Bailout` and `Halted` move to a leaf module that `run_loop` re-exports, so
@@ -1241,19 +1261,31 @@ blocking finding of a review is fixed before the next build item starts.
     that comes back is measured like any other.
 
   **Left by W4**, each for the item that owns it.
-  - **W5**: the dispatch already carries what Delivery recorded (`delivery.told`), and where the driver
-    delivered it leaves out origin's lines, the holds and the push check's line, and no push check runs
-    (`delivery.by_driver`). `test-agent.md` is unchanged: its rule 4 still speaks of its own rebase and
-    push. The lease is still kept over a findings re-entry; Delivery lets it go only where a round of its
-    own goes back. A commit the session makes after a delivery goes out in another round, with another
-    test round behind it (`delivery.owes`), so what the rider lets it fix in place now costs a build. With
-    no test phase, `- by hand` in the plan is a structure error, since no session would push.
+  - **W5**: the dispatch carries what Delivery has on record (`delivery.told`), as W4's fixes left it.
+    Where the driver delivered: per repo the commit on origin, how what it started ended, that nobody
+    waited for it where the repo names no `follow`, that another hand pushed it, what the wrapper came to
+    or that a stop cut it short; and the repos not pushed yet after a failed rollout, whose criteria the
+    session is told to rule `owed` to that push. Where the session delivers: why, the plan's order, and
+    what is out already. In the first case it leaves out origin's lines, the holds and the push check's
+    line, and no push check runs (`delivery.by_driver`). `test-agent.md` is unchanged: its rule 4 still
+    speaks of its own rebase and push, and nothing there says when `owed` is the verdict for a repo not
+    out yet. The lease is still kept over a findings re-entry; Delivery lets it go only where a round of
+    its own goes back. A commit the session makes after a delivery goes out in another round, with another
+    test round behind it (`delivery.owes`), so what the rider lets it fix in place now costs a build, and
+    the third such round in a row stops the run. With no test phase, `- by hand` in the plan is a
+    structure error, since no session would push. `_acceptance` puts on Delivery's record that a test
+    round ended (`delivery.tested`), which the pushes held back by a failed rollout wait for: a new way
+    into the test phase has to do the same.
   - **W6**: the fixes pass has its own gate and push still. `deliver` ends in the loop's terms, a red
     phase or a question, so the pass needs a way in that has neither. The reason `delivery_red` exists,
-    as a decision with a phase among its options.
+    as a decision with a phase among its options. `deliver` first acts on an answered question of its own
+    (`_answered`), and leaves at once while a failed rollout waits for a test round (`_unlooked`), which
+    the pass has none of.
   - **W7**: Delivery has no step in Pilot, so its minutes fall under none. Unknown to the readers are the
-    history role `delivery-gate`, a test-fixer's record with a `delivery`, and a red phase whose `sweep`
-    is a name and not a number.
+    history role `delivery-gate`, a test-fixer's record with a `delivery`, a red phase whose `sweep`
+    is a name and not a number, a noted red of a build, whose `sweep` is one too, and the keys W4's fixes
+    added: `heads` on a full run, `unsettled`, `behind` and `tested` in `delivery`, `by` and the outcome
+    `red_accepted` on a push.
   - **E1**: Pebble's stub commands get the variables of `project-contract.md` § Delivery. A stub `follow`
     that finds the build red writes the names Pebble's own `test` statement takes.
 
@@ -1539,12 +1571,14 @@ blocking finding of a review is fixed before the next build item starts.
     `main`, where the roll, `roll-check.py`'s exits and the two test variables have changed: P1 merges it
     first.
   - **W5**: with the test phase off a failed rollout stops nothing. The next repo goes out at once, and the
-    run ends with exit 0 and an empty report. Run.
+    run ends with exit 0 and an empty report. Run. W4's fixes left it so: the wait for a test round
+    (blocking 7) is for a project that has one.
   - **W6b**: a component whose `cwd` lies in a sibling runs with the repo that lists it, so a full run made
     for origin's commits in the sibling alone passes it over (AIWF-337). Read.
   - **W8**: `plan-loop.md` does not list `## Push order` among the plan's sections, and `plan-preparer.md`
     says that only the test phase pushes.
-  - **E2**: a stop after a failed rollout, a red phase whose Target is another repo, and a command under
+  - **E2**: a stop after a failed rollout, a red phase whose Target is another repo, a red phase that finds
+    nothing to change, a push the operator makes by hand after three refusals, and a command under
     `timeout` that is stopped, beside §7's scenarios.
 
   **What holds.** Every manifest repo of the run is gated before its push, a fixer's commit again, and a
@@ -1556,6 +1590,63 @@ blocking finding of a review is fixed before the next build item starts.
   session push as before, with the push check behind it. Every refusal of the table, of preflight and of
   `## Push order` turned a test red when it was broken. A real `.aiworkflowrc` for PilotApp, PilotDeploy
   and PilotProjects loads.
+
+  **What became of the findings.** Each one fixed has a test that was red before the fix, but where
+  its line says otherwise.
+
+  - **Blocking 1**: fixed. A commit whose build went red is followed again once nothing is left to push in
+    its repo. Red again after its red phase, it is the operator's question (`delivery_red`). A fix that
+    went into another repo is pushed first. Only a ruling reads as "accepted" (`red_accepted`).
+  - **Blocking 2**: fixed. A build's red is settled by the test-fixer's own commit and by no other.
+  - **Blocking 3**: fixed. After a `blocked` test-fixer the build is followed again, also where a resume
+    finished that round.
+  - **Blocking 4**: fixed. A red that only a build had is routed when the gate meets it, and its note does
+    not take the place of the full run's.
+  - **Blocking 5**: fixed. The answer is acted on before anything runs again. A commit made since has the
+    gate decide.
+  - **Blocking 6**: fixed. A full run made for origin's commits says where every repo stood as it was made
+    (`heads`), so its red is routed at once, and the run after the fix is made in the same repos alone.
+  - **Blocking 7**: fixed, in a project with a test phase. Nothing else is pushed until a test round has
+    ended behind the failed rollout, over a stop, a halt and a kill.
+  - **Blocking 8**: fixed. A repo seen ahead of its origin is owed a follow until one came to its end,
+    whoever pushed it, and the dispatch says that it was not the driver. A plain push whose exit says it
+    failed is looked up on origin.
+  - **Blocking 9**: fixed. The dispatch says per repo what is on record, names the repos not out yet and
+    those nobody waits for, and gives a session that delivers its reason and the plan's order.
+  - **Blocking 10**: fixed, in a module of its own, `project_command.py`. What a command started is found
+    in `/proc` by its session, its parents and its environment, asked to end and then made to.
+  - **Advisory 1**: fixed. An origin that cannot be reached counts as a try, and is asked again.
+  - **Advisory 2**: fixed. The next driver ends such a command as it starts.
+  - **Advisory 3**: fixed. A base that moved since the gate is gated and checked first, and a red in a
+    shared repo with uncommitted edits is run again on the commit alone.
+  - **Advisory 4**: fixed. The third round in a row that carries only what the session committed stops the
+    run, and another session's commit in a shared repo starts none.
+  - **Advisory 5**: fixed. The full run that origin's commits owe comes before the gate.
+  - **Advisory 6**: fixed for a phase gained by the round's last push. After a failed rollout the test
+    phase still comes first, as blocking 7 asks.
+  - **Advisory 7**: fixed, whether the project runs a test phase or not.
+  - **Advisory 8**: fixed. That repo is followed to its end, and is not said to be held.
+  - **Advisory 9**: fixed. A build followed again has a red, a name and a test-fixer's round of its own.
+  - **Advisory 10**: fixed in the option's words. The ruling still covers the repo's tests for the rest of
+    the run: a build that named no test gives it nothing narrower to name.
+  - **Advisory 11 and 12**: fixed.
+  - **Advisory 13**: fixed.
+  - **Advisory 14**: the first half is fixed. A suite that had its red phase is asked about, older or not.
+    The second is left: where runs name no test, nothing tells a new red from the noted one, and asking
+    each time would stop every run of such a project whose full run noted a red.
+  - **Advisory 15 and 16**: fixed. A build's listed tests count as passed here only where as many ran.
+  - **Advisory 17**: the contract warns of it. The exits stay, since P1 is built on them.
+  - **Advisory 18**: fixed, for `+` bullets too.
+  - **Advisory 19**: fixed, by one rule both read (`ProjectConfig.takes_origin`).
+  - **Advisory 20**: said, in `project-contract.md`. A command that hung to the cap is not started again.
+  - **Advisory 21**: corrected, with no test.
+  - **Advisory 22, 23, 24 and 25**: each rule has its test, seen red with the rule broken. The two re-aimed
+    tests measure what they were there for again.
+  - **Advisory 26**: a test each for the rules named there and for four more: the count of refused pushes
+    starts over at a resume too, and a plain push over a base origin lacks carries all of it. The rest
+    are left, since the review names these as the ones with the most to lose.
+  - **Of the calls**: the hung `follow` that held the lease for six hours, and the wrapper for nine, now
+    hold it for three.
 - [ ] **W5. Acceptance.** §2.7. The dispatch from Delivery's record; `test-agent.md` without the
   rebase, the push and the wait where the driver delivered; the lease released while the run
   writes; the session where `test_phase` is off; the generation bar reworded for Acceptance
@@ -1668,8 +1759,9 @@ blocking finding of a review is fixed before the next build item starts.
 
   - **G**: the plugin goes out first, in both homes, and PilotApp's branch after it. 0.10.187 refuses the
     unknown `[delivery]`, so on the installed plugin every run, plan and triage of PilotApp would stop.
-  - **W4's fixes**, advisory 11, holds here for sure: PilotApp's collector and sidecar read neither test
-    variable, so a red build that does not come again here is always told as one whose tests could not run.
+  - **W4's fixes**, advisory 11, held here for sure: PilotApp's collector and sidecar read neither test
+    variable, so a red build that did not come again here was always told as one whose tests could not run.
+    Fixed there: a component that is green and leaves no list is passed over.
   - **E2**: a `before` that cannot do its work holds the push as a hit does: `production-record.py` once the
     cluster has not answered for 11 minutes, the scan where the test account's variables are not set.
   - **The review**: calls of this item that no line here rules are PilotProjects' and AIWorkflow's entries, which
@@ -1750,7 +1842,13 @@ Each item appends a line here for what it changed, in the changelog's own voice.
   lease, and origin's commits have the suites run again in the repos they came into alone. A red they
   brought is measured as not the slice's. A phase added in the wait for the lease, in the push nudge or
   beside the last push runs. A `gate` ruling in a sibling repo no longer keeps the wrap-up's lint and
-  build there from running.
+  build there from running. A commit whose build is red is followed again until it is green or the
+  operator has ruled, and so is one that somebody else pushed. An answer to a question about the gate's
+  red is acted on before anything runs again. Nothing else is pushed until a test round has looked at a
+  failed rollout. The driver ends a project's command with every process it started, one that a killed
+  driver left behind included (`project_command.py`). A test phase whose session leaves commits behind
+  three deliveries in a row stops the run. Preflight's warning about `[migrations]` covers a project with
+  no test phase, and a numbered push order is an error.
 
 ## 9. Rulings
 

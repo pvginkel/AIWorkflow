@@ -111,7 +111,8 @@ The mechanical rules the parser holds every author to:
 - **`## Push order` is the order the slice's repos go out in**, where one has to be on `origin`, or
   its build over, before another: a deploy repo whose chart holds a key the app's build then pins, say.
   One `- <target>` bullet each, in that order, with ` — <why>` after it where the reason is not plain;
-  a repo's is any target in it, `root` for the one the run starts from. It names every repo the
+  a repo's is any target in it, for the one the run starts from a component of its own (`root` where its
+  manifest lists one). It names every repo the
   phases target and no plan hold covers, and no other but the one the run starts from, whose docs the
   run writes: `--dry-run` refuses any other list. A repo a later phase is the first to touch goes
   last. With no order the driver goes by path. The driver follows each push to its end before the

@@ -119,9 +119,10 @@ project's own statement selects. Nothing here can tell whether it does.
 the same, by the paths changed since each suite last went green whole. It is a
 switch of its own, and neither needs the other: a project's statement reads the
 same two variables at both gates, but a red a phase gate's selection misses
-shows at the sweep, and one the doc gate's misses shows in the project's CI,
-after the push. The table is no part of `[doc_phase]`: the doc gate is the
-primary repo's gate on what the wrap-up and the fixes pass commit.
+shows at the full test run, and one the doc gate's misses shows in the
+project's CI, after the push. The table is no part of `[doc_phase]`: the doc
+gate is this repo's gate on what the run writes after its full test run, on the
+wrap-up's and the fixes pass's commits and before every push.
 
 `[[file_classes]]` is the project's own file-class rules, which the loops
 copy into the run records for the labeller (`project-contract.md` § File
@@ -305,9 +306,8 @@ class ProjectConfig:
     gate_selection: bool = False
     # `[doc_gate] selection`: whether the doc gate in this repo runs one too
     doc_gate_selection: bool = False
-    # `[devlock] take_origin`: whether the run loop takes a moved origin into
-    # the slice's repos before it pushes them — false too where the project
-    # pushes nothing
+    # `[devlock] take_origin`, and false where the project pushes nothing;
+    # `takes_origin` is what the run loop does
     take_origin: bool = False
     # `[refactor]`: the line limit and the files held to it — None where the
     # project holds none
@@ -322,6 +322,14 @@ class ProjectConfig:
         root = root.resolve()
         return next((entry for entry in self.delivery if entry.root == root),
                     RepoDelivery(root))
+
+    @property
+    def takes_origin(self) -> bool:
+        """Whether the run loop takes a moved origin into the slice's repos
+        before it pushes them: where the project has it on, and where it
+        pushes with no test phase. Nobody but the driver takes origin there,
+        and git refuses a push over a moved one."""
+        return self.take_origin or (not self.test_phase and self.push)
 
     @property
     def follows(self) -> bool:

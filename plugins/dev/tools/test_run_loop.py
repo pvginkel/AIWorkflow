@@ -2065,10 +2065,10 @@ class KcExitLoop(ScriptedLoop):
         self.phase_gate_order = []
         self._sweeping = False
 
-    def _run_gate_sweep(self, targets, heads):
+    def _run_gate_sweep(self, targets, heads, only=None):
         self._sweeping = True
         try:
-            return super()._run_gate_sweep(targets, heads)
+            return super()._run_gate_sweep(targets, heads, only=only)
         finally:
             self._sweeping = False
 
@@ -14373,32 +14373,38 @@ def test_a_lint_the_base_fails_too_is_passed_over_as_a_suite_is():
 def test_the_gate_after_a_fix_covers_the_paths_it_was_red_over():
     """A fix that takes a change back drops its path from what changed since
     the full green, and by the rest alone the red test could be left out. The
-    gate is Delivery's, as it runs it."""
+    gate is Delivery's, and the red is measured before the fix, by runs that
+    are no gate's."""
+    config = DOC_SELECTING_RC + "\n[push]\nenabled = false\n"
     with tempfile.TemporaryDirectory() as tmp, plain_git():
-        r, repo = selecting_tail(tmp, suites=one_suite(
-            [(1, [T_SORT]), (0, [])], component="frontend"))
+        r, repo = selecting_tail(tmp, config, suites=one_suite(
+            [(1, [T_SORT]), (0, [])], component="frontend",
+            tree=[(1, [T_SORT])], base=[(0, [])]))
+        for args in (["init", "-b", "main"],
+                     ["commit", "--allow-empty", "-m", "init"]):
+            sh(Path(tmp) / "specs", *args)
+        close_out.init_report(r.slice_dir)
+        r.state.update(bases={str(repo): "main"}, phases={})
+        r.script.append(("test-fixer", {"outcome": "clean", "summary": "back"},
+                         lambda _: edit(repo, "backend/api.py", API)))
         edit(repo, "frontend/App.tsx", "app, fixed\n")
         edit(repo, "backend/api.py", API.replace("x * 2", "x + x"))
-        rnd = {"round": 1, "accepted": []}
 
-        def gate():
-            before = len(r.doc_runs)
+        def ran():
+            """The suites a round of Delivery runs, and what each went by."""
+            r.selections.clear()
             with in_the_split(r):
-                red = run_loop.delivery._gate_run(r, rnd, repo)
-            return red, [name for name, _ in r.doc_runs[before:]]
+                assert r._deliver() is False
+            return r.selections
 
-        (cmd, log, _), _ = gate()
-        assert cmd == FRONT and log.name == "delivery_gate_r1.log"
-        edit(repo, "backend/api.py", API)
-        assert gate() == (None, ["frontend test"])
-        both = ["backend/api.py", "frontend/App.tsx"]
-        assert [s for s in r.selections if s[1] == "gate"] == [
-            ("frontend", "gate", (both, []))] * 2
+        both = ("frontend", "gate", (["backend/api.py", "frontend/App.tsx"],
+                                     []))
+        assert ran() == [both, ("frontend", "tree", None),
+                         ("frontend", "base", None), both]
+        assert not r.script
         # with no red behind it, a gate goes by its own paths again
         edit(repo, "frontend/App.tsx", "app, fixed twice\n")
-        assert gate()[0] is None
-        assert r.selections[-1] == (
-            "frontend", "gate", (["frontend/App.tsx"], []))
+        assert ran() == [("frontend", "gate", (["frontend/App.tsx"], []))]
 
 
 def test_a_doc_gate_stopped_by_a_timeout_keeps_its_selected_greens():
@@ -16306,7 +16312,7 @@ def test_a_noted_red_is_known_by_its_tests_or_by_nothing_that_tells_them_apart()
                 ([ran("bare", listed=False)], ran("n4", listed=False), True),
                 ([], ran("n5", "a"), False)):
             r.state["noted_reds"] = [{
-                "repo": str(repo), "component": PROJECT,
+                "repo": str(repo), "component": PROJECT, "sweep": 1,
                 "logs": list(map(str, logs))}]
             assert r._noted_again(repo, PROJECT, now, 0) is known, now
         assert not r._noted_again(Path(tmp) / "Other", PROJECT, first, 0)
@@ -21527,6 +21533,7 @@ def test_a_phase_that_switches_push_on_without_a_test_phase_gets_the_drivers_pus
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         assert run_to_exit(r) == 0
         assert pushes(r) == [(str(repo), "main")]
+        assert r.cfg.takes_origin is False and r._takes_origin() is True
 
 
 def test_a_phase_that_switches_push_off_gets_no_push_check():
@@ -21545,28 +21552,32 @@ def test_a_phase_that_switches_push_off_gets_no_push_check():
 
 def test_a_config_broken_mid_run_bails_at_the_push_check_and_resumes():
     """Not the exit 2 a config broken before the run gives: the run's own
-    work broke it — here after the split step read it, which a phase's
-    break stops first — so fixing the file and resuming is the way out."""
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        broken = rc() + "[push]\nenable = false\n"
-        script = [V["exec_done"], (*V["review_signoff"], rewrites_rc(broken)),
-                  *TAIL]
-        r = ScriptedLoop(slice_dir, script, repo_root=repo)
-        assert run_to_exit(r) == 3
-        bail = json.loads((slice_dir / "bailout.json").read_text())
-        assert bail["reason"] == "protocol_failure"
-        assert "unknown key(s): `enable`" in bail["details"]
-        assert "`push.enabled`" in bail["details"]
-        assert "fix it, then resume" in bail["details"]
-        assert load_state(slice_dir)["run_phase"] == "delivery"
-        assert pushes(r) == []
+    work broke it, so fixing the file and resuming is the way out. Broken by
+    the review, after the split step read it, Delivery is the next to read it;
+    broken by the test agent, the push check behind that session."""
+    broken = rewrites_rc(rc() + "[push]\nenable = false\n")
+    for script, stage in (
+            ([(*V["review_signoff"], broken), *TAIL], "delivery"),
+            ([V["review_signoff"], V["doc_done"], (*V["test_clean"], broken)],
+             "test")):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, repo = make_slice(tmp)
+            r = ScriptedLoop(slice_dir, [V["exec_done"], *script],
+                             repo_root=repo)
+            assert run_to_exit(r) == 3
+            bail = json.loads((slice_dir / "bailout.json").read_text())
+            assert bail["reason"] == "protocol_failure"
+            assert "unknown key(s): `enable`" in bail["details"]
+            assert "`push.enabled`" in bail["details"]
+            assert "fix it, then resume" in bail["details"]
+            assert load_state(slice_dir)["run_phase"] == stage
+            assert pushes(r) == []
 
-        (repo / ".aiworkflowrc").write_text(rc())
-        r2 = ScriptedLoop(slice_dir, [V["test_clean"]], resume=True,
-                          repo_root=repo)
-        assert run_to_exit(r2) == 0
-        assert load_state(slice_dir)["run_phase"] == "done"
+            (repo / ".aiworkflowrc").write_text(rc())
+            r2 = ScriptedLoop(slice_dir, [V["test_clean"]], resume=True,
+                              repo_root=repo)
+            assert run_to_exit(r2) == 0
+            assert load_state(slice_dir)["run_phase"] == "done"
 
 
 def test_a_phase_that_switches_the_doc_phase_off_still_gets_it():
@@ -21633,7 +21644,7 @@ def test_devlock_held_for_the_test_phase_only():
         log = (slice_dir / "log.txt").read_text()
         assert [line.split("devlock ACQUIRED ")[1]
                 for line in log.splitlines()
-                if "devlock ACQUIRED" in line] == ["(slice 074 delivery)"]
+                if "devlock ACQUIRED" in line] == ["(slice 074 test phase)"]
         assert log.count("devlock released") == 1
 
 

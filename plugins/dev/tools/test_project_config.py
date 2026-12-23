@@ -206,6 +206,19 @@ def test_origin_is_taken_only_where_the_repo_says_so_and_pushes():
                 "`takes_origin`", "`lease`, `take_origin`")
 
 
+def test_the_run_loop_takes_origin_where_the_switch_is_on_or_the_pushes_are_its_own():
+    switch = "[devlock]\ntake_origin = true\n"
+    no_test = "[test_phase]\nenabled = false\n"
+    no_push = "[push]\nenabled = false\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        for body, takes in (("", False), (switch, True), (no_test, True),
+                            (switch + no_test, True), (no_push, False),
+                            (switch + no_push, False),
+                            (no_test + no_push, False),
+                            (switch + no_test + no_push, False)):
+            assert load(tmp, body).takes_origin is takes, body
+
+
 def test_switches_read_back_as_written():
     with tempfile.TemporaryDirectory() as tmp:
         cfg = load(tmp, 'spec_repo = "../specs"\n'

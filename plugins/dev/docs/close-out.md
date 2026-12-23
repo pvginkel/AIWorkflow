@@ -426,7 +426,7 @@ invariants).
   listing the criteria `verification.json` marks `owed_after` that push, and one per other act a
   criterion is owed after, which settles every criterion that shares it and is worded by the
   plan-writer ([plan-template.md](plan-template.md) § verification.json). Each is entered once: the
-  push check notes the seeded hold entry instead of writing its own.
+  driver, once the other repos are out, notes the seeded hold entry instead of writing its own.
 - **code-writer** — anything out of the phase's scope it noticed; events in its session; a
   `note` naming the commit on an entry the phase's commit resolved — in a phase that runs after
   the wrap-up a strike, since nobody else is left to make it.

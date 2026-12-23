@@ -301,20 +301,27 @@ for the sibling repo at its `path`, which has no table of its own:
   to be pushed, a scan for credentials say, or records something to compare after the push. It runs
   again whenever that range changed, so it can run more than once in a round. The output it prints
   reaches a document and an agent's dispatch, so a scan says where a hit is and never what it is.
+  Where the test phase's session delivers, the checks run before it starts: what it rebases or commits
+  after that, its procedure doc has it check itself.
 - **`push`**: a wrapper that makes the push itself, for a project that measures something across it.
   Without one the driver runs `git push`. The driver asks origin whether the commit arrived and does
   not go by the wrapper's exit, which goes to the test phase with its output. A wrapper that did not
-  push is run again, three times in all.
+  push is run again, three times in all, unless it ran into the cap below.
 - **`follow`**: the command that follows the pushed commit to its end. Its exit says how that was:
   - **0**, delivered: the build is green and the stage rolled, or there was nothing to build;
   - **1**, the build is red, the tests that failed listed in `DEV_FAILED_TESTS`;
   - **2**, the rollout failed or never came;
   - **any other**, it could not tell. It is run once more, and then the run stops.
 
-  It must bear being started again on the same commit, after a halt or a crash, and once the build is
-  long over. After a red build somebody built again it follows the new one.
+  **So a failure the command did not foresee must exit 3 or more**, or it reads as a verdict: an
+  uncaught error exits 1 in most languages, and a wrong argument or a shell's syntax error 2.
 
-One `follow` anywhere in the table makes the driver deliver. Without one the test phase's session
+  It must bear being started again on the same commit, after a halt or a crash, and once the build is
+  long over. After a red build somebody built again it follows the new one. It is started on any commit
+  of the slice's that reached origin, also one that the operator or a session pushed.
+
+One `follow` anywhere in the table makes the driver deliver. It then pushes a repo that names none as
+well, and leaves the wait there to the test phase. With no `follow` at all, the test phase's session
 pushes and waits, by its procedure doc, and the `before` checks still run. A `push` with no `follow`
 is refused in a project that runs a test phase, since nothing would run it. The table needs
 `[devlock] take_origin = true`, as the driver takes origin in before it pushes, and a project that
@@ -335,9 +342,10 @@ the driver ends it with every process it started:
 | `DEV_FAILED_TESTS` | `follow` alone: the file for a red build's failing tests, one a line, by the names the project's test commands take in `DEV_RERUN_TESTS` ([§ 1](#the-tests-that-failed-optional)), every component's in the one file. Without it the red build goes to the test-fixer with the build's output |
 
 What a command prints is `<slice>/delivery/r<N>/<Repo>_<what>.log`. One still running after three
-hours is ended: a `before` then holds the push, and a `follow` could not tell. That is for a command
-that hangs, so the project's command keeps the build's own deadline. The run profile of preflight
-checks that each `path` is a git checkout.
+hours is ended, and the run stops: a `before` holds the push, and a `push` or a `follow` that hung is not
+started again. That is for a command that hangs, so the project's command keeps the build's own deadline.
+The table is read once, as the driver starts, unlike `push.enabled`: a phase that changes a command
+changes it for the next start. The run profile of preflight checks that each `path` is a git checkout.
 
 The order of the pushes is the slice's, in its plan ([plan-template.md](plan-template.md), `## Push
 order`).

@@ -50,6 +50,16 @@ NOTED_OLDER = ("{suite}'s tests fail, and did before this slice",
 NOTED_UNPLACED = ("{suite}'s tests fail, and nobody could tell since when",
                   "The suite is red on this slice's tree. No run on the "
                   "commit before it says whether the slice caused it.")
+# The same of a red build of which nothing went red here (the row of no
+# component, `RunLoop._build_rows`): its listed tests passed, or none ran.
+NOTED_BUILD_PASSED = (
+    "{suite}'s build went red on tests that pass outside it",
+    "The build that the slice's push started is red, and every test it listed "
+    "as failing passed when the driver ran them alone.")
+NOTED_BUILD = (
+    "{suite}'s build went red, and nobody could show on what",
+    "The build that the slice's push started is red, and no run of the driver's "
+    "shows what it is red on.")
 
 
 def run_said(n: int | str) -> str:
@@ -158,11 +168,20 @@ def noted(state: dict, row: dict, commits: dict | None) -> dict | None:
     judged it on, so a red there is routed again. So is one a container's kill
     cut short: the note is about the suite's tests."""
     head = (commits or {}).get(row["repo"])
-    return next((rec for rec in state.get("noted_reds") or ()
+    return next((rec for rec in full_run_notes(state)
                  if head is not None and rec.get("head") == head
                  and not row.get("killed")
                  and (rec.get("repo"), rec.get("component"))
                  == (row["repo"], row["component"])), None)
+
+
+def full_run_notes(state: dict) -> list[dict]:
+    """The reds a full test run noted. A build's red is noted for its card
+    alone: the operator is asked how the slice goes on with it, and a note
+    that let it pass would send the slice out again on the red they had
+    fixed."""
+    return [rec for rec in state.get("noted_reds") or ()
+            if isinstance(rec.get("sweep"), int)]
 
 
 def answered(loop, sweep: dict, row: dict) -> bool:
@@ -307,9 +326,7 @@ def course(loop, sweep: dict, row: dict) -> str:
     rec = loop._suite_fixer(row)
     if (rec is None or "as" not in rec) and not loop._is_shared(root):
         rec = loop._fix_sweep_red(n, row, rec)
-    if rec is not None and rec["as"] == "clean" and rec["sweep"] == n \
-            and loop.git("rev-parse", "HEAD", root=root) \
-            != sweep["commits"][row["repo"]]:
+    if fixed(loop, sweep, row, rec):
         return FIXED
     rerun = row.get("rerun") or {}
     if placed(row, rec, n) is None and rerun.get("outcome") == "red" \
@@ -320,20 +337,35 @@ def course(loop, sweep: dict, row: dict) -> str:
     return PHASE if placing(row, rec, n) == "in_slice" else NOTED
 
 
+def fixed(loop, sweep: dict, row: dict, rec: dict | None) -> bool:
+    """Whether `rec`, the test-fixer's round on this row of `sweep`, left a
+    commit that is in the tree. Nobody else's commit is one, whichever repo
+    of the run it moved."""
+    return (rec is not None and rec.get("as") == "clean"
+            and rec["sweep"] == sweep["run"]
+            and loop.git("rev-parse", "HEAD", root=Path(row["repo"]))
+            != sweep["commits"][row["repo"]])
+
+
 # -- a noted red -------------------------------------------------------------
 
 def note(loop, sweep: dict, row: dict) -> None:
-    """A red the run goes on over, on record in `noted_reds`, one per suite:
-    its close-out entry, written once a suite, the run it was last red in, the
-    commit that run was made on, where alone the note stands (`noted`), and
-    that run's `logs`, which Delivery's gate holds a later red of the suite
-    against (`RunLoop._noted_again`)."""
+    """A red the run goes on over, on record in `noted_reds`, one per suite
+    and one more for its builds (`full_run_notes`): its close-out entry,
+    written once a suite, the run it was last red in, the commit that run was
+    made on, where alone the note stands (`noted`), and that run's `logs`,
+    which Delivery's gate holds a later red of the suite against
+    (`RunLoop._noted_again`)."""
     n, rerun = sweep["run"], row.get("rerun") or {}
     records = loop.state.setdefault("noted_reds", [])
-    rec = next((r for r in records if (r["repo"], r["component"])
-                == (row["repo"], row["component"])), None)
+    same = [r for r in records if (r["repo"], r["component"])
+            == (row["repo"], row["component"])]
+    rec = next((r for r in same if isinstance(r["sweep"], int)
+                == isinstance(n, int)), None)
     if rec is None:
-        rec = {"repo": row["repo"], "component": row["component"]}
+        rec = {"repo": row["repo"], "component": row["component"],
+               "entry": next((r["entry"] for r in same if r.get("entry")),
+                             None)}
         records.append(rec)
     where = placing(row, loop._suite_fixer(row), n)
     rec.update(sweep=n, placed=where, head=sweep["commits"][row["repo"]],
@@ -347,14 +379,17 @@ def note(loop, sweep: dict, row: dict) -> None:
                 "unplaced": "placed nowhere"}[where] + " — "
              + (f"close-out {rec['entry']} asks for its card" if rec["entry"]
                 else "no close-out entry written")
-             + "; the run goes on over it")
+             + ("; the run goes on over it" if isinstance(n, int) else ""))
 
 
 def report_noted(loop, n: int, row: dict, where: str) -> str | None:
     """The close-out entry of a noted red: a defect of the suite, whose labels
     alone would close it, and whose `card:` proposal makes it a card request
     instead (close_out.table_route)."""
-    headline, what = (NOTED_FLAKY if passed_again(row) else
+    build = "build" in row and not row["component"]
+    headline, what = (NOTED_BUILD_PASSED if build and passed_again(row) else
+                      NOTED_BUILD if build else
+                      NOTED_FLAKY if passed_again(row) else
                       NOTED_OLDER if where == "before_slice" else
                       NOTED_UNPLACED)
     headline = headline.format(suite=suite(row))
@@ -375,13 +410,18 @@ def report_noted(loop, n: int, row: dict, where: str) -> str | None:
     body.append("\n".join(evidence))
     return loop._report(
         "defect", headline, "\n\n".join(body),
-        consequence="this suite can go red in any run, a phase's gate, a full "
-                    "test run or CI, until its tests are fixed. This slice "
-                    "went on past it.",
+        consequence="a build of this repo can go red on it again, and one that "
+                    "does deploys nothing." if build else
+                    "this suite can go red in any run, a phase's gate, a full "
+                    "test run or CI, until its tests are fixed."
+                    + (" This slice went on past it."
+                       if isinstance(n, int) else ""),
         provenance=f"witnessed — {run_said(n)}"
                    + (f", test-fixer r{rec['round']}" if rec else ""),
-        proposal=f"card: make {suite(row)}'s tests pass every time, starting "
-                 "from the runs and the measurement above",
+        proposal=(f"card: find what turned {suite(row)}'s build red, starting "
+                  "from its log above" if build else
+                  f"card: make {suite(row)}'s tests pass every time, starting "
+                  "from the runs and the measurement above"),
         labels=loop._noted_labels(row))
 
 
@@ -489,7 +529,7 @@ def section(loop, pid: str, rec: dict, text: str, planned: list) -> str:
             lines.append(f"- {row['fixer']}")
         if row["after"]:
             lines.append(
-                f"- {_phases_said(row['after'])} before this one, and it is "
+                f"- {phases_said(row['after'])} before this one, and it is "
                 "red again. The operator funded this phase: their words are "
                 "in this plan's requirements and rulings.")
     if skills:
@@ -511,7 +551,7 @@ def writer_prompt(loop, phase_id: str, rec: dict, target, branch: str,
         pointers=loop._pointers(target, phase_id))
 
 
-def _phases_said(ids: list[str]) -> str:
+def phases_said(ids: list[str]) -> str:
     return (" and ".join(f"P{pid}" for pid in ids)
             + (" was appended for it" if len(ids) == 1
                else " were appended for it"))
@@ -541,7 +581,7 @@ def ask(loop, sweep: dict, rows: list[dict]) -> None:
     for row in rows:
         name, target = f"{suite(row)} {row['verb']}", phase_target(loop, row)
         ids = phases_for(loop.state, row)
-        had = _phases_said(ids) if ids else "The test-fixer took it"
+        had = phases_said(ids) if ids else "The test-fixer took it"
         evidence, measured = loop._red_facts(row)
         rec = loop._suite_fixer(row) if row["verb"] == "test" else None
         asks.append({
@@ -568,7 +608,11 @@ def ask(loop, sweep: dict, rows: list[dict]) -> None:
                          + " Red after that asks you again."},
                 {"label": "Go on",
                  "line": "The red stands, accepted on your word, and the "
-                         f"slice goes on to {goes_on(row, full)} with it."},
+                         f"slice goes on to {goes_on(row, full)} with it."
+                         + (" The build named no test that is red here, so "
+                            f"this accepts any red test of {suite(row)} for "
+                            "the rest of the run." if not row["component"]
+                            else "")},
                 {"label": "Stop the slice",
                  "line": "The run stays stopped here."}],
             "recommend": "Fix once more" if ids else "Fix it in a phase"})

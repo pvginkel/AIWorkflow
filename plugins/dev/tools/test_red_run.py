@@ -643,10 +643,10 @@ def test_a_fix_taken_out_of_the_tree_leaves_a_red_with_no_fix():
             row_facts={RED: {"rerun": rerun()}})
         real = r._run_gate_sweep
 
-        def killed_the_second_time(*args):
+        def killed_the_second_time(*args, **kw):
             if r.state["sweep_runs"]:
                 raise KeyboardInterrupt
-            return real(*args)
+            return real(*args, **kw)
         r._run_gate_sweep = killed_the_second_time
         assert ran(r) == 130
         r2 = RedLoop(slice_dir, [work("red2", fixed(RED)),
@@ -1114,7 +1114,7 @@ def test_a_note_hides_no_containers_kill():
         assert json.loads((slice_dir / "bailout.json").read_text())[
             "reason"] == "service_oom_killed"
     row = {"repo": "/r", "component": "app"}
-    state = {"noted_reds": [{**row, "head": "abc"}]}
+    state = {"noted_reds": [{**row, "sweep": 1, "head": "abc"}]}
     assert red_run.noted(state, row, {"/r": "abc"})
     assert not red_run.noted(state, row, {"/r": "def"})
     assert not red_run.noted(state, {**row, **kill}, {"/r": "abc"})

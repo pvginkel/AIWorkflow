@@ -12,9 +12,10 @@ project setup` the run baseline runs before its build (§ Notes on the run basel
 `plan` a `warning:` line for each repo the sync passed over (§ Notes on the sync), and under
 `run` a `warning:` line with what the refactor check found (§ Notes on the refactor check), one
 for each repo kc marks shared whose manifest declares a setup, which no phase worktree gets
-([run-loop.md](run-loop.md) § The plan is the queue), one where `devlock.take_origin` is on and
-no `[migrations]` table says what a migration is, since the run loop then takes a moved origin
-whatever migrations both sides carry, and one when
+([run-loop.md](run-loop.md) § The plan is the queue), one where the run loop takes a moved origin
+([run-loop.md](run-loop.md) § After the last phase, *Origin before the push*) and no
+`[migrations]` table says what a migration is, since it then takes one whatever migrations both
+sides carry, and one when
 the baseline's setup went red or timed out and its build was green (§ Notes on the run baseline). It stops at the first check that fails, and the failure is data:
 the check, the fact it found and the fix that makes it pass (§ Output). The run loop does **not**
 re-run preflight, so `/dev:run-slice` is the gate.
