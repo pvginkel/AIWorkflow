@@ -5914,8 +5914,9 @@ def test_a_gate_that_selects_nothing_is_as_it_was():
                 assert "selection" not in log and "named no tests" not in log
                 [m] = state["phases"]["1"]["measurements"]
                 assert "selection" not in m["text"]
-                logs.append(re.sub(r"\d+s|\S*/tmp\S*|\[?\d\d:\d\d:\d\d\]?",
-                                   "", log))
+                logs.append(re.sub(
+                    r"\d+s|\S*/tmp\S*|\[?\d\d:\d\d(:\d\d)?\]?|\d{4}-\d\d-\d\d",
+                    "", log))
     assert len(set(logs)) == 1, "the four runs log the same lines"
 
 
