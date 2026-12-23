@@ -2,7 +2,7 @@
 
 `${CLAUDE_PLUGIN_ROOT}/tools/run_loop.py` drives a slice end to end from one operator-legible
 phased plan (`<slice>/plan.md`). It owns the whole flow — every phase's dev round, the full test
-run, the slice review, the test phase, the doc phase — and bails only on **errors** (exit 3) and **operator
+run, the slice review, the wrap-up, the doc phase, the test phase — and bails only on **errors** (exit 3) and **operator
 questions** (exit 4). The `/dev:run-slice` session that launches it is a stage of Pilot's
 ([pilot.md](pilot.md)): it waits on the run inside its turn, registers what the run asks and the
 close-out, carries the answers back, and never drives. What the loop records is [runner-state.md](runner-state.md); session mechanics and models
@@ -16,9 +16,13 @@ split step          → once: what is over the [refactor] bars gets a split phas
 full test run       → driver runs lint+build+test per component until no red is left; a red goes to
                       the test-fixer or becomes a red phase, loop again; then it stands
 slice review        → every phase no review read; funded findings become fix phases, loop again
+wrap-up             → once: the close-out report reconciled and worked, its fixes gated and merged
+doc phase           → "read the slice-doc-plan doc and execute"; diff-based, single writer; again for
+                      a phase that merges after it
+the hold            → what the report still owes before the push or the test phase stops the run
 origin taken        → with `[devlock] take_origin`: a moved origin into the slice's repos, tested again
-test phase          → "read the slice-testing-strategy doc and execute"; findings gated the same
-doc phase           → "read the slice-doc-plan doc and execute"; diff-based, single writer
+test phase          → "read the slice-testing-strategy doc and execute", the push among it; findings
+                      become phases, loop again
 ```
 
 ## The plan is the queue
@@ -184,8 +188,8 @@ keeps the shared doc parseable:
 - New phases appearing mid-run (the split step's, the full test run's red phases, the slice
   review's fix phases, test findings, an executor's flaky-test phase, operator edits) are picked up
   on the next iteration — the plan is re-parsed before every phase, and looked at again once the
-  slice review and the test phase are over, so that neither is followed by the doc phase with a
-  phase still to run. One added after that is not run. Only the test phase's append, and a phase
+  slice review, the wrap-up, the doc phase and the test phase are over, so that nothing goes out
+  with a phase still to run. One added after that is not run. Only the test phase's append, and a phase
   found in the plan beside its pass, spends a generation (the generation bar, § After the last
   phase).
 
@@ -284,8 +288,8 @@ review, not a cost. Then:
   migrations that reused revision ids origin's already had, and nothing said so until the test
   phase's push was rejected; now the collision is red at the phase that made it, or at the first
   phase start that brings origin's in.
-  No phase gate runs a build: a breakage is caught deterministically by the full test run and the
-  doc gate. Green is
+  No phase gate runs a build: a breakage is caught deterministically by the full test run, and one
+  the wrap-up makes by the doc gate. Green is
   recorded commit+log, and the merge re-gates a head it does not cover. A red gate is measured, goes to the test-fixer,
   and only what that hands back spawns an executor fix round (*A red gate is measured first*, below;
   cap 3 gate-fix rounds, then `gate_red` bails). A red while a service the pod runs was OOM-killed,
@@ -436,8 +440,7 @@ review, not a cost. Then:
   checkout beside its repo, which the base's worktree has not got, and exits before its first test.
   Slices 003 and 004 each had a close-out entry that called a new defect older than the phase for
   it. Where the project lists nothing and its runner's output is not one of those, as Gradle's is
-  not, the exit code alone decides, as it did before. The doc gate's measurement reads its base run
-  the same way, by the lists alone.
+  not, the exit code alone decides, as it did before.
 
   **A red gate run keeps what its failing tests left.** Every later run empties a component's
   `test-results/`: the measurement's runs on the tree, then the test-fixer's own. So right after a
@@ -603,7 +606,7 @@ review, not a cost. Then:
   logs land in `<slice>/sweeps/r<N>/`, and the record is commit-stamped in `state.json`.
 
   **A run that holds no red stands for the rest of the run**, whatever merges after it: a later
-  phase has its own gate, and the doc gate covers what changed since. While any commit had the
+  phase has its own gate, and so does what the wrap-up fixes. While any commit had the
   suites run whole again, they ran some five times a slice. A run in which nothing ran holds no red
   either, but proved nothing, so it is made again once a HEAD it covered has moved. Any other is
   made again only
@@ -801,9 +804,10 @@ review, not a cost. Then:
     doc phase's; a round that reported no list of commits is not. `review.own_commits` records
     which commits a review was handed, before its session: a later review gets the new ones
     alone, and a review dispatched again under its number, by a resume or after a `blocked`, the
-    same ones again. **Such commits start no review**: with no unread phase none runs. The doc
-    phase's start logs one line that names those no review was handed, and nothing else is done
-    for them;
+    same ones again. **Such commits start no review**: with no unread phase none runs. Once
+    the test phase is over the log names those no review was handed, and nothing else is done
+    for them. The wrap-up's commits are none of them: what it fixes has no reviewer
+    ([close-out.md](close-out.md#the-wrap-up));
   - **the full test run's report as fact**, the gate paragraph the review used to get from each
     phase's gate: green rows are not re-run; a noted row is no finding; the repos whose base moved
     since the run are named; a ledger clone the run did not cover is named unverified;
@@ -873,6 +877,160 @@ review, not a cost. Then:
   the driver records them in the close-out report with their listing — the findings a round left
   unfunded while funding others among them, once the cycle closes. That entry's trigger and
   impact are `unknown`, so the wrap-up looks at it.
+- **Wrap-up** — once a run, when the slice review is over and before the docs are written: what
+  writes is finished before anything goes out. One `dev:wrap-up` session reconciles the close-out
+  report, settles what is owed before the push and the test phase, and works through what the
+  table gave it ([close-out.md](close-out.md#the-wrap-up)). It runs whenever the report holds a
+  live entry, since reconciling is its job, and has no switch.
+
+  **Its commits sit on a branch of their own**, `phase/<NNN>-wrap-up`, cut from the base branch
+  in every code repo the slice touched and the plan does not hold, the primary included. In the
+  spec repo it commits as every agent does, on the branch checked out there: the store, a
+  criterion it reworded, a fold into another slice, and prose of the spec repo where a phase
+  targeted it. Its dispatch carries the report and the tool, its work list with what is owed under
+  it (`close_out.py worklist`), what counts as mechanical residue, and per repository the path, the
+  branch, the diff of the slice there and what it checks its own fixes with: the targeted tests of
+  what it changed, and the `lint` and the `build` of the component. It runs
+  no suite: the driver's gate behind it is the one full run (AIWF-313). In PilotApp's slices 075
+  to 094 the session ran a component's whole gate in all 13 wrap-ups that changed code, 13 to 21
+  minutes, then the driver ran the suites again, and neither of its two reds was a fix's.
+
+  **Its gate** runs on those branches once the session has ended: in the primary repo the doc gate
+  (§ The doc gate), in every other repo it committed to `kc project test`, a component at a time,
+  over those it changed, each suite whole. Where the doc gate selects, the dispatch says so: no
+  full run follows before the push, so every existing test a fix can break is among the tests the
+  session runs. Green, each branch is fast-forwarded into its base, locally: the slice's push
+  carries it.
+
+  **Whose a red is, a live run says.** A command that goes red or times out with its commits is run
+  once more on the same tree, and green there it goes on: PilotApp slice 031's gate went red on one
+  test of 497, a timeout, and one sample dropped five fixes the continuation then redid, about 55
+  minutes. Red twice, the same command is run on the base without the commits, over the same
+  selection where the gate selects. That run is always made, and no green an earlier gate left
+  stands in for it: slice 084's wrap-up went on two flakes held against a green from hours before,
+  with two verified fixes in it (AIWF-335).
+  - Green there, the red is the wrap-up's, and it is left out (below).
+  - Red there too, it is the base's: a suite the full test run noted as older than the slice, or one
+    that went red since. The gate passes over that command and goes on to those behind it, and the
+    wrap-up lands. A red the full run did not note is entered as a defect with its `card:` proposal.
+    Leaving the wrap-up out over it would hold the push on every entry it settled.
+  - A test the base passes is the wrap-up's all the same, where every run listed its failing tests
+    and one was red in both runs with the commits and not in the one without.
+
+  **The wrap-up is never a reason to stop a run.** A timeout — whatever the session had
+  written by then — a missing or invalid verdict, a `blocked`, changes it left uncommitted, a
+  commit it made outside its branches, a red of its own, or any error the
+  driver itself meets in the stage is a *soft failure*: all of its commits are left out, in
+  every code repo, the repos whose gate was green included — the branches stay, unmerged, for
+  whoever wants to read them — the store and `verification.json` go back to what they were before
+  the dispatch, the
+  failure is entered in the report as an event that names the branches, and the run goes on. What
+  it committed in the spec repo beside those two
+  — a fold, prose — stays where it is: that tree has no branch of the wrap-up's to leave
+  behind. Each entry it was given, or changed in reconciling, gets the run loop's note, read off
+  the store as the
+  wrap-up left it: what it did there — fixed it in a commit, which stays on its branch, struck,
+  folded, marked or relabelled it — why its landing was left out, and that the entry is back as
+  it stood; or, where it left no mark on one it was given, that it did not. The entry's section opens
+  with that note
+  (**Reached, not landed.** or **Not landed.**) in place of **Not reached.**, which would say
+  nobody looked at it ([close-out.md](close-out.md) § Lifecycle). Where the wrap-up left commits
+  on its branches, the event asks to land them: its proposal is a `fix now`, and its `left_out`
+  keeps the branches and the store as the wrap-up left it, committed before it is taken back.
+  Agree has the fixes pass land them (§ The fixes pass). A repo it would branch that holds
+  uncommitted work is a soft failure before anything is dispatched.
+
+  An account session limit is waited out and the session redispatched, as for every role. A gate's
+  `service_oom_killed` (§ Protocol invariants) is the one bail the stage lets past: the memory is
+  the operator's. After that bail, an interrupt or a crash, the resume's first work, before any
+  phase runs, is the wrap-up's: one whose gates were green is landed, and any other is undone — its
+  branches deleted, the store and `verification.json` taken back — for the stage to start over when
+  the run gets to it. The session leaves its `history` row whatever its outcome.
+- **Doc phase** — after the wrap-up, so that the docs are written once, from the code as it goes
+  out. Auto docs: one `doc-writer` session told to read the
+  slice-doc-plan doc (`.aiworkflowrc`'s `doc_phase.plan`) and execute it — the doc surfaces that
+  already describe the changed behavior, brought up to date from the whole slice's diff, single
+  pass, manual + dev docs together, on its own branch, **never pushing**. The writer may survey
+  the doc tree through sub-agents it yields for, grounds and writes every page itself, leaves
+  every fact the same on each surface that states it, gates once and commits
+  (`agents/doc-writer.md`). The phase
+  carries no slice task and owes no acceptance criterion: a doc change a requirement names is a
+  phase of the plan ([plan-template.md](plan-template.md)), merged before this point like any
+  other — unless the slice-doc-plan doc gives that kind of doc work to this phase, which then
+  does it as the doc plan says, but for a doc the run itself works from, which a code phase may
+  have corrected already (the same page).
+
+  **Its dispatch** carries the driver's deterministic facts, in the phase digest's spirit: the
+  slice's diff **on disk**, one `<slice>/doc_phase/<repo>.diff` per repo a phase merged or
+  committed into, a section per merged phase (`git diff --stat` on top, then the diff, over the
+  phase's landed range — its branch's merge base as it merged to the head that fast-forwarded
+  the base — with the spec repo's `slices/` tree held out; never the base branch since the slice began,
+  which in parallel lanes carried the other lanes' merges and the slice's own run record, and
+  never HEAD, which is the doc branch, so a redispatched writer's own commits never read as
+  shipped work) and, after its repo's landings, one per commit a phase's `Review:` ledger gained
+  outside its Target — the slice review's set, over the commit's parent to it, a commit a landed
+  range already carries left to that range's section (AIWF-67: slice 057's two runbook
+  corrections were on the doc branch and in no section), and, closing the file, one section
+  for the slice's own commits after its phases: each commit the test-fixer on a red of the full test
+  run or a test-agent round (its sub-agents' commits among them) reported in its result file's
+  `commits`, and each the wrap-up landed (all of them recorded in `base_dispatches`), headed
+  by the commit and the role that made it, over the commit's parent to it (AIWF-260: PilotApp
+  slice 066's tail reworded a schema, a docstring and the OpenAPI cache, and the writer
+  found it only by `git log`). A role is credited with the commits it reports and with no
+  other, never by a range or a time window over the base (AIWF-285): in the spec tree other
+  sessions commit to, PilotApp slice 072's own rounds were credited with two Pilot
+  tasks' design-record commits, and slice 069's test round rebased the base, which broke its
+  range and left the renumbered migrations and two fixes it made in no section. A reported
+  commit a later rebase rewrote is still credited, its diff the change that shipped; a commit
+  a section above already carries is left to it; a merge commit, a commit its repo lacks and a
+  round with no `commits` on record are named in the dispatch as missing from the files; a
+  repo no phase targets gets its file
+  and a row saying nothing pushes a doc edit there, so a doc it needs goes in the close-out
+  report; a phase merged with no range on record, and a ledger line the driver cannot diff (no
+  checkout, no such commit, a root commit, more than one commit on the line), is named in the
+  dispatch as missing from the files; every
+  `kind: Secret`'s data lines stubbed, a section the redactor cannot redact a `redaction` bail;
+  every `Never print:` path of a phase that landed in a repo held out of each section of that
+  repo's file, stat and hunks alike, and named on its row (until 0.10.147 the doc-writer alone
+  got those files in full);
+  the folder ignoring itself, so no `git add -A` in the spec repo commits it), read by
+  path instead of re-running `git diff`, which past the tool's output limit round-trips through a
+  persisted file; the plan **digested whole** — title, rulings sections, every phase's
+  done-record — so the plan is opened only where a record points and slice.md not at all. The
+  close-out verbs it writes with (`append`, `note`, `strike`) come in the dispatch line every
+  role gets ([close-out.md](close-out.md)). A doc edit in the spec repo, committed on its
+  checked-out base branch, is checked by the writer: the dispatch gives the spec check's
+  command, over the files the writer changed there (`--paths`, after the repo) against the
+  spec repo's HEAD at the writer's first dispatch (`doc_phase.spec_base`). That tree holds
+  other runs' files and the run's own record, and a check over all of it never came back
+  clean during a run (AIWF-249, AnsibleSpecs slices 066, 071 and 073).
+
+  **Its landing is local.** The driver merges the branch into the base, a fast-forward: no gate of
+  the docs' own, no push and no lease, since what gates and pushes the slice carries them. The base
+  is ahead of its origin by the whole slice by then. A base that moved while the run stood stopped,
+  a commit made by hand, has the branch rebased onto it first, and a rebase that conflicts bails
+  `blocked`. **The doc branch exists in the primary repo only**: a doc edit in another code repo the
+  slice touched is committed on the base checked out there, and goes out with that repo's push.
+
+  **It runs again for what merges after it**: a finding of the test phase that became a phase, or a
+  phase the operator added. That run is one of its own, with its number: its files, under
+  `<slice>/doc_phase/r<N>/`, hold those phases alone, with the commits of the rounds no run was
+  handed yet, and its dispatch lists what the earlier runs committed, as context. A phase that
+  landed no commit is owed none.
+- **The hold** (`tools/owed.py`) — nothing goes out while the report owes something first. Right
+  before the test phase, or the driver's own push where none runs, the driver reads which live
+  entries are owed before the push and before the test phase
+  ([close-out.md](close-out.md#the-labels), *What must land first*). One that is neither struck
+  nor cleared stops the run (`owed_hold`, exit 4): an action is put as the operator's to do, any
+  other as a decision between fixing it first (a criterion's: rewording it), going on and the stop.
+  It holds over a wrap-up that
+  was left out, over an entry the wrap-up could not settle, and over one entered since; the rule
+  that a wrap-up never stops a run is about the wrap-up. **A clearing note is about the code as it
+  stood**: an amendment of the entry ends it, and so does a later change to a file the entry names,
+  read off each base's tree since the driver first saw the note (`owed_cleared`). The resume reads
+  the report again, so the answer is what was written there. A precondition noted as met is struck
+  by the driver once the test phase has run on it, so that it does not come to the operator as
+  something still to do.
 - **Test phase** — a fresh `test-agent` session told to read the project's slice-testing-strategy
   doc (`.aiworkflowrc`'s `test_phase.strategy`) and execute it. **The driver holds the devlock**
   for this phase (a `flock` on the inode `devlock.lease` names; it releases on crash): taken
@@ -935,18 +1093,17 @@ review, not a cost. Then:
   nor does a resume that reattaches a test-agent session, whose work is in those trees.
 - **The phase is optional** (`test_phase.enabled = false`), as is the doc phase below and the
   devlock — see [project-contract.md](project-contract.md). A project with nothing deployed to
-  verify runs neither, and the loop ends with the slice review. With the phase off nothing rules
+  verify runs neither, and the loop ends with the wrap-up. With the phase off nothing rules
   the criteria: the acceptance session will (the tail redesign, W5).
 - **The verdict check** — no slice lands with a criterion nobody ruled on. Before the push
-  check and the doc phase, the driver reads `verification.json` and holds every criterion to a
+  check, the driver reads `verification.json` and holds every criterion to a
   verdict: `pass` or `fail` with a rationale and at least one evidence entry, or `owed` with
   its `owed_after` and a rationale ([plan-template.md](plan-template.md)). It runs on the
   answer that goes on: the test phase's `clean`, or its `findings` that appended no phase. A criterion without its verdict goes back
   to that round's session once, named with what it lacks, under the role's own timeout, since
   recording a verdict can mean verifying the criterion. Still without one, or with no session
   to nudge, the run bails `unverified`, and the resume runs the round again. This check is of
-  completeness, not of the outcome: a `fail` is a verdict. A resume past the check,
-  into the doc phase, is not checked again.
+  completeness, not of the outcome: a `fail` is a verdict.
 - **No clean test pass over a failed criterion** (AIWF-315). Right after the verdict check, a test
   round about to go on as clean with a criterion ruled `fail` is a contradiction the driver
   refuses: the criterion is a finding, or its verdict is wrong. PilotApp slice 094's round ruled
@@ -963,9 +1120,10 @@ review, not a cost. Then:
   A criterion still `fail` with no phase, or no session to nudge, bails `unverified`. The
   run-slice session puts that to the operator as its diagnosis, their ruling lands in the plan,
   and the resume runs the test phase again. An `owed` criterion is no failure.
-- **The push check** — nothing in the driver pushes a code phase (`_run_phase` ff-merges into the
+- **The push check** — nothing in the driver pushes what the run merged (each phase, the wrap-up and
+  the docs are fast-forwarded into the
   base branch locally, primary repo and siblings alike), so pushing what the slice committed is
-  the test phase's job **when there is one**. Before the doc phase the driver verifies it
+  the test phase's job **when there is one**. Once the phase is over the driver verifies it
   happened: for every repo in `state.json`'s `bases` — the run's own record of what the slice
   touched, the spec repo excluded — it fetches and compares `origin/<base>..<base>`. A repo left
   behind nudges the test agent's session (cap 2), then bails `unpushed`. The driver **checks
@@ -974,9 +1132,8 @@ review, not a cost. Then:
   was meant for — one run's dev roll crash-looped exactly that way, its sibling's half of the
   change still local.
 - **With no test phase the driver pushes**, at the same point the check would have run — there is
-  no other pusher, and without it a slice's siblings never reach origin and a project running no
-  doc phase either ends with every commit in the pod. `push.enabled = false` switches the whole
-  concern off: no push, no check, and the doc branch lands against the local base. That is a
+  no other pusher, and without it the slice ends with every commit in the pod.
+  `push.enabled = false` switches the whole concern off: no push and no check. That is a
   standing mode, not an outstanding action, so unlike a plan hold it is logged and not reported.
   It is read afresh at each of those points, not once at the run's start, so the phase that
   switches it on — a project's first deploy slice — is pushed in that same run; a `.aiworkflowrc`
@@ -1020,145 +1177,6 @@ review, not a cost. Then:
   "the Jenkins build is the gate", and Jenkins went green. The driver's own gate still spent its
   three fix rounds, and the fixes could only answer `blocked`. Meanwhile the test phase's "a red
   row does not leave the machine" deadlocked against that same ruling.
-- **Doc phase** — after test-complete: auto docs. One `doc-writer` session told to read the
-  slice-doc-plan doc (`.aiworkflowrc`'s `doc_phase.plan`) and execute it — the doc surfaces that
-  already describe the changed behavior, brought up to date from the whole slice's diff, single
-  pass, manual + dev docs together, on its own branch, **never pushing**. The writer may survey
-  the doc tree through sub-agents it yields for, grounds and writes every page itself, leaves
-  every fact the same on each surface that states it, gates once and commits
-  (`agents/doc-writer.md`). The phase
-  carries no slice task and owes no acceptance criterion: a doc change a requirement names is a
-  phase of the plan ([plan-template.md](plan-template.md)), merged before this point like any
-  other — unless the slice-doc-plan doc gives that kind of doc work to this phase, which then
-  does it as the doc plan says, but for a doc the run itself works from, which a code phase may
-  have corrected already (the same page). Its dispatch carries the driver's deterministic facts, in the phase digest's spirit: the
-  slice's diff **on disk**, one `<slice>/doc_phase/<repo>.diff` per repo a phase merged or
-  committed into, a section per merged phase (`git diff --stat` on top, then the diff, over the
-  phase's landed range — its branch's merge base as it merged to the head that fast-forwarded
-  the base — with the spec repo's `slices/` tree held out; never the base branch since the slice began,
-  which in parallel lanes carried the other lanes' merges and the slice's own run record, and
-  never HEAD, which is the doc branch, so a redispatched writer's own commits never read as
-  shipped work) and, after its repo's landings, one per commit a phase's `Review:` ledger gained
-  outside its Target — the slice review's set, over the commit's parent to it, a commit a landed
-  range already carries left to that range's section (AIWF-67: slice 057's two runbook
-  corrections were on the doc branch and in no section), and, closing the file, one section
-  for the slice's own commits after its phases: each commit a
-  test-agent round (its sub-agents' commits among them) or the test-fixer on a red of the full test
-  run reported in its result file's `commits` (recorded in `base_dispatches`), headed
-  by the commit and the role that made it, over the commit's parent to it (AIWF-260: PilotApp
-  slice 066's tail reworded a schema, a docstring and the OpenAPI cache, and the writer
-  found it only by `git log`). A role is credited with the commits it reports and with no
-  other, never by a range or a time window over the base (AIWF-285): in the spec tree other
-  sessions commit to, PilotApp slice 072's own rounds were credited with two Pilot
-  tasks' design-record commits, and slice 069's test round rebased the base, which broke its
-  range and left the renumbered migrations and two fixes it made in no section. A reported
-  commit a later rebase rewrote is still credited, its diff the change that shipped; a commit
-  a section above already carries is left to it; a merge commit, a commit its repo lacks and a
-  round with no `commits` on record are named in the dispatch as missing from the files; a
-  repo no phase targets gets its file
-  and a row saying the driver pushes no doc edit there, so a doc it needs goes in the close-out
-  report; a phase merged with no range on record, and a ledger line the driver cannot diff (no
-  checkout, no such commit, a root commit, more than one commit on the line), is named in the
-  dispatch as missing from the files; every
-  `kind: Secret`'s data lines stubbed, a section the redactor cannot redact a `redaction` bail;
-  every `Never print:` path of a phase that landed in a repo held out of each section of that
-  repo's file, stat and hunks alike, and named on its row (until 0.10.147 the doc-writer alone
-  got those files in full);
-  the folder ignoring itself, so no `git add -A` in the spec repo commits it), read by
-  path instead of re-running `git diff`, which past the tool's output limit round-trips through a
-  persisted file; the plan **digested whole** — title, rulings sections, every phase's
-  done-record — so the plan is opened only where a record points and slice.md not at all. The
-  close-out verbs it writes with (`append`, `note`, `strike`) come in the dispatch line every
-  role gets ([close-out.md](close-out.md)). A doc edit in the spec repo, committed on its
-  checked-out base branch, is checked by the writer: the dispatch gives the spec check's
-  command, over the files the writer changed there (`--paths`, after the repo) against the
-  spec repo's HEAD at the writer's first dispatch (`doc_phase.spec_base`). That tree holds
-  other runs' files and the run's own record, and a check over all of it never came back
-  clean during a run (AIWF-249, AnsibleSpecs slices 066, 071 and 073). The driver then runs the
-  **doc gate** — `kc project lint` + `build` + `test`, a command per component, over the
-  components changed since their last green (§ The per-phase round, *At the tail, a gate runs only
-  the components that changed*; a selection of their tests where the project says so, § The doc gate
-  over a selection), fail-fast (red is nudged back, under the doc-writer's own
-  timeout, to the writer's session; a command that ran nothing is not red; what a ruling covers is
-  left out for its component alone) — checks local `<base>` against
-  `origin/<base>` (the branch rebases onto
-  origin but ff-merges into local, so a local-ahead base bails `blocked` before anything is
-  mutated), rebase-merges the branch onto the base branch and pushes; the dev
-  roll that push triggers is left to land on its own, untracked. **The doc branch exists in the
-  primary repo only**: a doc edit in another repo the slice touched is committed on that repo's
-  checked-out base branch, and once the primary has landed, the driver pushes each such repo
-  whose base is ahead of its origin (its own `siblings` stage, so a resume after the landing
-  pushes only these). A held repo is reported, not pushed. A base that has diverged from its
-  origin — CI committed there meanwhile, as an image-pin bot does to the deploy repo it pins into
-  — is rebased onto `origin/<base>` and pushed, without a second gate, when every commit only the
-  local base carries is the run's own: the ladder records each such repo's base when it begins
-  (`doc_phase.sibling_heads`), so the doc-writer's commits and the wrap-up's that landed there
-  are the run's, and origin carrying the recorded commit proves no other local commit is among
-  them. The base must also be checked out there, on a clean tree. Any other divergence, and a
-  rebase that conflicts (aborted first), bails `blocked`. A push that loses another race with CI
-  fails as git's own error, and a resume runs the stage again. **The devlock is taken again here,
-  for the pushes alone** — before the fetch, so nothing another driver pushes lands between the
-  rebase target and the push, and let go once the last push is out. The writer's session and the
-  doc gate, the slow part of the phase, run outside it: after test-complete the slice's dev
-  occupancy is over, and another slice's verification proceeds while this one's docs are written.
-  With a test phase, this landing is the only place the driver pushes the primary repo, so it
-  is where a hold on the *primary* repo lands: the branch rebases onto the local base instead
-  (a held repo's origin is behind by everything the slice did, which is what the local-ahead
-  check exists to catch) and the landing stops at the merge.
-- **Wrap-up** — after the doc-writer's session and before the doc gate, so that one landing
-  carries both. One `dev:wrap-up` session works on what the close-out report's table gave the
-  wrap-up ([close-out.md](close-out.md#the-wrap-up)) and vets what comes to the operator:
-  `close_out.py worklist` names it, and when it names nothing the stage is skipped. It has no switch, and a project that runs no doc
-  phase still runs it: the ladder then starts here, after the test phase, and the gate and the
-  landing below are the wrap-up's alone. **Its commits sit on a branch of their own**,
-  `phase/<NNN>-wrap-up`, in every code repo the slice touched and the plan does not hold — in
-  the primary repo cut from the doc branch, elsewhere from the base branch. In the spec repo it
-  commits as every agent does, on the branch checked out there: the store, a fold into another
-  slice, and prose of the spec repo where a phase targeted it. Its dispatch carries the report
-  and the tool, and per repository the path, the branch and what it checks its own fixes with:
-  the targeted tests of what it changed, and the `lint` and the `build` of the component. It runs
-  no suite: the driver's gate behind it is the one full run (AIWF-313). In PilotApp's slices 075
-  to 094 the session ran a component's whole gate in all 13 wrap-ups that changed code, 13 to 21
-  minutes, then the driver ran the suites again, and neither of its two reds was a fix's.
-  When the session has ended the driver gates what it committed — the primary repo with the doc
-  gate, run on the wrap-up branch; every other repo it committed to with `kc project test`, a
-  component at a time, over those it changed, each suite whole. Where the doc gate selects, the
-  dispatch says so: no full run follows before the push, so every existing test a fix can break is
-  among the tests the session runs. Green, the doc branch moves up to the wrap-up branch and the
-  landing carries both; the other repos' branches are fast-forwarded into their base and pushed with
-  the doc phase's siblings. The driver renders the report when the stage is over.
-
-  **The wrap-up is never a reason to stop a run.** A timeout — whatever the session had
-  written by then — a missing or invalid verdict, a `blocked`, changes it left uncommitted, a
-  commit it made outside its branches, a gate that is red or times out with its commits twice on
-  the same tree, or any error the
-  driver itself meets in the stage is a *soft failure*: all of its commits are left out, in
-  every code repo, the repos whose gate was green included — the branches stay, unmerged, for
-  whoever wants to read them — the store goes back to what it was before the dispatch, the
-  failure is entered in the report as an event that names the branches, and the run goes on
-  with the doc phase's own gate and landing. What it committed in the spec repo beside the
-  store — a fold, prose — stays where it is: that tree has no branch of the wrap-up's to leave
-  behind. Each entry the wrap-up was given gets the run loop's note, read off the store as the
-  wrap-up left it: what it did there — fixed it in a commit, which stays on its branch, struck,
-  folded, marked or relabelled it — why its landing was left out, and that the entry is back as
-  it stood; or, where it left no mark, that it did not. The entry's section opens with that note
-  (**Reached, not landed.** or **Not landed.**) in place of **Not reached.**, which would say
-  nobody looked at it ([close-out.md](close-out.md) § Lifecycle). Where the wrap-up left commits
-  on its branches, the event asks to land them: its proposal is a `fix now`, and its `left_out`
-  keeps the branches and the store as the wrap-up left it, committed before it is taken back.
-  Agree has the fixes pass land them (§ The fixes pass). A repo it would branch that holds uncommitted work is a soft failure before
-  anything is dispatched. A gate that goes red or times out with its commits, in the primary repo
-  or a sibling, is run once more on the same tree before the landing is left out, and green there
-  keeps it: PilotApp slice 031's doc gate went red on one test of 497, a timeout, and one sample
-  dropped five fixes the continuation then redid, about 55 minutes. That second run is of the
-  commands the first left red or never reached. Red twice, the
-  primary repo's gate is run once more without the commits: red there too, it is the doc phase's red and
-  goes to the doc-writer as before — and in a project that runs no doc phase, which would have
-  completed over that red without a wrap-up, the run completes. An account session limit is waited out and the session
-  redispatched, as for every role; an interrupt is an interrupt, and the resume starts the
-  stage again from a clean slate. A gate's `service_oom_killed` (§ Protocol invariants) is the
-  one bail the stage lets past, the same way: the memory is the operator's, and the doc gate
-  after a leave-out would meet the same limit. The session leaves its `history` row whatever its outcome.
 
 **The generation bar** terminates the append loop: the first follow-up generation appends only
 work the plan *owes* and no phase delivered — a requirement, ruling or acceptance criterion left
@@ -1166,8 +1184,11 @@ undelivered; a touch-up the slice ships without is a close-out entry (one operat
 phase (an executor round, a review of its work and another test phase) — the second
 appends blocking work only, a third pending generation bails to the operator. Advisory leftovers
 go in the close-out report as they are found. One rider holds at every generation: mechanical
-residue — comment or formatting fixes with no behaviour change, in files the slice's diff already
-touched — is neither reported nor appended; the finder fixes it in place, runs what the edit
+residue is neither reported nor appended. It is comment or formatting fixes with no behaviour
+change, and, where no test reads the words, wording fixes in docs, in a description string a user
+reads and in an example value, all in files the slice's diff already touched (the operator's ruling
+on AIWF-322). The wrap-up fixes what it meets, and a test round that finds some after it fixes it in
+place, runs what the edit
 touches and commits, since the full test run does not run again for that commit and a push the
 test phase's own procedure doc orders may carry it.
 
@@ -1186,14 +1207,19 @@ the run header from `state.json` with it; the launching session
 registers the report with Pilot
 ([pilot.md](pilot.md) § The documents).
 
-## The doc gate over a selection
+## The doc gate
 
-A project can have its doc gate run a selection of its tests (`[doc_gate] selection` in
+The doc gate is the primary repo's gate on what the run writes after its full test run: the
+wrap-up's commits, on their branch, and the fixes pass's on theirs. It is `kc project lint` +
+`build` + `test`, a command per component, over the components changed since their last green (§ The
+per-phase round, *At the tail, a gate runs only the components that changed*), fail-fast. A command
+that ran nothing is not red, and what a ruling covers is left out for its component alone.
+
+A project can have it run a selection of its tests (`[doc_gate] selection` in
 `.aiworkflowrc`, off by default, AIWF-345, [project-contract.md](project-contract.md) § A selection
 at the doc gate). The switch is read from the invoking repo's tree as the gate starts, and is apart
-from the phase gates'. It holds wherever the doc gate runs: on the doc branch, on the wrap-up branch
-and on a fixes branch of the primary repo. The sweep and a wrap-up's or the fixes pass's gate in
-another repo keep the full suites. Off, the doc gate is as § After the last phase has it.
+from the phase gates'. The sweep and a wrap-up's or the fixes pass's gate in
+another repo keep the full suites.
 
 - **What runs over a selection** is each `kc project test` the gate would have run whole. Which
   components it runs, its `lint` and its `build` do not change. A component none of whose files
@@ -1206,9 +1232,8 @@ another repo keep the full suites. Off, the doc gate is as § After the last pha
 - **A suite with no such green runs whole**, one the last sweep left red above all. Its green is a
   full one, recorded as ever, and the next selection starts from it. In a run with no sweep every
   suite runs whole.
-- **A run after a red covers the red run's paths** beside its own for the command that was red, the
-  run after a fix and the one without the wrap-up's commits alike. By fewer paths it could leave out
-  the very test that was red.
+- **The run without the wrap-up's commits** goes over the selection of the red run it answers. By
+  fewer paths it could leave out the very test that was red.
 - **A selection's green** lets the landing go on. It is never in `gate_greens`. A later run of the
   same gate on the very same tree takes it (`selected_greens`), so the second run after a red is of
   the red command and of what the first never reached.
@@ -1218,16 +1243,6 @@ another repo keep the full suites. Off, the doc gate is as § After the last pha
   each selected by.
 - **Every test command lists its reds** (`DEV_FAILED_TESTS`), and a red one's `test-results/` is
   copied beside the gate's log at once.
-
-**A red over a selection is measured before the doc-writer's fix round**, as a red phase gate's is
-(§ The per-phase round), with the tree of the suite's last full green in the merge base's place. The
-failing tests run alone, on the gate's tree and on that one, in a worktree of its own; where they
-cannot say, the selection runs again on both, over the red gate's paths. The nudge carries what came of
-it. A red the last green tree has too is older than the commits: the gate runs again, and
-green there the landing goes on, with a close-out entry that asks for a card to make the suite
-deterministic, and no nudge. A red `lint` or `build`, and the red of a suite that ran whole, go to
-the writer unmeasured. The gate on the wrap-up's or the fixes pass's commits keeps the second run it
-has on any red, and the run without the wrap-up's commits.
 
 What it costs is a red the selection leaves out, which no sweep catches: it reaches `origin`, and the
 project's CI shows it.
@@ -1277,10 +1292,11 @@ command as `next:`.
   and in the spec repo on the branch checked out there. It strikes nothing, and a fix it takes
   back it restates as a card request. When the session has ended, the trees are settled as after
   the first wrap-up's.
-- **The gate, once over the stack**, as the first wrap-up's: each other repo with a commit on its
+- **The gate, once over the stack**, on the branches as the first wrap-up's: each other repo with a commit on its
   branch gets its tests run, and the primary repo the doc gate, both over the components
   that changed, the doc gate over a selection where the project has it select. Each is run once
-  more on the same tree on a red or a timeout. A fix in the spec repo has no gate.
+  more on the same tree on a red or a timeout, and never on the base without the fixes. A fix in
+  the spec repo has no gate.
 - **The landing.** Each branch is fast-forwarded into its base and pushed under the run's
   grants, holds and devlock; a moved origin is taken by a rebase onto it. A landing that fails
   stops there, and what landed before it stays landed.
@@ -1336,23 +1352,22 @@ operator, 2026-11-20); codes never change, since the debrief and the labeller re
 | `review` | `review` | `review` "Slice review", `review-2` "Slice review 2" | a slice review's dispatch, through the driver's funding rule and the fix phases it appends; the first is listed from the start, and finished unrun where the run passes over it. A run before 0.10.145 reviewed each phase: `P3.review` "P3 · review" |
 | `consult` | `consult` | `consult` "Completion consult" | nothing any more: the session that ruled on outstanding work after the phases, retired with the tail redesign. The name and the kind stay for the runs that had one |
 | `test` | `test` | `test` "Test phase", `test-2` "Test phase 2" | a test round's dispatch, to its verdict and the verdict and push checks after it |
-| `docs` | `docs` | `docs` "Doc phase" | the doc-writer's dispatch |
-| `wrap-up` | `wrap-up` | `wrap-up` "Wrap-up" | the wrap-up, then the doc gate and its nudges, the landing and the other repos' pushes, to the ladder's end |
+| `docs` | `docs` | `docs` "Doc phase", `docs-2` "Doc phase 2" | a doc-writer's dispatch, to the merge of its branch |
+| `wrap-up` | `wrap-up` | `wrap-up` "Wrap-up" | the wrap-up, through its gate and its merge, or its leave-out |
 | `close-out` | `close-out` | `close-out` "Close-out" | the close-out's continuation, published by its session, its clock paused while `fixes` runs; on the continuation's list, never the run's (below) |
 | `fixes` | `fixes` | `fixes` "Fixes", "Fixes · 2 landed, 1 carded" once done | the fixes pass, after the close-out is answered: its dispatch, gate, landing and record; on the continuation's list (§ The fixes pass) |
 
 The round is the one the run counts: the phase's code-writer rounds, the sweep runs, the slice
-reviews, the test rounds. A reattached round keeps its number and
+reviews, the doc phase's runs, the test rounds. A reattached round keeps its number and
 so its step.
 
 At the start, on disk before the start is reported, so that the first `wait` finds it, the whole
 known list goes in `pending`: each phase's `code` in the plan's order, then the first `sweep` and
-the first slice `review`, which every run takes, then `test` and
-`docs` where the project runs those phases, then `wrap-up`. A resume keeps the list it finds, and
+the first slice `review`, which every run takes, then `wrap-up`, then `docs` and
+`test` where the project runs those phases. A resume keeps the list it finds, and
 one whose state has none, a run started before 0.10.29, seeds it from where the run stands: each
 phase already `✅ DONE` as `done`, the sweep and the review `done` behind a run that
-took one or is past them, the steps of the stages behind it `done`, and the wrap-up `active` from the doc
-gate on. A list from before 0.10.91, with no sweep in it, is kept as it is, and gains
+took one or is past them, and the wrap-up and the docs `done` where their records say so. A list from before 0.10.91, with no sweep in it, is kept as it is, and gains
 one as a step that starts. A phase the plan gains, a split phase, a red phase, a fix phase, the
 test phase's or the operator's, has its step added `pending` at the next parse, before the first pending step
 of a later phase or of the run's tail, the first sweep's now among them. A step that starts goes
@@ -1362,8 +1377,8 @@ all `done`, and so is a run's every step at exit 0.
 
 **A step the run passes over** is finished unrun, `done` with no duration, never left `pending`
 on a run that went past it: the sweep and the review once the run is past both, over a sweep on
-record that stands or on a resume into the test phase; and the wrap-up that a run with no doc phase and nothing
-waiting passes over, which the run reached. A step of a run that stops before it stays `pending`.
+record that stands or on a resume past the review; and the wrap-up, where the report holds no live
+entry. A step of a run that stops before it stays `pending`.
 
 **The launch's list.** A fresh `run --detach` publishes the seeded list, every step `pending`,
 before it hands back, whatever the driver has started meanwhile; a `--resume --detach` publishes
@@ -1394,8 +1409,8 @@ that fails is a line in `log.txt` and never fails the launch.
 What fits no name is folded into the step it happens in, never given a step of its own: the gate,
 the merge and a rebase onto a moved base into the code round before it; the test-fixer that takes a
 sweep's red into that sweep; the review's funding
-rule and its fix phases' append into the review; the doc gate and the landing into the
-wrap-up. The run's start
+rule and its fix phases' append into the review; the wrap-up's gate and merge into the wrap-up.
+The run's start
 (preflight, the tool and service checks, the setup) and the driver's push where there is no test
 phase are in no step.
 
@@ -1450,7 +1465,8 @@ in its place (the table's last row), the last line set standing. Whose words the
 | A stop the resume follows | an operator question: "Follows the operator's answer to the question the run stopped on"; a run's action: "Follows what was pasted back on the action the run stopped on"; a timeout: "The round before ran out of time: " and what ran out; any other: "Resumed after the run stopped: " and its reason |
 
 The test agent's verdict carries `why` for this; the reviewer's findings carry
-their summaries already. The doc phase, the wrap-up and the fixes pass have one step each, and so no why.
+their summaries already. A second doc phase names the phases it follows. The wrap-up and the fixes
+pass have one step each, and so no why.
 
 ## Protocol invariants
 
@@ -1467,7 +1483,7 @@ miss is a soft failure. A nudge whose answer is the harness's synthetic no-op �
 never reached the model: the session's last turn ended with a background task whose completion
 had landed mid-turn, and the first resume after that is the harness's stopped-task bookkeeping
 ([agent-dispatch.md](agent-dispatch.md) § Nested delegation). What the driver does with that
-no-op depends on which nudge got it. The commit, push and doc-gate nudges are sent once more:
+no-op depends on which nudge got it. The commit and push nudges are sent once more:
 the session's work was done and only the nudge was lost. The verdict nudge is not — a session
 that ended without its verdict *and* answers with the no-op was cut mid-wait, and the report it
 was waiting on is gone, so "do not start new work" would leave it no legal move but `blocked`
@@ -1500,8 +1516,8 @@ it looks again.
 Found, the run releases the devlock, records the stop in `state.json`'s `halts` and exits **7**
 with `run_phase` where `--resume` re-enters — the interrupt's path, branches left as they stand —
 and nothing else: no bail, no `bailout.json`, nothing for the close-out report, since the run is
-not over. The stop passes the wrap-up's leave-out as an interrupt does, and a resume into that
-stage starts it over. Present at the start, the file refuses the start with exit 7 and nothing
+not over. The stop passes the wrap-up's leave-out as an interrupt does, and the resume takes that
+stage up as § After the last phase says. Present at the start, the file refuses the start with exit 7 and nothing
 recorded, so the start after it is the same command. The plan loop looks for it before each pass
 ([plan-loop.md](plan-loop.md)).
 
@@ -1513,7 +1529,7 @@ reading of the quota, which can come later. The weekly limit ended the code-writ
 074's P4 first. The driver spent the nudge and two recoveries on it and bailed `blocked`, and the
 stage was sent to diagnose what only the reset could lift. The round is left as an interrupt leaves
 it: a role that reattaches carries on in its session, any other is dispatched afresh, under the
-number the round had, and a doc gate's nudge the limit ended is given back. A resume before the reset
+number the round had. A resume before the reset
 meets the limit again and halts again, nothing counted.
 
 **The spec repo is pushed after every commit.** The driver pushes the spec repo's base after each
@@ -1580,7 +1596,8 @@ into the slice's `asks/<n>-<slug>.md` through `asks.py` before it exits, and nam
 `options` (and the `recommend`), a question otherwise, its options said in the body where
 `asks.py` refuses them; a role's `action` as an `action`, what to paste back closing its body;
 the driver's own question on a review and on a red its phase did not settle as a decision with
-its courses;
+its courses; each close-out entry owed before the slice goes out as a decision, or as an `action`
+where it is the operator's to do;
 a plan problem and an exhausted generation as a decision with the
 driver's proposal; a missing tool container or service as an `action` with the details' fix; the
 pre-run actions as above. The document carries `run --step`'s plan task as its `step`. One that
@@ -1655,7 +1672,7 @@ and uses no service — the driver asks kc whether a service was `OOMKilled` at 
 command began, and reads the command's own output for cexec's line.
 
 - **In the phase gate, the doc gate and the wrap-up's gate**, either bails `service_oom_killed`
-  (exit 4) before a fix round, a nudge to the doc-writer or a leave-out. The details name each
+  (exit 4) before a fix round or a leave-out. The details name each
   container and the command, and for a service the limit it was killed at and when. They also
   give the fix, which is the operator's because of the restart: `resources: {limits: {memory:
   …}}` on the container's `- use: <name>` entry, under `services:` or `tools:`, in the host's

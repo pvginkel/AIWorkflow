@@ -111,8 +111,8 @@ the same, by the paths changed since each suite last went green whole. It is a
 switch of its own, and neither needs the other: a project's statement reads the
 same two variables at both gates, but a red a phase gate's selection misses
 shows at the sweep, and one the doc gate's misses shows in the project's CI,
-after the push. The table is no part of `[doc_phase]`: a project with no doc
-phase runs the doc gate over a wrap-up's commits, and the fixes pass runs it.
+after the push. The table is no part of `[doc_phase]`: the doc gate is the
+primary repo's gate on what the wrap-up and the fixes pass commit.
 
 `[[file_classes]]` is the project's own file-class rules, which the loops
 copy into the run records for the labeller (`project-contract.md` § File

@@ -97,8 +97,7 @@ The mechanical rules the parser holds every author to:
   syncs a held clone. The plan loop enters one
   action per held repo in the close-out report at its exit 0; the driver skips
   held repos in its push check, names them in the test phase's dispatch, and notes that entry
-  (or writes it, for a hold added after planning). The doc landing merges locally and does not
-  push a held primary repo. A
+  (or writes it, for a hold added after planning). A
   bullet in that section the parser cannot read is a structure error, not a skip — a hold
   missed silently is a repo the driver pushes. The section is absent from almost every plan.
 - **`## Driver rulings` bends a fixed rule of the driver.** Each bullet has a fixed kind, then a
@@ -248,8 +247,8 @@ The mechanical rules the parser holds every author to:
   or execute some of the project's docs: the `design_philosophy` doc, the slice-testing-strategy
   doc. Where the slice makes one of them wrong, the plan may give the correction to a code phase,
   ahead of the phase that depends on it, the test phase included, even where the doc plan gives
-  that doc to the doc phase. The doc phase runs after them all, and until then those roles would
-  work from the stale text. The correction is part of the code phase's outcome, which names the
+  that doc to the doc phase. The doc phase runs after the code phases, and every role before it
+  would work from the stale text. The correction is part of the code phase's outcome, which names the
   doc and what it has to say, never drafted prose. A requirement that asks for it is earned by
   that phase like any other.
 - **The plan carries no auto-doc content.** The doc phase writes from the shipped diff and the
@@ -304,8 +303,8 @@ The mechanical rules the parser holds every author to:
 - **Every criterion is earned by the plan's phases.** One whose work no phase delivers — a doc
   change assigned to the loop's doc phase, which carries no slice task — is a planning defect
   the plan review flags, not a verdict the test phase can write. Doc work the project's doc plan
-  gives the doc phase (above) earns no criterion at all: the test phase runs before the doc
-  phase, and the doc plan's line, quoted under `## Without a criterion`, is its record.
+  gives the doc phase (above) earns no criterion at all: that phase carries no slice task, and
+  the doc plan's line, quoted under `## Without a criterion`, is its record.
 - **`owed_after` marks a criterion the run cannot settle** because it waits on an action no role
   in the run may take: a push the plan holds (the hold's target exactly as `## Push holds`
   writes it, e.g. `../HelmCharts`), or, as free text, another operator action. Leave it out

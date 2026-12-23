@@ -36,7 +36,8 @@ failure first, a finding you cannot make fail refuted in your verdict.
    What must not be pushed is the exception. A secret, or production data in a repository
    that is or may become public, in what this slice has committed and not yet pushed: fix it in
    your own phase, whichever phase put it there, and say so in your done-record — never leave it
-   to the report, which nothing reads before the slice is pushed. A flaky red from a test older
+   to the report: whoever works that before the push can only commit on top, and the push sends
+   the commits under it too. A flaky red from a test older
    than the slice, met in the gate a fix round hands you and placed before your phase by a
    measurement (rule 7), is the other. The one the driver's re-gate passes it enters itself; one
    that reached your fix round stands in your phase's gate, so it is the slice's to fix. Where the

@@ -47,7 +47,8 @@ the commit before the slice too (§ After the last phase). The driver sets them 
 A name is the project's own: whatever tells one test from another and stays the same from run to
 run and from tree to tree, so a file and a title rather than a line number. The driver compares
 names as whole lines and reads nothing in them. It sets `DEV_FAILED_TESTS` on the test commands
-of a phase gate, of the sweep and of [a doc gate that selects](#a-selection-at-the-doc-gate-optional),
+of a phase gate, of the sweep, of a wrap-up's gate and of
+[a doc gate that selects](#a-selection-at-the-doc-gate-optional),
 and on every run that measures a red of any of them, on the tree and on the commit it is compared
 with; `DEV_RERUN_TESTS` on those of them that run the failing tests alone. It falls back to the full
 runs wherever a list is missing, empty on a red, or longer than 25 tests, which is a suite broken
@@ -64,7 +65,7 @@ can read it ([run-loop.md](run-loop.md) § The per-phase round).
 A project whose suites take long can have each phase's gate run a selection of them, on one
 process, and leave the full suites to the full test run, once a slice after its last phase. It
 trades attribution for time: a red the selection did not run shows at that run, not at
-the phase that made it; one a later phase makes, a fix after the review's, at the doc gate. `[phase_gate] selection = true` in `.aiworkflowrc` turns it on
+the phase that made it; one a later phase makes, a fix after the review's, in the project's CI. `[phase_gate] selection = true` in `.aiworkflowrc` turns it on
 ([§ 2](#the-switches)), and the project's `test:` statements then read two more variables:
 
 - **`DEV_CHANGED_FILES=<file>`**: the paths the phase changed in this repository, from the commit
@@ -97,7 +98,7 @@ suite: how often such a red shows first at the sweep is what the choice to selec
 
 ### A selection at the doc gate (optional)
 
-The doc gate runs the suites of the components the doc phase's, the wrap-up's and the fixes pass's
+The doc gate runs the suites of the components the wrap-up's and the fixes pass's
 commits touched, each of them whole. `[doc_gate] selection = true` in `.aiworkflowrc`
 ([§ 2](#the-switches)) has it run a selection of them instead, by the same two variables and the
 same statement as [a phase gate](#a-selection-at-the-phase-gate-optional). Two things differ:
@@ -188,7 +189,8 @@ prevent.
   procedure (what it pushes, what it checks, how findings route). The run loop's **test phase** is
   "read this doc and execute"; nothing else names the doc.
 - **`doc_phase.plan`** — the project-owned doc describing the slice-level documentation pass (which
-  existing doc surfaces a shipped slice brings up to date from its diff, the gates, how it lands).
+  existing doc surfaces a slice brings up to date from its diff, and the gates its writer runs). It
+  runs before the slice's push, so nothing in it can wait for what the push deploys.
   The run loop's **doc phase** is "read this doc and execute".
 
 ### The switches
@@ -202,10 +204,11 @@ every phase and nobody loses one by omission. Each switch is an opt-*out*:
 - **`doc_phase.enabled`** (default true) — likewise for the documentation pass.
 - **`push.enabled`** (default true) — whether a run's work reaches `origin` at all. With a test
   phase, that phase's procedure doc pushes and the driver checks it happened; **with no test phase
-  the driver pushes**, because nothing else does — `_run_phase` ff-merges into the base locally,
-  primary repo and siblings alike. Set it false and the slice's commits stay in the pod, the doc
-  branch lands against the local base, and no push check runs. The driver reads it afresh at each
-  push point — the push check or its own push, and the doc landing — so a phase that switches it,
+  the driver pushes**, because nothing else does — every merge of the run is a local fast-forward
+  into the base,
+  primary repo and siblings alike. Set it false and the slice's commits stay in the pod,
+  and no push check runs. The driver reads it afresh at its
+  push point — the push check or its own push — so a phase that switches it,
   as a project's first deploy slice does, takes effect in that same run. This is the project's
   standing mode; a single slice holding a single repo is [`plan.md`'s `## Push holds`](run-loop.md)
   instead, which is reported as an outstanding action where this is not.
@@ -216,8 +219,8 @@ every phase and nobody loses one by omission. Each switch is an opt-*out*:
   `origin` and nothing else. Refused beside `enabled = false`: a run that pushes nothing deploys
   nothing. Preflight's `run` pass reports both keys ([preflight.md](preflight.md) § Output).
 - **`devlock.lease`** — the flock inode for the cooperative occupancy lease over a single dev
-  instance, held for the test phase and again for the pushes of the doc landing and of the fixes
-  pass's landing — never for the doc phase's writing ([run-loop.md](run-loop.md)). This one defaults
+  instance, held for the test phase and again for the pushes of the fixes
+  pass's landing — never while the run writes ([run-loop.md](run-loop.md)). This one defaults
   **off**: one dev instance is a fact about a deployed project, not about every repo, and a lease
   that is not named cannot be taken. Run profile checks the directory it would live in exists — a
   typo'd path takes a lock nothing else contends for, which looks exactly like coordination and is
@@ -258,8 +261,8 @@ every phase and nobody loses one by omission. Each switch is an opt-*out*:
 - **`doc_gate.selection`** (default false) — the doc gate runs a selection too
   ([§ 1](#a-selection-at-the-doc-gate-optional)). It needs `phase_gate.selection` no more than that
   one needs it: each names one gate, and the statement they share reads the same two variables at
-  both. It has a table of its own because the gate is not the doc phase's alone: a project whose
-  `doc_phase` is off runs it over the wrap-up's commits, and the fixes pass runs it. Preflight
+  both. The table is no part of `doc_phase`: the gate is the wrap-up's and the fixes pass's, and a
+  project whose `doc_phase` is off has it too. Preflight
   reports it as it does the other.
 
 A phase that is off is not checked for anything: preflight requires a procedure doc only for a

@@ -215,7 +215,7 @@ def test_a_red_lint_and_build_are_one_phase_with_no_fixer():
             *t.TAIL], repo_root=repo, sweep_reds=reds)
         assert ran(r) == 0
         assert roles(r) == ["code-writer", "code-writer", "code-reviewer",
-                            "test-agent", "doc-writer"]
+                            "doc-writer", "test-agent"]
         state = t.load_state(slice_dir)
         assert state["sweep_runs"] == 2 and state["generation"] == 0
         assert state["appended_phases"] == ["2"]
@@ -840,8 +840,10 @@ def test_a_green_run_stands_over_the_fix_phases_and_the_dispatches_say_so():
         assert state["sweep_runs"] == 1
         assert state["gate_sweep"]["commits"] == {str(repo): "abc123"}
         first, second = prompts(r, "code-reviewer")
-        said = "repo moved since that run: each phase merged there since " \
-            "passed its own\ngate, and the suites have not run whole"
+        said = ("repo moved since that run: each phase merged there since "
+                "passed its own\ngate, and so did what the wrap-up fixed; the "
+                "docs had none. The suites have\nnot run whole on the tree as "
+                "it stands.")
         assert said not in first and said in second
         assert said in prompts(r, "test-agent")[0]
 
@@ -877,7 +879,7 @@ def test_origin_taken_in_since_has_the_suites_run_before_the_push():
                 *(t.TAIL if test else [V["doc_done"]])], repo_root=repo)
             assert order_of(r, _spawn=None, _run_gate_sweep="sweep") == [
                 "code-writer", "sweep", "code-reviewer", "code-writer",
-                "code-reviewer", "sweep", *test, "doc-writer"]
+                "code-reviewer", "doc-writer", "sweep", *test]
             assert "origin_since" not in t.load_state(slice_dir)["gate_sweep"]
 
 
@@ -889,11 +891,11 @@ def test_a_red_on_what_origin_brought_is_routed_and_never_the_test_agents():
             loop._note_origin(repo)
             loop.sweep_reds.add(RED)
         r = RedLoop(slice_dir, [
-            *reviewed_twice(origin_breaks),
+            *reviewed_twice(origin_breaks), V["doc_done"],
             fixer("clean", "in_slice", effect=fixed(RED, head="fix3")),
-            *t.TAIL], repo_root=repo)
+            V["test_clean"]], repo_root=repo)
         assert ran(r) == 0
-        assert roles(r)[-3:] == ["test-fixer", "test-agent", "doc-writer"]
+        assert roles(r)[-3:] == ["doc-writer", "test-fixer", "test-agent"]
         assert t.load_state(slice_dir)["sweep_runs"] == 3
 
 
@@ -946,7 +948,7 @@ def test_a_phase_added_while_the_review_runs_is_run_and_reviewed():
             work("added"), V["review_signoff"], *t.TAIL], repo_root=repo)
         assert ran(r) == 0
         assert roles(r) == ["code-writer", "code-reviewer", "code-writer",
-                            "code-reviewer", "test-agent", "doc-writer"]
+                            "code-reviewer", "doc-writer", "test-agent"]
         assert "### P2 — Added ✅ DONE" in (slice_dir / "plan.md").read_text()
 
 
@@ -954,12 +956,12 @@ def test_a_phase_added_beside_a_clean_test_phase_is_run_and_tested():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = t.make_slice(tmp)
         r = RedLoop(slice_dir, [
-            V["exec_done"], V["review_signoff"],
+            V["exec_done"], V["review_signoff"], V["doc_done"],
             (*V["test_clean"], adds_a_phase),
             work("added"), V["review_signoff"], *t.TAIL], repo_root=repo)
         assert ran(r) == 0
-        assert roles(r)[2:] == ["test-agent", "code-writer", "code-reviewer",
-                                "test-agent", "doc-writer"]
+        assert roles(r)[2:] == ["doc-writer", "test-agent", "code-writer",
+                                "code-reviewer", "doc-writer", "test-agent"]
         assert "### P2 — Added ✅ DONE" in (slice_dir / "plan.md").read_text()
 
 
@@ -981,8 +983,8 @@ def test_a_stop_before_a_fix_phases_section_is_written_runs_it_on_resume():
         r2 = RedLoop(slice_dir, [*reviewed_twice()[2:], *t.TAIL], resume=True,
                      repo_root=repo)
         assert ran(r2) == 0
-        assert roles(r2) == ["code-writer", "code-reviewer", "test-agent",
-                             "doc-writer"]
+        assert roles(r2) == ["code-writer", "code-reviewer", "doc-writer",
+                             "test-agent"]
 
 
 def test_a_review_after_a_stop_in_the_test_phase_starts_on_no_red():
@@ -996,7 +998,7 @@ def test_a_review_after_a_stop_in_the_test_phase_starts_on_no_red():
         plan.write_text(asked_plan.replace(
             "## Phases", "## Driver rulings\n\n- accept app test — go on\n\n"
             "## Phases"))
-        r2 = RedLoop(slice_dir, [V["review_signoff"], (
+        r2 = RedLoop(slice_dir, [V["review_signoff"], V["doc_done"], (
             "test-agent", {"outcome": "blocked", "summary": "no stage"})],
             resume=True, repo_root=repo, sweep_reds={RED})
         r2.fake_git.head = r.fake_git.head
@@ -1108,7 +1110,7 @@ def test_a_shared_repos_red_suite_is_a_phase_over_a_whole_run():
                        load_project_dirs=t.kc_lists(Sibling=["lib"])):
             assert ran(r) == 0
         assert roles(r) == ["code-writer", "code-writer", "code-reviewer",
-                            "test-agent", "doc-writer"]
+                            "doc-writer", "test-agent"]
         [rec] = t.load_state(slice_dir)["red_phases"].values()
         assert rec["target"] == "lib"
         [row] = rec["rows"]

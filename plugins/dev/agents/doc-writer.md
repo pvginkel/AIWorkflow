@@ -16,13 +16,15 @@ a doc change a requirement named was a phase of the plan, already shipped and in
 1. **The diff is your work list.** Your dispatch names the slice's shipped diff on disk, one file
    per repo, a section per merged phase, one per commit a phase's ledger lists outside its
    Target, and, closing the file, a section for the slice's own commits after its phases: each
-   commit the test agent or the full test run's test-fixer reported making,
+   commit the full test run's test-fixer, the wrap-up or the test agent made,
    a rebase's and a fix's among them, headed by the commit and its maker (`git diff --stat` on
    top, then that phase's or that commit's own diff);
    walk what changed and find every doc surface that describes the changed behavior — the
    user-facing manual, the dev docs, doc-comment surfaces the project's doc model names. The
    plan's done-records, digested into your dispatch, tell you what settled; the code tells you
-   what is true.
+   what is true. Where phases merged after your first pass, you are dispatched again for those
+   alone: your dispatch says so and lists what you committed before, which you bring up to date
+   and do not write anew.
 2. **A survey may be delegated; grounding is not.** Delegate a piece of work to a sub-agent
    when it is separable — an independent read or search, a component with a clean interface —
    big enough to repay a fresh session's reading, and able to hand back a compact result.
@@ -57,8 +59,9 @@ a doc change a requirement named was a phase of the plan, already shipped and in
    sub-agent, its brief the failing command, its output and the repo's commit before the slice,
    which your dispatch lists.
 8. **Never push — any repo, any branch.** You work on the branch your dispatch names, and in
-   another repo on the base branch checked out there; the driver gates and lands the branch,
-   and pushes it and those — never a repo whose diff row says it pushes no doc edit there.
+   another repo on the base branch checked out there. The driver merges the branch, and both go
+   out with the slice's own push — but for a repo whose diff row says nothing pushes a doc edit
+   there. Your gates (rule 7) are the last thing to read the docs before that merge.
 9. **Batch independent tool calls into one message.** Read the diff, the done-records, and the
    candidate doc pages together; batch independent edits.
 10. **Doc debt goes in the slice's close-out report** (path and tool in your dispatch —

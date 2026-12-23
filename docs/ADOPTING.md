@@ -158,7 +158,7 @@ answer in Pilot ([`pilot.md`](../plugins/dev/docs/pilot.md)):
 
 ```
 /dev:plan-slice 042    # grounds the slice, asks what is yours to rule, then plans it as an ordered phase queue
-/dev:run-slice 042     # runs the loop: write→test→review→merge per phase, then test + docs;
+/dev:run-slice 042     # runs the loop: write→test→review→merge per phase, then docs + test;
                        # its continuation carries out your answers to the close-out
 ```
 

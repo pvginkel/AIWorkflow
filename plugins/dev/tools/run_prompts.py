@@ -555,11 +555,21 @@ nothing you would not stop the slice over.\
 """,
 }
 
+# What counts as mechanical residue, for the two sessions that fix it on the
+# spot: the wrap-up, and a test round that finds some after it. The wording
+# fixes are the operator's ruling (AIWF-322): three sessions had each fixed one
+# after deliberating whether it counted, and nothing went wrong.
+MECHANICAL_RESIDUE = """\
+comment or formatting fixes with no behaviour change, and, where no test reads
+the words, wording fixes in docs, in a description string a user reads and in
+an example value, all in files this slice's diff already touched\
+"""
+
 # The rider holds at every generation: run-created mechanical residue is
 # fixed on the spot — a fix is not a report.
-GENERATION_RIDER = """\
-Exception, at every generation: mechanical residue — comment or formatting
-fixes with no behaviour change, in files this slice's diff already touched —
+GENERATION_RIDER = f"""\
+Exception, at every generation: mechanical residue —
+{MECHANICAL_RESIDUE} —
 is neither reported nor appended. Fix it in this session: make the edit, keep
 gofmt honest where the change is Go, and commit to the checked-out branch.
 The driver's full test run does not run again for that commit, and a push your
@@ -586,7 +596,8 @@ exactly these commits:
 # swept. `{repos}` is each that does not, by name.
 SWEEP_MOVED_LINE = """\
 {repos} moved since that run: each phase merged there since passed its own
-gate, and the suites have not run whole on the tree as it stands.
+gate, and so did what the wrap-up fixed; the docs had none. The suites have
+not run whole on the tree as it stands.
 
 """
 
@@ -859,17 +870,17 @@ criterion ruled `fail`. A clean pass reports `clean`. Commit what you write
 """
 
 DOC_PHASE_PROMPT = """\
-The phases of slice {slice_name} are merged and the test phase is complete.
-Run the slice's doc phase: read {doc_plan_doc} and execute it for this slice
-— the procedure lives in that doc, not in this prompt.
+{opening} Run the slice's doc phase: read {doc_plan_doc}
+and execute it for this slice — the procedure lives in that doc, not in this
+prompt.
 
 Deterministic facts from the driver:
-- The slice's shipped work is on disk, one file per repo, a section per
+{again}- The slice's shipped work is on disk, one file per repo, a section per
   merged phase and one per commit a phase's `Review:` ledger lists outside
   its Target — `git diff --stat` at the top of each, then that phase's or
   that commit's own diff — and, closing the file, a section for the
-  slice's own commits after its phases: each commit a test-agent round
-  or the full test run's test-fixer reported making, a rebase's and a
+  slice's own commits after its phases: each commit the full test run's
+  test-fixer, the wrap-up or a test-agent round made, a rebase's and a
   fix's among them, headed by the commit and its maker. The files carry
   exactly what this slice merged and committed:
   nothing another slice or session put on the base branch meanwhile,
@@ -892,14 +903,13 @@ Deterministic facts from the driver:
 - {close_out_line}
 {starts_line}- Work on branch {branch}, which is checked out in {root} — the one repo
   that branch exists in. A doc edit in another code repo this slice touched
-  (a diff row above names it, and does not say the driver pushes no doc
-  edit there) is committed on the base branch checked out there,
-  never on a new branch; the driver pushes it after the landing.
-  Never push — any repo, any branch. After your hand-back the driver gates
-  the components changed since the last sweep —
-  `kc project lint` + `build` + `test` (a red comes back to this session) —
-  rebase-merges the branch onto {base_branch} and pushes; the dev roll that
-  push triggers is left to land on its own.
+  (a diff row above names it, and does not say nothing pushes a doc edit
+  there) is committed on the base branch checked out there, never on a new
+  branch.
+  Never push — any repo, any branch. After your hand-back the driver merges
+  the branch into {base_branch}, and it goes out with the slice's own push.
+  No gate of the driver's comes in between, so a doc that a build or a test
+  reads is yours to check.
 - A doc edit in the spec repo, {spec_root}, is checked with the plugin's
   spec check over the files you changed there and no others: other runs'
   files and this run's own record share that tree.
@@ -907,6 +917,28 @@ Deterministic facts from the driver:
 
 Run the doc gates the doc names yourself, commit, then write
 your verdict to {verdict_path}.
+"""
+
+# DOC_PHASE_PROMPT's `{opening}`, in the slice's first run of the doc phase and
+# in a later one.
+DOC_OPENING = """\
+The phases of slice {slice_name} are merged and reviewed, and nothing of it
+has been pushed yet."""
+DOC_OPENING_AGAIN = """\
+Phases of slice {slice_name} merged after its docs were written, and are
+reviewed."""
+
+# DOC_PHASE_PROMPT's `{again}` in a later run of the doc phase for the slice
+# (`_doc_again`): `{phases}` what merged since the run before it, `{rows}` a
+# line per commit the earlier runs made in a code repo. Empty in the first run.
+DOC_AGAIN_BLOCK = """\
+- The slice's docs were written before: this run is for {phases}, merged
+  since, and the files below carry that work and no other. What an earlier
+  run of this phase wrote stands, but where the new work changed what it
+  says. It committed:
+{rows}
+  and, in the spec repo {spec_root}, whatever of its log since
+  `{spec_base}` is a doc of this slice's.
 """
 
 # The header, after its repo, of the section that closes each doc diff file
@@ -920,23 +952,6 @@ OWN_COMMITS_HEADER = ("after the phases: the slice's own commits, each "
 DOC_HELD_OUT = (" — held out of it, because plan.md marks them never to "
                 "print: {paths}. A doc needs nothing of their content, so "
                 "never print them from git or the tree")
-
-DOC_GATE_NUDGE_PROMPT = """\
-The driver's gate is red after your doc-phase commits:
-`kc project lint` + `build` + `test` over the components changed since the
-last sweep, output in {gate_log}. The gate is fail-fast, so the log ends at
-the first failing command — there may be more behind it. Fix what broke on
-branch {branch}
-without weakening any gate — mechanical suite breakage may go to the
-`dev:test-fixer` sub-agent — commit, and do not push. Do not start other work.
-This is doc-gate fix round {round} of {cap}: a gate still red after round
-{cap} stops the run.
-{measurement}"""
-
-# DOC_GATE_NUDGE_PROMPT's `{measurement}`, where the doc gate runs a selection
-# and its red `test` was measured first (`_measure_doc_red`, AIWF-345); empty
-# otherwise.
-DOC_MEASUREMENT_LINE = "\nThe driver's measurement of the red: {text}\n"
 
 # The test phase's `{origin_line}` (AIWF-319): a sentence per repo of the
 # slice whose origin had moved when the driver looked, before it took the
@@ -1001,37 +1016,35 @@ PUSH_CHECK_LINE = """\
 """
 
 WRAP_UP_PROMPT = """\
-Slice {slice_name} is built: its phases are merged and tested, and what
-is left of the run is its landing. Work through what the slice's close-out
-report gives the wrap-up.
+Slice {slice_name} is built: its phases are merged and reviewed, and nothing
+of it has been pushed yet. Reconcile the slice's close-out report and work
+through what it holds for you, so that what goes out next is finished.
 
 Deterministic facts from the driver:
 - {close_out_line}
   The other verbs the wrap-up uses, with their arguments:
 {close_out_verbs}
-- What waits for you, as `worklist` prints it now:
+- What waits for you, as `worklist` prints it now, what is owed before the
+  push and the test phase under it. `list` prints the whole report, which is
+  yours to reconcile:
 {worklist}
 - The repositories this slice touched, the branch your commits go on in
   each, and what you check a fix with there. A repository that is not in
   this list is not yours to change:
 {repo_rows}
+- Mechanical residue is {residue}.
 - The spec repo is {spec_root}. What you commit there — the report's store,
-  a fold into another slice{spec_prose} — goes on the branch that is checked
-  out, staged by name: other sessions share that tree.
+  a criterion you reword, a fold into another slice{spec_prose} — goes on the
+  branch that is checked out, staged by name: other sessions share that tree.
 {hold_block}- The plan is {plan_path}; the slice folder is {slice_dir}.
-{verification_line}- Never push — any repo, any branch. After your hand-back the driver gates
-  what you committed and lands it with the doc phase, or leaves all of it
-  out.
+- The slice's acceptance criteria are in {verification_path}. They are ruled
+  after you, each as it is worded.
+- Never push — any repo, any branch. After your hand-back the driver gates
+  what you committed, on your branches, and takes it into each repo's base,
+  or leaves all of it out. Then the docs are written from it, and the slice
+  goes out, unless an entry owed before that is still open.
 
 Write your verdict to {verdict_path}.
-"""
-
-# Where the project runs a test phase, the wrap-up's dispatch names what it
-# recorded: the evidence that strikes an action whose purpose a criterion
-# records met (wrap-up.md § Vetting what comes to the operator; AIWF-244).
-WRAP_UP_VERIFICATION_LINE = """\
-- The test phase recorded a verdict and its evidence for each acceptance
-  criterion in {verification_path}.
 """
 
 # The held repos as the wrap-up's dispatch names them — the rows HOLD_BLOCK
@@ -1146,7 +1159,7 @@ makes — a rebase's, a fix's — goes into `commits` in your verdict file,
 """
 
 # The verdict check's one nudge (`_assert_verdicts`), to the test agent's
-# session, whose answer goes on to the push check and the doc phase.
+# session, whose answer goes on to the push check.
 VERDICTS_NUDGE_PROMPT = """\
 These acceptance criteria in {verification_path} have no verdict the driver
 accepts:

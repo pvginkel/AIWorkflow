@@ -22,9 +22,10 @@ prints it beside the lock's liveness and heartbeat; on its own host it is also h
 lacks and the driver could not push them, or was not permitted to: `tip`, `ahead` — `null` with
 no upstream — `environment`, `since` and `error`; written and cleared at each push, and printed by
 `status`, [run-loop.md](run-loop.md) § Protocol invariants),
-`run_phase` (`phases` | `sweep` | `review` | `test` | `docs` | `done` —
+`run_phase` (`phases` | `sweep` | `review` | `wrap-up` | `docs` | `delivery` | `test` | `done` —
 the stage the run is in, `sweep` the full test run and the routing of its reds, `review` the slice
-review's from 0.10.145; a bail leaves it at the stage it stopped in, which is what `--resume`
+review's from 0.10.145, `delivery` the hold on what the report owes before anything goes out, and
+the driver's own push where no test phase runs; a bail leaves it at the stage it stopped in, which is what `--resume`
 re-enters, and records the stop in `bailouts` and `bailout.json`), `bases` (base branch per
 target repo — the branch the run found there, never a
 `phase/…` one; a bail checks each back out from the run's own branch), `shared_repos` (the repos
@@ -123,10 +124,11 @@ phase it funds; absent once it is answered),
 sweep's reds, which numbers their
 verdict files, `test_fixer_result_r<N>.json`; a phase gate's fixer is numbered by its gate-fix
 round), `base_dispatches` (one record
-per test-agent round and test-fixer round on a sweep's red, in dispatch order:
-its `role` — `test-agent` or `test-fixer` — its `round`, the test
+per test-agent round and test-fixer round on a sweep's red, and one for a wrap-up that landed
+commits, in dispatch order:
+its `role` — `test-agent`, `test-fixer` or `wrap-up` — its `round`, the test
 round's or `test_fixer_rounds`', written before the
-spawn, and the `commits` its verdict reported, each `{repo, sha}`, set once a verdict is read
+spawn, and the `commits` its verdict reported, or the wrap-up's branches carried, each `{repo, sha}`, set once a verdict is read
 and, for a test round, again once its push check is over; a reattached round keeps its record,
 and a round that handed back no verdict has no `commits`. A `test-fixer` record is one suite's one
 round ([run-loop.md](run-loop.md) § After the
@@ -191,26 +193,30 @@ plan's `## Push holds` section that the driver has already entered in the close-
 entry per repo per run), `rulings_reported` (the `## Driver rulings` the driver has entered there,
 once per run each, the first time one changed what it did) and `scratch_clones_reported` (the
 `github:` scratch clones it has entered there), `wrap_up` (the wrap-up's record: `outcome` —
-`skipped` when nothing
-waited for it, `landed`, or `left_out` with its `reason`; its `session`; the `entries` its work
-list named at dispatch; `store`, the spec repo commit the store stood at before it; and per
-repo its `branch`, the `base` sha the branch was cut from and its `head`), `doc_phase` (the
-closing ladder's record: its `stage` — `writer` | `wrap-up` | `gate` | `landing` | `siblings` |
-`done` — the writer's `session`, `gate_runs`, `nudges`; `writer: false` in a project that runs
-no doc phase, where the ladder starts at the wrap-up; `gate_last`, the doc gate's run the
-wrap-up stage made, which the gate stage takes instead of running the sweep again on the same
-commit; where the doc gate selects ([run-loop.md](run-loop.md) § The doc gate over a selection), and
+`skipped` when the report held no live entry, `landed`, or `left_out` with its `reason`, null while
+the stage is not over; its `session`; the `entries` it was given, its work
+list's and those owed before the push and the test phase; `store`, the spec repo commit the store
+and `verification.json` stood at before it; per
+repo its `branch`, the `base` sha the branch was cut from and its `head`; `green`, that its gates
+were and it may land, what a resume lands it on; `gate_runs`, the doc gate's; `base_reds`, a record
+per command that was red under its gate and on the base without its commits, its `repo` and `cmd`,
+the `tests` the run without them listed and the `logs` of the three runs;
+and where the doc gate selects ([run-loop.md](run-loop.md) § The doc gate), and
 only there, `gate_selection`, per `test` command of the latest run what it selected by: the two files
 `changed` and `named`, how many `paths` the first holds, `since`, the run whose full green they are
 counted from, and its `tree`; `selected_greens`, per command the last green over a selection, with
-its `tree`, `outcome`, `run` and `log`; `gate_red`, the selected command the latest run went red on,
-its `log` and what was `copied`; and `measurements`, one per red measured before a fix round: its
-`round`, the `red` command, `since` and `base_sha`, the `tests` with their placement or null and
-`full_runs` why, the `list` they ran by, `regate`, `base` and `passed`, the `logs`, `copied`, `older`
-and the `text` the writer read; `sibling_heads`, each other code repo's base sha as the ladder
-began, which tells the `siblings` stage whether a base that diverged from its origin carries only
-the run's own commits and may be rebased; and `spec_base`, the spec repo's HEAD at the writer's first dispatch, the
-base its spec check of its own edits there runs against), `fixes` (the fixes pass's record, [run-loop.md](run-loop.md) § The fixes
+its `tree`, `outcome`, `run` and `log`; and `gate_red`, the selected command the latest run went red
+on, its `log` and what was `copied`), `owed_cleared` (per close-out entry and what it was owed
+before, `push` or `test`, the clearing note the driver last saw on it: `note`, its place among the
+entry's notes, and `bases`, the sha each code repo's base stood at then, which a later change to a
+file the entry names is read against), `doc_phase` (the doc phase's run for the slice, the first or
+the one a later merge owed: its number as `run`; its `stage` — `writer` | `landing` | `done`; the
+writer's `session`; the `phases` it was handed; `rounds`, how many of the rounds in
+`base_dispatches` it and the runs before it were handed the commits of; `heads`, each code repo's
+base sha as its writer started, and the `commits` it made there, each `{repo, sha}`; `spec_base`,
+the spec repo's HEAD at the writer's first dispatch, the base its spec check of its own edits there
+runs against; and `earlier`, the runs before it, each with its `run`, `phases`, `rounds`, `commits`
+and `spec_base`), `fixes` (the fixes pass's record, [run-loop.md](run-loop.md) § The fixes
 pass: its `stage` — `cut` | `dispatch` | `gate` | `landing` | `record` | `done` — its `outcome`,
 `nothing` | `landed` | `partial` | `carded`, and the `reason` nothing landed where there is one;
 `started_at` and `ended_at`; `store`, the spec repo commit the store stood at as the pass found it;
@@ -221,7 +227,7 @@ repo the `branch`, the `base`, the `cut` sha, the `head`, its `commits`, the sha
 and whether it was `pushed`, and `rebased`, each commit's new sha after a rebase onto a moved
 origin; `spec_commits`, its fixes in the spec repo; `picked`, per landing entry and repo each
 wrap-up commit with its pick; `gate_runs` and `gates`, each run's `repo`, `outcome` and `log`;
-`gate_selection`, `selected_greens` and `gate_red`, as `doc_phase` has them;
+`gate_selection`, `selected_greens` and `gate_red`, as `wrap_up` has them;
 and `failed`, the landing that stopped short), `phases`, and `history`.
 
 Per phase: `status` (`pending` | `in_progress` | `merged`), `stage` (`executor` | `gate` |
@@ -296,8 +302,8 @@ runs. Neither key is on a measurement from before 0.10.162, when full runs measu
 A command's outcome on the `base` is `green`, `red`, `nothing_ran`, `not_run`, `unrunnable`,
 `timeout` or `oom_killed`, and from 0.10.179 `other_red` or `no_test_ran`: a red there that is not
 the tree's ([run-loop.md](run-loop.md) § The per-phase round). Until then both were `red`, so a
-`red` there from an older plugin does not say that the same tests went red. The doc gate's
-measurements and the run records' `P<id>_merge-base_<n>.json` have the same values.
+`red` there from an older plugin does not say that the same tests went red. The run records'
+`P<id>_merge-base_<n>.json` have the same values.
 
 A sweep row whose failing tests ran alone has in its `rerun`, beside the other keys, the `list` that
 run was given, the file the row's run listed them in, and `tests`, one entry per test as above, with
@@ -322,7 +328,8 @@ it.
 
 `history` is append-only, one entry per agent run plus one per gate run (role `gate`), one per
 loop-tail sweep (role `sweep`), one per doc gate (role `doc-gate`), one per gate on a wrap-up
-branch outside the primary repo (role `wrap-up-gate`), and in the fixes pass one per gate of a
+branch outside the primary repo and per run of a red command without the wrap-up's commits, in any
+repo (role `wrap-up-gate`, the latter's `without` that command), and in the fixes pass one per gate of a
 fixes branch outside it (role `fixes-gate`) and per doc gate on it (role `fixes-doc-gate`), one per
 test-fixer round on a sweep's red
 (role `test-fixer`, no phase), one per test-fixer on a phase gate's red (role `test-fixer`, its
@@ -331,7 +338,9 @@ test-fixer round on a sweep's red
 `phase`, `role`, `round`, `outcome`, `summary`, `session`, `transcript`, `duration_s` (a gate,
 sweep or doc-gate row's outcome is `green`, `red` or `nothing_ran`, and so is a fixes pass's; a
 `wrap-up-gate` or `fixes-gate` row names its `repo`; any gate row that took a command from an
-earlier gate's green has `reused` as a map of each such command to that run; a phase gate's row
+earlier gate's green has `reused` as a map of each such command to that run, and one that passed
+over a command the base is red on too has `older`, each such command to the log that shows it; a
+phase gate's row
 whose tests ran over a selection has it as `selection`, the `repo`, the `cmds` that did and the two
 files, `changed` and `named`; a doc gate's has the `repo`, the `cmds` and, as `by`, what each command
 selected by, as `gate_selection` below keeps it). Every row also
@@ -385,8 +394,7 @@ print:` path held out, in a folder that ignores itself), and at
 the slice root for the full test run's test-fixer and the test and doc stages, the wrap-up (`wrap_up_result.json`,
 `wrap_up_gate_r<N>.log`) and the fixes pass (`fixes_result.json`, `fixes_gate_r<N>.log`,
 `fixes_doc_gate_r<N>.log`), and where the doc gate selects, beside its log, the files its tests
-selected by, their lists of failing tests and a red one's `test-results/`, and
-`doc_measure_r<N>_rerun_tree.log`, `…_rerun_base.log` and `…_base.log` of a red's measurement; the
+selected by, their lists of failing tests and a red one's `test-results/`; the
 run-start `kc project setup` logs under `<slice>/setup/` (one
 `<repo>.log` per Target repo, rewritten at every start); the loop-tail sweep's logs live under
 `<slice>/sweeps/r<N>/`, a red test row's whole re-run as `<Repo>_<component>_test_rerun.log`, the
@@ -394,7 +402,8 @@ runs of its failing tests alone as `…_test_rerun_tree.log` and, on the commit 
 `…_test_rerun_base.log`, each beside its list of failing tests as a gate's is; the doc phase's diff
 files under `<slice>/doc_phase/` (one `<repo>.diff` per repo a phase merged or committed into, a section per merged phase over its `landed` range and
 one per commit its `Review:` ledger gained past `review_set_start`, rewritten at
-every doc-writer dispatch — git's answer written down, not an agent's copy, with every `kind:
+every doc-writer dispatch, a later run's under `r<N>/` there and its verdict
+`doc_phase_result_r<N>.json` — git's answer written down, not an agent's copy, with every `kind:
 Secret`'s data lines stubbed; the folder's own `.gitignore`, `*`, keeps it out of any `git add -A`
 in the spec repo). A phase gate's `gate_r<N>.log` holds kc's own lines and, below them, the full
 output kc keeps under `/tmp/kc/project`, inlined so the log stands on its own once that file is
@@ -562,6 +571,7 @@ document; `wait` prints each as an `attach:` line.
 | `run_action` | ✓ | an executor or the test agent returned `action`: a stop on an act outside the run, its document an `action` ([run-loop.md](run-loop.md) § The per-phase round) |
 | `review_question` | ✓ | a slice review's verdict that the driver's rule sends to the operator: a finding that clears the bar at round 3 of its cycle or later, a `critical` at any round, from round 2 findings it cannot read, or funded findings it can append no fix phase for, naming no Target of the reviewed phases; its `phase` null, its document a decision between one further fix round, going on (`- proceed R<N> — <why>`) and the stop, the review attached ([run-loop.md](run-loop.md) § After the last phase) |
 | `red_question` | ✓ | a row of the full test run red again after the red phase appended for it: its `phase` null, its document a decision per row between one further red phase, going on (`- accept <target> <verb> — <why>`, the bullet the details give) and the stop ([run-loop.md](run-loop.md) § After the last phase) |
+| `owed_hold` | ✓ | a live close-out entry owed before the push or the test phase was neither struck nor cleared when the slice was to go out: its `phase` null, its document an ask per entry under the entry's id, an `action` for one that is the operator's to do, else a decision between fixing it first (a criterion's: rewording it), going on and the stop, the close-out record attached ([run-loop.md](run-loop.md) § After the last phase, *The hold*) |
 | `plan_doc` | ✓ | the plan doc is broken and no session could fix it on a nudge |
 | `plan_unreadable` | – | `plan.md` cannot be read at all (the details give the OS error) |
 | `generation_exhausted` | ✓ | a third follow-up generation of appended work is pending |
@@ -628,8 +638,9 @@ progress).
 restarts from its last clean stage, a stop on the slice review's question takes up the answer
 without reviewing again, a stop on a red's question appends the further red phase the answer funds
 or goes on over the row it accepts — a fix phase or a red phase whose section the run died before
-appending is appended then — and a bail from the test or doc stage re-enters that stage
-rather than replaying the ladder after the phases — read off `run_phase`, which the bail leaves
+appending is appended then — a stop on what the report owes reads it again, and a bail from the
+wrap-up or a stage after it re-enters that stage
+rather than making the full test run and the review again — read off `run_phase`, which the bail leaves
 where it was (before 0.9.28 it overwrote it, and slice 209 paid a second full test phase for
 that). Resume skips preflight entirely — the caller owns the state it resumes into.
 
@@ -654,7 +665,7 @@ already on disk.
 Some sessions are deliberately never reattached: **timed-out sessions**, whose `in_flight` record is cleared as soon as
 the timeout fires — a stuck agent is a problem to surface, not to continue; **a phase gate's
 test-fixer**, whose round is measured and dispatched afresh; and **the wrap-up**, in either of its
-dispatches, whose stage starts again.
+dispatches, whose stage starts again, unless its gates were green already.
 
 A timeout reads the verdict file before it bails, though. Every dispatch unlinks that file first,
 so one present when the timeout fires was written by this round: the agent finished its work,

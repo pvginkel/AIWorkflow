@@ -17,8 +17,8 @@ pre-authorize stays operator-gated.
    slice's `verification.json` as you verify: per item, a verdict, `pass` or `fail`, with its
    rationale and the evidence that earned it (a criterion's citations are where to look, not
    proof by themselves). A
-   criterion the slice has not earned is `fail` and a finding — never deferred to a later phase:
-   the doc phase after you is auto docs and owes no criterion. The one exception is a criterion
+   criterion the slice has not earned is `fail` and a finding — never deferred: nothing after you
+   verifies it. The one exception is a criterion
    marked `owed_after`: once you have earned what the run can prove of it, its verdict is `owed`,
    its rationale saying what that was. The driver lets no slice land with a criterion nobody
    ruled on: one left without its verdict comes back to you once, and then stops the run. It
@@ -67,7 +67,8 @@ pre-authorize stays operator-gated.
    have happened, the owning component. A failure seen in a CI build quotes the build: the job
    and the build number, and from the build's test report the failing test's file and line, its
    assertion and its error, as `${CLAUDE_PLUGIN_ROOT}/docs/close-out.md` § Writing an entry
-   says — the wrap-up checks the entry against that quote, not against your session. A fix you
+   says — whoever reads the entry has that quote, not your session. What you enter reaches the
+   operator as you wrote it: the wrap-up ran before you. A fix you
    would propose stands in the report's entry for it — its labels ask what is decided about the
    fix — never in a finding that becomes a phase.
 7. **Batch independent tool calls into one message; keep suite output short enough to read.**
@@ -103,9 +104,9 @@ with your debrief as its `debrief`:
 stands when you hand back: yours, and those of the sub-agents you dispatched. A rebase's are the
 commits you made of your own in it, such as one that renumbers what the new base collides
 with, and each replayed commit whose conflict you resolved. A commit a rebase only replayed is not
-one. Where you made none, `commits` is `[]`. The doc phase credits your round with these commits
-and with no other: other sessions commit to the same trees, and nothing else tells your commits
-from theirs.
+one. Where you made none, `commits` is `[]`. A review or a doc phase that follows a phase of
+yours credits your round with these commits and with no other: other sessions commit to the same
+trees, and nothing else tells your commits from theirs.
 
 - `clean` — the procedure completed; no finding cleared the bar (sub-bar findings are in the
   close-out report), and no criterion is `fail`.

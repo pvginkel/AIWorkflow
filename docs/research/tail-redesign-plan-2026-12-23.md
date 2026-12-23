@@ -724,13 +724,34 @@ blocking finding of a review is fixed before the next build item starts.
   - **Advisory 14**: left to W4, whose gate makes it true.
   - **Advisory 15 and 17**: fixed, wording alone, with no test.
   - **Advisory 16**: fixed. The row points at the full test run's report for how the command stands.
-- [ ] **W3. The wrap-up before the docs, with the consult's jobs, and the doc phase without its
+- [x] **W3. The wrap-up before the docs, with the consult's jobs, and the doc phase without its
   gate and landing.** §2.4, §2.5. The wrap-up's branch, gate and merge; its four jobs; the hold
   on owed entries; the doc phase after it, its diff files, its merge with no push, and its second
   run. It builds three of the operator's rulings of 2026-12-22 that the Fieldnotes round had
   planned on the old tail, each card read in full first: AIWF-322 and AIWF-329 (§2.4, jobs 2 and
   3), and AIWF-335's first half (§2.4, the run "without them"). The doc gate's loop and the landing's push are deleted here, and until W4 lands nothing on
   this branch pushes with a test phase on: that is expected.
+
+  **Left by W3**, each for the item that owns it. The texts named here are as of `29feaab`.
+  - **W4**: the hold is `owed.hold`, called by the sequencer right before
+    `_test_phase_under_lock`; it is step 1 of a Delivery round, sets `run_phase: delivery` already
+    and passes where a test session waits to be reattached. The docs have no gate at all until
+    Delivery's: `DOC_PHASE_PROMPT` and `doc-writer.md` rule 8 say so, and `SWEEP_MOVED_LINE` tells
+    the test agent. `_measure_doc_red` and `_report_older_doc_red` have no caller and are tested
+    by direct calls; what they record, `measurements`, went from `runner-state.md`, and how a red
+    over a selection is measured from `run-loop.md`, § The doc gate. `_run_doc_gate` takes `older`,
+    the commands to pass over, and `at`, which names the command it stopped on and has its reds
+    listed. A red the wrap-up's gate met on the base too has its entry already
+    (`_report_base_red`, on record as `wrap_up.base_reds`), beside the full run's `noted_reds`.
+  - **W5**: a findings re-entry keeps the lease, and now keeps it through the doc phase's next run
+    too (C4). `owed.strike_met`, which strikes the preconditions the test phase ran on, is called
+    only where that phase is on. What a test round commits is in the next run of the doc phase only
+    where a phase merges after it.
+  - **W6**: the fixes pass's gate still lands nothing over a red the base has too, since it makes no
+    run without the fixes. Landing a left-out wrap-up brings back what it wrote to the store and not
+    a criterion it reworded; the hold has had such an entry settled by then.
+  - **W7**: the seeded steps stand in the new order, under their old names. `debrief.py` gives the
+    `doc-gate` rows to the doc phase, and `seed_timings.py` files them by the old order.
 - [ ] **W4. Delivery.** §2.6, §3, §4. The module, the round and its record; the gate; the
   `before` checks; origin and the lease; push and follow in the plan's order; the red build; the
   three cases where the agent delivers; the contract's table in `project_config.py` and
@@ -824,6 +845,18 @@ Each item appends a line here for what it changed, in the changelog's own voice.
   waits for the dev lease ends the wait. A phase added to the plan during the review or the test
   phase is run. The reviewer also holds the plan's done-records and what each phase depends on
   against the diff.
+- **W3.** The wrap-up runs before the docs and before anything is pushed, and has the completion
+  consult's jobs: it reconciles the close-out report, fixes mechanical residue, wording fixes no test
+  reads among it, and settles what is owed before the push and the test phase, each entry fixed and
+  struck or cleared with a note (`close_out.py note --clears push|test`). The list of what is owed
+  before the push is an entry due before it or in a sensitive area, no longer every `severe` one, and
+  a cleared entry stays off it until it is amended or a file it names changes. Its commits are gated on
+  branches cut from each base and merged locally; a red there is held against a live run on the base
+  without them, and one the base has too no longer leaves the wrap-up out. Left out, it has
+  `verification.json` put back with the store. What is still owed when the slice would go out stops
+  the run for the operator (`owed_hold`, `owed.py`). The doc phase follows it, writes from its commits
+  too, is merged locally with no gate, push or lease of its own, and runs again for every phase that
+  merges later. An operator's precondition noted as met is struck once the test phase has run on it.
 
 ## 9. Rulings
 

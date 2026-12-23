@@ -12,8 +12,8 @@ halt, the cards, the fallback without Pilot — is `${CLAUDE_PLUGIN_ROOT}/docs/p
 restates none of it: it says what the run does in each turn, and where the turn ends.
 
 **The loop drives the slice, not you.** `run_loop.py` owns every phase's round, the full test
-run and the slice review, the test phase (it holds the devlock and pushes, on the brief's grants or the
-operator's word at the start's step 3), the doc phase and the wrap-up
+run and the slice review, the wrap-up and the doc phase, and the test phase (it holds the devlock
+and pushes, on the brief's grants or the operator's word at the start's step 3)
 (`${CLAUDE_PLUGIN_ROOT}/docs/run-loop.md`). What it records is `${CLAUDE_PLUGIN_ROOT}/docs/runner-state.md`, and the close-out report is
 `${CLAUDE_PLUGIN_ROOT}/docs/close-out.md`. This session launches, waits, registers, carries out
 and commits, and keeps its context small over a run that may last days. Delegate a piece of work
@@ -198,6 +198,21 @@ ask is read back with `asks.py absorb <document>`, and its ruling lands by what 
   details give for that command, `- accept <target> <verb> — <their words>`, under `## Driver
   rulings`: without it the resume spends a phase and asks again. `Stop the slice`: as stop here,
   below.
+- **What the slice owes before it goes out** (`reason: owed_hold`), one ask per close-out entry,
+  under the entry's id. The answer is written where the driver reads it, on the entry, and
+  committed by name before the resume; an entry left as it was is asked again.
+  - `Go on`: `close_out.py note <slice> <id> --by run-slice --clears push --text "the operator:
+    '<their words>'"`, and the same with `--clears test` for an entry owed before the test phase;
+    one owed before both takes both notes.
+  - `Fix it first`: a phase at the end of `plan.md`, under `plan-template.md`'s rules, its
+    `Target:` where the entry says the fix lives, its section the entry as it stands in the report
+    and the operator's words, and that its writer strikes the entry, naming the commit
+    (`close_out.py strike`).
+  - `Reword it`: the criterion in `verification.json` reworded to what the plan and its rulings
+    require and no further, their words above both, then the entry struck, the reason naming the
+    criterion and quoting them.
+  - An action, done: struck, as a pre-run action is below.
+  - `Stop the slice`: as stop here, below.
 - **A run's action, done** — what was pasted back with its Done, the block's `note`, into
   `plan.md`'s requirements and rulings section, under the action's headline, as a question's
   ruling lands and committed the same way before the resume: the role the run resumes reads it

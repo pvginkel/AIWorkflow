@@ -41,20 +41,22 @@ one per Target, run like any phase and read by the cycle's next round
 tagged blocking on an anchor does, and at the last round, or on a
 `critical`, the run asks the operator; a Major or a Blocker on a failing
 test or an uncovered criterion counts as tagged blocking, whatever its tag).
+Then everything that is still to be written, before anything goes out: the
+wrap-up, one `dev:wrap-up` session that reconciles the close-out report and
+works through what it holds, its commits on branches of its own, gated there
+and landed in the bases or left out whole, never a reason to stop the run; and
+the doc phase ("read the slice-doc-plan doc and execute", diff-based, single
+writer, merged locally), again for every phase that merges after it. What the
+report still owes before the push or the test phase then, neither fixed nor
+cleared, stops the run for the operator (owed.py).
 Then the test phase ("read the slice-testing-strategy doc and execute" — the
 driver holds the devlock, and with `[devlock] take_origin` has taken origin
 again before it and while it waited, and made the full test run again on what
 that brought; under that hold pushing and rolling dev for verification is pre-authorized;
 a clean pass is checked for a verdict on every acceptance criterion, then
 for none of them ruled `fail`, each one nudge then a bail, and one that left
-any repo the slice touched behind its origin is nudged, capped, then bails),
-then the doc phase ("read the slice-doc-plan doc and execute", diff-based,
-single writer, gated by the driver's own lint+build+test sweep) — and between
-its writer and that sweep the wrap-up:
-one `dev:wrap-up` session on what the close-out report's table gave it, its
-commits on branches of its own, gated and landed with the doc phase or left
-out whole, never a reason to stop the run (a project with no doc phase runs
-it all the same). Phases appended by the test phase re-enter the loop
+any repo the slice touched behind its origin is nudged, capped, then bails).
+Phases appended by the test phase re-enter the loop
 through a generation bar: the first generation appends only work the plan owes
 and no phase delivered, the second blocking work only, a third pending
 generation bails to the operator.
@@ -65,7 +67,8 @@ ${CLAUDE_PLUGIN_ROOT}/docs/close-out.md): create it if the plan loop did
 not, name it and close_out.py (the only way to write to it) in every
 dispatch, enter refuted findings and the findings a slice review leaves
 unresolved through that tool, and a red the full test run noted, dispatch the
-wrap-up, render it before the doc phase, after the wrap-up, at every bail
+wrap-up, hold the push on what the report owes before it, render it after the
+wrap-up, before the doc phase, at every bail
 and at completion, stamp the run header at completion, and commit the store
 before every dispatch that finds it changed, so a role's commit of it holds
 only its own entries. A render or a write the tool refuses is logged, never
@@ -228,6 +231,7 @@ import debrief  # noqa: E402
 import github_target  # noqa: E402
 import labeller_tools  # noqa: E402
 import long_run  # noqa: E402
+import owed  # noqa: E402
 import pilot_progress  # noqa: E402
 import project_config  # noqa: E402
 import red_run  # noqa: E402
@@ -246,8 +250,11 @@ from close_out import (  # noqa: E402
     fixes_landed,
     fixes_view,
     fixes_worklist,
+    has_live_entries,
     init_report,
     live_entries,
+    owed_before_push,
+    owed_before_test,
     prerun_actions,
     record_path,
     render_report,
@@ -269,9 +276,10 @@ from run_prompts import (  # noqa: E402
     BEFORE_UNKNOWN,
     CLOSE_OUT_LINE,
     COMMIT_NUDGE_PROMPT,
-    DOC_GATE_NUDGE_PROMPT,
+    DOC_AGAIN_BLOCK,
     DOC_HELD_OUT,
-    DOC_MEASUREMENT_LINE,
+    DOC_OPENING,
+    DOC_OPENING_AGAIN,
     DOC_PHASE_PROMPT,
     EXECUTOR_GATE_FIX_PROMPT,
     EXECUTOR_PROMPT,
@@ -288,6 +296,7 @@ from run_prompts import (  # noqa: E402
     HOLD_BLOCK,
     LIMIT_LINE,
     LOST_WAIT_PROMPT,
+    MECHANICAL_RESIDUE,
     NEVER_PRINT_NOTE,
     NO_HANDOVER,
     ORIGIN_AHEAD_LINE,
@@ -357,7 +366,6 @@ from run_prompts import (  # noqa: E402
     WRAP_UP_LEFT_OUT_CONSEQUENCE,
     WRAP_UP_LEFT_OUT_HEADLINE,
     WRAP_UP_PROMPT,
-    WRAP_UP_VERIFICATION_LINE,
     set_aside_line,
     skill_line,
     skills_named,
@@ -575,7 +583,11 @@ BAIL_DETAILS_CAP = 600
 # entry's headline. `phases` with no phase is between them, or before any.
 BAIL_STAGES = {"review": "at the slice review",
                "sweep": "in the full test run",
-               "test": "in the test phase", "docs": "in the doc phase"}
+               "wrap-up": "in the wrap-up", "docs": "in the doc phase",
+               "delivery": "before the push", "test": "in the test phase"}
+# The `run_phase` values of the steps after the slice review: a resume that
+# re-enters one of them owes neither the full test run nor the review again.
+PAST_REVIEW = ("wrap-up", "docs", "delivery", "test")
 # The spawn environment of every dispatched session (plan_loop imports it).
 # Ephemeral sessions must not pay the 1-hour cache-write premium; and the
 # prefix they carry on every turn is trimmed of what no headless role uses —
@@ -830,14 +842,11 @@ def halt_requested() -> bool:
 
 class WrapUpLeftOut(Exception):
     """A soft failure of the wrap-up (`RunLoop._wrap_up`): never a stop, the
-    reason it was left out of the landing. `without` is the doc gate's run
-    on the doc branch without its commits, when that run is what decided it
-    — the doc phase goes on from it (`gate_last`)."""
+    reason it was left out of the landing."""
 
-    def __init__(self, reason: str, without: dict | None = None):
+    def __init__(self, reason: str):
         super().__init__(reason)
         self.reason = reason
-        self.without = without
 
 
 class FixesLeftOut(Exception):
@@ -1607,6 +1616,13 @@ QUESTION_DOCS = {
         "Your answer goes into plan.md's rulings in your words, and the run "
         "resumes where it stopped: into the further phase, or on to the "
         "review over the red you accept. A slice you stop stays stopped."),
+    "owed_hold": (
+        "before-the-push", "what it owes before its push",
+        "Nothing more of the slice goes out until this is settled. Your "
+        "answer is written into "
+        "the close-out report, or into plan.md where the fix is a phase, and "
+        "the run resumes where it stopped: it reads the report again before "
+        "anything goes out. A slice you stop stays stopped."),
     "prerun_action": (
         "before-the-run", "owed before its run",
         "The run starts once every action here is done: it evaluates the "
@@ -1653,8 +1669,8 @@ def question_asks(bail: Bailout) -> list[dict]:
                  "body": body,
                  "proposal": "Stop here: the work appended last goes to the "
                              "close-out for a later slice, its phases taken "
-                             "out of plan.md, and the run resumes to its test "
-                             "and doc phases."}]
+                             "out of plan.md, and the run goes on to its "
+                             "docs and its push."}]
     if bail.reason == "plan_doc":
         return [{"kind": "decision", "headline": f"Correct plan.md{where}",
                  "body": body,
@@ -1872,6 +1888,7 @@ _REASON_WORDS = {
     "run_action": "an action that has to be done outside the run",
     "review_question": "review findings only you can rule on",
     "red_question": "a red its own phase did not settle",
+    "owed_hold": "close-out entries owed before anything goes out",
     "prerun_action": "actions owed before it starts",
     "generation_exhausted": "follow-up work appended past its cap",
     "plan_doc": "a plan problem only you can fix",
@@ -3803,8 +3820,8 @@ DOC_PLACED_PHRASES = {
 
 
 def doc_measurement_text(m: dict, selection: dict) -> str:
-    """A red doc gate's measurement `m` (`_measure_doc_red`) as the
-    doc-writer's fix round reads it: the red command's failing tests by where
+    """A red doc gate's measurement `m` (`_measure_doc_red`) as its fix
+    round reads it: the red command's failing tests by where
     each belongs, or its two runs over the gate's `selection` where they could
     not be measured alone, then how to run either again, and where the output
     is."""
@@ -4205,9 +4222,9 @@ def run_kc_session(
 # a flock on the inode `devlock.lease` names (the spec repo is the shared
 # mount every contending code repo can see, and devlock.sh flocks the same
 # file). The driver holds it for the test phase — taken before it, released
-# once the phase is clean and the push check has passed — and again for the
-# doc landing's push; the doc phase's writing and gating, the slow part, run
-# without it. Under a hold pushing and rolling dev is pre-authorized — the
+# once the phase is clean and the push check has passed; what is written before
+# it, the wrap-up's fixes and the docs among them, is written without it.
+# Under a hold pushing and rolling dev is pre-authorized — the
 # lock IS the coordination. Held in-process so a driver crash releases it via
 # fd close.
 # ---------------------------------------------------------------------------
@@ -6300,8 +6317,8 @@ class RunLoop:
 
     def _push_on(self) -> bool:
         """`push.enabled`, read from the repo's `.aiworkflowrc` again at every
-        push point — the push check after the test phase, the driver's own
-        push without one, and the doc landing's in each repo — rather than
+        push point — the push check after the test phase, and the driver's
+        own push without one — rather than
         taken from the cached `cfg`, as the plan's push holds and driver
         rulings are re-read at their points of use. A phase that switches
         push on (a project's first deploy slice does) takes effect in the
@@ -6315,7 +6332,7 @@ class RunLoop:
             raise Bailout(
                 "protocol_failure",
                 details=f"{e} — read again for `push.enabled` at the push "
-                        "check, the driver's own push or the doc landing; "
+                        "check or the driver's own push; "
                         "fix it, then resume",
             ) from None
 
@@ -6814,9 +6831,7 @@ class RunLoop:
         origin or merged with it where it has diverged and the run pushes it
         (`_sync_base`, `_take_origin`) — the same way before the test phase
         takes the lease, where the project has that on
-        (`_take_test_origin`), and where the doc phase's
-        landing rebases onto it (`_land_doc_branch`,
-        `_rebase_doc_sibling`)."""
+        (`_take_test_origin`)."""
         self.git("fetch", "origin", root=root)
 
     def _sync_base(self, phase_id: str, root: Path,
@@ -7907,48 +7922,36 @@ class RunLoop:
         a fresh run, or a resume of a run started on an older plugin: each
         phase's code step in document order, done where the phase is
         stamped, then the full test run's first gate sweep, the first
-        slice review, which every run takes (AIWF-199), the test phase and the
-        doc phase where the project runs them, and the wrap-up, which every
-        run reaches. A resume's closing
+        slice review, which every run takes (AIWF-199), the wrap-up, which
+        every run reaches, and the doc phase and the test phase where the
+        project runs them. A resume's closing
         steps follow the stage it stopped in: the sweep and the review are
-        behind a run that took one already or is past them, the
-        test phase behind a run in the doc phase, the doc writer behind its
-        ladder's later stages, and the wrap-up is where the run is from the
-        doc gate on. A list the state holds is kept as it is."""
+        behind a run that took one already or is past them, the wrap-up and
+        the doc phase behind one whose record says so. A list the state holds
+        is kept as it is."""
         if "progress" in self.state:
             return
         steps = []
         for phase in phases:
             steps += pilot_progress.phase_steps(
                 phase.id, self._plain_title(phase), phase.done)
-        doc_stage = (self.state.get("doc_phase") or {}).get("stage")
-        past_check = self.state.get("run_phase") in ("test", "docs")
+        past_check = self.state.get("run_phase") in PAST_REVIEW
+        written = (self.state.get("doc_phase") or {}).get("stage") == "done"
         for code, label, done in (
                 ("sweep", "Gate sweep",
                  past_check or bool(self.state.get("sweep_runs"))),
                 ("review", "Slice review",
                  past_check
-                 or bool((self.state.get("review") or {}).get("runs")))):
+                 or bool((self.state.get("review") or {}).get("runs"))),
+                ("wrap-up", "Wrap-up",
+                 bool((self.state.get("wrap_up") or {}).get("outcome"))),
+                *([("docs", "Doc phase", written)] if self.cfg.doc_phase
+                  else []),
+                *([("test", "Test phase", False)] if self.cfg.test_phase
+                  else [])):
             steps.append(pilot_progress.make_step(
                 code, label,
                 pilot_progress.DONE if done else pilot_progress.PENDING))
-        states = {
-            "test": (pilot_progress.DONE
-                     if self.state.get("run_phase") == "docs"
-                     else pilot_progress.PENDING),
-            "docs": (pilot_progress.DONE if doc_stage not in (None, "writer")
-                     else pilot_progress.PENDING),
-            "wrap-up": (pilot_progress.ACTIVE
-                        if doc_stage in ("gate", "landing", "siblings")
-                        else pilot_progress.DONE if doc_stage == "done"
-                        else pilot_progress.PENDING),
-        }
-        for code, label, runs in (("test", "Test phase", self.cfg.test_phase),
-                                  ("docs", "Doc phase", self.cfg.doc_phase),
-                                  ("wrap-up", "Wrap-up", True)):
-            if runs:
-                steps.append(pilot_progress.make_step(code, label,
-                                                      states[code]))
         self.state["progress"] = steps
         self._save_state()
 
@@ -8303,12 +8306,13 @@ class RunLoop:
         resumed session's, so the resume carries the same spawn flags (a
         differing prefix would miss the cache). Each send runs under
         `timeout`, NUDGE_TIMEOUT unless the caller's nudge is real work: the
-        doc gate's fix round runs under the doc-writer's own.
+        test phase's nudge over a failed criterion runs under the test
+        agent's own.
 
         A send the harness swallows for its stopped-task recovery
         (`swallowed_nudge`) never reached the model. Under `retry` the same
         prompt goes in once more — exactly one retry, whatever that one
-        comes back with — which is what the commit, push and doc-gate nudges
+        comes back with — which is what the commit and push nudges
         want: their session's work was done, it just has to hear the ask.
         The verdict nudge's caller reads the swallowed signal itself instead:
         a session cut mid-wait is resumed with `LOST_WAIT_PROMPT` rather than
@@ -12634,8 +12638,9 @@ class RunLoop:
 
         A review also reads what the run's own rounds committed on the base
         branches since the one before (`_review_own_commits`). Such commits
-        alone start none: with no unread phase nothing runs here, and the
-        doc phase's start logs those left unread (`_log_unread_commits`)."""
+        alone start none: with no unread phase nothing runs here, and those
+        left unread are logged once the test phase is over
+        (`_log_unread_commits`)."""
         rv = self._review_state()
         if self._append_fix_sections(rv):
             return True         # a stop between a phase's record and its section
@@ -12952,13 +12957,16 @@ class RunLoop:
 
         A round that reported no list of commits is no row here, as it is
         for the doc phase: it names no commit the review could be handed
-        once."""
+        once. The wrap-up's commits are none of them: what it fixes has no
+        reviewer (wrap-up.md)."""
         before = self._handed_commits(but=n)
         listed = {(key, sha) for key, *_, sha in ledgered}
         commits: list[OwnCommit] = []
         otherwise: list[OwnCommit] = []
         rows: list[str] = []
-        for _, _, made in self._own_commits(merged):
+        for _, rec, made in self._own_commits(merged):
+            if rec.get("role") == "wrap-up":
+                continue
             for commit in made:
                 if (commit.repo, commit.sha) in before:
                     continue
@@ -12995,15 +13003,17 @@ class RunLoop:
             self._save_state()
 
     def _log_unread_commits(self) -> None:
-        """One log line, as the doc phase starts, naming the run's own
+        """One log line, once the test phase is over, naming the run's own
         commits no slice review was handed. Nothing more is done for them: a
         review runs for a merged phase no review has read, so what a
         test round commits after the last one goes unread. A
         commit that touched the spec repo's `slices/` tree alone is not
-        named: no review reads that tree."""
+        named: no review reads that tree. Nor is one of the wrap-up's, which
+        no review is meant to read (wrap-up.md)."""
         handed = self._handed_commits()
         unread = [f"{commit.tag}: {commit.name}"
-                  for _, _, made in self._own_commits(self._landed()[0])
+                  for _, rec, made in self._own_commits(self._landed()[0])
+                  if rec.get("role") != "wrap-up"
                   for commit in made
                   if commit.sha and (commit.repo, commit.sha) not in handed
                   and (commit.lost or self._section_stat(
@@ -14390,6 +14400,9 @@ class RunLoop:
     def _full_test_run(self) -> bool:
         return red_run.full_test_run(self)
 
+    def _owed_hold(self) -> None:
+        owed.hold(self)
+
     def _finish_sweep_fixer(self) -> None:
         red_run.finish_open_round(self)
 
@@ -14923,7 +14936,7 @@ class RunLoop:
 
     def _assert_verdicts(self, session: str | None, role: str, label: str,
                          who: str) -> None:
-        """Before the push check and the doc phase: every criterion in
+        """Before the push check: every criterion in
         verification.json has a verdict the driver accepts (`verdict_gaps`).
         `who` is the round whose answer goes on to them — the test phase's
         `clean`, or its `findings` with no phase appended — and `session` is
@@ -14935,8 +14948,7 @@ class RunLoop:
         naming each. A `fail` is a verdict and passes this check; the test
         phase's then meets `_settle_failed`. The bail
         leaves `run_phase` at the stage that stopped, so the resume runs
-        that round again and meets the check again; a resume past it, into
-        the doc phase, is not checked."""
+        that round again and meets the check again."""
         gaps = verdict_gaps(self.verification_path)
         if gaps:
             self.log(f"{label} criteria without a verdict the driver accepts: "
@@ -15159,12 +15171,13 @@ class RunLoop:
 
     def _assert_pushed(self, session: str | None,
                        verdict_path: Path) -> None:
-        """Before the doc phase: every repo the slice touched is on its
-        origin. Nothing in the driver pushes a code phase — `_run_phase`
-        ff-merges locally, primary repo and siblings alike — so the push is
+        """The test phase over: every repo the slice touched is on its
+        origin. Nothing in the driver pushes what the run merged — a phase, the
+        wrap-up and the docs are fast-forwarded into the bases locally,
+        primary repo and siblings alike — so the push is
         the test phase's, per its procedure doc; this is the check that it
-        happened. An unpushed repo nudges that session, capped, then bails
-        (the same shape as the doc gate): the driver never pushes another
+        happened. An unpushed repo nudges that session, capped, then bails:
+        the driver never pushes another
         repo's work itself, because a multi-repo slice may need an order only
         the agent running the verification knows. A repo the plan holds is
         neither nudged nor bailed on — `_report_hold` puts it in the
@@ -15208,67 +15221,34 @@ class RunLoop:
                 self.repo_root, session, "[test-phase]", "test-agent")
 
     def _doc_phase(self) -> None:
-        """The doc phase, after test-complete: one writer, diff-based over
-        the whole slice, on its own branch — the writer never pushes. The
-        writer and the gate run outside the devlock; the landing takes it
-        for the pushes and lets it go after the last. The driver gates the
-        result with lint+build+test over what changed (red is nudged back to
-        the writer's session), then rebase-merges the branch onto the base
-        branch and pushes, then pushes the doc commits the writer made in
-        the slice's other repos (`_push_doc_siblings`). The dev roll that
-        push triggers is deliberately not tracked: the sweep already proved
-        the tree, and the roll lands on its own.
+        """The doc phase, after the wrap-up and before the push: one writer,
+        diff-based over the whole slice, on a branch of its own
+        (`phase/<NNN>-docs`), which the driver then merges into the base,
+        locally (`_land_doc_branch`). The docs have no gate and no push of
+        their own: what gates and pushes the slice after them carries them. A
+        doc edit in another code repo of the slice is on the base checked out
+        there, and goes out the same way. A project that runs no doc phase
+        passes through.
 
-        Between the writer and the gate sweep sits the wrap-up (`_wrap_up`),
-        so that one landing carries both: `writer` → `wrap-up` → `gate` →
-        `landing` → `siblings` → `done`.
+        It runs again for every phase that merges after its first run, a
+        finding's of the test phase or one the operator added: a run of its
+        own (`_next_doc_run`), handed those phases' diff and, as context, the
+        commits its earlier runs made. A phase that landed no commit is owed
+        none.
 
-        A project that runs no doc phase has no writer, and the ladder starts
-        at the wrap-up — the gate and the landing below are then the
-        wrap-up's alone. When nothing waits for the wrap-up either, all of it
-        is skipped: the slice's code is already merged and settled by the
-        time this is reached. The ladder is the doc phase's own record
-        (`doc_phase`, marked `writer: false`) rather than a second one, so a
-        resume re-enters it through `run_phase` exactly as before.
-
-        Before any of it, and not again on a resume, the log names the run's
-        own commits no slice review read (`_log_unread_commits`)."""
-        writes = self.cfg.doc_phase
-        if "doc_phase" not in self.state:
-            self._log_unread_commits()
-        if not writes and "doc_phase" not in self.state:
-            if not self._wrap_up_waits():
-                self.log(f"doc phase disabled in {self.cfg.path.name} — "
-                         "skipped; nothing waits for the wrap-up")
-                # Reached, with nothing to do: done unrun, with no duration.
-                at = _now_iso()
-                self._progress(lambda steps: pilot_progress.finish_step(
-                    steps, "wrap-up", at))
-                return
-            self.log(f"doc phase disabled in {self.cfg.path.name} — the "
-                     "ladder starts at the wrap-up")
+        `doc_phase` is the run it is in: `writer`, then `landing`, then
+        `done`. A resume enters the stage on record, a writer's session that
+        was interrupted reattached to its branch."""
+        if not self.cfg.doc_phase:
+            self.log(f"doc phase disabled in {self.cfg.path.name} — skipped")
+            return
+        ds = self._doc_run()
+        if ds["stage"] == "done":
+            return
         self.state["run_phase"] = "docs"
-        if "doc_phase" not in self.state:
-            ds = {"stage": "writer" if writes else "wrap-up", "gate_runs": 0,
-                  "nudges": 0, "session": None}
-            if not writes:
-                ds["writer"] = False
-            # Where each other repo's base stood as the ladder began — on
-            # origin by now, since the test phase (or `_settle_push`) pushed
-            # it — so that `_push_doc_siblings` can tell the run's own
-            # commits there from a base origin moved under. Taken once: a
-            # resume keeps the first record, and a record from before this
-            # field has none.
-            primary = self.repo_root.resolve()
-            ds["sibling_heads"] = {
-                str(root): self.git("rev-parse", base, root=root)
-                for root, base in self._touched_roots()
-                if root.resolve() != primary}
-            self.state["doc_phase"] = ds
-        ds = self.state["doc_phase"]
         self._save_state()
         doc_plan_doc = self.cfg.doc_plan
-        if writes and not doc_plan_doc:
+        if not doc_plan_doc:
             raise Bailout(
                 "protocol_failure",
                 details=f"{self.cfg.path} runs the doc phase but names no "
@@ -15278,58 +15258,53 @@ class RunLoop:
         root = self.repo_root
         branch = f"phase/{self.slice_num}-docs"
 
-        if ds["stage"] == "wrap-up":
-            # A resume into the stage starts it again from a clean slate —
-            # before the branch setup below, which checks the doc branch out
-            # of whatever tree an interrupted attempt left.
-            self._wrap_up_clean_slate(branch)
-
-        # Branch setup (fresh or resume; a resume past the writer stage
-        # keeps the branch and the work on it). A landing-stage resume with
-        # no branch means the merge landed before the crash — only the push
-        # is owed; past the landing, only the other repos' pushes are. With
-        # no writer there is a doc branch only once a wrap-up landed on it,
-        # and nothing here creates one.
-        existing = self.git("branch", "--list", branch, root=root)
-        if not writes:
-            if existing:
-                self.git("checkout", branch, root=root)
-        elif ds["stage"] == "writer" and not (
-                self._reattach and self._reattach.get("role") == "doc-writer"):
-            if existing:
-                self.git("checkout", base, root=root)
-                self.git("branch", "-D", branch, root=root)
-            self.git("checkout", "-b", branch, base, root=root)
-        elif existing:
-            self.git("checkout", branch, root=root)
-        elif ds["stage"] not in ("landing", "siblings"):
-            ds.update(stage="writer", session=None)
-            self.git("checkout", "-b", branch, base, root=root)
-        self._save_state()
-
         if ds["stage"] == "writer":
-            diff_rows = self._write_doc_diffs()
-            verdict_path = self.slice_dir / "doc_phase_result.json"
+            reattach = bool(self._reattach
+                            and self._reattach.get("role") == "doc-writer")
+            existing = self.git("branch", "--list", branch, root=root)
+            if existing and reattach:
+                self.git("checkout", branch, root=root)
+            else:
+                if existing:
+                    self.git("checkout", base, root=root)
+                    self.git("branch", "-D", branch, root=root)
+                self.git("checkout", "-b", branch, base, root=root)
+            if not reattach:
+                ds["phases"] = self._undocumented(ds)
+            diff_rows = self._write_doc_diffs(ds)
+            n = ds["run"]
+            verdict_path = self.slice_dir / (
+                "doc_phase_result" + (f"_r{n}" if n > 1 else "") + ".json")
             try:
                 plan_text = self.plan_path.read_text()
             except OSError:
                 plan_text = ""
-            # AIWF-249: the writer edits the spec repo on its base branch in
-            # the shared tree, so its spec check runs over its own files
-            # against the tree as the writer found it — taken at the first
-            # dispatch, so a resume or a reattach keeps it.
+            # Where each code repo's base stands as the writer starts, for
+            # the commits this run makes (`_doc_commits`). The spec repo's
+            # own: AIWF-249, the writer edits the spec repo on its base branch
+            # in the shared tree, so its spec check runs over its own files
+            # against the tree as the writer found it. Both taken at the first
+            # dispatch, so a resume or a reattach keeps them.
             if "spec_base" not in ds:
+                ds["heads"] = {str(repo): self.git("rev-parse", at, root=repo)
+                               for repo, at in self._touched_roots()}
                 ds["spec_base"] = self.git("rev-parse", "HEAD",
                                            root=self.spec_root)
-                self._save_state()
+            self._save_state()
             # Rendered before the writer starts, so a run that stalls in the
             # doc phase leaves a report that can be read.
             self._render_report()
-            self._progress_start("docs", 1, "Doc phase")
+            self._progress_start(
+                "docs", n, "Doc phase" + (f" {n}" if n > 1 else ""),
+                why="Follows " + ", ".join(f"P{pid}" for pid in ds["phases"]))
             verdict, session = self._spawn(
                 "doc-writer",
                 DOC_PHASE_PROMPT.format(
-                    slice_name=self.slice_name, doc_plan_doc=doc_plan_doc,
+                    opening=(DOC_OPENING_AGAIN if ds["earlier"]
+                             else DOC_OPENING).format(
+                        slice_name=self.slice_name),
+                    doc_plan_doc=doc_plan_doc,
+                    again=self._doc_again(ds),
                     diff_rows="\n".join(diff_rows) or "  (no merged phase on record)",
                     slice_dir=self.slice_dir, plan_path=self.plan_path,
                     close_out_line=dispatch_line(self.report_path),
@@ -15339,146 +15314,110 @@ class RunLoop:
                     spec_check=TOOLS_DIR / "spec_check.py",
                     spec_base=ds["spec_base"], verdict_path=verdict_path)
                 + build_slice_digest(plan_text),
-                self.repo_root, verdict_path, None, 1, agent="doc-writer",
+                self.repo_root, verdict_path, None, n, agent="doc-writer",
                 display="doc-phase",
             )
             verdict = self._ensure_committed(None, "doc-writer", session,
                                              root, verdict, verdict_path)
             self._handle_executor_terminals(verdict, None)
-            ds.update(stage="wrap-up", session=session)
+            ds.update(stage="landing", session=session)
             self._save_state()
 
-        if ds["stage"] == "wrap-up":
-            # Its step runs on through the doc gate (its nudges of the
-            # writer included), the landing and the other repos' pushes —
-            # the rest of the ladder lands what it did. A resume into those
-            # stages starts nothing.
-            self._progress_start("wrap-up", 1, "Wrap-up")
-            # Raises no Bailout but a gate's `service_oom_killed` (AIWF-259):
-            # whatever else goes wrong in it is left out of the landing, and
-            # the stage moves on.
-            self._wrap_up(ds, branch)
+        # Its own stage, so a stop or a crash on either side of the merge
+        # resumes into it: a branch that is gone was merged.
+        self._land_doc_branch(branch, base)
+        ds["commits"] = self._doc_commits(ds)
+        ds["stage"] = "done"
+        self._save_state()
+        self._progress_done()
+        # A phase a stop added merged before an interrupted run went on.
+        if self._undocumented(ds):
+            self._doc_phase()
 
-        if ds["stage"] == "gate":
-            self._doc_gate_until_green(ds, branch)
-            ds["stage"] = "landing"
-            self._save_state()
-
-        # Its own stage, so a bail or a crash after the primary landed
-        # resumes into the other repos' pushes without landing it again.
-        if ds["stage"] == "landing":
-            self._land_doc_branch(branch, base)
-            ds["stage"] = "siblings"
-            self._save_state()
-
-        if ds["stage"] == "siblings":
-            self._push_doc_siblings()
-            ds["stage"] = "done"
-            self._save_state()
-        # The ladder's end, here or where the wrap-up decided that nothing
-        # of it lands.
-        if ds["stage"] == "done":
-            self._progress_done()
-        self.devlock.release(self.log)
-
-    def _push_doc_siblings(self) -> None:
-        """Push the doc commits the writer made outside the primary repo.
-
-        The doc branch exists in the primary repo only, so a doc edit in
-        another repo the slice touched is committed on that repo's base
-        branch — after the test phase (or `_settle_push`) pushed it. Nothing
-        else sends it: it would sit local and unreported. So once the
-        primary has landed, every other repo in `_touched_roots` (the spec
-        repo is not one) whose base is ahead of its origin is pushed, by the
-        rules the driver's own pushes follow: a plan hold is reported, not
-        pushed; a project that never pushes sends nothing; the devlock is
-        held over the pushes, as over the primary's. A base that diverged
-        from its origin is rebased onto it, unre-gated as the primary's
-        landing is, when every commit only it carries is the run's own: the
-        ladder recorded each repo's base as it began
-        (`doc_phase.sibling_heads`), and origin carrying that sha proves
-        every commit only the base carries came after it. CI committing to a
-        sibling meanwhile — an image-pin bot after the test phase pushed —
-        is that case (AIWF-41). Any other divergence, a dirty tree, a base
-        not checked out or a rebase that conflicts is the operator's to
-        settle. A push that loses a race to the next such commit fails as
-        git's own error with the stage unmoved, so a resume fetches,
-        rebases and pushes again; a repo already on its origin owes
-        nothing, so a resume just runs this again."""
-        primary = self.repo_root.resolve()
-        roots = [(root, base) for root, base in self._touched_roots()
-                 if root.resolve() != primary]
-        if not roots:
-            return
-        if not self._push_on():
-            self.log("[doc-phase] the project does not push — doc commits in "
-                     + ", ".join(root.name for root, _ in roots)
-                     + " stay local")
-            return
-        held_why = self._held_roots()
-        if any(str(root) not in held_why for root, _ in roots):
-            # Before the fetch, as for the primary: nothing another driver
-            # pushes lands between the fast-forward check and the push. Kept
-            # if the primary's landing already holds it.
-            self._acquire_devlock("doc landing")
-        for root, base in roots:
-            self._fetch_origin(root)
-            ahead = self.git("rev-list", "--count", f"origin/{base}..{base}",
-                             root=root)
-            if ahead in ("", "0"):
-                continue
-            why = held_why.get(str(root))
-            if why is not None:
-                self._report_hold(root, why)
-                continue
-            behind = self.git("rev-list", "--count", f"{base}..origin/{base}",
-                              root=root)
-            if behind not in ("", "0"):
-                self._rebase_doc_sibling(root, base, ahead, behind)
-            self._halt_point(f"before pushing {base} in {root}")
-            self.git("push", "origin", base, root=root)
-            self.log(f"[doc-phase] pushed {base} in {root} ({ahead} "
-                     "commit(s) the doc phase left there)")
-
-    def _rebase_doc_sibling(self, root: Path, base: str, ahead: str,
-                            behind: str) -> None:
-        """Rebase a sibling's diverged base onto its origin when every local
-        commit there is the run's own (`_push_doc_siblings` has the rule),
-        or bail `blocked` saying why the driver would not."""
-        began = (self.state.get("doc_phase", {}).get("sibling_heads", {})
-                 .get(str(root)))
-        if began is None:
-            why = "the run has no record of where the doc phase began there"
-        elif not self.git_ok("merge-base", "--is-ancestor", began,
-                             f"origin/{base}", root=root):
-            why = ("origin does not carry the commit the doc phase began "
-                   "from, so not every local commit is the run's own")
-        elif self._current_branch(root) != base:
-            why = f"{base} is not checked out there"
-        elif self._worktree_dirty(root):
-            why = "the worktree there is dirty"
+    def _doc_run(self) -> dict:
+        """The run of the doc phase to be in: the one on record, the next one
+        where that is over and a phase merged since, or the slice's first."""
+        ds = self.state.get("doc_phase")
+        if isinstance(ds, dict):
+            if ds["stage"] != "done" or not self._undocumented(ds):
+                return ds
+            ds = self._next_doc_run(ds)
         else:
-            try:
-                self.git("rebase", f"origin/{base}", root=root)
-            except Bailout:
-                self.git("rebase", "--abort", root=root, check=False)
-                raise Bailout(
-                    "blocked",
-                    details=f"the doc phase's commits on {base} in {root} do "
-                            f"not rebase cleanly onto origin/{base} — "
-                            "resolve by hand, push, then resume") from None
-            self.log(f"[doc-phase] rebased {ahead} commit(s) of {base} in "
-                     f"{root} onto origin/{base} ({behind} commit(s) origin "
-                     "gained meanwhile)")
-            return
-        raise Bailout(
-            "blocked",
-            details=f"{base} in {root} has diverged from origin/{base} "
-                    f"({ahead} local commit(s) origin lacks, {behind} on "
-                    f"origin that {base} lacks), so the doc phase's commits "
-                    "there cannot go out as a fast-forward, and the driver "
-                    f"did not rebase them — {why}. Bring {base} up to "
-                    f"origin/{base} there and push it by hand, then resume")
+            ds = {"run": 1, "stage": "writer", "session": None,
+                  "phases": [], "rounds": 0, "commits": [], "earlier": []}
+        self.state["doc_phase"] = ds
+        self._save_state()
+        return ds
+
+    @staticmethod
+    def _next_doc_run(ds: dict) -> dict:
+        """The run after `ds`, which is over and joins `earlier`: its number,
+        the phases it was handed, the count of the run's own rounds it was
+        handed the commits of (`rounds`), the commits it made and where the
+        spec repo stood as it began."""
+        done = {key: ds[key] for key in ("run", "phases", "rounds", "commits",
+                                         "spec_base") if key in ds}
+        return {"run": ds["run"] + 1, "stage": "writer", "session": None,
+                "phases": [], "rounds": 0, "commits": [],
+                "earlier": [*ds["earlier"], done]}
+
+    def _undocumented(self, ds: dict) -> list[str]:
+        """The merged phases no earlier run of the doc phase was handed, in
+        the order they merged, nor `ds` where it is over. After the first
+        run, a phase that landed nothing is not one of them."""
+        over = [*ds["earlier"], *([ds] if ds["stage"] == "done" else [])]
+        handed = {pid for run in over for pid in run["phases"]}
+        return [pid for pid, ps in self.state["phases"].items()
+                if ps.get("status") == "merged" and pid not in handed
+                and not (over and ps.get("landed")
+                         and ps["landed"].get("base")
+                         == ps["landed"].get("head"))]
+
+    def _doc_commits(self, ds: dict) -> list[dict]:
+        """What this run of the doc phase committed in the slice's code
+        repos, as `{repo, sha}` in order, repo by repo: what each base gained
+        since the writer started (`heads`), less a phase's own commits, which
+        a stop in between can have landed there."""
+        ranged = self._landed()[0]
+        made = []
+        for repo, base in self._touched_roots():
+            began = ds["heads"].get(str(repo))
+            if began is None:
+                continue
+            shas = self.git("rev-list", "--reverse", f"{began}..{base}",
+                            root=repo).split()
+            made += [{"repo": str(repo), "sha": sha} for sha in shas
+                     if not self._in_landed(ranged, repo, sha)]
+        return made
+
+    def _in_landed(self, ranged: list[tuple[str, dict]], repo: str | Path,
+                   sha: str) -> bool:
+        """Whether one of the phases' landed ranges in `repo` carries
+        `sha`."""
+        root = Path(repo)
+        return any(Path(landed["root"]).resolve() == root.resolve()
+                   and self._work_is_in(landed["head"], sha, root)
+                   and not self._work_is_in(landed["base"], sha, root)
+                   for _, landed in ranged)
+
+    def _doc_again(self, ds: dict) -> str:
+        """DOC_PHASE_PROMPT's `{again}`: empty in the slice's first run of
+        the doc phase; in a later one, which phases it is for and the commits
+        the runs before it made."""
+        if not ds["earlier"]:
+            return ""
+        rows = []
+        for run in ds["earlier"]:
+            for made in run["commits"]:
+                subject = self.git("log", "-1", "--format=%s", made["sha"],
+                                   root=Path(made["repo"]), check=False)
+                rows.append(f"  - {made['repo']}: {made['sha'][:12]} {subject}"
+                            .rstrip())
+        return DOC_AGAIN_BLOCK.format(
+            phases=_join([f"P{pid}" for pid in ds["phases"]]),
+            rows="\n".join(rows) or "  (none in a code repo)",
+            spec_root=self.spec_root,
+            spec_base=ds["earlier"][0].get("spec_base") or "HEAD")
 
     def _doc_never_print(
             self, ranged: list[tuple[str, dict]]) -> dict[Path, list[str]]:
@@ -15499,10 +15438,12 @@ class RunLoop:
                 mine.extend(p for p in paths if p not in mine)
         return held
 
-    def _write_doc_diffs(self) -> list[str]:
-        """The slice's shipped diff, one file per repo under
-        `<slice>/doc_phase/`, a section per merged phase — `git diff --stat`
-        at the top of each, then that phase's own diff.
+    def _write_doc_diffs(self, ds: dict) -> list[str]:
+        """What this run of the doc phase, `ds`, writes from, one file per
+        repo under `<slice>/doc_phase/`, a later run's under `r<N>/` there: a
+        section per merged phase it is handed (`phases`) — `git diff --stat`
+        at the top of each, then that phase's own diff. The slice's first run
+        is handed all of it; a later one, what merged since.
 
         The ranges are the phases' own landed ranges, never the base branch
         since the slice began: in parallel lanes that range carries whatever
@@ -15519,15 +15460,15 @@ class RunLoop:
         (`_doc_ledger_commits`), each a section after its repo's landings:
         Ansible slice 057's two runbook corrections were on the doc branch
         and in no section (AIWF-67). A repo no phase targets gets a file and
-        a row saying the driver pushes no doc edit there
-        (`_push_doc_siblings`), so a doc it needs goes in the close-out
-        report.
+        a row saying nothing pushes a doc edit there, so a doc it needs goes
+        in the close-out report.
 
         So are the slice's own commits after its phases — each commit the
         test-agent rounds and the full test run's test-fixer
-        reported making, in its verdict's `commits`
-        (`_doc_dispatch_commits`) — in one section closing each repo's file,
-        a block per commit headed by the commit and its maker (AIWF-260):
+        reported making, in its verdict's `commits`, and each the wrap-up
+        landed (`_doc_dispatch_commits`), of the rounds no earlier run was
+        handed (`rounds`) — in one section closing each repo's file, a block
+        per commit headed by the commit and its maker (AIWF-260):
         PilotApp slice 066's tail reworded a schema on main, and the
         doc-writer found it by `git log`. A commit is credited by the sha
         its maker reported and nothing else, never by a range over the base
@@ -15556,17 +15497,20 @@ class RunLoop:
         the doc-writer alone got those files in full. The folder ignores
         itself (`.gitignore`), so no `git add -A` in the spec repo commits
         a diff."""
-        out_dir = self.slice_dir / "doc_phase"
-        out_dir.mkdir(exist_ok=True)
-        (out_dir / ".gitignore").write_text("*\n")
+        folder = self.slice_dir / "doc_phase"
+        out_dir = folder / f"r{ds['run']}" if ds["run"] > 1 else folder
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (folder / ".gitignore").write_text("*\n")
+        only = set(ds["phases"])
         ranged, unranged = self._landed()
         # Per repo, each section's (header label, row label, base, head):
         # the landings in merge order, then the ledger commits.
         by_repo: dict[str, list[tuple[str, str, str, str]]] = {}
         for pid, landed in ranged:
-            by_repo.setdefault(landed["root"], []).append(
-                (f"P{pid}", f"P{pid}", landed["base"], landed["head"]))
-        ledgered, unhandled = self._doc_ledger_commits(ranged)
+            if pid in only:
+                by_repo.setdefault(landed["root"], []).append(
+                    (f"P{pid}", f"P{pid}", landed["base"], landed["head"]))
+        ledgered, unhandled = self._doc_ledger_commits(ranged, only)
         # A ledger or reported commit joins the file of the repo a phase
         # landed in, matched resolved; a repo none landed in gets a file
         # after theirs.
@@ -15580,7 +15524,8 @@ class RunLoop:
         # Then the reported commits, whose blocks make the one section that
         # closes the file. One that comes out empty touched `slices/` alone:
         # no block, and no row says so.
-        reported, unreported = self._doc_dispatch_commits(ranged, ledgered)
+        reported, unreported = self._doc_dispatch_commits(ranged, ledgered,
+                                                          ds)
         own = self._under_repos(reported, named)
         for repo in own:
             by_repo.setdefault(repo, [])
@@ -15630,11 +15575,11 @@ class RunLoop:
                 row += DOC_HELD_OUT.format(paths=", ".join(
                     f"`{p}`" for p in held_here))
             if Path(repo).resolve() not in targets:
-                row += (" — no phase's Target: the driver pushes no doc edit "
+                row += (" — no phase's Target: nothing pushes a doc edit "
                         "there, so a doc this needs goes in the close-out "
                         "report")
             rows.append(row)
-        for pid in unranged:
+        for pid in (p for p in unranged if p in only):
             rows.append(
                 f"- P{pid}: merged with no range on record (an earlier "
                 "plugin version, or a resume past a crash at its merge) — "
@@ -15767,11 +15712,7 @@ class RunLoop:
                 if (key, full) in seen:
                     continue
                 seen.add((key, full))
-                if any(Path(landed["root"]).resolve() == key
-                       and self._work_is_in(landed["head"], full, Path(top))
-                       and not self._work_is_in(landed["base"], full,
-                                                Path(top))
-                       for _, landed in ranged):
+                if self._in_landed(ranged, top, full):
                     continue
                 commits.append((key, top, pid, phase.review, parent, full))
             start_unclear = self._review_set_ambiguous_start(ps)
@@ -15813,11 +15754,13 @@ class RunLoop:
 
     def _doc_dispatch_commits(
             self, ranged: list[tuple[str, dict]],
-            ledgered: list[tuple[Path, str, str, str, str, str]],
+            ledgered: list[tuple[Path, str, str, str, str, str]], ds: dict,
     ) -> tuple[list[OwnCommit], list[str]]:
         """The slice's own commits after its phases (`_own_commits`) for the
-        closing section of the doc diff files, a `ledgered` commit left to
-        its own section. Apart, the dispatch rows of what the driver cannot
+        closing section of the doc diff files of `ds`, a `ledgered` commit
+        left to its own section: those of the rounds on record that the run
+        of the doc phase before it was not handed, their count kept in its
+        `rounds`. Apart, the dispatch rows of what the driver cannot
         credit, each logged: an entry it cannot diff (`_lost_commit`), and a
         round with no `commits` on record — it handed back no verdict, or an
         earlier plugin version recorded it — or whose verdict carried no
@@ -15826,7 +15769,10 @@ class RunLoop:
         commits: list[OwnCommit] = []
         rows: list[str] = []
         lost = "any commit it made is not in the files above"
-        for tag, rec, made in self._own_commits(ranged):
+        rounds = self._own_commits(ranged)
+        since = ds["earlier"][-1]["rounds"] if ds["earlier"] else 0
+        ds["rounds"] = len(rounds)
+        for tag, rec, made in rounds[since:]:
             if "commits" not in rec:
                 rows.append(f"- {tag}: no commits on record (the round handed "
                             "back no verdict, or an earlier plugin version "
@@ -15902,11 +15848,7 @@ class RunLoop:
                 if (key, sha) in seen:
                     continue
                 seen.add((key, sha))
-                if any(Path(landed["root"]).resolve() == key
-                       and self._work_is_in(landed["head"], sha, Path(top))
-                       and not self._work_is_in(landed["base"], sha,
-                                                Path(top))
-                       for _, landed in ranged):
+                if self._in_landed(ranged, top, sha):
                     continue
                 made.append(OwnCommit(who, tag, top, sha, f"{top} {sha}",
                                       parent))
@@ -15933,8 +15875,8 @@ class RunLoop:
     def _base_dispatch_log(self) -> list[tuple[str, str, dict]]:
         """This run's own rounds on the base branches, in dispatch order, as
         (who, tag, its record, whose `commits` the diff files credit): the
-        test agent's rounds and the test-fixer's on a red of the full test
-        run (`_base_dispatch`)."""
+        test agent's rounds, the test-fixer's on a red of the full test
+        run and the wrap-up that landed (`_base_dispatch`)."""
         out: list[tuple[str, str, dict]] = []
         for rec in self.state.get("base_dispatches") or []:
             if not isinstance(rec, dict):
@@ -15946,88 +15888,25 @@ class RunLoop:
             elif rec.get("role") == "test-fixer":
                 out.append((f"the test-fixer on a sweep's red (r{n})",
                             f"test-fixer r{n}", rec))
+            elif rec.get("role") == "wrap-up":
+                out.append(("the wrap-up", "wrap-up", rec))
         return out
-
-    def _doc_gate_until_green(self, ds: dict, branch: str) -> None:
-        """The driver's own gate on the doc branch (`_run_doc_gate`). Red is
-        nudged back to the writer's session (a fix in place, committed,
-        never pushed), capped; still red at the cap bails.
-
-        The wrap-up stage may already have run this gate on the very commit
-        the doc branch now stands at (`gate_last`): green on its own
-        commits, or on the doc branch without them. That run stands for the
-        first one here — the gate is the slowest step of the phase, and
-        running it twice on one commit proves nothing more. A red one is the
-        doc phase's red, and goes straight to the writer's nudge. Taken once:
-        the next round runs the gate as ever.
-
-        A red `test` that ran over a selection is measured before its nudge
-        (`_measure_doc_red`, AIWF-345), as a red phase gate is before its
-        fix: the nudge says whose red it is, and one older than the commits,
-        green on the gate's second run, ends here with a close-out entry in
-        place of a nudge."""
-        last = ds.pop("gate_last", None)
-        if last is not None:
-            self._save_state()
-        while True:
-            head = (self.git("rev-parse", "HEAD", root=self.repo_root)
-                    if isinstance(last, dict) and last.get("head") else None)
-            if head and head == last["head"]:
-                green, log_path = bool(last.get("green")), Path(last["log"])
-                self.log(f"[doc-phase] gate: the wrap-up stage's run on "
-                         f"{head[:12]} stands — "
-                         + ("GREEN" if green else "RED") + f" ({log_path})")
-            else:
-                green, log_path = self._run_doc_gate(
-                    ds, **self._red_doc_selection(ds))
-            last = None
-            if green:
-                return
-            session = ds.get("session")
-            if ds["nudges"] >= GATE_FIX_CAP or not session:
-                raise Bailout(
-                    "gate_red",
-                    details="the gate sweep (kc project lint+build+test) "
-                            "still red after the doc phase"
-                            + (f" and {ds['nudges']} nudge(s)"
-                               if ds["nudges"] else "")
-                            + f" (latest output: {log_path})")
-            m = self._measure_doc_red(ds, log_path)
-            if m is not None and m["older"]:
-                self._report_older_doc_red(m)
-                return
-            ds["nudges"] += 1
-            self._save_state()
-            # A fix job, not a reminder: the doc-writer's own timeout.
-            try:
-                self._nudge(
-                    DOC_GATE_NUDGE_PROMPT.format(
-                        round=ds["nudges"], cap=GATE_FIX_CAP,
-                        gate_log=log_path, branch=branch,
-                        measurement=(
-                            DOC_MEASUREMENT_LINE.format(text=m["text"])
-                            if m is not None else "")),
-                    self.repo_root, session, "[doc-phase]", "doc-writer",
-                    timeout=TIMEOUTS["doc-writer"])
-            except UsageLimitHalt:
-                ds["nudges"] -= 1   # no fix round: the resume makes it
-                self._save_state()
-                raise
-            self._ensure_committed(None, "doc-writer", session,
-                                   self.repo_root)
 
     def _run_doc_gate(self, ds: dict, stem: str = "doc_gate",
                       role: str = "doc-gate",
                       label: str = "[doc-phase]",
-                      also: dict | None = None) -> tuple[bool, Path]:
-        """The doc phase's deterministic gate, run by the driver: `kc
-        project lint` + `build` + `test`, a command per component, over the
-        components changed since the run last had them green, fail-fast.
+                      also: dict | None = None,
+                      older: dict[str, str] | None = None,
+                      at: dict | None = None) -> tuple[bool, Path]:
+        """The primary repo's gate on what the run writes after its full test
+        run, run by the driver: `kc project lint` + `build` + `test`, a
+        command per component, over the components changed since the run last
+        had them green, fail-fast.
         Fail-fast rather than every red: this gate exists to go green or hand
-        ONE red log to the fixer, not to produce a report. Output goes to
-        doc_gate_r<N>.log in the slice folder. A command its component
-        defines no statement for ran nothing (KC_NOTHING_RAN): not red, so
-        never nudged back to the writer, and the gate goes on.
+        ONE red log to whoever rules on it, not to produce a report. Output
+        goes to doc_gate_r<N>.log in the slice folder. A command its component
+        defines no statement for ran nothing (KC_NOTHING_RAN): not red, and
+        the gate goes on.
 
         **What it runs is what changed** (AIWF-313). A command an earlier
         green of this run stands for is not run (`_earlier_green`, by the
@@ -16054,7 +15933,7 @@ class RunLoop:
         since the suite's last full green, and no named test
         (`_doc_selection`), and lists its reds. What it leaves out is what a
         phase gate leaves to the sweep, except that no sweep follows here:
-        the project's CI is the next full run. Its green is no green of the
+        the project's CI is the next full run. A selected green is no green of the
         suite, so it goes into `gate_greens` for no gate, and stands for this
         gate alone, on the same tree (`selected_greens`). `gate_selection` is
         what each command of the latest run selected by, `gate_red` the
@@ -16064,9 +15943,15 @@ class RunLoop:
         runs over the paths of both, since a green over fewer tests would not
         say that the red one's are green here.
 
-        The fixes pass runs it too, on its own branch: `stem`, `role` and
-        `label` name its log files, its history rows and its log lines, and
-        `ds` is its own count of runs."""
+        The wrap-up's commits go through it on their branch, and the fixes
+        pass's on theirs: `stem`, `role` and `label` name its log files, its
+        history rows and its log lines, and `ds` is the caller's record, with
+        its count of runs. The wrap-up's says what else it is to do: `older`
+        is the commands the base is red on too, each with the log that shows
+        it, passed over here; and `at`, filled as the gate goes, holds the
+        command it is on (`cmd`), the red one once it is over, whose failing
+        tests are then listed beside the log whether the tests select or
+        not."""
         ds["gate_runs"] += 1
         n = ds["gate_runs"]
         self._save_state()
@@ -16102,10 +15987,18 @@ class RunLoop:
                                         for c in components):
                     argv = ["kc", "project", verb, "--project", component]
                     cmd = " ".join(argv)
+                    if cmd in (older or {}):
+                        log_file.write(f"$ {cmd} → not run: red without these "
+                                       f"commits too ({older[cmd]})\n")
+                        outcomes[cmd] = "older"
+                        continue
+                    if at is not None:
+                        at["cmd"] = cmd
                     outcomes[cmd] = self._doc_gate_cmd(
                         argv, verb, component, rulings, log_file, log_path,
                         tree=tree, reused=reused, counts=counts,
-                        **({"over": over} if over is not None else {}))
+                        **({"over": over} if over is not None else {}),
+                        **({"listed": True} if at is not None else {}))
                     if cmd not in reused:
                         ran.append((argv, outcomes[cmd], str(log_path)))
                     if outcomes[cmd] == "red":
@@ -16131,6 +16024,7 @@ class RunLoop:
         except OSError:
             pass
         extra = {**({"reused": reused} if reused else {}),
+                 **({"older": older} if older else {}),
                  **({"test_counts": counts} if counts else {})}
         by = {cmd: over.cmds[cmd] for cmd, o in outcomes.items()
               if over is not None and cmd in over.cmds
@@ -16256,17 +16150,17 @@ class RunLoop:
                       log_file, log_path: Path, tree: str | None = None,
                       reused: dict[str, str] | None = None,
                       counts: list[dict] | None = None,
-                      over: DocSelecting | None = None) -> str:
-        """One doc-gate command's outcome, the rulings applied: `waived`
+                      over: DocSelecting | None = None,
+                      listed: bool = False) -> str:
+        """One command of the primary repo's gate, the rulings applied: `waived`
         (not run) or `accepted` (ran red) where a ruling covers it. A red
         that is cexec's missing-tool line is `unrunnable` — logged, not red,
-        so the gate goes on: nothing a doc writer changed can fix it. A red
+        so the gate goes on: nothing these commits changed can fix it. A red
         a container's kill cut short — a service kc says was OOM-killed since
         the command began, a tool container its output says cexec lost
         (`killed_containers`, AIWF-259) — and no accept ruling covers bails
-        `service_oom_killed`, as the phase gate's does: no nudge of the
-        writer can fix it, and the memory is the operator's. The bail leaves
-        the stage where it is, so the resume runs this gate again. One an
+        `service_oom_killed`, as the phase gate's does: no commit can fix it,
+        and the memory is the operator's. One an
         earlier green of this run stands for on `tree` (`_earlier_green`,
         the tail's rule) is not run either: its outcome is that run's, and
         `reused` maps the command to the run. A `test` that ran adds to
@@ -16275,7 +16169,8 @@ class RunLoop:
         Given `over`, the gate's tests select (AIWF-345): a `test` no green
         stands for, this gate's own over a selection on `tree` among them,
         runs with what `_doc_selection` gives it, or whole where that gives
-        nothing, and lists its reds either way (`failed_tests_env`). A red one
+        nothing, and lists its reds either way (`failed_tests_env`), as every
+        `test` does where the caller has it `listed`. A red one
         has its `test-results/` copied beside the gate's log at once, since
         the measurement's runs empty it."""
         if verb == "test":
@@ -16303,6 +16198,8 @@ class RunLoop:
             return found["outcome"]
         log_file.write(f"$ {' '.join(argv)}\n")
         given: tuple = ()
+        if listed and verb == "test":
+            given = (failed_tests_env(argv, log_path),)
         if over is not None:
             selection, why = self._doc_selection(component, tree, log_path,
                                                  over.also.get(cmd))
@@ -16326,7 +16223,7 @@ class RunLoop:
         except subprocess.TimeoutExpired:
             raise Bailout(
                 "timeout",
-                details=f"doc-phase gate `{' '.join(argv)}` exceeded "
+                details=f"doc gate `{' '.join(argv)}` exceeded "
                         f"{GATE_TIMEOUT}s (output in {log_path})",
             ) from None
         if verb == "test" and counts is not None:
@@ -16337,7 +16234,7 @@ class RunLoop:
         if outcome == "red" and over is not None:
             dest = log_path.absolute().with_name(
                 f"{log_path.stem}_{component}_{TEST_RESULTS_DIR}")
-            if self._copy_test_results(f"[doc-phase] `{cmd}`", results, dest,
+            if self._copy_test_results(f"[doc gate] `{cmd}`", results, dest,
                                        before, since_ns):
                 over.copied.append(str(dest))
         if outcome == "red":
@@ -16346,7 +16243,7 @@ class RunLoop:
             if tool is not None:
                 log_file.write(f"→ UNRUNNABLE: cexec tool `{tool}` is not in "
                                "this environment — unverified, not red\n")
-                self.log(f"[doc-phase] `{' '.join(argv)}` unrunnable — cexec "
+                self.log(f"[doc gate] `{' '.join(argv)}` unrunnable — cexec "
                          f"tool `{tool}` is not in this environment")
                 return "unrunnable"
         if outcome == "nothing_ran":
@@ -16377,15 +16274,15 @@ class RunLoop:
         kills = killed_containers(
             since, log_path, start,
             warn=lambda why: self.log(
-                f"warning: [doc-phase] the red `{cmd}` not checked for a "
+                f"warning: the red `{cmd}` not checked for a "
                 f"service killed for memory — {why}"))
         if not kills:
             return
         log_file.write(f"→ {killed_label(kills)} — the environment's, not "
-                       "the docs': the run stops for the operator\n")
+                       "the commits': the run stops for the operator\n")
         log_file.flush()
-        self.log(f"[doc-phase] {_join([kill_text(k) for k in kills])} while "
-                 f"`{cmd}` ran — the environment's, not the docs': the run "
+        self.log(f"{_join([kill_text(k) for k in kills])} while "
+                 f"`{cmd}` ran — the environment's, not the commits': the run "
                  "stops for the operator")
         raise oom_killed_bailout(None, kills, f"`{cmd}`", log_path,
                                  self.repo_root)
@@ -16422,7 +16319,7 @@ class RunLoop:
     def _measure_doc_red(self, ds: dict, gate_log: Path) -> dict | None:
         """The measurement of the red doc gate logged in `gate_log`, before
         its fix round, where what went red is a `test` over a selection; None
-        for any other red, which goes to the writer as it is.
+        for any other red, which goes to its fix round as it is.
 
         It is a red phase gate's (`_measure_red`), with the tree of the
         suite's last full green in the merge base's place, since that is what
@@ -16436,9 +16333,9 @@ class RunLoop:
 
         `older` is a red the last green tree has as well while the gate's
         second run is green: the suite's, not the commits'. Any other is the
-        writer's, a red that passed once more included.
+        commits', a red that passed once more included.
 
-        Kept in the ladder's `measurements`: `round`, the `red` command,
+        Kept in the record's `measurements`: `round`, the `red` command,
         `since`, the run whose full green it is held against, and `base_sha`,
         its tree's commit; `tests`, each with its outcome on `tree` and `base`
         and where it is `placed`, null where they could not be measured
@@ -16446,7 +16343,8 @@ class RunLoop:
         where the run on the tree measured; `regate` and `base`, the
         command's own outcome on the two trees where it ran again there, and
         `passed`, whether that second gate was green; `logs`, `copied`,
-        `older` and the `text` the writer reads (`doc_measurement_text`)."""
+        `older` and the `text` the fix round reads
+        (`doc_measurement_text`)."""
         found = ds.get("gate_red") or {}
         cmd = found.get("cmd")
         selection = (ds.get("gate_selection") or {}).get(cmd)
@@ -16564,159 +16462,156 @@ class RunLoop:
             labels={**FLAKE_LABELS, "repo": repo})
 
     def _land_doc_branch(self, branch: str, base: str) -> None:
-        """Rebase-merge the gated doc branch and push — no build tracking;
-        the sweep proved the tree, and the resulting dev roll lands on its
-        own. A plan holding this repo lands the merge locally and stops
-        there: the same ruling the push check honours, where the driver
-        pushes the docs. The devlock this takes for the push is released by
-        `_doc_phase`, after the other repos' doc pushes."""
+        """Merge the doc branch into the base, a fast-forward and local:
+        nothing is pushed here. A base that a stop let move, a commit made by
+        hand meanwhile, has the branch rebased onto it first. No branch is one
+        merged before a crash."""
         root = self.repo_root
-        held = self._held_roots().get(str(root))
         if self._worktree_dirty(root):
             raise Bailout(
                 "protocol_failure",
                 details="worktree dirty at doc landing — an agent left "
                         "changes outside its commit boundary")
-        # Two ways this repo's push is off — the plan holds it for this slice,
-        # or the project never pushes — and origin plays no part in either. A
-        # repo whose push is off is ahead of its origin by everything the slice
-        # landed and stays that way, so the branch rebases onto its own local
-        # base and the check below has nothing left to protect.
-        pushing = self._push_on() and not held
-        onto = f"origin/{base}" if pushing else base
-        if pushing:
-            # Taken before the fetch, so nothing another driver pushes lands
-            # between the rebase target and the push; released once the last
-            # doc push is out — the dev roll it triggers is untracked, so
-            # there is nothing to hold for.
-            self._acquire_devlock("doc landing")
-        if self.git("branch", "--list", branch, root=root):
-            if pushing:
-                self.git("fetch", "origin", root=root)
-                # Before any branch mutation: local `base` must not outrun
-                # origin. The rebase below targets `origin/{base}`, so a commit
-                # that only local `base` carries (an out-of-band fix landed
-                # while the run sat at a bail) leaves the two divergent and the
-                # `--ff-only` merge dies with a raw "Diverging branches can't be
-                # fast-forwarded". Origin moving ahead is the harmless direction
-                # — the rebase picks those commits up and local `base` is still
-                # an ancestor.
-                ahead = self.git("rev-list", "--count",
-                                 f"origin/{base}..{base}", root=root)
-                if ahead not in ("", "0"):
-                    raise Bailout(
-                        "blocked",
-                        details=f"local {base} has {ahead} commit(s) that "
-                                f"origin/{base} lacks, so the doc branch "
-                                f"cannot fast-forward onto it — push {base} "
-                                "(or resolve why it diverged), then resume")
-            self.git("checkout", branch, root=root)
-            try:
-                self.git("rebase", onto, root=root)
-            except Bailout:
-                self.git("rebase", "--abort", root=root, check=False)
-                raise Bailout(
-                    "blocked",
-                    details=f"the doc branch {branch} does not rebase "
-                            f"cleanly onto {onto} — resolve by hand, "
-                            "then resume",
-                ) from None
-            self.git("checkout", base, root=root)
-            self.git("merge", "--ff-only", branch, root=root)
-            self.git("branch", "-D", branch, root=root)
-        if not pushing:
-            if held:
-                self._report_hold(root, held)
-                self.log(f"[doc-phase] merged into {base} — {root.name} is "
-                         "held by the plan, so nothing was pushed")
-            else:
-                self.log(f"[doc-phase] merged into {base}; the project does "
-                         "not push — nothing sent to origin")
+        if not self.git("branch", "--list", branch, root=root):
             return
-        self._halt_point(f"before pushing {base} in {root}")
-        self.git("push", "origin", base, root=root)
-        self.log(f"[doc-phase] merged into {base} and pushed — the dev roll "
-                 "is not tracked")
+        self.git("checkout", branch, root=root)
+        try:
+            self.git("rebase", base, root=root)
+        except Bailout:
+            self.git("rebase", "--abort", root=root, check=False)
+            raise Bailout(
+                "blocked",
+                details=f"the doc branch {branch} does not rebase cleanly "
+                        f"onto {base} — resolve by hand, then resume",
+            ) from None
+        self.git("checkout", base, root=root)
+        self.git("merge", "--ff-only", branch, root=root)
+        self.git("branch", "-D", branch, root=root)
+        self.log(f"[doc-phase] merged into {base} — it goes out with the "
+                 "slice's push")
 
     # -- the wrap-up -----------------------------------------------------------
 
     def _wrap_up_waits(self) -> bool:
-        """Whether anything waits for the wrap-up — asked by a project that
-        runs no doc phase before it enters the ladder at all. A report that
-        cannot be read counts as waiting: the stage then records that as its
-        soft failure, rather than the run passing it by without a word."""
+        """Whether the close-out report holds anything for the wrap-up: a
+        live entry, since what it does first is reconcile the report. A
+        report that cannot be read counts as holding one: the stage then
+        records that as its soft failure, rather than the run passing it by
+        without a word."""
         try:
-            return bool(worklist(self.slice_dir))
+            return has_live_entries(self.slice_dir)
         except ReportError as e:
-            self.log(f"[wrap-up] its work list could not be read ({e})")
+            self.log(f"[wrap-up] the close-out report could not be read ({e})")
             return True
 
     def _wrap_up_branch(self) -> str:
         return f"phase/{self.slice_num}-wrap-up"
 
-    def _wrap_up(self, ds: dict, doc_branch: str) -> None:
-        """The wrap-up stage: one `dev:wrap-up` session works on what the
-        close-out report's table gave it, its commits on branches of its own
-        (`phase/<NNN>-wrap-up`); the driver gates them and they land with the
-        doc phase, or are left out whole. run-loop.md § After the last phase
-        is the contract, and `_wrap_up_run` its steps.
+    def _wrap_up(self) -> None:
+        """The wrap-up, once a run, after the slice review and before the doc
+        phase: one `dev:wrap-up` session reconciles the close-out report and
+        works through what it holds, its commits on branches of its own
+        (`phase/<NNN>-wrap-up`) cut from each base; the driver gates them
+        there and fast-forwards the bases, locally, or leaves them out whole.
+        run-loop.md § After the last phase is the contract, and
+        `_wrap_up_run` and `_wrap_up_land` its steps.
 
         **The wrap-up is never a reason to stop a run.** A soft failure — the
         session timed out, wrote no verdict or an invalid one, answered
         `blocked`, left changes uncommitted or committed outside its
-        branches, or a gate is red with its commits — and equally any error
+        branches, or a gate is red by its commits — and equally any error
         the driver meets on the way (a git call that fails, the spec tree
         off its base, a report that cannot be read, a bug here) ends the stage one
-        way (`_wrap_up_leave_out`): no commit of it reaches a base or the doc
-        branch, in any repo; the store goes back to where it stood; one event
-        is entered; and the ladder goes on. No Bailout leaves this method but
-        one, and the exit code never changes otherwise. An interrupt goes
-        past it, as it does anywhere, and so does a gate's
-        `service_oom_killed` (AIWF-259): a container killed for memory under
-        the wrap-up's gate is the operator's to give more, and leaving the
-        commits out over it would lose them, while the doc gate after would
-        meet the same limit. Either way the state is left as it stood — no
-        leave-out, no decision — and a resume into the stage starts it over
-        from a clean slate (`_wrap_up_clean_slate`).
+        way (`_wrap_up_leave_out`): no commit of it reaches a base, in any
+        repo; the store and the criteria go back to where they stood; one
+        event is entered; and the run goes on. What that leaves undecided of
+        what is owed before the push, the driver holds (owed.py). No Bailout
+        leaves this method but one: a gate's `service_oom_killed` (AIWF-259),
+        since a container killed for memory under the wrap-up's gate is the
+        operator's to give more, and leaving the commits out over it would
+        lose them. An interrupt goes past it, as it does anywhere. Either way
+        the state is left as it stood, and the resume starts the stage over
+        (`_resume_wrap_up`).
 
-        Whatever the outcome, the stage ends by moving `doc_phase.stage` on
-        (`_wrap_up_decide`), and — when it did anything — by rendering the
-        report and committing it."""
-        wu = self.state["wrap_up"] = {
-            "outcome": None, "reason": None, "session": None, "entries": [],
-            "store": None, "repos": {}}
+        The record is state.json's `wrap_up`, whose `outcome` says the stage
+        is over: `landed`, `left_out`, or `skipped` where the report held no
+        live entry."""
+        wu = self.state.get("wrap_up")
+        wu = wu if isinstance(wu, dict) else {}
+        if wu.get("outcome"):
+            return
+        fresh = {"outcome": None, "reason": None, "session": None,
+                 "entries": [], "store": None, "repos": {},
+                 "gate_runs": wu.get("gate_runs", 0)}
+        if not self._wrap_up_waits():
+            self.log("[wrap-up] the close-out report holds no live entry — "
+                     "skipped")
+            self.state["wrap_up"] = {**fresh, "outcome": "skipped"}
+            self._save_state()
+            self._finish_unrun("wrap-up")
+            return
+        self.state["wrap_up"] = fresh
+        self.state["run_phase"] = "wrap-up"
         self._save_state()
-        # What the leave-out needs to undo, filled in as the steps go: the
-        # branch each tree must stand on after the session (`watch`), and
-        # every ref no commit of the wrap-up may reach (`guard`).
-        ctx: dict = {"watch": {}, "guard": {}}
+        self._wrap_up_stage(fresh, {"watch": {}, "guard": {}})
+
+    def _resume_wrap_up(self) -> None:
+        """A resume's first work on a wrap-up a stop interrupted, before a
+        phase the plan gained can run: one whose gates were green is landed,
+        and any other is undone (`_wrap_up_clean_slate`), for the stage to
+        start over when the run gets to it. Undone later, the store it takes
+        back would drop what that phase's agents entered."""
+        wu = self.state.get("wrap_up")
+        if not isinstance(wu, dict) or wu.get("outcome") or "store" not in wu:
+            return
+        if wu.get("green"):
+            self.log("[wrap-up] its gates were green when the run stopped — "
+                     "it lands")
+            ctx: dict = {"watch": {}, "guard": {}}
+            for key, info in wu["repos"].items():
+                root = Path(key)
+                base = self._base_branch(root)
+                now = self.git("rev-parse", base, root=root)
+                ctx["watch"][key] = {"root": root, "expected": base,
+                                     "dirty": self._worktree_dirty(root)}
+                # A leave-out undoes the wrap-up's own merge and nothing a
+                # hand put on the base while the run stood stopped.
+                ctx["guard"][(key, base)] = (
+                    info["base"] if now == info["head"] else now)
+            self._wrap_up_stage(wu, ctx)
+            return
+        self._wrap_up_clean_slate(wu)
+        self.state["wrap_up"] = {"gate_runs": wu.get("gate_runs", 0)}
+        self._save_state()
+
+    def _wrap_up_stage(self, wu: dict, ctx: dict) -> None:
+        """The stage from where its record `wu` stands to its outcome
+        (`_wrap_up` has the rule), then the report rendered and committed.
+        `ctx` is what the leave-out needs to undo, filled in as the steps go:
+        the branch each tree must stand on after the session (`watch`), and
+        every ref no commit of the wrap-up may reach before it lands
+        (`guard`)."""
+        self._progress_start("wrap-up", 1, "Wrap-up")
         try:
-            self._wrap_up_run(ds, doc_branch, wu, ctx)
-        except KeyboardInterrupt:
-            raise
+            if not wu.get("green"):
+                self._wrap_up_run(wu, ctx)
+            self._wrap_up_land(wu)
         except Exception as e:
             if isinstance(e, Bailout) and e.reason == "service_oom_killed":
                 self.log("[wrap-up] stopped for the operator, not left out: "
                          "the resume starts the stage over")
                 raise
-            if isinstance(e, WrapUpLeftOut):
-                reason, without = e.reason, e.without
-            else:
-                reason = (e.details if isinstance(e, Bailout)
-                          else f"{type(e).__name__}: {e}")
-                without = None
+            reason = (e.reason if isinstance(e, WrapUpLeftOut)
+                      else e.details if isinstance(e, Bailout)
+                      else f"{type(e).__name__}: {e}")
             try:
-                self._wrap_up_leave_out(ds, wu, ctx, reason, without)
-            except KeyboardInterrupt:
-                raise
+                self._wrap_up_leave_out(wu, ctx, reason)
             except Exception as e2:
                 self.log(f"[wrap-up] the leave-out did not finish "
                          f"({type(e2).__name__}: {e2})")
                 if wu.get("outcome") is None:
                     wu["reason"] = wu.get("reason") or reason
-                    self._wrap_up_decide(ds, wu, "left_out")
-        if wu["outcome"] == "skipped":
-            return
+                    self._wrap_up_decide(wu, "left_out")
         self._render_report()
         try:
             self._commit_report(f"slice {self.slice_num}: close-out report "
@@ -16724,57 +16619,49 @@ class RunLoop:
         except Exception as e:
             why = e.details if isinstance(e, Bailout) else str(e)
             self.log(f"[wrap-up] close-out report not committed ({why})")
+        owed.stamp(self)
+        self._progress_done()
 
-    def _wrap_up_run(self, ds: dict, doc_branch: str, wu: dict,
-                     ctx: dict) -> None:
-        """The stage's steps, in order; a soft failure raises WrapUpLeftOut
-        for `_wrap_up` to end the stage with."""
-        writes = ds.get("writer", True)
-        primary = self.repo_root
+    def _wrap_up_run(self, wu: dict, ctx: dict) -> None:
+        """The stage up to a green gate (`green`), in order; a soft failure
+        raises WrapUpLeftOut for `_wrap_up_stage` to end the stage with."""
         label = "[wrap-up]"
 
-        # 1. Anything to do?
+        # 1. What it is given to answer for: its work list, and what is owed
+        # before the push and the test phase. The rest of the report it only
+        # reconciles.
         try:
-            items = worklist(self.slice_dir)
+            wu["entries"] = list(dict.fromkeys(
+                entry["id"] for entry, _ in (
+                    *worklist(self.slice_dir),
+                    *owed_before_push(self.slice_dir),
+                    *owed_before_test(self.slice_dir))))
         except ReportError as e:
             raise WrapUpLeftOut(f"its work list could not be read ({e})") from None
-        if not items:
-            self.log(f"{label} nothing waits for the wrap-up — skipped")
-            self._wrap_up_decide(ds, wu, "skipped")
-            return
-        wu["entries"] = [entry["id"] for entry, _ in items]
         self._save_state()
 
-        # 2. Where the store stood: whatever the report holds uncommitted is
-        # committed first, so that one commit is what a soft failure takes
-        # the store back to — with every entry the run's agents appended
-        # before the wrap-up in it.
+        # 2. Where the store and the criteria stood: whatever they hold
+        # uncommitted is committed first, so that one commit is what a soft
+        # failure takes them back to — with every entry the run's agents
+        # appended before the wrap-up in it.
         wu["store"] = self._commit_report(
-            f"slice {self.slice_num}: close-out report before the wrap-up")
+            f"slice {self.slice_num}: close-out report before the wrap-up",
+            also=(self.verification_path,))
         self._save_state()
 
-        # 3. The branches. Every code repo's base and the doc branch are
-        # guarded — held repos too, since the wrap-up may not touch them
-        # either — and each tree's post-session branch noted; a repo the
-        # wrap-up would branch while it holds uncommitted work is not
-        # dispatched into at all, since the wrap-up would carry that work
-        # into its commits or the driver discard it after.
+        # 3. The branches. Every code repo's base is guarded — held repos
+        # too, since the wrap-up may not touch them either — and each tree's
+        # post-session branch noted; a repo the wrap-up would branch while it
+        # holds uncommitted work is not dispatched into at all, since the
+        # wrap-up would carry that work into its commits or the driver
+        # discard it after.
         branch = self._wrap_up_branch()
         repos = self._wrap_up_repos(self._held_roots())
-        has_doc = writes and bool(self.git("branch", "--list", doc_branch,
-                                           root=primary))
         for root, base in self._touched_roots():
             ctx["guard"][(str(root), base)] = self.git("rev-parse", base,
                                                        root=root)
-        # With no doc branch yet, the landing below makes one; until the
-        # stage has decided, none may exist (a None guard).
-        ctx["guard"][(str(primary), doc_branch)] = (
-            self.git("rev-parse", doc_branch, root=primary) if has_doc
-            else None)
         for root, base in repos:
-            home = (doc_branch if has_doc and self._is_primary(root)
-                    else base)
-            ctx["watch"][str(root)] = {"root": root, "expected": home,
+            ctx["watch"][str(root)] = {"root": root, "expected": base,
                                        "dirty": self._worktree_dirty(root)}
         for root, _ in self._touched_roots():
             ctx["watch"].setdefault(str(root), {
@@ -16785,18 +16672,17 @@ class RunLoop:
         if dirty:
             raise WrapUpLeftOut("uncommitted changes in " + ", ".join(dirty)
                                 + " before its dispatch")
-        for root, _ in repos:
-            home = ctx["watch"][str(root)]["expected"]
-            sha = self.git("rev-parse", home, root=root)
+        for root, base in repos:
+            sha = self.git("rev-parse", base, root=root)
             if self.git("branch", "--list", branch, root=root):
                 if self._current_branch(root) == branch:
-                    self.git("checkout", home, root=root)
+                    self.git("checkout", base, root=root)
                 self.git("branch", "-D", branch, root=root)
             self.git("checkout", "-b", branch, sha, root=root)
             wu["repos"][str(root)] = {"branch": branch, "base": sha,
                                       "head": None}
             self._save_state()
-            self.log(f"{label} {branch} cut in {root.name} from {home} "
+            self.log(f"{label} {branch} cut in {root.name} from {base} "
                      f"({sha[:12]})")
 
         # 4. The dispatch. The spec tree stands on its base, where the
@@ -16811,176 +16697,275 @@ class RunLoop:
         if reasons:
             raise WrapUpLeftOut("; ".join(reasons))
 
-        # 6–7. The gate: every other repo it committed to with the gate a
-        # phase there gets, then the primary with the doc gate. Nothing has
-        # moved a base or the doc branch yet, so a red anywhere leaves it all
-        # out — the repos already green included.
-        carried: dict[str, int] = {}
-        for root, _ in repos:
-            info = wu["repos"][str(root)]
-            n = self.git("rev-list", "--count", f"{info['base']}..{branch}",
-                         root=root)
-            if n not in ("", "0"):
-                carried[str(root)] = int(n)
+        # 6. The gate, in every repo it committed to, the primary last.
+        # Nothing has moved a base yet, so a red anywhere leaves it all out —
+        # the repos already green included.
+        carried = self._wrap_up_carried(wu)
         if not carried:
             self.log(f"{label} no commit on any wrap-up branch — nothing to "
                      "gate or land in a code repo")
-        for root, base in repos:
-            if self._is_primary(root) or str(root) not in carried:
-                continue
-            green, where = self._wrap_up_sibling_gate(root, branch, base)
-            if not green:
-                # once more on the same tree before the landing goes on one
-                # sample (AIWF-143), as the primary's doc gate is
-                self.log(f"{label} the gate in {root.name} is red with its "
-                         "commits — once more on the same tree before they "
-                         "are left out")
-                green, where = self._wrap_up_sibling_gate(root, branch, base)
-            if not green:
-                raise WrapUpLeftOut(f"the gate in {root.name} is red with its "
-                                    f"commits on two runs (output in {where})")
-        green_at = None
-        if str(primary) in carried:
-            green_at = self._wrap_up_primary_gate(ds, branch,
-                                                  ctx["watch"][str(primary)])
+        for root, base in sorted(repos, key=lambda r: self._is_primary(r[0])):
+            if str(root) in carried:
+                self._wrap_up_gate(wu, root, branch, base)
+        wu["green"] = True
+        self._save_state()
 
-        # 8. Green. The doc branch moves up to the wrap-up branch, so the
-        # doc landing carries both; with no doc phase the doc branch is made
-        # here, at the wrap-up branch, for the same landing to take. In every
-        # other repo the base fast-forwards, and `_push_doc_siblings` pushes
-        # it with the doc-writer's own commits there. Each tree stands on its
-        # home branch since the settle; a failure halfway is put back by the
-        # leave-out's guard.
-        for root, _ in repos:
-            if str(root) not in carried:
-                continue
-            if self._is_primary(root) and not has_doc:
-                self.git("checkout", "-b", doc_branch, branch, root=root)
-            else:
-                self.git("merge", "--ff-only", branch, root=root)
-            self.log(f"{label} {carried[str(root)]} commit(s) of {branch} "
-                     f"taken into {self._current_branch(root)} in {root.name}")
-        if green_at is not None:
-            ds["gate_last"] = green_at
-        self._wrap_up_decide(ds, wu, "landed")
+    @staticmethod
+    def _wrap_up_carried(wu: dict) -> list[str]:
+        """The repos whose wrap-up branch holds a commit, by its head as the
+        settle read it."""
+        return [key for key, info in wu["repos"].items()
+                if info["head"] and info["head"] != info["base"]]
+
+    def _wrap_up_land(self, wu: dict) -> None:
+        """The gated branches taken into their bases, a fast-forward each,
+        locally: the slice's push carries them. Their commits go on record as
+        the wrap-up's round (`_base_dispatch`), for the doc phase's diff
+        files. A repo that landed before a crash is passed over by the merge
+        itself; a failure halfway is put back by the leave-out's guard."""
+        made = []
+        for key in self._wrap_up_carried(wu):
+            root, info = Path(key), wu["repos"][key]
+            base = self._base_branch(root)
+            shas = self.git("rev-list", "--reverse",
+                            f"{info['base']}..{info['head']}",
+                            root=root).split()
+            self.git("checkout", base, root=root)
+            self.git("merge", "--ff-only", info["branch"], root=root)
+            made += [{"repo": key, "sha": sha} for sha in shas]
+            self.log(f"[wrap-up] {len(shas)} commit(s) of {info['branch']} "
+                     f"taken into {base} in {root.name}")
+        if made:
+            self._base_dispatch("wrap-up", 1)["commits"] = made
+        self._wrap_up_decide(wu, "landed")
         self.announce("wrap-up landed")
 
     def _is_primary(self, root: Path) -> bool:
         return Path(root).resolve() == self.repo_root.resolve()
 
-    def _wrap_up_primary_gate(self, ds: dict, branch: str,
-                              watch: dict) -> dict:
-        """The doc gate on the wrap-up branch in the primary repo — the doc
-        phase's own sweep, run on its commits. Green: that run, for the gate
-        stage to take as its first (`gate_last`). Red: run once more on the
-        same commits before anything is left out (AIWF-143 — slice 031's
-        landing went on one timeout in a suite of 497, and the continuation
-        redid its five fixes), and a green there is the landing's green as a
-        first one would be. Red twice: once more on the doc branch without
-        them, to tell whose red it is — green there, the wrap-up is left out
-        and the doc phase goes on from that green; red there too, the
-        wrap-up is left out all the same and the red is the doc phase's, for
-        the writer's nudge (with no writer nobody is nudged and nothing
-        stops: `_wrap_up_decide`).
+    def _wrap_up_gate(self, wu: dict, root: Path, branch: str,
+                      base: str) -> None:
+        """The gate on the wrap-up's commits in `root`, on their branch
+        before anything lands: returns once they may land there, and raises
+        WrapUpLeftOut where a red is theirs. In the primary repo it is lint,
+        build and the tests over what changed (`_run_doc_gate`), in any other
+        the tests a phase there is gated on (`_wrap_up_sibling_gate`).
 
-        A run with its commits that times out counts as a red here
-        (`_wrap_up_doc_gate`, AIWF-176 — slice 038's landing went on one run
-        of `kc project test` past GATE_TIMEOUT); the run without them is the
-        doc phase's own gate, and its timeout stops as it does there. Where
-        the gate's tests select, that run is given the red run's selection too
-        (`also`): by fewer paths it could leave out the very test that was
-        red, and its green would lay the red at the wrap-up's door."""
-        primary = self.repo_root
-        home = watch["expected"]
-        self.log(f"[wrap-up] the doc gate on {branch}, with its commits")
-        self.git("checkout", branch, root=primary)
-        try:
-            green, log_path, late = self._wrap_up_doc_gate(ds)
-            late_again = False
-            if not green:
-                self.log("[wrap-up] the doc gate "
-                         + ("timed out" if late else "is red")
+        A command red, or past GATE_TIMEOUT, is run once more on the same
+        tree before anything is concluded (AIWF-143 — slice 031's landing
+        went on one timeout in a suite of 497, and the continuation redid its
+        five fixes). Red twice, `_wrap_up_red` says whose red it is; one the
+        base has without the commits is passed over from there on, and the
+        gate goes on to the commands behind it."""
+        reds: dict[str, list[dict]] = {}
+        older: dict[str, str] = {}
+        self.log(f"[wrap-up] the gate in {root.name} on {branch}, with its "
+                 "commits")
+        while True:
+            run = self._wrap_up_gate_run(wu, root, branch, base, older)
+            if run is None:
+                return
+            runs = reds.setdefault(run["cmd"], [])
+            runs.append(run)
+            if len(runs) < 2:
+                self.log(f"[wrap-up] `{run['cmd']}` in {root.name} "
+                         + ("timed out" if run["late"] else "is red")
                          + " with its commits — once more on the same tree "
-                           "before they are left out")
-                green, log_path, late_again = self._wrap_up_doc_gate(ds)
-                if green:
-                    self.log("[wrap-up] the doc gate is green with its "
-                             "commits on its re-run — they land")
-            head = self.git("rev-parse", "HEAD", root=primary)
-        finally:
-            self.git("checkout", home, root=primary)
+                           "before anything is concluded")
+                continue
+            older[run["cmd"]] = self._wrap_up_red(wu, root, base, runs)
+
+    def _wrap_up_gate_run(self, wu: dict, root: Path, branch: str, base: str,
+                          older: dict[str, str]) -> dict | None:
+        """One run of the wrap-up's gate in `root`, the commands in `older`
+        passed over: None where it is green, else the command it stopped on
+        — `cmd`, the `log`, whether it ran `late`, past GATE_TIMEOUT, and the
+        `tests` it listed as red, None where it listed none. The tree is back
+        on `base` either way."""
+        at: dict = {}
+        if self._is_primary(root):
+            self.git("checkout", branch, root=root)
+            try:
+                green, log_path, late = self._wrap_up_doc_gate(
+                    wu, older=older, at=at)
+            finally:
+                self.git("checkout", base, root=root)
+        else:
+            green, where = self._wrap_up_sibling_gate(root, branch, base,
+                                                      older=older, at=at)
+            log_path, late = Path(where), at.get("late", False)
         if green:
-            return {"head": head, "green": True, "log": str(log_path)}
-        # Two reds keep their words; a timeout among them says so.
-        twice, green_after, red_after = {
-            (False, False): ("is red with its commits on two runs",
-                             " and green", " and"),
-            (True, True): ("timed out with its commits on two runs",
-                           " and is green", " and is red"),
-            (True, False): ("timed out with its commits, then was red on its "
-                            "re-run", ", and is green", ", and is red"),
-            (False, True): ("was red with its commits, then timed out on its "
-                            "re-run", ", and is green", ", and is red"),
-        }[(late, late_again)]
-        self.log(f"[wrap-up] the doc gate {twice} — once more on {home} "
+            return None
+        component = gate_cmd_key(at["cmd"].split())[0]
+        return {"cmd": at["cmd"], "log": str(log_path), "late": late,
+                "tests": None if late else read_failed_tests(
+                    failed_tests_path(log_path, component))}
+
+    def _wrap_up_red(self, wu: dict, root: Path, base: str,
+                     runs: list[dict]) -> str:
+        """Whose the red of `runs` is, the two with the wrap-up's commits:
+        the same command is run live on `base` without them, and never read
+        off a green an earlier run left. PilotApp slice 084's wrap-up went on
+        two flakes held against a green from hours earlier, with two verified
+        fixes in it (AIWF-335).
+
+        Green there, the red is the commits'. Red there too, it is the base's
+        — an older suite the full test run noted, or one that went red since
+        — and the wrap-up is not left out over it: with the jobs it has, that
+        would hold the push on every entry owed. But for a test red in both
+        runs with the commits and not in the one without, where each run
+        listed its reds: that one they broke. Returns the log of the run
+        without them."""
+        cmd, name = runs[-1]["cmd"], root.name
+        lates = [run["late"] for run in runs]
+        went = ("timed out with its commits on two runs" if all(lates) else
+                "is red with its commits on two runs" if not any(lates) else
+                "went red and timed out with its commits")
+        self.log(f"[wrap-up] `{cmd}` in {name} {went} — once on {base} "
                  "without them")
-        over = ds.get("gate_selection")
-        green_without, log_without = self._run_doc_gate(
-            ds, **({"also": over} if over else {}))
-        without = {"head": self.git("rev-parse", "HEAD", root=primary),
-                   "green": green_without, "log": str(log_without)}
-        if green_without:
-            raise WrapUpLeftOut(f"the doc gate {twice}{green_after} without "
-                                f"them (output in {log_path})", without)
-        raise WrapUpLeftOut(f"the doc gate {twice}{red_after} without them — "
-                            "that red is the doc phase's (output in "
-                            f"{log_without})", without)
+        bare = self._wrap_up_base_run(wu, root, base, cmd)
+        if not bare["red"]:
+            raise WrapUpLeftOut(f"`{cmd}` in {name} {went}, and is green "
+                                f"without them (output in {runs[-1]['log']})")
+        lists = [run["tests"] for run in (*runs, bare)]
+        if all(lists):
+            theirs = [test for test in lists[-2]
+                      if test in lists[0] and test not in lists[-1]]
+            if theirs:
+                raise WrapUpLeftOut(
+                    f"`{cmd}` in {name} {went}, and without them "
+                    f"{_ticked(theirs[:RERUN_TESTS_CAP])} passed (output in "
+                    f"{runs[-1]['log']} and {bare['log']})")
+        self.log(f"[wrap-up] `{cmd}` in {name} is red without its commits "
+                 f"too ({bare['log']}) — the base's red, and the wrap-up is "
+                 "not left out over it")
+        wu.setdefault("base_reds", []).append({
+            "repo": str(root), "cmd": cmd, "tests": bare["tests"],
+            "logs": [*(run["log"] for run in runs), bare["log"]]})
+        self._save_state()
+        return bare["log"]
+
+    def _wrap_up_base_run(self, wu: dict, root: Path, base: str,
+                          cmd: str) -> dict:
+        """`cmd`, live in `root` on `base`, which is checked out there: its
+        `log`, whether it is `red`, a run past GATE_TIMEOUT among them, and
+        the `tests` it listed as red. Where the run with the wrap-up's
+        commits went over a selection, this one is given the same: by fewer
+        paths it could leave out the very test that was red, and its green
+        would lay the red at the wrap-up's door. It is a `wrap-up-gate` row
+        whose `without` is the command, and its green stands for no other
+        gate."""
+        label, role = "[wrap-up]", "wrap-up-gate"
+        argv = cmd.split()
+        primary = self._is_primary(root)
+        selection = ((wu.get("gate_selection") or {}).get(cmd) if primary
+                     else None)
+        n = 1 + sum(1 for row in self.state["history"]
+                    if row.get("role") == role)
+        log_path = self.slice_dir / f"wrap_up_gate_r{n}.log"
+        env = failed_tests_env(argv, log_path, None, selection)
+        started, t0 = _now_iso(), time.monotonic()
+        late = False
+        with open(log_path, "w") as log_file:
+            log_file.write(f"$ {cmd} → on {base}, without the wrap-up's "
+                           "commits\n")
+            log_file.flush()
+            start, began = _file_size(log_path), datetime.now(UTC)
+            try:
+                outcome = kc_outcome(
+                    self._doc_gate_exec(argv, log_file, env) if primary else
+                    self._wrap_up_gate_exec(
+                        argv, self._repo_path_target(str(root), root).gate_cwd,
+                        log_file, env))
+            except subprocess.TimeoutExpired:
+                log_file.write(f"→ timed out after {GATE_TIMEOUT}s\n")
+                outcome, late = "red", True
+        if outcome == "red" and not late:
+            self._wrap_up_kill_check(root, argv, began, log_path, label, start)
+        duration_s = int(time.monotonic() - t0)
+        row = self._record(None, role, n, outcome,
+                           f"{cmd} on {base}, without the wrap-up's commits",
+                           None, duration_s,
+                           extra={"repo": str(root), "without": cmd},
+                           started_at=started)
+        self._keep_gate(role, row, log_path)
+        self.log(f"{label} gate #{n} → {GATE_OUTCOME_LABELS[outcome]} "
+                 f"({duration_s}s) on {base} in {root.name}, without its "
+                 "commits")
+        return {"log": str(log_path), "red": outcome == "red",
+                "tests": None if late or env is None else read_failed_tests(
+                    failed_tests_path(log_path, gate_cmd_key(argv)[0]))}
+
+    def _report_base_red(self, red: dict) -> None:
+        """The close-out entry of a red the wrap-up's gate met with and
+        without its commits, one per command: a defect of the suite, a card
+        request, as the full test run's noted reds are (red_run.py). One that
+        run noted has its entry already."""
+        root = Path(red["repo"])
+        component, verb = gate_cmd_key(red["cmd"].split())
+        name = f"{root.name}/{component}"
+        if verb == "test" and any(
+                Path(rec["repo"]).resolve() == root.resolve()
+                and rec["component"] == component
+                for rec in self.state.get("noted_reds") or ()):
+            self.log(f"[wrap-up] {name}'s red is the one the full test run "
+                     "noted — no second entry")
+            return
+        headline = (f"{name}'s {verb} was red under the wrap-up's gate, and "
+                    "without the wrap-up's commits too")
+        if find_by_headline(self.slice_dir, "defect", headline):
+            return
+        body = [f"`{red['cmd']}` went red twice on the wrap-up's branch in "
+                f"{root.name}, and once more on the slice's base without the "
+                "wrap-up's commits. The full test run before it did not leave "
+                "this red, so it is a flake, or something in the environment "
+                "went wrong since."]
+        if red["tests"]:
+            body.append("Red without the commits: "
+                        f"{_ticked(red['tests'][:RERUN_TESTS_CAP])}.")
+        body.append("\n".join(
+            f"- {what}: {log}" for what, log in zip(
+                ("the first run with the commits", "the second",
+                 "the run without them"), red["logs"], strict=True)))
+        self._report(
+            "defect", headline, "\n\n".join(body),
+            consequence=f"this {verb} can go red in any run, a phase's gate, "
+                        "a full test run or CI, until what makes it red is "
+                        "found. This slice went on past it.",
+            provenance="witnessed — the wrap-up's gate",
+            proposal=f"card: make {name}'s {verb} pass every time, starting "
+                     "from the runs above",
+            labels={**FLAKE_LABELS, "repo": root.name})
 
     def _wrap_up_doc_gate(self, ds: dict, stem: str = "doc_gate",
-                          role: str = "doc-gate",
-                          label: str = "[wrap-up]") -> tuple[bool, Path, bool]:
-        """One run of the doc gate with the wrap-up's commits: (green, its
-        output, whether it timed out). A command past GATE_TIMEOUT is not
-        the stop here it is in the doc phase's own gate (`_doc_gate_cmd`):
-        the run is red, and gets the re-run a red gets. Any other stop
-        passes. The fixes pass's run names its files, rows and lines by
-        `stem`, `role` and `label` (`_run_doc_gate`)."""
+                          role: str = "doc-gate", label: str = "[wrap-up]",
+                          older: dict[str, str] | None = None,
+                          at: dict | None = None) -> tuple[bool, Path, bool]:
+        """One run of the primary repo's gate (`_run_doc_gate`, whose `older`
+        and `at` these are): (green, its output, whether it timed out). A
+        command past GATE_TIMEOUT is no stop here (`_doc_gate_cmd`): the run
+        is red, and gets the re-run a red gets (AIWF-176 — slice 038's
+        landing went on one run of `kc project test` past GATE_TIMEOUT). Any
+        other stop passes. The fixes pass's run names its files, rows and
+        lines by `stem`, `role` and `label`."""
         try:
-            green, log_path = self._run_doc_gate(ds, stem, role, label)
+            green, log_path = self._run_doc_gate(ds, stem, role, label,
+                                                 older=older, at=at)
         except Bailout as e:
             if e.reason != "timeout":
                 raise
-            self.log(f"{label} doc gate #{ds['gate_runs']} timed out — "
+            self.log(f"{label} gate #{ds['gate_runs']} timed out — "
                      f"{e.details}")
             return (False, self.slice_dir / f"{stem}_r{ds['gate_runs']}.log",
                     True)
         return green, log_path, False
 
-    def _wrap_up_decide(self, ds: dict, wu: dict, outcome: str) -> None:
-        """The stage's outcome and the stage after it, saved together, so a
-        crash leaves the ladder either before the decision — and a resume
-        starts the stage over — or past it, never at a decided stage it
-        would run again.
-
-        The doc phase goes on to its gate whatever the wrap-up did. With no
-        writer there is a gate only where there is something to land: a
-        landing that ran the doc gate takes it to the gate stage, which
-        finds that run on the commit it stands at; a landing in other repos
-        alone goes straight to their pushes. Anything else ends the ladder —
-        nothing of the wrap-up is there to land. That holds for a wrap-up
-        left out on a red the base has without its commits too: this project
-        runs no doc gate, so without the wrap-up the run would have
-        completed over that red, and the wrap-up is never the reason it
-        does not. The red is in the log and in the left-out event."""
+    def _wrap_up_decide(self, wu: dict, outcome: str) -> None:
+        """The stage's outcome, on disk once what it owes the report is: the
+        entries of the reds its gate met on the base too."""
+        for red in wu.get("base_reds") or ():
+            self._report_base_red(red)
         wu["outcome"] = outcome
-        last = ds.get("gate_last")
-        if ds.get("writer", True):
-            ds["stage"] = "gate"
-        elif outcome == "landed":
-            ds["stage"] = "gate" if last else "siblings"
-        else:
-            ds.pop("gate_last", None)
-            ds["stage"] = "done"
         self._save_state()
 
     def _phase_roots(self) -> list[Path]:
@@ -17031,7 +17016,7 @@ class RunLoop:
         driver's gate after its hand-back runs, once (AIWF-313: in 13 of 13
         wrap-ups that changed code the session ran a component's whole gate,
         13 to 21 minutes, and the driver ran the suites again behind it; no
-        red it met was a fix's). Where the doc gate behind it in the primary
+        red it met was a fix's). Where the gate behind it in the primary
         repo runs a selection (AIWF-345), it says that no full run follows. A
         repo whose gate a ruling waives, or with no manifest, has none of the
         driver's behind it, and says so."""
@@ -17060,8 +17045,14 @@ class RunLoop:
 
     def _wrap_up_prompt(self, repos: list[tuple[Path, str]], branch: str,
                         verdict_path: Path) -> str:
-        rows = [f"  - {root} — branch {branch} — check: "
-                f"{self._wrap_up_gate_text(root)}" for root, _ in repos]
+        rows = []
+        for root, _ in repos:
+            start = self._slice_start(root)
+            rows.append(
+                f"  - {root} — branch {branch}"
+                + (f" — what the slice changed there: `git diff "
+                   f"{start[:12]}..{branch}`" if start else "")
+                + f" — check: {self._wrap_up_gate_text(root)}")
         spec_prose = (", prose of the spec repo"
                       if any(self._is_spec_root(root)
                              for root in self._phase_roots()) else "")
@@ -17078,10 +17069,8 @@ class RunLoop:
             spec_root=self.spec_root, spec_prose=spec_prose,
             hold_block=self._hold_block(WRAP_UP_HOLD_BLOCK),
             plan_path=self.plan_path, slice_dir=self.slice_dir,
-            verification_line=(WRAP_UP_VERIFICATION_LINE.format(
-                verification_path=self.verification_path)
-                if self.cfg.test_phase else ""),
-            verdict_path=verdict_path)
+            verification_path=self.verification_path,
+            residue=MECHANICAL_RESIDUE, verdict_path=verdict_path)
 
     def _dispatch_wrap_up(self, prompt: str, verdict_path: Path,
                           wu: dict, label: str = "[wrap-up]",
@@ -17223,8 +17212,8 @@ class RunLoop:
                         label: str = "[wrap-up]") -> list[str]:
         """After the session, whatever its outcome: what it left uncommitted
         discarded where it left it, the head of each wrap-up branch recorded,
-        every tree back on the branch the ladder expects, and a base or the
-        doc branch that moved put back where it stood. Returns what it found,
+        every tree back on the branch the stage expects, and a base that
+        moved put back where it stood. Returns what it found,
         each a soft failure. Idempotent — the leave-out runs it again, over
         whatever a later step left half done, and a second pass over a
         settled tree finds nothing.
@@ -17250,15 +17239,6 @@ class RunLoop:
                 self.git("checkout", watch["expected"], root=root)
         for (key, ref), sha in ctx["guard"].items():
             root = Path(key)
-            if sha is None:
-                if self.git("branch", "--list", ref, root=root):
-                    if self._current_branch(root) == ref:
-                        self.git("checkout", self._base_branch(root),
-                                 root=root)
-                    self.git("branch", "-D", ref, root=root)
-                    self.log(f"{label} {ref} in {root.name} deleted — it "
-                             "did not exist before the stage")
-                continue
             now = self.git("rev-parse", ref, root=root)
             if now == sha:
                 continue
@@ -17284,7 +17264,9 @@ class RunLoop:
 
     def _wrap_up_sibling_gate(self, root: Path, branch: str, base: str,
                               role: str = "wrap-up-gate",
-                              label: str = "[wrap-up]") -> tuple[bool, str]:
+                              label: str = "[wrap-up]",
+                              older: dict[str, str] | None = None,
+                              at: dict | None = None) -> tuple[bool, str]:
         """The tests a phase whose Target is this whole repo is gated on, run
         by the driver on the wrap-up branch, a component at a time: (passed,
         where its output is). A repo with no manifest, or one a gate ruling
@@ -17302,7 +17284,9 @@ class RunLoop:
         the operator's, and its red says nothing of the commits. The tree is
         back on `base` either way. What each test that ran counted in its
         own output is the row's `test_counts`, where any counted (D7). The
-        fixes pass's run is a `role` of its own, its log lines `label`'s."""
+        fixes pass's run is a `role` of its own, its log lines `label`'s.
+        `older` and `at` are `_run_doc_gate`'s, `at` saying too whether the
+        command it stopped on ran `late`, past GATE_TIMEOUT."""
         target = self._repo_path_target(str(root), root)
         ruling = self._gate_ruling(target)
         if ruling is not None:
@@ -17335,6 +17319,11 @@ class RunLoop:
                 for component in load_project_dirs(target.gate_cwd):
                     argv = component_gate_argv(component)
                     cmd = " ".join(argv)
+                    if cmd in (older or {}):
+                        log_file.write(f"$ {cmd} → not run: red without these "
+                                       f"commits too ({older[cmd]})\n")
+                        outcomes.append("older")
+                        continue
                     found = self._earlier_green(root, argv, tree, tail=True)
                     if found is not None:
                         log_file.write(f"$ {cmd} → not run: "
@@ -17345,12 +17334,18 @@ class RunLoop:
                     log_file.write(f"$ {cmd}\n")
                     log_file.flush()
                     start, began = _file_size(log_path), datetime.now(UTC)
+                    given: tuple = ()
+                    if at is not None:
+                        at.update(cmd=cmd, late=False)
+                        given = (failed_tests_env(argv, log_path),)
                     try:
                         outcome = kc_outcome(self._wrap_up_gate_exec(
-                            argv, target.gate_cwd, log_file))
+                            argv, target.gate_cwd, log_file, *given))
                     except subprocess.TimeoutExpired:
                         log_file.write(f"→ timed out after {GATE_TIMEOUT}s\n")
                         outcomes.append("red")
+                        if at is not None:
+                            at["late"] = True
                         break
                     log_file.flush()
                     if outcome == "red":
@@ -17378,6 +17373,7 @@ class RunLoop:
         row = self._record(None, role, n, outcome, tail, None, duration_s,
                            extra={"repo": str(root),
                                   **({"reused": reused} if reused else {}),
+                                  **({"older": older} if older else {}),
                                   **({"test_counts": counts} if counts else {})},
                            started_at=started)
         self._keep_gate(role, row, log_path)
@@ -17406,17 +17402,21 @@ class RunLoop:
         raise oom_killed_bailout(None, kills, f"`{cmd}` in {root}", log_path,
                                  self.repo_root)
 
-    def _wrap_up_gate_exec(self, argv: list[str], cwd: Path, log_file) -> int:
-        """One wrap-up gate command — the seam the wrap-up's tests replace."""
-        return self._gate_exec(argv, cwd, log_file)
+    def _wrap_up_gate_exec(self, argv: list[str], cwd: Path, log_file,
+                           env: dict[str, str] | None = None) -> int:
+        """One wrap-up gate command, `env` over the driver's own where it
+        lists its reds — the seam the wrap-up's tests replace."""
+        return self._gate_exec(argv, cwd, log_file, env)
 
-    def _commit_report(self, message: str, label: str = "[wrap-up]") -> str:
-        """Commit the report — the store and the files rendered from it —
-        where any changed, staged and committed by name on the spec tree's
+    def _commit_report(self, message: str, label: str = "[wrap-up]",
+                       also: Sequence[Path] = ()) -> str:
+        """Commit the report — the store and the files rendered from it, and
+        with them the slice's files in `also` — where any changed, staged and
+        committed by name on the spec tree's
         base, as the driver's own report commit is; return the spec repo's
         commit it now stands at. `label` heads the log line."""
         paths = [str(p) for p in (store_path(self.slice_dir), self.report_path,
-                                  record_path(self.slice_dir))
+                                  record_path(self.slice_dir), *also)
                  # one a render removed is committed as removed
                  if p.exists() or self.specs_git("ls-files", "--", str(p)).strip()]
         self._assert_spec_on_base()
@@ -17435,33 +17435,38 @@ class RunLoop:
         return self.specs_git("rev-parse", "HEAD")
 
     def _wrap_up_restore_store(self, sha: str, what: str = "the wrap-up",
-                               label: str = "[wrap-up]") -> None:
+                               label: str = "[wrap-up]",
+                               also: Sequence[Path] = ()) -> None:
         """The store as it is in the spec repo's commit `sha`, written over
         the current one, rendered and committed: the entries the run's
         agents appended before the wrap-up are in it, what the wrap-up wrote
-        is not. The fixes pass takes its store back the same way, `what`
-        and `label` naming it."""
-        store = store_path(self.slice_dir)
-        text = self.specs_git("show", f"{sha}:./{store.name}")
-        tmp = store.with_name(store.name + ".tmp")
-        tmp.write_text(text if text.endswith("\n") else text + "\n")
-        os.replace(tmp, store)
+        is not. With it the slice's files in `also`: the criteria, which the
+        wrap-up may have reworded. The fixes pass takes its store back the
+        same way, `what` and `label` naming it."""
+        for path in (store_path(self.slice_dir), *also):
+            if path in also and not self.specs_git(
+                    "ls-tree", "--name-only", sha, "--", path.name).strip():
+                continue    # none stood there then
+            text = self.specs_git("show", f"{sha}:./{path.name}")
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.write_text(text if text.endswith("\n") else text + "\n")
+            os.replace(tmp, path)
         self._render_report()
         self._commit_report(f"slice {self.slice_num}: close-out report back to "
                             f"where it stood before {what} ({sha[:12]})",
-                            label=label)
+                            label=label, also=also)
         self.log(f"{label} the store is back to {sha[:12]}")
 
-    def _wrap_up_leave_out(self, ds: dict, wu: dict, ctx: dict, reason: str,
-                           without: dict | None) -> None:
+    def _wrap_up_leave_out(self, wu: dict, ctx: dict, reason: str) -> None:
         """A soft failure, every time the same: the trees put back and every
         guarded ref where it stood — so no commit of the wrap-up reaches a
-        base or the doc branch in any repo, the repos whose gate was green
-        included; the wrap-up branches stay, unmerged — the store taken
-        back, each entry it was given noted with what it did there and why
+        base in any repo, the repos whose gate was green
+        included; the wrap-up branches stay, unmerged — the store and the
+        criteria taken back, each entry it was given or changed noted with
+        what it did there and why
         it was left out (`wrap_up_dropped`, AIWF-143: without the note the
         store taken back reads as one no wrap-up reached), one event entered
-        through the driver's own `_report`, and the ladder moved on. Each
+        through the driver's own `_report`, and the stage decided. Each
         step is best-effort: the leave-out is what stands between the
         wrap-up and a stopped run, so it cannot be a stop itself.
 
@@ -17473,6 +17478,7 @@ class RunLoop:
         committed here before it is taken back (`_wrap_up_landing`)."""
         reason = " ".join(str(reason).split()) or "an unknown failure"
         self.log(f"[wrap-up] left out of the landing: {reason}")
+        wu.pop("green", None)
         try:
             self._wrap_up_settle(wu, ctx)
         except Exception as e:
@@ -17492,27 +17498,26 @@ class RunLoop:
                 try:
                     left_at = self._commit_report(
                         f"slice {self.slice_num}: close-out report as the "
-                        "wrap-up left it, before it is taken back")
+                        "wrap-up left it, before it is taken back",
+                        also=(self.verification_path,))
                 except Exception as e:
                     why = e.details if isinstance(e, Bailout) else str(e)
                     self.log(f"[wrap-up] the store as it left it was not "
                              f"committed ({why}) — no landing is asked")
             try:
-                self._wrap_up_restore_store(wu["store"])
+                self._wrap_up_restore_store(wu["store"],
+                                            also=(self.verification_path,))
             except Exception as e:
                 left = None
                 why = e.details if isinstance(e, Bailout) else str(e)
                 self.log(f"[wrap-up] the store could not be taken back ({why})")
-            if left is not None and wu.get("entries"):
+            if left is not None:
                 branch = self._wrap_up_branch() if wu.get("repos") else None
                 try:
                     wrap_up_dropped(self.slice_dir, wu["entries"], left,
                                     reason, branch)
                 except Exception as e:
                     self.log(f"[wrap-up] its entries were not noted ({e})")
-        ds.pop("gate_last", None)
-        if without is not None:
-            ds["gate_last"] = without
         wu["reason"] = reason
         try:
             landing = self._wrap_up_landing(wu, left_at)
@@ -17533,7 +17538,7 @@ class RunLoop:
                          + landing["proposal"])
         except Exception as e:
             self.log(f"[wrap-up] the event was not entered ({e})")
-        self._wrap_up_decide(ds, wu, "left_out")
+        self._wrap_up_decide(wu, "left_out")
         self.announce("wrap-up left out")
 
     def _wrap_up_landing(self, wu: dict, left_at: str | None) -> dict | None:
@@ -17590,51 +17595,32 @@ class RunLoop:
                          "there is in the history after that commit.")
         return "\n\n".join(paras)
 
-    def _wrap_up_clean_slate(self, doc_branch: str) -> None:
-        """A resume into the wrap-up stage starts it again from nothing: each
-        tree an interrupted attempt left on its branch put back where the
-        ladder expects it (what it held uncommitted discarded), the wrap-up
-        branches deleted, a doc branch the attempt had begun to make for a
-        project with no doc phase deleted, and the store taken back to where
-        it stood before that attempt. Never a failure: what cannot be undone
+    def _wrap_up_clean_slate(self, wu: dict) -> None:
+        """An interrupted wrap-up undone: each tree it left on its branch put
+        back on its base (what it held uncommitted discarded), the wrap-up
+        branches deleted, and the store and the criteria taken back to where
+        they stood before that attempt. Never a failure: what cannot be undone
         is logged, and the stage's own steps meet it again."""
         if self._reattach and self._reattach.get("role") == "wrap-up":
             self._reattach = None
-        wu = self.state.get("wrap_up")
-        if not isinstance(wu, dict):
-            return
-        writes = (self.state.get("doc_phase") or {}).get("writer", True)
         branch = self._wrap_up_branch()
         self.log("[wrap-up] the stage starts again from a clean slate")
         for key, info in (wu.get("repos") or {}).items():
             root = Path(key)
             try:
-                home = self._base_branch(root)
-                if (self._is_primary(root) and writes
-                        and self.git("branch", "--list", doc_branch, root=root)):
-                    home = doc_branch
                 if self._current_branch(root) == info.get("branch", branch):
                     if self._worktree_dirty(root):
                         self._wrap_up_discard(root)
-                    self.git("checkout", home, root=root)
+                    self.git("checkout", self._base_branch(root), root=root)
                 if self.git("branch", "--list", branch, root=root):
                     self.git("branch", "-D", branch, root=root)
             except Exception as e:
                 why = e.details if isinstance(e, Bailout) else str(e)
                 self.log(f"[wrap-up] {root.name} not put back ({why})")
-        if not writes:
-            root = self.repo_root
-            try:
-                if self.git("branch", "--list", doc_branch, root=root):
-                    if self._current_branch(root) == doc_branch:
-                        self.git("checkout", self._base_branch(root), root=root)
-                    self.git("branch", "-D", doc_branch, root=root)
-            except Exception as e:
-                why = e.details if isinstance(e, Bailout) else str(e)
-                self.log(f"[wrap-up] {doc_branch} not deleted ({why})")
         if wu.get("store"):
             try:
-                self._wrap_up_restore_store(wu["store"])
+                self._wrap_up_restore_store(wu["store"],
+                                            also=(self.verification_path,))
             except Exception as e:
                 why = e.details if isinstance(e, Bailout) else str(e)
                 self.log(f"[wrap-up] the store could not be taken back ({why})")
@@ -18976,42 +18962,56 @@ class RunLoop:
             # on install state.
             self._setup_targets()
 
-            if resume_at != "docs":
-                self._review_state()
-                self._finish_sweep_fixer()
-                while True:
-                    self._run_phases()
-                    # What the run grew is split before the loop tail reads
-                    # it, once: its split phases loop like any phase.
-                    if self._split_step():
-                        resume_at = None
-                        continue
-                    # The review starts on a full test run that holds no red.
-                    # A resume at the test phase has had both, but for a phase
-                    # that stop added.
-                    if (resume_at != "test" or self._unreviewed()) \
-                            and self._full_test_run():
-                        resume_at = None
-                        continue
+            self._review_state()
+            self._finish_sweep_fixer()
+            self._resume_wrap_up()
+            if self.resume:
+                # an answer noted while the run stood stopped is about the
+                # code as it stood then, before a phase it funded runs
+                owed.stamp(self)
+            while True:
+                self._run_phases()
+                # What the run grew is split before the loop tail reads it,
+                # once: its split phases loop like any phase.
+                if self._split_step():
                     resume_at = None
-                    if self._slice_review():
-                        continue
-                    # The plan is the queue: one added to it since the last
-                    # phase ran, by the operator as by an agent, runs now.
-                    if self._has_unfinished_phase():
-                        continue
-                    # They are behind the run: a seeded sweep or review it
-                    # never took is done unrun (AIWF-199).
-                    self._finish_unrun("sweep", "review")
-                    if self._test_phase_under_lock():
-                        continue
-                    break
-                # Test-complete: the verification is over and so is the hold.
-                # The doc phase's writer and gate run without it; the landing
-                # takes it again for the push.
-                self.devlock.release(self.log)
-                self._settle_push()
-            self._doc_phase()
+                    continue
+                # The review starts on a full test run that holds no red. A
+                # resume past the review has had both, but for a phase that
+                # stop added.
+                if (resume_at not in PAST_REVIEW or self._unreviewed()) \
+                        and self._full_test_run():
+                    resume_at = None
+                    continue
+                resume_at = None
+                if self._slice_review():
+                    continue
+                # The plan is the queue: a phase added to it since the last
+                # one ran, by the operator as by an agent, runs now, and again
+                # after each step below that a session or a stop can add one
+                # in.
+                if self._has_unfinished_phase():
+                    continue
+                # They are behind the run: a seeded sweep or review it never
+                # took is done unrun (AIWF-199).
+                self._finish_unrun("sweep", "review")
+                # Everything that writes is over before anything goes out.
+                self._wrap_up()
+                if self._has_unfinished_phase():
+                    continue
+                self._doc_phase()
+                if self._has_unfinished_phase():
+                    continue
+                self._owed_hold()
+                if self._test_phase_under_lock():
+                    continue
+                break
+            # Test-complete: the verification is over and so is the hold.
+            self.devlock.release(self.log)
+            if self.cfg.test_phase:
+                owed.strike_met(self)
+            self._log_unread_commits()
+            self._settle_push()
         except Bailout as bail:
             self.devlock.release(self.log)
             self._restore_bases()
@@ -19358,10 +19358,9 @@ class RunLoop:
     def _acquire_devlock(self, purpose: str,
                          work: Callable[[], bool] | None = None) -> bool:
         """Idempotent — a caller that finds it held keeps it. The test phase
-        takes it for the verification (`_test_phase_under_lock`) and the doc
-        landing for its pushes (`_land_doc_branch`, `_push_doc_siblings`);
-        each releases its own — the doc landing's once its last push is
-        out. `work` is what the wait for it does meanwhile
+        takes it for the verification (`_test_phase_under_lock`), and the
+        run lets it go once that is over. `work` is what the wait for it does
+        meanwhile
         (`DevLock.acquire`), and False says that it ended the wait."""
         if self.devlock.held:
             return True
@@ -19373,13 +19372,12 @@ class RunLoop:
     def _settle_push(self) -> None:
         """The driver's push, for a project that runs no test phase.
 
-        Nothing in the driver pushes a code phase — `_run_phase` ff-merges
-        into the base locally, primary repo and siblings alike — so with a
-        test phase the push is that phase's, per its procedure doc, and
-        `_assert_pushed` is the check that it happened. A project with no
-        test phase has no other pusher: without this its siblings never reach
-        origin, and if it runs no doc phase either the slice ends with every
-        commit still in the pod. The plan's `## Push holds` bind the driver
+        Nothing in the driver pushes what the run merged (`_assert_pushed`),
+        so with a
+        test phase the push is that phase's, per its procedure doc. A project
+        with no test phase has no other pusher: without this the slice ends
+        with every commit still in the pod. The plan's `## Push holds` bind
+        the driver
         exactly as they bind the test phase — a held repo is reported, not
         pushed."""
         if self.cfg.test_phase:

@@ -533,17 +533,18 @@ proposal "fix now, before the push". The next phase's done-record said "Close-ou
 test_reader.py". The completion consult happened to read the entry and appended a phase; without
 that, the test phase would have published the addresses into the repo's history for good.
 
-**Evidence.** The report is worked by the wrap-up, after the doc phase, and the push comes
-before it. An entry whose fix has to land before the push has nobody to act on it in time, and
-the label table has no "public" or "before the push"; severity and the proposal's words are what
-such an entry carries.
+**Evidence.** The report was worked by the wrap-up after the doc phase, and the push came before
+it. An entry whose fix has to land before the push had nobody to act on it in time, and
+the label table had no "public" or "before the push"; severity and the proposal's words were what
+such an entry carried.
 
 **Change.** The code-writer fixes what must not be pushed in its own phase, whichever phase put
-it there ([`code-writer.md`](../../plugins/dev/agents/code-writer.md) rule 1). The backstop is the
-completion consult: the driver handed it every live entry graded `severe` in a repo the slice
-touched, or whose proposal says "before the push", as owed — remove it or bail, or say why the
-push does not carry it. The tail redesign retired the consult; the wrap-up and a hold of the
-driver's take the entries over ([the plan](../research/tail-redesign-plan-2026-12-23.md) § 2.4). A new label was considered and dropped: B3 carried `severe` already, and a label every
+it there ([`code-writer.md`](../../plugins/dev/agents/code-writer.md) rule 1). The backstop was the
+completion consult, which was handed every live entry that might be owed. With the consult retired
+(the tail redesign), the wrap-up runs before the push and settles what is owed, and the driver
+holds the push on what it did not ([`owed.py`](../../plugins/dev/tools/owed.py)). The list is an
+entry due before the push or in a sensitive area, no longer every `severe` one: PilotApp slice
+078's T3, a test gap, went on it twice with nothing changed (AIWF-329, **ruled**). A new label was considered and dropped: B3 carried `severe` already, and a label every
 author must state costs every append for a case this rare.
 
 ### The shared spec tree is leased (v0.9.36)

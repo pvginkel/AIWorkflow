@@ -38,8 +38,8 @@ drives a plan-writer/plan-reviewer round (`plan_loop.py`) to a reviewed **phase 
 loop — fetch → branch → code-writer → test gate + test-fixer → ff-merge → `✅ DONE` — then closes
 the slice out with a full test run (each red routed by rule: the test-fixer, a phase the driver
 appends, or a card), one review of the whole slice (its blocking findings
-fixed in phases the driver appends, funded by rule, three rounds before the operator is asked), a
-test phase, a doc phase and the wrap-up of its close-out report,
+fixed in phases the driver appends, funded by rule, three rounds before the operator is asked), the
+wrap-up of its close-out report, a doc phase and a test phase,
 spawning every agent as a headless `kc session`; its continuation runs a fixes pass for what the
 operator ruled `fix now`. Both loops run inside the stage's turn and stop at a question with a
 document for the stage to register. The gate is `kc project test` and `lint`, run by the loop
@@ -60,7 +60,7 @@ it, the operator answers what comes to them in Pilot and the run's continuation 
 answers out.
 
 - **`plugins/dev/`** — the plugin: 7 skills, 11 agents, the tools (`run_loop.py`,
-  `run_prompts.py`, `loop_errors.py`, `plan_loop.py`, `asks.py`, `close_out.py`, `checks.py`,
+  `run_prompts.py`, `loop_errors.py`, `red_run.py`, `owed.py`, `plan_loop.py`, `asks.py`, `close_out.py`, `checks.py`,
   `github_target.py`, `close_slice.py`, `slice_cards.py`, `find_quote.py`, `turn_profile.py`,
   `preflight.py`, `project_config.py`, `refactor_check.py`, `redact_secrets.py`,
   `spec_check.py`, `long_run.py`,

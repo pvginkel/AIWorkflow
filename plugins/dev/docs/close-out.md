@@ -229,12 +229,21 @@ opens `card:` or `card —` asks for a card, and an entry that carries one is no
 comes to the operator as a card request ([below](#the-routes)).
 
 **What must land first.** An entry whose fix must not wait for the run's end says what it must
-land before (`--due`): the phase's merge, the test phase, the push, or the report's close. The
-tool picks the live entries due before the push and before the test phase (`owed_before_push`,
-`owed_before_test`); the wrap-up is to be handed them (the tail redesign, W3), and since the
-completion consult went no session is. An action due before the test phase is a precondition of
-it, which the wrap-up strikes once a criterion records its purpose met ([below](#the-wrap-up)). An action whose being done shows in the
-tree or the pod says so as a fact (`--check`, repeated for each): `env <NAME>` set in the pod
+land before (`--due`): the phase's merge, the test phase, the push, or the report's close.
+
+**What is owed before the push** is every live entry due before it, whatever its kind, and every
+one whose `area` is `sensitive`, except an improvement and one whose fix lives in a repository
+the slice did not touch. **What is owed before the test phase** is every live entry due before it:
+one that says a criterion is worded wrong, or an action, a precondition the operator sets up. An
+entry leaves either list struck, or on a note that clears it (`note --clears push`, `note --clears
+test`): the push does not carry what it describes, the criterion's wording stands, the
+precondition holds. A plain note clears nothing, since it may as well say that the push carries
+it. A clearing note stands until it is replaced, the entry is amended, or a commit touches a file
+the entry names. The wrap-up clears an entry, and the run-slice session on the operator's answer;
+the driver holds the delivery on what is left ([run-loop.md](run-loop.md) § After the last phase).
+
+**An action's check.** An action whose being done shows in the tree or the pod says so as a fact
+(`--check`, repeated for each): `env <NAME>` set in the pod
 that runs the slice, `file <repo>:<path>` present, `origin <repo> <branch>:<path> contains
 <text>` after a fetch, `slice <NNN> completed` — never a commit, which a push can rebase, nor an
 environment, which may not be the one that runs the slice; `manual` where no check captures it.
@@ -441,13 +450,14 @@ invariants).
   over the project's line limit, excluded from the table or split ([run-loop.md](run-loop.md)
   § After the last phase). **Each loop renders when it stops, for
   whatever reason, and when it
-  completes**, and the driver once more before it dispatches the doc phase, so that a run that
-  stalls there leaves a report that can be read, and once after the wrap-up. The run header is
+  completes**, and the driver once after the wrap-up and once more before it dispatches the doc
+  phase, so that a run that stalls there leaves a report that can be read. The run header is
   written by `render` from `state.json` (run window, phases planned/appended, bail-outs, test
   rounds, doc phase outcome); `/dev:run-slice` renders again once the slice is closed, with the
   brief's `step` (`render --step`).
-- **the wrap-up** — strikes for what it fixed and for an action a criterion records met,
-  corrected labels, card requests, the proposal of a risk that has none, and what it left
+- **the wrap-up** — strikes for what it fixed, for what the run resolved already and for
+  duplicates, clearing notes on what is owed before the push and the test phase, corrected
+  labels, card requests, the proposal of a risk that has none, and what it left
   ([below](#the-wrap-up)).
 - **the run's continuation** — what Pilot's answers say (`absorb`), what the fixes pass makes
   (`fix-now`), what it did on them (`rule`), and the close ([below](#the-continuation)).
@@ -456,22 +466,23 @@ invariants).
 entry, a note, a correction of what is wrong in one — and never do the work an entry describes:
 otherwise the report becomes a new source of scope bleed, a writer "fixing while here" what an
 earlier
-phase reported. Render is the loops'; fixing what the
-table sends it is the wrap-up's, and only that; ruling is the operator's. Reconciling — striking
-what a later phase resolved, and duplicates — is to be the wrap-up's (the tail redesign, W3); it
-was the completion consult's, and nobody does it in between. A strike is for
+phase reported. Render is the loops'; reconciling the report and fixing what the
+table sends it is the wrap-up's, and only that; ruling is the operator's. A strike is for
 whoever resolved the entry — the doc-writer for what its own commit did — and records work that was the striker's to do anyway; it never licenses the
 work.
 
 ## The wrap-up
 
-What the table gives the wrap-up is worked on by one agent, `dev:wrap-up` — called the wrap-up,
-never a sweep: the run loop has its gate sweep. It does what
+The report is worked on by one agent, `dev:wrap-up` — called the wrap-up,
+never a sweep: the run loop has its gate sweep. It reconciles the report, the one pass that
+does: it strikes what a later phase resolved or absorbed, and duplicates. It settles what is
+owed before the push and the test phase. And on what the table gives it, it does what
 the operator used to ask for by hand, "fix inline please": it fixes what is decided and safe,
 asks for a card where a likely problem is more than it can fix responsibly, and the rest stays
 closed. [Its definition](../agents/wrap-up.md) holds its bar and what it does entry by entry.
 
-**It is the one exception.** For the entries the table sends it, and for
+**It is the one exception.** For the entries the table sends it and those owed before the slice
+goes out, and for
 fixing alone, the report is a license to act, before the operator has ruled. Nothing else is:
 what the table closed stays live until the report is closed, what comes to the operator is
 theirs, and no card is filed without their word — a `fix now` that did not land is filed on
@@ -479,6 +490,10 @@ that ruling.
 
 | it finds | it writes |
 |---|---|
+| an entry a later phase resolved or absorbed, or a duplicate, wherever the table sent it | a strike naming the phase and its commit, or the entry that stays |
+| an entry owed before the push: what it describes would go out | the fix within its bar and a strike naming the commit; beyond its bar a note that says so, and the driver holds the push ([run-loop.md](run-loop.md) § After the last phase, *The hold*) |
+| an entry owed before the push that the push does not carry, or a precondition of the test phase that holds | a note that clears it (`note --clears`), saying what it read |
+| an entry that says a criterion is worded wrong, and the plan and its rulings say so too | the criterion reworded to what they require, no further, and a strike naming the commit |
 | a dated note says the run fixed the entry, and the commit is there | a strike naming that commit |
 | the change is within its bar | every suite searched first for the tests that pin the behaviour the entry calls wrong; the edit, with a test whose only role is to inject the fault it removes changed in its commit to inject another of the same kind; the gate, one commit for the entry, a strike naming it — but where a test states the old behaviour as wanted, the fix is beyond its bar: a card request or a note naming the test, with no edit and no gate |
 | the label said one edit and the code says otherwise | the label corrected, with a note of what it found (`relabel`) |
@@ -488,9 +503,8 @@ that ruling.
 | an entry without labels | its labels, from its text |
 | input for a slice still unplanned, or with its requirements put | the entry appended to that slice's `slice.md`, or to its `incoming_rulings.md` (`fold`, § The routes), and a strike naming the slice |
 | a risk that comes to the operator | a proposal, where its author gave none or the code says otherwise (`propose`); what the code shows — how it is reached, what a fix takes — in its section (`restate`); what it checked as its mark (`note --left`); the entry stays theirs |
-| an open action whose purpose a criterion's recorded evidence shows met — a precondition the test phase ran on | a strike naming that criterion, its evidence quoted; an action whose purpose reaches past what a criterion records stays the operator's |
 | an entry that comes to the operator, and what it found changes its story — a claim fixed since, a reach wider than its author saw | the entry restated as it now stands (`restate`), and what it ran as its mark (`note --left`) |
-| a check that goes red on its fix: its targeted test, or the lint or the build its dispatch names | the fix taken back, and a card request or a note that says so. The suites are the driver's gate after the hand-back, never the wrap-up's: a red there runs once more on the same tree, and after a second red nothing of the stack lands and an event asks the operator for each fix as a `fix now` |
+| a check that goes red on its fix: its targeted test, or the lint or the build its dispatch names | the fix taken back, and a card request or a note that says so. The suites are the driver's gate after the hand-back, never the wrap-up's: where a red there is its fixes', nothing of the stack lands and an event asks the operator for each fix as a `fix now` |
 | anything else it looked at and does not change | that it left it, and why (`note --left`) |
 
 **The wrap-up changes facts, never routes.** What it finds in the code it writes as a fix, a
@@ -506,10 +520,10 @@ are entries, and entries go to a wrap-up: the loop has no end, and fix rounds re
 findings only ([run-loop.md](run-loop.md)). Its assurance is its bar, the gate, and one commit
 per entry — each can be read and taken back on its own.
 
-**Two dispatches.** The driver dispatches it at the run's end, after the doc-writer's session,
-and lands what it committed with the doc phase; it never fails a run ([run-loop.md](run-loop.md)
-§ After the last phase). It runs before the run's last render, so no entry waits for a wrap-up
-nobody dispatches: an entry it did not reach comes to the operator in the document, said as what
+**Two dispatches.** The driver dispatches it once the slice review is over, before the docs are
+written and anything is pushed, and lands what it committed; it never fails a run
+([run-loop.md](run-loop.md) § After the last phase). What the doc-writer and the test agent enter
+after it, and an entry it did not reach, comes to the operator in the document, said as what
 it is — an entry nobody looked at. Where its landing was left out over commits it had made, the
 event that says so asks the operator to land them, a `fix now` (its `left_out`). The second
 dispatch makes what the operator ruled `fix now`, after they answered: the fixes pass
@@ -620,11 +634,11 @@ question back answered.
 
 1. The plan loop creates the store at its first dispatch; planning agents append; the loop
    seeds the actions the plan already owes at its exit 0, and renders.
-2. The run loop creates it if planning did not, appends throughout; the wrap-up works on what the table gave it, after the doc-writer and before the
-   render the run completes with — in a project with no doc phase the ladder starts at it — so
+2. The run loop creates it if planning did not, appends throughout; the wrap-up reconciles it and
+   works on what the table gave it, after the slice review and before the docs and the push, so
    the close-out a run registers always comes after it, and an entry it did not reach, its
-   session left out, renders as that. The driver renders before the doc phase, after the
-   wrap-up, at every stop — the record of a run not over, which nobody registers — and when the
+   session left out or the entry made after it, renders as that. The driver renders after the
+   wrap-up, before the doc phase, at every stop — the record of a run not over, which nobody registers — and when the
    run completes, and `/dev:run-slice` once more after it closes the slice. At the run's end
    the driver removes a scratch clone it left for a `github:` Target when its tree is clean,
    it holds no stash and every commit on its branches is on a remote, and says so under the

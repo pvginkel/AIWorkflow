@@ -162,8 +162,8 @@ the body leads with the symptom and states a cause only where it was shown.
 *Stated in:* `skills/writing/SKILL.md` § What an ask rests on, and `close-out.md` § Writing an
 entry for the `Provenance:` line.
 
-**Reading the report is never a license to act on it.** Phase agents append only; reconciling was
-the completion consult's, and is the wrap-up's to take over (the tail redesign, W3); the operator
+**Reading the report is never a license to act on it.** Phase agents append only; reconciling is
+the wrap-up's; the operator
 answers the document in Pilot, and the run's continuation carries the answers out.
 *Origin:* the scope-bleed argument — a writer "fixing while here" what an earlier phase reported
 turns the report into a second work queue (**ruled**, `close-out.md` § Who writes what).

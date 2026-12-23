@@ -119,8 +119,7 @@ whenever mechanical turned out to mean judgment.
 Run-loop sessions: code-writer, code-reviewer, doc-writer and wrap-up 7200s (the reviewer reads
 the whole slice), test-fixer 3600s, test-agent 14400s (it waits out a CI build). Plan-loop sessions:
 plan-writer 7200s, plan-reviewer 3600s. Both scripts give a protocol nudge 900s, and the gate
-subprocess 3600s. The doc gate's fix round is sent as a nudge into the doc-writer's session but
-is a fix job, and runs under the doc-writer's 7200s. A timeout is a
+subprocess 3600s. A timeout is a
 bail, not a retry — a stuck agent is a problem to surface, not to mask; the wrap-up's is the one
 that does not stop the run ([run-loop.md](run-loop.md) § After the last phase). On timeout the dispatch
 interrupts the `send` (which posts a worker interrupt, so the turn is never stranded) and ends
@@ -143,8 +142,6 @@ prompt of the role it binds, with what happens at the cap:
 - the test-agent's dispatch, where the project pushes, says that the driver checks every repo
   the slice committed to is on origin, nudges at most twice, and then stops the run; each push
   nudge says which it is;
-- the doc gate's fix round says which round it is of three, and carries the driver's measurement of
-  the red where that gate runs a selection;
 - the generation bar the test phase is given names the cap on
   follow-up generations.
 

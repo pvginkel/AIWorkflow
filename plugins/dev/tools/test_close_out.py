@@ -853,7 +853,7 @@ def _owed(slice_dir):
     return {e["id"]: reasons for e, reasons in close_out.owed_before_push(slice_dir)}
 
 
-def test_owed_before_push_lists_a_severe_entry_the_push_may_carry():
+def test_owed_before_push_lists_a_sensitive_entry_the_push_may_carry():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir = make_slice(tmp)
         close_out.init_report(slice_dir)
@@ -862,23 +862,24 @@ def test_owed_before_push_lists_a_severe_entry_the_push_may_carry():
             return close_out.append_entry(slice_dir, kind, headline, "b",
                                           consequence="c", labels=labels)
 
-        add("defect", fix_labels(impact="severe"))                          # B1
-        add("defect", fix_labels(impact="severe", repo="HelmCharts"))       # B2
-        add("defect", fix_labels(impact="severe", repo="unknown"))          # B3
-        add("defect", fix_labels(impact="severe"))                          # B4
+        add("defect", fix_labels(area="sensitive"))                         # B1
+        add("defect", fix_labels(area="sensitive", repo="HelmCharts"))      # B2
+        add("defect", fix_labels(area="sensitive", repo="unknown"))         # B3
+        add("defect", fix_labels(area="sensitive"))                         # B4
         close_out.strike_entry(slice_dir, "B4", "fixed", commit="abc123")
-        add("improvement", {**imp_labels(prevents="severe"), "impact": "severe"})  # I1
-        add("defect", fix_labels(impact="broken"))                          # B5
+        add("improvement", imp_labels(area="sensitive"))                    # I1
+        # how bad it is does not say that the push carries it
+        add("defect", fix_labels(impact="severe"))                          # B5
         add("defect", None)                                                 # B6
         add("action", {"trigger": "normal-use", "impact": "severe",
-                       "signal": "silent"})                                 # A1
+                       "signal": "silent", "area": "sensitive"})            # A1
         add("event", None)                                                  # E1
         # No state.json: every repository is the slice's own.
-        assert _owed(slice_dir) == {"A1": ["impact severe"], "B1": ["impact severe"],
-                                    "B2": ["impact severe"], "B3": ["impact severe"]}
+        why = ["its area is sensitive"]
+        assert _owed(slice_dir) == {"A1": why, "B1": why, "B2": why, "B3": why}
         (slice_dir / "state.json").write_text(json.dumps(STATE))
         owed = close_out.owed_before_push(slice_dir)
-        # a severe entry in a repository the slice never touched is not this
+        # a sensitive entry in a repository the slice never touched is not this
         # push's; an unknown repository may be; report id order
         assert [e["id"] for e, _ in owed] == ["A1", "B1", "B3"]
         assert owed[1][0]["headline"] == "h"
@@ -904,6 +905,257 @@ def test_owed_before_test_without_a_store_is_a_report_error():
             raise AssertionError("no store must raise")
         except ReportError as e:
             assert "close_out.py init" in str(e)
+
+
+# -- cleared for the push, or for the test phase -----------------------------------
+
+def _owing_report(tmp):
+    """B1 due before the push, B2 in a sensitive area, B3 due before the test
+    and naming V03, A1 a precondition of it, B4 and I1 owed before neither."""
+    slice_dir = make_slice(tmp)
+    (slice_dir / "verification.json").write_text(json.dumps({"items": [{"id": "V03"}]}))
+    close_out.init_report(slice_dir)
+    plain = with_flags(DEFECT, area="plain")
+    for argv in (with_flags(plain, due="push", severity="major"), DEFECT,
+                 with_flags(plain, due="test", headline="V03 asks for less than D2"),
+                 with_flags(ACTION, due="test", check="env STAGE_TOKEN",
+                            headline="Set the stage's token"),
+                 plain, with_flags(IMPROVEMENT, area="sensitive")):
+        code, _, err = run_cli("append", slice_dir, *argv)
+        assert code == 0, err
+    return slice_dir
+
+
+def _ids(owed):
+    return [entry["id"] for entry, _ in owed]
+
+
+def _clear(slice_dir, eid, before, text="not in what the slice committed", **kw):
+    return close_out.add_note(slice_dir, eid, WU, text, clears=before, **kw)
+
+
+def test_a_clearing_note_takes_an_entry_off_the_list_it_clears_it_for():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = _owing_report(tmp)
+        assert _ids(close_out.owed_before_push(slice_dir)) == ["B1", "B2"]
+        assert _ids(close_out.owed_before_test(slice_dir)) == ["A1", "B3"]
+        # a plain note clears nothing, whatever it says
+        code, out, _ = run_cli("note", slice_dir, "B1", "--by", WU, "--text",
+                               "the push does not carry it")
+        assert (code, out) == (0, "B1 noted\n")
+        assert _ids(close_out.owed_before_push(slice_dir)) == ["B1", "B2"]
+        code, out, err = run_cli("note", slice_dir, "B1", "--by", WU, "--clears", "push",
+                                 "--text", "the push does not carry it\nre-read",
+                                 "--date", "2026-12-23")
+        assert (code, out) == (0, "B1 noted, cleared for the push\n"), err
+        assert entry_of(slice_dir, "B1")["notes"][-1] == {
+            "by": WU, "date": "2026-12-23", "clears": "push",
+            "text": ["the push does not carry it", "re-read"]}
+        assert "clears" not in entry_of(slice_dir, "B1")["notes"][0]
+        assert _ids(close_out.owed_before_push(slice_dir)) == ["B2"]
+        assert _clear(slice_dir, "A1", "test", "it is set", date="2026-12-23") == \
+            f"{WU}, 2026-12-23 — clears it for the test: it is set"
+        assert _ids(close_out.owed_before_test(slice_dir)) == ["B3"]
+        # the entry is live, and shows the note for what it is
+        said = "2026-12-23 — clears it for the push: the push does not carry it\nre-read"
+        assert said in run_cli("show", slice_dir, "B1")[1]
+        close_out.render_report(slice_dir)
+        assert (f"**{WU}, 2026-12-23.** clears it for the push: the push does not carry it"
+                in (slice_dir / "close-out-record.md").read_text())
+
+
+def test_an_entry_owed_before_both_is_cleared_for_each_alone():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = make_slice(tmp)
+        close_out.init_report(slice_dir)
+        run_cli("append", slice_dir, *with_flags(DEFECT, due="test"))              # B1
+        _clear(slice_dir, "B1", "push")
+        assert close_out.owed_before_push(slice_dir) == []
+        assert _ids(close_out.owed_before_test(slice_dir)) == ["B1"]
+
+
+def test_a_clearing_note_is_refused_where_there_is_nothing_to_clear():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = _owing_report(tmp)
+        (slice_dir / "state.json").write_text(json.dumps(STATE))
+        run_cli("append", slice_dir, *with_flags(DEFECT, repo="HelmCharts"))       # B5
+        # one cleared already takes another
+        _clear(slice_dir, "B2", "push")
+        _clear(slice_dir, "B2", "push", "read again: still not")
+        close_out.strike_entry(slice_dir, "B1", "fixed", commit="abc1234")
+        before = _files(slice_dir)
+        note = ("note", slice_dir)
+        said = ("--by", WU, "--text", "t")
+        for eid, step, says in (
+                ("B1", "push", "B1 is struck, so it holds nothing up"),
+                ("B4", "push", "B4 is not owed before the push (not due before it, nor a "
+                               "fix in a sensitive area"),
+                ("I1", "push", "I1 is not owed before the push"),
+                ("B5", "push", "B5 is not owed before the push"),
+                ("B3", "push", "B3 is not owed before the push"),
+                ("B2", "test", "B2 is not owed before the test (not due before it)")):
+            code, out, err = run_cli(*note, eid, *said, "--clears", step)
+            assert code == 2 and not out and says in err and "without --clears" in err, err
+        for flag in (("--left",), ("--replaces", "read again")):
+            code, out, err = run_cli(*note, "B2", *said, "--clears", "push", *flag)
+            assert code == 2 and not out, (flag, out)
+            assert "a note of its own: write it without --left or --replaces" in err, err
+            assert "still gets its mark" in err, err
+        code, _, err = run_cli(*note, "B2", *said, "--clears", "merge")
+        assert code == 2 and "invalid choice" in err, err
+        try:
+            _clear(slice_dir, "B2", "merge")
+            raise AssertionError("only the push and the test are cleared")
+        except ReportError as e:
+            assert "push or test, not 'merge'" in str(e)
+        assert _files(slice_dir) == before
+
+
+def test_a_clearing_note_replaced_is_history_and_clears_nothing():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = _owing_report(tmp)
+        _clear(slice_dir, "B2", "push", "nothing of it is new")
+        code, _, err = run_cli("note", slice_dir, "B2", "--by", WU, "--replaces",
+                               "nothing of it", "--text", "the push carries it, beyond my bar",
+                               "--date", "2026-12-23")
+        assert code == 0, err
+        old, new = entry_of(slice_dir, "B2")["notes"]
+        assert old["history"] == "note" and "clears" not in old and "clears" not in new
+        assert old["text"] == [f"note replaced by {WU}, 2026-12-23 — was: clears it for the "
+                               "push: nothing of it is new"]
+        assert _ids(close_out.owed_before_push(slice_dir)) == ["B1", "B2"]
+
+
+def test_a_standing_clear_is_the_last_with_no_amendment_after_it():
+    clear = close_out.standing_clear
+    one = {"by": WU, "date": "d", "text": ["one"], "clears": "push"}
+    two = {**one, "text": ["two"]}
+    test = {**one, "clears": "test"}
+    amend = {"by": "x", "date": "d", "text": ["amended"], "history": "amend"}
+    relabel = {"by": "x", "date": "d", "text": ["r"], "relabel": {"fix": ["a", "b"]}}
+    other = {"by": "x", "date": "d", "text": ["o"], "history": "proposal"}
+    plain = {"by": "x", "date": "d", "text": ["p"]}
+    for notes, stands in (([], None), ([plain], None), ([one], one), ([one, two], two),
+                          ([one, plain, relabel, other], one), ([one, test], one),
+                          ([one, amend], None), ([one, amend, plain], None),
+                          ([one, amend, two], two), ([amend, one], one), ([test], None),
+                          ([{**one, "history": "note"}], None)):
+        assert clear({"notes": notes}, "push") is stands, notes
+    assert clear({}, "push") is None
+    assert clear({"notes": [one, test]}, "test") is test
+
+
+def test_an_amendment_or_a_commit_on_a_file_it_names_puts_a_cleared_entry_back():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = _owing_report(tmp)
+        for eid, step in (("B1", "push"), ("B2", "push"), ("B3", "test"), ("A1", "test")):
+            _clear(slice_dir, eid, step)
+        assert close_out.owed_before_push(slice_dir) == []
+        assert close_out.owed_before_test(slice_dir) == []
+        for owed, eid, others in ((close_out.owed_before_push, "B2", ["B1", "B2"]),
+                                  (close_out.owed_before_test, "A1", ["A1", "B3"])):
+            asked = []
+
+            def touched(entry, note, eid=eid, asked=asked):
+                asked.append((entry["id"], note["text"]))
+                return entry["id"] == eid
+
+            assert _ids(owed(slice_dir, touched)) == [eid]
+            assert sorted(asked) == [(i, ["not in what the slice committed"]) for i in others]
+        assert _amend(slice_dir, "B1", "--consequence", "a token is published")[0] == 0
+        assert close_out.owed_before_push(slice_dir)[0][1] == ["due before the push"]
+        assert _ids(close_out.owed_before_push(slice_dir)) == ["B1"]
+        # an entry no note clears is owed whatever the caller says of the code
+        assert _ids(close_out.owed_before_push(slice_dir, lambda e, n: False)) == ["B1"]
+
+
+def test_an_entry_names_a_file_by_its_name_or_the_end_of_its_path():
+    path = "src/app/foo.py"
+
+    def names(text, path=path, field="headline"):
+        return close_out.names_file({field: text}, path, "Repo")
+
+    for text in ("src/app/foo.py", "foo.py", "app/foo.py", "Repo/src/app/foo.py",
+                 "/work/Repo/src/app/foo.py", "../Repo/src/app/foo.py", "./src/app/foo.py",
+                 "`src/app/foo.py:123`", "foo.py:12-40", "(app/foo.py)", "read in foo.py.",
+                 "**foo.py**, twice", "foo.py's lift", "[the lift](src/app/foo.py)",
+                 "test it: foo.py::test_x", "Repo:src/app/foo.py", "bar.py and foo.py"):
+        assert names(text), text
+    for text in ("", "src/app/", "src/app", "the app's foo", "foo", "bar.py", "barfoo.py",
+                 "my-foo.py", "other/foo.py", "lib/app/foo.py", "foo.pyi", "foo.py.bak",
+                 "foo.py/x", "test_foo.py", ".foo.py", "src/app/foo_py", "Foo.py",
+                 "Other/src/app/foo.py", "lib/src/app/foo.py", "MyRepo/src/app/foo.py"):
+        assert not names(text), text
+    # a file at the root is no other folder's file of that name
+    assert names("README.md", "README.md") and names("Repo/README.md", "README.md")
+    assert not names("docs/README.md", "README.md")
+    # a name with no extension takes a slash: a word is not a file
+    assert not names("the Dockerfile copies it", "deploy/Dockerfile")
+    assert names("deploy/Dockerfile copies it", "deploy/Dockerfile")
+    assert names("app/Dockerfile", "deploy/app/Dockerfile")
+    assert not names("the Makefile", "Makefile") and names("Repo/Makefile", "Makefile")
+    assert names("see app/[id]/page.tsx", "web/app/[id]/page.tsx")
+    assert names("the .gitignore", "web/.gitignore")
+    assert not names("anything", "")
+    # every field of its live text, the restatement's too, and no note
+    for field in ("headline", "consequence", "proposal", "evidence", "author"):
+        assert names("read in foo.py", field=field), field
+    assert close_out.names_file({"body": ["a", "in foo.py"]}, path, "Repo")
+    for field in ("headline", "consequence", "evidence", "author"):
+        assert close_out.names_file({"restated": {field: "foo.py"}}, path, "Repo"), field
+    assert close_out.names_file({"restated": {"body": ["b", "foo.py"]}}, path, "Repo")
+    assert not close_out.names_file({"notes": [{"by": "w", "text": ["foo.py"]}]}, path,
+                                    "Repo")
+
+
+def test_a_report_has_live_entries_until_the_last_is_struck():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = make_slice(tmp)
+        close_out.init_report(slice_dir)
+        assert close_out.has_live_entries(slice_dir) is False
+        # an event the table sends to the record, which waits for nobody
+        eid = close_out.append_entry(slice_dir, "event", "resumed", "b", consequence="none")
+        assert close_out.worklist(slice_dir) == []
+        assert close_out.has_live_entries(slice_dir) is True
+        close_out.strike_entry(slice_dir, eid, "x")
+        assert close_out.has_live_entries(slice_dir) is False
+
+
+def test_the_work_list_ends_on_what_is_owed_before_the_push_and_the_test():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = _owing_report(tmp)
+        items, push, wording, actions = run_cli("worklist", slice_dir)[1].rstrip("\n") \
+            .split("\n\n")
+        assert items.startswith("6 entries wait for the wrap-up\nB1 · ")
+        head, *rows = push.split("\n")
+        assert head.startswith("2 entries owed before the push — for each, fix what the push")
+        assert "`note --clears push`" in head
+        assert rows == ["B1 — controller: the status line is wrong · major "
+                        "(due before the push)",
+                        "B2 — controller: the status line is wrong (its area is sensitive)"]
+        head, *rows = wording.split("\n")
+        assert head.startswith("1 entry owed before the test: a criterion worded wrong — ")
+        assert "`note --clears test`" in head
+        assert rows == ["B3 — V03 asks for less than D2 (V03)"]
+        head, *rows = actions.split("\n")
+        assert head.startswith("1 entry owed before the test: a precondition, the "
+                               "operator's to set up — for each, read whether it holds, "
+                               "changing nothing")
+        assert "`note --clears test`" in head
+        assert rows == ["A1 — Set the stage's token (due before the test phase; check: env "
+                        "STAGE_TOKEN)"]
+        # a mark takes an entry off the list and not out of its block, a clearing
+        # note the other way round
+        close_out.leave_entry(slice_dir, "B1", WU, "beyond my bar")
+        _clear(slice_dir, "B2", "push")
+        out = run_cli("worklist", slice_dir)[1]
+        assert "B1 · " not in out and "\nB1 — " in out
+        assert "\nB2 · " in out and "B2 — " not in out
+        # each block goes with its last row
+        _clear(slice_dir, "B1", "push")
+        _clear(slice_dir, "A1", "test")
+        assert [b.split(" — ")[0] for b in run_cli("worklist", slice_dir)[1].split("\n\n")][1:] \
+            == ["1 entry owed before the test: a criterion worded wrong"]
 
 
 # -- append: the refusals -------------------------------------------------------
@@ -2704,8 +2956,10 @@ def test_worklist_names_what_waits_and_what_is_asked():
         close_out.strike_entry(slice_dir, "B1", "x")
         for eid in ("B2", "I1", "B8", "A1"):
             close_out.leave_entry(slice_dir, eid, "w", "t")
+        # nothing on the list, and what is owed before the push stands alone
+        assert close_out.worklist(slice_dir) == []
         code, out, _ = run_cli("worklist", slice_dir)
-        assert code == 0 and out.strip() == "nothing waits for the wrap-up"
+        assert code == 0 and out.startswith("7 entries owed before the push — "), out
 
 
 REVIEWER = "code-reviewer, slice review 1"
@@ -4440,6 +4694,37 @@ def test_a_wrap_up_left_out_of_the_landing_leaves_each_entry_saying_what_it_did(
         assert entry_of(slice_dir, "B6")["notes"][-1]["history"] == close_out.DROPPED
 
 
+def test_a_left_out_wrap_up_is_noted_on_every_entry_it_changed_given_it_or_not():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = _owing_report(tmp)
+        for _ in range(3):
+            run_cli("append", slice_dir, *with_flags(DEFECT, trigger="fault"))   # B5, B6, B7
+        assert not {"B5", "B6", "B7"} & {e["id"] for e, _ in close_out.worklist(slice_dir)}
+        before = (slice_dir / "close-out.json").read_text()
+        close_out.strike_entry(slice_dir, "B5", "resolved by P4", by=WU)
+        close_out.relabel_entry(slice_dir, "B6", WU, "it is one edit",
+                                labels={"fix": "one-edit"})
+        _clear(slice_dir, "B2", "push", "nothing of it is new")
+        assert _amend(slice_dir, "A1", "--check", "env STAGE_KEY")[0] == 0
+        run_cli("append", slice_dir, *DEFECT)                                    # B8, its own
+        left = store(slice_dir)
+        (slice_dir / "close-out.json").write_text(before)
+        assert close_out.wrap_up_dropped(slice_dir, ["B4", "B1"], left, "it timed out") == \
+            ["B4", "B1", "B2", "A1", "B5", "B6"]
+        notes = {e["id"]: e["notes"] for e in store(slice_dir)["entries"]}
+        assert notes["B3"] == notes["B7"] == notes["I1"] == []
+        for eid, did in (("B5", "struck it"), ("B6", "relabelled it (fix: design → one-edit)"),
+                         ("B2", "cleared it for the push"), ("A1", "amended it")):
+            note, = notes[eid]
+            assert note["history"] == close_out.DROPPED and note["reached"], eid
+            assert note["text"][0].startswith(f"The wrap-up reached this entry and {did}, and "
+                                              "was left out"), (eid, note["text"])
+        assert "In its words: nothing of it is new" in notes["B2"][0]["text"]
+        assert not notes["B4"][0]["reached"] and not notes["B1"][0]["reached"]
+        # what it cleared is owed again
+        assert "B2" in _ids(close_out.owed_before_push(slice_dir))
+
+
 def test_render_leaves_a_written_back_document_and_removes_one_left_with_no_ask():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir = make_slice(tmp)
@@ -4843,23 +5128,27 @@ def test_owed_before_push_and_before_the_test_phase_read_the_due_an_author_set()
         (slice_dir / "verification.json").write_text(json.dumps(
             {"items": [{"id": "V01"}, {"id": "V15"}]}))
         close_out.init_report(slice_dir)
-        run_cli("append", slice_dir, *with_flags(DEFECT, due="push"))              # B1
+        plain = with_flags(DEFECT, area="plain")
+        run_cli("append", slice_dir, *with_flags(plain, due="push"))               # B1
         run_cli("append", slice_dir, *with_flags(DEFECT, kind="prose", area=None,
                                                  due="test",
                                                  headline="V15 is worded against D2, "
                                                           "and V1 too"))          # P1
-        run_cli("append", slice_dir, *with_flags(DEFECT, due="test",
+        run_cli("append", slice_dir, *with_flags(plain, due="test",
                                                  headline="no criterion named"))  # B2
-        run_cli("append", slice_dir, *with_flags(DEFECT, trigger="fault",
-                                                 impact="severe"))                # B3
-        run_cli("append", slice_dir, *with_flags(DEFECT, proposal="Fix it before the "
-                                                                  "push."))       # B4
+        run_cli("append", slice_dir, *with_flags(DEFECT, due="push"))             # B3
+        run_cli("append", slice_dir, *with_flags(plain, proposal="Fix it before the "
+                                                                 "push."))        # B4
+        # due before the push whatever the kind, an improvement too
+        run_cli("append", slice_dir, *with_flags(IMPROVEMENT, due="push"))        # I1
         push = [(e["id"], r) for e, r in close_out.owed_before_push(slice_dir)]
-        assert push == [("B1", ["due before the push"]), ("B3", ["impact severe"])]
+        due = "due before the push"
+        assert push == [("B1", [due]), ("B3", [due, "its area is sensitive"]),
+                        ("I1", [due])]
         test = [(e["id"], r) for e, r in close_out.owed_before_test(slice_dir)]
         assert test == [("B2", ["due before the test phase"]), ("P1", ["V01", "V15"])]
         close_out.strike_entry(slice_dir, "B1", "fixed")
-        assert [e["id"] for e, _ in close_out.owed_before_push(slice_dir)] == ["B3"]
+        assert [e["id"] for e, _ in close_out.owed_before_push(slice_dir)] == ["B3", "I1"]
 
 
 def test_the_record_show_and_document_escape_an_authors_less_than_outside_code():

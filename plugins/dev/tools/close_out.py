@@ -34,7 +34,10 @@ the agents and the skills:
                this one takes the place of, whose text stays as a history
                note; `--left` is the wrap-up's mark that it looked and
                changed nothing — refused on an entry marked a card request,
-               whose mark is `propose --card`.
+               whose mark is `propose --card`; `--clears push|test` says
+               that the entry holds the push, or the test phase, up no
+               longer, for the reason the note gives — refused on a struck
+               entry, on one not owed before that, and beside the other two.
   strike       strike one entry, with the reason and the commit; a second
                strike replaces the first, kept as a note.
   amend        correct a live entry: each field given replaces the entry's,
@@ -66,7 +69,8 @@ the agents and the skills:
                it after its commit: the `rule` for an entry that holds a
                ruling, its commit pushed first; the strike otherwise.
                Writes neither the store nor the report.
-  worklist     what waits for the wrap-up, with what is asked of each;
+  worklist     what waits for the wrap-up, with what is asked of each, then
+               what is owed before the push and before the test phase;
                `--fixes`, what the fixes pass (`run_loop.py fixes`) takes:
                every entry marked `fix now` whose ruling is not carried
                out, with the ruled change.
@@ -135,11 +139,14 @@ entry's kind and labels, the repositories the slice touched, and the stage
 of the slice a `for` names (still unplanned; its plan.md seeded by its
 preparer, with no phase yet; planned or running; or not created yet)
 against the two tables of the contract (§ The routes) — the
-policy is the operator's and lives here only. So do the run loop's triggers
-for what is owed before the push (`owed_before_push()`) and before the test
-phase (`owed_before_test()`), which read the `due` an author set. The
-completion consult was handed them; with it gone no dispatch is, until the
-wrap-up takes them (tail redesign, W3).
+policy is the operator's and lives here only. So does what is owed before
+the push (`owed_before_push()`: a live entry due before it, or in a
+sensitive area) and before the test phase (`owed_before_test()`: one due
+before it). An entry leaves either list struck, or on a note that clears it
+(`note --clears`) until an amendment ends that (`standing_clear()`). The
+work list hands both to the wrap-up, and the run loop holds the delivery on
+what is left; whether a commit since the note touched a file the entry names
+(`names_file()`) is the loop's to say, since the store has no git.
 
 Every read-modify-write of the store holds an exclusive flock on the slice
 directory itself (no lock file lands in the spec repo's tree). A filesystem
@@ -167,6 +174,7 @@ import sys
 import tempfile
 import textwrap
 import threading
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
@@ -386,6 +394,9 @@ PROPOSAL_HELP = "what you would do about it and why, in a sentence or two"
 # What must land before a step of the run (`--due`): the store keeps it for
 # the driver, and the document never shows it.
 DUES = asks.DUES
+# The dues that hold the delivery until the entry is struck or cleared, and
+# so what a note can clear an entry for (`note --clears`).
+CLEARABLE = ("push", "test")
 
 HEADER_WIDTH = 96
 
@@ -918,10 +929,23 @@ def live_ids(slice_dir: Path | str) -> set[str]:
     return {e["id"] for e in _read_store(slice_dir)["entries"] if not e.get("strike")}
 
 
+def has_live_entries(slice_dir: Path | str) -> bool:
+    """Whether any entry is live, whatever its kind or its route: what there
+    is to reconcile, where `worklist` names only what the table sends the
+    wrap-up."""
+    return bool(live_ids(slice_dir))
+
+
 def add_note(slice_dir: Path | str, eid: str, by: str, text: str,
-             date: str | None = None, relabel: dict | None = None) -> str:
-    """Add `{by, date, text}` to an entry's notes — struck or not. Returns
-    the paragraph as the report shows it."""
+             date: str | None = None, relabel: dict | None = None,
+             clears: str | None = None) -> str:
+    """Add `{by, date, text}` to an entry's notes — struck or not. With
+    `clears`, one of CLEARABLE, the note says that the entry holds the push,
+    or the test phase, up no longer, for the reason in its text: an explicit
+    mark, since a plain note may well say that the push carries what the
+    entry describes. Refused on a struck entry and on one that is not owed
+    before that; one cleared already takes another. Returns the paragraph as
+    the report shows it."""
     lines = _lines(text.strip())
     if not lines:
         raise ReportError("a note needs text")
@@ -932,9 +956,30 @@ def add_note(slice_dir: Path | str, eid: str, by: str, text: str,
     note = {"by": who, "date": day, "text": lines}
     if relabel:
         note["relabel"] = relabel
+    if clears is not None:
+        if clears not in CLEARABLE:
+            raise ReportError(f"a note clears an entry for {' or '.join(CLEARABLE)}, "
+                              f"not {clears!r}")
+        note["clears"] = clears
     with _writing(slice_dir) as store:
-        _find(store, eid)["notes"].append(note)
+        entry = _find(store, eid)
+        if clears:
+            _check_clears(entry, clears, slice_dir)
+        entry["notes"].append(note)
     return _note_text(note)
+
+
+def _check_clears(entry: dict, clears: str, slice_dir: Path | str) -> None:
+    """Refuse to clear an entry that holds nothing up before `clears`: a
+    struck one, or one not owed before it."""
+    if entry.get("strike"):
+        raise ReportError(f"{entry['id']} is struck, so it holds nothing up — a note "
+                          "without --clears adds to it")
+    if not _owing(slice_dir, clears)(entry):
+        what = ("not due before it, nor a fix in a sensitive area of a repository the "
+                "slice touched" if clears == "push" else "not due before it")
+        raise ReportError(f"{entry['id']} is not owed before the {clears} ({what}), so "
+                          "there is nothing to clear — write the note without --clears")
 
 
 def _spans(old: str, text: str) -> list[tuple[int, int]]:
@@ -958,8 +1003,9 @@ def replace_note(slice_dir: Path | str, eid: str, by: str, text: str, passage: s
     place, its writer and its date, and becomes a history note that says who
     replaced it, over its old text; the new note stands last, where it was
     written. Only a note someone wrote is replaced: a history note and a
-    relabel's are the tool's own record. Refused where no such note holds
-    the passage or several do, and where the note says that already."""
+    relabel's are the tool's own record. A clearing note replaced clears
+    nothing any more. Refused where no such note holds the passage or
+    several do, and where the note says that already."""
     lines = _lines(text.strip())
     if not lines:
         raise ReportError("a note needs text")
@@ -985,9 +1031,10 @@ def replace_note(slice_dir: Path | str, eid: str, by: str, text: str, passage: s
         if (old["by"], old["text"]) == (who, lines):
             raise ReportError(f"note changes nothing on {entry['id']}: that note says so "
                               "already")
-        old["text"] = [f"note replaced by {who}, {day} — was: {old['text'][0]}",
-                       *old["text"][1:]]
+        was = _note_lines(old)
+        old["text"] = [f"note replaced by {who}, {day} — was: {was[0]}", *was[1:]]
         old["history"] = "note"
+        old.pop("clears", None)
         note = {"by": who, "date": day, "text": lines}
         entry["notes"].append(note)
     return _note_text(note)
@@ -1594,11 +1641,11 @@ def _wrap_up_did(before: dict, after: dict) -> tuple[list[str], list[list[str]],
         if note.get("relabel"):
             did.append(f"relabelled it ({_changes_text(note['relabel'])})")
         elif not note.get("history") and note.get("text"):
-            did.append("added a note")
+            did.append(f"cleared it for the {note['clears']}" if note.get("clears")
+                       else "added a note")
             words.append(list(note["text"]))
-    if any(after.get(k) != before.get(k)
-           for k in ("headline", "body", "consequence", "evidence", "author")):
-        did.append("amended it")
+        elif note.get("history") == "amend" and "amended it" not in did:
+            did.append("amended it")
     if after.get("restated") and after.get("restated") != before.get("restated"):
         did.append("restated it")
     if not marked and after.get("proposal") \
@@ -1609,8 +1656,9 @@ def _wrap_up_did(before: dict, after: dict) -> tuple[list[str], list[list[str]],
 
 def wrap_up_dropped(slice_dir: Path | str, ids: list[str], left: dict, reason: str,
                     branch: str | None = None, date: str | None = None) -> list[str]:
-    """Note on each entry in `ids` — those the wrap-up was given — that it
-    was left out of the landing: what it did there, read off `left`, the
+    """Note on each entry in `ids` — those the wrap-up was given — and on
+    every other entry it changed, since it reconciles the whole report, that
+    it was left out of the landing: what it did there, read off `left`, the
     store as it left it, against the store now, taken back to where it
     stood before it; why it was left out (`reason`); and, where it fixed
     the entry in a commit, that the commit stays on `branch`, unmerged.
@@ -1627,11 +1675,14 @@ def wrap_up_dropped(slice_dir: Path | str, ids: list[str], left: dict, reason: s
     day = _date(date)
     noted: list[str] = []
     with _writing(slice_dir) as store:
-        for eid in ids:
-            entry = next((e for e in store["entries"] if e["id"] == eid), None)
+        by_id = {e["id"]: e for e in store["entries"]}
+        for eid in dict.fromkeys([*ids, *by_id]):
+            entry = by_id.get(eid)
             if entry is None or eid not in after:
                 continue
             did, words, committed = _wrap_up_did(entry, after[eid])
+            if not did and eid not in ids:
+                continue
             if did:
                 kept = ("What it committed stays on "
                         f"`{branch}`, unmerged, and the entry" if committed and branch
@@ -3191,64 +3242,136 @@ def report_section(key: str) -> str:
             "closed": "Closed", "record": "Record"}[head]
 
 
-# What the slice's push must not carry, and what its test phase would fail
-# as worded. The report is worked after the doc phase, the push comes before
-# that, the test phase checks every criterion as worded, and nothing reads the
-# report between them — so these pick the entries whose author said they are
-# due before the push or the test phase (`--due`), and those whose labels say
-# a push would expose them
-# (DHCPApp slice 001's B3: production addresses in a public repo's tests;
-# AnsibleSpecs slice 058's P3: V15 worded against ruling D2).
+# -- what is owed before the push and before the test phase ----------------------
+
+# What the slice's push must not carry, and what its test phase would fail as
+# worded or could not run without. No agent works the report between the
+# wrap-up and either, so these pick the entries whose author said they are due
+# before it (`--due`: DHCPApp slice 001's B3, production addresses in a public
+# repo's tests; AnsibleSpecs slice 058's P3, V15 worded against ruling D2) and,
+# for the push, those in a sensitive area: secrets, stored data, a wire
+# contract. `severe` alone is no ground: it says how bad the problem is, not
+# that the push carries it.
 _CRITERION_RE = re.compile(r"\bV(\d+)\b")
 
 
-def owed_before_push(slice_dir: Path | str) -> list[tuple[dict, list[str]]]:
-    """(entry, the reasons) for every live entry that may describe what the
-    slice's push must not carry, in id order: one due before the push,
-    whatever its kind, and one whose impact is `severe` — what a push
-    exposes is, by the labels — unless it is an improvement or its fix lives
-    in a repository the slice did not touch. Reads the store, never writes
-    it."""
-    store = _read_store(slice_dir)
-    touched = touched_repos(slice_dir)
-    out = []
-    for entry in store["entries"]:
-        if entry.get("strike"):
-            continue
-        reasons = []
-        lab = effective_labels(entry) or {}
-        if (entry.get("kind") != "improvement" and lab.get("impact") == "severe"
-                and _elsewhere(lab, touched) in (None, "unknown")):
-            reasons.append("impact severe")
-        if entry.get("due") == "push":
-            reasons.append("due before the push")
-        if reasons:
-            out.append((entry, reasons))
-    return sorted(out, key=lambda item: _id_key(item[0]))
+def standing_clear(entry: dict, before: str) -> dict | None:
+    """The note that clears the entry for the push, or for the test phase
+    (`before`, one of CLEARABLE): the last one, unless the entry was amended
+    since, as what it cleared is then not what the entry says. None without
+    one; a note replaced is history and clears nothing."""
+    for note in reversed(entry.get("notes") or []):
+        if note.get("history") == "amend":
+            return None
+        if note.get("clears") == before and not note.get("history"):
+            return note
+    return None
 
 
-def owed_before_test(slice_dir: Path | str) -> list[tuple[dict, list[str]]]:
-    """(entry, what it names) for every live entry due before the test
-    phase, in id order: the criteria of the slice's verification.json its
-    headline, body or proposal names, as verification.json spells them, in
-    number order (`V1` names V01) — or, naming none, that it is due. Reads
-    the store, never writes it."""
-    store = _read_store(slice_dir)
+def _push_reasons(entry: dict, repos: set[str] | None) -> list[str]:
+    """Why an entry is owed before the push: it is due before it, whatever
+    its kind; its area is sensitive, unless it is an improvement or its fix
+    lives in a repository the slice did not touch (`repos`, those it did)."""
+    lab = effective_labels(entry) or {}
+    reasons = ["due before the push"] if entry.get("due") == "push" else []
+    if (entry.get("kind") != "improvement" and lab.get("area") == "sensitive"
+            and _elsewhere(lab, repos) in (None, "unknown")):
+        reasons.append("its area is sensitive")
+    return reasons
+
+
+def _test_reasons(entry: dict, criteria: dict[int, str]) -> list[str]:
+    """What an entry due before the test phase names: the criteria in its
+    headline, body or proposal, as verification.json spells them (`criteria`,
+    by number), in number order (`V1` names V01) — or, naming none, that it
+    is due."""
+    if entry.get("due") != "test":
+        return []
+    texts = [_collapse(entry.get("headline")), _collapse(entry.get("proposal")),
+             *(entry.get("body") or [])]
+    named = {int(n) for text in texts for n in _CRITERION_RE.findall(text)}
+    return ([criteria[n] for n in sorted(named & criteria.keys())]
+            or ["due before the test phase"])
+
+
+def _owing(slice_dir: Path | str, before: str) -> Callable[[dict], list[str]]:
+    """What gives the reasons an entry is owed before `before`, one of
+    CLEARABLE, whatever struck or cleared it; none where it is not owed."""
+    if before == "push":
+        repos = touched_repos(slice_dir)
+        return lambda entry: _push_reasons(entry, repos)
     criteria: dict[int, str] = {}
     for vid in _verification(slice_dir):
         m = re.fullmatch(r"V(\d+)", str(vid))
         if m:
             criteria.setdefault(int(m.group(1)), str(vid))
+    return lambda entry: _test_reasons(entry, criteria)
+
+
+# Whether a commit since the note touched a file the entry names (`names_file`):
+# the caller's to answer, since the store has no git.
+Touched = Callable[[dict, dict], bool]
+
+
+def _owed(slice_dir: Path | str, before: str,
+          touched: Touched | None) -> list[tuple[dict, list[str]]]:
+    """(entry, the reasons) for every live entry owed before `before`
+    (`_owing`), in id order, but one a standing note clears — unless
+    `touched(entry, note)` is given and says the code moved under that note.
+    Reads the store, never writes it."""
+    reasons_of = _owing(slice_dir, before)
     out = []
-    for entry in store["entries"]:
-        if entry.get("strike") or entry.get("due") != "test":
+    for entry in _read_store(slice_dir)["entries"]:
+        reasons = [] if entry.get("strike") else reasons_of(entry)
+        if not reasons:
             continue
-        texts = [_collapse(entry.get("headline")), _collapse(entry.get("proposal")),
-                 *(entry.get("body") or [])]
-        named = {int(n) for text in texts for n in _CRITERION_RE.findall(text)}
-        held = sorted(named & criteria.keys())
-        out.append((entry, [criteria[n] for n in held] or ["due before the test phase"]))
+        note = standing_clear(entry, before)
+        if note is None or (touched is not None and touched(entry, note)):
+            out.append((entry, reasons))
     return sorted(out, key=lambda item: _id_key(item[0]))
+
+
+def owed_before_push(slice_dir: Path | str, touched: Touched | None = None
+                     ) -> list[tuple[dict, list[str]]]:
+    """What may describe something the slice's push must not carry
+    (`_push_reasons`, `_owed`)."""
+    return _owed(slice_dir, "push", touched)
+
+
+def owed_before_test(slice_dir: Path | str, touched: Touched | None = None
+                     ) -> list[tuple[dict, list[str]]]:
+    """What the test phase would fail as worded, or could not run without:
+    the entries that say a criterion is worded wrong, and the actions, its
+    preconditions (`_test_reasons`, `_owed`)."""
+    return _owed(slice_dir, "test", touched)
+
+
+def names_file(entry: dict, path: str, repo: str) -> bool:
+    """Whether the entry's text names the repo-relative `path` of `repo`, its
+    folder's name, as a file: by
+    its name where that has an extension, by the end of its path (`app/foo.py`
+    for `src/app/foo.py`), or by a longer path that holds the repo
+    (`Repo/src/app/foo.py`, an absolute one). Whatever stands round the name
+    — a line number, punctuation, backticks — is no part of it, and a
+    directory names no file in it. The text is the author's and the
+    restatement's, never a note's: a clearing note names files to say why
+    they hold nothing up."""
+    parts = [part for part in path.split("/") if part not in ("", ".")]
+    if not parts:
+        return False
+    tails = ["/".join(parts[i:]) for i in range(len(parts))]
+    # Whole names only: `foo.py` is not in `barfoo.py`, `other/foo.py`,
+    # `foo.pyi`, `foo.py.bak` or `foo.py/`.
+    spelled = [rf"(?<![\w./~+-])(?:\./)?{re.escape(tail)}" for tail in tails
+               if "/" in tail or re.search(r"\.\w", tail)]
+    spelled.append(rf"(?<![\w.-]){re.escape(repo)}/{re.escape(tails[0])}")
+    pattern = re.compile(rf"(?:{'|'.join(spelled)})(?![\w/]|[.-]\w)")
+    told = entry.get("restated") or {}
+    texts = [entry.get("proposal")]
+    for said in (entry, told):
+        texts += [said.get("headline"), *(said.get("body") or []),
+                  said.get("consequence"), _provenance(said)]
+    return any(pattern.search(text) for text in texts if text)
 
 
 # -- worklist ----------------------------------------------------------------
@@ -3309,10 +3432,53 @@ def worklist(slice_dir: Path | str) -> list[tuple[dict, str]]:
     return out
 
 
-def worklist_view(slice_dir: Path | str) -> str:
+def _owed_block(what: str, do: str, rows: list[tuple[dict, list[str]]]) -> str | None:
+    """Entries owed before the push or the test phase, a row each, under a
+    line that says what they are and what is to be done with them; None
+    without any."""
+    if not rows:
+        return None
+    out = [f"{_plural(len(rows), 'entry', 'entries')} owed before {what} — {do}"]
+    out += [f"{entry['id']} — {_headline_with_grade(entry)} ({'; '.join(reasons)})"
+            for entry, reasons in rows]
+    return "\n".join(out)
+
+
+def _owed_blocks(slice_dir: Path | str) -> list[str]:
+    """What is owed before the push, then before the test phase: the entries
+    that say a criterion is worded wrong apart from the actions, which are
+    the operator's to do and are read alone."""
+    wording, preconditions = [], []
+    for entry, names in owed_before_test(slice_dir):
+        said = [", ".join(names)]
+        if entry.get("kind") != "action":
+            wording.append((entry, said))
+            continue
+        if entry.get("check"):
+            said.append(f"check: {entry['check']}")
+        preconditions.append((entry, said))
+    blocks = (
+        _owed_block("the push", "for each, fix what the push would carry and strike the "
+                    "entry, naming the commit that fixed it, or say why the push does not "
+                    "carry it with `note --clears push`; one with neither holds the "
+                    "delivery", owed_before_push(slice_dir)),
+        _owed_block("the test: a criterion worded wrong", "for each, reword the criterion "
+                    "to what the plan and its rulings require, no further, and strike the "
+                    "entry, naming the commit, or say why the wording stands with `note "
+                    "--clears test`; one with neither holds the delivery", wording),
+        _owed_block("the test: a precondition, the operator's to set up", "for each, read "
+                    "whether it holds, changing nothing, and where it does, say what you "
+                    "read with `note --clears test`; one without that note holds the "
+                    "delivery", preconditions))
+    return [block for block in blocks if block]
+
+
+def _worklist_items(slice_dir: Path | str) -> str | None:
+    """`worklist`, an entry each under a line that counts them; None without
+    any."""
     items = worklist(slice_dir)
     if not items:
-        return "nothing waits for the wrap-up"
+        return None
     verb = "waits" if len(items) == 1 else "wait"
     out = [f"{_plural(len(items), 'entry', 'entries')} {verb} for the wrap-up"]
     for entry, asked in items:
@@ -3326,6 +3492,14 @@ def worklist_view(slice_dir: Path | str) -> str:
         if entry.get("proposal"):
             out.append(f"    Proposal: {entry['proposal']}")
     return "\n".join(out)
+
+
+def worklist_view(slice_dir: Path | str) -> str:
+    """The wrap-up's work: what waits for it (`worklist`), then what is owed
+    before the push and before the test phase. An entry in both owes both:
+    its mark, and its fix or its clearing note."""
+    blocks = [_worklist_items(slice_dir), *_owed_blocks(slice_dir)]
+    return "\n\n".join(block for block in blocks if block) or "nothing waits for the wrap-up"
 
 
 # -- counts ------------------------------------------------------------------
@@ -3449,8 +3623,16 @@ def _triage_words(entry: dict) -> str | None:
     return " · ".join(words)
 
 
+def _note_lines(note: dict) -> list[str]:
+    """A note's text as it is shown: a clearing note opens with what it
+    clears."""
+    if not note.get("clears"):
+        return note["text"]
+    return [f"clears it for the {note['clears']}: {note['text'][0]}", *note["text"][1:]]
+
+
 def _note_text(note: dict) -> str:
-    return f"{note['by']}, {note['date']} — " + "\n".join(note["text"])
+    return f"{note['by']}, {note['date']} — " + "\n".join(_note_lines(note))
 
 
 def _wrap_up_lines(mark: dict) -> list[str]:
@@ -3664,7 +3846,7 @@ def _trail(entry: dict) -> list[str]:
         mark = entry["wrap_up"]
         notes.append({"by": mark["by"], "date": mark["date"], "text": _wrap_up_lines(mark)})
     for note in notes:
-        paras.append(f"**{note['by']}, {note['date']}.** " + _prose(note["text"]))
+        paras.append(f"**{note['by']}, {note['date']}.** " + _prose(_note_lines(note)))
     return [p for p in paras if p.strip()]
 
 
@@ -4651,6 +4833,11 @@ def build_parser() -> tuple[argparse.ArgumentParser,
     form.add_argument("--left", action="store_true",
                       help="the wrap-up: you looked at the entry and changed nothing — "
                            "the note says why, and is the entry's mark")
+    p.add_argument("--clears", choices=CLEARABLE, type=_label_value,
+                   help="the wrap-up, or the session carrying out the operator's answer: "
+                        "the entry holds the push, or the test phase, up no longer, for "
+                        "the reason the note gives — a note of its own, without "
+                        "--replaces or --left")
     p.add_argument("--date", help="YYYY-MM-DD; today when omitted")
 
     p = verb("strike", "strike one entry, or replace its strike; prints its heading",
@@ -4740,7 +4927,8 @@ def build_parser() -> tuple[argparse.ArgumentParser,
     p.add_argument("--date", help="YYYY-MM-DD, the date the fold's first line "
                                   "carries; today when omitted")
 
-    p = verb("worklist", "what waits for the wrap-up, with what is asked of each")
+    p = verb("worklist", "what waits for the wrap-up, with what is asked of each, and "
+                         "what is owed before the push and before the test phase")
     p.add_argument("--fixes", action="store_true",
                    help="what the fixes pass takes instead: every entry marked fix now "
                         "whose ruling is not carried out, with the ruled change")
@@ -5065,6 +5253,22 @@ def _replace_citations(entry: dict, fields: dict) -> list[str]:
     return found
 
 
+def _note_cli(slice_dir: Path, args) -> str:
+    text = _refuse_citations("the note", _stdin_or(args.text))
+    if args.clears and (args.left or args.replaces is not None):
+        raise ReportError(
+            "--clears is a note of its own: write it without --left or --replaces. An "
+            "entry on the work list still gets its mark, in a call beside this one; a "
+            "clearing note already there needs no replacing, since the last one counts")
+    if args.left:
+        return leave_entry(slice_dir, args.id, args.by, text, date=args.date)
+    if args.replaces is not None:
+        replace_note(slice_dir, args.id, args.by, text, args.replaces, date=args.date)
+        return f"{args.id} noted, the note before it kept as history"
+    add_note(slice_dir, args.id, args.by, text, date=args.date, clears=args.clears)
+    return f"{args.id} noted" + (f", cleared for the {args.clears}" if args.clears else "")
+
+
 def _amend_cli(slice_dir: Path, args) -> str:
     body = None if args.body is None else _stdin_or(args.body)
     note = _stdin_or(args.note)
@@ -5137,16 +5341,7 @@ def main(argv=None) -> int:
         elif command == "list":
             print(list_view(slice_dir))
         elif command == "note":
-            text = _refuse_citations("the note", _stdin_or(args.text))
-            if args.left:
-                print(leave_entry(slice_dir, args.id, args.by, text, date=args.date))
-            elif args.replaces is not None:
-                replace_note(slice_dir, args.id, args.by, text, args.replaces,
-                             date=args.date)
-                print(f"{args.id} noted, the note before it kept as history")
-            else:
-                add_note(slice_dir, args.id, args.by, text, date=args.date)
-                print(f"{args.id} noted")
+            print(_note_cli(slice_dir, args))
         elif command == "strike":
             print(strike_entry(slice_dir, args.id, args.reason, by=args.by,
                                commit=args.commit, date=args.date))

@@ -1,0 +1,942 @@
+"""Tests for owed — the driver's hold on the close-out entries a slice owes
+before its push or its test phase, over the scripted loop of
+test_run_loop.py: no session and no suite runs. Where a clearing note is held
+against what the code did since, the repositories are real ones.
+
+Stdlib only; runs standalone and under pytest.
+
+Run: `python3 ${CLAUDE_PLUGIN_ROOT}/tools/test_owed.py` or via pytest.
+"""
+
+import ast
+import contextlib
+import io
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+TOOLS = Path(__file__).resolve().parent
+if str(TOOLS) not in sys.path:
+    sys.path.insert(0, str(TOOLS))
+
+import asks  # noqa: E402
+import close_out  # noqa: E402
+import owed  # noqa: E402
+import test_run_loop as t  # noqa: E402
+
+V = t.V
+CODE = [V["exec_done"], V["review_signoff"]]
+WRAP_DONE = {"outcome": "done", "summary": "reconciled", "fixed": [],
+             "commits": []}
+OPTIONS = ["Fix it first", "Go on", "Stop the slice"]
+HEADLINE = "Production addresses stand in a public repository's tests"
+
+
+# -- the report, and what is written on it -------------------------------------
+
+def enter(slice_dir, kind="defect", headline=HEADLINE, body="`src/app.py` "
+          "holds two addresses of production.", area="plain", **kw):
+    """An entry in the report, made where it is not there yet: its id."""
+    close_out.init_report(slice_dir)
+    kw.setdefault("consequence", "a stranger reads where production is")
+    kw.setdefault("provenance", "read — code-writer")
+    kw.setdefault("by", "code-writer")
+    return close_out.append_entry(
+        slice_dir, kind, headline, body,
+        labels={"trigger": "ordinary-condition", "impact": "broken",
+                "signal": "silent", "fix": "design", "area": area,
+                "repo": "repo"}, **kw)
+
+
+def enters(**kw):
+    """A step's effect: the session enters it."""
+    return lambda loop: enter(loop.slice_dir, **kw)
+
+
+def clear(slice_dir, eid, text="On origin since May.", before="push",
+          by="wrap-up"):
+    close_out.add_note(slice_dir, eid, by, text, clears=before)
+
+
+def clears(eid, *args, **kw):
+    """A step's effect: the session writes a clearing note."""
+    return lambda loop: clear(loop.slice_dir, eid, *args, **kw)
+
+
+def entry(slice_dir, eid):
+    store = json.loads((slice_dir / "close-out.json").read_text())
+    return next(e for e in store["entries"] if e["id"] == eid)
+
+
+def criteria(slice_dir, **worded):
+    (slice_dir / "verification.json").write_text(json.dumps({"items": [
+        {"id": vid, "area": "core", "description": text, "verdict": "pass",
+         "rationale": "Shown.", "evidence": ["src/app.py: `ok = True`"]}
+        for vid, text in worded.items()]}))
+
+
+# -- a run, and the stop --------------------------------------------------------
+
+def ran(loop):
+    """The run to its end, its announcements kept off the suite's output."""
+    with contextlib.redirect_stdout(io.StringIO()), \
+            contextlib.redirect_stderr(io.StringIO()):
+        return t.run_to_exit(loop)
+
+
+def roles(loop):
+    return [role for role, *_ in loop.spawned]
+
+
+def scripted(slice_dir, repo, wrap=None, doc=None, tested=False, cls=None,
+             verdict=WRAP_DONE, **kw):
+    """The run up to its hold, and past it where `tested`: what the wrap-up
+    and the doc-writer do is `wrap` and `doc`. A session after the script is
+    spent fails the test, so a run that is held has dispatched nothing."""
+    return (cls or t.ScriptedLoop)(
+        slice_dir, [*CODE, (*V["doc_done"], *([doc] if doc else [])),
+                    *([V["test_clean"]] if tested else [])],
+        repo_root=repo, wrap_ups=[(verdict, *([wrap] if wrap else []))], **kw)
+
+
+def resumed(slice_dir, repo, script):
+    return t.ScriptedLoop(slice_dir, script, repo_root=repo, resume=True)
+
+
+def stop(loop):
+    """The run, stopped by the hold: what it says, `bailout.json`."""
+    assert ran(loop) == 4
+    bail = json.loads((loop.slice_dir / "bailout.json").read_text())
+    assert (bail["reason"], bail["question"], bail["phase"]) == (
+        "owed_hold", True, None)
+    assert t.load_state(loop.slice_dir)["run_phase"] == "delivery"
+    return bail
+
+
+def documents(slice_dir):
+    return sorted((slice_dir / "asks").glob("*.md"))
+
+
+def put(loop):
+    """The stop's asks by id, as its document's store holds them."""
+    bail = stop(loop)
+    document = Path(bail["document"])
+    store = asks.load(asks.store_of(document))
+    assert list(asks.read_back(document.read_text())) == [
+        ask["id"] for ask in store["entries"]]
+    return {ask["id"]: ask for ask in store["entries"]}
+
+
+def one(loop):
+    """The stop's single ask, and the line of the bail's details on it."""
+    [ask] = put(loop).values()
+    details = json.loads((loop.slice_dir / "bailout.json").read_text())[
+        "details"]
+    head, _, line = details.partition("\n")
+    assert head == ("1 close-out entry is owed before the slice goes out, "
+                    "neither fixed nor cleared:")
+    assert line.startswith(f"- {ask['id']} — ")
+    return ask, line
+
+
+def labels(ask):
+    return [option["label"] for option in ask["options"]]
+
+
+# -- a real repository ----------------------------------------------------------
+
+@contextlib.contextmanager
+def real():
+    """A slice over real git: the code repo with src/app.py, which B1 names,
+    and src/other.py, which it does not, and the specs."""
+    with tempfile.TemporaryDirectory() as tmp, t.plain_git():
+        slice_dir, repo = t.make_slice(tmp, config=t.rc(push=False))
+        (repo / "src").mkdir()
+        for name in ("app", "other"):
+            (repo / "src" / f"{name}.py").write_text(f"{name} = 1\n")
+        specs = slice_dir.parent.parent
+        (specs / ".git").rmdir()
+        for where in (specs, repo):
+            t.sh(where, "init", "-q", "-b", "main")
+            t.sh(where, "add", "-A")
+            t.sh(where, "commit", "-qm", "init")
+        enter(slice_dir, area="sensitive")
+        yield slice_dir, repo
+
+
+def commit(repo, path, text):
+    (repo / path).write_text(text)
+    t.sh(repo, "add", path)
+    t.sh(repo, "commit", "-qm", f"touch {path}")
+
+
+def commits(path, text="x = 2\n"):
+    """A step's effect: a commit to the code repo's `path`."""
+    return lambda loop: commit(loop.repo_root, path, text)
+
+
+def also(*steps):
+    def effect(loop):
+        for step in steps:
+            step(loop)
+    return effect
+
+
+def at_hold(slice_dir, repo, **state):
+    """A loop over real git that stands where the wrap-up is over."""
+    loop = t.RealGitLoop(slice_dir, [], repo_root=repo)
+    loop.state.update({"bases": {str(repo): "main"}, "phases": {},
+                       "wrap_up": {"outcome": "landed", "store": "s",
+                                   "entries": ["B1"]}, **state})
+    return loop
+
+
+def held(loop):
+    """The entries `owed.hold` stops on, none where it passes."""
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            owed.hold(loop)
+    except owed.Bailout as bail:
+        assert bail.reason == "owed_hold", bail.details
+        return [ask["id"] for ask in bail.asks]
+    return []
+
+
+# -- what holds, and what does not ---------------------------------------------
+
+def test_an_entry_owed_before_the_push_stops_the_run_before_anything_goes_out():
+    """One due before it and one in a sensitive area alike, where the test
+    phase pushes under a lease and where the driver itself does."""
+    for config in (t.rc(devlock=True), t.rc(test=False)):
+        for kw in ({"due": "push"}, {"area": "sensitive"}):
+            with tempfile.TemporaryDirectory() as tmp:
+                slice_dir, repo = t.make_slice(tmp, config=config)
+                (slice_dir.parent.parent / "scripts").mkdir()
+                eid = enter(slice_dir, **kw)
+                r = scripted(slice_dir, repo)
+                bail = stop(r)
+                assert roles(r) == ["code-writer", "code-reviewer",
+                                    "doc-writer"]
+                assert not [c for _, c in r.fake_git.calls if "push" in c]
+                log = (slice_dir / "log.txt").read_text()
+                assert "devlock ACQUIRED" not in log
+                assert f"[hold] nothing goes out yet: {eid} owed" in log
+                assert bail["attach"] == ["close-out-record.md"]
+                assert (slice_dir / "close-out-record.md").exists()
+
+
+def test_a_struck_entry_and_a_cleared_one_hold_nothing():
+    """Nor does a severe one that is neither due nor in a sensitive area."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = t.make_slice(tmp)
+        due = enter(slice_dir, due="push")
+        area = enter(slice_dir, area="sensitive")
+        wording = enter(slice_dir, due="test")
+        enter(slice_dir, severity="major")
+        r = scripted(slice_dir, repo, tested=True, wrap=also(
+            lambda loop: close_out.strike_entry(
+                slice_dir, due, "fixed", by="wrap-up", commit="w1"),
+            clears(area), clears(wording, before="test")))
+        assert ran(r) == 0
+        assert roles(r)[-1] == "test-agent"
+        assert not (slice_dir / "asks").exists()
+
+
+def test_a_note_clears_the_step_it_names_and_no_other():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = t.make_slice(tmp)
+        eid = enter(slice_dir, area="sensitive", due="test")
+        ask, line = one(scripted(slice_dir, repo, wrap=clears(eid)))
+        assert ask["headline"].startswith("Reword a criterion")
+        assert "it is marked due before the test phase; " in line
+        assert "sensitive" not in line
+
+
+def test_what_is_owed_before_the_push_is_asked_first():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = t.make_slice(tmp)
+        action = enter(slice_dir, "action", due="test", check="manual")
+        first = enter(slice_dir, due="test")
+        second = enter(slice_dir, due="push")
+        r = scripted(slice_dir, repo)
+        assert list(put(r)) == [second, action, first]
+        document = documents(slice_dir)[0].read_text()
+        assert 'title: "Slice 074: what it owes before its push"' in document
+        assert "summary: Slice 074's run waits on 3 asks" in document
+        assert "3 close-out entries are owed before the slice goes out" in \
+            (slice_dir / "bailout.json").read_text()
+
+
+def test_every_push_is_held_and_the_record_goes_with_the_question():
+    """A finding of the test phase became a phase, and an entry with it. No
+    step rendered the report until then: the wrap-up had nothing to do, and
+    the project writes no docs."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = t.make_slice(tmp, config=t.rc(doc=False))
+        r = t.ScriptedLoop(slice_dir, [
+            *CODE, ("test-agent", {"outcome": "findings", "summary": "one"},
+                    also(t.append_phase("2", "The finding"),
+                         enters(due="push"))), *CODE], repo_root=repo)
+        bail = stop(r)
+        assert roles(r) == ["code-writer", "code-reviewer", "test-agent",
+                            "code-writer", "code-reviewer"]
+        assert bail["attach"] == ["close-out-record.md"]
+        assert HEADLINE in (slice_dir / "close-out-record.md").read_text()
+
+
+# -- what became of it, as the ask says it -------------------------------------
+
+def told(wrap=None, doc=None, verdict=WRAP_DONE, plant=True, **kw):
+    """A run held on one entry: the ask, and the line of the details."""
+    kw = {"due": "push", **kw}
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = t.make_slice(tmp)
+        if plant:
+            enter(slice_dir, **kw)
+        ask, line = one(scripted(slice_dir, repo, wrap=wrap, doc=doc,
+                                 verdict=verdict))
+        assert (slice_dir / "close-out-record.md").exists()
+        return ask, line
+
+
+def writes(text, **kw):
+    """A step's effect: a plain note on B1, by the wrap-up."""
+    return lambda loop: close_out.add_note(loop.slice_dir, "B1", "wrap-up",
+                                           text, **kw)
+
+
+def test_a_wrap_up_that_did_nothing_with_it_is_said():
+    ask, line = told()
+    assert ("\n\nThe push waits on it: it is marked due before the push. The "
+            "wrap-up neither fixed it nor noted why it holds nothing up.\n\n"
+            ) in ask["body"]
+    assert line == (
+        f"- B1 — {HEADLINE}: it is marked due before the push; the wrap-up "
+        "neither fixed it nor noted why it holds nothing up")
+
+
+def test_a_plain_note_in_place_of_a_clearing_one_is_quoted():
+    """The wrap-up says there why it settled nothing (wrap-up.md), so it is
+    what the operator rules from. Its marks meet none of the ask's."""
+    said = ('The push carries it: "10.1.0.4" is in the first commit.\n\n'
+            "# A later commit takes nothing out\n```")
+    ask, line = told(writes(said))
+    assert (
+        "neither fixed it nor noted why it holds nothing up. It said:\n\n"
+        '> The push carries it: "10.1.0.4" is in the first commit.\n'
+        ">\n> # A later commit takes nothing out\n> ```\n\n`src/app.py` holds"
+    ) in ask["body"]
+    assert line.endswith("nor noted why it holds nothing up"), \
+        "the details quote nothing"
+    # its last plain note, and not one of the tool's or of another writer
+    ask, _ = told(also(
+        writes("read once"), writes("read twice"),
+        lambda loop: close_out.add_note(loop.slice_dir, "B1", "code-writer",
+                                        "mine")))
+    assert "> read twice\n" in ask["body"]
+    assert "read once" not in ask["body"] and "mine" not in ask["body"]
+
+
+def test_a_mark_in_place_of_a_clearing_note_is_said_for_what_it_is():
+    """A look that changed nothing is quoted; a card, or an edit it asks a
+    word on, is the entry's proposal, so it is not said twice."""
+    ask, _ = told(lambda loop: close_out.leave_entry(
+        loop.slice_dir, "B1", "wrap-up", "Real, and beyond my bar."))
+    assert "It said:\n\n> Real, and beyond my bar.\n" in ask["body"]
+    for mark, asked in (("card", "a card"), ("word", "your word on an edit")):
+        def wants(loop, mark=mark):
+            close_out.restate_entry(loop.slice_dir, "B1", "wrap-up",
+                                    "Take the addresses out", "Two of them.")
+            close_out.propose_entry(loop.slice_dir, "B1", "wrap-up",
+                                    "File it for the next slice.", mark=mark)
+        ask, line = told(wants)
+        assert ask["headline"] == ("Fix before the push, or push with it: "
+                                   "Take the addresses out")
+        assert (f"The wrap-up asked for {asked} in place of settling it.\n\n"
+                "Two of them.") in ask["body"]
+        assert ask["body"].count("File it for the next slice.") == 1
+        assert line.endswith(
+            f"the wrap-up asked for {asked} in place of settling it")
+
+
+def test_a_wrap_up_left_out_is_said_with_what_it_had_done():
+    """The run loop's note on the entry says both, and where its commit is."""
+    blocked = {"outcome": "blocked", "summary": "the tree is not mine."}
+    ask, line = told(verdict=blocked)
+    assert ("The push waits on it: it is marked due before the push. The "
+            "wrap-up left no mark on this entry before it was left out of "
+            "the landing: ") in ask["body"]
+    assert "; the wrap-up, which was to settle it, was left out of the " \
+        "landing: " in line and "the tree is not mine" in line
+    assert not line.endswith(".")
+    ask, _ = told(verdict=blocked, wrap=lambda loop: close_out.strike_entry(
+        loop.slice_dir, "B1", "the addresses are out", by="wrap-up",
+        commit="w1"))
+    assert "The wrap-up reached this entry and fixed it in `w1`, and was " \
+        "left out of the landing: " in ask["body"]
+    assert "In its words: the addresses are out" in ask["body"]
+    # an action is not the wrap-up's to settle, but to read
+    _, line = told(kind="action", verdict=blocked)
+    assert "; the wrap-up, which was to read whether it holds, was left " \
+        "out of the landing" in line
+
+
+def test_a_left_out_wrap_ups_reason_makes_a_sentence_however_it_is_written():
+    """Where no note of the run loop's says it: none written, a full stop at
+    its end, a line break in it. A wrap-up left out before it could read its
+    list was to settle whatever the report held then."""
+    for reason, said in (
+            (None, "was left out of the landing."),
+            (" . ", "was left out of the landing."),
+            ("it timed out.", "was left out of the landing: it timed out."),
+            ("git failed:\n fatal", "was left out of the landing: git failed: "
+                                    "fatal.")):
+        for record in ({"entries": ["B1"], "store": "s"},
+                       {"entries": [], "store": None}):
+            with tempfile.TemporaryDirectory() as tmp:
+                slice_dir, repo = t.make_slice(tmp)
+                enter(slice_dir, due="push")
+                r = scripted(slice_dir, repo)
+                r.state["wrap_up"] = {"outcome": "left_out", "reason": reason,
+                                      **record}
+                ask = owed._ask(r, entry(slice_dir, "B1"), {"push": [
+                    "due before the push"]})
+                assert ("The wrap-up, which was to settle it, "
+                        f"{said}\n\n") in ask["body"], reason
+
+
+def test_an_entry_that_came_after_the_wrap_up_is_said_to():
+    """The doc-writer's, whether the wrap-up had work or none; and one the
+    wrap-up entered itself, after its list was made."""
+    late = ("came up after the wrap-up's work list was made, so nobody has "
+            "settled it")
+    for before in (False, True):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, repo = t.make_slice(tmp)
+            if before:
+                enter(slice_dir, headline="Another", due="close")
+            r = scripted(slice_dir, repo, doc=enters(due="push"))
+            ask, line = one(r)
+            assert bool(r.wrap_up_sessions) is before
+            assert f"It {late}." in ask["body"] and line.endswith(late)
+            # the record the document carries has it, though nothing rendered
+            # the report since
+            assert HEADLINE in (slice_dir / "close-out-record.md").read_text()
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = t.make_slice(tmp)
+        enter(slice_dir, headline="Another", due="close")
+        ask, _ = one(scripted(slice_dir, repo, wrap=enters(due="push")))
+        assert late in ask["body"]
+    ask, _ = told(plant=False, doc=enters(kind="action", due="push"))
+    assert ("It came up after the wrap-up's work list was made, so nobody has "
+            "read whether it holds.") in ask["body"]
+
+
+def test_an_amendment_after_a_clearing_note_ends_it():
+    def amends(eid):
+        return lambda loop: close_out.amend_entry(
+            loop.slice_dir, eid, amended_by="doc-writer",
+            note="there are three", body="Three addresses.")
+    ask, line = told(clears("B1"), amends("B1"))
+    assert ("It was noted as holding nothing up, but amended after that. The "
+            "note said:\n\n> On origin since May.\n\nThree addresses."
+            ) in ask["body"]
+    assert line.endswith(
+        "; it was noted as holding nothing up, but amended after that")
+    ask, _ = told(clears("A1"), amends("A1"), kind="action",
+                  proposal="Set them.")
+    assert "It was noted as met, but amended after that. The note said:" \
+        in ask["body"]
+
+
+# -- the code moved under a clearing note --------------------------------------
+
+def test_a_change_to_a_file_the_entry_names_ends_its_clearing_note():
+    """By the docs that follow the wrap-up; a change to another file ends
+    nothing. The wrap-up's own commits, to that very file, end none of its
+    notes: they are in what it cleared."""
+    for path, ends in (("src/app.py", True), ("src/other.py", False)):
+        with real() as (slice_dir, repo):
+            r = scripted(
+                slice_dir, repo, cls=t.RealGitLoop, tested=not ends,
+                wrap=also(commits("src/app.py", "app = 'the wrap-up'\n"),
+                          clears("B1", "`src/app.py` holds none any more.")),
+                doc=commits(path))
+            if not ends:
+                assert ran(r) == 0
+                continue
+            ask, line = one(r)
+            assert ("It was noted as holding nothing up, but a file it names "
+                    "has changed since: `repo/src/app.py`. The note said:\n\n"
+                    "> `src/app.py` holds none any more.\n\n") in ask["body"]
+            assert line.endswith("changed since: `repo/src/app.py`")
+
+
+def test_the_stamp_is_taken_once_the_wrap_up_landed():
+    """`owed_cleared`: per entry and per step it was cleared for, the note's
+    place among the entry's notes and where each code repo's base stood."""
+    with real() as (slice_dir, repo):
+        enter(slice_dir, due="push", headline="One the wrap-up strikes")
+        r = scripted(slice_dir, repo, cls=t.RealGitLoop, tested=True,
+                     wrap=also(
+                         writes("read first"), commits("src/app.py"),
+                         clears("B1"), lambda loop: close_out.strike_entry(
+                             slice_dir, "B2", "fixed", by="wrap-up")),
+                     doc=commits("src/other.py"))
+        assert ran(r) == 0
+        assert t.load_state(slice_dir)["owed_cleared"] == {
+            "B1": {"push": {"note": 1, "bases": {
+                str(repo): t.sh(repo, "rev-parse", "main~1")}}}}
+
+
+def test_a_rename_of_the_file_ends_the_note_too():
+    with real() as (slice_dir, repo):
+        clear(slice_dir, "B1")
+        r = at_hold(slice_dir, repo)
+        owed.stamp(r)
+        t.sh(repo, "mv", "src/app.py", "src/addresses.py")
+        t.sh(repo, "commit", "-qm", "rename it")
+        assert held(r) == ["B1"]
+
+
+def test_a_rebase_onto_origin_ends_only_what_origin_touched():
+    """Every commit of the base is another one after it; what counts is the
+    tree."""
+    for path, ends in (("src/other.py", False), ("src/app.py", True)):
+        with real() as (slice_dir, repo):
+            t.sh(repo, "branch", "origins")
+            commit(repo, "src/app.py", "app = 1\n\n\nthe = 'slice'\n")
+            clear(slice_dir, "B1")
+            r = at_hold(slice_dir, repo)
+            owed.stamp(r)
+            was = t.sh(repo, "rev-parse", "main")
+            t.sh(repo, "checkout", "-q", "origins")
+            commit(repo, path, "origin = 1\n" + (repo / path).read_text())
+            t.sh(repo, "checkout", "-q", "main")
+            t.sh(repo, "rebase", "-q", "-X", "theirs", "origins")
+            assert t.sh(repo, "rev-parse", "main") != was
+            assert held(r) == (["B1"] if ends else []), path
+
+
+def test_a_repo_the_slice_came_to_later_is_held_from_before_the_slice():
+    """A phase added after the note was first seen, in another repo, whose
+    commits touch a file the entry names."""
+    with real() as (slice_dir, repo):
+        other = repo.parent / "other"
+        other.mkdir()
+        t.sh(other, "init", "-q", "-b", "main")
+        (other / "src").mkdir()
+        commit(other, "src/lib.py", "lib = 1\n")
+        start = t.sh(other, "rev-parse", "main")
+        clear(slice_dir, "B1")
+        r = at_hold(slice_dir, repo, phases={"1": {
+            "status": "merged", "landed": {
+                "root": str(repo), "base": t.sh(repo, "rev-parse", "main"),
+                "head": t.sh(repo, "rev-parse", "main")}}})
+        assert held(r) == []
+        for path, holds in (("src/lib.py", []), ("src/app.py", ["B1"])):
+            commit(other, path, "x = 2\n")
+            r.state["bases"][str(other)] = "main"
+            r.state["phases"]["2"] = {"status": "merged", "landed": {
+                "root": str(other), "base": start,
+                "head": t.sh(other, "rev-parse", "main")}}
+            assert held(r) == holds, path
+
+
+def test_a_note_written_again_clears_it_again_in_the_same_words_too():
+    """The answer to a second hold, on the same day and in the words of the
+    first: it is a note of its own, about the code as it stands now."""
+    with real() as (slice_dir, repo):
+        clear(slice_dir, "B1", "the operator: 'push it'", by="run-slice")
+        r = at_hold(slice_dir, repo)
+        assert held(r) == []
+        commit(repo, "src/app.py", "app = 2\n")
+        assert held(r) == ["B1"] and held(r) == ["B1"]
+        clear(slice_dir, "B1", "the operator: 'push it'", by="run-slice")
+        assert held(r) == []
+        assert r.state["owed_cleared"]["B1"]["push"] == {
+            "note": 1, "bases": {str(repo): t.sh(repo, "rev-parse", "main")}}
+        commit(repo, "src/app.py", "app = 3\n")
+        assert held(r) == ["B1"]
+
+
+def test_several_files_that_changed_are_a_list():
+    with real() as (slice_dir, repo):
+        eid = enter(slice_dir, due="push", body="In `src/app.py`, and in "
+                    "`src/other.py` again.")
+        clear(slice_dir, eid)
+        r = at_hold(slice_dir, repo)
+        owed.stamp(r)
+        commit(repo, "src/app.py", "app = 2\n")
+        commit(repo, "src/other.py", "other = 2\n")
+        assert owed._standing(r, entry(slice_dir, eid), "push")[0] == (
+            "it was noted as holding nothing up, but files it names have "
+            "changed since: `repo/src/app.py` and `repo/src/other.py`")
+
+
+def test_a_stamp_that_cannot_be_taken_stops_nothing():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = t.make_slice(tmp)
+        enter(slice_dir, due="push")
+        r = scripted(slice_dir, repo)
+        (slice_dir / "close-out.json").write_text("{")
+        owed.stamp(r)
+        owed.strike_met(r)
+        log = (slice_dir / "log.txt").read_text()
+        assert "the clearing notes in the close-out report were not read (" \
+            in log
+        assert "the preconditions the test phase ran on were not struck (" \
+            in log
+
+
+# -- the asks -------------------------------------------------------------------
+
+def test_what_the_push_waits_on_is_a_decision_with_its_three_courses():
+    """The recommendation opens it, with its ground, its price and what it
+    does not mend, then why the push waits; then the entry, its restatement's
+    words where it has one and its author's Consequence where that gives
+    none."""
+    def restates(loop):
+        close_out.restate_entry(loop.slice_dir, "B1", "wrap-up",
+                                "Two addresses go out", "They are in a test.")
+    ask, _ = told(restates, area="sensitive",
+                  proposal="Use the documentation range.")
+    assert (ask["kind"], labels(ask), ask["recommend"]) == (
+        "decision", OPTIONS, "Fix it first")
+    assert ask["headline"] == ("Fix before the push, or push with it: Two "
+                               "addresses go out")
+    assert ask["body"] == (
+        "I recommend fixing it before the push: what a push has sent out "
+        "cannot be taken back, and the fix is one more phase. A secret or an "
+        "address that a commit holds goes out with that commit, whatever a "
+        "later phase changes: for one, stop the slice.\n\n"
+        "The push waits on it: it is marked due before the push and its area "
+        "is sensitive. The wrap-up neither fixed it nor noted why it holds "
+        "nothing up.\n\n"
+        "They are in a test.\n\n"
+        "**Consequence:** a stranger reads where production is\n\n"
+        "**Provenance:** read — code-writer\n\n"
+        "**Proposal:** Use the documentation range.")
+
+
+def test_a_criterion_worded_wrong_is_a_decision_that_quotes_it():
+    """The text of the criterion is what is ruled on. The wrap-up leaves one
+    it finds worded right, and the slice short of, with a note that says so
+    (wrap-up.md), so the recommendation yields to that."""
+    def run(wrap=None, body="Ruling D2 has it lock."):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, repo = t.make_slice(tmp)
+            criteria(slice_dir, V03="Two writers\nnever lock.", V04="It logs.")
+            enter(slice_dir, headline="V3 contradicts D2", body=body,
+                  due="test")
+            return one(scripted(slice_dir, repo, wrap=wrap))
+    ask, line = run()
+    assert (ask["kind"], labels(ask), ask["recommend"]) == (
+        "decision", ["Reword it", "Go on", "Stop the slice"], "Reword it")
+    assert ask["headline"] == ("Reword a criterion, or check it as it is: V3 "
+                               "contradicts D2")
+    assert ask["body"].startswith(
+        "I recommend rewording it: the test phase checks each criterion as "
+        "it is worded, so as it stands, work that is right can fail it.\n\n"
+        "The wrap-up neither fixed it nor noted why it holds nothing up.\n\n"
+        "The criterion reads:\n\n> **V03.** Two writers never lock.\n\n"
+        "Ruling D2 has it lock.\n\n")
+    assert ": it says V03 is worded wrong; the wrap-up" in line
+    ask, _ = run(writes("V03 is what the plan asks, and the code locks."))
+    assert ask["body"].startswith(
+        "I recommend rewording it, unless what the wrap-up said of it shows "
+        "that the slice falls short of it: the test phase checks")
+    assert "> V03 is what the plan asks, and the code locks." in ask["body"]
+    # one the entry quotes itself is not said twice
+    ask, _ = run(body="It says two writers: \"Two writers never lock.\" and "
+                      "V04 is wrong too.")
+    assert ask["body"].count("Two writers never lock.") == 1
+    assert "The criterion reads:\n\n> **V04.** It logs.\n" in ask["body"]
+    ask, line = run(body="V04 is wrong too.")
+    assert ("The criteria read:\n\n> **V03.** Two writers never lock.\n>\n"
+            "> **V04.** It logs.\n") in ask["body"]
+    assert "it says V03 and V04 are worded wrong; " in line
+
+
+def test_a_precondition_nobody_noted_as_met_is_an_action_with_its_check():
+    """Its options too, where it asks for an answer back. It names a
+    criterion as what waits for it, never as worded wrong."""
+    options = [{"label": "Room", "line": "The one downstairs."},
+               {"label": "Garage"}]
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = t.make_slice(tmp)
+        criteria(slice_dir, V03="The last track ends.")
+        eid = enter(slice_dir, "action", "Put a player at its last track",
+                    "V03 is read on it.", due="test", check="env PLAYER",
+                    options=options, consequence="V03 cannot be read",
+                    proposal="Do it, and say which.")
+        ask, line = one(scripted(slice_dir, repo))
+    assert {k: ask[k] for k in ("id", "kind", "headline", "check", "options")
+            } == {"id": eid, "kind": "action", "check": "env PLAYER",
+                  "headline": "Put a player at its last track",
+                  "options": options}
+    assert ask["body"].startswith(
+        "Do this before the slice goes out: its test phase waits for it. The "
+        "wrap-up did not note it as met.\n\nV03 is read on it.\n\n"
+        "**Proposal:** Do it, and say which.\n\n")
+    assert line == ("- A1 — Put a player at its last track: it is marked due "
+                    "before the test phase; the wrap-up did not note it as met")
+    ask, _ = told(kind="action", due="push", wrap=lambda loop:
+                  close_out.add_note(loop.slice_dir, "A1", "wrap-up",
+                                     "PLAYER is not set."))
+    assert ("its push waits for it. The wrap-up did not note it as met. It "
+            "said:\n\n> PLAYER is not set.\n") in ask["body"]
+
+
+def test_an_entry_owed_on_both_counts_is_one_ask():
+    """Before the push and before the test phase: the push's decision, since
+    that is what cannot be taken back, which says that it settles both."""
+    ask, line = told(area="sensitive", due="test")
+    assert labels(ask) == OPTIONS
+    assert ("\n\nThe test phase waits on it too: it is marked due before the "
+            "test phase. Your answer settles both.\n\n") in ask["body"]
+    assert line.startswith(f"- B1 — {HEADLINE}: its area is sensitive; it is "
+                           "marked due before the test phase; the wrap-up ")
+    ask, _ = told(kind="action", area="sensitive", due="test")
+    assert ask["body"].startswith("Do this before the slice goes out: its "
+                                  "push and its test phase wait for it. ")
+
+
+def test_a_decisions_own_options_are_in_its_ask():
+    ask, _ = told(kind="decision", recommend="Mask", options=[
+        {"label": "Mask", "line": "It is masked."}, {"label": "Drop"}])
+    assert labels(ask) == OPTIONS
+    assert ("**Its own options:**\n\n- **Mask** (recommended): It is masked."
+            "\n- **Drop**") in ask["body"]
+
+
+def test_every_ask_renders_as_the_kind_it_was_given():
+    """`_append_ask` puts an ask whose fields are refused as a bare question,
+    and one whose body is refused not at all, and the document with it: a
+    long headline, a heading, a block and a fence left open in a body, a tag
+    and quotes, on an entry and in what the wrap-up wrote."""
+    bodies = {
+        "a heading": "Read this.\n\n# Heading\n## Another\ntext",
+        "a block": "It said:\n```decision id=D9\nproposal: no\n```\n# After",
+        "an open fence": "It printed:\n~~~\n# not closed <b>",
+        "quotes": 'It says "a \\"b\\" c" and <script>.'}
+    long = " ".join(["An address of production stands in the tests"] * 12)
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = t.make_slice(tmp)
+        for body in bodies.values():
+            enter(slice_dir, headline=long, body=body, due="push",
+                  proposal="Take it out.")
+            enter(slice_dir, headline=long, body=body, due="test")
+            enter(slice_dir, "action", long, body, due="test", check="manual")
+        ids = [e["id"] for e in json.loads(
+            (slice_dir / "close-out.json").read_text())["entries"]]
+
+        def wrap(loop):
+            for eid, body in zip(ids, [*bodies.values()] * 3, strict=True):
+                close_out.add_note(slice_dir, eid, "wrap-up", body)
+        r = scripted(slice_dir, repo, wrap=wrap)
+        asked = put(r)
+        assert sorted(asked) == sorted(ids)
+        for eid, ask in asked.items():
+            action = eid.startswith("A")
+            assert ask["kind"] == ("action" if action else "decision"), eid
+            assert ("check" if action else "recommend") in ask
+            assert ask["headline"].endswith(long)
+        [document] = documents(slice_dir)
+        blocks = asks.read_back(document.read_text())
+        assert set(blocks) == set(ids)
+        headings = [line for line in document.read_text().splitlines()
+                    if line.startswith("## ")]
+        assert len(headings) == len(ids)
+
+
+# -- the resume -----------------------------------------------------------------
+
+def test_what_was_written_while_it_stood_stopped_lets_it_go_on():
+    """A clearing note, or a strike. The run goes into the test phase, with
+    nothing dispatched before it and no document asked again."""
+    for answer in (
+            lambda slice_dir: clear(slice_dir, "B1", "the operator: 'go'",
+                                    by="run-slice"),
+            lambda slice_dir: close_out.strike_entry(
+                slice_dir, "B1", "done", by="run-slice")):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, repo = t.make_slice(tmp)
+            enter(slice_dir, due="push")
+            stop(scripted(slice_dir, repo))
+            answer(slice_dir)
+            r = resumed(slice_dir, repo, [V["test_clean"]])
+            assert ran(r) == 0
+            assert roles(r) == ["test-agent"] and not r.wrap_up_sessions
+            assert len(documents(slice_dir)) == 1
+
+
+def test_an_entry_left_as_it_was_is_asked_again():
+    """A plain note settles nothing, whoever writes it."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = t.make_slice(tmp)
+        enter(slice_dir, due="push")
+        stop(scripted(slice_dir, repo))
+        close_out.add_note(slice_dir, "B1", "run-slice", "he said go on")
+        r = resumed(slice_dir, repo, [])
+        assert list(put(r)) == ["B1"]
+        assert len(documents(slice_dir)) == 2
+
+
+def test_a_phase_added_as_the_answer_runs_before_the_hold():
+    """Then the docs again. The phase's writer strikes the entry; left live,
+    it is asked again, and nothing went out meanwhile."""
+    def strikes(loop):
+        close_out.strike_entry(loop.slice_dir, "B1", "fixed in P2",
+                               by="code-writer", commit="c2")
+    for effect in (strikes, None):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, repo = t.make_slice(tmp)
+            enter(slice_dir, due="push")
+            stop(scripted(slice_dir, repo))
+            with open(slice_dir / "plan.md", "a") as plan:
+                plan.write("\n" + t.phase_section("2", "Take them out"))
+            r = resumed(slice_dir, repo, [
+                (*V["exec_done"], *([effect] if effect else [])),
+                V["review_signoff"], V["doc_done"],
+                *([V["test_clean"]] if effect else [])])
+            if effect:
+                assert ran(r) == 0
+            else:
+                assert list(put(r)) == ["B1"]
+            assert roles(r) == ["code-writer", "code-reviewer", "doc-writer",
+                                *(["test-agent"] if effect else [])]
+
+
+def test_an_answer_is_stamped_before_the_phase_added_with_it_runs():
+    """What that phase changes then ends the note, as any later change does."""
+    seen = []
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = t.make_slice(tmp)
+        enter(slice_dir, due="push")
+        stop(scripted(slice_dir, repo))
+        clear(slice_dir, "B1", "the operator: 'go'", by="run-slice")
+        with open(slice_dir / "plan.md", "a") as plan:
+            plan.write("\n" + t.phase_section("2", "Another thing"))
+        r = resumed(slice_dir, repo, [
+            (*V["exec_done"], lambda loop: seen.append(
+                loop.state["owed_cleared"]["B1"]["push"]["note"])),
+            V["review_signoff"], *t.TAIL])
+        assert ran(r) == 0
+        assert seen == [len(entry(slice_dir, "B1")["notes"]) - 1]
+
+
+def interrupted(slice_dir, repo, session):
+    """A run whose driver died in the test phase, with an entry owed."""
+    enter(slice_dir, due="push")
+    (slice_dir / "state.json").write_text(json.dumps(t.merged_state(
+        repo, "test", test_rounds=1, **t.green_sweep(repo), in_flight={
+            "phase": None, "role": "test-agent", "round": 1,
+            "verdict_path": str(slice_dir / "test_phase_result_r1.json"),
+            "session": session, "started_at": "t"})))
+    with open(slice_dir / "plan.md", "r+") as plan:
+        text = plan.read().replace("First phase", "First phase ✅ DONE "
+                                   "2026-07-30")
+        plan.seek(0)
+        plan.write(text)
+
+
+def test_a_reattached_test_session_passes_the_hold():
+    """What it owed was held before it started. One that never got a session
+    is dispatched afresh, and so held first."""
+    for session in ("sess-crashed", None):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, repo = t.make_slice(tmp)
+            interrupted(slice_dir, repo, session)
+            r = resumed(slice_dir, repo, [V["test_clean"]] if session else [])
+            if session:
+                assert ran(r) == 0
+                [(role, *_, reattached)] = r.spawned
+                assert (role, reattached) == ("test-agent", session)
+            else:
+                assert list(put(r)) == ["B1"]
+
+
+def test_a_report_that_cannot_be_read_stops_the_run():
+    """Nobody could say what it owes."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = t.make_slice(tmp)
+        enter(slice_dir, due="push")
+        r = scripted(slice_dir, repo, doc=lambda loop: (
+            slice_dir / "close-out.json").write_text("{"))
+        assert ran(r) == 3
+        bail = json.loads((slice_dir / "bailout.json").read_text())
+        assert (bail["reason"], bail["question"]) == ("protocol_failure",
+                                                      False)
+        assert bail["details"].startswith(
+            "the close-out report cannot be read for what the slice owes "
+            "before its push (")
+        assert roles(r)[-1] == "doc-writer"
+
+
+# -- the test phase over ---------------------------------------------------------
+
+def test_a_precondition_noted_as_met_is_struck_once_the_test_phase_ran_on_it():
+    """Not one nobody noted, which only a test session reattached past the
+    hold leaves; not a criterion's entry; and not before the test phase is
+    clean."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = t.make_slice(tmp)
+        met = enter(slice_dir, "action", "Put a player there", due="test")
+        wording = enter(slice_dir, due="test")
+        seen = []
+        r = t.ScriptedLoop(
+            slice_dir, [*CODE, V["doc_done"], (*V["test_clean"], also(
+                lambda loop: seen.append(entry(slice_dir, met)["strike"]),
+                enters(kind="action", headline="Another", due="test")))],
+            repo_root=repo, wrap_ups=[(WRAP_DONE, also(
+                clears(met, "It stands\nat its last track.", "test"),
+                clears(wording, "The plan asks for that.", "test")))])
+        assert ran(r) == 0
+        assert seen == [None]
+        strike = entry(slice_dir, met)["strike"]
+        assert (strike["reason"], strike["by"]) == (
+            "the test phase ran on it: It stands at its last track",
+            "the run loop")
+        assert not entry(slice_dir, wording)["strike"]
+        assert not entry(slice_dir, "A2")["strike"]
+        assert "[hold] A1 struck: it was met" in \
+            (slice_dir / "log.txt").read_text()
+
+
+def test_nothing_is_struck_where_no_test_phase_ran():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = t.make_slice(tmp, config=t.rc(test=False))
+        met = enter(slice_dir, "action", "Put a player there", due="test")
+        r = scripted(slice_dir, repo, wrap=clears(met, "It is.", "test"))
+        assert ran(r) == 0
+        assert not entry(slice_dir, met)["strike"]
+
+
+def test_the_module_reaches_the_driver_through_the_loop_alone():
+    """run_loop runs as `__main__`: a module that imports it raises errors its
+    own copy of the driver does not catch (loop_errors.py)."""
+    tree = ast.parse((TOOLS / "owed.py").read_text())
+    imported = {name for n in ast.walk(tree)
+                for name in ([a.name for a in n.names]
+                             if isinstance(n, ast.Import) else
+                             [n.module] if isinstance(n, ast.ImportFrom)
+                             else [])}
+    assert imported == {"pathlib", "asks", "close_out", "loop_errors"}
+
+
+if __name__ == "__main__":
+    _tests = [v for k, v in sorted(globals().items())
+              if k.startswith("test_") and callable(v)]
+    failures = 0
+    for _fn in _tests:
+        try:
+            _fn()
+            print(f"ok  {_fn.__name__}")
+        except Exception as e:  # noqa: BLE001
+            failures += 1
+            print(f"FAIL {_fn.__name__}: {e!r}")
+    print(f"\n{len(_tests) - failures} passed, {failures} failed")
+    if failures:
+        sys.exit(1)

@@ -250,8 +250,8 @@ agents read them:
 - **`test_phase.strategy`** — how a *slice* is proven once its phases are merged. If the repo has
   no such procedure, this is the moment to write one with the operator. In a repo that nothing
   builds yet, its push step says so, and says that the slice that adds the first build rewrites
-  the step in a code phase: the test phase executes this doc before the doc phase could correct
-  it (`${CLAUDE_PLUGIN_ROOT}/docs/plan-template.md`).
+  the step in a code phase, since the test phase executes this doc
+  (`${CLAUDE_PLUGIN_ROOT}/docs/plan-template.md`).
 - **`doc_phase.plan`** — the same for documentation. A repo whose docs are one README says exactly
   that; the phase then has little to do, which is a cheap answer rather than a missing one.
 - **`design_philosophy`** — the change discipline (breaking changes, tombstones, defensive
