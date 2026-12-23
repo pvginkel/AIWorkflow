@@ -325,6 +325,12 @@ point: the loops check it at theirs and exit `halted`, code 7 ([run-loop.md](run
 stopped. Present at a stage's start, the stage does not start, and the turn says so.
 The nudge after the halt lifts carries on.
 
+A loop also exits `halted` with no such file, where the account's weekly limit, or another its loop
+does not wait out, ended a session before Pilot's reading of the quota had come to a halt
+([agent-dispatch.md](agent-dispatch.md) § Account usage limits are not an agent outcome). Its
+`halted:` line names the limit and when it resets. The skill does as at any halt: it ends its turn on
+that line, diagnoses nothing, and resumes the loop at the nudge.
+
 ## Cards
 
 The tracker is spoken of in the workflow's vocabulary

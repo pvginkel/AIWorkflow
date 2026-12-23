@@ -147,8 +147,10 @@ the `document` an operator question rendered, or `null`, and its `attach`, the r
 writer's question attached, slice-relative, `[]` where none — kept here because `bailout.json` is
 unlinked on resume; the resume that follows a stop writes it
 into the close-out report as an event and marks the row `reported`, so each stop is entered
-once however often the run resumes), `halts` (every stop at Pilot's halt file — `at`, where the
-run stood, the `run_phase` it stopped in, `fixes` for the fixes pass, and `ts`; a halt is not a bail, and nothing reports it;
+once however often the run resumes), `halts` (every stop at Pilot's halt file or at a usage limit
+that ended a session — `at`, where the run stood, the `run_phase` it stopped in, `fixes` for the
+fixes pass, and `ts`; at a usage limit, from 0.10.180, also `limit`, the API's notice, and
+`resets_at`, the reset it states, null where none reads; a halt is not a bail, and nothing reports it;
 [run-loop.md](run-loop.md) § Protocol invariants), `step` (the plan task the run serves, as
 `run --step` gave it from Pilot's brief; every document the run renders carries it, and a resume
 that gives none keeps it), `prerun_held` (the ids of the actions owed before the run whose
@@ -577,8 +579,9 @@ document; `wait` prints each as an `attach:` line.
 | `lost_work` | – | a commit the driver recorded on a phase branch is not on it any more, and the branch is no rewrite of the phase's work onto its base (it does not carry the base's tip, or has no commit of its own over it), or a `pending` phase's branch carries commits the run has no record of |
 
 Exit codes: **0** slice complete · **3** error bail · **4** operator question · **7** halted:
-Pilot's halt file, met at a safe point with `state.json` current and the stop in `halts`, or at
-the start with nothing run or recorded ([run-loop.md](run-loop.md) § Protocol invariants) ·
+Pilot's halt file, met at a safe point, or a usage limit other than the session limit, which ended
+a session, each with `state.json` current and the stop in `halts`; or the halt file at the start,
+with nothing run or recorded ([run-loop.md](run-loop.md) § Protocol invariants) ·
 **2** usage or precondition — a `state.json` that exists without `--resume`, a slice another
 driver is already running (`run.lock` held, or the driver `state.json` records still live), a
 missing/unparseable `plan.md` or missing
@@ -598,7 +601,10 @@ session a model call, so the call is as long as the cap lets it be. While the dr
 wait or none. The stage's session waits
 inside its turn, since a turn's end is the work item's ([pilot.md](pilot.md) § A turn's end is
 the run's end). It is a signal, not a report, and answers **0** the run ended (`ended: exit
-<n>`, then for a halt where it stopped, for a bail its `reason:`, the `document:` to register
+<n>`, then for a halt where it stopped, `halted: before P3`, and at a usage limit its reset and
+notice too, `halted: in the [P4] [code-writer] session — the account's usage limit, resets
+2026-12-10T11:00+01:00: You've hit your weekly limit · resets 11am (Europe/Amsterdam)`, for a bail
+its `reason:`, the `document:` to register
 where there is one, and the `bailout:` file), **5** still running (`running`, with the active step
 and the time in it where the state names them, `running: P4 code, 12m`, and the `next:` wait to
 re-arm with nothing read) or **6** `gone`, with no `exit` recorded (and the `next:`
@@ -622,7 +628,7 @@ rather than replaying the consult→test ladder — read off `run_phase`, which 
 where it was (before 0.9.28 it overwrote it, and slice 209 paid a second full test phase for
 that). Resume skips preflight entirely — the caller owns the state it resumes into.
 
-When a run dies mid-agent (host restart, quota stop, Ctrl-C), the `in_flight` record — phase,
+When a run dies mid-agent (host restart, quota stop, Ctrl-C) or a usage limit halts it there, the `in_flight` record — phase,
 role, round, verdict path, session id, start time, and the model, effort and kind or site its
 history row will carry — lets `--resume` **reattach**: the worktree is
 left exactly as the crash left it, and the interrupted session is resumed with a recovery prompt

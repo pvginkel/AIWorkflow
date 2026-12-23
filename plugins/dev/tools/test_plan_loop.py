@@ -2838,6 +2838,97 @@ def test_a_halt_stops_the_loop_between_passes_and_the_rerun_takes_the_next():
         assert loop.spawned == [("plan-reviewer", 1, "go")]
 
 
+def limited_at(session, role, notice, nudge, events):
+    """`session`, a `spawning_loop`'s, but for `role`'s: the account's usage
+    limit `notice` ends it, or, with `nudge`, the nudge of one that wrote no
+    verdict."""
+    def limited(prompt, cwd, timeout, agent=None, **kw):
+        if agent != role and (agent or not nudge):
+            return session(prompt, cwd, timeout, agent=agent, **kw)
+        events.append(("session", agent or "resume"))
+        result = run_loop.SessionResult()
+        result.session_id = "sess-1"
+        if nudge and agent:
+            result.result_text = "the plan is written"
+            return 0, result
+        result.error_text = notice   # a failed turn's, and no reply
+        return 1, result
+
+    return limited
+
+
+def a_pass_at_the_limit(tmp, role, notice, nudge):
+    """A plan loop whose `role`'s pass meets the limit, then its rerun."""
+    plan, other = "plan.md", "slices/backlog/099_x/slice.md"
+    slice_dir = make_slice(tmp)
+    done = {"plan-writer": {"outcome": "done", "summary": "ok"},
+            "plan-reviewer": {"outcome": "go", "summary": "ok"}}
+    events, err = [], io.StringIO()
+    loop, session = spawning_loop(slice_dir, done, events)
+    loop._slice_dirty_paths = lambda: (
+        [plan] if ("session", role) in events else [])
+    with patched(plan_loop, run_kc_session=limited_at(
+            session, role, notice, nudge, events)), \
+            contextlib.redirect_stderr(err):
+        assert run_to_exit(loop) == 7
+    assert [e for e in events if e[0] == "session"][-1] == (
+        "session", "resume" if nudge else role), "nothing after the rejection"
+    where = (f"in a nudge of the [{role} r1] session" if nudge
+             else f"in the [{role} r1] session")
+    state = load_state(slice_dir)
+    record = state["exit"]
+    assert (record["code"], record["left"]) == (7, [plan])
+    assert record["halted"].startswith(
+        f"{where} — the account's usage limit, resets 20")
+    assert record["halted"].endswith(f": {notice}")
+    assert f"Halted {where}: the account's usage limit" in err.getvalue()
+    assert not (slice_dir / "plan_bailout.json").exists()
+    assert state["in_flight"] is None
+    writer = role == "plan-writer"
+    assert (state["phase"], state["writer_rounds"],
+            state["review_rounds"]) == (
+        ("writing", 0, 0) if writer else ("reviewing", 1, 0))
+    _, out, _ = wait(slice_dir)
+    assert out.splitlines() == ["ended: exit 7",
+                                f"halted: {record['halted']}"]
+
+    # another file left uncommitted still refuses the rerun
+    loop, _ = spawning_loop(slice_dir, done, events)
+    loop._slice_dirty_paths = lambda: [plan, other]
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        assert run_to_exit(loop) == 2
+    assert f"  {other}" in err.getvalue()
+    assert f"  {plan}" not in err.getvalue()
+
+    events = []
+    loop, session = spawning_loop(slice_dir, done, events)
+    loop._slice_dirty_paths = lambda: [] if events else [plan]
+    with patched(plan_loop, run_kc_session=session):
+        assert run_to_exit(loop) == 0
+    assert [who for what, who in events if what == "session"] == (
+        ["plan-writer", "plan-reviewer"] if writer else ["plan-reviewer"])
+    state = load_state(slice_dir)
+    assert (state["writer_rounds"], state["review_rounds"]) == (1, 1)
+    codes = [step["code"] for step in state["progress"]]
+    assert len(codes) == len(set(codes)), "no step twice"
+
+
+def test_a_usage_limit_halts_the_loop_and_gives_the_pass_its_round_back():
+    """The weekly limit, and the session limit this loop has no wait for, in
+    a pass or in its verdict nudge: exit 7 with the reset, never a bail
+    (AIWF-327). What the pass left uncommitted does not refuse the rerun,
+    which runs it again under its number."""
+    weekly = "You've hit your weekly limit · resets Dec 3, 11am (UTC)"
+    session = "You've hit your session limit · resets 10:10pm (UTC)"
+    for role, notice, nudge in (("plan-writer", weekly, False),
+                                ("plan-writer", session, False),
+                                ("plan-writer", weekly, True),
+                                ("plan-reviewer", weekly, False)):
+        with tempfile.TemporaryDirectory() as tmp:
+            a_pass_at_the_limit(tmp, role, notice, nudge)
+
+
 # A plan loop in miniature: holds plan.lock with the real note's shape, and
 # on SIGINT lets it go and exits 130, as PlanLoop.run does.
 PLAN_DRIVER_CHILD = """\

@@ -1498,7 +1498,8 @@ the verdict nudge falls back to the same-prompt retry. A session killed by the a
 session-limit window is not an agent outcome: the driver waits out the stated reset and
 redispatches the same round — nothing counted, the active step's clock paused through the wait
 so that it is no time of the step's ([§ The steps Pilot shows](#the-steps-pilot-shows));
-Pilot's halt ends that wait early (below). The
+Pilot's halt ends that wait early (below). One killed by any other usage limit, the weekly one
+above all, halts the run (below). The
 driver asserts its agent definitions resolve before dispatching anything (`kc session
 create-headless --agent` does not validate names).
 
@@ -1521,6 +1522,17 @@ not over. The stop passes the wrap-up's leave-out as an interrupt does, and a re
 stage starts it over. Present at the start, the file refuses the start with exit 7 and nothing
 recorded, so the start after it is the same command. The plan loop looks for it before each pass
 ([plan-loop.md](plan-loop.md)).
+
+**A usage limit no wait covers halts the run too** (AIWF-327;
+[agent-dispatch.md](agent-dispatch.md) § Account usage limits are not an agent outcome). A session
+or a nudge that ends on one exits the run **7** the same way, with no halt file: the stop in `halts`
+names the limit, as the API worded it, and the reset it states. Pilot writes its file from its own
+reading of the quota, which can come later. The weekly limit ended the code-writer of PilotApp slice
+074's P4 first. The driver spent the nudge and two recoveries on it and bailed `blocked`, and the
+stage was sent to diagnose what only the reset could lift. The round is left as an interrupt leaves
+it: a role that reattaches carries on in its session, any other is dispatched afresh, under the
+number the round had, and a doc gate's nudge the limit ended is given back. A resume before the reset
+meets the limit again and halts again, nothing counted.
 
 **The spec repo is pushed after every commit.** The driver pushes the spec repo's base after each
 commit it makes there — a phase's stamp, the close-out report's creation, every commit of the

@@ -4,6 +4,25 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-23 — A weekly limit halts the loop and names its reset (v0.10.180, AIWF-327)
+
+The weekly limit ended the code-writer of PilotApp slice 074's P4 before Pilot had written its halt
+file. The driver knew the session limit alone, so it spent the nudge and two recoveries on the same
+rejection, bailed `blocked` and had the stage diagnose it.
+
+- **A session that ends on any usage limit but the session limit halts the run:** exit 7, with no
+  bail and no nudge. The `halted:` line names the limit and its reset, `resets 2026-12-10T11:00+01:00`.
+  A nudge that ends on one halts the run too.
+- **The same command resumes it.** The round keeps its number and nothing is counted. A role that
+  reattaches carries on in the session that met the limit. A resume before the reset halts again.
+- **The plan loop halts at every usage limit,** the session limit included, since it has no wait. The
+  pass gives its round back, and what it left uncommitted does not refuse the rerun.
+- **The session-limit wait sees its notice again.** `kc` writes no reply for a turn that failed, so a
+  rejection reached the driver as an empty text and that wait could not start either. The driver now
+  reads what `kc` prints for the failed turn. The wait itself is unchanged.
+- **A reset with a date is read,** `resets Dec 3, 11am`, the form the API uses for one over a day away.
+- **The run's debrief counts these halts apart** from those at Pilot's halt file.
+
 ## 2026-12-23 — A base run that ran no test, or went red on other tests, makes no red older (v0.10.179, AIWF-340)
 
 A red phase gate that cannot be measured on its failing tests alone is measured by a full run on the

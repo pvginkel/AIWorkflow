@@ -179,9 +179,11 @@ Usage:
 
 Exit codes of run: 0 slice complete · 3 bailed on an error (bailout.json
 written) · 4 bailed with an operator question (bailout.json written) ·
-7 halted: Pilot's halt file (HALT_FILE) was present at a safe point
-(state.json current, the stop in `halts`; --resume carries on once it is
-gone) or at the start (nothing ran) · 2 usage/precondition error ·
+7 halted: Pilot's halt file (HALT_FILE) was present at a safe point, or a
+usage limit other than the session limit ended a session (state.json
+current, the stop in `halts`; --resume carries on once the file is gone or
+the limit has reset), or the file was present at the start (nothing ran) ·
+2 usage/precondition error ·
 130 interrupted · 1 unexpected error.
 `run --detach` exits 0 once the driver started, else with its refusal's code.
 
@@ -682,11 +684,27 @@ DEVLOCK_WORK_EVERY = 5 * 60
 # redispatches the same round.
 SESSION_LIMIT_RE = re.compile(r"you[’']ve hit your session limit", re.IGNORECASE)
 SESSION_LIMIT_RESET_RE = re.compile(
-    r"resets\s+(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?\s*(?P<ampm>[ap]\.?m\.?)"
+    r"resets\s+(?:(?P<month>[a-z]{3})\s+(?P<day>\d{1,2}),?\s+)?"
+    r"(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?\s*(?P<ampm>[ap]\.?m\.?)"
     r"(?:\s*\((?P<zone>[^)]+)\))?", re.IGNORECASE)
+MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep",
+          "oct", "nov", "dec")
 SESSION_LIMIT_GRACE = 300         # the stated reset is approximate: wait past it
 SESSION_LIMIT_FALLBACK = 1800     # no parseable reset: retry in half an hour
 SESSION_LIMIT_MAX_SLEEP = 12 * 3600   # no single wait may exceed this
+
+# Every other rejection over the account's usage: the weekly limit, a model's
+# own, extra usage or credits run out. It can hold for days, so nothing waits
+# it out: the driver halts (`UsageLimitHalt`, AIWF-327). As the API words them:
+# "You've hit your weekly limit · resets 11am (Europe/Amsterdam)", with the date
+# where the reset is over a day away, "resets Dec 3, 11am"; "You're out of extra
+# usage · resets …".
+USAGE_LIMIT_RE = re.compile(
+    r"you[’']ve (?:hit|reached) your (?!session limit)[^\n]*?\blimit\b"
+    r"|you[’']re out of (?:extra usage|usage credits)\b", re.IGNORECASE)
+# A line of the condensed log `kc session send -v` streams beside its own
+# words: `[3m21s] [rate_limit] rejected`.
+KC_LOG_LINE_RE = re.compile(r"\[\d[\dhms.]*\] \[")
 
 # Pilot's halt (docs/pilot.md § The nudge and the halt): Pilot writes this file
 # into the environment while a usage halt or the project's pause holds, and
@@ -1889,7 +1907,71 @@ class OwnCommit(NamedTuple):
 def session_limit_notice(result) -> str | None:
     """The API's session-limit notice in a session's final text, or None."""
     text = getattr(result, "result_text", "") or ""
-    return text.strip() if SESSION_LIMIT_RE.search(text) else None
+    if SESSION_LIMIT_RE.search(text):
+        return text.strip()
+    last = failed_on(result)
+    return last if SESSION_LIMIT_RE.match(last) else None
+
+
+def failed_on(result) -> str:
+    """What a failed turn ended on: the last paragraph of its text, since a
+    turn that answered before it failed has those answers above it. Empty for
+    a turn that did not fail."""
+    text = (getattr(result, "error_text", "") or "").strip()
+    return re.split(r"\n\s*\n", text)[-1].strip()
+
+
+def usage_limit_notice(result) -> str | None:
+    """The API's notice of any other usage limit (USAGE_LIMIT_RE) where a
+    session ended on it, or None. Only a failed turn ends on one, so a session
+    that quotes it is none."""
+    last = failed_on(result)
+    return last if USAGE_LIMIT_RE.match(last) else None
+
+
+class UsageLimitHalt(Halted):
+    """A halt the driver raises itself (AIWF-327): the account's usage limit
+    ended a session, `notice` the API's words. It goes the way of Pilot's
+    halt, with no halt file behind it: Pilot writes that from its own reading
+    of the quota, which can come later. PilotApp slice 074's P4 met the weekly
+    limit first, spent its nudge and its recoveries on it, and bailed
+    `blocked`, an error to diagnose where only time could help. `resets_at` is
+    the reset the notice states, None where it states none that reads."""
+
+    def __init__(self, where: str, notice: str):
+        super().__init__(where)
+        self.notice = " ".join(notice.split())[:200]
+        reset = parse_session_limit_reset(self.notice)
+        self.resets_at = (reset.astimezone().isoformat(timespec="minutes")
+                          if reset else None)
+
+
+def halt_facts(halt: Halted) -> dict:
+    """A halt as its record holds it: `at`, where the loop stood, and at a
+    usage limit `limit`, the API's notice, and `resets_at`."""
+    facts = {"at": halt.where}
+    if isinstance(halt, UsageLimitHalt):
+        facts.update(limit=halt.notice, resets_at=halt.resets_at)
+    return facts
+
+
+def halted_said(facts: dict) -> str:
+    """A halt's record (`halt_facts`) as `wait`'s `halted:` line says it."""
+    where = facts.get("at") or "at a safe point"
+    if not facts.get("limit"):
+        return where
+    resets = (f"resets {facts['resets_at']}" if facts.get("resets_at")
+              else "no reset time read")
+    return f"{where} — the account's usage limit, {resets}: {facts['limit']}"
+
+
+def halt_cause(halt: Halted) -> tuple[str, str]:
+    """Why a loop halted and when it can go on, as its log says them."""
+    if isinstance(halt, UsageLimitHalt):
+        return (f"the account's usage limit ended the session ({halt.notice})",
+                f"once it has reset, {halt.resets_at}" if halt.resets_at
+                else "once it has reset")
+    return f"{HALT_FILE} is present", "once it is gone"
 
 
 def swallowed_nudge(result) -> bool:
@@ -1906,10 +1988,11 @@ def swallowed_nudge(result) -> bool:
 def parse_session_limit_reset(text: str,
                               now: datetime | None = None) -> datetime | None:
     """The moment the limit window reopens, from the notice's stated reset
-    ("resets 10:10pm (Europe/Amsterdam)").
+    ("resets 10:10pm (Europe/Amsterdam)", "resets Dec 3, 11am (…)").
 
-    A 12-hour clock with no date, so a reset that already passed today is
-    tomorrow's. Returns None when the text states no parseable time, or names
+    A 12-hour clock, so without a date a reset that already passed today is
+    tomorrow's. A date has no year: one more than a day past is next year's.
+    Returns None when the text states no parseable time, or names
     a zone this host does not know — the caller then falls back to a short
     fixed wait rather than guessing a wall-clock offset."""
     match = SESSION_LIMIT_RESET_RE.search(text)
@@ -1931,7 +2014,16 @@ def parse_session_limit_reset(text: str,
         hour += 12
     now = now.astimezone(tz) if now else datetime.now(tz)
     reset = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    if reset <= now:
+    if match.group("month"):
+        try:
+            reset = reset.replace(
+                month=MONTHS.index(match.group("month").lower()) + 1,
+                day=int(match.group("day")))
+            if reset < now - timedelta(days=1):
+                reset = reset.replace(year=reset.year + 1)
+        except ValueError:
+            return None
+    elif reset <= now:
         reset += timedelta(days=1)
     return reset
 
@@ -3730,13 +3822,16 @@ def handover_text(handovers) -> str:
 
 class SessionResult:
     """The bits of a driven turn the driver consumes downstream: the claude
-    sessionId (for --resume across rounds and the transcript locator) and the
-    turn's final response text (read ONLY by session_limit_notice — outcomes
-    always come from verdict files)."""
+    sessionId (for --resume across rounds and the transcript locator), the
+    turn's final response text, and `error_text`, the text of a turn that
+    failed, which kc writes no response file for and prints as an error. The
+    texts are read ONLY for a limit's notice and a swallowed nudge: outcomes
+    always come from verdict files."""
 
     def __init__(self) -> None:
         self.session_id: str | None = None
         self.result_text: str = ""
+        self.error_text: str = ""
         self.is_error: bool = False
 
 
@@ -3989,11 +4084,25 @@ def run_kc_session(
         if on_session:
             on_session(sid)
 
+    # kc's own words, after the last line of the condensed log: a failed
+    # turn's text.
+    said: list[str] = []
+
+    def listen(line: str) -> None:
+        if KC_LOG_LINE_RE.match(line):
+            said.clear()
+        else:
+            said.append(line)
+        if progress:
+            progress(line)
+
     try:
         returncode, response_text = _kc_send(
-            session_name, prompt, Path(cwd), timeout, progress,
+            session_name, prompt, Path(cwd), timeout, listen,
             tick=poll_session_id)
         result.result_text = response_text
+        if returncode != 0:
+            result.error_text = "\n".join(said).strip()
         # The post-send read is the final word — an engine that re-minted the
         # conversation mid-turn ends on an id nobody has been told about yet.
         final = _kc_session_id(session_name, Path(cwd))
@@ -9480,7 +9589,9 @@ class RunLoop:
         """One resume-shot at a session that missed part of its protocol;
         returns whether the FIRST send was swallowed. Failures fall through
         to the caller's re-check; a nudge never raises, save the
-        `_assert_current` bail every dispatch takes. `role` is the
+        `_assert_current` bail every dispatch takes and the halt at a usage
+        limit (`UsageLimitHalt`), which no re-check could tell from a session
+        that did not do as asked. `role` is the
         resumed session's, so the resume carries the same spawn flags (a
         differing prefix would miss the cache). Each send runs under
         `timeout`, NUDGE_TIMEOUT unless the caller's nudge is real work: the
@@ -9514,6 +9625,10 @@ class RunLoop:
             except subprocess.TimeoutExpired:
                 self.log(f"{label} nudge timed out")
                 return None
+            limit = usage_limit_notice(result)
+            if limit is not None:
+                raise UsageLimitHalt(f"in a nudge of the {label} session",
+                                     limit)
             return result
 
         with pushing_after(self._push_spec):
@@ -9762,6 +9877,13 @@ class RunLoop:
                 facts = dict(facts, started_at=None)
                 self._wait_out_session_limit(notice, label)
                 continue
+            limit = None if _valid(verdict) else usage_limit_notice(result)
+            if limit is not None:
+                # Any other limit can hold for days: the run halts, and the
+                # in-flight record stays as an interrupt leaves it, so the
+                # resume takes the same round up under the number it banked,
+                # in the session it was in where its role reattaches.
+                raise UsageLimitHalt(f"in the {label} session", limit)
             if _valid(verdict) or not session_id:
                 break
 
@@ -17767,14 +17889,20 @@ class RunLoop:
             ds["nudges"] += 1
             self._save_state()
             # A fix job, not a reminder: the doc-writer's own timeout.
-            self._nudge(
-                DOC_GATE_NUDGE_PROMPT.format(
-                    round=ds["nudges"], cap=GATE_FIX_CAP, gate_log=log_path,
-                    branch=branch,
-                    measurement=(DOC_MEASUREMENT_LINE.format(text=m["text"])
-                                 if m is not None else "")),
-                self.repo_root, session, "[doc-phase]", "doc-writer",
-                timeout=TIMEOUTS["doc-writer"])
+            try:
+                self._nudge(
+                    DOC_GATE_NUDGE_PROMPT.format(
+                        round=ds["nudges"], cap=GATE_FIX_CAP,
+                        gate_log=log_path, branch=branch,
+                        measurement=(
+                            DOC_MEASUREMENT_LINE.format(text=m["text"])
+                            if m is not None else "")),
+                    self.repo_root, session, "[doc-phase]", "doc-writer",
+                    timeout=TIMEOUTS["doc-writer"])
+            except UsageLimitHalt:
+                ds["nudges"] -= 1   # no fix round: the resume makes it
+                self._save_state()
+                raise
             self._ensure_committed(None, "doc-writer", session,
                                    self.repo_root)
 
@@ -18934,6 +19062,12 @@ class RunLoop:
             verdict = _read_json(verdict_path)
             valid = isinstance(verdict, dict) and _verdict_valid(role, verdict)
             notice = None if valid else session_limit_notice(result)
+            limit = None if valid else usage_limit_notice(result)
+            if notice is None and limit is not None:
+                # Never a session to reattach to: the resume starts over.
+                self.state["in_flight"] = None
+                self._save_state()
+                raise UsageLimitHalt(f"in the {label} session", limit)
             if notice is None:
                 break
             self.state["in_flight"] = None
@@ -19530,12 +19664,13 @@ class RunLoop:
         except Halted as halt:
             self.devlock.release(self.log)
             self.state.setdefault("halts", []).append(
-                {"at": halt.where, "run_phase": "fixes", "ts": _now_iso()})
+                {**halt_facts(halt), "run_phase": "fixes", "ts": _now_iso()})
             self._save_state()
-            self.log(f"[fixes] HALTED {halt.where}: {HALT_FILE} is present — "
-                     "the same command takes the pass up once it is gone")
-            print(f"Halted {halt.where}: {HALT_FILE} is present — run `fixes` "
-                  "again once it is gone.", file=sys.stderr)
+            cause, lifts = halt_cause(halt)
+            self.log(f"[fixes] HALTED {halt.where}: {cause} — the same command "
+                     f"takes the pass up {lifts}")
+            print(f"Halted {halt.where}: {cause} — run `fixes` again {lifts}.",
+                  file=sys.stderr)
             sys.exit(EXIT_HALTED)
         except FixesSetupFailed as failed:
             self.devlock.release(self.log)
@@ -20779,8 +20914,9 @@ class RunLoop:
                   "will be reattached).", file=sys.stderr)
             sys.exit(130)
         except Halted as halt:
-            # The interrupt's path at a point where nothing is in flight: no
-            # branch restored, `run_phase` left where the resume re-enters.
+            # The interrupt's path, at a point where nothing is in flight or
+            # after a session a usage limit ended: no branch restored,
+            # `run_phase` left where the resume re-enters.
             self.devlock.release(self.log)
             self._halt(halt)
 
@@ -21197,19 +21333,22 @@ class RunLoop:
         sys.exit(4 if bail.question else 3)
 
     def _halt(self, halt: Halted) -> None:
-        """Pilot's halt, met at a safe point: the stop on record in `halts`
-        — where, the stage, when — and exit EXIT_HALTED. Not a bail: no
-        bailout.json, no close-out render, nothing for the report; the run
-        is not over, and `--resume` carries on from the stage it stopped in
-        once the file is gone."""
+        """Pilot's halt, met at a safe point, or the account's usage limit,
+        met by a session (`UsageLimitHalt`): the stop on record in `halts`
+        — where, the limit where it was one, the stage, when — and exit
+        EXIT_HALTED. Not a bail: no bailout.json, no close-out render, nothing
+        for the report; the run is not over, and `--resume` carries on from
+        the stage it stopped in once the file is gone or the limit has
+        reset."""
         self.state.setdefault("halts", []).append(
-            {"at": halt.where, "run_phase": self.state.get("run_phase"),
+            {**halt_facts(halt), "run_phase": self.state.get("run_phase"),
              "ts": _now_iso()})
         self._save_state()
-        self.log(f"HALTED {halt.where}: {HALT_FILE} is present — state.json "
-                 "is current; resume with --resume once it is gone")
-        print(f"Halted {halt.where}: {HALT_FILE} is present — resume with "
-              "--resume once it is gone.", file=sys.stderr)
+        cause, lifts = halt_cause(halt)
+        self.log(f"HALTED {halt.where}: {cause} — state.json is current; "
+                 f"resume with --resume {lifts}")
+        print(f"Halted {halt.where}: {cause} — resume with --resume {lifts}.",
+              file=sys.stderr)
         sys.exit(EXIT_HALTED)
 
     def _summary(self) -> None:
@@ -21746,8 +21885,7 @@ def _ended_lines(code: int, slice_dir: Path) -> list[str]:
     lines = [f"ended: exit {code}"]
     if code == EXIT_HALTED:
         halts = (_read_json(slice_dir / "state.json") or {}).get("halts") or []
-        where = halts[-1].get("at") if halts else None
-        lines.append(f"halted: {where or 'at a safe point'}")
+        lines.append(f"halted: {halted_said(halts[-1] if halts else {})}")
         return lines
     if code not in (3, 4):
         return lines
@@ -21777,8 +21915,7 @@ def _wait_ended(record: dict, slice_dir: Path) -> list[str]:
     bail_path = slice_dir / "bailout.json"
     if code == EXIT_HALTED:
         halts = state.get("halts") or []
-        where = halts[-1].get("at") if halts else None
-        lines.append(f"halted: {where or 'at a safe point'}")
+        lines.append(f"halted: {halted_said(halts[-1] if halts else {})}")
     elif code == 0:
         lines += fixes_lines(state.get("fixes"))
     elif code == 3 and bail_path.is_file():

@@ -78,8 +78,10 @@ lock: the grounding's start waits in the slice's run records
 
 Pilot's halt file (run_loop.HALT_FILE) is looked for before every pass:
 present, the loop exits 7 with plan_state.json current, and the rerun once
-it is gone takes the next pass; present at the start, nothing runs. `stop`
-interrupts a running loop as Ctrl-C does.
+it is gone takes the next pass; present at the start, nothing runs. A pass
+whose session the account's usage limit ended exits 7 too, the reset in the
+exit's record, and the rerun runs it again under its round. `stop` interrupts
+a running loop as Ctrl-C does.
 
 A ruling another slice's planning sends this one, or an entry another
 slice's close-out folds into it (close_out.py fold), once the preparer has
@@ -1152,7 +1154,7 @@ class PlanLoop:
         with run_loop.pushing_after(self._push_spec):
             try:
                 self._assert_current()
-                run_kc_session(
+                _, result = run_kc_session(
                     prompt=prompt, cwd=str(self.repo_root),
                     timeout=NUDGE_TIMEOUT, resume_session=session_id,
                     extra_env=SPAWN_ENV, flags=spawn_flags(role, self.log),
@@ -1160,6 +1162,18 @@ class PlanLoop:
                 )
             except subprocess.TimeoutExpired:
                 self.log(f"{label} nudge timed out")
+                return
+            self._halt_at_limit(result, f"in a nudge of the {label} session")
+
+    @staticmethod
+    def _halt_at_limit(result, where: str) -> None:
+        """Halt where the account's usage limit ended the session, as the run
+        loop does (`run_loop.UsageLimitHalt`) — the session limit too, which
+        this loop has no wait for."""
+        limit = (run_loop.usage_limit_notice(result)
+                 or run_loop.session_limit_notice(result))
+        if limit is not None:
+            raise run_loop.UsageLimitHalt(where, limit)
 
     def _philosophy_line(self) -> str:
         """The project's change-discipline pointer, carried by every
@@ -1316,6 +1330,8 @@ class PlanLoop:
 
         nudged = False
         verdict = _read_json(verdict_path)
+        if not _valid(verdict):
+            self._halt_at_limit(result, f"in the {label} session")
         if not _valid(verdict) and session_id:
             self._nudge(
                 VERDICT_NUDGE_PROMPT.format(
@@ -1435,6 +1451,25 @@ class PlanLoop:
                      f"nothing folded — commit {sha[:12]}")
         self._push_spec()
         return row if rulings else None
+
+    def _leave_the_pass(self, phase: str, rounds: dict) -> None:
+        """A pass whose session a usage limit ended, left for the rerun: the
+        round it drew given back from `rounds`, as they stood before it,
+        unless the pass was over and `phase` moved on; and what it left
+        uncommitted in the slice folder on the exit's record as `left`, which
+        the rerun's refusal over a dirty folder passes."""
+        if self.state["phase"] == phase:
+            self.state.update(rounds)
+        try:
+            left = self._slice_dirty_paths()
+        except Bailout as e:   # git's; the halt stands without it
+            self.log("warning: what the pass left uncommitted is not known: "
+                     f"{' '.join(e.details.split())[:300]}")
+            return
+        if left:
+            self._exit_facts["left"] = left
+            self.log("left uncommitted by the pass, for the rerun's: "
+                     + ", ".join(left))
 
     # -- passes --------------------------------------------------------------
 
@@ -2122,6 +2157,10 @@ class PlanLoop:
             sys.exit(EXIT_HALTED)
         self._assert_agents()
         dirty = self._slice_dirty_paths()
+        # What a pass left there when a usage limit ended its session
+        # (`_leave_the_pass`) is the pass's own, which runs again now.
+        exit_ = (_read_json(self.state_path) or {}).get("exit") or {}
+        dirty = [path for path in dirty if path not in (exit_.get("left") or ())]
         if dirty:
             print(f"Error: uncommitted changes under {self.slice_dir}; "
                   "commit (stage by name) before running the loop:",
@@ -2158,6 +2197,8 @@ class PlanLoop:
             self._ensure_report()
             while True:
                 phase = self.state["phase"]
+                rounds = {key: self.state[key]
+                          for key in ("writer_rounds", "review_rounds")}
                 # Pilot's halt, between passes — the safe point: the
                 # pass in flight finishes, and the rerun takes the next
                 # one from `phase`, its round not yet drawn.
@@ -2200,12 +2241,15 @@ class PlanLoop:
             print("Interrupted — rerun to continue.", file=sys.stderr)
             sys.exit(130)
         except Halted as halt:
-            self._exit_facts = {"halted": halt.where}
-            self.log(f"HALTED {halt.where}: {run_loop.HALT_FILE} is "
-                     "present — plan_state.json is current; rerun once "
-                     "it is gone")
-            print(f"Halted {halt.where}: {run_loop.HALT_FILE} is present "
-                  "— rerun once it is gone.", file=sys.stderr)
+            self._exit_facts = {
+                "halted": run_loop.halted_said(run_loop.halt_facts(halt))}
+            if isinstance(halt, run_loop.UsageLimitHalt):
+                self._leave_the_pass(phase, rounds)
+            cause, lifts = run_loop.halt_cause(halt)
+            self.log(f"HALTED {halt.where}: {cause} — plan_state.json is "
+                     f"current; rerun {lifts}")
+            print(f"Halted {halt.where}: {cause} — rerun {lifts}.",
+                  file=sys.stderr)
             sys.exit(EXIT_HALTED)
 
         at = _now_iso()

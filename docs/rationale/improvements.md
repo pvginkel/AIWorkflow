@@ -719,7 +719,7 @@ the notice as its whole output; counted as a round, it would escalate the bar or
 `session_limit` history row, sleeps until the stated reset plus five minutes — half an hour when the
 reset does not parse, never more than twelve hours in one wait (`SESSION_LIMIT_MAX_SLEEP`) — and
 redispatches the same round; nothing is nudged, consulted or counted
-(`agent-dispatch.md` § Account session limits are not an agent outcome).
+(`agent-dispatch.md` § Account usage limits are not an agent outcome).
 
 **Readout.** Not measured as a rate; the rows exist to be counted.
 

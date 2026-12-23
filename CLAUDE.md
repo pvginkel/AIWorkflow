@@ -116,7 +116,7 @@ Four ideas span the files and explain most design choices:
    loop calls it too). Opus at `xhigh` everywhere via explicit flags, except the always-Sonnet
    agents (`test-agent`, `test-fixer`) which pin `model:` in their own definitions.
 4. **The loops bail, they don't chat:** exit 3 = error, exit 4 = operator question, exit 7 =
-   halted at Pilot's halt file. An exit 4 leaves a document the stage registers with Pilot
+   halted, at Pilot's halt file or an account usage limit. An exit 4 leaves a document the stage registers with Pilot
    (`plugins/dev/docs/pilot.md`). `state.json`, `bailout.json` and the exit code are the entire
    interface to the stage's session — loop stdout never reaches it. What an agent noticed about the work but the loop will not act on has one
    destination — the slice's close-out report (`plugins/dev/docs/close-out.md`), where its

@@ -615,6 +615,9 @@ class ScriptedLoop(RunLoop):
         if isinstance(payload, tuple) and payload[0] is TIMED_OUT:
             verdict_path.write_text(json.dumps(payload[1]))
             raise subprocess.TimeoutExpired("kc", timeout)
+        if payload in (SESSION_LIMIT_TEXT, WEEKLY_LIMIT_TEXT):
+            result.error_text = payload   # a failed turn's, and no reply
+            return 1, result
         if isinstance(payload, str):
             result.result_text = payload
             return 1, result
@@ -801,6 +804,9 @@ class SpawningLoop(ScriptedLoop):
             _, returncode, verdict = payload
             verdict_path.write_text(json.dumps(verdict))
             result.result_text = verdict.get("summary") or "verdict written"
+        elif payload in (SESSION_LIMIT_TEXT, WEEKLY_LIMIT_TEXT):
+            result.error_text = payload   # a failed turn's, and no reply
+            returncode = 1
         elif isinstance(payload, str):
             result.result_text = payload
             returncode = 1
@@ -819,6 +825,8 @@ class SpawningLoop(ScriptedLoop):
 
 SESSION_LIMIT_TEXT = ("You've hit your session limit · resets 10:10pm "
                       "(Europe/Amsterdam)")
+WEEKLY_LIMIT_TEXT = ("You've hit your weekly limit · resets 11am "
+                     "(Europe/Amsterdam)")
 TIMED_OUT = object()   # a script step whose session never returns
 EXITED = object()      # a script step whose session returns a chosen rc
 # The CLI's stopped-task recovery answering a resume in the model's place.
@@ -21087,6 +21095,16 @@ def test_session_limit_reset_parsing():
     # a reset already past today is tomorrow's
     reset = parse("resets 8pm (Europe/Amsterdam)", now=now)
     assert reset == datetime(2026, 7, 21, 20, 0, tzinfo=tz)
+    # a reset over a day away has its date, and never a year
+    assert parse("resets Dec 3, 11am (Europe/Amsterdam)", now=now) \
+        == datetime(2026, 12, 3, 11, 0, tzinfo=tz)
+    assert parse("resets Jul 20, 8pm (Europe/Amsterdam)", now=now) \
+        == datetime(2026, 7, 20, 20, 0, tzinfo=tz), "just past, not next year"
+    assert parse("resets Jan 2, 9:30am (Europe/Amsterdam)", now=now) \
+        == datetime(2027, 1, 2, 9, 30, tzinfo=tz)
+    for unread in ("resets Feb 30, 9am", "resets Foo 3, 9am",
+                   "resets Thu 10am"):
+        assert parse(f"{unread} (Europe/Amsterdam)", now=now) is None
     assert parse("resets sometime later") is None
     assert parse("resets 9:75pm (Europe/Amsterdam)", now=now) is None
     assert parse("resets 9pm (Mars/Olympus)", now=now) is None
@@ -21100,6 +21118,72 @@ def test_session_limit_notice_detection():
     class R2:
         result_text = "all done, verdict written"
     assert run_loop.session_limit_notice(R2()) is None
+    # as kc hands a failed turn over: no reply, the text an error
+    failed = run_loop.SessionResult()
+    failed.error_text = SESSION_LIMIT_TEXT
+    assert run_loop.session_limit_notice(failed) == SESSION_LIMIT_TEXT
+
+
+def test_usage_limit_notice_detection():
+    """Every rejection on record in the transcripts of 2026 but the session
+    limit's, where a turn failed on it; no prose that quotes one."""
+    def notice(error="", reply=""):
+        result = run_loop.SessionResult()
+        result.error_text, result.result_text = error, reply
+        return run_loop.usage_limit_notice(result)
+
+    for text in (WEEKLY_LIMIT_TEXT,
+                 "You've hit your weekly limit · resets Dec 3, 11am "
+                 "(Europe/Amsterdam)",
+                 "You've hit your limit · resets 4pm (UTC)",
+                 "You\u2019ve hit your Opus limit · resets 9am (UTC)",
+                 "You're out of extra usage · resets 1pm (Europe/Amsterdam)",
+                 "You're out of usage credits · resets 1pm (UTC)"):
+        assert notice(text) == text
+        assert notice(f"I started on the plan.\n\n{text}\n") == text, (
+            "a turn that answered before it failed")
+        assert notice(reply=text) is None, "a turn that did not fail"
+    for text in ("", SESSION_LIMIT_TEXT, "API Error: 529 Overloaded",
+                 "Usage credits are required for this model.",
+                 f"The log says: {WEEKLY_LIMIT_TEXT}",
+                 f"{WEEKLY_LIMIT_TEXT}\n\nAPI Error: 500"):
+        assert notice(text) is None, text
+
+
+def test_a_failed_turns_text_is_what_kc_prints_after_its_log():
+    """kc writes no response file for a turn that failed, and prints its text
+    as an error after the condensed log. PilotApp slice 074's P4: every
+    rejection reached the driver as an empty reply."""
+    class FakeSubprocess:
+        @staticmethod
+        def run(args, **_):
+            return types.SimpleNamespace(returncode=0, stdout="headless-1\n",
+                                         stderr="")
+
+    log = ["[0s] [init] Session started (claude-opus-5-5)",
+           "[3m21s] [tool_use: Bash] Read the plan",
+           "[3m21s] [rate_limit] rejected",
+           f"[3m21s] [text] {WEEKLY_LIMIT_TEXT}",
+           f"[3m21s] [result] Failed (201.7s): {WEEKLY_LIMIT_TEXT}"]
+    said = ["I read the plan.", "", WEEKLY_LIMIT_TEXT]
+    for returncode, lines, text in ((1, log + said, "\n".join(said)),
+                                    (1, log, ""), (0, log + said, "")):
+        heard = []
+
+        def send(name, prompt, cwd, timeout, progress, tick=None,
+                 rc_=returncode, lines=lines):
+            for line in lines:
+                progress(line)
+            return rc_, ""
+
+        with patched(run_loop, subprocess=FakeSubprocess, _kc_send=send,
+                     _kc_session_id=lambda name, cwd: "sess-1"):
+            code, result = run_loop.run_kc_session("p", "/tmp", 60,
+                                                   progress=heard.append)
+        assert (code, result.error_text) == (returncode, text)
+        assert heard == lines, "every line still streams"
+        assert run_loop.usage_limit_notice(result) \
+            == (WEEKLY_LIMIT_TEXT if text else None)
 
 
 def test_protocol_failure_detail_reports_rc_and_verdict_separately():
@@ -27614,6 +27698,213 @@ def test_a_halt_ends_the_session_limit_sleep_and_stops_before_the_redispatch():
             "before the [P1] [code-writer] session"
         log = (slice_dir / "log.txt").read_text()
         assert "halt requested — the session-limit sleep ends early" in log
+
+
+# -- a usage limit no wait covers: the driver's own halt (AIWF-327) ----------
+#
+# PilotApp slice 074 P4 (2026-12-10): the weekly limit ended the code-writer's
+# session before Pilot had written its halt file. The driver spent the nudge
+# and two recoveries on it, bailed `blocked`, and the stage was sent to
+# diagnose it.
+
+def limited(slice_dir, script, resume_of=None, **kw):
+    """A SpawningLoop run to its exit, `resume_of` the one it resumes: (the
+    loop, its exit code, what it printed on stderr)."""
+    r = SpawningLoop(slice_dir, script, resume=resume_of is not None, **kw)
+    if resume_of is not None:   # the repo as that run left it
+        r.fake_git = r.git = resume_of.fake_git
+        r.git_ok, r.git_raw = r.fake_git.ok, r.fake_git.raw
+    err = io.StringIO()
+    with patched(run_loop, run_kc_session=r.run_kc_session), \
+            contextlib.redirect_stderr(err):
+        code = run_to_exit(r)
+    return r, code, err.getvalue()
+
+
+def halted_at_the_limit(slice_dir, where):
+    """The record of the run's last halt, checked: at `where`, with the
+    notice and its reset, and no bail beside it."""
+    state = load_state(slice_dir)
+    stop = state["halts"][-1]
+    assert (stop["at"], stop["limit"]) == (where, WEEKLY_LIMIT_TEXT)
+    reset = datetime.fromisoformat(stop["resets_at"])
+    assert reset == run_loop.parse_session_limit_reset(WEEKLY_LIMIT_TEXT)
+    assert state["exit"]["code"] == 7 and not state.get("bailouts")
+    assert not (slice_dir / "bailout.json").exists()
+    return stop
+
+
+DONE, SIGNOFF, COMPLETE, CLEAN = (
+    {"outcome": outcome, "summary": "ok"}
+    for outcome in ("done", "signoff", "complete", "clean"))
+
+
+def test_the_weekly_limit_halts_the_run_and_the_resume_takes_the_round_up():
+    """The session that met it, one its verdict nudge met it in, and a resume
+    before the reset: exit 7 with no nudge, no wait and no bail, and then the
+    same round, in the same session."""
+    for first in ([("code-writer", WEEKLY_LIMIT_TEXT)],
+                  [("code-writer", "worked, and forgot the verdict"),
+                   ("code-writer", WEEKLY_LIMIT_TEXT)]):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, repo = make_slice(tmp)
+            r, code, err = limited(slice_dir, first, repo_root=repo)
+            assert code == 7 and not r.script and r.sleeps == []
+            nudged = len(first) == 2
+            stop = halted_at_the_limit(slice_dir, (
+                "in a nudge of the [P1] [code-writer] session" if nudged
+                else "in the [P1] [code-writer] session"))
+            state = load_state(slice_dir)
+            assert (stop["run_phase"], state["history"]) == ("phases", [])
+            # the session's id is its first one: a nudge learns no other
+            flight = state["in_flight"]
+            assert (flight["role"], flight["phase"], flight["round"],
+                    flight["session"]) == ("code-writer", "1", 1, "sess-1")
+            said = (f"the account's usage limit ended the session "
+                    f"({WEEKLY_LIMIT_TEXT})")
+            lifts = f"once it has reset, {stop['resets_at']}"
+            assert f"HALTED {stop['at']}: {said} — state.json is current; " \
+                f"resume with --resume {lifts}\n" \
+                in (slice_dir / "log.txt").read_text()
+            assert f"Halted {stop['at']}: {said} — resume with --resume " \
+                f"{lifts}." in err
+            assert run_loop._ended_lines(7, slice_dir) == [
+                "ended: exit 7",
+                f"halted: {stop['at']} — the account's usage limit, resets "
+                f"{stop['resets_at']}: {WEEKLY_LIMIT_TEXT}"]
+
+            # too early: the same halt again, and nothing drawn
+            r, code, _ = limited(slice_dir, [
+                ("code-writer", WEEKLY_LIMIT_TEXT)], r, repo_root=repo)
+            assert code == 7
+            assert r.session_resumes[0][:2] == ("code-writer", "sess-1")
+            halted_at_the_limit(slice_dir, "in the [P1] [code-writer] session")
+
+            r, code, _ = limited(slice_dir, [
+                ("code-writer", DONE), ("code-reviewer", SIGNOFF),
+                ("consult", COMPLETE), ("test-agent", CLEAN),
+                ("doc-writer", DONE)], r, repo_root=repo)
+            assert code == 0 and not r.script
+            assert r.session_resumes[0][:2] == ("code-writer", "sess-1")
+            assert "was interrupted mid-run" in r.session_prompts[0][1]
+            state = load_state(slice_dir)
+            assert state["phases"]["1"]["executor_rounds"] == 1
+            assert [(h["round"], h["outcome"]) for h in state["history"]
+                    if h["role"] == "code-writer"] == [(1, "done")]
+            assert len(state["halts"]) == 2
+
+
+def test_the_weekly_limit_counts_no_round_of_any_role():
+    """The review, the completion consult, which never reattaches, the test
+    phase and the doc-writer, each met by the limit once."""
+    script = [("code-writer", DONE), ("code-reviewer", SIGNOFF),
+              ("consult", COMPLETE), ("test-agent", CLEAN),
+              ("doc-writer", DONE)]
+    for i, (role, _) in enumerate(script[1:], 1):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, repo = make_slice(tmp)
+            r, code, _ = limited(
+                slice_dir, [*script[:i], (role, WEEKLY_LIMIT_TEXT)],
+                repo_root=repo)
+            assert code == 7 and not r.script, role
+            r, code, _ = limited(slice_dir, script[i:], r, repo_root=repo)
+            assert code == 0 and not r.script, role
+            resumed = r.session_resumes[0][1]
+            assert (resumed is None) is (role == "consult"), role
+            state = load_state(slice_dir)
+            assert [h["outcome"] for h in state["history"]
+                    if h["role"] == role] == [script[i][1]["outcome"]]
+            assert (state["review"]["runs"], state["test_rounds"],
+                    state["phases"]["1"]["executor_rounds"]) == (1, 1, 1)
+
+
+def test_a_verdict_written_before_the_limit_stands():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+
+        def wrote(loop):
+            loop._pending[1].write_text(json.dumps(DONE))
+
+        r, code, _ = limited(slice_dir, [
+            ("code-writer", WEEKLY_LIMIT_TEXT, wrote),
+            ("code-reviewer", WEEKLY_LIMIT_TEXT)], repo_root=repo)
+        assert code == 7 and not r.script
+        halted_at_the_limit(slice_dir, "in the [slice review] session")
+        assert [h["outcome"] for h in load_state(slice_dir)["history"]
+                if h["role"] == "code-writer"] == ["done"]
+
+
+def test_the_weekly_limit_in_the_wrap_up_leaves_it_for_the_resume():
+    """No soft failure and no leave-out: the stage starts over."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo, sib = sibling_phase_slice(tmp)
+        plant_waiting(slice_dir)
+        r = ScriptedLoop(slice_dir, wrap_script(repo, sib), repo_root=repo,
+                         wrap_ups=[(WEEKLY_LIMIT_TEXT,)])
+        with contextlib.redirect_stderr(io.StringIO()):
+            assert run_to_exit(r) == 7
+        halted_at_the_limit(slice_dir, "in the [wrap-up] session")
+        state = load_state(slice_dir)
+        assert state["doc_phase"]["stage"] == "wrap-up"
+        assert state["wrap_up"]["outcome"] is None and not state["in_flight"]
+        r2 = ScriptedLoop(slice_dir, [], resume=True, repo_root=repo,
+                          wrap_ups=[(WRAP_DONE, wrap_up_fixes(repo, sib))])
+        for name in ("refs", "parents", "branch_at", "dirty_roots",
+                     "spec_head", "specs_committed", "spec_snapshots"):
+            setattr(r2.fake_git, name, getattr(r.fake_git, name))
+        assert run_to_exit(r2) == 0
+        assert load_state(slice_dir)["wrap_up"]["outcome"] == "landed"
+
+
+def test_a_doc_gate_nudge_the_limit_ended_is_no_fix_round():
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        r, repo = selecting_tail(tmp, reds=["frontend lint"])
+        edit(repo, "frontend/App.tsx", "app, fixed\n")
+        ds = doc_state(r)
+
+        def rejected(loop):
+            raise run_loop.UsageLimitHalt("in a nudge", WEEKLY_LIMIT_TEXT)
+
+        try:
+            doc_ladder(r, ds, fix=rejected)
+        except run_loop.UsageLimitHalt:
+            pass
+        else:
+            raise AssertionError("the gate went on past the limit")
+        assert ds["nudges"] == 0
+        assert load_state(r.slice_dir)["doc_phase"]["nudges"] == 0
+
+
+def test_the_weekly_limit_halts_the_fixes_pass_and_the_same_command_goes_on():
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        w = fixes_world(tmp, plant=lambda w: ruled_fix(w.slice_dir, "a page"))
+        r = FixesLoop(w.slice_dir, [], repo_root=w.repo,
+                      wrap_ups=[(WEEKLY_LIMIT_TEXT,)])
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            assert fixes_to_exit(r) == 7
+        stop = halted_at_the_limit(w.slice_dir, "in the [fixes] session")
+        assert stop["run_phase"] == "fixes"
+        assert "— run `fixes` again once it has reset, " in err.getvalue()
+        assert run_loop._wait_ended({"code": 7, "pass": "fixes"},
+                                    w.slice_dir) == [
+            "ended: exit 7",
+            f"halted: in the [fixes] session — the account's usage limit, "
+            f"resets {stop['resets_at']}: {WEEKLY_LIMIT_TEXT}"]
+        assert load_state(w.slice_dir)["fixes"]["stage"] == "dispatch"
+
+
+def test_a_limit_with_no_reset_to_read_is_named_by_its_notice():
+    halt = run_loop.UsageLimitHalt("in the [P1] session",
+                                   "You've hit your monthly spend limit")
+    assert run_loop.halted_said(run_loop.halt_facts(halt)) == (
+        "in the [P1] session — the account's usage limit, no reset time "
+        "read: You've hit your monthly spend limit")
+    assert run_loop.halt_cause(halt)[1] == "once it has reset"
+    pilots = run_loop.Halted("before P2")
+    assert run_loop.halt_facts(pilots) == {"at": "before P2"}
+    assert run_loop.halted_said({}) == "at a safe point"
 
 
 def test_a_halt_in_the_devlock_wait_lets_go_with_nothing_held():
