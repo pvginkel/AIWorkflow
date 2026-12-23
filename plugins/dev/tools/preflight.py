@@ -23,6 +23,7 @@ schema):
 | `devlock.lease` resolvable, when set                                     |        |      |  x  |
 | Each `migrations.paths` glob matches, when set                           |        |      |  x  |
 | Each `[[component_paths]]` listed at the root, its globs match, when set |        |      |  x  |
+| Each `[[delivery.repos]]` path is a git checkout, when set               |        |      |  x  |
 | Declared Target repos cloned (`--slice` only)                            |        |  x   |  x  |
 | Clean working tree                                                       |        |      |  x  |
 | Synced with origin (ff / rebase; refuse dirty)                           |        |  x*  |  x  |
@@ -72,9 +73,9 @@ green (docs/preflight.md, "Notes on the run baseline").
 hook, a `warning:` line under plan for each repo the sync passed over (*,
 above), and under run one with what the refactor check found, one for each
 kc-`shared` repo whose manifest declares a setup, which no phase worktree gets
-(`check_shared_setup`), one when the run loop takes origin before the test
-phase and no `[migrations]` names the project's (`check_devlock`), and one when
-the baseline's setup was red or timed out and its build green. A failure stops
+(`check_shared_setup`), one when the run loop takes a moved origin and no
+`[migrations]` names the project's (`check_devlock`), and one when the
+baseline's setup was red or timed out and its build green. A failure stops
 at the first check that fails and is data (Failure): the check, the fact it
 found, the fix that makes it pass, and what a command it ran said. On stderr
 they read as one message, the fact before the fix, from which a new repo
@@ -313,13 +314,12 @@ def check_devlock(cfg: project_config.ProjectConfig) -> None:
     the inode), so only its directory has to exist; a typo'd path would
     otherwise take a lock nothing else contends for, coordinating nothing.
 
-    Where the run loop takes origin before the lease (`take_origin`) and no
-    `[migrations]` says what a migration is, a note: the loop cannot leave a
-    collision of both sides' migrations to the test agent, who would
-    renumber the slice's."""
-    if cfg.devlock_lease is None:
-        return
-    if not cfg.devlock_lease.parent.is_dir():
+    Where the run loop takes a moved origin (`take_origin`, with a lease or
+    without) and no `[migrations]` says what a migration is, a note: the loop
+    cannot leave a repo where both sides add migrations to the test phase's
+    session, which would renumber the slice's."""
+    if cfg.devlock_lease is not None \
+            and not cfg.devlock_lease.parent.is_dir():
         fail(1, "devlock",
              f"`devlock.lease` in {cfg.path} resolves to "
              f"{cfg.devlock_lease}, whose directory does not exist.",
@@ -329,8 +329,8 @@ def check_devlock(cfg: project_config.ProjectConfig) -> None:
     if cfg.take_origin and not cfg.migration_paths:
         note("devlock",
              f"`devlock.take_origin` is on in {cfg.path}, which has no "
-             "`[migrations]` table, so before the test phase the run loop "
-             "takes a moved origin whatever migrations both sides carry")
+             "`[migrations]` table, so the run loop takes a moved origin "
+             "whatever migrations both sides carry")
 
 
 def check_migrations(root: Path, cfg: project_config.ProjectConfig) -> None:
@@ -408,6 +408,23 @@ def check_component_paths(root: Path,
                      "Correct the glob — relative to the repo root, `*` "
                      "within a directory and `**/` across them — or delete "
                      f"it (the project contract: {CONTRACT_DOC}).")
+
+
+def check_delivery(cfg: project_config.ProjectConfig) -> None:
+    """Each `[[delivery.repos]]` path must be the root of a git checkout: a
+    typo'd path is a repo whose commands silently never run, since the run
+    loop looks a repo's up by its root. The commands themselves are not run
+    here — they are the delivery's, on commits about to be pushed."""
+    for entry in cfg.delivery:
+        if entry.root != cfg.root.resolve() \
+                and not (entry.root / ".git").exists():
+            fail(1, "delivery",
+                 f"`[[delivery.repos]]` in {cfg.path} names {entry.root}, "
+                 "which is not a git checkout, so its commands would never "
+                 "run.",
+                 "Correct its `path` — absolute or relative to the repo root, "
+                 "and the root of the checkout — or clone the repo there, or "
+                 f"delete the entry (the project contract: {CONTRACT_DOC}).")
 
 
 # ---------------------------------------------------------------------------
@@ -1227,9 +1244,9 @@ PROFILES = {
              "refactor"],
     "run": ["kc", "kc_status", "manifest", "config", "spec_repo",
             "spec_tree_guard", "design_philosophy", "phase_pointers",
-            "devlock", "migrations", "component_paths", "targets_cloned",
-            "clean_tree", "synced", "refactor", "shared_setup",
-            "baseline_build"],
+            "devlock", "migrations", "component_paths", "delivery",
+            "targets_cloned", "clean_tree", "synced", "refactor",
+            "shared_setup", "baseline_build"],
 }
 
 
@@ -1276,10 +1293,18 @@ def main() -> None:
             # The same of its doc gate.
             if cfg.doc_gate_selection:
                 report["doc_gate"] = {"selection": True}
-            # That the run takes a moved origin before the test phase's
-            # lease; no key where it leaves that to the test agent.
+            # That the run takes a moved origin before it pushes; no key
+            # where it takes none.
             if cfg.take_origin:
                 report["devlock"] = {"take_origin": True}
+            # The repos that name each command of `[delivery]`; no key for a
+            # command none names, nor without the table.
+            if cfg.delivery:
+                named = {command: [entry.root.name for entry in cfg.delivery
+                                   if getattr(entry, command)]
+                         for command in ("before", "push", "follow")}
+                report["delivery"] = {command: repos for command, repos
+                                      in named.items() if repos}
         print(json.dumps(report, indent=2))
     finally:
         NOTES = None
@@ -1314,6 +1339,8 @@ def run_profile(args) -> project_config.ProjectConfig | None:
         check_migrations(root, cfg)
     if "component_paths" in checks:
         check_component_paths(root, cfg)
+    if "delivery" in checks:
+        check_delivery(cfg)
     if "targets_cloned" in checks:
         check_targets_cloned(root, cfg, args.slice)
     if "clean_tree" in checks:

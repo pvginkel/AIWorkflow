@@ -1198,11 +1198,27 @@ def test_a_green_run_stands_over_the_fix_phases_and_the_dispatches_say_so():
         assert state["gate_sweep"]["commits"] == {str(repo): "abc123"}
         first, second = prompts(r, "code-reviewer")
         said = ("repo moved since that run: each phase merged there since "
-                "passed its own\ngate, and so did what the wrap-up fixed; the "
-                "docs had none. The suites have\nnot run whole on the tree as "
-                "it stands.")
+                "passed its own\ngate, what the wrap-up fixed passed one of "
+                "its own, and what was committed after\nthem, the docs with "
+                "it, passes the driver's gate before the push. The suites\n"
+                "have not run whole on the tree as it stands.")
         assert said not in first and said in second
         assert said in prompts(r, "test-agent")[0]
+
+
+def test_a_full_run_that_stands_leaves_a_question_of_deliverys_to_be_answered():
+    """The answer is acted on where that red is met again, and a phase added
+    over the stop has the loop pass here first."""
+    for asked, kept in ((1, False), ("Delivery r1's gate", True)):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, repo = t.make_slice(tmp)
+            r = RedLoop(slice_dir, [], repo_root=repo)
+            r.state = {"history": [], "bases": {str(repo): "main"},
+                       "phases": {}, "red_question": {
+                           "sweep": asked, "commits": {}, "rows": []}}
+            with contextlib.redirect_stdout(io.StringIO()):
+                assert red_run.full_test_run(r) is False
+            assert ("red_question" in r.state) is kept
 
 
 def order_of(loop, **calls):

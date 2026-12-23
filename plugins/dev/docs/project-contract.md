@@ -42,12 +42,14 @@ the commit before the slice too (§ After the last phase). The driver sets them 
   process, repeated as often as the project finds a flaky test needs, with no retry that would
   hide a red. It honours `DEV_FAILED_TESTS` as any run does. A listed test the tree does not
   have is skipped, never an error: the commit before the phase, or before the slice, has no test
-  added since. A run with nothing left to execute passes.
+  added since. A run with nothing left to execute passes. Nor is one of another component's an
+  error: the tests of a red build come in one list, which each component's command is given in turn
+  ([§ Delivery](#delivery)).
 
 A name is the project's own: whatever tells one test from another and stays the same from run to
 run and from tree to tree, so a file and a title rather than a line number. The driver compares
 names as whole lines and reads nothing in them. It sets `DEV_FAILED_TESTS` on the test commands
-of a phase gate, of the sweep, of a wrap-up's gate and of
+of a phase gate, of the sweep, of a wrap-up's gate, of the gate before the push and of
 [a doc gate that selects](#a-selection-at-the-doc-gate-optional),
 and on every run that measures a red of any of them, on the tree and on the commit it is compared
 with; `DEV_RERUN_TESTS` on those of them that run the failing tests alone. It falls back to the full
@@ -98,8 +100,8 @@ suite: how often such a red shows first at the sweep is what the choice to selec
 
 ### A selection at the doc gate (optional)
 
-The doc gate runs the suites of the components the wrap-up's and the fixes pass's
-commits touched, each of them whole. `[doc_gate] selection = true` in `.aiworkflowrc`
+The doc gate runs the suites of the components that the wrap-up's and the fixes pass's commits
+touched and, before the push, of those that changed since they were last green, each of them whole. `[doc_gate] selection = true` in `.aiworkflowrc`
 ([§ 2](#the-switches)) has it run a selection of them instead, by the same two variables and the
 same statement as [a phase gate](#a-selection-at-the-phase-gate-optional). Two things differ:
 
@@ -108,11 +110,11 @@ same statement as [a phase gate](#a-selection-at-the-phase-gate-optional). Two t
   same: what another component changed is on it.
 - **`DEV_NAMED_TESTS`** is set and empty. Nobody names a test here.
 
-A component with no full green since the run's last sweep runs its whole suite, with neither
-variable set. Everything else is as at a phase gate: what the statement does with the two files, the
+A sibling repo follows its own `.aiworkflowrc`. A component with no full green since the run's last
+sweep runs its whole suite, with neither variable set. Everything else is as at a phase gate: what the statement does with the two files, the
 runs that measure a red, and a green that lets the landing go on and stands for no other gate.
 
-**No sweep follows the doc gate.** What its selection misses is on `origin` with the landing, and
+**No sweep follows the doc gate.** What its selection misses is on `origin` with the push, and
 the project's CI is the next full run. So this is for a project whose red build deploys nothing and
 moves nothing.
 
@@ -135,10 +137,19 @@ plan = "docs/operations/slice-doc-plan.md"
 
 [devlock]
 lease = "scripts/.devlock.lock"
+take_origin = true
 
 [push]
 enabled = true
 deploys = true
+
+[delivery]
+before = ["scripts/leak-scan.sh"]
+follow = "scripts/follow-build.sh"
+
+[[delivery.repos]]
+path = "../KestrelDeploy"
+follow = "$DEV_PROJECT_ROOT/scripts/follow-build.sh"
 
 [progress]
 gate_mark_minutes = 40
@@ -186,7 +197,8 @@ prevent.
   session before it commits the operator's rulings into `plan.md`, since its rules bind that commit
   too. Run profile checks the file exists.
 - **`test_phase.strategy`** — the project-owned doc describing the slice-level deploy-verification
-  procedure (what it pushes, what it checks, how findings route). The run loop's **test phase** is
+  procedure (what it checks, how findings route, and the pushes and the waits its session makes where
+  the driver does not deliver). The run loop's **test phase** is
   "read this doc and execute"; nothing else names the doc.
 - **`doc_phase.plan`** — the project-owned doc describing the slice-level documentation pass (which
   existing doc surfaces a slice brings up to date from its diff, and the gates its writer runs). It
@@ -202,11 +214,11 @@ every phase and nobody loses one by omission. Each switch is an opt-*out*:
   and names no `strategy`. A phase that is off and still names its procedure doc is refused: one of
   the two is wrong.
 - **`doc_phase.enabled`** (default true) — likewise for the documentation pass.
-- **`push.enabled`** (default true) — whether a run's work reaches `origin` at all. With a test
-  phase, that phase's procedure doc pushes and the driver checks it happened; **with no test phase
-  the driver pushes**, because nothing else does — every merge of the run is a local fast-forward
-  into the base,
-  primary repo and siblings alike. Set it false and the slice's commits stay in the pod,
+- **`push.enabled`** (default true) — whether a run's work reaches `origin` at all. The driver pushes
+  where the project names a command that follows a build ([§ Delivery](#delivery)), and in a project
+  with no test phase, where nothing else would: every merge of the run is a local fast-forward
+  into the base, primary repo and siblings alike. In any other, the test phase's procedure doc pushes
+  and the driver checks it happened. Set it false and the slice's commits stay in the pod,
   and no push check runs. The driver reads it afresh at its
   push point — the push check or its own push — so a phase that switches it,
   as a project's first deploy slice does, takes effect in that same run. This is the project's
@@ -219,18 +231,21 @@ every phase and nobody loses one by omission. Each switch is an opt-*out*:
   `origin` and nothing else. Refused beside `enabled = false`: a run that pushes nothing deploys
   nothing. Preflight's `run` pass reports both keys ([preflight.md](preflight.md) § Output).
 - **`devlock.lease`** — the flock inode for the cooperative occupancy lease over a single dev
-  instance, held for the test phase and again for the pushes of the fixes
-  pass's landing — never while the run writes ([run-loop.md](run-loop.md)). This one defaults
+  instance, held from before the run's first push until the test phase is over, and again for the
+  pushes of the fixes pass's landing ([run-loop.md](run-loop.md)). This one defaults
   **off**: one dev instance is a fact about a deployed project, not about every repo, and a lease
   that is not named cannot be taken. Run profile checks the directory it would live in exists — a
   typo'd path takes a lock nothing else contends for, which looks exactly like coordination and is
   none.
-- **`devlock.take_origin`** (default off) — beside a lease and a test phase, the driver takes a
-  moved origin into the code repos before a full test run, and again before the lease and while
-  it waits for it, so the rebase and the gate on the rebased head happen before the lease and not
-  under it ([run-loop.md](run-loop.md) § After the last phase). The test agent's own rebase
-  under the lease stays, for an origin that moves in between. The driver leaves a repo to the
-  test agent where the rebase conflicts, and where origin's new commits and the slice's own both
+- **`devlock.take_origin`** (default off) — the driver takes a
+  moved origin into the code repos before a full test run and before each push, and, where the project
+  names a lease, before it takes that and while it waits for it, so the rebase and the gate on the
+  rebased head mostly happen before the lease and not
+  under it ([run-loop.md](run-loop.md) § After the last phase, *Origin before the push*). A
+  [`[delivery]`](#delivery) table needs it on. A project with no test phase has it whatever it says,
+  since nobody else takes origin there. Where the test phase's session pushes, its own rebase
+  under the lease stays, for an origin that moves in between. The driver leaves a repo to that
+  session where the rebase conflicts, and where origin's new commits and the slice's own both
   carry migrations, which it knows by `[migrations]`'s `paths` alone. So a project whose
   migrations need renumbering after a rebase declares that table before it turns this on.
 
@@ -261,12 +276,66 @@ every phase and nobody loses one by omission. Each switch is an opt-*out*:
 - **`doc_gate.selection`** (default false) — the doc gate runs a selection too
   ([§ 1](#a-selection-at-the-doc-gate-optional)). It needs `phase_gate.selection` no more than that
   one needs it: each names one gate, and the statement they share reads the same two variables at
-  both. The table is no part of `doc_phase`: the gate is the wrap-up's and the fixes pass's, and a
-  project whose `doc_phase` is off has it too. Preflight
+  both. The table is no part of `doc_phase`: the gate is the wrap-up's, the fixes pass's and the one
+  before the push, and a project whose `doc_phase` is off has it too. Preflight
   reports it as it does the other.
 
 A phase that is off is not checked for anything: preflight requires a procedure doc only for a
 phase that runs, or an optional phase would be mandatory again.
+
+### Delivery
+
+**`[delivery]`** (default none) has the driver take the slice out, with no session waiting on a build:
+it pushes each repo of the slice once, follows what the push started to its end, and hands the test
+phase a delivered stage ([run-loop.md](run-loop.md) § After the last phase, *Delivery*). The table
+names the project's commands for the repo that holds the file, and each `[[delivery.repos]]` those
+for the sibling repo at its `path`, which has no table of its own:
+
+- **`before`**, a list: the checks run before a push, in order. Exit 0 lets the push go on. Any other
+  exit holds it, and the run stops with the check's output for the operator. A check reads the range
+  to be pushed, a scan for credentials say, or records something to compare after the push. It runs
+  again whenever that range changed, so it can run more than once in a round. The output it prints
+  reaches a document and an agent's dispatch, so a scan says where a hit is and never what it is.
+- **`push`**: a wrapper that makes the push itself, for a project that measures something across it.
+  Without one the driver runs `git push`. The driver asks origin whether the commit arrived and does
+  not go by the wrapper's exit, which goes to the test phase with its output. A wrapper that did not
+  push is run again, three times in all.
+- **`follow`**: the command that follows the pushed commit to its end. Its exit says how that was:
+  - **0**, delivered: the build is green and the stage rolled, or there was nothing to build;
+  - **1**, the build is red, the tests that failed listed in `DEV_FAILED_TESTS`;
+  - **2**, the rollout failed or never came;
+  - **any other**, it could not tell. It is run once more, and then the run stops.
+
+  It must bear being started again on the same commit, after a halt or a crash, and once the build is
+  long over. After a red build somebody built again it follows the new one.
+
+One `follow` anywhere in the table makes the driver deliver. Without one the test phase's session
+pushes and waits, by its procedure doc, and the `before` checks still run. A `push` with no `follow`
+is refused in a project that runs a test phase, since nothing would run it. The table needs
+`[devlock] take_origin = true`, as the driver takes origin in before it pushes, and a project that
+has migrations declares `[migrations]` with it. The spec repo has no entry: the driver pushes it after
+each session.
+
+Each command runs through `sh -c` from the root of the repo that is pushed, with these variables, and
+the driver ends it with every process it started:
+
+| Variable | What it holds |
+|---|---|
+| `DEV_PROJECT_ROOT` | the root of the repo whose `.aiworkflowrc` names the command, for a script of its own in a sibling's entry |
+| `DEV_PUSH_REPO` | the root of the repo that is pushed |
+| `DEV_PUSH_BRANCH` | its base branch |
+| `DEV_PUSH_COMMIT` | the commit pushed, or about to be |
+| `DEV_PUSH_RANGE` | what the push carries, `<origin's commit>..<that commit>`, or the commit alone where origin has no such branch: an argument for `git log` |
+| `DEV_DELIVERY_DIR` | a folder of the command's own for this run, for its files and logs |
+| `DEV_FAILED_TESTS` | `follow` alone: the file for a red build's failing tests, one a line, by the names the project's test commands take in `DEV_RERUN_TESTS` ([§ 1](#the-tests-that-failed-optional)), every component's in the one file. Without it the red build goes to the test-fixer with the build's output |
+
+What a command prints is `<slice>/delivery/r<N>/<Repo>_<what>.log`. One still running after three
+hours is ended: a `before` then holds the push, and a `follow` could not tell. That is for a command
+that hangs, so the project's command keeps the build's own deadline. The run profile of preflight
+checks that each `path` is a git checkout.
+
+The order of the pushes is the slice's, in its plan ([plan-template.md](plan-template.md), `## Push
+order`).
 
 ### Component paths
 

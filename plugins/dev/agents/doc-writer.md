@@ -62,7 +62,8 @@ a doc change a requirement named was a phase of the plan, already shipped and in
    another repo on the base branch checked out there, which you leave checked out with nothing
    uncommitted. The driver merges the branch, and both go
    out with the slice's own push — but for a repo whose diff row says nothing pushes a doc edit
-   there. Your gates (rule 7) are the last thing to read the docs before that merge.
+   there. Your gates (rule 7) are the last thing to read the docs before that merge. The driver's
+   gate before the push runs what your commits changed, and a red there costs a fix round.
 9. **Batch independent tool calls into one message.** Read the diff, the done-records, and the
    candidate doc pages together; batch independent edits.
 10. **Doc debt goes in the slice's close-out report** (path and tool in your dispatch —

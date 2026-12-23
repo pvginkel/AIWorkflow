@@ -56,6 +56,15 @@ TOML, parsed with `tomllib` (read-only, stdlib). Nothing writes this file —
     component = "architecture"
     paths = ["*/architecture.yaml"]
 
+    [delivery]
+    before = ["<a command that exits 0 where the push may go>"]
+    push = "<a command that makes the push itself>"
+    follow = "<a command that follows the pushed commit to its end>"
+
+    [[delivery.repos]]
+    path = "../KestrelDeploy"
+    follow = "<the same, for the sibling repo>"
+
 Paths are absolute or relative to the repo root, except `devlock.lease`, which
 is relative to the **spec repo** — the lease is the one key whose subject is
 that repo, and it is shared by every code repo contending for the one dev
@@ -64,11 +73,11 @@ pathspecs relative to the repo root (`*` stays within a directory, `**/`
 crosses any number of them).
 
 `[devlock] take_origin`, false where unstated, has the run loop take a moved
-origin into the repos a slice works in, and sweep the result, before the test
-phase takes the lease and while it waits for it. It does nothing in a project
-that names no lease, runs no test phase or does not push. The loop leaves an
-origin whose migrations meet the slice's own to the test agent, and knows a
-migration by `[migrations]` alone.
+origin into the repos a slice works in, and test the result, before it pushes
+them and, where the project names a lease, before it takes that and while it
+waits for it. It does nothing in a project that does not push. The loop leaves
+a repo where origin's migrations meet the slice's own to the test phase's
+session, and knows a migration by `[migrations]` alone.
 
 `[migrations]` is the project's migration check, for the phases whose Target is
 this repo: when a phase's diff adds a file under one of `paths`, or its start
@@ -127,16 +136,34 @@ sit, and for no other. `root` names none — it takes every file no other
 component holds — and a component is named once. Preflight checks that each is
 listed at the repo root and that each glob matches a tracked file.
 
+`[delivery]` names the project's own commands around a push of the slice's
+repos: `before`, one or more checks run in order, any exit but 0 holding the
+push; `push`, a wrapper that makes the push itself, in place of `git push`; and
+`follow`, which follows the pushed commit's build and rollout to their end. The
+table's own keys are the primary repo's, and each `[[delivery.repos]]` holds
+those of the sibling repo its `path` names. A command is run with `sh -c` from
+the root of the repo being pushed. The table names at least one command, and
+each entry its `path` and at least one. The spec repo gets no entry: the run
+loop pushes it after each session, never in a delivery.
+
+One `follow`, whichever repo names it, has the run loop deliver the slice where
+otherwise the test phase's session does, by its procedure doc
+(`ProjectConfig.follows`). So a project that runs a test phase names no `push`
+without a `follow`. The table needs `take_origin = true` beside it, since the
+run loop takes a moved origin in before it pushes. With `push.enabled` false the
+`before` checks run and nothing is pushed or followed. Preflight checks that
+each `path` is a git checkout.
+
 Defaults are the pipeline's full behaviour, so a repo that names only its
 pointers runs every phase: `test_phase.enabled`, `doc_phase.enabled` and
 `push.enabled` are all true when unstated. So is `push.deploys`, whether a
 run's push deploys something — the project's dev stage rolled, a build
 triggered: a push not known to be harmless is taken as one that deploys, which
 Pilot's grants hold back while auto pilot is off (`/dev:run-slice` asks first).
-Four are off when unstated: the devlock, since a lease that is not named cannot
-be taken, `devlock.take_origin`, whose project should name its migrations, and
+Five are off when unstated: the devlock, since a lease that is not named cannot
+be taken, `devlock.take_origin`, whose project should name its migrations,
 `phase_gate.selection` and `doc_gate.selection`, which take a test statement
-that selects.
+that selects, and `[delivery]`, whose commands are the project's to write.
 
 Unknown keys and tables are rejected rather than ignored, so a typo
 (`enable = false`) fails loudly instead of silently running a phase the project
@@ -175,7 +202,10 @@ _TABLES = {
     "refactor": {"max_lines", "paths", "exclude", "spec_paths", "qlty",
                  "function_complexity", "identical_code", "test_patterns",
                  "allow"},
+    "delivery": {"before", "push", "follow", "repos"},
 }
+# The key set of a `[[delivery.repos]]` entry.
+_DELIVERY_REPO_KEYS = ("path", "before", "push", "follow")
 # A code round's gate minutes past which its step is marked, where the file
 # sets none — pilot_progress.GATE_MARK_MINUTES, the operator's 40 (D3).
 GATE_MARK_MINUTES = 40
@@ -223,6 +253,22 @@ class Refactor:
 
 
 @dataclass(frozen=True)
+class RepoDelivery:
+    """One repo's commands of `[delivery]`, each run with `sh -c` from
+    `root`."""
+
+    # the repo's root, resolved
+    root: Path
+    # the checks run in order before a push, any exit but 0 holding it — ()
+    # where it names none
+    before: tuple[str, ...] = ()
+    # the wrapper that makes the push — None for `git push`
+    push: str | None = None
+    # what follows the pushed commit to its end — None where nothing does
+    follow: str | None = None
+
+
+@dataclass(frozen=True)
 class ProjectConfig:
     """One repo's pipeline contract, paths resolved against the repo root."""
 
@@ -259,13 +305,29 @@ class ProjectConfig:
     gate_selection: bool = False
     # `[doc_gate] selection`: whether the doc gate in this repo runs one too
     doc_gate_selection: bool = False
-    # `[devlock] take_origin`: whether the run loop takes a moved origin
-    # before the test phase's lease — false too where there is no lease, no
-    # test phase or no push to take it for
+    # `[devlock] take_origin`: whether the run loop takes a moved origin into
+    # the slice's repos before it pushes them — false too where the project
+    # pushes nothing
     take_origin: bool = False
     # `[refactor]`: the line limit and the files held to it — None where the
     # project holds none
     refactor: Refactor | None = None
+    # `[delivery]`: the primary repo's commands first, where it names any,
+    # then each sibling's in the file's order — () with no table
+    delivery: tuple[RepoDelivery, ...] = ()
+
+    def delivery_for(self, root: Path) -> RepoDelivery:
+        """The commands `[delivery]` names for the repo at `root`, or an entry
+        with none."""
+        root = root.resolve()
+        return next((entry for entry in self.delivery if entry.root == root),
+                    RepoDelivery(root))
+
+    @property
+    def follows(self) -> bool:
+        """Whether any repo names a `follow`, which has the run loop deliver
+        the slice and not the test phase's session."""
+        return any(entry.follow for entry in self.delivery)
 
 
 def config_path(root: Path) -> Path:
@@ -311,22 +373,28 @@ def _minutes(table: dict, key: str, where: str, path: Path,
     return value
 
 
-def _globs(table: dict, key: str, where: str, path: Path) -> tuple[str, ...]:
-    """One or more glob pathspecs relative to the repo root — none of them
-    empty, none absolute."""
+def _strings(table: dict, key: str, where: str, path: Path) -> tuple[str, ...]:
+    """One or more strings, none of them empty."""
     value = table.get(key)
     if not isinstance(value, list) or not value or not all(
             isinstance(v, str) and v.strip() for v in value):
         raise ConfigError(
             f"`{where}` in {path} must be a list of one or more non-empty "
             f"strings (got {value!r}).")
-    absolute = [v for v in value if Path(v.strip()).is_absolute()]
+    return tuple(v.strip() for v in value)
+
+
+def _globs(table: dict, key: str, where: str, path: Path) -> tuple[str, ...]:
+    """One or more glob pathspecs relative to the repo root — none of them
+    empty, none absolute."""
+    value = _strings(table, key, where, path)
+    absolute = [v for v in value if Path(v).is_absolute()]
     if absolute:
         raise ConfigError(
             f"`{where}` in {path} names "
             + ", ".join(f"`{v}`" for v in absolute)
             + " — its globs are relative to the repo root.")
-    return tuple(v.strip() for v in value)
+    return value
 
 
 def allow_toml(entry: tuple) -> str:
@@ -504,6 +572,78 @@ def _component_paths(data: dict, path: Path
     return tuple(entries)
 
 
+def _commands(table: dict, root: Path, name: str, of: str,
+              path: Path) -> RepoDelivery:
+    """The commands `table` gives the repo at `root`, checked. A message
+    names a key of it as `<name>.<key>`, then `of`."""
+    return RepoDelivery(
+        root=root.resolve(),
+        before=(_strings(table, "before", f"{name}.before{of}", path)
+                if "before" in table else ()),
+        push=_string(table, "push", f"{name}.push{of}", path),
+        follow=_string(table, "follow", f"{name}.follow{of}", path))
+
+
+def _delivery(table: dict, root: Path, spec_repo: Path | None,
+              path: Path) -> tuple[RepoDelivery, ...]:
+    """`[delivery]`, checked: the primary repo's commands where it names any,
+    then `repos`, an array of tables, each a `path` and one command or more,
+    no other key; no repo twice, and never the primary or the spec repo. A
+    table with no command at all is refused."""
+    own = _commands(table, root, "delivery", "", path)
+    entries = [own] if own != RepoDelivery(own.root) else []
+    repos = table.get("repos", [])
+    if not isinstance(repos, list) or not all(isinstance(t, dict) for t in repos):
+        raise ConfigError(
+            f"`delivery.repos` in {path} must be an array of tables — write "
+            f"each entry as `[[delivery.repos]]` with its `path` and its "
+            f"commands beneath.")
+    for n, repo in enumerate(repos, 1):
+        where = f"`[[delivery.repos]]` {n} in {path}"
+        unknown = sorted(set(repo) - set(_DELIVERY_REPO_KEYS))
+        if unknown:
+            raise ConfigError(
+                f"{where} has unknown key(s): "
+                + ", ".join(f"`{k}`" for k in unknown)
+                + ". Known keys: "
+                + ", ".join(f"`{k}`" for k in _DELIVERY_REPO_KEYS) + ".")
+        value = repo.get("path")
+        if not isinstance(value, str) or not value.strip():
+            raise ConfigError(
+                f"{where} needs `path`, the non-empty path of a sibling repo, "
+                f"absolute or relative to the repo root (got {value!r}).")
+        value = value.strip()
+        # `_string` and `_strings` backtick the name they are given: their
+        # message reads "`delivery.repos.push` of `<path>`"
+        entry = _commands(repo, _resolve(root, value), "delivery.repos",
+                          f"` of `{value}", path)
+        if entry.root == own.root:
+            raise ConfigError(
+                f"{where} names `{value}`, this repo itself, whose commands "
+                f"are the table's own keys. Move them up under `[delivery]`, "
+                f"and delete the entry.")
+        if spec_repo and entry.root == spec_repo.resolve():
+            raise ConfigError(
+                f"{where} names `{value}`, the spec repo, which the run loop "
+                f"pushes after each session and never in a delivery. Delete "
+                f"the entry.")
+        if any(entry.root == other.root for other in entries):
+            raise ConfigError(
+                f"{where} names `{value}` again. Give each repo one entry, "
+                f"with all of its commands in it.")
+        if entry == RepoDelivery(entry.root):
+            raise ConfigError(
+                f"{where} names `{value}` and no command. Give it a `before`, "
+                f"a `push` or a `follow`, or delete the entry.")
+        entries.append(entry)
+    if not entries:
+        raise ConfigError(
+            f"`[delivery]` in {path} names no command. Give it a `before`, a "
+            f"`push` or a `follow`, or a `[[delivery.repos]]` entry with one, "
+            f"or delete the table.")
+    return tuple(entries)
+
+
 def load(root: Path) -> ProjectConfig:
     """Parse and validate the repo's `.aiworkflowrc`. Raises ConfigError with
     an operator-facing message; never returns a partially-valid config."""
@@ -549,6 +689,7 @@ def load(root: Path) -> ProjectConfig:
     gate_tbl = _table(data, "phase_gate", path)
     doc_gate_tbl = _table(data, "doc_gate", path)
     refactor_tbl = _table(data, "refactor", path)
+    delivery_tbl = _table(data, "delivery", path)
 
     test_on = _bool(test_tbl, "enabled", "test_phase.enabled", path, True)
     doc_on = _bool(doc_tbl, "enabled", "doc_phase.enabled", path, True)
@@ -623,6 +764,28 @@ def load(root: Path) -> ProjectConfig:
             f"path.")
 
     spec_repo = _resolve(root, spec_value) if spec_value else None
+
+    delivery: tuple[RepoDelivery, ...] = ()
+    if "delivery" in data:
+        delivery = _delivery(delivery_tbl, root, spec_repo, path)
+        # What a delivery pushes has been tested with the commits a moved
+        # origin brought.
+        if not take_origin:
+            raise ConfigError(
+                f"`[delivery]` in {path} needs `take_origin = true` under "
+                f"`[devlock]`: the run loop takes a moved origin in before it "
+                f"pushes. Add it, or delete the table.")
+        # A push the procedure doc makes never reaches the wrapper: a wrapper
+        # that silently never runs.
+        if test_on and push_on and any(e.push for e in delivery) \
+                and not any(e.follow for e in delivery):
+            raise ConfigError(
+                f"`[delivery]` in {path} names a `push` and no `follow`, in a "
+                f"project that runs a test phase. With no `follow` that "
+                f"phase's session makes the pushes, by its procedure doc, and "
+                f"the `push` command never runs. Add a `follow`, or delete "
+                f"`push`.")
+
     return ProjectConfig(
         root=root,
         path=path,
@@ -643,6 +806,7 @@ def load(root: Path) -> ProjectConfig:
         gate_mark_minutes=gate_mark,
         gate_selection=selection,
         doc_gate_selection=doc_selection,
-        take_origin=take_origin and bool(lease) and test_on and push_on,
+        take_origin=take_origin and push_on,
         refactor=refactor,
+        delivery=delivery,
     )

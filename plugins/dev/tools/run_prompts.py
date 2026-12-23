@@ -596,8 +596,9 @@ exactly these commits:
 # swept. `{repos}` is each that does not, by name.
 SWEEP_MOVED_LINE = """\
 {repos} moved since that run: each phase merged there since passed its own
-gate, and so did what the wrap-up fixed; the docs had none. The suites have
-not run whole on the tree as it stands.
+gate, what the wrap-up fixed passed one of its own, and what was committed after
+them, the docs with it, passes the driver's gate before the push. The suites
+have not run whole on the tree as it stands.
 
 """
 
@@ -674,6 +675,61 @@ lint/build/test state as unverified.\
 # `placed`: where its measurement put the red.
 PLACEMENTS = ("before_slice", "in_slice", "unplaced")
 
+# SWEEP_FIXER_PROMPT's words for the run its red is of. In a red of the full
+# test run: `{opening}`, `{went}` (whose `{again}` is one of the four below),
+# `{unsettled}`, what becomes of a red the round leaves, `{after}`, what runs
+# on its commit, and `{per}`, what a suite gets one round a.
+FIXER_RUN_OPENING = """\
+The full test run of slice {slice_name}, the driver's run of every suite once
+the plan's phases have merged, is red on one suite, and you take it first."""
+FIXER_RUN_WENT = ("`{command}`, run in {root} on {base_branch}, went red, and "
+                  "{again}. What the\n  runs left, copied before anything "
+                  "else ran:")
+FIXER_RUN_UNSETTLED = """\
+A red you leave unsettled as `before_slice` goes into the slice's close-out
+report as a card request, and the run goes on without it. One you leave
+`unplaced` goes where the driver's own runs put it: a phase where that is in the
+slice, the same card request where it is not or they do not say."""
+FIXER_RUN_AFTER = ("The driver runs\neverything again on your commit, so do "
+                   "not run `{command}` whole yourself")
+
+# In a red of Delivery's gate, the driver's run right before the push over what
+# the slice committed since its full test run (delivery.py).
+FIXER_GATE_OPENING = """\
+The driver's gate right before slice {slice_name}'s push is red on one suite,
+and you take it first. It runs what the slice committed since its full test
+run: the review's fixes, the wrap-up's and the docs."""
+FIXER_GATE_UNSETTLED = """\
+A red you leave unsettled, wherever you place it, stops the run: the operator is
+asked how the slice goes on, with your summary and your rates in front of
+them."""
+FIXER_GATE_AFTER = ("The driver runs\nthe gate again on your commit, so do "
+                    "not run `{command}` whole yourself")
+
+# In a red of the build the driver's push started. `{command}` runs the listed
+# tests in this environment; `{again}` is one of the three after it.
+FIXER_BUILD_OPENING = """\
+The driver pushed slice {slice_name}, and the build of {repo} that push started,
+of `{commit}`, is red. You take it first."""
+FIXER_BUILD_WENT = ("The build, which runs the suites of {root} in CI on the "
+                    "commit {base_branch} stands at,\n  went red, and {again}. "
+                    "What it left, and the driver's own runs:")
+FIXER_BUILD_AGAIN_RED = ("the tests named below went red again when the driver "
+                         "ran those it listed\n  alone in this environment, "
+                         "with `{command}`")
+FIXER_BUILD_AGAIN_GREEN = ("every test it listed passed when the driver ran "
+                           "them alone in this\n  environment. That pass is no "
+                           "measurement: it may be a race, or something only "
+                           "the\n  build has")
+FIXER_BUILD_UNLISTED = ("the driver could run none of its failing tests here: "
+                        "{why}. Read them in\n  the build's own output")
+FIXER_BUILD_UNSETTLED = """\
+A red you leave unsettled as `in_slice` becomes a phase of the slice. One you
+leave `before_slice` or `unplaced` goes into the close-out report as a card
+request, and the operator is asked about the build, which deployed nothing."""
+FIXER_BUILD_AFTER = ("The driver gates\nyour commit, pushes it and follows "
+                     "its build, so do not run a suite whole yourself")
+
 # SWEEP_FIXER_PROMPT's `{before}`: the commit the base branch stood at before
 # the slice's first phase landed in the row's repo (`_slice_starts`), or,
 # with no landing on record there, how to find it.
@@ -700,7 +756,8 @@ SWEEP_SUITE_ONLY = ("Passing alone and failing in the suite: {tests}. More "
 SWEEP_NOT_PLACED = ("No run on the commit before the slice places {tests}: "
                     "that is yours to measure.")
 
-# The test-fixer's dispatch on a red `test` row of the full test run, in every
+# The test-fixer's dispatch on a red `test` row of the full test run, of
+# Delivery's gate and of the build its push started, in every
 # repo but a shared one: one round per suite per run (`_fix_sweep_red`). A
 # test that still pins what the slice changed on purpose first goes red there
 # where the phase gates run a selection: seven of the eight real reds over 22
@@ -710,7 +767,8 @@ SWEEP_NOT_PLACED = ("No run on the commit before the slice places {tests}: "
 # branch. `{again}` says what the driver's re-run came to, `{evidence}` the
 # row's logs and kept files (`_red_evidence`), `{measurement}` and `{listing}`
 # (RERUN_LIST_LINE) are over that re-run, both empty where its failing tests
-# never ran alone, `{tests}` is the tests its run listed, the first
+# never ran alone, but for a red of Delivery's gate, whose own measurement the
+# first is, `{tests}` is the tests its run listed, the first
 # RERUN_TESTS_CAP and the file with the rest, or SWEEP_UNLISTED, `{gates}`
 # SWEEP_GATES_LINE where the repo's phase gates select, `{handovers}` every
 # merged phase's (`handover_text`) and `{work}` each one's landed range in the
@@ -719,12 +777,10 @@ SWEEP_NOT_PLACED = ("No run on the commit before the slice places {tests}: "
 # ranges, `{before}` BEFORE_KNOWN or BEFORE_UNKNOWN, and `{target}` the row's
 # component as a plan names it. The rules it cites are the test-fixer's own.
 SWEEP_FIXER_PROMPT = """\
-The full test run of slice {slice_name}, the driver's run of every suite once
-the plan's phases have merged, is red on one suite, and you take it first. The
+{opening} The
 plan: {plan_path}.
 
-- `{command}`, run in {root} on {base_branch}, went red, and {again}. What the
-  runs left, copied before anything else ran:
+- {went}
 {evidence}{measurement}{listing}
 - The tests that run listed as red: {tests}.{gates}
 - The code-writers' handovers, phase by phase — each behaviour a phase
@@ -756,17 +812,13 @@ places the red decides what happens to it:
 - A measurement you cannot make (tests that will not run in the worktree)
   places nothing: `unplaced`, handed back with `issues`, saying why.
 
-A red you leave unsettled as `before_slice` goes into the slice's close-out
-report as a card request, and the run goes on without it. One you leave
-`unplaced` goes where the driver's own runs put it: a phase where that is in the
-slice, the same card request where it is not or they do not say.
+{unsettled}
 
 Commit on {base_branch} in {root}, the branch the run was on, staged by name,
-and only once the fix holds; never branch, never push. The driver runs
-everything again on your commit, so do not run `{command}` whole yourself: the
+and only once the fix holds; never branch, never push. {after}: the
 failing tests repeated green is your fix holding. A hand-back that is not
 `clean` leaves no commit: the driver takes back what you leave. This suite
-gets one such round a run.
+gets one such round a {per}.
 
 Before you hand back, add a debrief: a few lines, in your own words, on how
 you feel this went for you.
@@ -800,6 +852,9 @@ SWEEP_AGAIN_PASSED = ("passed when the driver ran it once more on the same "
                       "times")
 SWEEP_AGAIN_UNREAD = ("the driver's second run of it on the same tree says "
                       "nothing ({mark})")
+# Delivery's gate has no re-run: what the driver measured of its red is said
+# apart.
+SWEEP_AGAIN_ONCE = "the driver goes by that run"
 
 # SWEEP_FIXER_PROMPT's `{gates}`, in a repo whose phase gates run a selection
 # of its tests: `{ran}` is the phase gates that ran part of this suite, or that
@@ -813,13 +868,14 @@ SWEEP_GATES_LINE = """
 SWEEP_UNLISTED = "it listed none, so read them in its output"
 
 # The writer's dispatch in a red phase, the one the driver appends for a red of
-# the full test run (red_run.py): the phase's first round, gated and merged
-# like any phase's. The phase's own section, in the digest after it, carries
+# the full test run, or of Delivery's gate or build (red_run.py): the phase's
+# first round, gated and merged like any phase's. `{red_of}` is the run, and
+# `{after}` one of the two under it. The phase's own section, in the digest after it, carries
 # the red rows, what their runs left, the measurement and the test-fixer's
 # hand-back (`red_run.section`).
 EXECUTOR_RED_FIX_PROMPT = """\
 Execute phase P{phase_id} of slice {slice_name}: the driver appended it for a
-red of its full test run, to resolve in {target}. The plan: {plan_path},
+red of {red_of}, to resolve in {target}. The plan: {plan_path},
 digested below. Work on branch {branch}{where}, cut from the base the slice's
 phases merged into.
 
@@ -834,13 +890,20 @@ line. Skip no test, add no retry, raise no timeout. Where a red does not come
 for you, change no code for it, and say in your done-record and your summary
 what you ran, and how often.
 
-Once this phase has merged the driver runs every suite again, and a command of
-the section still red there goes to the operator, not to a second phase. So
+{after} So
 before you hand back, repeat the failing tests green, and run each red lint or
 build to green yourself: no phase gate runs a build. The driver gates after
 you hand back{gate_hint}. Commit your fixes, append this phase's done-record,
 then write your verdict, with its handover, to {verdict_path}.
 {pointers}"""
+
+RED_FIX_AFTER_RUN = """\
+Once this phase has merged the driver runs every suite again, and a command of
+the section still red there goes to the operator, not to a second phase."""
+RED_FIX_AFTER_DELIVERY = """\
+Once this phase has merged it is reviewed, and the driver gates, pushes and
+builds the slice again. A command of the section still red then goes to the
+operator, not to a second phase."""
 
 TEST_PHASE_PROMPT = """\
 The phases of slice {slice_name} are all merged on {base_branch}. Run the
@@ -855,7 +918,7 @@ Deterministic facts from the driver:
 - The slice folder is {slice_dir}; the plan is {plan_path}. Check off
   {verification_path} as you verify (verdict + evidence per item).
 - {close_out_line}
-{starts_line}{origin_line}{hold_block}{push_line}{rulings_block}
+{starts_line}{origin_line}{hold_block}{push_line}{delivered_block}{rulings_block}
 {sweep_block}
 
 Findings route through a generation bar, stated for this pass:
@@ -909,9 +972,10 @@ Deterministic facts from the driver:
   there) is committed on the base branch checked out there, never on a new
   branch.
   Never push — any repo, any branch. After your hand-back the driver merges
-  the branch into {base_branch}, and it goes out with the slice's own push.
-  No gate of the driver's comes in between, so a doc that a build or a test
-  reads is yours to check.
+  the branch into {base_branch}, and it goes out with the slice's own push,
+  behind the driver's gate over what the slice committed since its full test
+  run. A red there costs a fix round, so a doc that a build or a test reads is
+  yours to check.
 - A doc edit in the spec repo, {spec_root}, is checked with the plugin's
   spec check over the files you changed there and no others: other runs'
   files and this run's own record share that tree.
@@ -955,19 +1019,19 @@ DOC_HELD_OUT = (" — held out of it, because plan.md marks them never to "
                 "print: {paths}. A doc needs nothing of their content, so "
                 "never print them from git or the tree")
 
-# The test phase's `{origin_line}` (AIWF-319): a sentence per repo of the
-# slice whose origin had moved when the driver looked, before it took the
-# devlock or while it waited for it (`_take_test_origin`); empty where none
-# had, on a findings re-entry, and where `[devlock] take_origin` is off. The
-# project's procedure orders a rebase and a gate after it, and this says where
-# they are owed. `{origin}` is origin's commit, `{behind}` the commits the base
-# lacked.
+# The test phase's `{origin_line}` where its session pushes (AIWF-319): a
+# sentence per repo of the slice whose origin had moved when the driver looked,
+# before it took the devlock, while it waited for it or once it had it
+# (`_take_test_origin`); empty where none had, and where `[devlock]
+# take_origin` is off. The project's procedure orders a rebase and a gate after
+# it, and this says where they are owed. `{origin}` is origin's commit,
+# `{behind}` the commits the base lacked.
 #
 # Where the driver took origin: `{how}` is ORIGIN_TAKEN_HOW's, `{swept}` one
 # of the two below, by whether the gate sweep covers the repo.
 TEST_ORIGIN_TAKEN = """\
-- {root}: origin/{base} had moved on by {behind} commit(s), and before the
-  devlock the driver {how} at `{origin}`{swept}.
+- {root}: origin/{base} had moved on by {behind} commit(s), and before this
+  session the driver {how} at `{origin}`{swept}.
 """
 TEST_ORIGIN_SWEPT = """ and
   ran the gate sweep below on the result, so the rebase there and the gate
@@ -984,6 +1048,38 @@ TEST_ORIGIN_LEFT = """\
 - {root}: origin/{base} holds {behind} commit(s) the local {base} lacks, up to
   `{origin}`, and the driver left them out: {why}. The rebase there that your
   procedure doc orders is yours, and so is the gate after it.
+"""
+
+# The test phase's `{delivered_block}` where the driver delivered the slice
+# (delivery.py): `{first}` DELIVERED_FAILED where a rollout failed, else empty,
+# and `{rows}` a DELIVERED_ROW per push. It stands in the place of the push
+# check's line, of the held repos' and of origin's, which are about pushes the
+# session makes.
+DELIVERED_BLOCK = """\
+{first}- The driver delivered this slice: it pushed what the slice committed, and
+  followed each build and rollout to its end. The rebases, the pushes and the
+  waits for them that your procedure doc orders are done, so make none of them:
+{rows}
+"""
+# And where it left the session the rest of a round it had begun, beside those
+# lines, a DELIVERED_ROW per push it made in that round.
+DELIVERED_PART_BLOCK = """\
+- The driver pushed and followed these before it left the rest of this delivery
+  to you:
+{rows}
+"""
+DELIVERED_FAILED = """\
+- First: the rollout of {repos} did not come through, as told below. Find out
+  what the stage runs now before you check anything on it.
+"""
+DELIVERED_ROW = "  - {root}: `{commit}` is on origin/{base}, {ended}{facts}"
+DELIVERED_HELD = "  - {root}: held by the plan, not pushed — {why}"
+DELIVERED_NOTHING = "  - nothing was left to push"
+# What the project's checks before a push wrote (`[delivery] before`), a row
+# each, under both kinds of delivery.
+DELIVERY_CHECKS_BLOCK = """\
+- What the project's checks before the push wrote:
+{rows}
 """
 
 # The test and doc phases' `{starts_line}`: each repo's commit before the

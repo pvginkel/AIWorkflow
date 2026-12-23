@@ -195,12 +195,23 @@ ask is read back with `asks.py absorb <document>`, and its ruling lands by what 
   names, which is what the driver reads: without it the resume spends a fix round and asks
   again. `Stop the slice`: as stop here, below.
 - **The driver's question on a red** (`reason: red_question`), one decision per red command —
-  `Fix once more`: their words into `plan.md`'s requirements and rulings section, and the resume
-  appends the further phase; the answer holds for the tree the question was asked on, so commit
+  `Fix once more`, or `Fix it in a phase` for a red no phase was made for yet: their words into
+  `plan.md`'s requirements and rulings section, and the resume
+  appends the phase; the answer holds for the tree the question was asked on, so commit
   nothing in a code repo first. `Go on`: their words there too, and the bullet `bailout.json`'s
   details give for that command, `- accept <target> <verb> — <their words>`, under `## Driver
   rulings`: without it the resume spends a phase and asks again. `Stop the slice`: as stop here,
   below.
+- **A check that holds the push** (`reason: delivery_hold`) — `Clear it`: the resume runs the check
+  again, so what it names has to be put right first. What kept the check from running you put right
+  as the answer says. What has to come out of a commit is the operator's to take out, unless their
+  words hand it to you: then exactly what they name, in commits origin does not have, and nothing
+  printed of it. `Stop the slice`: as stop here, below.
+- **A red build nobody settled** (`reason: delivery_red`) — `Build it again`: start the build of the
+  same commit again, the way the project's procedure doc or its CI does, and resume once it has
+  started: the run follows it. `Fix it in this slice`: a phase at the end of `plan.md`, under
+  `plan-template.md`'s rules, its `Target:` where the document's evidence puts the fault, its section
+  that evidence, the logs by path, and the operator's words. `Stop the slice`: as stop here, below.
 - **What the slice owes before it goes out** (`reason: owed_hold`), one ask per close-out entry,
   under the entry's id. The answer is written where the driver reads it, on the entry, and
   committed by name before the resume; an entry left as it was is asked again.

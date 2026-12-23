@@ -298,22 +298,23 @@ def test_a_lease_with_nowhere_to_live_bails():
 
 def test_origin_taken_with_no_migrations_named_is_one_warning_and_no_refusal():
     """The run loop knows a migration by `[migrations]` alone. Said only where
-    the switch is on and the table missing, and by the lease's check, which
-    the run profile alone runs."""
+    the switch is on and the table missing, with a lease or without, and by
+    the lease's check, which the run profile alone runs."""
     with tempfile.TemporaryDirectory() as tmp:
-        lease = {"devlock_lease": Path(tmp) / ".devlock.lock"}
+        leased = {"devlock_lease": Path(tmp) / ".devlock.lock"}
         named = {"migration_paths": ("db/*.py",), "migration_check": "true"}
-        for over, said in (({"take_origin": True}, True),
-                           ({"take_origin": True, **named}, False),
-                           ({}, False), (named, False)):
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out):
-                preflight.check_devlock(a_config(**lease, **over))
-            assert out.getvalue() == (
-                "warning: `devlock.take_origin` is on in /repo/.aiworkflowrc, "
-                "which has no `[migrations]` table, so before the test phase "
-                "the run loop takes a moved origin whatever migrations both "
-                "sides carry\n" if said else ""), over
+        for lease in (leased, {}):
+            for over, said in (({"take_origin": True}, True),
+                               ({"take_origin": True, **named}, False),
+                               ({}, False), (named, False)):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    preflight.check_devlock(a_config(**lease, **over))
+                assert out.getvalue() == (
+                    "warning: `devlock.take_origin` is on in "
+                    "/repo/.aiworkflowrc, which has no `[migrations]` table, "
+                    "so the run loop takes a moved origin whatever migrations "
+                    "both sides carry\n" if said else ""), (lease, over)
     assert [p for p, checks in preflight.PROFILES.items()
             if "devlock" in checks] == ["run"]
 
@@ -465,6 +466,59 @@ def test_run_checks_the_component_paths_after_the_migrations_and_plan_and_triage
             code, _ = cloning_main(profile, APP, cfg, None, declared())
         assert code is None, profile
         assert seen == ([cfg] if profile == "run" else []), profile
+
+
+# -- delivery (AIWF-346) -------------------------------------------------------
+
+def delivery(*roots, **commands):
+    """A config whose `[delivery]` gives each of `roots` these commands."""
+    commands = commands or {"follow": "follow-build"}
+    return a_config(delivery=tuple(
+        preflight.project_config.RepoDelivery(root, **commands)
+        for root in roots))
+
+
+def test_no_delivery_table_and_the_primarys_own_commands_are_checked_for_nothing():
+    """The primary repo is the one preflight runs in, so its entry is not
+    looked for: `/repo` does not exist."""
+    preflight.check_delivery(a_config())
+    preflight.check_delivery(delivery(Path("/repo")))
+
+
+def test_each_delivery_repo_must_be_the_root_of_a_git_checkout():
+    """A worktree's `.git` is a file, and a checkout. A folder that is none,
+    one inside a checkout and one that does not exist are typos."""
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp).resolve()
+        sib = _checkout(work / "Sib")
+        (sib / "scripts").mkdir()
+        (work / "Linked").mkdir()
+        (work / "Linked" / ".git").write_text("gitdir: /elsewhere\n")
+        (work / "Plain").mkdir()
+        preflight.check_delivery(delivery(sib, work / "Linked"))
+        for wrong in (work / "Plain", sib / "scripts", work / "Gone"):
+            code, message = refused(preflight.check_delivery,
+                                    delivery(sib, wrong))
+            assert code == 1, wrong
+            assert (f"`[[delivery.repos]]` in /repo/.aiworkflowrc names "
+                    f"{wrong}, which is not a git checkout") in message
+            assert "Correct its `path`" in message
+            assert str(preflight.CONTRACT_DOC) in message
+        with contextlib.redirect_stderr(io.StringIO()):
+            try:
+                preflight.check_delivery(delivery(work / "Gone"))
+            except preflight.Failure as failure:
+                assert failure.check == "delivery"
+            else:
+                raise AssertionError("a repo that is not there passed")
+
+
+def test_run_checks_the_delivery_repos_and_plan_and_triage_do_not():
+    cfg = delivery(Path("/nonexistent/Sib"))
+    for profile in ("triage", "plan", "run"):
+        code, message = cloning_main(profile, APP, cfg, None, declared())
+        assert code == (1 if profile == "run" else None), profile
+        assert ("/nonexistent/Sib" in message) is (profile == "run"), profile
 
 
 # -- synced with origin ------------------------------------------------------
@@ -1541,9 +1595,10 @@ def recording(calls):
     stubs = {name: recorder(name) for name in (
         "check_kc", "check_kc_status", "check_manifest",
         "remove_spec_tree_guard", "check_phase_pointers", "check_devlock",
-        "check_migrations", "check_component_paths", "check_targets_cloned",
-        "check_clean_tree", "check_synced", "check_ready_to_plan",
-        "check_shared_setup", "check_baseline_build")}
+        "check_migrations", "check_component_paths", "check_delivery",
+        "check_targets_cloned", "check_clean_tree", "check_synced",
+        "check_ready_to_plan", "check_shared_setup",
+        "check_baseline_build")}
     stubs.update(
         repo_root=lambda: APP, load_config=lambda root: a_config(),
         check_pointer=lambda cfg, key: calls.append(key),
@@ -2122,6 +2177,24 @@ def test_a_run_pass_under_json_says_that_the_run_takes_origin():
             _, plan, _ = run_json("plan", fake_subprocess())
         assert run.get("devlock") == ({"take_origin": True} if on else None)
         assert ("devlock" in run) is on and "devlock" not in plan
+
+
+def test_a_run_pass_under_json_names_the_repos_of_each_delivery_command():
+    """By folder name, in the table's order; a command no repo names has no
+    key, and a project with no table has no `delivery`."""
+    entry = preflight.project_config.RepoDelivery
+    app = entry(Path("/work/App"), before=("scan",), follow="f")
+    deploy = entry(Path("/work/AppDeploy"), follow="f")
+    for table, said in (
+            ((app, deploy), {"before": ["App"], "follow": ["App", "AppDeploy"]}),
+            ((entry(Path("/work/App"), push="w"),), {"push": ["App"]}),
+            ((), None)):
+        cfg = a_config(delivery=table)
+        with patched(preflight, run_profile=lambda args, cfg=cfg: cfg):
+            _, run, _ = run_json("run", fake_subprocess())
+            _, plan, _ = run_json("plan", fake_subprocess())
+        assert run.get("delivery") == said
+        assert ("delivery" in run) is bool(table) and "delivery" not in plan
 
 
 def test_a_phase_gate_table_off_its_shape_fails_the_config_check():

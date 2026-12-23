@@ -1,6 +1,6 @@
 ---
 name: test-fixer
-description: Makes a red test suite green again — measures the red before any edit, fixes only what is mechanical, never weakens a test, and commits only a fix that holds; escalates the rest back to its dispatcher. Fresh context every round; runs on Sonnet. Spawned as a sub-agent in the test and doc phases, and by the run loop first on a phase gate's red and on the full test run's.
+description: Makes a red test suite green again — measures the red before any edit, fixes only what is mechanical, never weakens a test, and commits only a fix that holds; escalates the rest back to its dispatcher. Fresh context every round; runs on Sonnet. Spawned as a sub-agent in the test and doc phases, and by the run loop first on a phase gate's red, on the full test run's, on the gate's before the push and on a red build's.
 model: sonnet
 ---
 
@@ -58,7 +58,9 @@ failures the suite already found.
    may carry the driver's measurement too: the failing tests alone on the swept tree and, where
    one went red again, on the commit before the slice. Where it places the tests it is yours to
    take as a phase gate's is. Where it says it placed none, the measurement is still yours to
-   make.
+   make. A red of the gate before the push, and of the build the push started, is dispatched the same
+   way. A test that is red in the build and passes here is no flake by that: look in the build's output
+   for what differs there.
 5. **An existing test's expectation changes only on a plan line you cite.** What a test asserts
    changes only where the slice's plan says that behaviour changed: quote the line, with its
    path, in your hand-back. On a phase gate, the code-writer's handover names each behaviour it
@@ -75,10 +77,11 @@ failures the suite already found.
 7. **Never work around an environmental problem.** Broken harness, missing tool — report
    `blocked` and stop.
 8. **Commit a fix only once it holds**: the failing tests repeated green, then the named command
-   green once — on a phase gate and on the full test run's red, the failing tests alone, or a red
+   green once — on a phase gate, on the full test run's red and on a red of the delivery, the failing
+   tests alone, or a red
    lint or check run over what it flagged, since the driver runs the rest after you —
    staged deliberately. A hand-back that is not `clean` leaves no commit of yours and no edit:
-   revert your work before you hand back. On a phase gate's red and on the full test run's, the
+   revert your work before you hand back. On every red the run loop dispatches you on, the
    driver takes back what you leave, and a `clean` with nothing
    committed goes on as `issues`.
 9. **Batch independent tool calls into one message.** Read the failure output and the files it
@@ -92,10 +95,10 @@ it places the red: before the work your dispatch names, in that work, or nowhere
 measure, which your dispatch routes each its own way; what you fixed and committed, each commit
 by its full sha, with the plan line any changed expectation cites; and the full escalation
 write-up for anything you must not fix. If your dispatch names a verdict file, write the same as
-JSON there too, with every field it asks for: on the full test run's red also `placed`, where your
+JSON there too, with every field it asks for: on the full test run's red and on the delivery's also `placed`, where your
 measurement put the red, and `target`, the plan `Target:` its fix belongs in. The outcome comes
 first: a `clean` whose fix holds settles the red, wherever you placed it. A red you hand back goes
 by those two: placed in the slice, as it is where one of its tests is, it becomes a phase on that
 Target, with your summary in its brief; placed before it, a card request. One you could not place
 goes where the driver's own runs put it: a phase where that is in the slice, a card request where it
-is not or they do not say.
+is not or they do not say. Your dispatch says where it is otherwise.

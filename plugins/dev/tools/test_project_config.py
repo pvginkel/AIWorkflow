@@ -184,21 +184,21 @@ def test_a_doc_gate_runs_every_test_unless_the_repo_says_it_selects():
                 "write it as `[doc_gate]`")
 
 
-def test_origin_is_taken_before_the_lease_only_where_the_repo_says_so():
-    """Off by default, and off where there is nothing to take it for: no
-    lease, no test phase, no push."""
+def test_origin_is_taken_only_where_the_repo_says_so_and_pushes():
+    """Off by default, and off where nothing is pushed. It needs neither a
+    lease nor a test phase."""
     lease = 'spec_repo = "../specs"\n[devlock]\nlease = "s/.devlock.lock"\n'
     with tempfile.TemporaryDirectory() as tmp:
         assert load(tmp, 'spec_repo = "../specs"\n').take_origin is False
         assert load(tmp, lease).take_origin is False
         assert load(tmp, lease + "take_origin = false\n").take_origin is False
         assert load(tmp, lease + "take_origin = true\n").take_origin is True
-        for off in ("[test_phase]\nenabled = false\n",
-                    "[push]\nenabled = false\n"):
-            assert load(tmp, lease + "take_origin = true\n" + off
-                        ).take_origin is False
+        assert load(tmp, lease + "take_origin = true\n"
+                         "[push]\nenabled = false\n").take_origin is False
+        assert load(tmp, lease + "take_origin = true\n"
+                         "[test_phase]\nenabled = false\n").take_origin is True
         assert load(tmp, "[devlock]\ntake_origin = true\n"
-                    ).take_origin is False
+                    ).take_origin is True
         for value in ('"yes"', "1", "[]"):
             refuses(tmp, lease + f"take_origin = {value}\n",
                     "`devlock.take_origin`", "must be true or false")
@@ -365,6 +365,162 @@ def test_a_component_paths_entry_names_one_component_once_and_its_globs():
                 "`[[component_paths]]` 2", "names `architecture` again")
         refuses(tmp, '[component_paths]\ncomponent = "a"\npaths = ["a"]\n',
                 "array of tables")
+
+
+# -- delivery (AIWF-346) --------------------------------------------------------
+
+# What a `[delivery]` table needs beside it.
+TAKES = 'spec_repo = "../specs"\n[devlock]\ntake_origin = true\n'
+SIB = '[[delivery.repos]]\npath = "../Sib"\n'
+
+
+def test_no_delivery_table_names_no_command_for_any_repo():
+    with tempfile.TemporaryDirectory() as tmp:
+        cfg = load(tmp, 'spec_repo = "../specs"\n')
+        assert cfg.delivery == () and cfg.follows is False
+        assert cfg.delivery_for(Path(tmp)) == project_config.RepoDelivery(
+            Path(tmp).resolve())
+
+
+def test_a_delivery_table_reads_back_the_primarys_commands_then_each_siblings():
+    """In the file's order, each repo by its resolved root, and the commands
+    stay strings for `sh -c`."""
+    with tempfile.TemporaryDirectory() as tmp:
+        cfg = load(tmp, TAKES + '[delivery]\n'
+                        'before = ["scripts/scan.py", " scripts/record.py "]\n'
+                        'push = "scripts/roll.py -- git push origin main"\n'
+                        'follow = "scripts/follow.py"\n'
+                        '[[delivery.repos]]\npath = "../Zeta"\n'
+                        'push = "$DEV_PROJECT_ROOT/scripts/roll.py"\n'
+                        f'[[delivery.repos]]\npath = "{tmp}/Alpha"\n'
+                        'before = ["true"]\n')
+        root = Path(tmp).resolve()
+        entry = project_config.RepoDelivery
+        zeta = entry(root.parent / "Zeta",
+                     push="$DEV_PROJECT_ROOT/scripts/roll.py")
+        assert cfg.delivery == (
+            entry(root, before=("scripts/scan.py", "scripts/record.py"),
+                  push="scripts/roll.py -- git push origin main",
+                  follow="scripts/follow.py"),
+            zeta, entry(root / "Alpha", before=("true",)))
+        assert cfg.delivery_for(root) == cfg.delivery[0]
+        assert cfg.delivery_for(Path(tmp) / ".." / "Zeta") == zeta
+        assert cfg.delivery_for(root / "Other") == entry(root / "Other")
+
+
+def test_a_table_with_siblings_alone_has_no_entry_for_the_primary():
+    with tempfile.TemporaryDirectory() as tmp:
+        cfg = load(tmp, TAKES + SIB + 'before = ["true"]\n')
+        assert [e.root.name for e in cfg.delivery] == ["Sib"]
+        assert cfg.delivery_for(Path(tmp)).before == ()
+
+
+def test_a_follow_in_any_repo_is_what_has_the_run_loop_deliver():
+    with tempfile.TemporaryDirectory() as tmp:
+        checks = TAKES + '[delivery]\nbefore = ["true"]\n'
+        assert load(tmp, checks).follows is False
+        assert load(tmp, checks + 'follow = "f"\n').follows is True
+        assert load(tmp, checks + SIB + 'follow = "f"\n').follows is True
+
+
+def test_a_delivery_table_refuses_a_key_or_a_shape_it_does_not_know():
+    table = TAKES + '[delivery]\n'
+    with tempfile.TemporaryDirectory() as tmp:
+        refuses(tmp, table + 'follows = "f"\n', "`[delivery]`", "unknown key",
+                "`follows`", "`before`, `follow`, `push`, `repos`")
+        refuses(tmp, TAKES + SIB + 'follow = "f"\nbranch = "main"\n',
+                "`[[delivery.repos]]` 1", "unknown key", "`branch`",
+                "`path`, `before`, `push`, `follow`")
+        refuses(tmp, 'delivery = "f"\n' + TAKES, "must be a table",
+                "write it as `[delivery]`")
+        for repos in ('"../Sib"', '["../Sib"]', '{ path = "../Sib" }'):
+            refuses(tmp, table + f'follow = "f"\nrepos = {repos}\n',
+                    "`delivery.repos`", "must be an array of tables",
+                    "`[[delivery.repos]]`")
+        for key in ("push", "follow"):
+            for bad in ('""', '" "', '["f"]', "true"):
+                refuses(tmp, table + f'{key} = {bad}\n', f"`delivery.{key}`",
+                        "must be a non-empty string")
+                refuses(tmp, TAKES + SIB + f'{key} = {bad}\n',
+                        f"`delivery.repos.{key}` of `../Sib` in",
+                        "must be a non-empty string")
+        for bad in ('"true"', "[]", '["true", " "]', "[1]"):
+            refuses(tmp, table + f'before = {bad}\n', "`delivery.before`",
+                    "list of one or more non-empty strings")
+            refuses(tmp, TAKES + SIB + f'before = {bad}\n',
+                    "`delivery.repos.before` of `../Sib` in",
+                    "list of one or more non-empty strings")
+
+
+def test_a_delivery_table_that_names_no_command_is_refused():
+    with tempfile.TemporaryDirectory() as tmp:
+        for empty in ("[delivery]\n", "[delivery]\nrepos = []\n"):
+            refuses(tmp, TAKES + empty, "`[delivery]`", "names no command",
+                    "delete the table")
+
+
+def test_a_delivery_repo_names_its_path_and_a_command():
+    with tempfile.TemporaryDirectory() as tmp:
+        for path in ("", 'path = ""\n', 'path = ["../Sib"]\n'):
+            refuses(tmp, TAKES + '[[delivery.repos]]\n' + path
+                         + 'follow = "f"\n',
+                    "`[[delivery.repos]]` 1", "needs `path`",
+                    "relative to the repo root")
+        refuses(tmp, TAKES + SIB + 'follow = "f"\n'
+                     '[[delivery.repos]]\npath = "../Other"\n',
+                "`[[delivery.repos]]` 2", "names `../Other` and no command",
+                "delete the entry")
+
+
+def test_a_delivery_repo_is_a_sibling_named_once_and_never_the_spec_repo():
+    """Compared by where each path leads, not by how it is written."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+
+        def entry(path):
+            return f'[[delivery.repos]]\npath = "{path}"\nfollow = "f"\n'
+
+        for again in ("../Sib/", f"{root.parent}/Sib"):
+            refuses(tmp, TAKES + entry("../Sib") + entry(again),
+                    "`[[delivery.repos]]` 2", f"names `{again}` again",
+                    "one entry")
+        for own in (".", f"../{root.name}", str(root)):
+            refuses(tmp, TAKES + entry(own), f"names `{own}`, this repo itself",
+                    "the table's own keys")
+        for spec in ("../specs", f"{root.parent}/specs"):
+            refuses(tmp, TAKES + entry(spec), f"names `{spec}`, the spec repo",
+                    "after each session")
+
+
+def test_a_delivery_table_needs_take_origin_stated():
+    """Stated, whatever `push.enabled` makes of it: the switch reads off where
+    nothing is pushed, and the table stands there."""
+    table = '[delivery]\nfollow = "f"\n'
+    with tempfile.TemporaryDirectory() as tmp:
+        for lock in ("", '[devlock]\nlease = "s/.devlock.lock"\n',
+                     "[devlock]\ntake_origin = false\n"):
+            refuses(tmp, 'spec_repo = "../specs"\n' + lock + table,
+                    "`[delivery]`",
+                    "needs `take_origin = true` under `[devlock]`")
+        off = load(tmp, TAKES + "[push]\nenabled = false\n" + table)
+        assert off.take_origin is False and off.follows is True
+
+
+def test_a_push_wrapper_the_test_phases_session_would_never_run_is_refused():
+    """With a test phase and no `follow` that session pushes, by its
+    procedure doc. A `follow` in any repo, no test phase or no push at all
+    leaves no wrapper silently unrun, and checks alone stand everywhere."""
+    wrapper = TAKES + '[delivery]\npush = "w"\n'
+    sibling = TAKES + SIB + 'push = "w"\n'
+    with tempfile.TemporaryDirectory() as tmp:
+        for text in (wrapper, sibling):
+            refuses(tmp, text, "names a `push` and no `follow`",
+                    "by its procedure doc", "Add a `follow`")
+            for beside in ("[test_phase]\nenabled = false\n",
+                           "[push]\nenabled = false\n"):
+                assert load(tmp, text + beside).delivery[0].push == "w"
+        assert load(tmp, wrapper + SIB + 'follow = "f"\n').follows
+        assert load(tmp, TAKES + '[delivery]\nbefore = ["true"]\n').delivery
 
 
 def test_no_refactor_table_holds_no_file_to_a_limit():

@@ -67,6 +67,11 @@ outcomes, not implementations.
   the wrap-up, never a phase or a criterion.
 - **As long as the phases need, no longer.** The operator reads the plan cold: no filler sections,
   no restated requirements, no summary of what the phases already say.
+- **Say in which order the repos go out, where it matters.** The run pushes each repo once and
+  follows its build to the end before the next, by path where the plan says nothing. Where one has to
+  be on `origin` or deployed before another, by the project's procedure doc or by what the phases
+  build, that is a `## Push order`, with the reason on the bullet. A delivery only a session can make
+  is `- by hand — <why>` there (`plan-template.md`).
 - **No testing phase, no auto-doc phase, no auto-doc content — but a doc task is a phase.**
   End-to-end testing and the diff-driven doc update are the loop's own later phases (a phase's
   own tests ride the phase). The doc phase derives every update it makes from the shipped diff

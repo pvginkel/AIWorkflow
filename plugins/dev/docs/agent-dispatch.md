@@ -139,7 +139,7 @@ prompt of the role it binds, with what happens at the cap:
 - the slice review's dispatch says which round of its cycle this is of three, which findings
   fund a fix phase at each, and what goes to the operator; a fix phase's writer names the review
   it answers and says what a finding still found at the last round comes to;
-- the test-agent's dispatch, where the project pushes, says that the driver checks every repo
+- the test-agent's dispatch, where its session makes the pushes, says that the driver checks every repo
   the slice committed to is on origin, nudges at most twice, and then stops the run; each push
   nudge says which it is;
 - the generation bar the test phase is given names the cap on

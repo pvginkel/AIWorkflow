@@ -37,6 +37,14 @@ that spec repo, and stops with "run from the code repo" when none or several do.
      written as a phase writes its `Target:`. The driver leaves it out of the push check
      and reports it held instead. -->
 
+## Push order
+
+<!-- Optional; omit the heading where the order of the pushes does not matter and the
+     driver may make them. One bullet per repo, in the order they go out,
+     `- ../SiblingRepo — <why it goes before the next>`, target written as a phase writes
+     its `Target:`, every repo the slice pushes named; and
+       - by hand — <why the driver cannot deliver this slice> -->
+
 ## Driver rulings
 
 <!-- Optional; almost always absent — omit the heading unless a ruling bends one of the
@@ -77,8 +85,8 @@ The mechanical rules the parser holds every author to:
 
 - **Every `###` heading is a phase heading** — `### P<id> — <title>` (em dash), id
   `[A-Za-z0-9]+`. Any other `###` line is a structure error the driver nudges back. All
-  non-phase sections use `##`, and the driver parses exactly two of them — `## Push holds` and
-  `## Driver rulings`. Three more ride verbatim in every code-writer's digest —
+  non-phase sections use `##`, and the driver parses exactly three of them — `## Push holds`,
+  `## Push order` and `## Driver rulings`. Three more ride verbatim in every code-writer's digest —
   `## Requirements / rulings`, `## Without a criterion` and `## Not in scope` — and the rest it
   ignores.
 - **A plan has phases,** but for `/dev:refactor`'s. That plan has none: the run's split step
@@ -95,11 +103,23 @@ The mechanical rules the parser holds every author to:
   bullet each (em dash), target in the same vocabulary as `Target:` — a scratch clone no phase
   targets, such as a ledger phase's, is named `github:<owner>/<repo>`, and the driver never
   syncs a held clone. The plan loop enters one
-  action per held repo in the close-out report at its exit 0; the driver skips
-  held repos in its push check, names them in the test phase's dispatch, and notes that entry
+  action per held repo in the close-out report at its exit 0; the driver pushes
+  none of them, skips them in its push check, names them in the test phase's dispatch, and notes that entry
   (or writes it, for a hold added after planning). A
   bullet in that section the parser cannot read is a structure error, not a skip — a hold
   missed silently is a repo the driver pushes. The section is absent from almost every plan.
+- **`## Push order` is the order the slice's repos go out in**, where one has to be on `origin`, or
+  its build over, before another: a deploy repo whose chart holds a key the app's build then pins, say.
+  One `- <target>` bullet each, in that order, with ` — <why>` after it where the reason is not plain;
+  a repo's is any target in it, `root` for the one the run starts from. It names every repo the
+  phases target and no plan hold covers, and no other but the one the run starts from, whose docs the
+  run writes: `--dry-run` refuses any other list. A repo a later phase is the first to touch goes
+  last. With no order the driver goes by path. The driver follows each push to its end before the
+  next, and takes in what the build before it committed.
+  **`- by hand — <why>`** has the test phase's session deliver the slice, by the project's procedure
+  doc, in place of the driver: a stage's first deploy, or pushes that interleave with something only a
+  session can do. It needs the test phase on. It may stand beside an order, which the session then
+  follows. A bullet the parser cannot read is a structure error, as with holds.
 - **`## Driver rulings` bends a fixed rule of the driver.** Each bullet has a fixed kind, then a
   target written as in `Target:`, with em-dash-separated fields: `- gate <target> —
   <substitute> — <why>` waives the driver's test gate for that target (`none` for no

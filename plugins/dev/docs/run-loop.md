@@ -2,7 +2,7 @@
 
 `${CLAUDE_PLUGIN_ROOT}/tools/run_loop.py` drives a slice end to end from one operator-legible
 phased plan (`<slice>/plan.md`). It owns the whole flow — every phase's dev round, the full test
-run, the slice review, the wrap-up, the doc phase, the test phase — and bails only on **errors** (exit 3) and **operator
+run, the slice review, the wrap-up, the doc phase, the delivery, the test phase — and bails only on **errors** (exit 3) and **operator
 questions** (exit 4). The `/dev:run-slice` session that launches it is a stage of Pilot's
 ([pilot.md](pilot.md)): it waits on the run inside its turn, registers what the run asks and the
 close-out, carries the answers back, and never drives. What the loop records is [runner-state.md](runner-state.md); session mechanics and models
@@ -19,10 +19,12 @@ slice review        → every phase no review read; funded findings become fix p
 wrap-up             → once: the close-out report reconciled and worked, its fixes gated and merged
 doc phase           → "read the slice-doc-plan doc and execute"; diff-based, single writer; again for
                       a phase that merges after it
-the hold            → what the report still owes before the push or the test phase stops the run
-origin taken        → with `[devlock] take_origin`: a moved origin into the slice's repos, tested again
-test phase          → "read the slice-testing-strategy doc and execute", the push among it; findings
-                      become phases, loop again
+delivery            → the driver alone: the hold on what the report still owes, the gate over what
+                      was written since the full run, the project's checks, origin taken in, the
+                      devlock; then a repo at a time pushed and its build followed to its end
+test phase          → "read the slice-testing-strategy doc and execute" on what was delivered, and
+                      the push itself where the project names no command that follows a build;
+                      findings become phases, loop again
 ```
 
 ## The plan is the queue
@@ -247,12 +249,12 @@ review, not a cost. Then:
   cap, the resume reset its test edits away, and the next writer rebuilt them from the dead
   session's transcript.
 - **Fetch** — before the session, the driver fetches the target repo's `origin` (and every repo
-  the run has touched before the test phase). Nothing else in a run fetches: the driver branches
+  the run has touched before the push and the test phase). Nothing else in a run fetches: the driver branches
   off the **local** base and ff-merges back into it, so a repo cloned days ago keeps the
   `origin/<base>` that came with the clone, and an agent reading that ref reads the day of the
   clone — one run's executor called a sibling-repo commit that had been on `origin/main` for a
   day "absent from origin" and raised a Blocker over it. Refs only, save one move, which a project
-  with `[devlock] take_origin` has made once more before its test phase (§ After the last phase):
+  with `[devlock] take_origin` has made once more before its push (§ After the last phase):
   before a fresh phase cuts its branch, a base that is a plain ancestor of `origin/<base>` — no commit of its
   own, so none can be lost — is fast-forwarded to it, by `merge --ff-only` where the base is
   checked out (a shared repo's checkout included) and by ref where it is checked out nowhere.
@@ -290,7 +292,7 @@ review, not a cost. Then:
   phase's push was rejected; now the collision is red at the phase that made it, or at the first
   phase start that brings origin's in.
   No phase gate runs a build: a breakage is caught deterministically by the full test run, and one
-  the wrap-up makes by the doc gate. Green is
+  made after it by the gate of what was written then (§ The doc gate). Green is
   recorded commit+log, and the merge re-gates a head it does not cover. A red gate is measured, goes to the test-fixer,
   and only what that hands back spawns an executor fix round (*A red gate is measured first*, below;
   cap 3 gate-fix rounds, then `gate_red` bails). A red while a service the pod runs was OOM-killed,
@@ -513,14 +515,14 @@ review, not a cost. Then:
   parser per language. Left out: a suite that reads Markdown files or comments, a fixture or a
   docs test, is not run again after a change to them alone.
 
-  **At the tail, a gate runs only the components that changed** (AIWF-313): the doc gate, and
-  the gate on a wrap-up's or the fixes pass's commits, in the primary repo or a sibling. There
+  **At the tail, a gate runs only the components that changed** (AIWF-313): the gate on a
+  wrap-up's commits, on the fixes pass's and Delivery's, in the primary repo or a sibling. There
   every verb, `lint` and `build` too, takes a component's green across any change that touches
   none of its files, mapped as a phase gate maps its diff. A change of text alone (Markdown,
   Python comments and formatting) still counts for no `test`. A component's own green says
   nothing of what another component's change does to it; the sweep says that, since it runs
   them all on one tree and never takes a green by this rule. So a green counts here from the
-  run's last sweep on: one that sweep ran or took, or one a gate after it ran. A suite that sweep
+  run's last sweep of that repo on: one that sweep ran or took, or one a gate after it ran. A suite that sweep
   left red is run again. What the driver cannot attribute runs in full: a change to the repo's
   `.kubecoder/project.yaml`, a file no component takes, a component whose directory is outside the
   repo, a tree git no longer has, a run with no sweep. Left out: a suite that exercises another
@@ -603,7 +605,7 @@ review, not a cost. Then:
   `kc project lint` + `build` + `test`, per component so every red is visible (component sets
   re-read at sweep time), across every repo
   in `state.json`'s `bases` that carries a kc manifest (spec repo excluded). In a project with
-  `[devlock] take_origin` it takes a moved origin first (*Origin before the lease*, below). Full
+  `[devlock] take_origin` it takes a moved origin first (*Origin before the push*, below). Full
   logs land in `<slice>/sweeps/r<N>/`, and the record is commit-stamped in `state.json`.
 
   **A run that holds no red stands for the rest of the run**, whatever merges after it: a later
@@ -616,9 +618,13 @@ review, not a cost. Then:
     has merged (below);
   - where the `gate` ruling that waived one of its rows was withdrawn;
   - before the push, where the driver took origin's commits into a repo of the run since, at a
-    phase's start or before the lease: one the run never covered too, which a later phase was the
+    phase's start or for the push: one the run never covered too, which a later phase was the
     first to touch. The take goes on record before the base moves, so that no stop between the two
-    loses it. No review waits for that one;
+    loses it. No review waits for that one. It runs in the repos origin came into. Any other keeps
+    its rows, the commit they are of and its greens (`since`), as a green on an unchanged tree
+    stands whatever a sibling repo holds: PilotDeploy's origin moves with every green build of
+    PilotApp's, and would have PilotApp's suites run whole again under the devlock for a line of
+    image tags;
   - after the wrap-up, where its gate met a red of the base's on a commit the run was not made on
     (below, *Whose a red is*).
 
@@ -647,8 +653,8 @@ review, not a cost. Then:
   red to route, under one principle: **a branch whose gates are red is not pushed**. The incident
   this front-loads: a known-red docs build "owed to the doc phase" was let through, pushed by the
   test phase, and failed in CI — a spent test session and a failed build for a fact knowable once
-  the last phase had merged. The run is made before the devlock is taken, so it never extends the
-  hold.
+  the last phase had merged. The run is made before the devlock is taken, but for origin's commits
+  that arrive under it.
 
   **A red row's rerun is its failing tests alone** (AIWF-314), as a red phase gate's measurement is
   (§ The per-phase round). Every `test` command of the sweep runs with `DEV_FAILED_TESTS`, the list
@@ -702,7 +708,8 @@ review, not a cost. Then:
   | a row that had its red phase | the operator's question, wherever its red is measured now |
 
   **The test-fixer's round** is one session in the row's repo, on the base branch the run was on,
-  one row after the other, before any phase is appended: one round per suite per run. Mechanical
+  one row after the other, before any phase is appended: one round per suite per run, Delivery's
+  reds counted apart (*Delivery*, below). Mechanical
   work goes there first: a test that still pins what the slice changed on purpose was seven of the
   eight real reds of 22 PilotApp slices, for each of which a phase takes about half an hour. Its
   dispatch carries the command, the runs' logs, lists and copies, the tests the run listed, what
@@ -763,7 +770,8 @@ review, not a cost. Then:
   hand-back. Its writer works failure-first, sees the red before it changes code, and keeps the
   failing test as the regression test; where the red does not come it changes nothing and says what
   it ran. The phase is gated and merged as any, but for the commit a red at its gate is measured on:
-  the one before the slice. Its merge base is the tree its red was found on, so a race of the slice's
+  the one before the slice, which once origin was taken in is on origin's side of the slice's commits
+  (`slice_starts`): a red that origin's commits brought is not the slice's. Its merge base is the tree its red was found on, so a race of the slice's
   would be red there too, and pass as older than the phase. The full run is made again after it, also
   where the phase changed nothing, and the slice review reads the phase with the rest.
 
@@ -1081,8 +1089,8 @@ review, not a cost. Then:
   as a role is above, with the commits its writer's verdict reports; the primary repo's come off the
   doc branch as it lands. A phase that made no commit, neither in its Target nor in its `Review:`
   ledger, is owed none.
-- **The hold** (`tools/owed.py`) — nothing goes out while the report owes something first. Right
-  before the test phase, or the driver's own push where none runs, the driver reads which live
+- **The hold** (`tools/owed.py`) — nothing goes out while the report owes something first. As
+  Delivery's first step, and again after a test-fixer's round there, the driver reads which live
   entries are owed before the push and before the test phase
   ([close-out.md](close-out.md#the-labels), *What must land first*). One that is neither struck
   nor cleared stops the run (`owed_hold`, exit 4): an action is put as the operator's to do, any
@@ -1101,11 +1109,120 @@ review, not a cost. Then:
   the report again, so the answer is what was written there. A precondition the wrap-up noted as
   met is struck by the driver once the test phase has run on it, so that it does not come to the
   operator as something still to do; one they went on without stays open, and does.
+- **Delivery** (`tools/delivery.py`) — the driver takes the slice out, with no session: what the run
+  wrote is pushed once, and each build and rollout is followed to its end. The commands are the
+  project's, `.aiworkflowrc`'s `[delivery]` table ([project-contract.md](project-contract.md)
+  § Delivery). A round goes over the same steps until a pass changed nothing, so that what is pushed
+  is what was gated and checked on origin as it stands. A step whose answer still stands costs
+  nothing: a green counts on its tree, and a check on its range.
+
+  1. **The hold**, above.
+  2. **The gate** (§ The doc gate), in every repo of the run that carries a kc manifest, on the base
+     as it would be pushed.
+  3. **The project's checks** (`before`), in each repo with a push to make, over the range that push
+     would carry. One that exits other than 0 stops the run (`delivery_hold`, exit 4) with its output
+     in the document: what it found may be in a commit, and the driver takes no commit out of merged
+     history. The resume runs it again. A range that origin or a fix changed since is checked again,
+     so no commit goes out unread. With `push.enabled = false` the round ends here.
+  4. **Origin** is taken in, below.
+  5. **The devlock**, where the project names one: a `flock` on the inode `devlock.lease` names, which
+     releases on crash. Once it is held the round starts over, so an origin that moved during the wait
+     is taken and tested under it.
+  6. **The plan** is read once more. A phase it gained runs before anything goes out.
+  7. **The first repo that is owed a push** is pushed and followed to its end. Then the round starts
+     over for the next one.
+
+  **The order** is the plan's `## Push order` ([plan-template.md](plan-template.md)), and then by path.
+  A repo under `## Push holds` is passed over and reported (below). Each repo's push has every step
+  before it made again, since the build of one can commit into the next: a green PilotApp build pins
+  its images in PilotDeploy, whose push is then rejected until that commit is taken in.
+
+  **A push** is the project's wrapper (`push`), else `git push origin <base>`. Whether a wrapper pushed
+  is read off origin, fetched after it, and never off its exit: PilotApp's roll check exits other than
+  0 after a push that went out, for a read that failed, a roll that was late or a red build. Its exit
+  and its output go on record and to the test phase, whose findings they are. A push that did not go
+  out, refused because origin moved or not made by the wrapper, is made again on what origin holds by
+  then, a minute later where origin had not moved. After three in a row the run bails `blocked`.
+
+  **The push is followed** by the project's `follow` command, started on the pushed commit and waited
+  on to its end. A repo that names none is done once it is pushed. The command's exit is the outcome:
+
+  | Exit | What the driver does |
+  |---|---|
+  | 0, delivered | the next repo, and after the last one the test phase |
+  | 1, the build is red | routes it, below |
+  | 2, the rollout failed | the test phase, with that as its first fact. Repos still to be pushed go out in a round after it |
+  | any other, or 3 hours gone | the command once more, then the bail `blocked` |
+
+  **A red of the gate** is held against what is known of the suite. One the full test run noted, on
+  the same tests, has its entry and holds nothing up. A `test` over a selection is measured against
+  the suite's last full green (§ The doc gate), and one older than the commits since is entered with a
+  card request. On either the gate goes on, on that tree alone. Any other red is taken as the
+  slice's: a suite's goes to the test-fixer, one round per suite per round of Delivery, and one it
+  does not settle is the operator's question (`red_question`). A `lint`, a `build` and a suite in a
+  shared repo become a red phase, and after that the question.
+
+  **A red build** goes the way of a red full test run (above). The `follow` command lists the build's
+  failing tests, and the driver runs those alone in this environment, by each component's `kc project
+  test`, and on the commit before the slice where one goes red. Each suite red here is a row of that
+  table. Where none is, the build left no list or one of more than 25, or the runs measured nothing,
+  the build itself is the row, and the test-fixer gets its log. A fix, one round of the fixer per
+  suite per round of Delivery, is gated and pushed, and its build followed. A red phase ends the
+  round. A red that is noted does not let the round go on, since the build deployed nothing and there
+  is nothing left to push that would start another: that is the operator's question (`delivery_red`),
+  and the resume follows the same commit again.
+
+  **The round ends and the loop goes round again**, with the devlock let go while the run writes, for
+  a red phase, a full test run red on what origin brought, and a phase the plan gained. After a red
+  build's phase come its review, the docs and another round, and no full test run: the next build is
+  the second one. A test-fixer's commit in a round is gated and pushed with it and has no run of the
+  doc phase behind it, unless a phase follows.
+
+  **Everything is on record before it is acted on** (`delivery`, [runner-state.md](runner-state.md)). A
+  resume goes on in the round that stands open. A push that reached origin is not made again, and a
+  build whose end is not known is followed again on the same commit. Pilot's halt ends the wait on a
+  `follow` command, which only reads, and waits for a wrapper to finish. A command is ended with every
+  process it started when the driver stops waiting for it.
+
+  **Origin before the push** (AIWF-319). With `[devlock] take_origin = true` in `.aiworkflowrc`, and in
+  a project that runs no test phase, whose pushes are nobody else's, the driver takes a moved origin
+  into every code repo the run works in:
+  - **before a full test run and before the push**, every phase of the slice merged on it, as a fresh
+    phase's start does (§ The per-phase round, *Fetch*): a rebase, or a merge in a shared repo. It runs
+    `kc project setup` in each repo that took one, since origin's commits may have changed what the
+    repo installs, and the full run is made again there;
+  - **while it waits for the lease**: once the first attempt has found the lease taken, and every five
+    minutes after that. An origin that moved is taken and tested before the polling goes on. A red
+    there ends the wait, since its fixer and its phase need no lease and the other slice's hold can
+    last hours. A free lease is taken at once, and a flock has no queue, so neither gives up a place in
+    one. PilotApp slice 094 waited 69 minutes for the lease with another slice's push already on
+    origin, and its own 41-minute gate after the rebase would have fitted inside that wait.
+
+  It leaves a repo's origin out where taking it is a session's work. A rebase or merge that conflicts
+  is aborted. An origin whose new commits add migrations, where the slice's own do too, is left before
+  anything moves: the slice's may have to be renumbered. The driver knows a migration by
+  `[migrations]` alone, so a project that has migrations and names none gets its origin taken over
+  them, which the run profile of preflight says in a `warning:` line. A base left at a phase's start (a
+  dirty tree, a base checked out elsewhere) is left here too, and a base left is not tried again until
+  one of its two sides moves. Passed over are a repo the plan holds, and one whose base has no commit
+  origin lacks. Each take, and each base left, is a row of `test_origin`.
+
+  **The test phase's session delivers** in the driver's place, after steps 1 to 6, in three cases:
+  - the project names no `follow` command;
+  - the plan's `## Push order` says the slice is delivered by hand;
+  - the driver left origin out of a repo this round.
+
+  It rebases, gates, pushes and waits by its procedure doc, and the push check (below) follows it. Its
+  dispatch says per repo what the driver took in and tested, or what it left out and why, and what the
+  driver had pushed already where it came to this mid-round. A project with no test phase has no such
+  session, and an origin the driver cannot take in bails `blocked` there.
 - **Test phase** — a fresh `test-agent` session told to read the project's slice-testing-strategy
   doc (`.aiworkflowrc`'s `test_phase.strategy`) and execute it. **The driver holds the devlock**
-  for this phase (a `flock` on the inode `devlock.lease` names; it releases on crash): taken
-  before the session, kept across a findings re-loop while the slice converges, released once the
-  phase is clean and the push check below has passed. Under that hold pushing and rolling dev for
+  for this phase, as Delivery took it before the first push: kept across a findings re-loop while the
+  slice converges, released once the
+  phase is clean and the push check below has passed. Where the driver delivered, the dispatch gives
+  per repo the commit it pushed, how its build and its rollout ended, and what the wrapper came to; and
+  in every project what the checks before the push wrote. Under the hold pushing and rolling dev for
   verification is pre-authorized — the lock *is* the coordination — and so is pushing to
   production where the project's deploy path is a push: a slice is expected to reach production.
   A push that deploys is the run's only once Pilot's grants allow it or the operator agreed to the
@@ -1125,45 +1242,9 @@ review, not a cost. Then:
   ([test-fixer.md](../agents/test-fixer.md) rule 4). The doc phase's dispatch lists them the
   same way.
 
-  **Origin before the lease** (AIWF-319). A project's procedure has the test agent rebase what the
-  slice committed onto a moved origin, and run the whole gate on the result, before it pushes. Under
-  the lease the next slice waits for that. PilotApp slice 094 waited 69 minutes for the lease with
-  another slice's push already on origin, and its own 41-minute gate after the rebase would have
-  fitted inside that wait. By default that is how it stays: the driver looks at no origin here, and
-  the wait does nothing but poll. With `[devlock] take_origin = true` in `.aiworkflowrc`, in a
-  project that names a lease, runs a test phase and pushes, the driver does both before it takes
-  the lease:
-  - **Before a full test run, and once more before the lease**, it fetches every code repo the run works in and takes a moved origin into
-    the base, every phase of the slice merged on it, as a fresh phase's start does (§ The per-phase
-    round, *Fetch*): a rebase, or a merge in a shared repo. It runs `kc project setup` in each repo
-    that took one, since origin's commits may have changed what the repo installs. The full run is
-    then made on the head that will be pushed: again, where one stood already.
-  - **While it waits for the lease**, it looks again: once the first attempt has found the lease
-    taken, and every five minutes after that. An origin that moved is taken and swept before the
-    polling goes on. A red there ends the wait, since its fixer and its phase need no lease and the
-    other slice's hold can last hours. A free lease is taken at once, and a flock has no queue, so
-    neither gives up a place in one.
-  - **It leaves origin to the test agent** where taking it is the procedure's own work. A rebase or
-    merge that conflicts is aborted. An origin whose new commits add migrations, where the slice's
-    own do too, is left before anything moves: the slice's may have to be renumbered. The driver
-    knows a migration by `.aiworkflowrc`'s `[migrations]` alone, so a project that has migrations
-    and names none gets its origin taken over them. The run profile of preflight says so in a
-    `warning:` line where the switch is on and that table is missing. A base left at a phase's
-    start (a dirty tree, a base checked out elsewhere) is left here too, and a base left is not
-    tried again until one of its two sides moves.
-  - **It passes over** a repo the plan holds, and one whose base has no commit origin lacks, which
-    no push will carry.
-
-  Each take, and each base left, is a row of `state.json`'s `test_origin`, and the dispatch says it
-  in a sentence per repo: the driver took origin at that commit and swept the result, so the rebase
-  and the gate after it are owed only where origin has moved since; or the driver left it, and why,
-  so both are the agent's. The procedure's own rebase under the lease is the backstop, for an origin
-  that moves after the last sweep. A red on a taken head is routed as any red of the full run is,
-  before the test phase starts. A findings re-entry, which kept the lease, takes nothing,
-  nor does a resume that reattaches a test-agent session, whose work is in those trees.
 - **The phase is optional** (`test_phase.enabled = false`), as is the doc phase above and the
   devlock — see [project-contract.md](project-contract.md). A project with nothing deployed to
-  verify runs neither, and the loop ends with the wrap-up. With the phase off nothing rules
+  verify runs neither, and the loop ends with the delivery. With the phase off nothing rules
   the criteria: the acceptance session will (the tail redesign, W5).
 - **The verdict check** — no slice lands with a criterion nobody ruled on. Before the push
   check, the driver reads `verification.json` and holds every criterion to a
@@ -1190,29 +1271,29 @@ review, not a cost. Then:
   A criterion still `fail` with no phase, or no session to nudge, bails `unverified`. The
   run-slice session puts that to the operator as its diagnosis, their ruling lands in the plan,
   and the resume runs the test phase again. An `owed` criterion is no failure.
-- **The push check** — nothing in the driver pushes what the run merged (each phase, the wrap-up and
-  the docs are fast-forwarded into the
-  base branch locally, primary repo and siblings alike), so pushing what the slice committed is
-  the test phase's job **when there is one**. Once the phase is over the driver verifies it
-  happened: for every repo in `state.json`'s `bases` — the run's own record of what the slice
-  touched, the spec repo excluded — it fetches and compares `origin/<base>..<base>`. A repo left
-  behind nudges the test agent's session (cap 2), then bails `unpushed`. The driver **checks
-  rather than pushes**: a multi-repo slice may need an order only the agent running the
+- **The push check** — where the test phase's session delivers, the driver verifies it
+  happened, once the phase is over: for every repo in `state.json`'s `bases` — the run's own record of
+  what the slice touched, the spec repo excluded — it fetches and compares `origin/<base>..<base>`. A
+  repo left behind nudges the test agent's session (cap 2), then bails `unpushed`. The driver **checks
+  rather than pushes** there: a multi-repo slice may need an order only the agent running the
   verification knows. A merged-but-unpushed sibling commit otherwise never reaches the deploy it
   was meant for — one run's dev roll crash-looped exactly that way, its sibling's half of the
-  change still local.
-- **With no test phase the driver pushes**, at the same point the check would have run — there is
-  no other pusher, and without it the slice ends with every commit in the pod.
-  `push.enabled = false` switches the whole concern off: no push and no check. That is a
+  change still local. Where the driver delivered there is no check to make, and what is ahead of origin
+  after the test phase, a commit its session made or a repo a failed rollout kept back, goes out in
+  another round of Delivery with another test round after it.
+- **The plan is looked at once more before the loop ends**: a phase added in the push check's nudge, or
+  beside a delivery with no test phase behind it, runs.
+- **`push.enabled = false` switches every push off**, the driver's and the session's. That is a
   standing mode, not an outstanding action, so unlike a plan hold it is logged and not reported.
-  It is read afresh at each of those points, not once at the run's start, so the phase that
+  It is read afresh at each push point, not once at the run's start, so the phase that
   switches it on — a project's first deploy slice — is pushed in that same run; a `.aiworkflowrc`
   that no longer loads there bails `protocol_failure`, resumable once the file is fixed.
 - **A repo the plan holds is exempt from all of that.** `plan.md`'s `## Push holds` section
-  ([plan-template.md](plan-template.md)) names repos this slice must not push. The driver leaves
-  them out of the check, states them in the test phase's dispatch — whose procedure doc says
+  ([plan-template.md](plan-template.md)) names repos this slice must not push. The driver pushes
+  none of them, leaves them out of the check, states them in the dispatch of a test phase that
+  pushes — whose procedure doc says
   *push*, so a held repo has to be named as a deterministic fact or the agent is left choosing
-  between two instructions — and, instead of nudging and bailing, notes the Outstanding-actions
+  between two instructions — and notes the Outstanding-actions
   entry the plan loop seeded for each held repo, or writes one for a hold added after planning. Before this, a plan's hold was invisible to the driver and the run had two
   exits: violate the ruling or bail. One slice held `../HelmCharts` (a push there deploys dev and
   prd together and rolls both controllers); the test agent honoured the ruling, was nudged twice,
@@ -1225,11 +1306,12 @@ review, not a cost. Then:
     it covers runs no gate and so gets no fix round. The sweep's report the slice review reads
     shows the target's rows waived, with the substitute the ruling names, and the executor is
     told a red suite there is not its to fix. The target's `test` rows drop out of the sweep (its lint and
-    build rows still run), and so does its test in the doc gate. A phase whose Target is a
+    build rows still run), and so does its test in every gate after it, a sibling repo's too. A phase whose Target is a
     whole repo is covered by any gate ruling in that repo, because its gate can't leave one
     component out.
   - An **`accept`** ruling turns one red sweep row (target plus verb) non-blocking. It is
-    rendered as accepted and is no red to route, and the doc gate honours it too. At
+    rendered as accepted and is no red to route, and the gates after it honour it too. On a red
+    build's suite it lets the delivery go on to the test phase over that build. At
     the per-phase gate it covers the lint alone, which is then not run, so a repo whose
     environment cannot run a lint stays gated on its tests. It never covers a phase gate's
     tests: a test gate the environment can't pass needs a `gate` ruling.
@@ -1282,17 +1364,21 @@ registers the report with Pilot
 
 ## The doc gate
 
-The doc gate is the primary repo's gate on what the run writes after its full test run: the
-wrap-up's commits, on their branch, and the fixes pass's on theirs. It is `kc project lint` +
+The doc gate is the gate on what the run writes after its full test run: the wrap-up's commits in the
+primary repo, on their branch; the fixes pass's there, on theirs; and before the push, each repo of
+the run on its base, with everything committed since that run, the docs among it (*Delivery*,
+above). It is `kc project lint` +
 `build` + `test`, a command per component, over the components changed since their last green (§ The
 per-phase round, *At the tail, a gate runs only the components that changed*), fail-fast. A command
-that ran nothing is not red, and what a ruling covers is left out for its component alone.
+that ran nothing is not red, and what a ruling covers is left out for its component alone. A repo the
+full test run never took in, which a later phase was the first to touch, runs whole. Delivery's runs
+are counted over every repo, `delivery_gate_r<N>.log`.
 
 A project can have it run a selection of its tests (`[doc_gate] selection` in
 `.aiworkflowrc`, off by default, AIWF-345, [project-contract.md](project-contract.md) § A selection
-at the doc gate). The switch is read from the invoking repo's tree as the gate starts, and is apart
+at the doc gate). The switch is read from the gated repo's own tree as the gate starts, and is apart
 from the phase gates'. The sweep and a wrap-up's or the fixes pass's gate in
-another repo keep the full suites.
+another repo than the primary keep the full suites.
 
 - **What runs over a selection** is each `kc project test` the gate would have run whole. Which
   components it runs, its `lint` and its `build` do not change. A component none of whose files
@@ -1301,13 +1387,15 @@ another repo keep the full suites.
   the tree of that suite's last full green, and an empty `DEV_NAMED_TESTS`. That green counts from
   the run's last sweep on, as every green does at the tail. The files are
   `doc_gate_r<N>_<component>_changed-files.txt` and `doc_gate_r<N>_named-tests.txt`
-  (`fixes_doc_gate_…` in the fixes pass).
+  (`fixes_doc_gate_…` in the fixes pass, `delivery_gate_…` before the push).
 - **A suite with no such green runs whole**, one the last sweep left red above all. Its green is a
   full one, recorded as ever, and the next selection starts from it. In a run with no sweep every
   suite runs whole.
 - **The run without the wrap-up's commits** goes over the selection of the red run it answers. By
   fewer paths it could leave out the very test that was red.
-- **A selection's green** lets the landing go on. It is never in `gate_greens`. A later run of the
+- **A run after a red one** covers the paths of both, before the push: a fix that takes a change back
+  drops its path, and by the rest alone the red test could be left out.
+- **A selection's green** lets the slice go on. It is never in `gate_greens`. A later run of the
   same gate on the very same tree takes it (`selected_greens`), so the second run after a red is of
   the red command and of what the first never reached.
 - **The log says it.** The closing line names each test that ran as `backend test (a selection, by 3
@@ -1316,6 +1404,16 @@ another repo keep the full suites.
   each selected by.
 - **Every test command lists its reds** (`DEV_FAILED_TESTS`), and a red one's `test-results/` is
   copied beside the gate's log at once.
+
+- **A red over a selection is measured before the push**, as a red phase gate's is, against the tree
+  of the suite's last full green, which the selection was taken from. The failing tests run alone on
+  both trees. Where they cannot (no list, a run that measured nothing), the selection runs again on
+  both. Where every failing test is red on that tree too, the gate runs once more, and the red is
+  older only where that second run is green. The logs are
+  `delivery_measure_<Repo>_r<N>_….log`, and the record is `measurements`. Three things are not
+  measured, and count as the slice's: a `lint`, a `build`, and a `test` whose suite ran whole. And the
+  tree it is held against is not always the full test run's: a later gate may have had the suite
+  green whole.
 
 What it costs is a red the selection leaves out, which no sweep catches: it reaches `origin`, and the
 project's CI shows it.
@@ -1580,9 +1678,9 @@ create-headless --agent` does not validate names).
 halt or the project's pause holds ([pilot.md](pilot.md) § The nudge and the halt). The run loop
 looks for it at its safe points, where nothing is in flight: each iteration of the phase loop;
 every dispatch, once the round's number is drawn and its in-flight record written, so the resume
-dispatches it fresh under that number, as after an interrupt there; every push; every take of origin before the test
-phase (`[devlock] take_origin`); every poll of the devlock wait; and every minute of the
-session-limit sleep, which then ends early and leaves the redispatch's check to stop the run. A
+dispatches it fresh under that number, as after an interrupt there; every push and every check before
+one; every take of origin before the push; every poll of the devlock wait and of the wait on a build;
+and every minute of the session-limit sleep, which then ends early and leaves the redispatch's check to stop the run. A
 running role's turn, a running gate and a push in flight finish first. So does the work of the
 devlock wait where that switch is on, a take of origin and the sweep on it (§ After the last phase):
 it runs between two polls, begins only once the poll before it has found no halt, and the poll after
@@ -1745,7 +1843,7 @@ command goes red — a kc command or the migration check, never the spec check, 
 and uses no service — the driver asks kc whether a service was `OOMKilled` at or after that
 command began, and reads the command's own output for cexec's line.
 
-- **In the phase gate, the doc gate and the wrap-up's gate**, either bails `service_oom_killed`
+- **In the phase gate, the doc gate and the wrap-up's gate in another repo**, either bails `service_oom_killed`
   (exit 4) before a fix round or a leave-out. The details name each
   container and the command, and for a service the limit it was killed at and when. They also
   give the fix, which is the operator's because of the restart: `resources: {limits: {memory:
@@ -1783,5 +1881,5 @@ gate that fails on install state rather than on the change sends an executor int
 code that is fine: Architecture slice 034's P11 met `No module named 'click'` in a sibling Target
 never set up, KubeCoder slice 238's P1 `No module named 'croniter'` in a venv behind its lockfile,
 and `kc project setup` fixed both in about a minute. `--dry-run` runs no setup. A repo that takes a
-moved origin before the test phase (`[devlock] take_origin`) is set up once more, the same way,
+moved origin before a full test run or the push is set up once more, the same way,
 before the sweep on it.

@@ -47,7 +47,9 @@ sets `deploys` or the default stands, for the stage that asks before a push that
 ([run-loop.md](run-loop.md) § The per-phase round), and no such key where they run them all,
 `"doc_gate": {"selection": true}` the same for its doc gate ([run-loop.md](run-loop.md) § The doc
 gate), and
-`"devlock": {"take_origin": true}` where the run takes a moved origin before the test phase's lease. A stage runs
+`"devlock": {"take_origin": true}` where the run takes a moved origin before it pushes, and
+`"delivery": {"before": […], "push": […], "follow": […]}`, the repos `[delivery]` names each command
+for, with no key for one it names nowhere. A stage runs
 `--json` and renders a failure into an `action` document ([pilot.md](pilot.md) § The
 documents). The exit code is the same either way.
 
@@ -74,6 +76,7 @@ documents). The exit code is the same either way.
 | `test_phase.strategy` set + exists — only when the phase runs | `test_phase.strategy` | – | – | ✓ |
 | `doc_phase.plan` set + exists — only when the phase runs | `doc_phase.plan` | – | – | ✓ |
 | `devlock.lease` resolvable — only when one is named | `devlock` | – | – | ✓ |
+| Each `[[delivery.repos]]` path is a git checkout — only with a `[delivery]` table | `delivery` | – | – | ✓ |
 | Each `migrations.paths` glob matches a file the repo tracks — only when `[migrations]` is set | `migrations` | – | – | ✓ |
 | Each `[[component_paths]]` component is listed and runs from the repo root, and each of its globs matches a file the repo tracks — only when one is set | `component_paths` | – | – | ✓ |
 | `--slice` names a slice folder — only with `--slice` | `slice` | – | ✓ | ✓ |
@@ -231,7 +234,7 @@ phase mandatory again. See [`project-contract.md`](project-contract.md) for the 
 - **The rules.** Fetch the upstream's remote — up to three attempts when git reports `incorrect
   old value provided`, the ref-update race two sessions fetching one clone lose, not a network or
   credential fault; any other fetch failure is not retried. Not behind → nothing; ahead-only is left alone
-  (unpushed commits are the operator's, and the run pushes at its test phase). Behind and clean →
+  (unpushed commits are the operator's, and the run pushes once the slice is written). Behind and clean →
   fast-forward, or rebase when local commits sit on top — a rebase that conflicts is aborted and
   reported. Behind and dirty → refused: preflight never pulls over uncommitted changes, in any repo,
   the shared spec repo included. Before it refuses, it looks once more after two seconds, because
