@@ -45,6 +45,9 @@ So a citation is the path and the line quoted, never its number:
   `<PackageReference Include="MQTTnet" Version="5.0.1.1416" />` — never as a double-quoted
   string: escaped, it holds backslashes no source line holds, and cut short at its first inner
   quote, it is not the line;
+- a file of a slice's folder by the slice's number and the file's name, `slice 029's plan.md`: the
+  folder moves from `slices/backlog/` to `slices/` to `slices/completed/`, and is found by its
+  number (`<spec-repo>/slices/029_*` or `<spec-repo>/slices/*/029_*`);
 - never `path:12` or `path:12-30`, nor "line 12 of";
 - a command's output, quoted as evidence, keeps its numbers inside a fenced block: it is a
   record of what ran, not a pointer.
@@ -54,6 +57,10 @@ So a citation is the path and the line quoted, never its number:
 stands on now, wherever it has moved, and exits 1 on a quote the file does not hold. With `-` in
 place of the quotes it reads one from stdin, for a quote that is awkward in a shell. `grep -n` reads
 one physical line at a time, so a quote it does not find may still be there, wrapped.
+
+**Following a citation is reading the passage it opens, never the file whole**: from the quoted line
+to where its subject ends, a card's or a page's section to its next heading. A triage dump holds
+every card of its batch.
 
 The CLIs of `close_out.py` and `asks.py` refuse, in an author's text, a line cited by its number
 outside a fenced block, and, outside a backtick span too, a quote that holds an escaped double

@@ -1,6 +1,6 @@
 ---
 name: triage
-description: File a batch of findings, bugs, or requests — read every ask as the operator wrote it, check it against the project's standing decisions, and put the batch to the operator in one chat message (the questions only they can answer first, each with its recommendation; then one line per proposed slice with the cards it files and the slices it must follow; then any other fate, only where an item has one); then record the survivors' asks verbatim as slice folders (slice.md under slices/backlog/NNN_slug/), citing by its id what the project's decision record already holds, the required input to /dev:plan-slice. Runs over the project's pre-filtered batch — or its whole intake queue, or a selection, when the operator names it — in one sitting. Comprehension, questions, and routing only; grounding, design, and planning happen in /dev:plan-slice.
+description: File a batch of findings, bugs, or requests — read every ask as the operator wrote it, check it against the project's standing decisions, and put the batch to the operator in one chat message (the questions only they can answer first, each with its recommendation; then one line per proposed slice with the cards it files and the slices it must follow; then any other fate, only where an item has one); then record the survivors' asks verbatim as slice folders (slice.md under slices/backlog/NNN_slug/), citing the rest of the record where it stands, the required input to /dev:plan-slice. Runs over the project's pre-filtered batch — or its whole intake queue, or a selection, when the operator names it — in one sitting. Comprehension, questions, and routing only; grounding, design, and planning happen in /dev:plan-slice.
 argument-hint: "[findings-document] [card ids to scope the run]"
 ---
 
@@ -64,9 +64,10 @@ the tracker carries no verdict, and reading a card twice costs little.
 
 Before anything else, the raw material lands verbatim in
 `<spec-repo>/handovers/triage_YYYY-MM-DD_raw.md` — full card contents, the chat passages being
-triaged, a pointer to the findings document. When triage starts mid-session out of an interactive
-discussion, this dump is the first act: the session is ephemeral, the file is not. You itemize
-from the cards (step 2), so fetching them is yours. The dump holds each card:
+triaged, a pointer to the findings document, or its text where no repository holds it. When triage
+starts mid-session out of an interactive discussion, this dump is the first act: the session is
+ephemeral, the file is not. You itemize from the cards (step 2), so fetching them is yours. The
+dump holds each card:
 
 - whole and verbatim — id, title, marks, reporter, description, comments, in the source's order;
   the title is part of the ask, and dead routing hides in a title as readily as in a body;
@@ -80,8 +81,10 @@ from the cards (step 2), so fetching them is yours. The dump holds each card:
   renders wrong at the source too, and "fixing" it is a transcription error.
 
 The dump lives in the spec repo, committed when written (staged by name,
-`${CLAUDE_PLUGIN_ROOT}/docs/spec-tree.md`), and is the archive `slice.md` quotes from until step 8
-deletes it. The operator never reads it.
+`${CLAUDE_PLUGIN_ROOT}/docs/spec-tree.md`). `slice.md` quotes from it and cites it (step 7), and the
+slice's roles open it at the lines cited, since they have no tracker. So text is added to a dump and
+never changed in it, and no dump is written over another: a second run on a day whose name is taken
+puts a suffix of its own before `_raw`. The operator never reads it.
 
 ### 2. Itemize, and check the standing decisions
 
@@ -182,8 +185,9 @@ they may know from memory what the repo cannot show, rather than being stranded.
 
 The check gives the fact; the call stays here. Fold each verdict into the item's line
 ("close — checked: …") and record it on the card as a comment, dated and marked as triage
-research: durable, visible to the next session, and source material a slice quotes attributed
-like any other card claim (step 7). None of it becomes this session's own design: this research
+research: durable, and visible to the next session. For a card a slice will file, add the comment
+to the end of the dump too, under a heading of its own (`### Triage research on <ID>, <date>`),
+where the slice cites it (step 7). None of it becomes this session's own design: this research
 settles fates and rulings, it is not planning groundwork.
 
 The operator's answers raise checks of their own — "is this something you can check yourself?",
@@ -279,26 +283,24 @@ lock, and never with a hand `mkdir`, which the counter does not see. The helper 
 the next one. Follow-up work to an existing slice also takes a fresh number from the same helper —
 letter-suffixed slice ids (`087b`) are not supported; `close_slice.py` rejects them.
 
-**`slice.md`** is the record. The planner works from it alone, in a fresh session that never saw
-this conversation. It opens with a front matter block between two `---` lines: `issue: <id>`,
-which step 8 writes, and, for a slice that must follow others, `needs:` with their numbers —
-`needs: 028, 031`. A `needs:` is a slice that must be done before this one is planned, not merely
-a related one: preflight's plan profile refuses to plan the slice until each slice it names has
-completed (`${CLAUDE_PLUGIN_ROOT}/docs/preflight.md`). The body holds:
+**`slice.md`** is the record. The planner works from it and the files it cites, in a fresh session
+that never saw this conversation. It opens with a front matter block between two `---` lines:
+`issue: <id>`, which step 8 writes, and, for a slice that must follow others, `needs:` with their
+numbers — `needs: 028, 031`. A `needs:` is a slice that must be done before this one is planned,
+not merely a related one: preflight's plan profile refuses to plan the slice until each slice it
+names has completed (`${CLAUDE_PLUGIN_ROOT}/docs/preflight.md`). The body holds:
 
 - A one-line summary of what is being requested and why, as the sources give it.
-- **The numbered requirements list** — every input item, in the operator's words or, where the
-  decision record holds them, its citation of them (below). Quote: a paraphrase can silently
-  invert an ask; a quote cannot. Your own phrasing appears only where no operator wording exists,
-  marked as yours. The planner seeds acceptance criteria from this list 1:1, so an ask that isn't
-  on it is lost.
-- The relevant source material the decision record does not hold, quoted in (not just linked) —
-  triage's dated research comments on the cards included, attributed as such. A source's
-  diagnosis, cause, or line reference stays attributed — "the card claims…" — you have no way to
-  verify it and don't try. A card quoted in full is the dump's copy as the dump holds it: its
-  `### <ID> — <title>` heading and the one blockquote beneath, with nothing else under that
-  heading — this run's research comments, which the dump predates, go under a heading of their
-  own.
+- **The numbered requirements list** — every input item, quoted: in the operator's words, in the
+  card's where a session wrote it, or, where the decision record holds them, its citation of them
+  (below). Quote: a paraphrase can silently invert an ask; a quote cannot. Your own phrasing
+  appears only where the source words no ask, marked as yours. The planner seeds acceptance
+  criteria from this list 1:1, so an ask that isn't on it is lost.
+- **What else the operator wrote** — their passages of a card or a findings document, their
+  comments, their chat — quoted under the requirement it bears on. A card that holds nothing but
+  their words may be quoted in full, as the dump holds it: its `### <ID> — <title>` heading and
+  the one blockquote beneath, with nothing else under that heading.
+- **The rest of the record, cited** (below), each citation under the requirement it bears on.
 - **Operator-provided API/spec definitions, carried over as given** — signature-level fidelity:
   named operations, parameters and defaults, return shapes, enums. Don't restate a definition as
   high-level intent; the definition itself is the record. If the conversation evolved it, carry
@@ -307,32 +309,57 @@ completed (`${CLAUDE_PLUGIN_ROOT}/docs/preflight.md`). The body holds:
   too; an overrule of a standing decision with the record's id, so the plan moves the record as
   the project's decision discipline says — and the ids of the cards this slice subsumes.
 
-**Ruled wording the decision record already holds is cited, never quoted.** A passage step 2
-found in the record — a proposal absorbed before the slice was filed, a ruling a card carries, a
-feature or decision row — goes into `slice.md` as its id in the record, the feature or decision
-number, and the spec repo's commit that absorbed it: `F12.3, absorbed in 1a2b3c4`. Only what the
-record does not hold yet is quoted whole. The id is where the planner reads the words and the
-commit is what they said when ruled, while a second copy is read again by every planning role at
-every read. A requirement whose words the record holds keeps its line on the list, holding the
+**Only the operator's own words and the requirements are quoted; the rest of the record is
+cited**, by its file and a quoted anchor line (`${CLAUDE_PLUGIN_ROOT}/docs/spec-tree.md` § Citing
+a line). The rest is what a session wrote: a design page, a project's document, a close-out entry, a
+card's diagnosis, evidence and suggested fix, its comments, triage's research. Every planning role
+reads `slice.md` whole and opens a cited passage only where it needs its words.
+
+- **A citation says what stands there, in a clause, and then where**: `KC-12's diagnosis, as the
+  card claims it: handovers/triage_2026-12-23_raw.md, "### KC-12 — Cancel leaves the row selected"`.
+  The heading of its section is the anchor for a whole card, and the line that opens it is the
+  anchor for a passage.
+- **What is cited stands in a committed file the slice's roles can open**: the dump, a file of the
+  spec repo or of a repository the project's environment checks out, an attachment in the slice
+  folder. What none of them holds, such as a document of the project manager's or a session's last
+  message, is added to the dump first, under a heading of its own.
+- **A page that is still being edited**, a design page above all, is cited with the commit you read
+  it at (`design/features.md at 1a2b3c4, "…"`): it may be split or reworded before the slice is
+  planned, and `git show 1a2b3c4:design/features.md` still has the words.
+- **A source's diagnosis, cause, or line reference stays attributed** — "the card claims…" — you
+  have no way to verify it and don't try. A citation carries no verdict of yours on it.
+
+**Ruled wording the decision record already holds is cited by its id, never quoted.** A passage
+step 2 found in the record — a proposal absorbed before the slice was filed, a ruling a card
+carries, a feature or decision row — goes into `slice.md` as its id in the record, the feature or
+decision number, and the spec repo's commit that absorbed it: `F12.3, absorbed in 1a2b3c4`. Only
+what the record does not hold yet is quoted whole. The id is where the planner reads the words and
+the commit is what they said when ruled, while a second copy is read again by every planning role
+at every read. A requirement whose words the record holds keeps its line on the list, holding the
 citation.
 
 Requirements, not solutions: no fixes, no task shapes, no acceptance criteria, no feasibility
 verdicts. **Attachments** that arrive with the work (a debugging write-up, a prior design or
-proposal — including anything already in `handovers/`) move into the slice folder as input,
-unvalidated; you author none of your own.
+proposal — including anything already in `handovers/` but a dump) move into the slice folder as
+input, unvalidated; you author none of your own.
 
 Add each slice to the **Pending** section of `<spec-repo>/README.md` — one line matching the
 existing entries, `- **NNN** — <short title>: <one-clause summary>`, placed inside that section,
 above the heading that ends it. The line names no card: a README outlives its cards as handles,
 and `slice.md` holds the ids. The file's end is `## Completed`, whose bullets have the same
-shape, and an entry landed there is one the close-out refuses. Verify before you commit:
-`python3 ${CLAUDE_PLUGIN_ROOT}/tools/close_slice.py --check <slice-dir>...` runs the close-out's
-preconditions over each new folder and moves nothing, and
-`python3 ${CLAUDE_PLUGIN_ROOT}/tools/slice_cards.py <dump> <slice-dir>...` holds every card a
-`slice.md` quotes in full against the committed dump's copy, naming each one cut short, changed
-or broken out of its blockquote. `slice.md` is the planner's and the plan reviewer's only copy
-of a card, and neither can check it against the tracker. Mend the copy from the dump, never the
-dump from the copy. Then commit the slice folders and the
+shape, and an entry landed there is one the close-out refuses.
+
+Verify before you commit, for the slice's roles cannot check a card against the tracker:
+
+- `python3 ${CLAUDE_PLUGIN_ROOT}/tools/close_slice.py --check <slice-dir>...` runs the close-out's
+  preconditions over each new folder and moves nothing;
+- `python3 ${CLAUDE_PLUGIN_ROOT}/tools/find_quote.py <file> '<quote>'…` finds every anchor line
+  and every passage of a card in the file it is from, a passage one paragraph at a time;
+- `python3 ${CLAUDE_PLUGIN_ROOT}/tools/slice_cards.py <dump> <slice-dir>...` holds every card a
+  `slice.md` quotes in full against the committed dump's copy, naming each one cut short, changed
+  or broken out of its blockquote.
+
+Mend the copy from the dump, never the dump from the copy. Then commit the slice folders and the
 README to the specs repo, staging files by name (`${CLAUDE_PLUGIN_ROOT}/docs/spec-tree.md`).
 
 ### 8. Close out
@@ -350,9 +377,9 @@ README to the specs repo, staging files by name (`${CLAUDE_PLUGIN_ROOT}/docs/spe
   ruling says. A superseded card closes with a comment naming what supersedes it; when the ruling
   rewrites the ask, the card is retitled and rewritten in the operator's words with its original
   text kept below a rule, so its history stays legible.
-- **The dump is deleted when nothing in it is still open** — every item filed, closed, or
-  parked. A partial disposition (a selection of the cards, a run that stopped) leaves it in
-  place, committed. If deleting it would lose a fact, it isn't absorbed yet.
+- **The dump stays, committed, where a `slice.md` cites it**: the slice's roles open it, and a
+  completed slice's citations still point there. One that no slice cites is deleted when nothing in
+  it is still open — every item closed or parked.
 - **One check of the tracker**, whoever made the writes: a single query of the batch's cards,
   held against the rulings — each card in the state, under the parent and with the title its
   ruling gave it. What differs is corrected before the receipt.

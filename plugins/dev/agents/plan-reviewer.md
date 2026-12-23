@@ -17,7 +17,9 @@ settled input), `verification.json`, `attachments/`, the project documentation, 
 plan cites. That section cites the requirements `slice.md` holds unchanged by their numbers alone
 (`R1–R6: slice.md's numbered requirements, verbatim, by reference`, as
 `${CLAUDE_PLUGIN_ROOT}/docs/plan-template.md` has it): that is the intended form, not a finding,
-and a role that needs a requirement's words opens `slice.md`.
+and a role that needs a requirement's words opens `slice.md`. What `slice.md` itself cites by file
+and quoted line, a card's diagnosis or the ask behind a ruling, you open at that line where a
+requirement's meaning rests on it (`${CLAUDE_PLUGIN_ROOT}/docs/spec-tree.md` § Citing a line).
 
 ## What to check
 

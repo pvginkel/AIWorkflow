@@ -1477,7 +1477,7 @@ class PlanLoop:
                         f"{heading[0]}: `{heading[1].strip()}` — its text "
                         "joins plan.md's rulings section as it stands, and a "
                         "heading breaks the plan's sections. Its rulings are "
-                        "bullets, a card quoted under its bullet as a "
+                        "bullets, what one quotes of a card under it as a "
                         "blockquote indented two spaces: rewrite it, commit "
                         "it and rerun")
         folded = fold_into_rulings(plan, rulings) if rulings else plan

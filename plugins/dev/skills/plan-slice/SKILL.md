@@ -167,29 +167,36 @@ Two readings beside pilot.md's:
 **A ruling that changes another slice** — sends it a card, or changes what it is to build — is
 written where that slice still reads, whatever the document asked, in the same commit that lands
 the ruling in `plan.md`. The roles of a run have no tracker access, so a move the tracker alone
-records reaches none of them. By where that slice stands:
+records reaches none of them.
+
+It quotes and cites as `/dev:triage` does (its step 7):
+
+- **Quoted**: the operator's answer; the option or the proposal it took, where that is what the
+  other slice is to build; and, of a card it sends, the card's ask and the operator's passages.
+- **Cited**, by file and quoted line (`${CLAUDE_PLUGIN_ROOT}/docs/spec-tree.md` § Citing a line):
+  the ruling in this slice's `plan.md`, the ask at its heading in this slice's
+  `asks/<n>-<slug>.md`, and the rest of the card.
+- **A card gets a file to be cited from**: `card_<ID>.md` in this slice's folder, in the same
+  commit, the card as the tracker holds it: its `### <ID> — <title>` heading, then its marks,
+  description and comments as one blockquote, `> ` on every line and `>` alone on a blank one.
+
+By where that slice stands:
 
 - **Being planned**: its folder holds a `plan_state.json` whose `phase` is not `done`, whatever
   its `plan.md` holds, or, before its loop's first run, a `plan.md` with the `## Requirements /
   rulings` section its preparer seeded and no phase: its requirements are put, and its
   `slice.md` is read. Its `plan.md` is its own stage's — the writer's, or the continuation's that
   carries its requirements in — and an edit there races it. Append to `incoming_rulings.md` in
-  its folder, creating it,
-  one bullet, `- Ruling (<date>), from slice <NNN>'s planning: <the ruling, in the operator's
-  words>`, naming this slice's `plan.md` line, with a card it sends quoted under it as a
-  blockquote indented two spaces, its first line `> **<ID> — <title>**`, then its marks,
-  description and comments. No heading: the file's text joins that plan's rulings section as it
-  stands, and its loop folds it in before its next writer pass, the first one included
-  (plan-loop.md, *A ruling from a sibling slice*).
+  its folder, creating it, one bullet, `- Ruling (<date>), from slice <NNN>'s planning: <the
+  ruling, in the operator's words>`, then the citations. What is quoted of a card goes under it as a
+  blockquote indented two spaces, its first line `> **<ID> — <title>**`. No heading: the file's text
+  joins that plan's rulings section as it stands, and its loop folds it in before its next writer
+  pass, the first one included (plan-loop.md, *A ruling from a sibling slice*).
 - **Still unplanned**: one `close_out.py fold` would fold into its `slice.md`, a `<number>_*`
   folder in `slices/` or `slices/backlog/` still to run, with no `plan.md` its preparer
-  seeded. Append, at the end
-  of its `slice.md`, a heading of its own, `## <ID>, from slice <NNN>'s planning` (`## From slice
-  <NNN>'s planning` for a ruling with no card), with one line under it naming the ruling: this
-  slice's `plan.md` line and the ruling's date. Then the ruling in the operator's words, and the
-  card as the tracker holds it, quoted as `/dev:triage` quotes one: its `### <ID> — <title>`
-  heading, then its marks, description and comments as one blockquote, `> ` on every line and
-  `>` alone on a blank one.
+  seeded. Append, at the end of its `slice.md`, a heading of its own, `## <ID>, from slice
+  <NNN>'s planning` (`## From slice <NNN>'s planning` for a ruling with no card). Under it, the
+  ruling with its date, what is quoted of a card, and the citations.
 - **Planned, running or not filed yet**: a planned or running slice reads neither file again,
   and a slice not filed yet has no folder. The ruling is not carried out as ruled, and it comes
   back as an ask, as below.

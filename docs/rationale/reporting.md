@@ -238,6 +238,12 @@ The rubric, the justification quotes, the `Note:` lines, the ruling vocabulary f
 it; the collection, the standing-decisions check, the routes, the grouping rule, the sweep and
 the filing stayed. The verbatim dump stays, as the archive `slice.md` quotes from.
 
+From 0.10.185 `slice.md` quotes only the operator's words and the requirements, and cites the rest
+by file and quoted line (**ruled**, 2026-12-22). A `slice.md` that quoted the whole record was every
+planning role's heaviest read: PilotAppSpecs slice 079's was 106 KB, about 70 KB of it design pages
+copied from the same repo, and its preparer alone spent 269k tokens. The dump is not deleted while a
+slice cites it, since the slice's roles have no tracker to read a card from.
+
 The message was redesigned in 0.10.10 from a read of the operator's answers in 41 runs
 ([`../research/triage-answers-read-2026-10-30.md`](../research/triage-answers-read-2026-10-30.md)).
 The questions were what they answered, 40 % of their turns and nearly every typed one, while the

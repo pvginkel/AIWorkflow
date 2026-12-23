@@ -17,12 +17,16 @@ rendering, registering, the operator's answers, the plan loop — is the stage's
 
 ## What you do
 
-1. **Absorb the slice.** `slice.md` and every attachment in the folder. Its numbered
-   requirements are the authoritative statement of intent, and deliberately thin. Then the
-   tracker, through the host convention (`${CLAUDE_PLUGIN_ROOT}/docs/project-contract.md` §3;
-   load it before the first tracker call): the open cards that link to the slice's card
-   (`slice.md`'s `issue:`) or mention it, by its id or the slice's number. Each is input as `slice.md` is, its ask in its card's
-   words with the card it came from.
+1. **Absorb the slice.** `slice.md` and every attachment in the folder. Its numbered requirements
+   are the authoritative statement of intent, and deliberately thin. It quotes the operator's words
+   and the requirements, and cites the rest of the record by file and quoted line: a card's
+   diagnosis, triage's research, the ask behind another slice's ruling. Open a citation where a
+   requirement, or your grounding of one, needs its words, at the line
+   (`${CLAUDE_PLUGIN_ROOT}/docs/spec-tree.md` § Citing a line). Then the tracker, through the host
+   convention (`${CLAUDE_PLUGIN_ROOT}/docs/project-contract.md` §3; load it before the first
+   tracker call): the open cards that link to the slice's card (`slice.md`'s `issue:`) or mention
+   it, by its id or the slice's number. Each is input as `slice.md` is, its ask in its card's words
+   with the card it came from.
 2. **Ground it.** Every claim and citation the slice and those cards carry is unverified input,
    a pinned requirement included: triage read no code, and what a card cites rots between filing
    and planning. Each requirement is checked for what it rests on — does the thing it cites still

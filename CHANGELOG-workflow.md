@@ -4,6 +4,33 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-23 — `slice.md` quotes the operator's words and the requirements, and cites the rest (v0.10.185, AIWF-330)
+
+A `slice.md` that quoted the record whole was every planning role's heaviest read, and it grew while
+the slice waited. PilotAppSpecs slice 079's was 106 KB, about 70 KB of it design pages copied from
+the same repo, and its preparer alone spent 269k tokens. RecipeImportServerSpecs slice 003's was 74
+KB for a thin ask.
+
+- **`/dev:triage` quotes only the operator's own words and the requirements.** The rest of the
+  record is cited by its file and a quoted anchor line: a design page, a card's diagnosis and
+  comments, triage's research. Ruled wording the decision record holds is still cited by its id and
+  commit (0.10.133), and a page still being edited is cited with its commit too.
+- **What is cited stands in a committed file the slice's roles can open.** What no such file holds
+  goes into the raw dump first, triage's own research comments among it.
+- **The dump stays where a `slice.md` cites it.** It was deleted once its batch was filed, and
+  PilotAppSpecs wrote `triage_2026-12-04_raw.md` four times. A second run on a day now takes a name
+  of its own.
+- **`find_quote.py` checks the anchors and the quoted passages before the commit.** `slice_cards.py`
+  still checks a card quoted in full, which is now one that holds nothing but the operator's words.
+- **A stage session that rules on another backlog slice does the same**, in that slice's `slice.md`
+  and in `incoming_rulings.md`: the operator's answer, what it requires and the card's ask are
+  quoted. The ruling, its ask and the rest of the card are cited, the card from `card_<ID>.md`,
+  which the session writes into its own slice's folder.
+- **The preparer, the plan-writer and the plan-reviewer open a cited source at its line** where they
+  need its words, and never the file whole. `spec-tree.md` § Citing a line says how a citation is
+  followed, and that a file of a slice's folder is cited by the slice's number.
+- **`close_out.py fold` still appends its entry whole:** the entry is the ask itself.
+
 ## 2026-12-23 — A sentence that wraps in its source is quoted whole (v0.10.184, AIWF-334)
 
 A citation had to be a fragment that sits on one physical line of its source, since the roles search
