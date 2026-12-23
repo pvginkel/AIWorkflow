@@ -24,6 +24,10 @@ indentation rule (`secret_data_lines`). Only files whose name carries a
 manifest suffix (EXAMINED_SUFFIXES) are read; everything else passes through
 untouched — prose and code mention `kind: Secret` freely.
 
+A diff against git's own merge of two commits (`git merge-tree`) reads files
+with conflict markers in them. Such a file is read once as each side of its
+conflicts has it, and what is Secret data in either is stubbed (`_versions`).
+
 Fail-closed throughout: whatever the tool cannot bound — a Secret in JSON or
 flow style, a `data:` with a value on its own line, a diff that does not match
 its blobs, a hunk header it cannot read, a combined diff — is a RedactionError
@@ -79,6 +83,12 @@ NAME_KEY_RE = _key_re("name")
 # What may follow a `data:` key on its own line: nothing, `{}`, a comment.
 EMPTY_VALUE_RE = re.compile(r"^(?:\{\}\s*)?(?:#.*)?$")
 TEMPLATE_STARTS = ("{{", "{%", "{#")
+
+# A conflict marker as git writes one, and which may follow which: the first
+# side's part, the base's where git shows it (`diff3`), the second side's, the
+# end.
+CONFLICT_RE = re.compile(r"^([<|=>])\1{6,}(?: .*)?\r?$")
+CONFLICT_NEXT = {"<": "|=", "|": "=", "=": ">"}
 
 HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$")
 C_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13,
@@ -212,10 +222,56 @@ def _metadata_name(lines: list[str], j: int, col: int) -> str | None:
     return None
 
 
+def _versions(lines: list[str], where: str) -> list[list[int]]:
+    """The files that `lines`, with git's conflict markers among them, stand
+    for, each as the indices of its lines: all outside a conflict, and one
+    part of each conflict. `lines` alone where there is no conflict. Read as
+    one file instead, a key that the first side alone has would end the
+    `data:` block that the second side's lines are in. RedactionError where
+    the markers are out of git's order and a line reads as a Secret's kind."""
+    parts: dict[str, list[int]] = {"<": [], "|": [], "=": []}
+    part, seen = None, set()
+    for k, line in enumerate(lines):
+        match = CONFLICT_RE.match(line)
+        marker = match.group(1) if match else None
+        if part is None and marker != "<":
+            for version in parts.values():
+                version.append(k)
+        elif part is None or (marker and marker in CONFLICT_NEXT[part]):
+            part = None if marker == ">" else marker
+            seen.add(part)
+        elif marker is None:
+            parts[part].append(k)
+        else:
+            break
+    if part is None:
+        return ([version for name, version in parts.items() if name in seen]
+                or [list(range(len(lines)))])
+    if any(LOOSE_KIND_RE.search(line) for line in lines):
+        raise RedactionError(
+            f"{where}, line {k + 1}: a conflict's markers are out of git's "
+            "order in a file that names a Secret, so its data cannot be "
+            "bounded")
+    return [list(range(len(lines)))]
+
+
 def secret_data_lines(text: str, where: str = "the file") -> dict[int, str]:
-    """Every line of `text` inside a `kind: Secret`'s `data:` or
-    `stringData:` block: 1-based line number → the Secret's name
-    (`metadata.name`, `<unnamed>` when it has none).
+    """`_secret_data` of `text`, over each version of it that git's conflict
+    markers hold (`_versions`): Secret data in one is Secret data."""
+    lines = _split(text)
+    data: dict[int, str] = {}
+    for version in _versions(lines, where):
+        data = {**_secret_data([lines[k] for k in version],
+                               [k + 1 for k in version], where), **data}
+    return data
+
+
+def _secret_data(lines: list[str], at: list[int],
+                 where: str) -> dict[int, str]:
+    """Every one of `lines` inside a `kind: Secret`'s `data:` or
+    `stringData:` block: its 1-based line number, which `at` gives by its
+    index → the Secret's name (`metadata.name`, `<unnamed>` when it has
+    none).
 
     A Secret is a KIND_RE line; its mapping, the sibling keys at the kind
     key's column around it (`_mapping_extent`); its data, the block under a
@@ -224,7 +280,6 @@ def secret_data_lines(text: str, where: str = "the file") -> dict[int, str]:
     left alone. RedactionError, naming `where` and the line, for a `data:`
     whose value sits on its own line, and for a line that loosely reads as a
     Secret's kind but is not one this placed."""
-    lines = _split(text)
     placed: set[int] = set()
     data: dict[int, str] = {}
     for k, line in enumerate(lines):
@@ -246,17 +301,17 @@ def secret_data_lines(text: str, where: str = "the file") -> dict[int, str]:
                 continue
             if not EMPTY_VALUE_RE.match((key.group(5) or "").strip()):
                 raise RedactionError(
-                    f"{where}, line {j + 1}: the Secret's `{key.group(4)}:` "
+                    f"{where}, line {at[j]}: the Secret's `{key.group(4)}:` "
                     "carries a value on its own line (flow style or a "
                     "template), which the redactor cannot bound")
             blocks.append(range(j + 1, _block_end(lines, j, col)))
         for block in blocks:
             for j in block:
-                data.setdefault(j + 1, name or "<unnamed>")
+                data.setdefault(at[j], name or "<unnamed>")
     for k, line in enumerate(lines):
         if k not in placed and LOOSE_KIND_RE.search(line):
             raise RedactionError(
-                f"{where}, line {k + 1}: reads as a Secret's kind but is not "
+                f"{where}, line {at[k]}: reads as a Secret's kind but is not "
                 "a block-style `kind: Secret` key (JSON, flow style, a quoted "
                 "key or a comment), so its data cannot be bounded")
     return data

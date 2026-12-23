@@ -45,11 +45,14 @@ re-run had nothing to run (AnsibleSpecs, 2026-10-10). The driver gates neither t
 nor the doc phase's commits in the spec repo: neither cuts a branch there. The doc-writer runs
 the check itself, over its own files (§ After the last phase). **`Target: root` is
 the repo as a whole**: its gate is `--project root` first, and when that ran nothing — kc's exit
-3, a root that declares no `test:` — bare `kc project test`, every component once. Root's own
+3, a root that declares no `test:` — every other component's own, as the sweep runs them. Root's own
 `test:` is what a manifest's author made the whole-repo gate (KubeCoder's `root` is the uv
-workspace; the Go and TypeScript components are disjoint suites, and running bare there would
+workspace; the Go and TypeScript components are disjoint suites, and running every one there would
 run them all for a Python-only phase), and a root without one (FieldnotesApp, on purpose — its
 CI runner would run both suites again) was never gated at all; either way no suite runs twice.
+Each component's is a command with an hour of its own (`GATE_TIMEOUT`), so a re-gate and the run on
+the merge base take the red ones alone. Until 0.10.187 one bare `kc project test` ran them all
+under one hour, and PilotApp slice 091's P7 ran past it (AIWF-358).
 Every dispatch that names a `kc project … --project <component>` gate says that exit 3 is kc's
 "nothing ran", not red — the component declares no statement for the verb — and the agent says
 what it checked instead. A component is the
@@ -226,8 +229,18 @@ review, not a cost. Then:
   taken before the rebase carried main's own commit, the gate took in the frontend suite the
   phase never touched, and the run stopped (AIWF-104). Had that suite been green, the stale
   range would have gone on unsaid into the spec check and the landed record, and from there into
-  the slice review. A
-  resume that does not reattach resets the branch's tree to its
+  the slice review.
+
+  **A writer that merges `origin/<base>` into its branch** does not move the merge base: the local
+  base has not got those commits, and the range holds them beside the phase's own work. It happens
+  where the driver could not take origin at the phase's start, and a phase was planned or appended
+  to merge it. Two readers leave origin's commits out: the gate's selection (below) and the slice
+  review's diff (§ After the last phase). The merge records the origin commit the branch took in, as
+  `landed.origin`. PilotApp slice 091's P7 merged 60 commits, and its gate selected tests by the 231
+  paths they had changed; the slice itself had changed 76 (AIWF-358). Every other reader of the
+  range has it whole.
+
+  A resume that does not reattach resets the branch's tree to its
   last commit, so a fresh round never builds on half-applied edits without knowing it — and sets
   the dead round's uncommitted work aside first: `git diff HEAD --binary` as
   `phases/P<id>/set-aside/r<N>.patch` (`N` the phase's last code-writer round) and a copy of its
@@ -306,10 +319,8 @@ review, not a cost. Then:
   that ran nothing (exit 3, a `root` with no `test:` among them) is not red, nor is one a `gate`
   ruling covers, which is not run. A waived Target runs nothing at all, as
   before, and a whole-repo Target's gate — a sibling repo path, a GitHub clone — is bare `kc
-  project test`, the repo's already. So is root's second step: a verb root ran bare, because
-  `--project root` ran nothing, is not run again for a touched component, which `gate_projects`
-  records as `covered` — neither red nor green, and named among what the green covers where the
-  bare test went green. A frontend phase in PilotApp (2026-10-19) also added a backend endpoint
+  project test`, the repo's already. A root that declares no tests gates every component, touched or
+  not, and each once. A frontend phase in PilotApp (2026-10-19) also added a backend endpoint
   and its tests; the reviewer was told GREEN about the frontend suite alone and ran the
   backend's itself only because it noticed (AIWF-91). A root phase in KubeCoder (2026-11-03)
   changed Go code under `worker/` and gated green on root's own suite, though its plan said the
@@ -320,9 +331,13 @@ review, not a cost. Then:
   `git-sync` (AIWF-243).
 - **The gate lints what it tests** — beside each `kc project test` the gate runs, it runs the
   same project's `kc project lint`, into the same log: `--project <c>` for the Target and every
-  touched component; root's two steps, `--project root` and then bare where that ran nothing,
-  decided apart from the test's; bare in a whole-repo sibling, and in a spec repo that carries a
-  manifest, after the test. A red lint is the gate's red and a fix round, like a red test. A lint
+  touched component; root's in two steps, `--project root` and then bare `kc project lint` where
+  that ran nothing, decided apart from the test's; bare in a whole-repo sibling, and in a spec repo
+  that carries a manifest, after the test. The bare lint ran every component's, so none is linted
+  again: `gate_projects` records each one's as `covered`, neither red nor green. A lint takes
+  minutes, so root's is one command where its tests are not. A component that is there only because
+  root declares no tests has no lint of its own beside its test.
+  A red lint is the gate's red and a fix round, like a red test. A lint
   that ran nothing (no lint statement) is skipped: it neither reds the gate nor makes a gate
   green whose tests ran nothing. A lint an `accept` ruling covers is not run (§ After the last
   phase, operator rulings). PilotApp slices 008 (P10) and 020 (P9) gated a frontend on
@@ -349,7 +364,9 @@ review, not a cost. Then:
 
   - `DEV_CHANGED_FILES`, `gate_r<N>_changed-files.txt`: the paths of the diff the gate takes its
     components from, `<merge base>..HEAD`, relative to the repo's root, one per line, a deleted
-    file and both ends of a rename among them.
+    file and both ends of a rename among them. Where the phase's branch merged origin's commits, the
+    diff is from the origin commit it took in instead: the slice's own changes, its earlier phases'
+    among them. The sweep runs the suites whole on the two together.
   - `DEV_NAMED_TESTS`, `gate_r<N>_named-tests.txt`: the tests the phase's code-writers named in
     their verdicts' optional `tests`, every round's, one per line, each once. Empty where they
     named none. A `tests` that is no list of one-line names is logged and adds none; a verdict is
@@ -719,7 +736,11 @@ review, not a cost. Then:
   - **the diff, written by the driver**: one file per repo under `<slice>/review/diff_r<N>/`, a
     section per phase — `git diff --stat`, then the phase's own diff over the range it landed
     (`landed`, never the base branch since the slice began, which in parallel lanes carries the
-    other lanes' merges), the spec repo's `slices/` tree held out — and the commits a phase's
+    other lanes' merges), the spec repo's `slices/` tree held out. For a phase that merged origin's
+    commits (`landed.origin`) it is the phase's head against git's own merge of the two instead,
+    the tree `git merge-tree` writes: the conflict resolutions and the phase's own edits, each
+    conflict with both sides on the removed lines, and the section says so and lists the conflicts.
+    Of the 172 files in PilotApp slice 052's P19 that leaves 22. Then come the commits a phase's
     `Review: <file>` ([plan-template.md](plan-template.md)) gained since the phase began, each a
     section in its clone's file. A ledger line naming two distinct commits for one clone is no
     pair: the dispatch shows it for the reviewer to find the phase's commit — slice 055's ledger

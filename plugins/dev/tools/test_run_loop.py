@@ -164,6 +164,9 @@ class FakeGit:
         self.blobs = {}
         self.merge_bases = []    # `merge-base` answers, consumed in order
         self.merge_base = "base123"   # the answer once `merge_bases` is spent
+        # The commit of `origin/<base>` a phase's branch has, as `merge-base`
+        # answers it: none, a repo with no such ref.
+        self.origin_merged = ""
         # What `merge_base` becomes once `rebase` ran, when set: the branch
         # rebased onto its moved base has a merge base of its own.
         self.rebased_merge_base = None
@@ -282,6 +285,8 @@ class FakeGit:
             return self.trees.get(ref, f"tree-{ref}")
         if args[0] == "rev-parse":
             return self.revs.get(args[-1], self.head)
+        if args[0] == "merge-base" and args[1].startswith("refs/remotes/"):
+            return self.origin_merged
         if args[0] == "merge-base":
             return (self.merge_bases.pop(0) if self.merge_bases
                     else self.merge_base)
@@ -2031,13 +2036,13 @@ def test_a_gate_that_ran_nothing_proceeds_unverified_without_a_fix_round():
             in (slice_dir / "log.txt").read_text()
 
 
-# -- `Target: root`: root's own tests, else the whole repo (AIWF-26) ----------
+# -- `Target: root`: root's own tests, else every component's (AIWF-26) -------
 #
 # FieldnotesApp's root declares no `test:` on purpose, so `--project root`
 # exited 3 and every root phase passed unverified; KubeCoder's root owns the
-# whole Python gate, where bare `kc project test` would run every component's
-# suite as well. The gate runs root's own first and bare only when it ran
-# nothing.
+# whole Python gate, where every component's suite would run beside it. The
+# gate runs root's own first and every other component's only when it ran
+# nothing, each a command of its own (AIWF-358).
 
 def root_components(cwd):
     return {PROJECT: Path(cwd), "root": Path(cwd)}
@@ -2058,30 +2063,36 @@ ROOT_LINT_ARGV = ["kc", "project", "lint", "--project", "root"]
 BARE_LINT_ARGV = ["kc", "project", "lint"]
 
 
-def test_a_root_gate_that_ran_nothing_falls_back_to_the_whole_repo():
+def test_a_root_gate_that_ran_nothing_runs_every_components_own():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo, r, code = root_gate_run(
             tmp, [V["exec_done"], V["review_signoff"], *TAIL], [3, 0])
         assert code == 0 and not r.script
         assert [(argv, cwd) for argv, cwd, _ in r.phase_gate_runs] == [
-            (ROOT_ARGV, repo), (BARE_ARGV, repo)]
+            (ROOT_ARGV, repo), (component_argv(PROJECT), repo)]
         state = load_state(slice_dir)
         ps = state["phases"]["1"]
         assert ps["gate_green_commit"] == r.fake_git.head
-        assert ps["gate_cmd"] == "kc project test"
-        # one gate run, one history row, one log holding both commands
-        assert [h["outcome"] for h in state["history"]
-                if h["role"] == "gate"] == ["green"]
+        assert ps["gate_cmd"] == "kc project test --project root"
+        # one gate run, one history row, one log holding both commands; the
+        # row's summary is the suite's, not that root has none
+        [row] = [h for h in state["history"] if h["role"] == "gate"]
+        assert row["outcome"] == "green"
+        assert row["summary"] == f"kc project test --project {PROJECT}: exit 0"
         log = Path(ps["gate_green_log"]).read_text()
-        assert log.index("--project root: exit 3") \
-            < log.index("kc project test: exit 0")
+        assert log.index("--project root: exit 3") < log.index(
+            "=== root declares no tests: `kc project test --project "
+            f"{PROJECT}` ===") < log.index(f"--project {PROJECT}: exit 0")
         narration = (slice_dir / "log.txt").read_text()
-        assert ("`kc project test --project root` ran nothing — root "
-                "declares no tests, so the gate is the whole repo") \
+        assert ("[P1] root declares no tests, so the gate runs every "
+                f"component's, each a command of its own: {PROJECT}\n") \
             in narration
+        assert ("(0s, kc project test --project root nothing ran; kc project "
+                f"test --project {PROJECT} GREEN)") in narration
 
 
-def test_a_red_whole_repo_gate_after_an_empty_root_is_a_red_gate():
+def test_a_red_component_after_an_empty_root_is_a_red_gate():
+    app = component_argv(PROJECT)
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo, r, code = root_gate_run(
             tmp, [V["exec_done"], FIXER_ISSUES, V["exec_done"],
@@ -2092,15 +2103,16 @@ def test_a_red_whole_repo_gate_after_an_empty_root_is_a_red_gate():
         assert state["phases"]["1"]["gate_fix_rounds"] == 1
         assert [h["outcome"] for h in state["history"]
                 if h["role"] == "gate"] == ["red", "red", "green"]
-        # the whole repo's red measured on the merge base
-        assert r.base_runs == [(BARE_ARGV, base_tree(r))]
+        # its red measured on the merge base, and nothing else there
+        assert r.base_runs == [(app, base_tree(r))]
         writers = [p for role, p in r.prompts if role == "code-writer"]
-        assert "The gate went red on `kc project test`;" in writers[1]
+        assert (f"The gate went red on `{' '.join(app)}`;"
+                in writers[1].replace("\n", " "))
         # the one review came after the fix round's green, never the red
         reviews = [p for role, p in r.prompts if role == "code-reviewer"]
         assert len(reviews) == 1
         assert [argv for argv, _, _ in r.phase_gate_runs] == [
-            ROOT_ARGV, BARE_ARGV] * 3
+            ROOT_ARGV, app] * 3
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo, r, code = root_gate_run(
             tmp, [V["exec_done"]]
@@ -2112,6 +2124,69 @@ def test_a_red_whole_repo_gate_after_an_empty_root_is_a_red_gate():
         assert not any(role == "code-reviewer" for role, _ in r.prompts)
         assert load_state(slice_dir)["phases"]["1"]["gate_green_commit"] \
             is None
+
+
+def test_a_root_with_no_tests_measures_the_red_components_alone():
+    """Two of three components go red apart: the re-gate runs those two and
+    takes the green one's, the merge base runs them and nothing else, and
+    each lists its failing tests in a file of its own."""
+    front, back, worker = ("frontend", "backend", "worker")
+    root = {("root", "gate"): [(3, None)] * 3}
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, r, code = listing_run(
+            tmp, FIXED, ["backend/app/api.py"], "root", split_components,
+            suites={**root,
+                    **one_suite([(1, None), (1, None)], component=front),
+                    **one_suite([(1, None), (0, None)], component=worker)})
+        assert code == 0 and not r.script
+        assert [run[:2] for run in r.test_runs] == [
+            ("root", "gate"), (front, "gate"), (back, "gate"),
+            (worker, "gate"),
+            (front, "gate"), (worker, "gate"),
+            (front, "whole base"), (worker, "whole base"),
+            # the gate after the fix, on the same tree
+            (front, "gate")]
+        m = measurement(slice_dir)
+        reds = [" ".join(component_argv(c)) for c in (front, worker)]
+        assert m["red"] == list(m["full_runs"]) == list(m["base"]) == reds
+        assert m["regate"] == dict(zip(reds, ("red", "green"), strict=True))
+        reused = gate_rows(slice_dir)[1]["reused"]
+        assert {c: run for c, run in reused.items() if " test" in c} \
+            == dict.fromkeys([" ".join(ROOT_ARGV),
+                              " ".join(component_argv(back))], "P1 gate r1")
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, r, code = listing_run(
+            tmp, FIXED, (), "root", split_components, suites={
+                **root,
+                **one_suite([(1, [T_RACE])], tree=[(1, [T_RACE])],
+                            component=front),
+                **one_suite([(1, [T_SORT])], base=[(1, [T_SORT])],
+                            component=worker)})
+        assert code == 0 and not r.script
+        assert r.test_runs[:8] == [
+            ("root", "gate", None), (front, "gate", None),
+            (back, "gate", None), (worker, "gate", None),
+            (front, "tree", [T_RACE]), (worker, "tree", [T_SORT]),
+            (front, "base", [T_RACE]), (worker, "base", [T_SORT])]
+        assert {p.name for p in outputs_of(r).glob("gate_r1_*")} == {
+            f"gate_r1_{c}_failed-tests.txt" for c in (front, back, worker)}
+
+
+def test_each_component_of_a_root_with_no_tests_has_its_own_timeout():
+    """One that runs past GATE_TIMEOUT is named, not the whole repo."""
+    def hangs():
+        raise subprocess.TimeoutExpired("kc", run_loop.GATE_TIMEOUT)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, r, code = listing_run(
+            tmp, [V["exec_done"]], (), "root", split_components, suites={
+                ("root", "gate"): [(3, None)],
+                ("backend", "gate"): [hangs]})
+        assert code == 3
+        bail = json.loads((slice_dir / "bailout.json").read_text())
+        assert bail["reason"] == "timeout"
+        assert ("gate `kc project test --project backend` exceeded "
+                f"{run_loop.GATE_TIMEOUT}s") in bail["details"]
 
 
 def test_a_root_gate_with_tests_of_its_own_never_runs_the_whole_repo():
@@ -2146,12 +2221,12 @@ def test_every_component_gate_hint_says_what_exit_3_means():
             f"--project {PROJECT}`, and both for every other component the "
             f"phase's diff touches. {run_loop.NOTHING_RAN_HINT}")
         assert root == (
-            ": `kc project test --project root`, and bare `kc project "
-            "test`, every component once, when that runs nothing (exit 3), "
-            "and the same two steps for `kc project lint`; then both, "
-            "`--project <c>`, for every other component the phase's diff "
-            "touches, but not a verb that went bare, which ran every "
-            f"component already. {run_loop.NOTHING_RAN_HINT}")
+            ": `kc project test --project root`, and every other component's "
+            "own, `--project <c>`, when that runs nothing (exit 3); `kc "
+            "project lint --project root`, and bare `kc project lint`, every "
+            "component once, when that runs nothing; and both, `--project "
+            "<c>`, for every other component the phase's diff touches, but "
+            f"nothing twice. {run_loop.NOTHING_RAN_HINT}")
         assert "Exit 3 is kc's \"nothing ran\"" in run_loop.NOTHING_RAN_HINT
 
 
@@ -2565,8 +2640,9 @@ def test_a_whole_repo_target_gates_no_touched_component():
 #
 # A KubeCoder root phase made a Go change under worker/ and gated green on
 # root's own suite alone: root's own statement is the manifest's for root, not
-# the repo whole. Where root's step fell back to the bare command, that ran
-# every component's verb already, so a touched component's is not run again.
+# the repo whole. Where root declares no tests, every component's run, touched
+# or not; where its lint fell back to the bare command, that ran every
+# component's already, so a touched component's is not run again.
 
 ROOT_TOUCHED = ["frontend/src/App.tsx", "backend/app/api.py"]
 
@@ -2615,86 +2691,105 @@ def test_a_root_target_gates_the_components_its_diff_touches():
             root_entry(lint=BARE_LINT_ARGV, lint_outcome="nothing_ran")]
 
 
-def test_a_touched_components_verb_roots_bare_fallback_ran_is_covered():
+def test_a_root_with_no_tests_gates_every_component_touched_or_not():
     script = [V["exec_done"], V["review_signoff"], *TAIL]
-    # root's own test ran nothing, so the bare one ran every component's:
-    # the touched components' tests are covered, their lints run
+    tests = [component_argv(c) for c in ("frontend", "backend", "worker")]
+    empty = root_entry(test_outcome="nothing_ran")
+    worker = {"project": "worker", "cmd": " ".join(tests[2]),
+              "outcome": "green"}
+    # every component's test runs; the lint beside it for a touched one alone,
+    # since root has a lint of its own
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo, r, code = touched_gate_run(
-            tmp, script, [3, 0], ROOT_TOUCHED, target="root",
+            tmp, script, [3, 0, 0, 0], ROOT_TOUCHED, target="root",
             setup=linting(0, 0, 0))
         assert code == 0 and not r.script
         assert [argv for argv, _, _ in r.phase_gate_order] == [
-            ROOT_ARGV, BARE_ARGV, ROOT_LINT_ARGV, lint_argv("frontend"),
-            lint_argv("backend")]
+            ROOT_ARGV, ROOT_LINT_ARGV, tests[0], lint_argv("frontend"),
+            tests[1], lint_argv("backend"), tests[2]]
         ps = load_state(slice_dir)["phases"]["1"]
         assert ps["gate_projects"] == [
-            root_entry(test=BARE_ARGV),
-            gate_entry("frontend", "covered", "green"),
-            gate_entry("backend", "covered", "green")]
-        log = Path(ps["gate_green_log"]).read_text()
-        assert log.index("kc project test: exit 0") < log.index(
-            "=== the phase's diff touches frontend: `kc project test "
-            "--project frontend` not run — the bare `kc project test` above "
-            "ran every component ===") < log.index(
-            "=== the phase's diff touches frontend: `kc project lint "
-            "--project frontend` ===")
-        # the bare green ran the covered suites: the reviewer is told it
-        # covers them, never that it does not
-        narration = (slice_dir / "log.txt").read_text()
-        assert ("[P1] `kc project test --project frontend` not run (the "
-                "phase's diff touches frontend) — root's gate fell back to the "
-                "bare command, which ran every component") in narration
-        assert ("(0s, kc project test GREEN; kc project lint --project root "
-                "GREEN; kc project lint --project frontend GREEN; kc project "
-                "lint --project backend GREEN)") in narration
-    # both verbs went bare: nothing touched runs, both recorded covered
+            empty, gate_entry("frontend", "green", "green"),
+            gate_entry("backend", "green", "green"), worker]
+        assert ("(0s, kc project test --project root nothing ran; kc project "
+                "lint --project root GREEN; kc project test --project "
+                "frontend GREEN; kc project lint --project frontend GREEN; kc "
+                "project test --project backend GREEN; kc project lint "
+                "--project backend GREEN; kc project test --project worker "
+                "GREEN)") in (slice_dir / "log.txt").read_text()
+    # root's lint went bare and ran every component's: covered, not run again
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo, r, code = touched_gate_run(
-            tmp, script, [3, 0], ROOT_TOUCHED, target="root",
+            tmp, script, [3, 0, 0, 0], ROOT_TOUCHED, target="root",
             setup=linting(3, 0))
         assert code == 0 and not r.script
         assert [argv for argv, _, _ in r.phase_gate_order] == [
-            ROOT_ARGV, BARE_ARGV, ROOT_LINT_ARGV, BARE_LINT_ARGV]
+            ROOT_ARGV, ROOT_LINT_ARGV, BARE_LINT_ARGV, *tests]
         ps = load_state(slice_dir)["phases"]["1"]
         assert ps["gate_projects"] == [
-            root_entry(test=BARE_ARGV, lint=BARE_LINT_ARGV),
-            gate_entry("frontend", "covered", "covered"),
-            gate_entry("backend", "covered", "covered")]
-        assert ("=== the phase's diff touches backend: `kc project lint "
-                "--project backend` not run — the bare `kc project lint` above "
-                "ran every component ===") \
+            root_entry(test_outcome="nothing_ran", lint=BARE_LINT_ARGV),
+            *(gate_entry(c, "green", "covered")
+              for c in ("frontend", "backend", "worker"))]
+        assert ("=== `kc project lint --project backend` not run — the bare "
+                "`kc project lint` above ran every component ===") \
             in Path(ps["gate_green_log"]).read_text()
-        assert ("[P1] `kc project test --project backend` and `kc project lint "
-                "--project backend` not run (the phase's diff touches backend)") \
-            in (slice_dir / "log.txt").read_text()
-    # the bare test ran nothing: the repo defines no tests, and a covered
-    # component is neither named among what ran nothing nor uncovered
+        assert ("[P1] `kc project lint --project backend` not run — root's "
+                "gate fell back to the bare `kc project lint`, which ran "
+                "every component") in (slice_dir / "log.txt").read_text()
+    # so it is where root has tests of its own
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo, r, code = touched_gate_run(
-            tmp, script, [3, 3, 3, 3], ROOT_TOUCHED, target="root")
+            tmp, script, [0, 0, 0], ROOT_TOUCHED, target="root",
+            setup=linting(3, 0))
+        assert code == 0 and not r.script
+        assert [argv for argv, _, _ in r.phase_gate_order] == [
+            ROOT_ARGV, ROOT_LINT_ARGV, BARE_LINT_ARGV, *tests[:2]]
+        assert load_state(slice_dir)["phases"]["1"]["gate_projects"] == [
+            root_entry(lint=BARE_LINT_ARGV),
+            gate_entry("frontend", "green", "covered"),
+            gate_entry("backend", "green", "covered")]
+    # none of them has a test either: the repo defines none
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo, r, code = touched_gate_run(
+            tmp, script, [3] * 8, ROOT_TOUCHED, target="root")
         assert code == 0 and not r.script
         assert [argv for argv, _, _ in r.phase_gate_runs] == [
-            ROOT_ARGV, BARE_ARGV] * 2
+            ROOT_ARGV, *tests] * 2
         ps = load_state(slice_dir)["phases"]["1"]
         assert [p["outcome"] for p in ps["gate_projects"]] == [
-            "nothing_ran", "covered", "covered"]
+            "nothing_ran"] * 4
+        assert ps["gate_green_commit"] is None
         assert "the repo defines no tests — proceeding" \
             in (slice_dir / "log.txt").read_text()
     # an accept ruling kept the bare lint from running: nothing ran every
     # component's lint, so the touched ones are linted under their own rulings
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo, r, code = touched_gate_run(
-            tmp, script, [3, 0], ROOT_TOUCHED, target="root",
+            tmp, script, [3, 0, 0, 0], ROOT_TOUCHED, target="root",
             rulings=[ACCEPT_BACKEND_LINT], setup=linting(3, 0))
         assert code == 0 and not r.script
         assert [argv for argv, _, _ in r.phase_gate_order] == [
-            ROOT_ARGV, BARE_ARGV, ROOT_LINT_ARGV, lint_argv("frontend")]
+            ROOT_ARGV, ROOT_LINT_ARGV, tests[0], lint_argv("frontend"),
+            *tests[1:]]
         assert load_state(slice_dir)["phases"]["1"]["gate_projects"] == [
-            root_entry(test=BARE_ARGV, lint=BARE_LINT_ARGV,
+            root_entry(test_outcome="nothing_ran", lint=BARE_LINT_ARGV,
                        lint_outcome="accepted"),
-            gate_entry("frontend", "covered", "green"),
-            gate_entry("backend", "covered", "accepted")]
+            gate_entry("frontend", "green", "green"),
+            gate_entry("backend", "green", "accepted"), worker]
+    # a component whose gate a ruling waives is not run with the others
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo, r, code = touched_gate_run(
+            tmp, script, [3, 0, 0], ROOT_TOUCHED, target="root",
+            rulings=["gate worker — Jenkins validation build — suites need "
+                     "Postgres"], setup=linting(0, 0, 0))
+        assert code == 0 and not r.script
+        assert [argv for argv, _, _ in r.phase_gate_runs] == [
+            ROOT_ARGV, *tests[:2]]
+        assert load_state(slice_dir)["phases"]["1"]["gate_projects"][-1] \
+            == gate_entry("worker", "waived")
+        assert ("[P1] test gate for worker (root declares none of its own) "
+                "waived by plan.md's `## Driver rulings`") \
+            in (slice_dir / "log.txt").read_text()
 
 
 def test_the_gate_takes_its_components_from_the_reviews_merge_base():
@@ -3947,50 +4042,44 @@ def test_the_missing_tool_scan_never_reads_the_inlined_full_output():
             f"FAILED test_cexec_message\n{CEXEC_MISSING}" in red_log.read_text()
 
 
-def test_each_root_gate_step_inlines_its_own_full_output():
-    """Step 2's pointer search starts where step 2 began: step 1's pointer
-    and its inlined file are never inlined again."""
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp, phases=[("1", "First phase",
-                                                   "root")])
-        root_full = kc_full_log(tmp, "test-root.log", "ROOT-FULL\n")
-        bare_full = kc_full_log(tmp, "test-bare.log", "BARE-FULL\n")
-        r = KcFullOutputLoop(slice_dir, [V["exec_done"], V["review_signoff"],
-                                         *TAIL],
-                             repo_root=repo, gate_rcs=[3, 0],
-                             full_outputs=[root_full, bare_full])
-        with patched(run_loop, load_project_dirs=root_components):
-            assert run_to_exit(r) == 0
-        assert [argv for argv, _, _ in r.phase_gate_runs] == [ROOT_ARGV,
-                                                               BARE_ARGV]
-        state = load_state(slice_dir)
-        log = Path(state["phases"]["1"]["gate_green_log"]).read_text()
-        marks = [log.index(s) for s in (
-            "--project root: exit 3", f"full output: {root_full}",
-            f"=== kc's full output ({root_full}) ===", "ROOT-FULL",
-            "ran nothing (exit 3) — the gate is the whole repo",
-            "kc project test: exit 0", f"full output: {bare_full}",
-            f"=== kc's full output ({bare_full}) ===", "BARE-FULL")]
-        assert marks == sorted(marks)
-        assert log.count("=== kc's full output") == 2
-        row = next(h for h in state["history"] if h["role"] == "gate")
-        assert row["summary"] == f"full output: {bare_full}"
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp, phases=[("1", "First phase",
-                                                   "root")])
-        root_full = kc_full_log(tmp, "test-root.log", "ROOT-FULL\n")
-        r = KcFullOutputLoop(slice_dir, [V["exec_done"], V["review_signoff"],
-                                         *TAIL],
-                             repo_root=repo, gate_rcs=[3, 0],
-                             full_outputs=[root_full])
-        with patched(run_loop, load_project_dirs=root_components):
-            assert run_to_exit(r) == 0
-        log = Path(load_state(slice_dir)["phases"]["1"]["gate_green_log"]
-                   ).read_text()
-        assert log.count("=== kc's full output") == 1
-        assert log.count("ROOT-FULL") == 1
-        assert log.index("ROOT-FULL") < log.index("kc project test: exit 0") \
-            < log.index("=== `kc project lint --project root`")
+def test_each_gate_command_inlines_its_own_full_output():
+    """A command's pointer search starts where it began: the first one's
+    pointer and its inlined file are never inlined again, whether a later one
+    has a pointer of its own or none."""
+    app = component_argv(PROJECT)
+    for later in (True, False):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, repo = make_slice(tmp, phases=[("1", "First phase",
+                                                       "root")])
+            root_full = kc_full_log(tmp, "test-root.log", "ROOT-FULL\n")
+            lint_full = kc_full_log(tmp, "lint-root.log", "LINT-FULL\n")
+            app_full = kc_full_log(tmp, "test-app.log", "APP-FULL\n")
+            r = KcFullOutputLoop(
+                slice_dir, [V["exec_done"], V["review_signoff"], *TAIL],
+                repo_root=repo, gate_rcs=[3, 0], lint_rcs=[0],
+                full_outputs=[root_full, *([lint_full, app_full] if later
+                                           else [])])
+            with patched(run_loop, load_project_dirs=root_components):
+                assert run_to_exit(r) == 0
+            assert [argv for argv, _, _ in r.phase_gate_order] == [
+                ROOT_ARGV, ROOT_LINT_ARGV, app]
+            state = load_state(slice_dir)
+            log = Path(state["phases"]["1"]["gate_green_log"]).read_text()
+            marks = ["--project root: exit 3", f"full output: {root_full}",
+                     f"=== kc's full output ({root_full}) ===", "ROOT-FULL",
+                     "=== `kc project lint --project root`",
+                     f"=== root declares no tests: `{' '.join(app)}` ===",
+                     f"--project {PROJECT}: exit 0"]
+            if later:
+                marks += [f"full output: {app_full}",
+                          f"=== kc's full output ({app_full}) ===",
+                          "APP-FULL"]
+                row = next(h for h in state["history"] if h["role"] == "gate")
+                assert row["summary"] == f"full output: {app_full}"
+            at = [log.index(mark) for mark in marks]
+            assert at == sorted(at)
+            assert log.count("=== kc's full output") == (3 if later else 1)
+            assert log.count("ROOT-FULL") == 1
 
 
 def test_red_gate_spawns_fresh_executor_fix_round():
@@ -5239,8 +5328,8 @@ def test_a_red_lint_beside_a_red_test_is_the_one_run_whole_again():
 
 
 def test_two_red_components_are_each_measured_on_their_own_list():
-    """A list per command beside the gate's log, the bare command's without a
-    component's name; one that lists none takes the full runs alone."""
+    """A list per command beside the gate's log; one that lists none takes the
+    full runs alone."""
     front, back = (" ".join(component_argv(c)) for c in ("frontend",
                                                          "backend"))
     touched = ["frontend/src/App.tsx", "backend/app/api.py"]
@@ -5275,14 +5364,17 @@ def test_two_red_components_are_each_measured_on_their_own_list():
         assert list(m["reruns"]) == [front] and list(m["full_runs"]) == [back]
         assert m["regate"] == {back: "green"} and m["base"] == {back: "red"}
         assert m["older"] is False
+
+
+def test_a_whole_repo_targets_red_is_measured_on_the_bare_commands_list():
+    """Its list has no component's name."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, r, code = listing_run(
-            tmp, FIXED, target="root", components=root_components, suites={
-                **one_suite([(3, None)] * 2, component="root"),
-                **one_suite([(1, [T_SORT])], component=None)})
+            tmp, FIXED, target="../repo", components=root_components,
+            setup=lambda loop: (loop.repo_root / ".git").mkdir(),
+            suites=one_suite([(1, [T_SORT])], component=None))
         assert code == 0 and not r.script
-        assert r.test_runs[:4] == [("root", "gate", None),
-                                   (None, "gate", None),
+        assert r.test_runs[:3] == [(None, "gate", None),
                                    (None, "tree", [T_SORT]),
                                    (None, "base", [T_SORT])]
         assert (outputs_of(r) / "gate_r1_failed-tests.txt").is_file()
@@ -6078,6 +6170,7 @@ def test_the_changed_paths_are_gits_own_whole():
         sh(repo, "commit", "-qm", "P1")
         (repo / "kept.py").write_text("uncommitted\n")
         r = RealGitLoop(slice_dir, [], repo_root=repo)
+        r.state = {"bases": {str(repo): "main"}}
         target = types.SimpleNamespace(gate_argv=component_argv(PROJECT),
                                        work_root=repo, git_root=repo)
         log_path = Path(tmp) / "gate_r3.log"
@@ -6949,7 +7042,7 @@ def test_the_phase_gates_switch_never_has_the_doc_gate_or_the_wrap_ups_select():
         sh(repo, "add", "-A")
         sh(repo, "commit", "-qm", "init")
         r = SelectingLoop(slice_dir, [], repo_root=repo)
-        r.state = {"history": [], "phases": {}}
+        r.state = {"history": [], "phases": {}, "bases": {str(repo): "main"}}
         ps = r._phase_state("1")
         ps["named_tests"] = [T_SORT]
         outputs = outputs_of(r)
@@ -9941,7 +10034,7 @@ def test_the_invoking_repos_components_shadow_a_siblings():
         assert target.git_root == repo and target.gate_cwd == repo
         assert r._executor_where(target) == ""
         assert r._gate_hint(target, "base123").startswith(
-            ": `kc project test --project root`, and bare")
+            ": `kc project test --project root`, and every other")
         assert lists.asked == ["repo"]
 
 
@@ -13370,9 +13463,9 @@ def test_a_green_gate_copies_nothing_from_test_results():
 
 
 def test_a_red_whole_repo_gate_keeps_every_component_that_wrote_files():
-    """`Target: root` fell back to the bare `kc project test`, which ran
-    every component's suite: each component that wrote files keeps them
-    under its own name, in kc's order; one that wrote none keeps nothing."""
+    """A whole-repo Target's bare `kc project test` ran every component's
+    suite: each component that wrote files keeps them under its own name, in
+    kc's order; one that wrote none keeps nothing."""
     with tempfile.TemporaryDirectory() as tmp:
         repo = Path(tmp) / "repo"
         front = repo / "frontend" / run_loop.TEST_RESULTS_DIR / "a-spec"
@@ -13381,10 +13474,10 @@ def test_a_red_whole_repo_gate_keeps_every_component_that_wrote_files():
                                back / "error-context.md": "back failed"})
         slice_dir, repo, r, code = kept_gate_run(
             tmp, [V["exec_done"], FIXER_FIXES, V["review_signoff"], *TAIL],
-            [3, red, 3, 1, 3, 0], target="root")
+            [red, 1, 0], target="../repo",
+            setup=lambda loop: (loop.repo_root / ".git").mkdir())
         assert code == 0 and not r.script
-        assert [argv for argv, _, _ in r.phase_gate_runs][:2] == [
-            ROOT_ARGV, BARE_ARGV]
+        assert [argv for argv, _, _ in r.phase_gate_runs] == [BARE_ARGV] * 3
         outputs = outputs_of(r)
         kept = [outputs / f"gate_r1_{c}_test-results"
                 for c in ("frontend", "backend")]
@@ -13455,7 +13548,7 @@ def test_a_gate_whose_components_kc_cannot_list_copies_nothing():
 
             def lists(cwd, failure=failure, calls=calls):
                 calls.append(Path(cwd))
-                if len(calls) > 1:   # the touched components' list answers
+                if len(calls) == 2:   # the gate's own lists answer
                     raise failure
                 return split_components(cwd)
 
@@ -13466,11 +13559,12 @@ def test_a_gate_whose_components_kc_cannot_list_copies_nothing():
                 passed, _ = r._run_gate("1", ps, outputs, target, "base123")
             assert passed is False
             assert [argv for argv, _, _ in r.phase_gate_runs] == [
-                ROOT_ARGV, BARE_ARGV]
-            assert calls == [repo, repo]
+                ROOT_ARGV, *(component_argv(c) for c in (
+                    "frontend", "backend", "worker"))]
+            assert calls == [repo] * 3
             assert (spec / "error-context.md").is_file()
             assert not list(outputs.glob("*test-results*"))
-            assert ps["gate_projects"][0]["outcome"] == "red"
+            assert ps["gate_projects"][1]["outcome"] == "red"
             assert all("artifacts" not in p for p in ps["gate_projects"])
             assert r.state["history"][-1]["outcome"] == "red"
             log = (slice_dir / "log.txt").read_text()
@@ -15382,6 +15476,207 @@ def test_diverged_bases_are_never_moved_and_every_writer_dispatch_says_so():
         assert others == ["test-fixer", "code-reviewer", "consult"]
         assert not any(AHEAD_WORDS in p for role, p in r.prompts
                        if role != "code-writer")
+
+
+# -- a phase that merges origin itself (AIWF-358) -----------------------------
+#
+# PilotApp slice 091: origin had 60 commits the driver could not take, and P7
+# merged them. Its gate selected tests by the 231 paths those commits changed,
+# and ran past the hour; its section of the review's diff was all of them.
+
+class MergesOriginLoop(SelectingLoop, FetchingLoop):
+    """SelectingLoop over real git, its repos with an origin."""
+
+
+def merges_origin(resolved=None, own=None):
+    """A code-writer round: origin/main merged into the phase's branch, the
+    runbook's conflict resolved to `resolved` where there is one, then a
+    commit of `own` ({path: text})."""
+    def effect(loop):
+        repo = loop.repo_root
+        merged = subprocess.run(
+            ["git", "merge", "-q", "--no-edit", "origin/main"], cwd=repo,
+            capture_output=True, text=True)
+        assert (merged.returncode == 1) is (resolved is not None), merged
+        if resolved is not None:
+            (repo / "docs" / "runbook.md").write_text(resolved)
+            sh(repo, "commit", "-qam", "merge origin/main")
+        for path, text in (own or {}).items():
+            (repo / path).write_text(text)
+            sh(repo, "add", path)
+            sh(repo, "commit", "-qm", f"P1: {path}")
+    return (*V["exec_done"], effect)
+
+
+def moved_origin_run(tmp, writer, runbook="restart: locally\n"):
+    """One phase over a main with the slice's earlier work on it (src/local.py
+    and the runbook) and an origin two commits ahead, src/other.py and the
+    runbook again, in a repo whose phase gates select. The slice dir, the
+    loop, what main and origin/main were at the phase's start."""
+    slice_dir, repo, other = real_code_slice(tmp)
+    (repo / ".aiworkflowrc").write_text(
+        rc(test=False, doc=False, push=False)
+        + "\n[phase_gate]\nselection = true\n")
+    sh(repo, "commit", "-qam", "its gates select")
+    sh(repo, "push", "-q")
+    sh(other, "pull", "-q")
+    (repo / "docs" / "runbook.md").write_text(runbook)
+    base = local_commit(repo, "src/local.py")
+    if sh(repo, "status", "--porcelain"):
+        sh(repo, "commit", "-qam", "local: runbook")
+        base = sh(repo, "rev-parse", "HEAD")
+    pushed(other, "docs/runbook.md", "restart: the script\n")
+    tip = pushed(other, "src/other.py", "other\n")
+    r = MergesOriginLoop(slice_dir, [writer, V["review_signoff"],
+                                     V["consult_complete"]], repo_root=repo)
+    with patched(run_loop, load_project_dirs=lambda cwd: {
+            PROJECT: Path(cwd)}):
+        assert run_to_exit(r) == 0 and not r.script
+    return slice_dir, r, base, tip
+
+
+def test_a_phase_that_merged_origin_selects_by_the_slices_own_changes():
+    """What differs from the origin commit it took in: its own work and the
+    slice's earlier phases', which now stand on origin's commits, and none of
+    what those changed."""
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        slice_dir, r, base, tip = moved_origin_run(tmp, merges_origin(
+            "restart: both\n", {"src/work.py": "work\n"}))
+        ps = load_state(slice_dir)["phases"]["1"]
+        assert r.selections[0] == (PROJECT, "gate", (
+            ["docs/runbook.md", "src/local.py", "src/work.py"], []))
+        assert ps["gate_selection"]["origin"] == tip
+        assert gate_rows(slice_dir)[0]["selection"]["origin"] == tip
+        assert ps["landed"] == {"root": str(r.repo_root), "base": base,
+                                "head": sh(r.repo_root, "rev-parse", "main"),
+                                "origin": tip}
+        assert ("gate_r1_named-tests.txt, the paths that differ from origin's "
+                f"{tip[:12]}, which the phase merged\n") \
+            in (slice_dir / "log.txt").read_text()
+
+
+def test_a_phase_that_merged_nothing_selects_by_its_own_range():
+    """Origin is as far ahead, and the phase left it there."""
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        slice_dir, r, base, _ = moved_origin_run(
+            tmp, (*V["exec_done"], cuts_and_commits({})))
+        ps = load_state(slice_dir)["phases"]["1"]
+        assert r.selections[0] == (PROJECT, "gate", (["src/work.py"], []))
+        assert set(ps["gate_selection"]) == {"changed", "named"}
+        head = sh(r.repo_root, "rev-parse", "main")
+        assert ps["landed"] == {"root": str(r.repo_root), "base": base,
+                                "head": head}
+        assert "which the phase merged" not in \
+            (slice_dir / "log.txt").read_text()
+        assert review_diff(slice_dir, 1).startswith(
+            f"{r.repo_root} — P1: git diff {base[:12]}..{head[:12]}\n\n"
+            "src/work.py | 1 +\n")
+
+
+def test_what_a_branch_merged_of_origin_is_the_last_commit_its_base_lacks():
+    """Two merges give the later one; a base that took origin before the
+    branch was cut has its commits, and so has a phase cut after a merge
+    landed; a repo with no origin has none."""
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        slice_dir, repo, other = real_code_slice(tmp)
+        r = RealGitLoop(slice_dir, [], repo_root=repo)
+        base = local_commit(repo, "src/local.py")
+        sh(repo, "checkout", "-q", "-b", "phase/074-P1")
+        for name in ("one", "two"):
+            tip = pushed(other, f"src/{name}.py", f"{name}\n")
+            assert r._origin_merged(repo, "main", base) != tip
+            sh(repo, "fetch", "-q")
+            sh(repo, "merge", "-q", "--no-edit", "origin/main")
+            assert r._origin_merged(repo, "main", base) == tip
+        sh(repo, "checkout", "-q", "main")
+        sh(repo, "merge", "-q", "--ff-only", "phase/074-P1")
+        base = sh(repo, "rev-parse", "main")
+        sh(repo, "checkout", "-q", "-b", "phase/074-P2")
+        assert r._origin_merged(repo, "main", base) is None
+        local_commit(repo, "src/more.py")
+        assert r._origin_merged(repo, "main", base) is None
+        sh(repo, "remote", "remove", "origin")
+        assert r._origin_merged(repo, "main", base) is None
+
+
+def test_the_review_reads_what_a_phase_that_merged_origin_did_itself():
+    """Its resolutions and its own edits, both sides of a conflict among the
+    removed lines; none of origin's commits, nor of the slice's earlier work.
+    The section and the prompt's row say so."""
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        slice_dir, r, base, tip = moved_origin_run(tmp, merges_origin(
+            "restart: both\n", {"src/work.py": "work\n"}))
+        repo, text = r.repo_root, review_diff(slice_dir, 1)
+        head = sh(repo, "rev-parse", "main")
+        assert "src/other.py" in sh(repo, "diff", "--name-only", base, head)
+        for name in ("src/other.py", "src/local.py"):
+            assert name not in text, name
+        for line in ("-restart: locally", "-restart: the script",
+                     "+restart: both", "+work"):
+            assert f"\n{line}\n" in text, line
+        label = ("P1, what it did itself beside the 2 commit(s) of origin's "
+                 "it merged")
+        tree = text.partition(": git diff ")[2][:12]
+        assert text.startswith(
+            f"{repo} — {label}: git diff {tree}..{head[:12]}\n\nP1 merged "
+            f"origin's {tip[:12]} into its branch. This section leaves "
+            "origin's commits out: ")
+        assert ("The conflicts git found:\n\nCONFLICT (content): Merge "
+                "conflict in docs/runbook.md\n\ndocs/runbook.md | ") in text
+        [prompt] = reviews_of(r)
+        assert (f"{slice_dir / 'review' / 'diff_r1' / 'repo.diff'} ({label}: "
+                "2 files changed, ") in prompt
+        # the context command the prompt gives takes the section's range
+        got = subprocess.run(
+            f"git -C {repo} diff -U9 {tree}..{head[:12]} -- docs | "
+            f"python3 {run_loop.TOOLS_DIR / 'redact_secrets.py'} --root "
+            f"{repo} {tree}..{head[:12]}", shell=True, capture_output=True,
+            text=True, check=True)
+        assert "+restart: both" in got.stdout
+
+
+def test_a_merge_with_no_edit_of_the_phases_own_has_a_section_that_says_so():
+    """Never the row that asks where the phase's work is."""
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        slice_dir, r, _, _ = moved_origin_run(tmp, merges_origin(),
+                                              runbook="restart: by hand\n")
+        text = review_diff(slice_dir, 1)
+        assert ("Git found no conflict.\n\nThe phase made no edit of its "
+                "own.\n") in text
+        assert "diff --git" not in text
+        [prompt] = reviews_of(r)
+        assert "origin's it merged: The phase made no edit of its own.)" \
+            in prompt
+        assert "changed nothing in" not in prompt
+
+
+def test_a_merge_git_cannot_redo_leaves_the_section_the_whole_range():
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        slice_dir, repo, _ = real_code_slice(tmp)
+        r = RealGitLoop(slice_dir, [], repo_root=repo)
+        base = sh(repo, "rev-parse", "HEAD")
+        landed = {"root": str(repo), "base": base, "head": base}
+        assert r._own_side("slice review 1", "7", landed) == ("P7", base, "")
+        assert not (slice_dir / "log.txt").exists() \
+            or "warning" not in (slice_dir / "log.txt").read_text()
+        landed["origin"] = "f" * 40
+        assert r._own_side("slice review 1", "7", landed) == ("P7", base, "")
+        assert ("warning: slice review 1: P7 merged origin's ffffffffffff, "
+                "and git could not redo that merge, so its section holds "
+                "origin's commits too — ") \
+            in (slice_dir / "log.txt").read_text()
 
 
 # -- origin taken at each phase start (AIWF-140) ------------------------------
@@ -31641,8 +31936,8 @@ def test_a_dry_run_of_a_plan_with_no_phases_lists_the_split_phases():
             "slice 074_test_slice: 0 phase(s)",
             "  split  Split the files over 1,000 lines in root",
             f"        target=root [project]  root={root}  gate: kc project "
-            "test --project root (else kc project test when it runs "
-            "nothing)",
+            "test --project root (else every other component's own when it "
+            "runs nothing)",
             "  split  Split the files over 1,000 lines in frontend",
             f"        target=frontend [project]  root={root}  gate: kc "
             "project test --project frontend",

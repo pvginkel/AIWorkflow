@@ -61,8 +61,8 @@ can read it ([run-loop.md](run-loop.md) § The per-phase round).
 
 ### A selection at the phase gate (optional)
 
-A project whose suites take long can have each phase's gate run a selection of them, on one
-process, and leave the full suites to the loop-tail sweep, which runs once a slice on the merged
+A project whose suites take long can have each phase's gate run a selection of
+them, and leave the full suites to the loop-tail sweep, which runs once a slice on the merged
 tree. It trades attribution for time: a red the selection did not run shows at the sweep, not at
 the phase that made it. `[phase_gate] selection = true` in `.aiworkflowrc` turns it on
 ([§ 2](#the-switches)), and the project's `test:` statements then read two more variables:
@@ -70,17 +70,21 @@ the phase that made it. `[phase_gate] selection = true` in `.aiworkflowrc` turns
 - **`DEV_CHANGED_FILES=<file>`**: the paths the phase changed in this repository, from the commit
   before the phase to the head the gate runs on, one per line, relative to the repository's
   root. A deleted file is listed, and a renamed one under both names. Every component's command
-  gets the whole list.
+  gets the whole list. For a phase that merged origin's commits into its branch, they are the paths
+  that differ between the origin commit it took in and that head: the slice's own changes, none of
+  what origin's commits changed.
 - **`DEV_NAMED_TESTS=<file>`**: the tests the phase's code-writers named in their verdicts, one
   name per line, in the names of [the tests that failed](#the-tests-that-failed-optional). Empty
   where they named none.
 
 A statement that finds `DEV_CHANGED_FILES` set runs its selection instead of the suite: what it
 derives from those paths, the named tests, and whatever fixed set the project wants at every
-gate. What it derives is the project's own business, and the driver reads neither a path nor a
-name. The statement:
+gate. What it derives is the project's own business, and so is how many workers it runs on: the
+driver reads neither a path nor a name. The statement:
 
-- runs on one process;
+- takes the lock that the full suites take, where they take one. The lock manages the load on the
+  machine, and a selection can come close to the whole suite. A wait for it counts towards the
+  command's hour;
 - lists its reds in `DEV_FAILED_TESTS`, as any run does;
 - skips a path or a name the tree does not have, since the same two files go to a run on the
   commit before the phase;
