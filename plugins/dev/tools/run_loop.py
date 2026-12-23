@@ -2070,7 +2070,10 @@ HEADING_RE = re.compile(r"^###\s+(.*)$")
 PHASE_RE = re.compile(r"^###\s+P([A-Za-z0-9]+)\s+—\s+(.+?)\s*$")
 DONE_STAMP_RE = re.compile(r"✅\s*DONE\b")
 TARGET_RE = re.compile(r"^\s*\**Target\**\s*:\**\s*`?([^`]+?)`?\s*$")
-CREATES_RE = re.compile(r"^\s*\**Creates\**\s*:\**\s*`?([^`]+?)`?\s*$")
+# One component, or several with commas between them, each perhaps in
+# backticks: they are split out of the whole value (`Phase.resolve_target`).
+CREATES_RE = re.compile(r"^\s*\**Creates\**\s*:\**\s*"
+                        r"(`?[^`,]+`?(?:\s*,\s*`?[^`,]+`?)*),?\s*$")
 REVIEW_RE = re.compile(r"^\s*\**Review\**\s*:\**\s*`?([^`]+?)`?\s*$")
 # Several paths, each perhaps in backticks or quotes: they are split out of
 # the whole value (`Phase.resolve_target`), not captured one by one.
@@ -2093,17 +2096,19 @@ class Phase:
         self.body: list[str] = []
         self.done = bool(DONE_STAMP_RE.search(title))
         self.target: str | None = None
-        self.creates: str | None = None
+        self.creates: list[str] = []
         self.review: str | None = None
         self.never_print: list[str] | None = None
 
     def resolve_target(self) -> None:
         """`Target:` and the optional `Creates:`, `Review:` and `Never
-        print:` — first line of each kind wins, in the same styles a plan
-        writes them. `Creates:` declares that this phase REGISTERS that
-        component in the manifest: the name cannot be in `kc project list`
-        until the phase has run, so resolution and validation are told to
-        expect it rather than calling it a typo. `Review:` names a file in
+        print:`, in the same styles a plan writes them. The first line of
+        each kind wins, but for `Creates:`, where every line counts: a phase
+        that generates a monorepo registers `root`, `backend` and `frontend`
+        at once (AIWF-332). `Creates:` declares that this phase REGISTERS
+        that component in the manifest: the name cannot be in `kc project
+        list` until the phase has run, so resolution and validation are told
+        to expect it rather than calling it a typo. `Review:` names a file in
         the slice folder listing work the phase commits outside its Target —
         clones it commits into and leaves unpushed — whose commits the
         slice review's diff carries (`review_set_pairs`). `Never print:`
@@ -2116,11 +2121,13 @@ class Phase:
                 if match:
                     self.target = match.group(1).strip()
                     continue
-            if self.creates is None:
-                match = CREATES_RE.match(line)
-                if match:
-                    self.creates = match.group(1).strip()
-                    continue
+            match = CREATES_RE.match(line)
+            if match:
+                names = [n.strip().strip("`").strip()
+                         for n in match.group(1).split(",")]
+                self.creates.extend(n for n in dict.fromkeys(names)
+                                    if n and n not in self.creates)
+                continue
             if self.review is None:
                 match = REVIEW_RE.match(line)
                 if match:
@@ -2341,8 +2348,7 @@ def creation_claim(phases: list[Phase],
         # `Creates:` only ever names a component; a repo path either exists
         # (or clones) or it doesn't, and no declaration changes that.
         return None, None
-    claimers = [p for p in phases[:index + 1] if p.creates
-                and p.creates == target]
+    claimers = [p for p in phases[:index + 1] if target in p.creates]
     pending = [p for p in claimers if not p.done]
     if pending:
         return pending[0], None
@@ -2370,7 +2376,7 @@ def manifest_claimer(phases: list[Phase], index: int,
     if root is None:
         return None
     for phase in phases[:index + 1]:
-        if phase.done or phase.creates is None or not phase.target:
+        if phase.done or not phase.creates or not phase.target:
             continue
         if root_of(phase.target) == root:
             return phase
@@ -8877,10 +8883,11 @@ class RunLoop:
         """(the repo roots the pending phases' Targets resolve to, sorted and
         unique, errors, not cloned). An error is a pending phase whose Target
         does not resolve — unless the plan says a phase creates it and that
-        phase has not run yet, which is no error and no root. A Target the
-        environment declares and has not cloned (TargetNotCloned) is no plan
-        error either: it goes in the third list, in the same `phase P<id>:`
-        form, for `_load_plan` to stop on."""
+        phase has not run yet, which is no error and no root — or would land
+        in the wrong repo (`_pending_root`). A Target the environment declares
+        and has not cloned (TargetNotCloned) is no plan error either: it goes
+        in the third list, in the same `phase P<id>:` form, for `_load_plan`
+        to stop on."""
         roots: set[str] = set()
         errors = []
         not_cloned = []
@@ -8888,17 +8895,47 @@ class RunLoop:
             if phase.done or not phase.target:
                 continue
             try:
-                roots.add(str(self._resolve_target(
-                    phase.target, creates=phase.creates).git_root))
-                continue
+                root = self._pending_root(phases, index)
             except ValueError as e:
-                why, missing = str(e), isinstance(e, TargetNotCloned)
+                (not_cloned if isinstance(e, TargetNotCloned)
+                 else errors).append(f"phase P{phase.id}: {e}")
+                continue
+            if root is not None:
+                roots.add(str(root))
+        return sorted(roots), errors, not_cloned
+
+    def _pending_root(self, phases: list[Phase], index: int) -> Path | None:
+        """The repo root pending phase `index`'s Target resolves to as the
+        plan stands, None for a component a phase has still to create.
+        Raises ValueError, a fix-it message, for one that does not resolve.
+
+        A name the plan declares and another repo already has
+        (`_creates_clash`) fails every dry run. The run goes on where the
+        name is the invoking repo's by the time the phase runs, since that
+        repo's component shadows any sibling's: it has the name already, as
+        the Target of a fix phase the driver appends may, or a phase that
+        runs first, this one or an earlier, creates it there. Anywhere else
+        the phase would land in a sibling, and the run stops: a phase stamped
+        done whose component never appeared here is one such (AIWF-332)."""
+        clash = self._creates_clash(phases, index)
+        if clash is not None:
+            claimer, home, having = clash
+            here = self.repo_root.resolve()
+            if having == [here] or (home == here and not claimer.done
+                                    and claimer in phases[:index + 1]):
+                return self.repo_root
+            raise ValueError(self._clash_problem(phases[index], *clash))
+        phase = phases[index]
+        try:
+            return self._resolve_target(
+                phase.target or "", creates=phase.creates).git_root
+        except ValueError:
             creator, false_claim = creation_claim(phases, index)
             if creator is not None:
-                continue
-            (not_cloned if missing else errors).append(
-                f"phase P{phase.id}: {false_claim or why}")
-        return sorted(roots), errors, not_cloned
+                return None
+            if false_claim:
+                raise ValueError(false_claim) from None
+            raise
 
     def _tool_roots(self) -> list[Path]:
         """The repos whose tools the run needs: each pending phase's Target
@@ -8912,14 +8949,15 @@ class RunLoop:
         except OSError:
             phases = []
         roots: list[Path] = []
-        for phase in phases:
+        for index, phase in enumerate(phases):
             if phase.done or not phase.target:
                 continue
             try:
-                roots.append(self._resolve_target(
-                    phase.target, creates=phase.creates).git_root)
+                root = self._pending_root(phases, index)
             except ValueError:
                 continue
+            if root is not None:
+                roots.append(root)
         state = self.state or _read_json(self.state_path)
         bases = state.get("bases") if isinstance(state, dict) else None
         roots.extend(Path(key) for key in sorted(bases or {})
@@ -9420,7 +9458,95 @@ class RunLoop:
             self._sibling_owners = owners
         return self._sibling_owners
 
-    def _resolve_target(self, target: str, creates: str | None = None,
+    def _creating_repo(self, phases: list[Phase], index: int) -> Path | None:
+        """The repo phase `index` registers its `Creates:` components in: the
+        one its Target will resolve to when it runs, resolved here with
+        nothing cloned or checked, so a done phase's is told as well. None
+        for a Target that names no one repo."""
+        phase = phases[index]
+        target = phase.target or ""
+        if github_target.is_github(target):
+            try:
+                return github_target.clone_path(target).resolve()
+            except ValueError:
+                return None
+        if is_repo_path(target):
+            return (self.repo_root / target).resolve()
+        if target in self.project_dirs or target in phase.creates:
+            return self.repo_root.resolve()
+        for earlier in reversed(range(index)):
+            if target in phases[earlier].creates:
+                return self._creating_repo(phases, earlier)
+        owners = self._sibling_component_owners().get(target, [])
+        return owners[0] if len(owners) == 1 else None
+
+    def _creates_clash(self, phases: list[Phase], index: int
+                       ) -> tuple[Phase, Path, list[Path]] | None:
+        """For a phase whose Target is a component the plan declares with
+        `Creates:`, where another repo already has one of that name
+        (AIWF-332): (the declaring phase, the repo it creates it in, the
+        repos that have the name now). None where that repo alone has it, or
+        none does yet. 3DHouse slice 001's P1 was to generate the app and
+        its `root`, and the deploy repo beside it already had a `root`: the
+        dry run resolved three phases of app work there and passed.
+
+        Several siblings with the name are a clash like one. The invoking
+        repo's own component is one too where a phase before this creates
+        its namesake in a sibling, since this phase may mean either. Its
+        `root` never is: a phase that gives a sibling its first manifest
+        declares one (plan-template.md), and `Target: root` is this repo's.
+
+        The declaring phase is, of those up to this one, the last that
+        creates the name in the invoking repo, which shadows the rest, else
+        the last. With none up to this one, it is the first after it, unless
+        the invoking repo has the name itself: it keeps meaning that one."""
+        target = phases[index].target or ""
+        own = target in self.project_dirs
+        if is_repo_path(target) or (own and target == ROOT_COMPONENT):
+            return None
+        claims = [i for i, p in enumerate(phases) if target in p.creates]
+        claims = ([i for i in claims if i <= index]
+                  or ([] if own else claims[:1]))
+        if not claims:
+            return None
+        here = self.repo_root.resolve()
+        homes = [(phases[i], self._creating_repo(phases, i)) for i in claims]
+        claimer, home = next((c for c in reversed(homes) if c[1] == here),
+                             homes[-1])
+        having = ([here] if own
+                  else self._sibling_component_owners().get(target, []))
+        if home is None or all(repo == home for repo in having):
+            return None
+        return claimer, home, having
+
+    def _clash_problem(self, phase: Phase, claimer: Phase, home: Path,
+                       having: list[Path]) -> str:
+        """The plan problem for `phase`'s Target in a `_creates_clash`: both
+        paths, and the Target to write for each repo it could mean. Nearly
+        every repo has a `root`, so a new repo beside one meets this at
+        once."""
+        def spelled(repo: Path) -> str:
+            if repo.parent == self.repo_root.resolve().parent:
+                return f"`Target: ../{repo.name}`"
+            named = claimer.target or ""
+            return f"`Target: {named if is_repo_path(named) else repo}`"
+
+        who = "it" if claimer is phase else f"phase P{claimer.id}"
+        problem = (
+            f"Target `{phase.target}` is already a component of "
+            f"{' and '.join(str(repo) for repo in having)}, and {who} "
+            f"declares `Creates: {phase.target}` in {home}. The name alone "
+            "does not say which repo this phase works in, so write the "
+            "repo's path as its Target: "
+            + " or ".join(dict.fromkeys(map(spelled, [home, *having])))
+            + ". A `Creates:` line stays as it is")
+        if claimer.done and home not in having:
+            problem += (f". P{claimer.id} is stamped ✅ DONE and `kc project "
+                        f"list` in {home} does not know that component: "
+                        "register it in that manifest if a phase needs it")
+        return problem
+
+    def _resolve_target(self, target: str, creates: Sequence[str] = (),
                         held: bool = False) -> ResolvedTarget:
         """A `kc project list` component, a sibling repo path, or a GitHub
         repo (`github:<owner>/<repo>`, cloned into the scratch root by
@@ -9435,15 +9561,15 @@ class RunLoop:
         component from that repo's root; found in several, the plan has to
         say which repo.
 
-        `creates` is the caller's phase's own `Creates:` declaration: a phase
+        `creates` is the caller's phase's own `Creates:` declarations: a phase
         that registers its own target resolves optimistically, because the
         executor registers the component mid-phase and the gate runs after —
-        by then the argv below is right. Only `_run_phase` passes it; every
-        other caller (push holds, dry run, the plan check) stays strict. The
-        optimism is the invoking repo's: a component a phase registers in a
-        sibling is declared on that phase (`Target: ../Repo`, `Creates:`),
-        and the later phases that target it resolve here once it is
-        listed.
+        by then the argv below is right. `_run_phase` and the run's plan
+        check (`_pending_root`) pass it; every other caller (push holds, the
+        dry run) stays strict. The optimism is the invoking repo's: a
+        component a phase registers in a sibling is declared on that phase
+        (`Target: ../Repo`, `Creates:`), and the later phases that target it
+        resolve here once it is listed.
 
         `held` is a `## Push holds` entry's resolution (`_push_holds`, the
         dry run). A run commits to a held repo whether or not a phase
@@ -9453,8 +9579,7 @@ class RunLoop:
         refused for the commits origin lacks once the run has committed
         there, and the hold becomes a plan structure error. A held clone
         that does not exist yet is cloned, as for a Target."""
-        self_created = (creates is not None and creates == target
-                        and not is_repo_path(target))
+        self_created = target in creates and not is_repo_path(target)
         if target in self.project_dirs or self_created:
             return ResolvedTarget(
                 target, "project", self.repo_root,
@@ -11617,16 +11742,17 @@ class RunLoop:
         """The clause locating the phase's working tree when it is not the
         invoking repo's: a sibling path or a sibling repo's component, or a
         shared repo's worktree — the session itself spawns in the invoking
-        repo, so the prompt must carry the pointer. The worktree's clause
-        names the shared checkout too: the plan lives there, on its base, and
-        the worktree's own copy of the slice tree is not the plan."""
+        repo, so the prompt must carry the pointer. The invoking repo named
+        by its own path is no sibling. The worktree's clause names the shared
+        checkout too: the plan lives there, on its base, and the worktree's
+        own copy of the slice tree is not the plan."""
         work, root = target.work_root, target.git_root
         if work != root:
             base = self._base_branch(root)
             return (f" in the worktree {work} — a linked checkout of {root}; "
                     f"{root}'s own tree stays on {base}, and the plan is "
                     f"edited there, never under {work}/slices")
-        if target.kind == "project" and root == self.repo_root:
+        if Path(root).resolve() == self.repo_root.resolve():
             return ""
         return f" in the sibling repo {root}"
 
@@ -12074,7 +12200,7 @@ class RunLoop:
         target = self._resolve_target(phase.target, creates=phase.creates)
         self._report_scratch_clone(target)
         self._refuse_ungated_github(phase_id, target,
-                                    claimed=phase.creates is not None)
+                                    claimed=bool(phase.creates))
         root = target.git_root
         outputs = self.slice_dir / "phases" / f"P{phase_id}"
         outputs.mkdir(parents=True, exist_ok=True)
@@ -22263,6 +22389,12 @@ def cmd_dry_run(loop: RunLoop) -> None:
             print(line)
             continue
         roots[phase.target or ""] = None
+        clash = loop._creates_clash(phases, index)
+        if clash is not None:
+            errors.append(f"phase P{phase.id}: "
+                          + loop._clash_problem(phase, *clash))
+            print(f"{line}\n        target=INVALID")
+            continue
         try:
             target = loop._resolve_target(phase.target or "")
             roots[phase.target or ""] = target.git_root

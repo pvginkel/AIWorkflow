@@ -138,7 +138,9 @@ The mechanical rules the parser holds every author to:
   (`**Target:**` with a backticked value), but the line carries nothing else. A phase without a
   resolvable Target is a structure error.
 - **`Creates: <component>` declares that a phase registers a new component** — an optional
-  line under `Target:` for a phase that adds a `kc project list` entry to the manifest. The
+  line under `Target:` for a phase that adds a `kc project list` entry to the manifest. A phase
+  that adds several, as one that generates a monorepo adds `root`, `backend` and `frontend`, has a
+  line for each, or one line with the names between commas. The
   driver re-reads the component set at every plan parse, so the component is a valid `Target:`
   from the moment the creating phase merges; the declaration is what lets a *later* phase — or
   the creating phase itself — target the name before that: validation and `--dry-run` accept it
@@ -152,6 +154,17 @@ The mechanical rules the parser holds every author to:
   by the manifest it adds whether it declares one or not. The declaration is what lets
   `--dry-run` print `gated once P<n> adds the manifest` for that phase and the later ones on the
   repo, and what lets a `github:` phase run without a `gate` ruling.
+- **A declared name that another repo already has is not a `Target:`.** `--dry-run` fails on a phase
+  whose Target is a component the plan declares with `Creates:` where a repo other than the one
+  the declaring phase creates it in already has a component of that name, and names both paths.
+  The phase would land wherever the name resolves, which need not be the repo it means. Nearly
+  every repo has a `root`, so a new repo beside one meets this with its first phase. The way out is
+  the path of the repo the phase means as its Target, this repo's own (`../<this repo>`)
+  included. That phase is then gated by the repo's bare `kc project test`, and its `Creates:` line
+  stays. This repo's own `root` is no such clash: `Target: root` means it, whatever `root` a phase
+  creates in a sibling. Where the name is another component this repo already has, leaving it out
+  of the sibling phase's `Creates:` does as well, since the bare name never reaches the sibling's.
+  What the run itself does with such a plan is [run-loop.md](run-loop.md) § The plan is the queue.
 - **`Review: <file>` declares a phase's review set outside its Target** — an optional line
   under `Target:` for a phase whose work lands where its Target's diff cannot show it, such as
   unpushed commits in `/work/scratch/<Repo>` clones kept in a ledger. The value is a path

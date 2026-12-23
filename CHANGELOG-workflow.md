@@ -4,6 +4,28 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-23 — The dry run fails on a created Target another repo already has (v0.10.186, AIWF-332)
+
+3DHouse slice 001's P1 was to generate the app and its `root`, and the deploy repo beside it already
+had a `root`. The dry run resolved P1, P2 and P5, all of them app work, to the deploy repo and exited
+0. Reading its lines by hand caught it.
+
+- **`--dry-run` fails on a phase whose Target the plan declares with `Creates:` while another repo
+  has a component of that name.** The message names both paths, and the Target to write for each
+  repo: its path, this repo's own included. What counts as another repo is held against the one the
+  declaring phase creates the component in.
+- **Several siblings with the name fail it like one.** That plan used to pass as `created by P<n>`.
+- **`Target: root` keeps meaning this repo's `root`,** so a plan whose phase gives a sibling its first
+  manifest, `Creates: root` in it, passes as before.
+- **The run stops only on what would land in a sibling it should not.** Where the creating phase
+  merged without registering its component and a sibling has one of that name, the next phase on it
+  ran in the sibling; the run now stops on the plan first. It goes on where the name will be this
+  repo's own when the phase runs.
+- **A phase may declare several components,** a `Creates:` line for each or one line with commas. Only
+  the first line was read, so a phase that generated a monorepo could declare `root` or `frontend`,
+  and a later phase could not target the other.
+- **A phase on this repo's own path is no longer told that it works in a sibling repo.**
+
 ## 2026-12-23 — `slice.md` quotes the operator's words and the requirements, and cites the rest (v0.10.185, AIWF-330)
 
 A `slice.md` that quoted the record whole was every planning role's heaviest read, and it grew while

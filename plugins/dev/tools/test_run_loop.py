@@ -1082,18 +1082,26 @@ def test_parse_plan_phases_ids_and_order():
 
 def test_parse_plan_reads_the_creates_declaration():
     """`Creates:` names a component the phase registers in the manifest —
-    same style tolerance as `Target:`, first line of its kind wins, absent
-    means None."""
+    same style tolerance as `Target:`, absent means none. A phase that
+    generates a monorepo registers several: every line counts, and so does
+    every name on a line with commas (AIWF-332)."""
     text = (
         "# Plan\n\n"
-        "### P1 — Stand it up\n\nTarget: app\n\nCreates: newcomp\n\n"
-        "second thoughts\n\nCreates: ignored\n\n"
+        "### P1 — Stand it up\n\nTarget: app\n\nCreates: root\n"
+        "Creates: backend\n\nprose between\n\nCreates: frontend\n"
+        "Creates: root\n\n"
         "### P2 — Decorated\n\nTarget: app\n\n**Creates:** `othercomp`\n\n"
-        "### P3 — Plain\n\nTarget: app\n"
+        "### P3 — Plain\n\nTarget: app\n\n"
+        "### P4 — One line\n\nTarget: app\n\n"
+        "Creates: root, `backend` , frontend,\n\n"
+        "### P5 — Decorated line\n\nTarget: app\n\n"
+        "**Creates**: `root`, `backend`\n"
     )
     phases, errors = parse_plan(text)
     assert errors == []
-    assert [p.creates for p in phases] == ["newcomp", "othercomp", None]
+    assert [p.creates for p in phases] == [
+        ["root", "backend", "frontend"], ["othercomp"], [],
+        ["root", "backend", "frontend"], ["root", "backend"]]
 
 
 def test_creates_on_a_done_phase_parses_and_is_inert():
@@ -1101,7 +1109,7 @@ def test_creates_on_a_done_phase_parses_and_is_inert():
             "Target: app\n\nCreates: newcomp\n")
     phases, errors = parse_plan(text)
     assert errors == []
-    assert phases[0].done and phases[0].creates == "newcomp"
+    assert phases[0].done and phases[0].creates == ["newcomp"]
 
 
 def test_parse_push_holds_reads_the_section_only():
@@ -9393,12 +9401,12 @@ def test_self_creating_phase_resolves_optimistically():
         slice_dir, repo = make_slice(tmp)
         r = ScriptedLoop(slice_dir, [], repo_root=repo)
         r.project_dirs = {PROJECT: Path(repo)}
-        target = r._resolve_target("newcomp", creates="newcomp")
+        target = r._resolve_target("newcomp", creates=["root", "newcomp"])
         assert target.kind == "project"
         assert target.gate_argv == ["kc", "project", "test",
                                     "--project", "newcomp"]
         assert target.git_root == Path(repo) and target.gate_cwd == Path(repo)
-        for kwargs in ({}, {"creates": "othercomp"}):
+        for kwargs in ({}, {"creates": ["othercomp"]}):
             try:
                 r._resolve_target("newcomp", **kwargs)
             except ValueError as e:
@@ -9448,6 +9456,103 @@ def test_target_errors_wait_for_the_phase_that_creates_the_component():
                           body="Creates: newcomp\n"))
         assert len(late) == 1
         assert "neither a `kc project list` component" in late[0]
+
+
+def test_the_run_stops_a_phase_a_false_claim_would_land_in_a_sibling():
+    """P1 was to create `widget` here and a sibling has a `widget`
+    (AIWF-332). The run does not stop on the plan, since P1's own component
+    will shadow the sibling's. Where P1 merges without registering it, P2's
+    name resolves in the sibling, and the run stops on the plan instead of
+    dispatching P2 there."""
+    phases = [("1", "Stand it up", PROJECT, False, "Creates: widget\n"),
+              ("2", "Build it out", "widget")]
+    for registers in (True, False):
+        with tempfile.TemporaryDirectory() as tmp:
+            sib = make_sibling(tmp, name="Deploy")
+            slice_dir, repo = make_slice(tmp, phases=phases)
+            mine = [PROJECT]
+
+            def load(cwd, mine=mine):
+                names = ["widget"] if Path(cwd).name == "Deploy" else mine
+                return dict.fromkeys(names, Path(cwd))
+
+            def build(loop, mine=mine, registers=registers):
+                if registers:
+                    mine.append("widget")
+
+            script = [("code-writer", {"outcome": "done", "summary": "built"},
+                       build)]
+            script += [V["exec_done"], V["review_signoff"], *TAIL] \
+                if registers else []
+            r = ScriptedLoop(slice_dir, script, repo_root=repo)
+            if not registers:   # the plan-doc nudge fixes nothing
+                r._nudge = lambda *a, **kw: None
+            with patched(run_loop, load_project_dirs=load):
+                code = run_to_exit(r)
+            assert not r.script
+            state = load_state(slice_dir)
+            if registers:
+                assert code == 0
+                assert state["phases"]["2"]["landed"]["root"] == str(repo)
+                continue
+            assert code == 4
+            assert "2" not in state["phases"]
+            bail = json.loads((slice_dir / "bailout.json").read_text())
+            assert bail["reason"] == "plan_doc"
+            assert "phase P2: Target `widget` is already a component of " \
+                f"{sib}, and phase P1 declares" in bail["details"]
+            assert f"P1 is stamped ✅ DONE and `kc project list` in {repo} " \
+                "does not know that component" in bail["details"]
+
+
+def test_the_plan_check_takes_a_declared_name_for_the_repo_creating_it():
+    """A name a phase has still to create is that phase's, not a sibling's
+    of the same name: the run's repos are the ones its phases will work in
+    (AIWF-332)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        deploy = make_sibling(tmp, name="Deploy")
+        lib = make_sibling(tmp, name="Lib")
+        slice_dir, repo = make_slice(tmp)
+        r = ScriptedLoop(slice_dir, [], repo_root=repo)
+
+        def check(*sections):
+            (slice_dir / "plan.md").write_text(creating_plan(*sections))
+            phases, structure = parse_plan(r.plan_path.read_text())
+            assert structure == []
+            roots, errors, not_cloned = r._plan_targets(phases)
+            assert not_cloned == []
+            return roots, errors, r._tool_roots()
+
+        with patched(run_loop, load_project_dirs=kc_lists(
+                Deploy=["root", "widget"], Lib=["lib"])):
+            r.project_dirs = {PROJECT: Path(repo)}
+            # created here, by the phase itself and by one before it
+            assert check(
+                phase_section("1", "Generate", "root", body="Creates: root\n"),
+                phase_section("2", "Build on it", "root")) == (
+                    [str(repo)], [], [repo, repo])
+            # created in a sibling: the name would be two siblings'
+            roots, errors, tools = check(
+                phase_section("1", "Stand it up", "../Lib",
+                              body="Creates: widget\n"),
+                phase_section("2", "Use it", "widget"))
+            assert (roots, tools) == ([str(lib)], [lib])
+            assert len(errors) == 1 and errors[0].startswith("phase P2:")
+            assert str(deploy) in errors[0] and str(lib) in errors[0]
+            # this repo's own, whatever a phase created in a sibling: the
+            # driver appends a fix phase on a Target as the plan wrote it
+            assert check(
+                phase_section("1", "Stand it up", "../Lib", done=True,
+                              body=f"Creates: root, {PROJECT}\n"),
+                phase_section("2", "Fix it", PROJECT)) == (
+                    [str(repo)], [], [repo])
+            # created here, but only once the phase naming it has run
+            roots, errors, _ = check(
+                phase_section("1", "Use it", "widget"),
+                phase_section("2", "Stand it up", PROJECT,
+                              body="Creates: widget\n"))
+            assert roots == [str(repo)]
+            assert len(errors) == 1 and errors[0].startswith("phase P1:")
 
 
 def test_plan_load_re_reads_the_component_set():
@@ -9838,6 +9943,22 @@ def test_the_invoking_repos_components_shadow_a_siblings():
         assert r._gate_hint(target, "base123").startswith(
             ": `kc project test --project root`, and bare")
         assert lists.asked == ["repo"]
+
+
+def test_the_invoking_repos_own_path_is_a_target_and_no_sibling():
+    """What a `Creates:` clash has the author write (AIWF-332): the repo as
+    a whole, gated by bare `kc project test`, in the tree the session is
+    in."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        (repo / ".git").mkdir()
+        r = ScriptedLoop(slice_dir, [], repo_root=repo)
+        target = r._resolve_target("../repo")
+        assert target.git_root == repo
+        assert target.gate_argv == ["kc", "project", "test"]
+        assert r._executor_where(target) == ""
+        assert r._gate_hint(target, "base123").startswith(
+            ": `kc project test` and `kc project lint` from")
 
 
 def test_a_component_two_siblings_define_must_name_its_repo():
@@ -21592,6 +21713,144 @@ def test_dry_run_accepts_a_target_a_phase_creates():
         assert "INVALID" not in text
 
 
+def dry_run_of(tmp, *sections, mine=(PROJECT,), **siblings):
+    """(exit code, stdout, stderr) of a dry run over `sections` in tmp/repo,
+    whose components are `mine`, beside a sibling per keyword, whose
+    components are its value (None: it has no manifest)."""
+    for name, components in siblings.items():
+        make_sibling(tmp, name=name, manifest=components is not None)
+    slice_dir, _ = make_slice(tmp, repo=False)
+    (slice_dir / "plan.md").write_text(creating_plan(*sections))
+    root = dry_run_repo(tmp)
+    (root / ".git").mkdir()
+    lists = {name: c for name, c in siblings.items() if c is not None}
+    with patched(run_loop, load_project_dirs=kc_lists(repo=mine, **lists)):
+        return dry_run_from(RunLoop(slice_dir, resume=False), root)
+
+
+def test_dry_run_refuses_a_created_target_another_repo_already_has():
+    """3DHouse slice 001 (AIWF-332): P1 generates the app and its `root`,
+    and the deploy repo beside it already had a `root`. All three phases on
+    `root` resolved there, and the dry run exited 0."""
+    def plan(target):
+        return [phase_section("1", "Generate the app", target,
+                              body="Creates: root\n"),
+                phase_section("2", "Render the template", target),
+                phase_section("3", "Chart", "../Deploy"),
+                phase_section("5", "Serve it", target)]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        code, out, err = dry_run_of(tmp, *plan("root"), Deploy=["root"])
+        repo, deploy = Path(tmp) / "repo", Path(tmp) / "Deploy"
+        assert code == 2
+        assert out.count("target=INVALID") == 3
+        assert f"target=root [project]  root={deploy}" not in out
+        assert f"target=../Deploy [sibling]  root={deploy}" in out
+        assert (f"phase P1: Target `root` is already a component of {deploy}, "
+                f"and it declares `Creates: root` in {repo}.") in err
+        for pid in ("P2", "P5"):
+            assert (f"phase {pid}: Target `root` is already a component of "
+                    f"{deploy}, and phase P1 declares `Creates: root` in "
+                    f"{repo}.") in err
+        assert err.count("`Target: ../repo` or `Target: ../Deploy`.") == 3
+    # the way out the message gives
+    with tempfile.TemporaryDirectory() as tmp:
+        code, out, err = dry_run_of(tmp, *plan("../repo"), Deploy=["root"])
+        assert code == 0, err
+        assert out.count(f"root={Path(tmp) / 'repo'}  gate: kc project test"
+                         ) == 3
+
+
+def test_dry_run_holds_a_created_target_against_the_repo_creating_it():
+    """What passes and what does not, by the repo the declaring phase
+    creates the component in (AIWF-332)."""
+    def verdict(*sections, **repos):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, err = dry_run_of(tmp, *sections, **repos)
+            return code, (out + err).replace(f"{tmp}/", "")
+
+    def stand_up(name, target="../New", pid="1", **kwargs):
+        return phase_section(pid, "Stand it up", target,
+                             body=f"Creates: {name}\n", **kwargs)
+
+    def use(name, pid="2"):
+        return phase_section(pid, "Use it", name)
+
+    # a sibling's first manifest declares its `root`; `Target: root` is this
+    # repo's own all the same (plan-template.md)
+    code, said = verdict(stand_up("root"), use("root"),
+                         mine=[PROJECT, "root"], New=None, Deploy=["root"])
+    assert code == 0, said
+    assert "target=root [project]  root=repo" in said
+    # created in a sibling and registered there since: the same repo
+    for done in (True, False):
+        code, said = verdict(stand_up("lib", done=done), use("lib"),
+                             New=["root", "lib"])
+        assert code == 0, said
+        assert "target=lib [project]  root=New" in said
+    # created in a sibling while another has it
+    code, said = verdict(stand_up("lib"), use("lib"), New=["root"],
+                         Other=["lib"])
+    assert code == 2
+    assert ("phase P2: Target `lib` is already a component of Other, and "
+            "phase P1 declares `Creates: lib` in New.") in said
+    # created in a sibling while this repo has it: P2 may mean either, and
+    # a phase before the creating one means this repo's
+    code, said = verdict(use("lib", pid="0"), stand_up("lib"), use("lib"),
+                         mine=["lib"], New=None)
+    assert code == 2
+    assert "target=lib [project]  root=repo" in said
+    assert "phase P0:" not in said
+    assert ("phase P2: Target `lib` is already a component of repo, and "
+            "phase P1 declares `Creates: lib` in New.") in said
+    # several siblings have it: one more must not make a refused plan pass
+    code, said = verdict(stand_up("root", target="root"), New=["root"],
+                         Other=["root"])
+    assert code == 2
+    assert ("phase P1: Target `root` is already a component of New and "
+            "Other, and it declares `Creates: root` in repo.") in said
+    assert "`Target: ../repo` or `Target: ../New` or `Target: ../Other`" \
+        in said
+    # the declaring phase comes later: the name means the sibling's until
+    # then, and this repo's from then on
+    code, said = verdict(use("root", pid="1"),
+                         stand_up("root", target=PROJECT, pid="2"),
+                         New=["root"])
+    assert code == 2
+    assert "phase P1:" in said and "phase P2 declares" in said
+    # two phases create one, here and in a sibling: the name will be this
+    # repo's, which shadows the sibling's
+    code, said = verdict(stand_up("root", target="../repo"),
+                         stand_up("root", pid="2"), use("root", pid="3"),
+                         New=None, Deploy=["root"])
+    assert code == 2
+    assert ("phase P3: Target `root` is already a component of Deploy, and "
+            "phase P1 declares `Creates: root` in repo.") in said
+    # declared through a component an earlier phase creates
+    code, said = verdict(stand_up("lib"),
+                         stand_up("tools", target="lib", pid="2"),
+                         use("tools", pid="3"), New=["root"],
+                         Other=["tools"])
+    assert code == 2
+    assert ("phase P3: Target `tools` is already a component of Other, and "
+            "phase P2 declares `Creates: tools` in New.") in said
+
+
+def test_dry_run_accepts_every_component_a_phase_creates():
+    """A monorepo's generation adds `root`, `backend` and `frontend`, and a
+    later phase targets the one it works on (AIWF-332)."""
+    for body in ("Creates: root\nCreates: backend\nCreates: frontend\n",
+                 "Creates: root, backend, frontend\n"):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, err = dry_run_of(
+                tmp, phase_section("1", "Generate the app", "root", body=body),
+                phase_section("2", "The API", "backend"),
+                phase_section("3", "The page", "frontend"))
+        assert code == 0, err
+        for name in ("root", "backend", "frontend"):
+            assert f"target={name} [project]  (created by P1)" in out
+
+
 def test_dry_run_flags_a_component_a_done_phase_never_created():
     with tempfile.TemporaryDirectory() as tmp:
         root = dry_run_repo(tmp)
@@ -23222,7 +23481,7 @@ def test_a_github_target_is_never_a_component_name():
         _, _, patch = fake_clone(tmp)
         r = ScriptedLoop(slice_dir, [], repo_root=repo)
         with patch:
-            target = r._resolve_target(GITHUB, creates=GITHUB)
+            target = r._resolve_target(GITHUB, creates=[GITHUB])
         assert target.kind == "sibling"
         phases, _ = parse_plan("# p\n\n" + phase_section("1", "X", GITHUB)
                                + "\nCreates: " + GITHUB + "\n")

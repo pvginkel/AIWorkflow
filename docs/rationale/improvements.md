@@ -243,7 +243,11 @@ optimistically, later phases pass validation on the declaration's word, and a de
 whose component never appeared is a structure error naming both phases
 ([`plan-template.md`](../../plugins/dev/docs/plan-template.md)).
 
-**Readout.** Not yet read; no slice since has created a component.
+**Readout.** 3DHouse slice 001 (2026-12-13) showed two gaps, both closed in v0.10.186. Its P1 was to
+generate the app and its `root` while the deploy repo beside it already had a `root`, so the dry run
+resolved three phases of app work to the deploy repo and exited 0; reading its lines by hand caught
+it. The dry run now fails on such a name. A phase could also declare one component only, so every
+phase of that monorepo targeted `root` and ran every suite; it now declares each one it adds.
 
 ### The seeded plan header keeps `###` for phases (v0.9.4)
 

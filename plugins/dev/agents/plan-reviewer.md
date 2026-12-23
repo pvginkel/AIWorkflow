@@ -47,7 +47,8 @@ requirement's meaning rests on it (`${CLAUDE_PLUGIN_ROOT}/docs/spec-tree.md` § 
    component (this repo's, or one sibling repo's), an existing sibling repo, a
    `github:<owner>/<repo>` the environment does not check out, or a component that the phase
    itself or an earlier phase declares with `Creates:` — and it is the *right* one for where the
-   work lands.
+   work lands. This repo's own path (`../<this repo>`) is right for a phase on a declared name
+   that another repo already has (`${CLAUDE_PLUGIN_ROOT}/docs/plan-template.md`).
 4. **Phase boundaries.** Phases are ordered producers-first. Their size is the writer's call: a
    phase is the unit the driver gates, merges and would roll back, and the code review reads the
    finished slice, not each phase. A planned end-to-end testing phase or auto-doc pass is a

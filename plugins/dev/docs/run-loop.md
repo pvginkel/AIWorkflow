@@ -58,7 +58,13 @@ has it (read lazily, only for such a name), and several owners ask for the repo 
 environment's repos sit side by side, the layout `../` Targets already assume. The component
 set is re-read at every plan parse, so a component a phase registers — declared by a `Creates:`
 line under its `Target:` ([plan-template.md](plan-template.md)) — is a valid target from the
-moment the creating phase merges, and may be named before that on the declaration's word.
+moment the creating phase merges, and may be named before that on the declaration's word. A
+declared name that another repo already has fails the dry run (plan-template.md, the rule after
+`Creates:`). The run's own plan check, before every phase, goes on where the name is the invoking
+repo's by the time the phase runs: that repo has the component, or a phase that runs first creates
+it there. Elsewhere it stops on the plan as it does for a Target that does not resolve, before the
+phase lands in a sibling: one case is a creating phase that merged and never registered the
+component, whose name a sibling has.
 
 **A sibling path config.yaml declares but the pod has not cloned is not a plan problem.** A repo
 added to `.kubecoder/config.yaml` while the environment runs is cloned at the next pod start, and
