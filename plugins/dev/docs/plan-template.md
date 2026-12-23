@@ -220,13 +220,22 @@ The mechanical rules the parser holds every author to:
   the project says otherwise: **where the project's slice-doc-plan doc (`.aiworkflowrc`'s
   `[doc_phase] plan`) gives a kind of doc work to the doc phase** — a decision ruled in the slice
   recorded as a row of the project's decision log, say — that kind is the doc phase's, as the doc
-  plan says, and no phase writes it. It goes there on the doc plan's line, quoted under
-  `## Without a criterion`, with no ruling, and the plan review does not flag it. The doc plan
-  wins for the kinds it names and no others. When later phases cite a record's new id (a
-  decision that supersedes another, cited by a supersession marker or a code comment), a phase
-  targeting the spec repo, placed before every phase that cites the id, writes that record and
-  allocates the id at append time. The later phases take the id from that phase's done-record,
-  never from a number the plan names in advance.
+  plan says, and no phase writes it, but for a doc the run itself works from (the next bullet).
+  It goes there on the doc plan's line, quoted under `## Without a criterion`, with no ruling,
+  and the plan review does not flag it. The doc plan wins for the kinds it names and no others.
+  When later phases cite a record's new id (a decision that supersedes another, cited by a
+  supersession marker or a code comment), a phase targeting the spec repo, placed before every
+  phase that cites the id, writes that record and allocates the id at append time. The later
+  phases take the id from that phase's done-record, never from a number the plan names in
+  advance.
+- **A code phase may correct a doc the run itself works from.** Later roles of the run are handed
+  or execute some of the project's docs: the `design_philosophy` doc, the slice-testing-strategy
+  doc. Where the slice makes one of them wrong, the plan may give the correction to a code phase,
+  ahead of the phase that depends on it, the test phase included, even where the doc plan gives
+  that doc to the doc phase. The doc phase runs after them all, and until then those roles would
+  work from the stale text. The correction is part of the code phase's outcome, which names the
+  doc and what it has to say, never drafted prose. A requirement that asks for it is earned by
+  that phase like any other.
 - **The plan carries no auto-doc content.** The doc phase writes from the shipped diff and the
   requirements/rulings — the rulings, in the operator's words, are the only steering it gets.
   A doc-deliverable section, drafted prose, or a doc-content attachment for it is a defect the

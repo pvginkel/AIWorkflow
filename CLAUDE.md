@@ -235,7 +235,9 @@ one, the ruling is rewritten to the new decision, never kept beside it with an e
 - **The doc phase is auto docs only** — existing surfaces updated from the shipped diff. A doc
   requirement (close a decision, correct a page) is a plan phase targeting the spec repo (0.9.2),
   except a kind of doc work the project's slice-doc-plan gives the doc phase: the project's doc
-  plan wins for the kinds it names (2026-10-24, AIWF-101).
+  plan wins for the kinds it names (2026-10-24, AIWF-101), but for a doc the run's later roles
+  are handed or execute, which a code phase may correct ahead of the phase that depends on it
+  (2026-12-22, AIWF-321).
 - **No lanes, literal-edit bundles or no-research plan variant** in the plugin: the 2026-08-14
   lanes were a one-off board clear-out ("if I need this again, I'll ask for it directly").
   `apply the suggested edit` survives only as a triage scope ceiling.

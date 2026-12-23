@@ -4,6 +4,21 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-23 — A code phase may correct a doc the run itself works from (v0.10.171, AIWF-321)
+
+The doc phase runs after the code and test phases. So a doc those phases are handed or execute
+stays stale through the run when the slice changes what it says. SonosController's and
+PilotStatusMatrix's first slices each met it, and both plans put the correction in the phase that
+needed it, against the template's "no phase writes it".
+
+- **`plan-template.md` allows it:** a code phase may correct the `design_philosophy` doc or the
+  test strategy ahead of the phase that depends on it, even where the project's slice-doc-plan
+  gives that doc to the doc phase. The correction is part of that phase's outcome.
+- **The planning roles follow it.** The plan-writer may place such a correction, the plan-reviewer
+  does not flag it, and the plan-preparer leaves the choice to the plan-writer.
+- **`/dev:onboard`'s test strategy for a repo that nothing builds yet** says so in its push step,
+  and says that the slice that adds the first build rewrites the step in a code phase.
+
 ## 2026-12-23 — Onboarding no longer says `kc project` prints only on failure (v0.10.170, AIWF-336)
 
 `/dev:onboard`'s step 4 said `kc project` verbs buffer their output and print it only on failure.
