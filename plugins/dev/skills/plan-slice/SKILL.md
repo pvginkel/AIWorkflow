@@ -146,7 +146,16 @@ in the same commit: the next writer reads the plan, not the document, and `plan_
 a launch over any file of the slice folder left uncommitted. A reading of the preparer's in that
 section that depends on the ruling ("if the decision rules …") is rewritten in the same commit to
 the branch that was ruled, still marked the preparer's: every role after reads the header
-verbatim, and a branch the ruling closed rides into every round. Two readings beside pilot.md's:
+verbatim, and a branch the ruling closed rides into every round.
+
+**The project's change-discipline doc binds that commit**: the file `.aiworkflowrc`'s
+`design_philosophy` names, relative to the repo root. Whoever carries the rulings in, you or the
+sub-agent, reads it before writing them. What it says a ruling moves with it, such as a row of
+another design document or a check to run over it, is done in the ruling's own commit, whatever
+the ask said of who does it, and is never left to the plan-writer or the doc phase. A project that
+names no doc has nothing to read here: only the run's preflight requires the key.
+
+Two readings beside pilot.md's:
 
 - **A hedged answer is not a ruling.** One that rules conditionally ("if X, then fine") has its
   condition checked; where it holds, the ruling stands as given, and where it does not, the ask

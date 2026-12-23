@@ -4,6 +4,19 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-23 — The commit that records a ruling keeps to the project's change discipline (v0.10.181, AIWF-320)
+
+A project's change-discipline doc can say what has to move in the same commit as a planning ruling,
+as PilotApp's does for a ruling that splits a feature. The plan loop's dispatches name that doc, but
+the step of `/dev:plan-slice` that writes the ruling did not. In PilotApp's slices 031, 054 and 077 the
+plan-writer found the missed move later, and in two of them it was first given to the doc phase.
+
+- **Whoever carries the operator's rulings into `plan.md` reads the doc first,** the session or the
+  sub-agent a large ruling goes to. It is the file `.aiworkflowrc`'s `design_philosophy` names.
+- **What the doc says a ruling moves with it is done in the ruling's own commit,** never left to the
+  plan-writer or the doc phase.
+- **A project that names no doc plans as before.** Only the run's preflight requires the key.
+
 ## 2026-12-23 — A weekly limit halts the loop and names its reset (v0.10.180, AIWF-327)
 
 The weekly limit ended the code-writer of PilotApp slice 074's P4 before Pilot had written its halt
