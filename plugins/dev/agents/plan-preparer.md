@@ -69,6 +69,17 @@ rendering, registering, the operator's answers, the plan loop — is the stage's
    - A prose nit rides as a requirement whose ruling reads "culled, not reworded".
    - Infeasibility is an ask, never designed around, and every scope boundary the slice touches
      is ruled in or out before the loop runs.
+   - Moving part of a requirement onto or off the slice — a piece left to a later slice, or a
+     sibling's taken in here — is a decision with your recommendation, however plain the move
+     looks, unless the record rules it. It is never your reading, a `Grounding:` claim, an
+     out-of-scope line or a line of `## Not in scope`: the plan-writer is held to each
+     requirement whole, so a move nobody ruled stops the loop a round later. Parts that move to
+     one slice for one reason are one decision that names each. What rules a move is a passage of
+     the design record, or the operator's own words, that puts that part there. A passage that
+     places the whole requirement is no such ruling where `slice.md` leaves the split to
+     planning, and neither is what triage wrote in another slice's `slice.md`. A move the record
+     does rule is a `Grounding:` line that quotes the passage and names each part it moves: a
+     part it does not name stays in the slice.
    - Doc work a requirement names whose surface the project's slice-doc-plan doc
      (`.aiworkflowrc`'s `[doc_phase] plan`) gives the doc phase goes there on that line, which
      `plan.md` cites: no ask. A doc the run itself works from may go to a code phase instead,

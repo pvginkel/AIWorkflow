@@ -91,10 +91,11 @@ slice.md's numbered requirements 1:1 in the operator's wording (add criteria fre
 or re-word a requirement without a ruling recorded in plan.md's rulings section). A premise that
 the preparer's Grounding in the header settled as not holding is that record too: the requirement
 it leaves no work goes without a criterion, and you quote the Grounding line under
-`## Without a criterion` (`plan-template.md`). A reading of the preparer's is no record. Where a
-criterion rests on a code fact, cite its evidence — in the criterion's
-`description`, a path and the line quoted, never its number; `evidence` stays `[]` for the test
-phase.
+`## Without a criterion` (`plan-template.md`). A Grounding line that quotes the design record or
+the operator's own words putting part of a requirement on another slice is that record as well, for
+the parts the line names and no others. A reading of the preparer's is no record. Where a criterion
+rests on a code fact, cite its evidence — in the criterion's `description`, a path and the line
+quoted, never its number; `evidence` stays `[]` for the test phase.
 Coverage-preservation criteria are allowed ("no coverage is lost; every deleted test has a named
 successor" — phrased as an outcome, never an inventory of paths). Doc-truth universals are
 banned. A criterion that slice.md, a ruling or a ruled finding makes owed after a held push

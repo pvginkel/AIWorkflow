@@ -4,6 +4,23 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-23 — Moving part of a requirement off the slice, or onto it, is asked (v0.10.174, AIWF-328)
+
+The plan-preparer settled such moves itself, as its reading or as a `Grounding:` line. The
+plan-writer is held to each requirement whole, so the loop stopped on the move a round later:
+RecipeImportServer's slice 002 on three pieces left to later slices as a reading, its slice 001 on a
+part that a broad `Grounding:` line did not name, and PilotApp's slice 077 on parts that the feature
+ledger placed there only with their whole feature.
+
+- **The preparer puts every such move as a requirements decision** with its recommendation, unless a
+  passage of the design record or the operator's own words puts that part there. What triage wrote in
+  another slice's `slice.md` is no such ruling, and neither is a passage that places the whole
+  requirement where `slice.md` leaves the split to planning.
+- **A move the record does rule stays a `Grounding:` line,** which quotes the passage and names each
+  part it moves. The template, the plan-writer and the plan-reviewer now take that line as the record
+  for the parts it names and no others. Until now their pages took a `Grounding:` line only for a
+  premise that does not hold.
+
 ## 2026-12-23 — A plan refers to its slice's requirements in one line (v0.10.173, AIWF-325)
 
 The plan-preparer seeded `plan.md` with a line per unchanged requirement, `- R1: slice.md requirement
