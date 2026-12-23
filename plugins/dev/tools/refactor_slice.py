@@ -2,14 +2,14 @@
 """The refactor slice — the slice `/dev:refactor` writes and runs.
 
 `/dev:refactor` is the ad hoc refactoring run, the fix preflight names when
-the refactor check finds something over the bars of `.aiworkflowrc`'s
-`[refactor]` table. Its slice has no plan loop: this tool writes it in the
-project's spec repo, from the check's findings, and the run loop runs it. Its
-`plan.md` has no phases, because the run's split step counts when the run
-starts and appends one split phase per Target. The words are the same for
-every such run; nothing here counts lines or knows a kind of finding, and
-every kind-specific word comes from `refactor_check` (`KINDS[kind].noun`,
-`describe`), so a new kind there changes nothing here.
+the refactor check finds more over the bars of `.aiworkflowrc`'s
+`[refactor]` table than a plain commit fixes. Its slice has no plan loop: this
+tool writes it in the project's spec repo, from the check's findings, and the
+run loop runs it. Its `plan.md` has no phases, because the run's split step
+counts when the run starts and appends one split phase per Target. The words
+are the same for every such run; nothing here counts lines or knows a kind of
+finding, and every kind-specific word comes from `refactor_check`
+(`KINDS[kind].noun`, `describe`), so a new kind there changes nothing here.
 
 Run from the code repo, whose git toplevel is the repo checked (`--root`
 names another):

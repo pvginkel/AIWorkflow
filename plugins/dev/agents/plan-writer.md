@@ -72,7 +72,9 @@ outcomes, not implementations.
   `Target:`, like any other work — unless the project's slice-doc-plan doc (`.aiworkflowrc`'s
   `[doc_phase] plan`) gives that kind of doc work to the doc phase. Then it is the doc phase's,
   as that doc says: it goes there on the doc plan's line, which you quote under
-  `## Without a criterion`, with no ruling, and it earns no criterion (`plan-template.md`).
+  `## Without a criterion`, with no ruling, and it earns no criterion (`plan-template.md`). The
+  exception is a doc the run itself works from, such as the test strategy: a code phase may
+  correct it, ahead of the phase that depends on it (the same page).
 
 **`attachments/`** — API/UI/algorithm/protocol designs, only where the executor genuinely cannot
 derive them (a rename ask needs nothing; a wire protocol does). Written at the altitude a smart

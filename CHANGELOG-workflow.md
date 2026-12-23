@@ -4,6 +4,54 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-23 — Preflight sends one or two complex functions to a plain commit (v0.10.172, AIWF-343)
+
+Preflight refuses to plan while the refactor check finds anything over a project's bars, and it
+always named `/dev:refactor` as the fix. A direct commit took `main` in PilotApp's
+`scripts/roll-check.py` to complexity 37 against a bar of 35. The planning of an unrelated slice
+stopped, and the fix named was a slice and a run for one function.
+
+- **Where the check finds one or two functions over the complexity bar and nothing else,** the fix
+  is to split them in a plain commit with the repo's gate green, then plan again.
+- **Anything more keeps `/dev:refactor`:** a third function, a file over its line limit, identical
+  code.
+- **Preflight refuses as before.** The check, its exit code, the findings it lists and the warning
+  before a run do not change.
+
+## 2026-12-23 — A code phase may correct a doc the run itself works from (v0.10.171, AIWF-321)
+
+The doc phase runs after the code and test phases. So a doc those phases are handed or execute
+stays stale through the run when the slice changes what it says. SonosController's and
+PilotStatusMatrix's first slices each met it, and both plans put the correction in the phase that
+needed it, against the template's "no phase writes it".
+
+- **`plan-template.md` allows it:** a code phase may correct the `design_philosophy` doc or the
+  test strategy ahead of the phase that depends on it, even where the project's slice-doc-plan
+  gives that doc to the doc phase. The correction is part of that phase's outcome.
+- **The planning roles follow it.** The plan-writer may place such a correction, the plan-reviewer
+  does not flag it, and the plan-preparer leaves the choice to the plan-writer.
+- **`/dev:onboard`'s test strategy for a repo that nothing builds yet** says so in its push step,
+  and says that the slice that adds the first build rewrites the step in a code phase.
+
+## 2026-12-23 — Onboarding no longer says `kc project` prints only on failure (v0.10.170, AIWF-336)
+
+`/dev:onboard`'s step 4 said `kc project` verbs buffer their output and print it only on failure.
+They print it on success too, under each component's `[  OK  ]` line, and name the full log under
+`/tmp/kc/project/`. PilotStatusMatrix's onboarding copied the claim into its `slice-test-plan.md`
+and had to rewrite it.
+
+- **The claim is gone from the skill.** The advice it stood in stays: `$?` after a pipe is the
+  pipe's status, so a recipe reads `${PIPESTATUS[0]}` or does not pipe.
+
+## 2026-12-23 — A person is they/them until their pronouns are stated (v0.10.169, AIWF-333)
+
+A requirements ask of MyDownloads' slice 002 called a user "her" because of a username. The
+stage's session caught it before the ask was registered, but no rule of the plugin's forbade it.
+
+- **`/dev:writing` says it,** under what an ask rests on: anyone whose pronouns are not stated is
+  they/them, since a name, a username or a handle says nothing about them. Every role loads that
+  skill before it writes something the operator reads, so the line stands there alone.
+
 ## 2026-12-23 — The doc gate can run a selection of the project's tests (v0.10.168, AIWF-345)
 
 The doc gate ran the whole suite of every component the doc phase's and the wrap-up's commits

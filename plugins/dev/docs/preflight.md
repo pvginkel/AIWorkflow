@@ -170,9 +170,11 @@ phase mandatory again. See [`project-contract.md`](project-contract.md) for the 
 - **Under `plan` it refuses** (exit 1). A run fixes what it grew
   ([run-loop.md](run-loop.md) § After the last phase); this is the catch-all for what grew outside
   one — the doc phase and the wrap-up after a run's count, the sessions between runs. The fact
-  lists each finding with what was measured and its bar, and the fix is `/dev:refactor`, the ad
-  hoc refactoring run that fixes them, before the slice is planned again. The plan stage takes it
-  as it takes any failure.
+  lists each finding with what was measured and its bar. The plan stage takes it as it takes any
+  failure. The fix it names goes by what was found, and the slice is planned again after it:
+  - **One or two functions over the complexity bar, and nothing else:** split them in a plain
+    commit with the repo's gate green. A slice and its run cost more than that split.
+  - **Anything more:** `/dev:refactor`, the ad hoc refactoring run that fixes them.
 - **Under `run` it warns:** one `warning:` line with the count of each kind and its bar, and the
   run goes on. A planned slice runs as planned, and the run's split step fixes what is over a bar
   before the run ends.

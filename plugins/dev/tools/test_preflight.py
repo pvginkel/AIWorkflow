@@ -1589,6 +1589,46 @@ def test_under_plan_findings_of_every_kind_are_listed_by_their_own_words():
         "- `a.py` lines 1–28: identical to `b.py` lines 3–30"]
 
 
+def a_function(name, value=37):
+    rc = preflight.refactor_check
+    return rc.Finding("repo", "scripts/roll-check.py", rc.FUNCTION_COMPLEXITY,
+                      value, 35, function=name, line=10, end=90)
+
+
+def test_under_plan_one_or_two_functions_alone_are_split_in_a_plain_commit():
+    """Two functions over the complexity bar and nothing else owe no slice
+    of their own: planning is refused all the same, and the fix is a plain
+    commit, never `/dev:refactor`."""
+    for names, what in ((["main"], "the function"),
+                        (["main", "wait"], "the two functions")):
+        with counting([a_function(name) for name in names]):
+            failure, _ = refactor(planning=True)
+        assert (failure.code, failure.check) == (1, "refactor"), names
+        assert failure.fact.splitlines()[1:] == [
+            f"- `scripts/roll-check.py`, `{name}` (lines 10–90): complexity "
+            f"37, at or over the bar of 35" for name in names]
+        assert failure.fix == (
+            f"Split {what} in a plain commit with the repo's gate green "
+            "(`kc project lint` and `kc project test`), then plan the slice "
+            "again.")
+
+
+def test_under_plan_anything_more_than_two_functions_is_the_refactoring_runs():
+    """A third function, or a finding of another kind beside or in place of
+    one, is `/dev:refactor`'s."""
+    rc = preflight.refactor_check
+    copies = rc.Finding("repo", "a.py", rc.IDENTICAL_CODE, 28, 15, line=1,
+                        end=28, others=("b.py:3-30",))
+    for findings in ([a_function("a"), a_function("b"), a_function("c")],
+                     [a_function("a"), FINDINGS[0]],
+                     [a_function("a"), copies],
+                     [FINDINGS[0]], [copies]):
+        with counting(findings):
+            failure, _ = refactor(planning=True)
+        assert (failure.code, failure.check) == (1, "refactor"), findings
+        assert failure.fix.startswith("Run `/dev:refactor`"), findings
+
+
 def test_under_run_files_over_the_limit_are_one_warning_line_with_the_count():
     """A planned slice runs as planned, and the run's own split step splits
     what is over the limit: one line, the count and the limit, and a pass."""

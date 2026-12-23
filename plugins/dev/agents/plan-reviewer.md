@@ -48,7 +48,9 @@ opens `slice.md`.
    finished slice, not each phase. A planned end-to-end testing phase or auto-doc pass is a
    finding (the loop owns those). A phase whose
    outcome *is* a doc change is a phase like any other, not a finding; nor is doc work the
-   project's doc plan gives the doc phase, sent there on its line (item 1). A phase's gate runs
+   project's doc plan gives the doc phase, sent there on its line (item 1); nor is a code phase
+   that corrects a doc the run itself works from, whatever the doc plan says of that doc
+   (`${CLAUDE_PLUGIN_ROOT}/docs/plan-template.md`). A phase's gate runs
    every component its committed files touch, generated and cached files included
    (`${CLAUDE_PLUGIN_ROOT}/docs/run-loop.md` § The per-phase round): an ordering note or a phase
    that expects a suite the phase touches to stay red until a later phase is a blocking finding.

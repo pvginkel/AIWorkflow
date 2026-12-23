@@ -52,9 +52,11 @@ completed elsewhere reads as completed here.
 The refactor check (`check_refactor`) asks `refactor_check.check` what in the
 repo and its spec repo owes a refactor, by the `[refactor]` table as the sync
 left it, and counts nothing itself. Under plan a finding fails it (exit 1),
-the fix `/dev:refactor`; under run it is one `warning:` line, since a planned
-slice runs as planned and the run fixes what is over the bars before it
-ends. A check that cannot count fails both profiles; no table, nothing.
+the fix `/dev:refactor`, or a plain commit where all it finds is one or two
+functions over the complexity bar (`refactor_fix`); under run it is one
+`warning:` line, since a planned slice runs as planned and the run fixes what
+is over the bars before it ends. A check that cannot count fails both
+profiles; no table, nothing.
 
 Three steps *act* rather than check. The sync pulls a clean base onto its own
 origin, which destroys nothing, while a repo with uncommitted work is refused,
@@ -847,16 +849,38 @@ def check_ready_to_plan(cfg: project_config.ProjectConfig | None,
              f"{slice_md}.")
 
 
+# The most functions over the complexity bar that a plain commit splits. A
+# slice of its own and its run cost more than cutting one or two functions.
+PLAIN_COMMIT_FUNCTIONS = 2
+
+
+def refactor_fix(findings: list[refactor_check.Finding]) -> str:
+    """The fix a refusal to plan names for `findings`: a plain commit where
+    they are at most PLAIN_COMMIT_FUNCTIONS functions over the complexity
+    bar and nothing else, `/dev:refactor`, the ad hoc run, for anything
+    more."""
+    if (len(findings) <= PLAIN_COMMIT_FUNCTIONS
+            and all(f.kind == refactor_check.FUNCTION_COMPLEXITY
+                    for f in findings)):
+        what = "the function" if len(findings) == 1 else "the two functions"
+        return (f"Split {what} in a plain commit with the repo's gate green "
+                "(`kc project lint` and `kc project test`), then plan the "
+                "slice again.")
+    return ("Run `/dev:refactor`, the ad hoc refactoring run that fixes "
+            "them, then plan the slice again.")
+
+
 def check_refactor(root: Path, planning: bool) -> None:
     """Act on what `refactor_check.check` finds in the repo and its spec
     repo, by the `[refactor]` table as the sync left it. Nothing here counts:
-    a new kind of finding comes in there and changes nothing here.
+    a new kind of finding comes in there and changes nothing here, its fix
+    `/dev:refactor`.
 
     Under plan a finding fails the check (exit 1). A run fixes what it
     grows; this is the catch-all for what grew outside one, and its fix is
-    `/dev:refactor`, the ad hoc run that fixes them. Under run (`planning`
-    false) it is one `warning:` line: a planned slice runs as planned, and
-    the run's own split step fixes what is over the bars before it ends.
+    `refactor_fix`'s. Under run (`planning` false) it is one `warning:` line:
+    a planned slice runs as planned, and the run's own split step fixes what
+    is over the bars before it ends.
     A check that cannot count — a glob git refuses, a spec repo that is not
     there, a config the sync broke, a qlty not on the PATH or that cannot run —
     fails under both, never a silent pass, with the check's own fix where
@@ -880,8 +904,7 @@ def check_refactor(root: Path, planning: bool) -> None:
              "while it does — a run fixes what it grows, and planning refuses "
              "what grew outside one:\n"
              + "\n".join(f"- {refactor_check.describe(f)}" for f in findings),
-             "Run `/dev:refactor`, the ad hoc refactoring run that fixes "
-             "them, then plan the slice again.")
+             refactor_fix(findings))
     counts: dict[str, int] = {}
     for finding in findings:
         noun = refactor_check.KINDS[finding.kind].noun.format(bar=finding.bar)
