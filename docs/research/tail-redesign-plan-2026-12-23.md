@@ -1593,7 +1593,7 @@ blocking finding of a review is fixed before the next build item starts.
   round, lets a code phase correct the test strategy because the doc phase runs after the test
   phase. Here the docs come before Acceptance, so that passage in `plan-template.md` and
   `/dev:onboard` is reworded to the new order.
-- [ ] **P1. PilotApp's half** (P-665, with P-662), on PilotApp's branch `tail-redesign`:
+- [x] **P1. PilotApp's half** (P-665, with P-662), on PilotApp's branch `tail-redesign`:
   - `.aiworkflowrc`: `[migrations]`, `take_origin`, and the `[delivery]` table for PilotApp and
     for PilotDeploy;
   - the follow command, over the fleet's `track_build.py`, with a red build's failing tests by
@@ -1609,6 +1609,72 @@ blocking finding of a review is fixed before the next build item starts.
   - the repo's public rule made a convention the slice review reads the diff under (§9, R9).
 
   It depends on W4 for the key names, and can start on the docs before.
+
+  **What was built.** The docs are `4e7f3b2e`. The commands, their tests, the contract and the docs in line
+  with them are `ef36cfae`, with merges of `main` before it (`55ef4853`) and after it (`c3569a3a`). PilotApp's
+  `docs/slice-delivery.md` is the page that describes them.
+
+  | `.aiworkflowrc`'s `[delivery]` | PilotApp | PilotDeploy | PilotProjects, AIWorkflow |
+  |---|---|---|---|
+  | `before`: `scripts/scan-credentials.py` | yes | yes | yes |
+  | `before`: `scripts/production-record.py` | yes | yes | |
+  | `push`: `scripts/push-delivery.py` | yes | yes | |
+  | `follow`: `scripts/follow-delivery.py` | yes | yes | |
+
+  - **The follow** maps `track_build.py`'s exits: 0 and 8 are delivered, 1 is a red build, 5, 6 and 7 a
+    failed rollout, and all else, a crash of either script included, could not tell. It passes a red build
+    over for a later green one that carries the commit: a rebuild, a "Build Now" or a later push's.
+    Over PilotDeploy it goes through the range commit by commit.
+  - **Build-Main's results needed no change**: `modernApp.testSuites` publishes both large suites' JUnit,
+    red or green. The list is written only where it is all that is red. There is none for a red stage that is
+    no suite, for a suite that reported no failed test, and where `AaC/PilotApp` is red too.
+  - **The wrapper** pushes `DEV_PUSH_COMMIT` and no later commit. It renders PilotDeploy's chart at that commit
+    and at the one `pilot-dev` last synced, and a push that leaves the pod alone is a plain one. It waits up
+    to 11 minutes for a roll under way, and pushes plainly to a stage with no pod, or a mend could not go out.
+  - **The scan** reads messages, paths and added lines, those a later commit removed too, for 19 patterns and
+    for the values of the environment's own secrets. A hit that is no secret gets an entry in the script's
+    `ACCEPTED`: a hold is always a stop, and without one a false hit could never be cleared.
+  - **The caps**: each command stands under a `timeout`, 15 minutes for a check, 110 for the push, 120 for the
+    follow.
+
+  **What the docs left open, settled.** `[delivery]` and `delivery/r<N>/` are as the docs guessed. `<recorded>`
+  is the file `production` in the check's own folder, and Acceptance compares with
+  `production-record.py --compare`. Architecture has no entry, since preflight refuses one without its clone,
+  so a slice that reaches a repo with none is delivered by hand and its session runs the scan. The image first
+  is an order and no longer a delivery by hand.
+
+  **Proven** on real builds and the live stage, which was only read:
+
+  - the follow on `e05ba827`, red in #340 and green in #341: 0, after the later build. On #342 and #336: 1, with
+    their failing tests, which the backend's verb then ran from that list. On #335, whose backend suite was
+    killed, and on #313, which ran out of its time: 1 and no list. On a `Skipped:` build and on a range of
+    PilotDeploy's: 0. Playwright's names on #335's one failure, the only one Jenkins still holds;
+  - the wrapper from a clone of PilotDeploy with a local bare origin: a plain push for a docs commit, the roll
+    check for a changed pod, which pushed the gated commit and not the one after it;
+  - whether a push rolls the pod, on four commits of PilotDeploy's, and on twelve by the same render against
+    the stage's ReplicaSets;
+  - the scan over the whole history of the four repos: what is left is a sample token in an article AIWorkflow
+    keeps and the account's name in a file PilotDeploy no longer has it in;
+  - every `before`, and PilotDeploy's `follow`, through `sh -c` with the driver's variables; the table in this
+    branch's `project_config.py`, and all three profiles of its `preflight.py`.
+
+  162 tests hold the four scripts. A `--build <n>` of the follow's reads one build of the past, for the review.
+
+  **Unproven until the release:** the wrapper round a PilotApp push and its build; a real roll seen by the
+  wrapper; the follow waiting on a build that still runs, and on a rollout that fails; a red sidecar, collector or
+  image stage, of which Jenkins holds none; the driver calling any of it.
+
+  **For the later items:**
+
+  - **G**: the plugin goes out first, in both homes, and PilotApp's branch after it. 0.10.187 refuses the
+    unknown `[delivery]`, so on the installed plugin every run, plan and triage of PilotApp would stop.
+  - **W4's fixes**, advisory 11, holds here for sure: PilotApp's collector and sidecar read neither test
+    variable, so a red build that does not come again here is always told as one whose tests could not run.
+  - **E2**: a `before` that cannot do its work holds the push as a hit does: `production-record.py` once the
+    cluster has not answered for 11 minutes, the scan where the test account's variables are not set.
+  - **The review**: calls of this item that no line here rules are PilotProjects' and AIWorkflow's entries, which
+    Pilot decided; the values of every secret in the environment in the scan, beside the test account's two;
+    the 11 minutes for a roll under way; and a later push's green build taken for a red one's.
 - [ ] **E1. The rehearsal's setup.** The branch's plugin installed in the dev cluster's shared
   home, by a `ref` on the marketplace as the 2026-10 redesign did it; Pebble's contract and its
   stub commands; a pilot-dev project for the rehearsal.
