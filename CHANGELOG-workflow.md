@@ -4,6 +4,19 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-23 — A planning with nothing to ask says what it cut and moved (v0.10.183, AIWF-339)
+
+A planning whose preparer has nothing to ask registers no document, and its last message was one line,
+so what the plan left out reached only `plan.md`'s readers. RecipeImportServerSpecs slice 006 left out
+three things and pulled three forward from slice 005, and Pilot found it by opening `plan.md` by hand.
+
+- **A `/dev:plan-slice` planning that registered no document in any turn closes its last message with
+  one paragraph.** It names what `## Not in scope` cuts and what the plan took from or gave to
+  another slice, each with its ground. Where there is neither, it is one sentence saying so.
+- **The line with the plan's path and its phases stays first, whole and on its own.** The paragraph
+  comes under it, after a blank line.
+- **Every other turn of a stage still ends on its one line.**
+
 ## 2026-12-23 — Planning asks for its environment's restart after a config change (v0.10.182, AIWF-331)
 
 `/dev:plan-slice`'s continuation pushed an environment change and said a restart was never the route,

@@ -314,7 +314,18 @@ At exit 0, in this order:
    either way: where the plan does not carry its ask, it flips to `Won't Do` with a comment
    quoting why — the ruling, or the premise the grounding found false — as the convention flips
    an absorbed task whose requirement planning rules out.
-6. End the turn, its last message the plan's path and its phases, counted.
+6. End the turn, its last message the plan's path and its phases, counted: one line, whole and on
+   its own.
+
+   **A planning that registered no document in any of its turns adds one paragraph**, so one whose
+   `asks/` holds none: nothing else shows Pilot what the plan left out, and Pilot checks it against
+   its plan notes. The paragraph stands under the line, after a blank one, and closes the message.
+   It names each thing `plan.md`'s `## Not in scope` cuts, and each part of a requirement the plan
+   took from another slice or gave to one, that slice by its number and what it builds; the
+   `Grounding:` lines of `## Requirements / rulings` hold those moves. Each comes with its ground
+   in a clause: the passage of the record or the operator's words that rule it. Read them off
+   `plan.md` as it stands now, and write under `/dev:writing`. Where the plan cut nothing and moved
+   nothing, the paragraph is one sentence saying so.
 
 ## The clarification
 
@@ -340,7 +351,8 @@ step it stood at again.
   ends, else where the stage stands with the path of each document the turn registered or
   printed (pilot.md § The turns). Nothing comes before it in that message: no retelling of a
   document, no summary of the work, no finding, no offer and no question — an ask is a document,
-  and a finding is the close-out's.
+  and a finding is the close-out's. The one paragraph that may follow it is
+  [the promotion](#the-promotion)'s, step 6.
 - **The loop outlives this session.** A later session meets the `plan.lock` refusal while the
   loop lives, and waits on it. `plan_loop.py stop <slice>` interrupts it as Ctrl-C would. A loop
   is dead only when `plan_log.txt` has gone quiet, never on `ps`, which sees only this pod.

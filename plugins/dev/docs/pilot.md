@@ -33,7 +33,9 @@ Its last message is one line saying where the stage stands — the documents it 
 or planned, delivered, done, halted, stopped — except a clarification's, which is the answers
 alone. That line is the whole message: it retells no document, sums up no work, reports no
 finding, and offers and asks nothing, since what the operator needs from a turn is in its
-documents.
+documents. A planning that ends with no document registered in any of its turns has none to hold
+what its plan cut or moved, so it adds one paragraph under that line, which stays whole and on its
+own ([plan-slice](../skills/plan-slice/SKILL.md) § The promotion).
 
 ## A turn's end is the run's end
 
@@ -191,7 +193,7 @@ session, in the operator's words, then every entry in order and the loop's figur
 phases, rounds, consults and durations; the plan's rounds and its durations. The session reads
 that itself, never through a sub-agent, and gives its own on the
 stdin of `debrief.py give <slice> --stage run|plan`. That keeps it as the file's `debrief` and
-hands the whole to Pilot. The turn's last message stays its one line.
+hands the whole to Pilot. None of it goes into the turn's last message (§ The turns).
 
 The hand-off is one `tools/call` of `pilot-work`'s `register_debrief` (PilotApp's `docs/mcp.md`)
 with the session's words and every entry as the file has it, less its `step`. It goes only where
