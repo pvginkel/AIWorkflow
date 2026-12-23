@@ -144,7 +144,8 @@ prompt of the role it binds, with what happens at the cap:
 - the test-agent's dispatch, where the project pushes, says that the driver checks every repo
   the slice committed to is on origin, nudges at most twice, and then stops the run; each push
   nudge says which it is;
-- the doc gate's fix round says which round it is of three;
+- the doc gate's fix round says which round it is of three, and carries the driver's measurement of
+  the red where that gate runs a selection;
 - the generation bar the completion consult and the test phase are given names the cap on
   follow-up generations.
 

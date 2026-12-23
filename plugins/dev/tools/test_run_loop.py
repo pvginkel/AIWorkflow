@@ -6703,9 +6703,10 @@ def test_the_sweep_fixers_commits_are_the_doc_diffs_and_none_taken_back():
         assert "test-fixer r2" not in prompt
 
 
-def test_the_doc_gate_and_the_wrap_ups_are_never_a_selection():
+def test_the_phase_gates_switch_never_has_the_doc_gate_or_the_wrap_ups_select():
     """In a repo whose phase gates select, on a phase's own green: every verb
-    runs, the test with no variable of the driver's."""
+    runs, the test with no variable of the driver's. The doc gate has a switch
+    of its own (AIWF-345)."""
     with tempfile.TemporaryDirectory() as tmp, plain_git():
         slice_dir, repo = make_slice(tmp, config=SELECTING_RC)
         sh(repo, "init", "-q", "-b", "main")
@@ -12548,16 +12549,17 @@ def suite_writes(rc_, files, mtime=None):
     return step
 
 
-def run_sweep(loop, repo, components=None):
+def run_sweep(loop, repo, components=None, head="abc123def4567"):
     """One gate sweep over `repo`, outside a run, with `components` as `kc
     project list` gives them (the suite's one component at the repo root
-    by default): the sweep record and what it announced."""
+    by default) and `head` as the commit it runs on: the sweep record and
+    what it announced."""
     loop.state.setdefault("history", [])
     out = io.StringIO()
     listed = components or {PROJECT: Path(repo)}
     with patched(run_loop, load_project_dirs=lambda cwd: dict(listed)), \
             contextlib.redirect_stdout(out):
-        sweep = loop._run_gate_sweep([repo], {str(repo): "abc123def4567"})
+        sweep = loop._run_gate_sweep([repo], {str(repo): head})
     return sweep, out.getvalue()
 
 
@@ -13510,22 +13512,21 @@ def test_a_sweep_takes_an_earlier_green_and_never_a_red():
 API = ('def get(x):\n    """Return x, doubled."""\n    return x * 2\n')
 
 
-def tail_repo(tmp, **kw):
+def tail_repo(tmp, config=None, files=None, loop=None, **kw):
     """A slice and its repo under real git, laid out as split_components
-    lists it, swept green once: (the loop, the repo)."""
-    slice_dir, repo = make_slice(tmp, **{k: v for k, v in kw.items()
-                                         if k == "config"})
+    lists it, `files` beside, swept once, green unless `kw`, the loop's own,
+    scripts another: (the loop, the repo)."""
+    slice_dir, repo = make_slice(tmp, config=config)
     for rel, text in (("frontend/App.tsx", "app\n"), ("backend/api.py", API),
                       ("backend/worker/job.py", "run = 1\n"),
-                      ("docs/page.md", "page\n")):
+                      ("docs/page.md", "page\n"), *(files or {}).items()):
         (repo / rel).parent.mkdir(parents=True, exist_ok=True)
         (repo / rel).write_text(text)
     sh(repo, "init", "-q", "-b", "main")
     sh(repo, "add", "-A")
     sh(repo, "commit", "-qm", "init")
-    r = SweepRunLoop(slice_dir, [], repo_root=repo,
-                     sweep_steps=kw.get("sweep_steps"))
-    run_sweep(r, repo, split_components(repo))
+    r = (loop or SweepRunLoop)(slice_dir, [], repo_root=repo, **kw)
+    run_sweep(r, repo, split_components(repo), sh(repo, "rev-parse", "HEAD"))
     return r, repo
 
 
@@ -13805,6 +13806,1008 @@ def test_a_sibling_gate_runs_only_the_components_the_wrap_up_changed():
                                            role="fixes-gate")[0]
             assert r.wrap_gate_calls == []
         assert sh(repo, "rev-parse", "--abbrev-ref", "HEAD") == "main"
+
+
+# -- a doc gate that runs a selection of the tests (AIWF-345) -------------------
+#
+# The doc gate's suites are the slowest step of the doc phase. A project that
+# turns `[doc_gate] selection` on has each `kc project test` the gate runs given
+# the paths changed since that suite last went green whole, and its own test
+# command selects; the project's CI is the next full run. A red over a selection
+# is measured before the doc-writer hears of it, as a phase gate's is.
+
+DOC_SELECTING_RC = rc() + "\n[doc_gate]\nselection = true\n"
+BOTH_SELECTING_RC = SELECTING_RC + "\n[doc_gate]\nselection = true\n"
+FRONT, BACK = (f"kc project test --project {c}" for c in ("frontend",
+                                                          "backend"))
+
+
+class DocSelectingLoop(SelectingLoop, RealGitLoop):
+    """SelectingLoop over real git whose doc gate is the driver's own: its
+    `kc project test` is `suites`' (component, "gate"), as a phase gate's is,
+    and its lint and build are green but for the ones `reds` names, as
+    `<component> <verb>`. `doc_runs` is every command it ran, in order: (that
+    name, what the seam was given beside the command and its log). The
+    measurement runs in the repo itself (`tree`) and in a worktree (`base`,
+    `whole base`); `checkouts` is, for each run there, the tree of its HEAD
+    and what git finds changed in it."""
+
+    _run_doc_gate = RunLoop._run_doc_gate
+
+    def __init__(self, slice_dir, script, reds=(), **kw):
+        super().__init__(slice_dir, script, **kw)
+        self.reds = set(reds)
+        self.doc_runs = []
+        self.checkouts = []
+
+    def _doc_gate_exec(self, argv, log_file, *given):
+        name = f"{argv[4]} {argv[2]}"
+        self.doc_runs.append((name, given))
+        if argv[2] != "test":
+            return 1 if name in self.reds else 0
+        return self._runs("tree", argv, self.repo_root, log_file,
+                          *(given or (None,)))
+
+    def _base_exec(self, argv, cwd, log_file, env=None):
+        if Path(cwd).resolve() == self.repo_root.resolve():
+            return self._runs("tree", argv, cwd, log_file, env)
+        self.checkouts.append((sh(cwd, "rev-parse", "HEAD^{tree}"),
+                               sh(cwd, "status", "--porcelain")))
+        return super()._base_exec(argv, cwd, log_file, env)
+
+
+def selecting_tail(tmp, config=DOC_SELECTING_RC, **kw):
+    """tail_repo over a DocSelectingLoop, swept: (the loop, the repo), what
+    the sweep ran forgotten."""
+    r, repo = tail_repo(tmp, config=config, loop=DocSelectingLoop, **kw)
+    r.selections.clear()
+    return r, repo
+
+
+def doc_state(r):
+    """The doc phase's record at its gate stage, in the loop's own state, so
+    that every save writes it."""
+    ds = r.state["doc_phase"] = {"gate_runs": 0, "nudges": 0,
+                                 "session": "sess-doc"}
+    return ds
+
+
+def in_the_split(r):
+    return patched(run_loop, load_project_dirs=split_components,
+                   WORKTREE_ROOT=r.worktree_root)
+
+
+def doc_gate(r, ds):
+    """One run of the doc gate: (green, the commands it ran)."""
+    before = len(r.doc_runs)
+    with in_the_split(r):
+        green, _ = r._run_doc_gate(ds)
+    return green, [name for name, _ in r.doc_runs[before:]]
+
+
+def doc_ladder(r, ds, fix=None):
+    """The gate stage up to its green, `fix` what the doc-writer's session
+    does on a nudge: the prompts it was nudged with."""
+    prompts = []
+
+    def nudge(prompt, cwd, session, label, role, **kw):
+        assert (session, role) == ("sess-doc", "doc-writer")
+        prompts.append(prompt)
+        if fix:
+            fix(r)
+
+    r._nudge = nudge
+    with in_the_split(r):
+        r._doc_gate_until_green(ds, DOCS)
+    return prompts
+
+
+def doc_nudge(r, text=None):
+    """The doc-writer's nudge for the red first gate run: with the
+    measurement `text`, or with none."""
+    return run_loop.DOC_GATE_NUDGE_PROMPT.format(
+        round=1, cap=run_loop.GATE_FIX_CAP, branch=DOCS,
+        gate_log=r.slice_dir / "doc_gate_r1.log",
+        measurement=("" if text is None else
+                     f"\nThe driver's measurement of the red: {text}\n"))
+
+
+def log_of(r):
+    return (r.slice_dir / "log.txt").read_text()
+
+
+def suite_greens(r):
+    """The suites' greens a later gate can take: [(component, run)]."""
+    return [(g["component"], g["run"]) for g in r.state["gate_greens"]
+            if g["verb"] == "test"]
+
+
+def worktrees_of(repo):
+    return [line for line in sh(repo, "worktree", "list",
+                                "--porcelain").splitlines()
+            if line.startswith("worktree ")]
+
+
+def test_a_doc_gate_that_selects_nothing_is_as_it_was():
+    """The switch unstated, stated false, and the phase gate's alone: the
+    seam is given the command and its log, nothing of a selection is written,
+    kept or said, a red goes to the writer unmeasured, and the green after it
+    is one of the suite."""
+    off = rc() + "\n[doc_gate]\nselection = false\n"
+    logs = []
+    for config in (rc(), off, SELECTING_RC):
+        with tempfile.TemporaryDirectory() as tmp, plain_git():
+            r, repo = selecting_tail(tmp, config, suites={
+                ("frontend", "gate"): [(1, [T_SORT]), (0, [])]})
+            edit(repo, "frontend/App.tsx", "app, fixed\n")
+            ds = doc_state(r)
+            prompts = doc_ladder(r, ds)
+            assert r.doc_runs == [("frontend lint", ()), ("frontend build", ()),
+                                  ("frontend test", ()), ("frontend test", ())]
+            assert prompts == [doc_nudge(r)]
+            assert prompts[0].endswith(
+                "\nThis is doc-gate fix round 1 of 3: a gate still red after "
+                "round\n3 stops the run.\n")
+            assert r.base_runs == [] == r.base_setups
+            assert ds == {"gate_runs": 2, "nudges": 1, "session": "sess-doc"}
+            assert ("frontend", "doc-gate r2") in suite_greens(r)
+            assert not any("selection" in h for h in r.state["history"])
+            assert not [p.name for p in r.slice_dir.glob("doc_*")
+                        if p.name not in ("doc_gate_r1.log",
+                                          "doc_gate_r2.log")]
+            log = log_of(r)
+            assert ("[doc-phase] gate #1 running (kc project lint + build + "
+                    "test, over what changed since each component's last "
+                    "green)\n") in log
+            assert (" — frontend lint, frontend build → GREEN; frontend test "
+                    "→ RED; not run, an earlier green standing: root lint, "
+                    "backend lint, worker lint, root build, backend build, "
+                    "worker build, root test (sweep r1)\n") in log
+            assert "a selection" not in log and "measured" not in log
+            logs.append(re.sub(r"\d+s|\S*/tmp\S*|\[?\d\d:\d\d:\d\d\]?", "",
+                               log))
+    assert len(set(logs)) == 1, "the three log the same lines"
+
+
+def test_a_doc_gate_gives_its_tests_the_paths_changed_since_the_sweep():
+    """Every path of the repo that differs from the tree the sweep went green
+    on, whoever's it is: an edit, a deletion, both ends of a rename, a page.
+    A suite none of whose files changed takes the sweep's green."""
+    for config in (DOC_SELECTING_RC, BOTH_SELECTING_RC):
+        with tempfile.TemporaryDirectory() as tmp, plain_git():
+            r, repo = selecting_tail(tmp, config,
+                                     files={"frontend/old.ts": "old\n"})
+            swept = sh(repo, "rev-parse", "HEAD^{tree}")
+            (repo / "frontend/old.ts").unlink()
+            edit(repo, "frontend/App.tsx", "app, fixed\n")
+            (repo / "backend/api.py").rename(repo / "backend/caf\u00e9 api.py")
+            edit(repo, "docs/page.md", "page, edited\n")
+            ds = doc_state(r)
+            green, calls = doc_gate(r, ds)
+            assert green and calls == verbs("root", "frontend", "backend")[:6] \
+                + ["frontend test", "backend test"]
+            paths = ["backend/api.py", "backend/caf\u00e9 api.py",
+                     "docs/page.md", "frontend/App.tsx", "frontend/old.ts"]
+            assert r.selections == [(c, "gate", (paths, []))
+                                    for c in ("frontend", "backend")]
+            # beside the gate's log, by its component; no writer named a test
+            out = r.slice_dir / "doc_gate_r1"
+            envs = {c: {"DEV_FAILED_TESTS": f"{out}_{c}_failed-tests.txt",
+                        "DEV_CHANGED_FILES": f"{out}_{c}_changed-files.txt",
+                        "DEV_NAMED_TESTS": f"{out}_named-tests.txt"}
+                    for c in ("frontend", "backend")}
+            assert [given for _, given in r.doc_runs] == [()] * 6 + [
+                (envs["frontend"],), (envs["backend"],)]
+            named = Path(f"{out}_named-tests.txt")
+            assert named.is_file() and named.read_text() == ""
+            by = {cmd: {"changed": envs[c]["DEV_CHANGED_FILES"],
+                        "named": str(named), "paths": 5, "since": "sweep r1",
+                        "tree": swept}
+                  for cmd, c in ((FRONT, "frontend"), (BACK, "backend"))}
+            row = r.state["history"][-1]
+            assert row["selection"] == {"repo": str(repo.resolve()),
+                                        "cmds": [FRONT, BACK], "by": by}
+            assert row["reused"]["kc project test --project worker"] \
+                == "sweep r1"
+            assert load_state(r.slice_dir)["doc_phase"]["gate_selection"] == by
+            log = log_of(r)
+            assert ("over what changed since each component's last green, its "
+                    "tests a selection)\n") in log
+            assert (" — root lint, frontend lint, backend lint, root build, "
+                    "frontend build, backend build, frontend test (a "
+                    "selection, by 5 path(s) changed since sweep r1), backend "
+                    "test (a selection, by 5 path(s) changed since sweep r1) "
+                    "→ GREEN; not run, an earlier green standing: worker lint, "
+                    "worker build, root test, worker test (sweep r1)\n") in log
+            assert (f"$ {FRONT}\n→ a selection, by "
+                    f"{envs['frontend']['DEV_CHANGED_FILES']} and {named}\n") \
+                in Path(f"{out}.log").read_text()
+
+
+def test_a_selected_green_stands_for_the_same_tree_alone():
+    """It is no green of the suite: the gate's own next run on that very tree
+    takes it, a further commit has the suite run over everything since the
+    sweep, and a sweep runs it whole."""
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        r, repo = selecting_tail(tmp)
+        edit(repo, "frontend/App.tsx", "app, fixed\n")
+        tree = sh(repo, "rev-parse", "HEAD^{tree}")
+        ds = doc_state(r)
+        assert doc_gate(r, ds) == (True, verbs("frontend"))
+        assert set(suite_greens(r)) == {(c, "sweep r1") for c in (
+            "root", "frontend", "backend", "worker")}
+        assert ("frontend", "lint", "doc-gate r1") in [
+            (g["component"], g["verb"], g["run"])
+            for g in r.state["gate_greens"]]
+        assert ds["selected_greens"] == {FRONT: {
+            "tree": tree, "outcome": "green", "run": "doc-gate r1",
+            "log": str(r.slice_dir / "doc_gate_r1.log")}}
+
+        assert doc_gate(r, ds) == (True, [])
+        row = r.state["history"][-1]
+        assert row["reused"][FRONT] == "doc-gate r1"
+        assert row["outcome"] == "green" and "selection" not in row
+        assert log_of(r).splitlines()[-1].endswith(
+            "frontend lint, frontend build (doc-gate r1); "
+            "frontend test (doc-gate r1, a selection)")
+        assert (f"$ {FRONT} → not run: GREEN in doc-gate r1, over a selection, "
+                "on the same tree (its output: ") \
+            in (r.slice_dir / "doc_gate_r2.log").read_text()
+
+        edit(repo, "backend/api.py", API.replace("x * 2", "x + x"))
+        r.selections.clear()
+        green, calls = doc_gate(r, ds)
+        assert green and calls == ["backend lint", "backend build",
+                                   "frontend test", "backend test"]
+        paths = ["backend/api.py", "frontend/App.tsx"]
+        assert r.selections == [(c, "gate", (paths, []))
+                                for c in ("frontend", "backend")]
+        assert r.state["history"][-1]["selection"]["by"][FRONT]["since"] \
+            == "sweep r1"
+
+        r.selections.clear()
+        sweep, _ = run_sweep(r, repo, split_components(repo),
+                             sh(repo, "rev-parse", "HEAD"))
+        assert sweep["outcome"] == "green"
+        assert r.selections == [(c, "sweep", None) for c in (
+            "root", "frontend", "backend", "worker")]
+        assert doc_gate(r, ds) == (True, [])
+        assert r.state["history"][-1]["reused"][FRONT] == "sweep r2"
+        assert "frontend test (doc-gate" not in log_of(r).splitlines()[-1]
+
+
+def test_a_suite_with_no_full_green_since_the_sweep_runs_whole():
+    """The sweep left it red, or it ran nothing there: whole, with its list
+    of failing tests alone, saying why; and that green, one of the suite, is
+    what its next selection is taken from, while a suite the sweep had green
+    is held against the sweep still."""
+    why = "no full green of it since the last sweep"
+    for swept in ({("frontend", "sweep"): [(1, None)],
+                   ("frontend", "sweep again"): [(1, None)]},
+                  {("frontend", "sweep"): [(3, None)]}):
+        with tempfile.TemporaryDirectory() as tmp, plain_git():
+            r, repo = selecting_tail(tmp, suites=swept)
+            edit(repo, "frontend/App.tsx", "app, fixed\n")
+            ds = doc_state(r)
+            assert doc_gate(r, ds) == (True, verbs("frontend"))
+            assert r.selections == [("frontend", "gate", None)]
+            out = r.slice_dir / "doc_gate_r1"
+            assert r.doc_runs[-1] == ("frontend test", ({
+                "DEV_FAILED_TESTS": f"{out}_frontend_failed-tests.txt"},))
+            assert f", frontend test (whole: {why}) → GREEN" in log_of(r)
+            assert (f"$ {FRONT}\n→ the whole suite: {why}\n") \
+                in Path(f"{out}.log").read_text()
+            assert "selection" not in r.state["history"][-1]
+            assert ds["selected_greens"] == {} == ds["gate_selection"]
+            assert ("frontend", "doc-gate r1") in suite_greens(r)
+
+            edit(repo, "frontend/Page.tsx", "page\n")
+            edit(repo, "backend/api.py", API.replace("x * 2", "x + x"))
+            r.selections.clear()
+            assert doc_gate(r, ds)[0]
+            assert r.selections == [
+                ("frontend", "gate", (["backend/api.py", "frontend/Page.tsx"],
+                                      [])),
+                ("backend", "gate", (["backend/api.py", "frontend/App.tsx",
+                                      "frontend/Page.tsx"], []))]
+            assert ("frontend test (a selection, by 2 path(s) changed since "
+                    "doc-gate r1), backend test (a selection, by 3 path(s) "
+                    "changed since sweep r1) → GREEN") in log_of(r)
+
+
+def test_a_repo_no_sweep_took_in_runs_every_suite_whole():
+    """And goes on doing so: no gate's own green says what another
+    component's change did to a suite (`_since_sweep`)."""
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        r, repo = selecting_tail(tmp)
+        r.state.pop("gate_sweep")
+        ds = doc_state(r)
+        for n, text in ((1, "app, fixed\n"), (2, "app, fixed again\n")):
+            edit(repo, "frontend/App.tsx", text)
+            r.selections.clear()
+            assert doc_gate(r, ds) == (True, EVERY)
+            assert r.selections == [(c, "gate", None) for c in (
+                "root", "frontend", "backend", "worker")]
+            assert ("frontend", f"doc-gate r{n}") in suite_greens(r)
+            assert ds["selected_greens"] == {}
+
+
+def test_what_a_selection_cannot_be_read_of_runs_the_suite_whole():
+    """A tree git cannot hash or no longer has, and a red run's paths that are
+    gone. A name that is no UTF-8 is listed as git has it."""
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        r, repo = selecting_tail(tmp)
+        log_path = r.slice_dir / "x.log"
+        odd = b"frontend/\xff.ts"
+        edit(repo, os.fsdecode(odd), "odd\n")
+        tree = sh(repo, "rev-parse", "HEAD^{tree}")
+        assert r._doc_selection("frontend", None, log_path) == (
+            None, "git could not read the tree")
+        selection, why = r._doc_selection("frontend", tree, log_path)
+        assert why == "" and selection["paths"] == 1
+        assert Path(selection["changed"]).read_bytes() == odd + b"\n"
+        # joined to a red run's, each path once
+        red = {"changed": str(Path(tmp) / "red.txt")}
+        Path(red["changed"]).write_bytes(odd + b"\nbackend/api.py\n")
+        joined, _ = r._doc_selection("frontend", tree, log_path, red)
+        assert joined["paths"] == 2
+        assert Path(joined["changed"]).read_bytes() \
+            == b"backend/api.py\n" + odd + b"\n"
+        Path(red["changed"]).unlink()
+        selection, why = r._doc_selection("frontend", tree, log_path, red)
+        assert selection is None
+        assert why.startswith("the red run's paths could not be read: ")
+        # through the gate: a green on a tree git no longer has
+        for g in r.state["gate_greens"]:
+            g["tree"] = "0" * 40
+        r.state["gate_sweep"]["trees"] = {str(repo.resolve()): "0" * 40}
+        assert doc_gate(r, doc_state(r)) == (True, EVERY)
+        assert ("frontend test (whole: git could not compare it with sweep "
+                "r1's: `git diff-tree ") in log_of(r)
+        assert ("frontend", "doc-gate r1") in suite_greens(r)
+
+
+def test_the_doc_gates_switch_is_its_own_and_the_phase_gates_apart():
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / ".aiworkflowrc"
+        for text, phase, doc in (
+                (rc(), False, False), (SELECTING_RC, True, False),
+                (DOC_SELECTING_RC, False, True),
+                (BOTH_SELECTING_RC, True, True), (None, False, False),
+                (DOC_SELECTING_RC + "what = 1\n", False, False)):
+            path.unlink(missing_ok=True)
+            if text is not None:
+                path.write_text(text)
+            assert RunLoop._gate_selects(Path(tmp)) is phase, text
+            assert RunLoop._doc_gate_selects(Path(tmp)) is doc, text
+    # the phase gate and the sweep of a repo whose doc gate alone selects: a
+    # writer's named tests go nowhere, and a sweep's red is no selection's
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, r, code = selecting_run(
+            tmp, [names_tests(T_SORT), *RED_TAIL], config=DOC_SELECTING_RC,
+            suites={(PROJECT, "sweep"): [(1, None)]}, tree=None)
+        assert code == 0 and not r.script
+        assert [s[1:] for s in r.selections] == [
+            ("gate", None), ("sweep", None), ("sweep again", None)]
+        state = load_state(slice_dir)
+        assert "selection_reds" not in state
+        assert "gate_selection" not in state["phases"]["1"]
+        writer = next(p for role, p in r.prompts if role == "code-writer")
+        assert run_loop.SELECTION_HINT not in writer
+
+
+def test_no_gate_but_the_primary_repos_doc_gate_selects():
+    """The wrap-up's gate in another repo, with the switch on in that repo's
+    own file, and a sweep: the suites whole."""
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        r, repo = selecting_tail(tmp, BOTH_SELECTING_RC)
+        assert {tuple(env) for *_, env in r.swept_envs} == {
+            (run_loop.FAILED_TESTS_ENV,)}
+        # `repo` stands for a sibling: the primary is elsewhere
+        r.repo_root = Path(tmp) / "primary"
+        r._wrap_up_gate_exec = types.MethodType(RunLoop._wrap_up_gate_exec, r)
+        sh(repo, "checkout", "-q", "-b", WRAP)
+        edit(repo, "backend/api.py", API.replace("x * 2", "x + x"))
+        sh(repo, "checkout", "-q", "main")
+        r.kc_envs.clear()
+        with in_the_split(r):
+            assert r._wrap_up_sibling_gate(repo, WRAP, "main")[0]
+        assert r.kc_envs == [(component_argv("backend"), None)]
+        assert r.selections == [("backend", "gate", None)]
+        assert ("backend", "wrap-up-gate r1") in suite_greens(r)
+        assert not list(r.slice_dir.rglob("*_changed-files.txt"))
+
+
+def wrap_up_branches(repo):
+    """The doc branch, one commit to the frontend on it, and the wrap-up's
+    cut from it, one to the backend; the tree is on the doc branch."""
+    sh(repo, "checkout", "-q", "-b", DOCS)
+    edit(repo, "frontend/App.tsx", "app, the doc phase's\n")
+    sh(repo, "checkout", "-q", "-b", WRAP)
+    edit(repo, "backend/api.py", API.replace("x * 2", "x + x"))
+    sh(repo, "checkout", "-q", DOCS)
+
+
+OF_DOCS = ["frontend/App.tsx"]
+OF_BOTH = ["backend/api.py", "frontend/App.tsx"]
+
+
+def wrap_up_gated(r, ds):
+    """The primary's gate of a wrap-up red with its commits: why it was left
+    out, and the run without them."""
+    try:
+        with in_the_split(r):
+            r._wrap_up_primary_gate(ds, WRAP, {"expected": DOCS})
+    except run_loop.WrapUpLeftOut as e:
+        return e.reason, e.without
+    raise AssertionError("the wrap-up was not left out")
+
+
+def test_the_run_without_the_wrap_ups_commits_selects_by_the_paths_of_both():
+    """Its green has to say that the tests that were red with them are green
+    without them, so it runs them all: over its own tree's paths and the red
+    run's, though an earlier selection was green on that very tree."""
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        r, repo = selecting_tail(tmp, suites={("frontend", "gate"): [
+            (0, []), (1, [T_SORT]), (1, [T_SORT]), (0, [])]})
+        wrap_up_branches(repo)
+        ds = doc_state(r)
+        assert doc_gate(r, ds) == (True, verbs("frontend"))
+        assert ds["selected_greens"][FRONT]["run"] == "doc-gate r1"
+        reason, without = wrap_up_gated(r, ds)
+        assert reason.startswith("the doc gate is red with its commits on two "
+                                 "runs and green without them")
+        assert without == {"head": sh(repo, "rev-parse", DOCS), "green": True,
+                           "log": str(r.slice_dir / "doc_gate_r4.log")}
+        assert r.selections == [
+            ("frontend", "gate", (paths, []))
+            for paths in (OF_DOCS, OF_BOTH, OF_BOTH, OF_BOTH)]
+        # the red is the wrap-up's here, and nothing of it is measured
+        assert r.base_runs == [] and "measurements" not in ds
+        # one red with its commits and then green: no run without them
+        r.suites[("frontend", "gate")] = [(1, [T_SORT]), (0, [])]
+        ds["selected_greens"].clear()
+        with in_the_split(r):
+            landed = r._wrap_up_primary_gate(ds, WRAP, {"expected": DOCS})
+        assert landed["green"] is True
+        assert landed["head"] == sh(repo, "rev-parse", WRAP)
+
+
+def test_a_red_with_and_without_the_wrap_up_is_measured_over_the_paths_it_ran():
+    """The gate stage takes the run without the wrap-up's commits as its
+    first, red over the paths of both. Its second run answers for the first
+    only over the same selection: over the doc branch's own paths it could
+    leave out the very test that was red, and go green on that."""
+    for names in (None, [T_SORT]):
+        with tempfile.TemporaryDirectory() as tmp, plain_git():
+            red = (1, names)
+            r, repo = selecting_tail(tmp, suites=one_suite(
+                [red, red, red, (0, [])], component="frontend",
+                tree=[red], base=[red], whole_base=[red]))
+            close_out.init_report(r.slice_dir)
+            wrap_up_branches(repo)
+            ds = doc_state(r)
+            _, without = wrap_up_gated(r, ds)
+            assert without["green"] is False
+            ds["gate_last"] = without
+            assert doc_ladder(r, ds) == []
+            [m] = ds["measurements"]
+            assert m["older"] is True and m["regate"] == "green"
+            assert m["logs"]["gate"] == without["log"]
+            gates = [s for s in r.selections if s[1] == "gate"]
+            assert gates == [("frontend", "gate", (OF_BOTH, []))] * 4
+
+
+def test_the_gate_after_a_fix_covers_the_paths_it_was_red_over():
+    """A fix that takes a change back drops its path from what changed since
+    the full green, and by the rest alone the red test could be left out."""
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        r, repo = selecting_tail(tmp, suites=one_suite(
+            [(1, [T_SORT]), (0, [])], component="frontend",
+            tree=[(1, [T_SORT])], base=[(0, [])]))
+        edit(repo, "frontend/App.tsx", "app, fixed\n")
+        edit(repo, "backend/api.py", API.replace("x * 2", "x + x"))
+        ds = doc_state(r)
+        prompts = doc_ladder(
+            r, ds, fix=lambda r: edit(repo, "backend/api.py", API))
+        assert len(prompts) == 1 and ds["measurements"][0]["older"] is False
+        both = ["backend/api.py", "frontend/App.tsx"]
+        assert [s for s in r.selections if s[1] == "gate"] == [
+            ("frontend", "gate", (both, []))] * 2
+        # with no red behind it, a gate goes by its own paths again
+        edit(repo, "frontend/App.tsx", "app, fixed twice\n")
+        assert doc_gate(r, ds)[0]
+        assert r.selections[-1] == (
+            "frontend", "gate", (["frontend/App.tsx"], []))
+
+
+def test_a_doc_gate_stopped_by_a_timeout_keeps_its_selected_greens():
+    """In the wrap-up a timeout is a red (AIWF-176): the run again on the
+    same tree is of the suite that timed out and what it never reached."""
+    def late():
+        raise subprocess.TimeoutExpired(["kc"], run_loop.GATE_TIMEOUT)
+
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        r, repo = selecting_tail(tmp, suites={("backend", "gate"): [late]})
+        edit(repo, "frontend/App.tsx", "app, fixed\n")
+        edit(repo, "backend/api.py", API.replace("x * 2", "x + x"))
+        ds = doc_state(r)
+        with in_the_split(r):
+            green, log_path, timed_out = r._wrap_up_doc_gate(ds)
+        assert (green, timed_out) == (False, True)
+        assert log_path == r.slice_dir / "doc_gate_r1.log"
+        assert list(ds["selected_greens"]) == [FRONT]
+        assert set(suite_greens(r)) == {(c, "sweep r1") for c in (
+            "root", "frontend", "backend", "worker")}
+        assert ("backend", "build", "doc-gate r1") in [
+            (g["component"], g["verb"], g["run"])
+            for g in r.state["gate_greens"]]
+        # what it selected by is on record, for the run without its commits
+        assert list(ds["gate_selection"]) == [FRONT, BACK]
+        assert "gate_red" not in ds
+        assert doc_gate(r, ds) == (True, ["backend test"])
+
+
+def test_the_fixes_passes_doc_gate_selects():
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        def plant(w):
+            ruled_fix(w.slice_dir, "the page reads wrong")
+            commit_file(w.repo, ".aiworkflowrc", DOC_SELECTING_RC, "selects")
+            sh(w.repo, "push", "-q")
+            # the run's last sweep, green on the tree the pass starts from
+            tree, repo = sh(w.repo, "rev-parse", "HEAD^{tree}"), str(w.repo)
+            state = load_state(w.slice_dir)
+            state.update(sweep_runs=1, gate_sweep={
+                "run": 1, "commits": {repo: sh(w.repo, "rev-parse", "HEAD")},
+                "outcome": "green", "green": True, "trees": {repo: tree},
+                "results": []}, gate_greens=[
+                {"repo": repo, "component": PROJECT, "verb": verb,
+                 "tree": tree, "outcome": "green", "run": "sweep r1",
+                 "log": "x.log", "sweep": 1} for verb in run_loop.SWEEP_VERBS])
+            (w.slice_dir / "state.json").write_text(json.dumps(state))
+
+        w = fixes_world(tmp, plant=plant)
+        given = []
+
+        class Loop(FixesLoop):
+            _run_doc_gate = RunLoop._run_doc_gate
+
+            def _doc_gate_exec(self, argv, log_file, *env):
+                given.append((argv[2], *env))
+                return 0
+
+        r = Loop(w.slice_dir, [], repo_root=w.repo,
+                 wrap_ups=[(FIXES_DONE, fix_in(w.repo, "B1"))])
+        assert fixes_to_exit(r) == 0
+        out = w.slice_dir / "fixes_doc_gate_r1"
+        changed = Path(f"{out}_{PROJECT}_changed-files.txt")
+        assert given == [("lint",), ("build",), ("test", {
+            "DEV_FAILED_TESTS": f"{out}_{PROJECT}_failed-tests.txt",
+            "DEV_CHANGED_FILES": str(changed),
+            "DEV_NAMED_TESTS": f"{out}_named-tests.txt"})]
+        assert changed.read_text() == "a.txt\n"
+        state = load_state(w.slice_dir)
+        [row] = [h for h in state["history"] if h["role"] == "fixes-doc-gate"]
+        assert row["outcome"] == "green"
+        assert row["selection"]["by"][APP_TEST]["since"] == "sweep r1"
+        assert state["fixes"]["selected_greens"][APP_TEST]["run"] \
+            == "fixes-doc-gate r1"
+        assert (f"[fixes] gate #1 → GREEN (0s) — {PROJECT} lint, {PROJECT} "
+                f"build, {PROJECT} test (a selection, by 1 path(s) changed "
+                "since sweep r1) → GREEN\n") in log_of(r)
+        assert sh(w.repo, "log", "-1", "--format=%s", "main") \
+            == "B1: the ruled change"
+
+
+def committing(rel, text):
+    """A step's effect: the session commits `text` as `rel`."""
+    return lambda loop: edit(loop.repo_root, rel, text)
+
+
+def test_a_doc_gates_red_older_than_the_commits_is_an_entry_and_no_nudge():
+    """A whole run over real git: the doc gate's failing test is red alone on
+    the tree and on the sweep's, its second run is green, and the doc branch
+    lands, the red a card request in the close-out."""
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        slice_dir, repo = make_slice(tmp, config=BOTH_SELECTING_RC.replace(
+            rc(), rc(push=False)))
+        shutil.rmtree(Path(tmp) / "specs" / ".git")
+        for where in (Path(tmp) / "specs", repo):
+            sh(where, "init", "-q", "-b", "main")
+            sh(where, "add", "-A")
+            sh(where, "commit", "-qm", "init")
+        r = DocSelectingLoop(
+            slice_dir, [(*V["exec_done"], committing("app.py", "app = 1\n")),
+                        V["review_signoff"], V["consult_complete"],
+                        V["test_clean"],
+                        (*V["doc_done"], committing("app.py", "app = 2\n"))],
+            repo_root=repo, suites=one_suite(
+                [(0, []), (1, [T_OLD]), (0, [])], tree=[(1, [T_OLD])],
+                base=[(1, [T_OLD])]))
+        nudges = []
+        r._nudge = lambda *a, **kw: nudges.append(a)
+        assert run_to_exit(r) == 0 and not r.script
+        assert nudges == []
+        given = (["app.py"], [])
+        assert r.selections == [
+            (PROJECT, "gate", given), (PROJECT, "sweep", None),
+            (PROJECT, "gate", given), (PROJECT, "tree", None),
+            (PROJECT, "base", None), (PROJECT, "gate", given)]
+        state = load_state(slice_dir)
+        ds = state["doc_phase"]
+        assert (ds["stage"], ds["nudges"], ds["gate_runs"]) == ("done", 0, 2)
+        # landed
+        assert sh(repo, "show", "main:app.py") == "app = 2"
+        assert not sh(repo, "branch", "--list", DOCS)
+        assert len(worktrees_of(repo)) == 1
+        [m] = ds["measurements"]
+        swept = state["gate_sweep"]["commits"][str(repo)]
+        logs = {"gate": str(slice_dir / "doc_gate_r1.log"),
+                "rerun_tree": str(slice_dir / "doc_measure_r1_rerun_tree.log"),
+                "rerun_base": str(slice_dir / "doc_measure_r1_rerun_base.log"),
+                "regate": str(slice_dir / "doc_gate_r2.log")}
+        text = m.pop("text")
+        assert m == {
+            "round": 1, "red": APP_TEST, "since": "sweep r1",
+            "base_sha": swept, "tests": [
+                {"test": T_OLD, "tree": "red", "base": "red",
+                 "placed": "older"}],
+            "list": str(slice_dir / f"doc_gate_r1_{PROJECT}_failed-tests.txt"),
+            "regate": "green", "base": None, "passed": True, "logs": logs,
+            "copied": [], "older": True}
+        assert (f"`{T_OLD}` red there too: older than those commits. The gate "
+                "ran again and came to GREEN.") in text
+        # no selection's green, and nothing the measurement ran, is recorded
+        assert {run for _, run in suite_greens(r)} == {"sweep r1"}
+        entry, route = flake_entry(slice_dir)
+        assert route == "card:author" and entry["kind"] == "defect"
+        assert entry["headline"] == (
+            f"repo/{PROJECT}'s tests went red on the doc gate and on the tree "
+            "of their last full green alike, and green on the gate's second "
+            "run")
+        shown = flat(entries_in_full(slice_dir))
+        assert (f"The doc gate went red on `{APP_TEST}` in repo. Its failing "
+                f"test was `{T_OLD}`, run alone there: red on {swept}, the "
+                "tree sweep r1 had the whole suite green on, so the red is "
+                "older than the commits the gate was on.") in shown
+        assert "No fix round ran, and the landing went on." in shown
+        for what, log in (("the gate's run", logs["gate"]),
+                          ("its second run", logs["regate"]),
+                          ("the run on the last green tree",
+                           logs["rerun_base"])):
+            assert f"{what}: {log}" in shown
+        assert f"card: make the tests of repo/{PROJECT} deterministic" in shown
+
+
+def test_a_doc_gates_red_the_commits_brought_goes_to_the_writer_measured():
+    """Red alone on the tree and green on the last green tree is the
+    commits', and red in neither is red beside the gate's other tests: both
+    are the writer's, told which, with no second gate before the nudge."""
+    for tree, base, placed, said in (
+            ([T_SORT], [], "phase",
+             f"`{T_SORT}` red on the tree and green there: the red of the "
+             "commits since (a test they added has no run there to compare, "
+             "and is theirs by that alone)"),
+            ([], [], "suite_only",
+             f"`{T_SORT}` red in neither: red only beside the gate's other "
+             "tests, which a pass alone does not make green")):
+        with tempfile.TemporaryDirectory() as tmp, plain_git():
+            r, repo = selecting_tail(tmp, suites=one_suite(
+                [(1, [T_SORT])], component="frontend",
+                tree=[(int(bool(tree)), tree)], base=[(0, base)]))
+            edit(repo, "frontend/App.tsx", "app, fixed\n")
+            ds = doc_state(r)
+            prompts = doc_ladder(r, ds, fix=committing(
+                "frontend/App.tsx", "app, fixed right\n"))
+            given = (["frontend/App.tsx"], [])
+            assert r.selections == [
+                ("frontend", "gate", given), ("frontend", "tree", None),
+                ("frontend", "base", None), ("frontend", "gate", given)]
+            [m] = ds["measurements"]
+            assert [t["placed"] for t in m["tests"]] == [placed]
+            assert (m["older"], m["passed"], m["regate"], m["base"]) == (
+                False, False, None, None)
+            assert (ds["nudges"], ds["gate_runs"]) == (1, 2)
+            assert prompts == [doc_nudge(r, m["text"])]
+            out = r.slice_dir / "doc_gate_r1"
+            assert m["text"] == (
+                f"`{FRONT}` went red on 1 test, which the driver ran again "
+                f"alone on the tree and on {m['base_sha'][:12]}, the tree of "
+                f"its last full green (sweep r1): {said}. Its test command "
+                "runs a selection of the project's tests, with "
+                f"DEV_CHANGED_FILES={out}_frontend_changed-files.txt and "
+                f"DEV_NAMED_TESTS={out}_named-tests.txt set. With "
+                f"DEV_RERUN_TESTS={out}_frontend_failed-tests.txt set in place "
+                "of those two, it runs the failing tests alone. Their output: "
+                f"the gate's in {out}.log, the failing tests' alone on the "
+                f"tree in {r.slice_dir}/doc_measure_r1_rerun_tree.log, theirs "
+                f"on the last green tree in {r.slice_dir}/"
+                "doc_measure_r1_rerun_base.log.")
+            assert f"[doc-phase] measured: {m['text']}\n" in log_of(r)
+            assert not (r.slice_dir / "close-out.json").exists()
+
+
+def test_an_older_red_beside_another_or_red_again_is_the_writers():
+    """One test of the commits' among older ones, and every test older while
+    the gate's second run is red: a nudge, and no entry."""
+    # a second gate run is owed only where every test is older
+    for suites, placed, regate in (
+            (one_suite([(1, [T_OLD, T_SORT])], component="frontend",
+                       tree=[(1, [T_OLD, T_SORT])], base=[(1, [T_OLD])]),
+             ["older", "phase"], None),
+            (one_suite([(1, [T_OLD]), (1, [T_OLD])], component="frontend",
+                       tree=[(1, [T_OLD])], base=[(1, [T_OLD])]),
+             ["older"], "red")):
+        with tempfile.TemporaryDirectory() as tmp, plain_git():
+            r, repo = selecting_tail(tmp, suites=suites)
+            close_out.init_report(r.slice_dir)
+            edit(repo, "frontend/App.tsx", "app, fixed\n")
+            ds = doc_state(r)
+            prompts = doc_ladder(r, ds)
+            [m] = ds["measurements"]
+            assert [t["placed"] for t in m["tests"]] == placed
+            assert (m["older"], m["regate"]) == (False, regate)
+            assert prompts == [doc_nudge(r, m["text"])]
+            assert ("The gate ran again and came to RED." in m["text"]) \
+                is (regate == "red")
+            assert entries_in_full(r.slice_dir) == ""
+    # the same red older twice: the entry is there once
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        r, repo = selecting_tail(tmp, suites=one_suite(
+            [(1, [T_OLD]), (0, [])] * 2, component="frontend",
+            tree=[(1, [T_OLD])] * 2, base=[(1, [T_OLD])] * 2))
+        close_out.init_report(r.slice_dir)
+        ds = doc_state(r)
+        for text in ("app, fixed\n", "app, fixed again\n"):
+            edit(repo, "frontend/App.tsx", text)
+            assert doc_ladder(r, ds) == []
+        assert [m["round"] for m in ds["measurements"]] == [1, 2]
+        flake_entry(r.slice_dir)
+        assert ("[doc-phase] the close-out report already says repo/frontend's "
+                "red is older than the commits — no second entry\n") \
+            in log_of(r)
+
+
+def test_a_doc_gates_red_with_no_list_is_measured_by_its_selection_again():
+    """No list of the failing tests, or an empty one: the gate itself runs
+    again on the tree, taking the greens it had, and the selection runs on
+    the last green tree by the red gate's own two files. Red there and green
+    on the tree is older; else it is the writer's, and its text says what the
+    run there came to."""
+    for names, why in ((None, "the gate's run left no DEV_FAILED_TESTS list"),
+                       ([], "the gate's run went red with an empty "
+                            "DEV_FAILED_TESTS list")):
+        for base, setup, said in (
+                ((1, None), 0, "RED on {there}. The red is older than the "
+                               "commits since."),
+                ((0, None), 0, "GREEN on {there}. The red is the commits' "
+                               "since."),
+                (None, 1, "not run on {there}. Nothing there weighs it: take "
+                          "it as the commits' since.")):
+            with tempfile.TemporaryDirectory() as tmp, plain_git():
+                r, repo = selecting_tail(
+                    tmp, base_setup_rcs=[setup], suites=one_suite(
+                        [(1, names), (0, None)], component="backend",
+                        whole_base=[base] if base else []))
+                close_out.init_report(r.slice_dir)
+                edit(repo, "frontend/App.tsx", "app, fixed\n")
+                edit(repo, "backend/api.py", API.replace("x * 2", "x + x"))
+                ds = doc_state(r)
+                prompts = doc_ladder(r, ds)
+                given = (OF_BOTH, [])
+                assert r.selections == [
+                    ("frontend", "gate", given), ("backend", "gate", given),
+                    ("backend", "gate", given),
+                    *([("backend", "whole base", given)] if base else [])]
+                if base:
+                    _, env = r.kc_envs[-1]
+                    out = r.slice_dir / "doc_gate_r1"
+                    assert (env["DEV_CHANGED_FILES"], env["DEV_NAMED_TESTS"]) \
+                        == (f"{out}_backend_changed-files.txt",
+                            f"{out}_named-tests.txt")
+                [m] = ds["measurements"]
+                assert m["tests"] is None and m["full_runs"] == why
+                assert m["list"] is None and m["regate"] == "green"
+                assert m["older"] is (base == (1, None))
+                there = (f"{m['base_sha'][:12]}, the tree of its last full "
+                         "green (sweep r1)")
+                assert (f"The driver ran `{BACK}` again, over the same "
+                        "selection: GREEN on the tree, "
+                        + said.format(there=there)
+                        + " The gate ran again and came to GREEN.") in m["text"]
+                assert "DEV_RERUN_TESTS" not in m["text"]
+                assert (f"[doc-phase] `{BACK}` measured by its selection "
+                        f"again: {why}\n") in log_of(r)
+                if m["older"]:
+                    assert prompts == []
+                    flake_entry(r.slice_dir)
+                    assert ("The same selection of its tests ran there: red on "
+                            f"{m['base_sha']}") in flat(
+                                entries_in_full(r.slice_dir))
+                else:
+                    assert prompts == [doc_nudge(r, m["text"])]
+                    assert entries_in_full(r.slice_dir) == ""
+
+
+def test_failing_tests_the_last_green_tree_cannot_run_alone_are_measured_whole():
+    """The run on the tree measured and the one there did not: the selection
+    again on both, and the text still says how the tests run alone."""
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        r, repo = selecting_tail(tmp, suites=one_suite(
+            [(1, [T_SORT]), (1, [T_SORT])], component="frontend",
+            tree=[(1, [T_SORT])], base=[(1, None)], whole_base=[(0, None)]))
+        edit(repo, "frontend/App.tsx", "app, fixed\n")
+        ds = doc_state(r)
+        prompts = doc_ladder(r, ds)
+        assert [where for _, where, _ in r.selections] == [
+            "gate", "tree", "base", "gate", "whole base", "gate"]
+        [m] = ds["measurements"]
+        assert m["full_runs"] == ("its failing tests alone on the last green "
+                                  "tree left no DEV_FAILED_TESTS list")
+        assert (m["tests"], m["regate"], m["base"], m["passed"], m["older"]) \
+            == (None, "red", "green", False, False)
+        listed = r.slice_dir / "doc_gate_r1_frontend_failed-tests.txt"
+        assert m["list"] == str(listed)
+        assert f"With DEV_RERUN_TESTS={listed} set in place" in m["text"]
+        assert prompts == [doc_nudge(r, m["text"])]
+
+
+def test_a_doc_gates_red_that_is_no_selections_goes_to_the_writer_unmeasured():
+    """A lint, a build, and a suite that ran whole, over a list or none."""
+    for kw in ({"reds": ["frontend lint"]}, {"reds": ["frontend build"]},
+               {"suites": {("frontend", "sweep"): [(1, None)],
+                           ("frontend", "sweep again"): [(1, None)],
+                           ("frontend", "gate"): [(1, [T_SORT])]}}):
+        with tempfile.TemporaryDirectory() as tmp, plain_git():
+            r, repo = selecting_tail(tmp, **kw)
+            edit(repo, "frontend/App.tsx", "app, fixed\n")
+            ds = doc_state(r)
+            prompts = doc_ladder(r, ds, fix=lambda loop: loop.reds.clear())
+            assert prompts == [doc_nudge(r)], kw
+            assert r.base_runs == [] == r.base_setups
+            assert "measurements" not in ds and "gate_red" not in ds
+            assert "tree" not in [where for _, where, _ in r.selections]
+            assert "measured" not in log_of(r)
+            assert (ds["nudges"], ds["gate_runs"]) == (1, 2)
+
+
+def test_the_last_green_tree_is_measured_as_it_was_in_a_worktree_gone_after():
+    """The sweep's own commit, or, for a suite a later gate had green whole,
+    a commit of that gate's tree on no branch: the worktree holds that tree
+    and no change, the failing test runs there, and the repo is left as it
+    was."""
+    red = {"tree": [(1, [T_SORT])], "base": [(0, [])]}
+    for later in (False, True):
+        with tempfile.TemporaryDirectory() as tmp, plain_git():
+            suites = one_suite([*([(0, [])] if later else []), (1, [T_SORT])],
+                               component="frontend", **red)
+            if later:
+                suites.update({("frontend", "sweep"): [(1, None)],
+                               ("frontend", "sweep again"): [(1, None)]})
+            r, repo = selecting_tail(tmp, suites=suites)
+            swept = sh(repo, "rev-parse", "HEAD")
+            ds = doc_state(r)
+            if later:
+                edit(repo, "frontend/App.tsx", "app, fixed\n")
+                assert doc_gate(r, ds)[0]
+            green = sh(repo, "rev-parse", "HEAD^{tree}")
+            edit(repo, "frontend/Page.tsx", "page\n")
+            head = sh(repo, "rev-parse", "HEAD")
+            branches = sh(repo, "branch", "--list", "--all")
+            assert len(doc_ladder(r, ds)) == 1
+            assert r.checkouts == [(green, "")]
+            work = r.worktree_root / "repo" / "074-doc-gate-base"
+            assert r.base_setups == [(["kc", "project", "setup"], work)]
+            assert r.base_runs == [(component_argv("frontend"), work)]
+            [m] = ds["measurements"]
+            assert m["since"] == ("doc-gate r1" if later else "sweep r1")
+            assert sh(repo, "rev-parse", f"{m['base_sha']}^{{tree}}") == green
+            assert (m["base_sha"] == swept) is not later
+            assert not work.exists()
+            assert worktrees_of(repo) == [f"worktree {repo.resolve()}"]
+            assert sh(repo, "branch", "--list", "--all") == branches
+            assert sh(repo, "rev-parse", "HEAD") == head
+            assert sh(repo, "status", "--porcelain") == ""
+
+
+def test_a_red_doc_gates_test_results_are_copied_before_it_is_measured():
+    """What the red run wrote, not what lay there, beside the gate's log; the
+    measurement's own run empties the folder after."""
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        def suite(rc_, names, text):
+            def step():
+                shutil.rmtree(results / "chat", ignore_errors=True)
+                (results / "chat").mkdir(parents=True)
+                (results / "chat" / "error.md").write_text(text)
+                return rc_, names
+            return step
+
+        repo_root = Path(tmp) / "repo"
+        results = repo_root / "backend" / "test-results"
+        r, repo = selecting_tail(
+            tmp, files={".gitignore": "test-results/\n"}, suites={
+                **one_suite([suite(1, [T_RACE], "the gate's")],
+                            component="backend",
+                            tree=[suite(1, [T_RACE], "alone")]),
+                ("frontend", "gate"): [lambda: (
+                    suite_writes(0, {repo_root / "frontend" / "test-results"
+                                     / "a.md": "green"})(), [])]})
+        suite_writes(0, {results / "stale.md": "an earlier run's"},
+                     mtime=LONG_AGO)()
+        edit(repo, "frontend/App.tsx", "app, fixed\n")
+        edit(repo, "backend/api.py", API.replace("x * 2", "x + x"))
+        ds = doc_state(r)
+        [prompt] = doc_ladder(r, ds)
+        copy_dir = r.slice_dir / "doc_gate_r1_backend_test-results"
+        assert sorted(str(p.relative_to(copy_dir))
+                      for p in copy_dir.rglob("*") if p.is_file()) == [
+            ".gitignore", "chat/error.md"]
+        assert (copy_dir / "chat" / "error.md").read_text() == "the gate's"
+        assert (results / "chat" / "error.md").read_text() == "alone"
+        assert list(r.slice_dir.glob("*_test-results")) == [copy_dir]
+        [m] = ds["measurements"]
+        assert m["copied"] == [str(copy_dir)]
+        assert ("What the red suites left in their test-results/ folders was "
+                f"copied before anything ran them again: {copy_dir}. ") \
+            in prompt
+
+
+def test_a_test_a_ruling_waives_is_said_to_run_neither_selected_nor_whole():
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        r, repo = selecting_tail(tmp)
+        ruled_plan(r.slice_dir,
+                   "gate frontend — Jenkins — suites need Postgres")
+        edit(repo, "frontend/App.tsx", "app, fixed\n")
+        r.project_dirs = split_components(repo)
+        ds = doc_state(r)
+        assert doc_gate(r, ds) == (True, ["frontend lint", "frontend build"])
+        assert "selection" not in r.state["history"][-1]
+        assert ds["selected_greens"] == {} == ds["gate_selection"]
+        assert "; frontend test → WAIVED; not run, " in log_of(r)
+
+
+def test_a_doc_gates_red_a_ruling_accepts_is_not_measured():
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        r, repo = selecting_tail(tmp, suites={
+            ("frontend", "gate"): [(1, [T_OLD])]})
+        ruled_plan(r.slice_dir,
+                   "accept frontend test — red before this slice, ANS-99")
+        edit(repo, "frontend/App.tsx", "app, fixed\n")
+        r.project_dirs = split_components(repo)
+        ds = doc_state(r)
+        assert doc_ladder(r, ds) == []
+        assert r.selections == [("frontend", "gate",
+                                 (["frontend/App.tsx"], []))]
+        assert "gate_red" not in ds and "measurements" not in ds
+        assert ds["selected_greens"] == {}
+
+
+def test_the_wrap_up_is_told_that_no_full_run_follows_a_doc_gate_that_selects():
+    """In the primary repo alone, whose doc gate is what runs behind it; off,
+    its check is word for word what it was."""
+    checks = ("the targeted tests of what you changed, in one process, then "
+              "`kc project lint` and `kc project build` from {root}, each with "
+              "`--project <component>` for the component you changed. "
+              + run_loop.NOTHING_RAN_HINT + ". Not `kc project test`: ")
+    once = "the driver runs the suites once, after your hand-back."
+    selects = ("after your hand-back the driver runs a selection of the "
+               "suites, what the project selects from the paths changed, and "
+               "no full run follows before the push. So every existing test "
+               "your change can break is one of your targeted tests.")
+    for config, runs in ((rc(), once), (SELECTING_RC, once),
+                         (DOC_SELECTING_RC, selects)):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, repo, sib = sibling_phase_slice(tmp)
+            for root in (repo, sib):
+                (root / ".aiworkflowrc").write_text(config)
+            r = ScriptedLoop(slice_dir, [], repo_root=repo)
+            assert r._wrap_up_gate_text(repo) \
+                == checks.format(root=repo) + runs
+            assert r._wrap_up_gate_text(sib) == checks.format(root=sib) + once
 
 
 # -- the fetch: nobody reads a remote-tracking ref as old as the clone --------

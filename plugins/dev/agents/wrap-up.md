@@ -75,8 +75,8 @@ the record shows it under yours.
    your dispatch names for what you changed, and strike, naming the commit (`strike --commit`).
    Those checks may run once over the stack of one-commit-per-entry fixes in one component,
    rather than once per entry. **No suite is yours to run.** The driver runs each changed
-   component's once, after your hand-back, and a suite of your own before it is the same run
-   twice.
+   component's once, after your hand-back, or a selection of it where your dispatch says so, and
+   a suite of your own before it is the same run twice.
 4. **A check that goes red on your fix**, its targeted test or one your dispatch names, means
    the fix was not yours to make. Take it back, so that the branch stands where it stood, and
    treat the entry as one beyond your bar: a card request where the problem is likely, a

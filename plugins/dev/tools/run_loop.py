@@ -442,7 +442,9 @@ RERUN_TESTS_ENV = "DEV_RERUN_TESTS"
 # changed, relative to the repo's root, one per line, those it deleted among
 # them; NAMED_TESTS_ENV one of the tests its code-writers named, one per line,
 # empty where they named none. What runs for them is the project's own: the
-# driver reads neither a path nor a name. Never beside RERUN_TESTS_ENV.
+# driver reads neither a path nor a name. Never beside RERUN_TESTS_ENV. The doc
+# gate sets the same two where `[doc_gate] selection` is on (AIWF-345): the
+# paths changed since the suite's last full green, and no named test.
 CHANGED_FILES_ENV = "DEV_CHANGED_FILES"
 NAMED_TESTS_ENV = "DEV_NAMED_TESTS"
 
@@ -3539,6 +3541,64 @@ def measurement_text(red: list[str], regate: dict, base: dict,
     return " ".join(sentences)
 
 
+# Where the runs of a failing test alone, on the tree and on the tree its suite
+# last went green whole on, place a doc gate's red (`_measure_doc_red`), as
+# RERUN_PLACED_PHRASES places a phase gate's.
+DOC_PLACED_PHRASES = {
+    "phase": ("{tests} red on the tree and green there: the red of the "
+              "commits since (a test they added has no run there to compare, "
+              "and is theirs by that alone)"),
+    "suite_only": ("{tests} red in neither: red only beside the gate's other "
+                   "tests, which a pass alone does not make green"),
+    "older": "{tests} red there too: older than those commits",
+}
+
+
+def doc_measurement_text(m: dict, selection: dict) -> str:
+    """A red doc gate's measurement `m` (`_measure_doc_red`) as the
+    doc-writer's fix round reads it: the red command's failing tests by where
+    each belongs, or its two runs over the gate's `selection` where they could
+    not be measured alone, then how to run either again, and where the output
+    is."""
+    cmd, tests, logs = m["red"], m["tests"], m["logs"]
+    there = (f"on {m['base_sha'][:12]}, the tree of its last full green "
+             f"({m['since']})")
+    if tests:
+        said = [f"`{cmd}` went red on {len(tests)} "
+                f"{'test' if len(tests) == 1 else 'tests'}, which the driver "
+                f"ran again alone on the tree and {there}: "
+                f"{tests_by(tests, DOC_PLACED_PHRASES)}."]
+    else:
+        base = m["base"]
+        said = [f"The driver ran `{cmd}` again, over the same selection: "
+                f"{BASE_OUTCOME_LABELS.get(m['regate'], m['regate'])} on the "
+                f"tree, {BASE_OUTCOME_LABELS.get(base, base)} {there}. "
+                + {"red": "The red is older than the commits since.",
+                   "green": "The red is the commits' since."}.get(
+                       base, "Nothing there weighs it: take it as the "
+                             "commits' since.")]
+    if m["regate"]:
+        said.append("The gate ran again and came to "
+                    f"{'GREEN' if m['passed'] else 'RED'}.")
+    said.append("Its test command runs a selection of the project's tests, "
+                f"with {CHANGED_FILES_ENV}={selection['changed']} and "
+                f"{NAMED_TESTS_ENV}={selection['named']} set.")
+    if m["list"]:
+        said.append(f"With {RERUN_TESTS_ENV}={m['list']} set in place of "
+                    "those two, it runs the failing tests alone.")
+    if m["copied"]:
+        said.append(GATE_COPIED_LINE.format(paths=", ".join(m["copied"])))
+    where = [f"{whose} in {logs[key]}" for key, whose in (
+        ("gate", "the gate's"),
+        ("rerun_tree", "the failing tests' alone on the tree"),
+        ("rerun_base", "theirs on the last green tree"),
+        ("regate", "the gate's second run"),
+        ("base", "the selection's on the last green tree"))
+        if logs.get(key)]
+    said.append(f"Their output: {', '.join(where)}.")
+    return " ".join(said)
+
+
 def handover_problem(handover) -> str | None:
     """What keeps a code-writer verdict's `handover` from being one the
     test-fixer can read — `{"changed": [{"behaviour", "plan_line"}],
@@ -5943,7 +6003,12 @@ without weakening any gate — mechanical suite breakage may go to the
 `dev:test-fixer` sub-agent — commit, and do not push. Do not start other work.
 This is doc-gate fix round {round} of {cap}: a gate still red after round
 {cap} stops the run.
-"""
+{measurement}"""
+
+# DOC_GATE_NUDGE_PROMPT's `{measurement}`, where the doc gate runs a selection
+# and its red `test` was measured first (`_measure_doc_red`, AIWF-345); empty
+# otherwise.
+DOC_MEASUREMENT_LINE = "\nThe driver's measurement of the red: {text}\n"
 
 # The test phase's `{origin_line}` (AIWF-319): a sentence per repo of the
 # slice whose origin had moved when the driver looked, before it took the
@@ -6314,6 +6379,28 @@ it, then write your verdict to {verdict_path}.
 # Target resolution — the `Target:` line names where a phase lands, from
 # which the driver roots its git operations and picks the gate.
 # ---------------------------------------------------------------------------
+
+# What a run on an earlier commit measures a red for, where that is no phase
+# but the doc gate (`_base_run`'s `phase_id`).
+DOC_GATE = "doc-gate"
+
+
+class DocSelecting(NamedTuple):
+    """One run of a doc gate whose tests select (`[doc_gate] selection`,
+    AIWF-345), as its commands share it (`_doc_gate_cmd`)."""
+    # the selection's greens of this gate's earlier runs, by command
+    # (`_note_selected`)
+    greens: dict
+    # the selections of a red run this one is held against, by command
+    also: dict
+    # each component's directory, for what a red suite leaves there
+    dirs: dict
+    # filled as the commands run: what each `test` selected by, why each other
+    # one ran whole, and where a red one's `test-results/` were copied
+    cmds: dict
+    whole: dict
+    copied: list
+
 
 class ResolvedTarget:
     def __init__(self, name: str, kind: str, git_root: Path,
@@ -10335,20 +10422,51 @@ class RunLoop:
         return None
 
     @staticmethod
-    def _gate_selects(work: Path) -> bool:
+    def _rc_switch(work: Path, name: str) -> bool:
+        """The switch `name` of the `.aiworkflowrc` in the tree at `work`: off
+        where there is none, or none that loads."""
+        work = Path(work)
+        if not project_config.config_path(work).is_file():
+            return False
+        try:
+            return getattr(project_config.load(work), name)
+        except project_config.ConfigError:
+            return False
+
+    @classmethod
+    def _gate_selects(cls, work: Path) -> bool:
         """Whether the repo whose tree is at `work` has its phase gates run a
         selection of its tests (`[phase_gate] selection`, AIWF-318): read
         from that tree's own `.aiworkflowrc`, since the statement that
         selects is that tree's too, a sibling repo's or a clone's by its own
         file. Off where there is none, or none that loads: the gate then runs
         the suites whole, which a selection only shortens."""
-        work = Path(work)
-        if not project_config.config_path(work).is_file():
-            return False
-        try:
-            return project_config.load(work).gate_selection
-        except project_config.ConfigError:
-            return False
+        return cls._rc_switch(work, "gate_selection")
+
+    @classmethod
+    def _doc_gate_selects(cls, work: Path) -> bool:
+        """Whether the doc gate of the repo whose tree is at `work` runs a
+        selection of its tests (`[doc_gate] selection`, AIWF-345), read as
+        `_gate_selects` reads the phase gates' switch and apart from it."""
+        return cls._rc_switch(work, "doc_gate_selection")
+
+    @staticmethod
+    def _selection_files(log_path: Path, changed: Iterable[str],
+                         named: Iterable[str],
+                         component: str | None = None) -> dict[str, str]:
+        """The two files a gate run logged in `log_path` selects by, written
+        beside that log: `changed`, the paths, `component`'s own where they
+        are one command's, and `named`, the tests. Absolute paths."""
+        log_path = Path(log_path).absolute()
+        own = f"_{component}" if component else ""
+        files = {}
+        for key, stem, lines in (("changed", f"{own}_changed-files", changed),
+                                 ("named", "_named-tests", named)):
+            path = log_path.with_name(f"{log_path.stem}{stem}.txt")
+            path.write_text("".join(f"{line}\n" for line in lines),
+                            errors="surrogateescape")
+            files[key] = str(path)
+        return files
 
     def _write_selection(self, ps: dict, target: ResolvedTarget,
                          merge_base: str, log_path: Path
@@ -10369,15 +10487,8 @@ class RunLoop:
         changed = [name for name in self.git_raw(
             "diff", "--name-only", "--no-renames", "-z",
             f"{merge_base}..HEAD", root=target.work_root).split("\0") if name]
-        log_path = Path(log_path).absolute()
-        files = {}
-        for key, stem, lines in (
-                ("changed", "changed-files", changed),
-                ("named", "named-tests", ps.get("named_tests") or [])):
-            path = log_path.with_name(f"{log_path.stem}_{stem}.txt")
-            path.write_text("".join(f"{line}\n" for line in lines))
-            files[key] = str(path)
-        return files
+        return self._selection_files(log_path, changed,
+                                     ps.get("named_tests") or [])
 
     def _spec_check_argv(self, target: ResolvedTarget,
                          merge_base: str) -> list[str] | None:
@@ -10891,7 +11002,8 @@ class RunLoop:
     # nothing, with the content hash of the tree it ran on (`content_tree`,
     # AIWF-93's), in `state["gate_greens"]`; a later gate takes it in place
     # of running the command (`_earlier_green`). A phase gate's test over a
-    # selection is no green of the suite, and is never recorded (AIWF-318).
+    # selection is no green of the suite, and is never recorded (AIWF-318),
+    # nor is a doc gate's (AIWF-345).
 
     def _tree_now(self, root: Path) -> str | None:
         """`content_tree` of `root`, None where git cannot say: the gate then
@@ -10928,9 +11040,7 @@ class RunLoop:
         sweep on alone: one that sweep took or ran, or one a gate after it
         ran (`_since_sweep`)."""
         repo = str(Path(root).resolve())
-        rows = [g for g in reversed(self.state.get("gate_greens") or [])
-                if (g.get("repo"), g.get("component"), g.get("verb"))
-                == (repo, component, verb)]
+        rows = self._green_rows(repo, component, verb)
         for g in rows:
             if g.get("tree") == tree:
                 return {**g, "why": "on the same tree"}
@@ -10957,6 +11067,14 @@ class RunLoop:
                     return {**g, "why": f"nothing of {component} changed "
                                         "since"}
         return None
+
+    def _green_rows(self, repo: str, component: str | None,
+                    verb: str) -> list[dict]:
+        """The records of `kc project <verb>` for `component` in `repo`, the
+        latest first."""
+        return [g for g in reversed(self.state.get("gate_greens") or [])
+                if (g.get("repo"), g.get("component"), g.get("verb"))
+                == (repo, component, verb)]
 
     def _since_sweep(self, repo: str, component: str, verb: str,
                      rows: list[dict]) -> Iterator[tuple[str, dict]]:
@@ -11988,19 +12106,23 @@ class RunLoop:
     def _base_worktree_path(self, root: Path, phase_id: str | None) -> Path:
         """Where a red is measured on the commit before the work it is red on
         (`_base_run`): `WORKTREE_ROOT/<repo>/<NNN>-P<id>-merge-base` for a
-        phase gate's, beside a shared repo's phase worktree, never it, and
-        `…/<NNN>-sweep-base` for the loop-tail sweep's (`phase_id` None)."""
+        phase gate's, beside a shared repo's phase worktree, never it,
+        `…/<NNN>-sweep-base` for the loop-tail sweep's (`phase_id` None) and
+        `…/<NNN>-doc-gate-base` for the doc gate's (DOC_GATE)."""
         return (WORKTREE_ROOT / Path(root).name
-                / (f"{self.slice_num}-P{phase_id}-merge-base" if phase_id
+                / (f"{self.slice_num}-doc-gate-base" if phase_id == DOC_GATE
+                   else f"{self.slice_num}-P{phase_id}-merge-base" if phase_id
                    else f"{self.slice_num}-sweep-base"))
 
     def _lock_reason(self, phase_id: str | None, what: str = "") -> str:
         """The lock reason of a worktree the driver adds (`_ensure_worktree`
         says why it is locked): the slice and phase, or the sweep where that
-        is None, `what` the worktree is where it is not the phase's own, and
-        the environment, host and pid that added it."""
-        return (f"slice {self.slice_num} "
-                f"{f'P{phase_id}' if phase_id else 'sweep'}{what}: "
+        is None, or the doc gate (DOC_GATE), `what` the worktree is where it
+        is not the phase's own, and the environment, host and pid that added
+        it."""
+        whose = ("doc gate" if phase_id == DOC_GATE
+                 else f"P{phase_id}" if phase_id else "sweep")
+        return (f"slice {self.slice_num} {whose}{what}: "
                 f"{os.environ.get('KUBECODER_ENVIRONMENT_ID') or '?'} "
                 f"{socket.gethostname()} pid {os.getpid()}")
 
@@ -12753,7 +12875,10 @@ class RunLoop:
         """How a run on the commit before the work a red is on names whose
         red that is and the commit: a phase gate's on the merge base, or, with
         no phase, the sweep's on the commit before the slice
-        (`_place_sweep_red`)."""
+        (`_place_sweep_red`), or the doc gate's (DOC_GATE) on the tree its
+        suite last went green whole on (`_measure_doc_red`)."""
+        if phase_id == DOC_GATE:
+            return "[doc-phase]", "the tree of the suite's last full green"
         return ((f"[P{phase_id}]", "the merge base") if phase_id
                 else ("[sweep]", "the commit before the slice"))
 
@@ -12764,6 +12889,8 @@ class RunLoop:
         """Each red `kc project` command in `red` — test or lint, the argv
         the gate ran — run once on `merge_base`, which for a sweep's red
         (`phase_id` None) is the commit before the slice (`_place_sweep_red`):
+        and for a doc gate's (DOC_GATE) the tree of the suite's last full
+        green (`_measure_doc_red`):
         {command: outcome}, the output in `log_path`; a command in `lists`
         runs on the tests its file there lists alone (`_rerun_listed`), and
         any other test over the gate's `selection`, where it ran one: a path
@@ -12834,7 +12961,8 @@ class RunLoop:
             self._remove_worktree(root, path)
         path.parent.mkdir(parents=True, exist_ok=True)
         reason = self._lock_reason(phase_id, (
-            ", its merge base's measurement" if phase_id else
+            ", its merge base's measurement"
+            if phase_id and phase_id != DOC_GATE else
             f", its red measured on {base}"))
         try:
             self.git("worktree", "add", "--detach", "--lock", "--reason",
@@ -17466,7 +17594,13 @@ class RunLoop:
         first one here — the gate is the slowest step of the phase, and
         running it twice on one commit proves nothing more. A red one is the
         doc phase's red, and goes straight to the writer's nudge. Taken once:
-        the next round runs the gate as ever."""
+        the next round runs the gate as ever.
+
+        A red `test` that ran over a selection is measured before its nudge
+        (`_measure_doc_red`, AIWF-345), as a red phase gate is before its
+        fix: the nudge says whose red it is, and one older than the commits,
+        green on the gate's second run, ends here with a close-out entry in
+        place of a nudge."""
         last = ds.pop("gate_last", None)
         if last is not None:
             self._save_state()
@@ -17479,7 +17613,8 @@ class RunLoop:
                          f"{head[:12]} stands — "
                          + ("GREEN" if green else "RED") + f" ({log_path})")
             else:
-                green, log_path = self._run_doc_gate(ds)
+                green, log_path = self._run_doc_gate(
+                    ds, **self._red_doc_selection(ds))
             last = None
             if green:
                 return
@@ -17492,13 +17627,19 @@ class RunLoop:
                             + (f" and {ds['nudges']} nudge(s)"
                                if ds["nudges"] else "")
                             + f" (latest output: {log_path})")
+            m = self._measure_doc_red(ds, log_path)
+            if m is not None and m["older"]:
+                self._report_older_doc_red(m)
+                return
             ds["nudges"] += 1
             self._save_state()
             # A fix job, not a reminder: the doc-writer's own timeout.
             self._nudge(
                 DOC_GATE_NUDGE_PROMPT.format(
                     round=ds["nudges"], cap=GATE_FIX_CAP, gate_log=log_path,
-                    branch=branch),
+                    branch=branch,
+                    measurement=(DOC_MEASUREMENT_LINE.format(text=m["text"])
+                                 if m is not None else "")),
                 self.repo_root, session, "[doc-phase]", "doc-writer",
                 timeout=TIMEOUTS["doc-writer"])
             self._ensure_committed(None, "doc-writer", session,
@@ -17506,7 +17647,8 @@ class RunLoop:
 
     def _run_doc_gate(self, ds: dict, stem: str = "doc_gate",
                       role: str = "doc-gate",
-                      label: str = "[doc-phase]") -> tuple[bool, Path]:
+                      label: str = "[doc-phase]",
+                      also: dict | None = None) -> tuple[bool, Path]:
         """The doc phase's deterministic gate, run by the driver: `kc
         project lint` + `build` + `test`, a command per component, over the
         components changed since the run last had them green, fail-fast.
@@ -17536,6 +17678,21 @@ class RunLoop:
         `test` a gate ruling waives is skipped, a red an accept ruling
         covers is not red.
 
+        **Its tests can select** (`[doc_gate] selection`, AIWF-345), as a
+        phase gate's do: a `test` it runs is then given the paths changed
+        since the suite's last full green, and no named test
+        (`_doc_selection`), and lists its reds. What it leaves out is what a
+        phase gate leaves to the sweep, except that no sweep follows here:
+        the project's CI is the next full run. Its green is no green of the
+        suite, so it goes into `gate_greens` for no gate, and stands for this
+        gate alone, on the same tree (`selected_greens`). `gate_selection` is
+        what each command of the latest run selected by, `gate_red` the
+        selected command it went red on, and the history row's `selection`
+        keeps the first. `also` is what a red run selected by, that this one
+        is held against or follows (`_red_doc_selection`): a command in it
+        runs over the paths of both, since a green over fewer tests would not
+        say that the red one's are green here.
+
         The fixes pass runs it too, on its own branch: `stem`, `role` and
         `label` name its log files, its history rows and its log lines, and
         `ds` is its own count of runs."""
@@ -17550,15 +17707,24 @@ class RunLoop:
         rulings = [(r, t) for r, t in self._current_rulings()
                    if r.kind in ("gate", "accept")
                    and self._covering([(r, t)], self.repo_root, None)]
+        selects = self._doc_gate_selects(self.repo_root)
         self.log(f"{label} gate #{n} running "
                  f"(kc project {' + '.join(SWEEP_VERBS)}, over what changed "
-                 "since each component's last green)")
+                 "since each component's last green"
+                 + (", its tests a selection)" if selects else ")"))
         t0 = time.monotonic()
         outcomes: dict[str, str] = {}
         counts: list[dict] = []
         # Read at the gate, as the sweep reads it: a phase may have
         # registered a component since the run started.
         components = load_project_dirs(self.repo_root)
+        over = (DocSelecting(ds.setdefault("selected_greens", {}), also or {},
+                             components, {}, {}, []) if selects else None)
+        ds.pop("gate_red", None)
+        ds.pop("gate_selection", None)
+        if over is not None:
+            # on the record as the commands fill it, for a run that times out
+            ds["gate_selection"] = over.cmds
         try:
             with open(log_path, "w") as log_file:
                 for verb, component in ((v, c) for v in SWEEP_VERBS
@@ -17567,7 +17733,8 @@ class RunLoop:
                     cmd = " ".join(argv)
                     outcomes[cmd] = self._doc_gate_cmd(
                         argv, verb, component, rulings, log_file, log_path,
-                        tree=tree, reused=reused, counts=counts)
+                        tree=tree, reused=reused, counts=counts,
+                        **({"over": over} if over is not None else {}))
                     if cmd not in reused:
                         ran.append((argv, outcomes[cmd], str(log_path)))
                     if outcomes[cmd] == "red":
@@ -17575,7 +17742,12 @@ class RunLoop:
         finally:
             # On a stop too, a timeout or a kill: the gate that runs next
             # on this tree takes what went green before it.
-            self._note_greens(self.repo_root, tree, ran, f"{role} r{n}")
+            selected = [r for r in ran
+                        if over is not None and " ".join(r[0]) in over.cmds]
+            self._note_greens(self.repo_root, tree,
+                              [r for r in ran if r not in selected],
+                              f"{role} r{n}")
+            self._note_selected(ds, tree, selected, f"{role} r{n}")
         seen = set(outcomes.values())
         outcome = ("red" if "red" in seen
                    else "green" if "green" in seen else "nothing_ran")
@@ -17589,6 +17761,17 @@ class RunLoop:
             pass
         extra = {**({"reused": reused} if reused else {}),
                  **({"test_counts": counts} if counts else {})}
+        by = {cmd: over.cmds[cmd] for cmd, o in outcomes.items()
+              if over is not None and cmd in over.cmds
+              and o in ("green", "red")}
+        if by:
+            extra["selection"] = {"repo": str(self.repo_root.resolve()),
+                                  "cmds": list(by), "by": by}
+        red = next((cmd for cmd in by if outcomes[cmd] == "red"), None)
+        if red is not None:
+            ds["gate_red"] = {"cmd": red, "log": str(log_path),
+                              "copied": list(over.copied)}
+            self._save_state()
         row = self._record(None, role, n, outcome, tail, None, duration_s,
                            extra=extra or None, started_at=started)
         self._keep_gate(role, row, log_path)
@@ -17596,10 +17779,14 @@ class RunLoop:
         # the others: the line that shows what the gate left out.
         by_outcome: dict[str, list[str]] = {}
         for argv, o, _ in ran:
-            by_outcome.setdefault(o, []).append(f"{argv[4]} {argv[2]}")
+            by_outcome.setdefault(o, []).append(
+                f"{argv[4]} {argv[2]}" + self._selected_said(argv, over))
         by_run: dict[str, list[str]] = {}
         for cmd, run in reused.items():
             _, _, verb, _, component = cmd.split()
+            if over is not None and cmd in over.greens \
+                    and over.greens[cmd]["run"] == run:
+                run += ", a selection"
             by_run.setdefault(run, []).append(f"{component} {verb}")
         self.log(f"{label} gate #{n} → {GATE_OUTCOME_LABELS[outcome]} "
                  f"({duration_s}s) — "
@@ -17612,11 +17799,93 @@ class RunLoop:
                         if reused else [])))
         return outcome != "red", log_path
 
+    @staticmethod
+    def _selected_said(argv: list[str], over: DocSelecting | None) -> str:
+        """What the doc gate's closing line says after the name of a command
+        that ran: of a `test` where the gate selects, the paths it selected
+        by, or why the suite ran whole; nothing of any other."""
+        if over is None or not is_test_cmd(argv):
+            return ""
+        cmd = " ".join(argv)
+        if (why := over.whole.get(cmd)) is not None:
+            return f" (whole: {why})"
+        if (by := over.cmds.get(cmd)) is None:   # waived: it never ran
+            return ""
+        return (f" (a selection, by {by['paths']} path(s) changed since "
+                f"{by['since']})")
+
+    def _doc_selection(self, component: str, tree: str | None, log_path: Path,
+                       also: dict | None = None) -> tuple[dict | None, str]:
+        """What `component`'s `kc project test` selects by in the doc gate
+        logged in `log_path`, on `tree`: (it, ""), or (None, why the whole
+        suite runs instead). `changed` and `named` are its two files
+        (`_selection_files`), the second empty: no writer names a test here.
+        The paths are those that differ, in the whole repo, between `tree` and
+        the tree of the suite's last full green, `tree` in the record, whose
+        run is `since`; `paths` counts them. That green counts from the run's
+        last sweep on (`_since_sweep`), as the tail takes one: a suite the
+        sweep left red, or that no sweep took in, runs whole. `also` is the
+        selection a red run made of the same command, whose paths join
+        these."""
+        repo = str(self.repo_root.resolve())
+        if not tree:
+            return None, "git could not read the tree"
+        old, green = next(
+            self._since_sweep(repo, component, "test",
+                              self._green_rows(repo, component, "test")),
+            (None, {}))
+        if old is None or green.get("outcome") != "green":
+            return None, "no full green of it since the last sweep"
+        try:
+            paths = {name for name, _ in
+                     every_changed_file(Path(repo), old, tree)}
+        except ValueError as e:
+            return None, f"git could not compare it with {green['run']}'s: {e}"
+        if also:
+            try:
+                paths |= {line for line in Path(also["changed"]).read_text(
+                    errors="surrogateescape").split("\n") if line}
+            except OSError as e:
+                return None, f"the red run's paths could not be read: {e}"
+        return {**self._selection_files(log_path, sorted(paths), (),
+                                        component),
+                "paths": len(paths), "since": green["run"], "tree": old}, ""
+
+    @staticmethod
+    def _red_doc_selection(ds: dict) -> dict:
+        """`_run_doc_gate`'s `also` where the gate's latest run went red on a
+        `test` over a selection (`gate_red`): that command's, so that the next
+        run, the measurement's or the one after a fix, holds the red test
+        whatever its own paths are. They can be fewer: a fix that takes a
+        change back drops its paths, and the wrap-up's run without its
+        commits went over the paths of both. Empty after any other run."""
+        cmd = (ds.get("gate_red") or {}).get("cmd")
+        selection = (ds.get("gate_selection") or {}).get(cmd)
+        return {"also": {cmd: selection}} if selection else {}
+
+    def _note_selected(self, ds: dict, tree: str | None,
+                       ran: list[tuple[list[str], str, str]],
+                       run: str) -> None:
+        """Keep each `test` in `ran` that went green, or ran nothing, over a
+        selection on `tree` as `run`'s, in the gate's own `selected_greens`:
+        a later run of this gate on that very tree takes it, as a phase
+        gate's re-gate does (`_rerun_green`), and nothing else ever does. As
+        `_note_greens`, only where the tree is still `tree`."""
+        kept = [(" ".join(argv), outcome, log) for argv, outcome, log in ran
+                if outcome in ("green", "nothing_ran")]
+        if not tree or not kept or self._tree_now(self.repo_root) != tree:
+            return
+        for cmd, outcome, log in kept:
+            ds["selected_greens"][cmd] = {"tree": tree, "outcome": outcome,
+                                          "run": run, "log": str(log)}
+        self._save_state()
+
     def _doc_gate_cmd(self, argv: list[str], verb: str, component: str,
                       rulings: list[tuple[Ruling, ResolvedTarget]],
                       log_file, log_path: Path, tree: str | None = None,
                       reused: dict[str, str] | None = None,
-                      counts: list[dict] | None = None) -> str:
+                      counts: list[dict] | None = None,
+                      over: DocSelecting | None = None) -> str:
         """One doc-gate command's outcome, the rulings applied: `waived`
         (not run) or `accepted` (ran red) where a ruling covers it. A red
         that is cexec's missing-tool line is `unrunnable` — logged, not red,
@@ -17630,7 +17899,14 @@ class RunLoop:
         earlier green of this run stands for on `tree` (`_earlier_green`,
         the tail's rule) is not run either: its outcome is that run's, and
         `reused` maps the command to the run. A `test` that ran adds to
-        `counts` what its own output counted (`_test_counts`, D7)."""
+        `counts` what its own output counted (`_test_counts`, D7).
+
+        Given `over`, the gate's tests select (AIWF-345): a `test` no green
+        stands for, this gate's own over a selection on `tree` among them,
+        runs with what `_doc_selection` gives it, or whole where that gives
+        nothing, and lists its reds either way (`failed_tests_env`). A red one
+        has its `test-results/` copied beside the gate's log at once, since
+        the measurement's runs empty it."""
         if verb == "test":
             waiver = self._covering([(r, t) for r, t in rulings
                                      if r.kind == "gate"],
@@ -17641,7 +17917,13 @@ class RunLoop:
                                f"{waiver.substitute_text})\n")
                 self._report_ruling(waiver, "doc gate")
                 return "waived"
+        cmd = " ".join(argv)
         found = self._earlier_green(self.repo_root, argv, tree, tail=True)
+        if over is not None and verb != "test":
+            over = None
+        if found is None and over is not None and cmd not in over.also \
+                and (own := over.greens.get(cmd)) and own["tree"] == tree:
+            found = {**own, "why": "over a selection, on the same tree"}
         if found is not None:
             log_file.write(f"$ {' '.join(argv)} → not run: "
                            f"{self._earlier_said(found)}\n")
@@ -17649,11 +17931,27 @@ class RunLoop:
                 reused[" ".join(argv)] = found["run"]
             return found["outcome"]
         log_file.write(f"$ {' '.join(argv)}\n")
+        given: tuple = ()
+        if over is not None:
+            selection, why = self._doc_selection(component, tree, log_path,
+                                                 over.also.get(cmd))
+            if selection is None:
+                over.whole[cmd] = why
+                log_file.write(f"→ the whole suite: {why}\n")
+            else:
+                over.cmds[cmd] = selection
+                self._save_state()
+                log_file.write(f"→ a selection, by {selection['changed']} and "
+                               f"{selection['named']}\n")
+            given = (failed_tests_env(argv, log_path, None, selection),)
+            results = Path(over.dirs[component]) / TEST_RESULTS_DIR
+            before = tree_sigs(results)
+            since_ns = time.time_ns() - int(MTIME_SLACK_S * 1_000_000_000)
         log_file.flush()
         start = _file_size(log_path)
         began = datetime.now(UTC)
         try:
-            rc = self._doc_gate_exec(argv, log_file)
+            rc = self._doc_gate_exec(argv, log_file, *given)
         except subprocess.TimeoutExpired:
             raise Bailout(
                 "timeout",
@@ -17665,6 +17963,12 @@ class RunLoop:
             counts.extend(_test_counts(log_path, start, _file_size(log_path),
                                        component, self.repo_root.name) or ())
         outcome = kc_outcome(rc)
+        if outcome == "red" and over is not None:
+            dest = log_path.absolute().with_name(
+                f"{log_path.stem}_{component}_{TEST_RESULTS_DIR}")
+            if self._copy_test_results(f"[doc-phase] `{cmd}`", results, dest,
+                                       before, since_ns):
+                over.copied.append(str(dest))
         if outcome == "red":
             log_file.flush()
             tool = unavailable_tool(log_path, start)
@@ -17715,10 +18019,176 @@ class RunLoop:
         raise oom_killed_bailout(None, kills, f"`{cmd}`", log_path,
                                  self.repo_root)
 
-    def _doc_gate_exec(self, argv: list[str], log_file) -> int:
-        """One doc-gate command, in the invoking repo — the seam the doc
-        gate's tests replace."""
-        return self._gate_exec(argv, self.repo_root, log_file)
+    def _doc_gate_exec(self, argv: list[str], log_file,
+                       env: dict[str, str] | None = None) -> int:
+        """One doc-gate command, in the invoking repo, `env` over the
+        driver's own where the gate's tests select — the seam the doc gate's
+        tests replace."""
+        return self._gate_exec(argv, self.repo_root, log_file, env)
+
+    # -- a red doc gate over a selection, measured (AIWF-345) ------------------
+
+    def _commit_of(self, root: Path, tree: str) -> str | None:
+        """A commit of `tree`, the tree of a green in the repo at `root`, for
+        a worktree to be added at: the last sweep's own where that is its
+        tree, else one on no branch, HEAD its parent. None, logged, where git
+        makes none."""
+        swept = ((self.state.get("gate_sweep") or {}).get("commits")
+                 or {}).get(str(root))
+        try:
+            if swept and self.git("rev-parse", f"{swept}^{{tree}}",
+                                  root=root) == tree:
+                return swept
+            return self.git("commit-tree", tree, "-p", "HEAD", "-m",
+                            f"slice {self.slice_num}: the tree of a full "
+                            "green, for a measurement", root=root)
+        except Bailout as e:
+            self.log("[doc-phase] the red not measured — no commit of the "
+                     f"last green tree {tree[:12]}: "
+                     f"{' '.join(e.details.split())[:300]}")
+            return None
+
+    def _measure_doc_red(self, ds: dict, gate_log: Path) -> dict | None:
+        """The measurement of the red doc gate logged in `gate_log`, before
+        its fix round, where what went red is a `test` over a selection; None
+        for any other red, which goes to the writer as it is.
+
+        It is a red phase gate's (`_measure_red`), with the tree of the
+        suite's last full green in the merge base's place, since that is what
+        the selection was taken from. The failing tests the gate listed run
+        alone, on the tree and on that one, and each is placed by the two
+        (`placed_test`). Where they cannot say (`red_tests`, `rerun_reds`), the
+        selection runs again on both, over the red gate's paths. On the tree
+        that is the gate itself (`_run_doc_gate`), which takes every green it
+        had; so it is, too, where every failing test is older than the
+        commits, since the gate then still owes its green.
+
+        `older` is a red the last green tree has as well while the gate's
+        second run is green: the suite's, not the commits'. Any other is the
+        writer's, a red that passed once more included.
+
+        Kept in the ladder's `measurements`: `round`, the `red` command,
+        `since`, the run whose full green it is held against, and `base_sha`,
+        its tree's commit; `tests`, each with its outcome on `tree` and `base`
+        and where it is `placed`, null where they could not be measured
+        alone, `full_runs` then saying why; `list`, the file they ran by,
+        where the run on the tree measured; `regate` and `base`, the
+        command's own outcome on the two trees where it ran again there, and
+        `passed`, whether that second gate was green; `logs`, `copied`,
+        `older` and the `text` the writer reads (`doc_measurement_text`)."""
+        found = ds.get("gate_red") or {}
+        cmd = found.get("cmd")
+        selection = (ds.get("gate_selection") or {}).get(cmd)
+        if not selection or found.get("log") != str(gate_log):
+            return None
+        root = self.repo_root
+        sha = self._commit_of(root, selection["tree"])
+        if sha is None:
+            return None
+        kept = ds.setdefault("measurements", [])
+        r = len(kept) + 1
+        argv = cmd.split()
+        target = ResolvedTarget(gate_cmd_key(argv)[0], "project", root, argv,
+                                root)
+        logs = {"gate": str(gate_log)}
+
+        def log_of(what: str) -> Path:
+            logs[what] = str(self.slice_dir / f"doc_measure_r{r}_{what}.log")
+            return Path(logs[what])
+
+        self.log(f"[doc-phase] the red measured first — `{cmd}` again on the "
+                 f"tree and on {sha[:12]}, the tree of its last full green "
+                 f"({selection['since']})")
+        path, names, why = red_tests(cmd, gate_log)
+        on: dict[str, set[str]] = {}
+        for where, place in (("tree", "the tree"),
+                             ("base", "the last green tree")):
+            if why:
+                break
+            log_path = log_of(f"rerun_{where}")
+            if where == "tree":
+                with open(log_path, "w") as log_file:
+                    outcome = self._base_cmd(cmd, root, "HEAD", log_file,
+                                             log_path, path, base="the tree")
+            else:
+                outcome = self._base_run(DOC_GATE, target, sha, [cmd],
+                                         log_path, {cmd: path}).get(cmd)
+            reds, why = rerun_reds(cmd, outcome, log_path, names)
+            if reds is None:
+                why = f"its failing tests alone on {place} {why}"
+            else:
+                on[where] = reds
+        tests = None if why else [
+            {"test": name,
+             **{w: "red" if name in on[w] else "green" for w in on},
+             "placed": placed_test(name in on["tree"], name in on["base"])}
+            for name in names]
+        placed = placed_command(tests) if tests else None
+        if why:
+            self.log(f"[doc-phase] `{cmd}` measured by its selection again: "
+                     f"{why}")
+        passed, regate, base = False, None, None
+        if tests is None or placed == "older":
+            passed, regate_log = self._run_doc_gate(
+                ds, **self._red_doc_selection(ds))
+            logs["regate"] = str(regate_log)
+            regate = ("red" if (ds.get("gate_red") or {}).get("cmd") == cmd
+                      else "green")
+        if tests is None:
+            base = self._base_run(DOC_GATE, target, sha, [cmd],
+                                  log_of("base"), selection=selection).get(cmd)
+        m = {"round": r, "red": cmd, "since": selection["since"],
+             "base_sha": sha, "tests": tests,
+             **({"full_runs": why} if why else {}),
+             "list": str(path) if "tree" in on else None,
+             "regate": regate, "base": base, "passed": passed, "logs": logs,
+             "copied": found.get("copied") or [],
+             "older": passed and (placed == "older" or base == "red")}
+        m["text"] = doc_measurement_text(m, selection)
+        kept.append(m)
+        self._save_state()
+        self.log(f"[doc-phase] measured: {m['text']}")
+        return m
+
+    def _report_older_doc_red(self, m: dict) -> None:
+        """The close-out entry of a doc gate's red older than the commits it
+        gates (`_measure_doc_red`), as a phase gate's is
+        (`_report_older_red`)."""
+        repo = self.repo_root.name
+        suite = f"{repo}/{gate_cmd_key(m['red'].split())[0]}"
+        sha, logs = m["base_sha"], m["logs"]
+        headline = (f"{suite}'s tests went red on the doc gate and on the tree "
+                    "of their last full green alike, and green on the gate's "
+                    "second run")
+        if find_by_headline(self.slice_dir, "defect", headline):
+            self.log(f"[doc-phase] the close-out report already says {suite}'s "
+                     "red is older than the commits — no second entry")
+            return
+        tests = [t["test"] for t in m["tests"] or ()]
+        what = (f"Its failing {'test was' if len(tests) == 1 else 'tests were'}"
+                f" {_ticked(tests)}, run alone there" if tests
+                else "The same selection of its tests ran there")
+        self._report(
+            "defect", headline,
+            f"The doc gate went red on `{m['red']}` in {repo}. {what}: red on "
+            f"{sha}, the tree {m['since']} had the whole suite green on, so "
+            "the red is older than the commits the gate was on. The gate then "
+            "went green on its second run, on the same tree. No fix round ran, "
+            "and the landing went on.\n\n"
+            f"- the gate's run: {logs['gate']}\n"
+            f"- its second run: {logs['regate']}\n"
+            "- the run on the last green tree: "
+            f"{logs.get('rerun_base') or logs.get('base')}",
+            consequence="the suite can go red at random — in a phase gate, a "
+                        "sweep or CI — until those tests are deterministic; "
+                        "this landing went on past it, the gate green on its "
+                        "second run.",
+            provenance="witnessed — the doc gate, measurement "
+                       f"{m['round']}",
+            proposal=f"card: make the tests of {suite} deterministic — red on "
+                     f"{sha[:12]}, a tree the whole suite was green on, from "
+                     "the runs above",
+            labels={**FLAKE_LABELS, "repo": repo})
 
     def _land_doc_branch(self, branch: str, base: str) -> None:
         """Rebase-merge the gated doc branch and push — no build tracking;
@@ -18043,7 +18513,10 @@ class RunLoop:
         A run with its commits that times out counts as a red here
         (`_wrap_up_doc_gate`, AIWF-176 — slice 038's landing went on one run
         of `kc project test` past GATE_TIMEOUT); the run without them is the
-        doc phase's own gate, and its timeout stops as it does there."""
+        doc phase's own gate, and its timeout stops as it does there. Where
+        the gate's tests select, that run is given the red run's selection too
+        (`also`): by fewer paths it could leave out the very test that was
+        red, and its green would lay the red at the wrap-up's door."""
         primary = self.repo_root
         home = watch["expected"]
         self.log(f"[wrap-up] the doc gate on {branch}, with its commits")
@@ -18078,7 +18551,9 @@ class RunLoop:
         }[(late, late_again)]
         self.log(f"[wrap-up] the doc gate {twice} — once more on {home} "
                  "without them")
-        green_without, log_without = self._run_doc_gate(ds)
+        over = ds.get("gate_selection")
+        green_without, log_without = self._run_doc_gate(
+            ds, **({"also": over} if over else {}))
         without = {"head": self.git("rev-parse", "HEAD", root=primary),
                    "green": green_without, "log": str(log_without)}
         if green_without:
@@ -18183,8 +18658,10 @@ class RunLoop:
         driver's gate after its hand-back runs, once (AIWF-313: in 13 of 13
         wrap-ups that changed code the session ran a component's whole gate,
         13 to 21 minutes, and the driver ran the suites again behind it; no
-        red it met was a fix's). A repo whose gate a ruling waives, or with
-        no manifest, has none of the driver's behind it, and says so."""
+        red it met was a fix's). Where the doc gate behind it in the primary
+        repo runs a selection (AIWF-345), it says that no full run follows. A
+        repo whose gate a ruling waives, or with no manifest, has none of the
+        driver's behind it, and says so."""
         if not self._is_primary(root):
             target = self._repo_path_target(str(root), root)
             ruling = self._gate_ruling(target)
@@ -18196,11 +18673,17 @@ class RunLoop:
                 return (f"the driver gates nothing there — {root} has no kc "
                         "manifest; check a fix per that repo's own "
                         "conventions")
+        runs = "the driver runs the suites once, after your hand-back."
+        if self._is_primary(root) and self._doc_gate_selects(root):
+            runs = ("after your hand-back the driver runs a selection of the "
+                    "suites, what the project selects from the paths changed, "
+                    "and no full run follows before the push. So every "
+                    "existing test your change can break is one of your "
+                    "targeted tests.")
         return ("the targeted tests of what you changed, in one process, then "
                 f"`kc project lint` and `kc project build` from {root}, each "
                 "with `--project <component>` for the component you changed. "
-                f"{NOTHING_RAN_HINT}. Not `kc project test`: the driver runs "
-                "the suites once, after your hand-back.")
+                f"{NOTHING_RAN_HINT}. Not `kc project test`: {runs}")
 
     def _wrap_up_prompt(self, repos: list[tuple[Path, str]], branch: str,
                         verdict_path: Path) -> str:

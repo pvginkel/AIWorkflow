@@ -39,6 +39,9 @@ TOML, parsed with `tomllib` (read-only, stdlib). Nothing writes this file —
     [phase_gate]
     selection = true
 
+    [doc_gate]
+    selection = true
+
     [refactor]
     max_lines = 1000
     paths = ["**/*.py", "**/*.ts", "**/*.md"]
@@ -103,6 +106,14 @@ the gate's `kc project test` is given the paths the phase changed and the tests
 its writers named (`run_loop.CHANGED_FILES_ENV`, `NAMED_TESTS_ENV`), and the
 project's own statement selects. Nothing here can tell whether it does.
 
+`[doc_gate] selection`, false where unstated, has the run loop's doc gate do
+the same, by the paths changed since each suite last went green whole. It is a
+switch of its own, and neither needs the other: a project's statement reads the
+same two variables at both gates, but a red a phase gate's selection misses
+shows at the sweep, and one the doc gate's misses shows in the project's CI,
+after the push. The table is no part of `[doc_phase]`: a project with no doc
+phase runs the doc gate over a wrap-up's commits, and the fixes pass runs it.
+
 `[[file_classes]]` is the project's own file-class rules, which the loops
 copy into the run records for the labeller (`project-contract.md` § File
 classes has the grammar); this module checks their shape alone, `class` one
@@ -122,9 +133,10 @@ pointers runs every phase: `test_phase.enabled`, `doc_phase.enabled` and
 run's push deploys something — the project's dev stage rolled, a build
 triggered: a push not known to be harmless is taken as one that deploys, which
 Pilot's grants hold back while auto pilot is off (`/dev:run-slice` asks first).
-Three are off when unstated: the devlock, since a lease that is not named cannot
+Four are off when unstated: the devlock, since a lease that is not named cannot
 be taken, `devlock.take_origin`, whose project should name its migrations, and
-`phase_gate.selection`, which takes a test statement that selects.
+`phase_gate.selection` and `doc_gate.selection`, which take a test statement
+that selects.
 
 Unknown keys and tables are rejected rather than ignored, so a typo
 (`enable = false`) fails loudly instead of silently running a phase the project
@@ -159,6 +171,7 @@ _TABLES = {
     "migrations": {"paths", "check"},
     "progress": {"gate_mark_minutes"},
     "phase_gate": {"selection"},
+    "doc_gate": {"selection"},
     "refactor": {"max_lines", "paths", "exclude", "spec_paths", "qlty",
                  "function_complexity", "identical_code", "test_patterns",
                  "allow"},
@@ -244,6 +257,8 @@ class ProjectConfig:
     # `[phase_gate] selection`: whether a phase gate in this repo runs a
     # selection of its tests, the full suites left to the sweep
     gate_selection: bool = False
+    # `[doc_gate] selection`: whether the doc gate in this repo runs one too
+    doc_gate_selection: bool = False
     # `[devlock] take_origin`: whether the run loop takes a moved origin
     # before the test phase's lease — false too where there is no lease, no
     # test phase or no push to take it for
@@ -532,6 +547,7 @@ def load(root: Path) -> ProjectConfig:
     migrations_tbl = _table(data, "migrations", path)
     progress_tbl = _table(data, "progress", path)
     gate_tbl = _table(data, "phase_gate", path)
+    doc_gate_tbl = _table(data, "doc_gate", path)
     refactor_tbl = _table(data, "refactor", path)
 
     test_on = _bool(test_tbl, "enabled", "test_phase.enabled", path, True)
@@ -540,6 +556,8 @@ def load(root: Path) -> ProjectConfig:
     deploys = _bool(push_tbl, "deploys", "push.deploys", path, True)
     selection = _bool(gate_tbl, "selection", "phase_gate.selection", path,
                       False)
+    doc_selection = _bool(doc_gate_tbl, "selection", "doc_gate.selection",
+                          path, False)
     strategy = _string(test_tbl, "strategy", "test_phase.strategy", path)
     doc_plan = _string(doc_tbl, "plan", "doc_phase.plan", path)
     lease = _string(lock_tbl, "lease", "devlock.lease", path)
@@ -624,6 +642,7 @@ def load(root: Path) -> ProjectConfig:
         component_paths=component_paths,
         gate_mark_minutes=gate_mark,
         gate_selection=selection,
+        doc_gate_selection=doc_selection,
         take_origin=take_origin and bool(lease) and test_on and push_on,
         refactor=refactor,
     )

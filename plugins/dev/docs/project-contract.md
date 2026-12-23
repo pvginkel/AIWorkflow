@@ -47,8 +47,9 @@ the commit before the slice too (§ After the last phase). The driver sets them 
 A name is the project's own: whatever tells one test from another and stays the same from run to
 run and from tree to tree, so a file and a title rather than a line number. The driver compares
 names as whole lines and reads nothing in them. It sets `DEV_FAILED_TESTS` on the test commands
-of a phase gate and of the sweep, and `DEV_RERUN_TESTS` on the runs that measure a red of either,
-on the tree and on the commit it is compared with. It falls back to the full runs wherever a list
+of a phase gate, of the sweep and of [a doc gate that selects](#a-selection-at-the-doc-gate-optional),
+and `DEV_RERUN_TESTS` on the runs that measure a red of any of them, on the tree and on the commit
+it is compared with. It falls back to the full runs wherever a list
 is missing, empty on a red, or longer than 25 tests, which is a suite broken wholesale.
 
 ### A selection at the phase gate (optional)
@@ -81,10 +82,31 @@ name. The statement:
 The driver sets the two variables on every `kc project test` of a phase's gate, the re-gates
 after a fix and the merge's included, and on the runs that measure a red gate whole. It never
 sets them beside `DEV_RERUN_TESTS`, which is a run of the listed tests and nothing else, nor on
-the sweep, the doc gate or the wrap-up's gates, which stay the full suites. A selection's green
+the sweep or a wrap-up's gate in another repository, which stay the full suites; the doc gate has
+[a switch of its own](#a-selection-at-the-doc-gate-optional). A selection's green
 lets the phase merge and stands for no later gate. Each red of the sweep is kept in the run's
 state as `selection_reds`, with the tests it listed and the gates that ran a selection of that
 suite: how often such a red shows first at the sweep is what the choice to select is judged by.
+
+### A selection at the doc gate (optional)
+
+The doc gate runs the suites of the components the doc phase's, the wrap-up's and the fixes pass's
+commits touched, each of them whole. `[doc_gate] selection = true` in `.aiworkflowrc`
+([§ 2](#the-switches)) has it run a selection of them instead, by the same two variables and the
+same statement as [a phase gate](#a-selection-at-the-phase-gate-optional). Two things differ:
+
+- **`DEV_CHANGED_FILES`** holds the paths changed since the last full green of that component's
+  tests, so each component's command gets a list of its own. It covers the whole repository all the
+  same: what another component changed is on it.
+- **`DEV_NAMED_TESTS`** is set and empty. Nobody names a test here.
+
+A component with no full green since the run's last sweep runs its whole suite, with neither
+variable set. Everything else is as at a phase gate: what the statement does with the two files, the
+runs that measure a red, and a green that lets the landing go on and stands for no other gate.
+
+**No sweep follows the doc gate.** What its selection misses is on `origin` with the landing, and
+the project's CI is the next full run. So this is for a project whose red build deploys nothing and
+moves nothing.
 
 ## 2. `.aiworkflowrc` — everything else the pipeline reads
 
@@ -112,6 +134,12 @@ deploys = true
 
 [progress]
 gate_mark_minutes = 40
+
+[phase_gate]
+selection = true
+
+[doc_gate]
+selection = true
 
 [migrations]
 paths = ["backend/app/migrations/versions/*.py"]
@@ -218,6 +246,13 @@ every phase and nobody loses one by omission. Each switch is an opt-*out*:
   it takes a `test:` statement that selects, which [§ 1](#a-selection-at-the-phase-gate-optional)
   describes, and nothing can check that the statement does. Preflight's `run` pass reports the
   key where it is on. A sibling repo or a clone follows its own file.
+
+- **`doc_gate.selection`** (default false) — the doc gate runs a selection too
+  ([§ 1](#a-selection-at-the-doc-gate-optional)). It needs `phase_gate.selection` no more than that
+  one needs it: each names one gate, and the statement they share reads the same two variables at
+  both. It has a table of its own because the gate is not the doc phase's alone: a project whose
+  `doc_phase` is off runs it over the wrap-up's commits, and the fixes pass runs it. Preflight
+  reports it as it does the other.
 
 A phase that is off is not checked for anything: preflight requires a procedure doc only for a
 phase that runs, or an optional phase would be mandatory again.

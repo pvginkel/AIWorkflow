@@ -44,7 +44,9 @@ profile's adds `"push": {"enabled": …, "deploys": …, "deploys_stated": …}`
 `[push]` keys as [`project-contract.md`](project-contract.md) reads them, and whether the file
 sets `deploys` or the default stands, for the stage that asks before a push that deploys. It adds
 `"phase_gate": {"selection": true}` where the project's phase gates run a selection of its tests
-([run-loop.md](run-loop.md) § The per-phase round), and no such key where they run them all, and
+([run-loop.md](run-loop.md) § The per-phase round), and no such key where they run them all,
+`"doc_gate": {"selection": true}` the same for its doc gate ([run-loop.md](run-loop.md) § The doc
+gate over a selection), and
 `"devlock": {"take_origin": true}` where the run takes a moved origin before the test phase's lease. A stage runs
 `--json` and renders a failure into an `action` document ([pilot.md](pilot.md) § The
 documents). The exit code is the same either way.

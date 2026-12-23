@@ -160,6 +160,30 @@ def test_a_phase_gate_runs_every_test_unless_the_repo_says_it_selects():
                 "write it as `[phase_gate]`")
 
 
+def test_a_doc_gate_runs_every_test_unless_the_repo_says_it_selects():
+    """Off by default, and a switch of its own: neither gate's sets the
+    other's, and it needs no doc phase."""
+    with tempfile.TemporaryDirectory() as tmp:
+        def switches(text):
+            cfg = load(tmp, text)
+            return cfg.gate_selection, cfg.doc_gate_selection
+
+        assert switches('spec_repo = "../specs"\n') == (False, False)
+        assert switches("[doc_gate]\n") == (False, False)
+        assert switches("[doc_gate]\nselection = false\n") == (False, False)
+        assert switches("[doc_gate]\nselection = true\n") == (False, True)
+        assert switches("[phase_gate]\nselection = true\n") == (True, False)
+        assert switches("[doc_phase]\nenabled = false\n\n"
+                        "[doc_gate]\nselection = true\n") == (False, True)
+        for value in ('"yes"', "1", "[]"):
+            refuses(tmp, f"[doc_gate]\nselection = {value}\n",
+                    "`doc_gate.selection`", "must be true or false")
+        refuses(tmp, "[doc_gate]\nselect = true\n", "unknown key",
+                "`select`", "Known keys: `selection`")
+        refuses(tmp, "doc_gate = true\n", "must be a table",
+                "write it as `[doc_gate]`")
+
+
 def test_origin_is_taken_before_the_lease_only_where_the_repo_says_so():
     """Off by default, and off where there is nothing to take it for: no
     lease, no test phase, no push."""

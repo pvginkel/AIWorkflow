@@ -352,8 +352,9 @@ review, not a cost. Then:
   What runs is the project's own choice ([project-contract.md](project-contract.md)); the driver
   reads neither a path nor a name. The lint beside the test runs as ever, and an earlier full green
   on the tree still stands for the test. The merge's re-gate selects as the phase's gate does, by
-  files of its own; no other gate selects. The phase merges on a selection's green, which is no
-  green of the suite: it is never in `gate_greens`, so the sweep, the doc gate and a wrap-up's run
+  files of its own; of the other gates the doc gate alone can select, by a switch of its own (§ The
+  doc gate over a selection). The phase merges on a selection's green, which is no
+  green of the suite: it is never in `gate_greens`, so no later gate takes it, and the sweep runs
   the suite. Over 22 of PilotApp's slices, 261 gate runs of both its suites, 23 minutes each under a
   lock every environment shares, found eight real reds. The price is attribution: a red the
   selection missed shows at the sweep, not at the phase that made it (§ After the last phase).
@@ -455,7 +456,8 @@ review, not a cost. Then:
   command that went green or ran nothing with the content hash of the tree it ran on, in
   `state.json`'s `gate_greens`, and only where the tree is unchanged after the run. A phase gate's
   test over a selection is not recorded: it stands in the measurement's re-gate of that very gate,
-  and nowhere else. A later gate
+  and nowhere else. Nor is a doc gate's, which stands in a later run of that gate on the same tree.
+  A later gate
   that finds a record of the same command on its tree takes it in place of running it, and a
   `test` also takes one across a change that runs nothing differently: Markdown files (`.md`),
   and Python files (`.py`) whose parsed tree (`ast.dump`) is the same on both sides, which is a
@@ -1065,7 +1067,8 @@ review, not a cost. Then:
   clean during a run (AIWF-249, AnsibleSpecs slices 066, 071 and 073). The driver then runs the
   **doc gate** — `kc project lint` + `build` + `test`, a command per component, over the
   components changed since their last green (§ The per-phase round, *At the tail, a gate runs only
-  the components that changed*), fail-fast (red is nudged back, under the doc-writer's own
+  the components that changed*; a selection of their tests where the project says so, § The doc gate
+  over a selection), fail-fast (red is nudged back, under the doc-writer's own
   timeout, to the writer's session; a command that ran nothing is not red; what a ruling covers is
   left out for its component alone) — checks local `<base>` against
   `origin/<base>` (the branch rebases onto
@@ -1109,8 +1112,10 @@ review, not a cost. Then:
   minutes, then the driver ran the suites again, and neither of its two reds was a fix's.
   When the session has ended the driver gates what it committed — the primary repo with the doc
   gate, run on the wrap-up branch; every other repo it committed to with `kc project test`, a
-  component at a time, over those it changed. Green, the doc branch moves up to the wrap-up branch and the landing
-  carries both; the other repos' branches are fast-forwarded into their base and pushed with
+  component at a time, over those it changed, each suite whole. Where the doc gate selects, the
+  dispatch says so: no full run follows before the push, so every existing test a fix can break is
+  among the tests the session runs. Green, the doc branch moves up to the wrap-up branch and the
+  landing carries both; the other repos' branches are fast-forwarded into their base and pushed with
   the doc phase's siblings. The driver renders the report when the stage is over.
 
   **The wrap-up is never a reason to stop a run.** A timeout — whatever the session had
@@ -1137,9 +1142,9 @@ review, not a cost. Then:
   keeps it: PilotApp slice 031's doc gate went red on one test of 497, a timeout, and one sample
   dropped five fixes the continuation then redid, about 55 minutes. That second run is of the
   commands the first left red or never reached. Red twice, the
-  primary repo's gate is run once more without the commits: red there too, it is the doc phase's red and goes to the doc-writer as
-  before — and in a project that runs no doc phase, which would have completed over that red
-  without a wrap-up, the run completes. An account session limit is waited out and the session
+  primary repo's gate is run once more without the commits: red there too, it is the doc phase's red and
+  goes to the doc-writer as before — and in a project that runs no doc phase, which would have
+  completed over that red without a wrap-up, the run completes. An account session limit is waited out and the session
   redispatched, as for every role; an interrupt is an interrupt, and the resume starts the
   stage again from a clean slate. A gate's `service_oom_killed` (§ Protocol invariants) is the
   one bail the stage lets past, the same way: the memory is the operator's, and the doc gate
@@ -1171,6 +1176,52 @@ phase, after the wrap-up and after the fixes pass, whenever the run stops, and w
 the run header from `state.json` with it; the launching session
 registers the report with Pilot
 ([pilot.md](pilot.md) § The documents).
+
+## The doc gate over a selection
+
+A project can have its doc gate run a selection of its tests (`[doc_gate] selection` in
+`.aiworkflowrc`, off by default, AIWF-345, [project-contract.md](project-contract.md) § A selection
+at the doc gate). The switch is read from the invoking repo's tree as the gate starts, and is apart
+from the phase gates'. It holds wherever the doc gate runs: on the doc branch, on the wrap-up branch
+and on a fixes branch of the primary repo. The sweep and a wrap-up's or the fixes pass's gate in
+another repo keep the full suites. Off, the doc gate is as § After the last phase has it.
+
+- **What runs over a selection** is each `kc project test` the gate would have run whole. Which
+  components it runs, its `lint` and its `build` do not change. A component none of whose files
+  changed still takes its green.
+- **What it selects by** is `DEV_CHANGED_FILES`, the paths that differ between the gate's tree and
+  the tree of that suite's last full green, and an empty `DEV_NAMED_TESTS`. That green counts from
+  the run's last sweep on, as every green does at the tail. The files are
+  `doc_gate_r<N>_<component>_changed-files.txt` and `doc_gate_r<N>_named-tests.txt`
+  (`fixes_doc_gate_…` in the fixes pass).
+- **A suite with no such green runs whole**, one the last sweep left red above all. Its green is a
+  full one, recorded as ever, and the next selection starts from it. In a run with no sweep every
+  suite runs whole.
+- **A run after a red covers the red run's paths** beside its own for the command that was red, the
+  run after a fix and the one without the wrap-up's commits alike. By fewer paths it could leave out
+  the very test that was red.
+- **A selection's green** lets the landing go on. It is never in `gate_greens`. A later run of the
+  same gate on the very same tree takes it (`selected_greens`), so the second run after a red is of
+  the red command and of what the first never reached.
+- **The log says it.** The closing line names each test that ran as `backend test (a selection, by 3
+  path(s) changed since sweep r2)`, or as `backend test (whole: no full green of it since the last
+  sweep)`, and the greens it took as before. The history row's `selection` has the commands and what
+  each selected by.
+- **Every test command lists its reds** (`DEV_FAILED_TESTS`), and a red one's `test-results/` is
+  copied beside the gate's log at once.
+
+**A red over a selection is measured before the doc-writer's fix round**, as a red phase gate's is
+(§ The per-phase round), with the tree of the suite's last full green in the merge base's place. The
+failing tests run alone, on the gate's tree and on that one, in a worktree of its own; where they
+cannot say, the selection runs again on both, over the red gate's paths. The nudge carries what came of
+it. A red the last green tree has too is older than the commits: the gate runs again, and
+green there the landing goes on, with a close-out entry that asks for a card to make the suite
+deterministic, and no nudge. A red `lint` or `build`, and the red of a suite that ran whole, go to
+the writer unmeasured. The gate on the wrap-up's or the fixes pass's commits keeps the second run it
+has on any red, and the run without the wrap-up's commits.
+
+What it costs is a red the selection leaves out, which no sweep catches: it reaches `origin`, and the
+project's CI shows it.
 
 ## The fixes pass
 
@@ -1219,7 +1270,8 @@ command as `next:`.
   the first wrap-up's.
 - **The gate, once over the stack**, as the first wrap-up's: each other repo with a commit on its
   branch gets its tests run, and the primary repo the doc gate, both over the components
-  that changed. Each is run once more on the same tree on a red or a timeout. A fix in the spec repo has no gate.
+  that changed, the doc gate over a selection where the project has it select. Each is run once
+  more on the same tree on a red or a timeout. A fix in the spec repo has no gate.
 - **The landing.** Each branch is fast-forwarded into its base and pushed under the run's
   grants, holds and devlock; a moved origin is taken by a rebase onto it. A landing that fails
   stops there, and what landed before it stays landed.

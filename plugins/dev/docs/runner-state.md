@@ -56,7 +56,7 @@ run: its `repo`, `component` — none for the whole repo's — `verb`, `outcome`
 sweep when it ran; what a later gate takes in place of
 running the command, [run-loop.md](run-loop.md) § The per-phase round; `trees` and `sweep` are
 absent on a run begun on a plugin without them, whose tail gates take no green by what changed; a
-phase gate's `test` over a selection is never among them),
+phase gate's or a doc gate's `test` over a selection is never among them),
 `test_origin` (only where `.aiworkflowrc` sets `[devlock] take_origin = true`: every origin that had
 moved when the driver looked before a test round took the devlock, or in the wait for it,
 [run-loop.md](run-loop.md) § After the last phase, a row each in the order met: the `round`, the `repo` and its `base`, `origin`, the commit origin's base stood at, the
@@ -191,9 +191,17 @@ closing ladder's record: its `stage` — `writer` | `wrap-up` | `gate` | `landin
 `done` — the writer's `session`, `gate_runs`, `nudges`; `writer: false` in a project that runs
 no doc phase, where the ladder starts at the wrap-up; `gate_last`, the doc gate's run the
 wrap-up stage made, which the gate stage takes instead of running the sweep again on the same
-commit; `sibling_heads`, each other code repo's base sha as the ladder began, which tells the
-`siblings` stage whether a base that diverged from its origin carries only the run's own commits
-and may be rebased; and `spec_base`, the spec repo's HEAD at the writer's first dispatch, the
+commit; where the doc gate selects ([run-loop.md](run-loop.md) § The doc gate over a selection), and
+only there, `gate_selection`, per `test` command of the latest run what it selected by: the two files
+`changed` and `named`, how many `paths` the first holds, `since`, the run whose full green they are
+counted from, and its `tree`; `selected_greens`, per command the last green over a selection, with
+its `tree`, `outcome`, `run` and `log`; `gate_red`, the selected command the latest run went red on,
+its `log` and what was `copied`; and `measurements`, one per red measured before a fix round: its
+`round`, the `red` command, `since` and `base_sha`, the `tests` with their placement or null and
+`full_runs` why, the `list` they ran by, `regate`, `base` and `passed`, the `logs`, `copied`, `older`
+and the `text` the writer read; `sibling_heads`, each other code repo's base sha as the ladder
+began, which tells the `siblings` stage whether a base that diverged from its origin carries only
+the run's own commits and may be rebased; and `spec_base`, the spec repo's HEAD at the writer's first dispatch, the
 base its spec check of its own edits there runs against), `fixes` (the fixes pass's record, [run-loop.md](run-loop.md) § The fixes
 pass: its `stage` — `cut` | `dispatch` | `gate` | `landing` | `record` | `done` — its `outcome`,
 `nothing` | `landed` | `partial` | `carded`, and the `reason` nothing landed where there is one;
@@ -205,6 +213,7 @@ repo the `branch`, the `base`, the `cut` sha, the `head`, its `commits`, the sha
 and whether it was `pushed`, and `rebased`, each commit's new sha after a rebase onto a moved
 origin; `spec_commits`, its fixes in the spec repo; `picked`, per landing entry and repo each
 wrap-up commit with its pick; `gate_runs` and `gates`, each run's `repo`, `outcome` and `log`;
+`gate_selection`, `selected_greens` and `gate_red`, as `doc_phase` has them;
 and `failed`, the landing that stopped short), `phases`, and `history`.
 
 Per phase: `status` (`pending` | `in_progress` | `merged`), `stage` (`executor` | `gate` |
@@ -310,7 +319,8 @@ sweep or doc-gate row's outcome is `green`, `red` or `nothing_ran`, and so is a 
 `wrap-up-gate` or `fixes-gate` row names its `repo`; any gate row that took a command from an
 earlier gate's green has `reused` as a map of each such command to that run; a phase gate's row
 whose tests ran over a selection has it as `selection`, the `repo`, the `cmds` that did and the two
-files, `changed` and `named`). Every row also
+files, `changed` and `named`; a doc gate's has the `repo`, the `cmds` and, as `by`, what each command
+selected by, as `gate_selection` below keeps it). Every row also
 records `started_at`, when the round or the driver's own work began (`ts` is when it ended);
 `plugin_version`, the plugin the process that wrote the row runs, which a resume may make a later
 one than the state's own `plugin_version`, the run's first; `model` and `effort`, what the round
@@ -361,7 +371,10 @@ ledger gained past `review_set_start`, every `kind: Secret`'s data lines stubbed
 print:` path held out, in a folder that ignores itself), and at
 the slice root for the consult/test/doc stages, the wrap-up (`wrap_up_result.json`,
 `wrap_up_gate_r<N>.log`) and the fixes pass (`fixes_result.json`, `fixes_gate_r<N>.log`,
-`fixes_doc_gate_r<N>.log`); the run-start `kc project setup` logs under `<slice>/setup/` (one
+`fixes_doc_gate_r<N>.log`), and where the doc gate selects, beside its log, the files its tests
+selected by, their lists of failing tests and a red one's `test-results/`, and
+`doc_measure_r<N>_rerun_tree.log`, `…_rerun_base.log` and `…_base.log` of a red's measurement; the
+run-start `kc project setup` logs under `<slice>/setup/` (one
 `<repo>.log` per Target repo, rewritten at every start); the loop-tail sweep's logs live under
 `<slice>/sweeps/r<N>/`, a red test row's whole re-run as `<Repo>_<component>_test_rerun.log`, the
 runs of its failing tests alone as `…_test_rerun_tree.log` and, on the commit before the slice,

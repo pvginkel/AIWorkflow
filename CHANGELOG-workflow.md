@@ -4,6 +4,36 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-23 — The doc gate can run a selection of the project's tests (v0.10.168, AIWF-345)
+
+The doc gate ran the whole suite of every component the doc phase's and the wrap-up's commits
+touched: in PilotApp 10 to 13 minutes under the suite lock, for a change that is docs and a
+docstring. A project whose test statements select for a phase gate can now have them select here.
+
+- **`[doc_gate] selection = true` in `.aiworkflowrc` turns it on.** It is off by default, and off
+  changes nothing. It is a switch of its own and needs `[phase_gate] selection` no more than that
+  one needs it. The table is not `[doc_phase]`'s, since a project with no doc phase runs this gate
+  over the wrap-up's commits, and the fixes pass runs it.
+- **On, the gate's `kc project test` runs with `DEV_CHANGED_FILES` and `DEV_NAMED_TESTS`,** as a
+  phase gate's does. The first holds the paths changed since that suite's last full green, the
+  second is empty. Which components run, and their `lint` and `build`, do not change.
+- **A suite with no full green since the last sweep runs whole,** and its green is recorded.
+- **A selection's green lets the landing go on and is no green of the suite.** Only a later run of
+  the same gate on the very same tree takes it.
+- **The closing line says what ran:** `backend test (a selection, by 3 path(s) changed since sweep
+  r2)`, or `(whole: …)` with the reason.
+- **A red over a selection is measured before the doc-writer's fix round,** as a red phase gate's
+  is: its failing tests alone, on the gate's tree and on the tree of the last full green. A red
+  older than the commits, green on the gate's second run, spends no fix round, and asks for a card
+  in the close-out report.
+- **The wrap-up is told** that no full run follows its fixes before the push. Its gate's run
+  without its commits, after two reds, covers the red run's paths too.
+- **It holds for the doc gate alone,** on the doc, wrap-up and fixes branches of the project's own
+  repo. The sweep and the wrap-up's gate in another repo keep the full suites.
+
+No sweep follows the doc gate, so what its selection misses reaches `origin` and shows in the
+project's CI. The switch is for a project whose red build moves nothing.
+
 ## 2026-12-22 — The driver can take a moved origin and gate it before the dev lease (v0.10.167, AIWF-319)
 
 A slice's test phase holds the project's dev lease while the test agent rebases onto what other

@@ -2063,6 +2063,17 @@ def test_a_run_pass_under_json_says_that_the_phase_gates_select():
         assert ("phase_gate" in run) is on and "phase_gate" not in plan
 
 
+def test_a_run_pass_under_json_says_that_the_doc_gate_selects():
+    for on in (True, False):
+        cfg = a_config(doc_gate_selection=on)
+        with patched(preflight, run_profile=lambda args, cfg=cfg: cfg):
+            _, run, _ = run_json("run", fake_subprocess())
+            _, plan, _ = run_json("plan", fake_subprocess())
+        assert run.get("doc_gate") == ({"selection": True} if on else None)
+        assert ("doc_gate" in run) is on and "doc_gate" not in plan
+        assert "phase_gate" not in run
+
+
 def test_a_run_pass_under_json_says_that_the_run_takes_origin():
     for on in (True, False):
         cfg = a_config(take_origin=on)

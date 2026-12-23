@@ -1250,6 +1250,9 @@ def main() -> None:
             # they run them all.
             if cfg.gate_selection:
                 report["phase_gate"] = {"selection": True}
+            # The same of its doc gate.
+            if cfg.doc_gate_selection:
+                report["doc_gate"] = {"selection": True}
             # That the run takes a moved origin before the test phase's
             # lease; no key where it leaves that to the test agent.
             if cfg.take_origin:
