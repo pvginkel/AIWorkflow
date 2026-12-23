@@ -451,6 +451,45 @@ blocking finding of a review is fixed before the next build item starts.
   behaviour changes. `Bailout` and `Halted` move to a leaf module that `run_loop` re-exports, so
   that a new module can raise what `_run` catches. The prompt constants (§10: 4596–6378) move to
   a module `run_loop` re-exports. Every test passes unchanged.
+
+  **Review of W1** (`7c4152d`, read 2026-12-23): no blocking finding, 4 advisory.
+
+  The move is exact. Each of the 565 module-level names of the old `run_loop.py` is in one of the
+  three files with its source unchanged, and every text constant has its old value. The merge
+  under it, `4f35c32`, is git's own, with no hand edit in it. No existing test file was changed.
+  The five calls the item reported hold.
+
+  The suite ran twice here. The first run had one red, of a test W1 did not touch:
+  `test_a_reproduced_red_where_the_gates_do_not_select_changes_nothing`, there since 0.10.164,
+  fails when the clock's minute turns between the two runs it compares (AIWF-347). The second
+  run was green, 1,977 passed, and so was the linter.
+
+  - **Advisory 1. The new test refuses the use the module was made for.**
+    `test_no_text_is_left_behind` (`test_run_prompts.py`) counts a prompt as used only where
+    `run_loop.py` imports it or `run_prompts.py` reads it. A prompt that only a step's own module
+    takes, `red_run.py` in W2 or `delivery.py` in W4, turns it red. Importing that name into
+    `run_loop.py` to satisfy it is ruff's F401. Both were tried on a copy. The first item that
+    adds such a prompt meets this.
+  - **Advisory 2. "`run_loop.py` re-exports both" says more than the code does.** It imports the
+    names it uses itself, so `SKILL_LINE` and `SET_ASIDE_LINE` are not there, and each name goes
+    as the driver stops using it. Nothing reads the two through `run_loop`. The sentence stands
+    in `CLAUDE.md`, in the docstring of `run_prompts.py` and in the changelog line below, which
+    goes into the release's entry.
+  - **Advisory 3. The docstring of `run_prompts.py` claims all of the run loop's text.** The line
+    every session's prompt opens with (`HEADLESS_WAIT_LINE`), the two that state its time limit
+    (`TIMEOUT_LINE`, `RESUMED_TIMEOUT_LINE`) and the three hints that fill `{gate_hint}`
+    (`NOTHING_RAN_HINT`, `SELECTION_HINT`, `SPEC_CHECK_HINT`) are still in `run_loop.py`. They
+    stood outside §10's range, so leaving them there is right, and the docstring names only the
+    funding rule's sentences as left behind.
+  - **Advisory 4. A section header in `run_loop.py` now covers constants it does not
+    describe.** "The slice review's funding rule, and the lines that tell it" (4673) is followed,
+    with no header between, by the step codes of the close-out and the fixes pass
+    (`CLOSE_OUT_STEPS` to `PROGRESS_START`, 4926–4946).
+
+  Stale before W1, for W8's read of the prose: `README.md` counts 7 skills and 11 agents where
+  there are 8 and 9, `docs/rationale/overview.md` (236–237) the same, `plugin.json`'s description
+  leaves out `/dev:refactor`, and the comment on `SWEEP_BLOCK` names a `_gate_line` that no longer
+  exists.
 - [ ] **W2. The red full run without the consult, and the consult removed.** §2.2, §2.2.1, §2.3,
   §5. The driver's rules for a red row; the red phase, its record, its writer's contract and its
   cap; the fixer first in every unshared repo and its verdict's `target`; the flake round without
