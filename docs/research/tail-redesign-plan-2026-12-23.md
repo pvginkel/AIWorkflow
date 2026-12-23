@@ -24,7 +24,12 @@ A work item of the project builds one item of §8, and its session works to thes
   `CLAUDE.md` in their place.
 - **Work on the branch `tail-redesign`**, in this repo and in PilotApp alike. `git fetch`, check
   it out, and never commit to `main`. Push the branch after the item's commit:
-  `git push origin tail-redesign`. Nothing else is pushed.
+  `git push origin tail-redesign`. Nothing else is pushed, and nothing is force-pushed.
+- **Take `main` in first.** Other work goes on landing on `main` while this project runs (§9,
+  C11). An item starts with `git merge origin/main` into the branch, a merge and never a rebase,
+  and carries what `main` brought into the code this project has rewritten: a change on `main` to
+  a function this branch moved or replaced is made again where the function now is. That merge is
+  a commit of its own, before the item's.
 - **Build the item only.** A change another item owns is left to it, also where it is in reach.
 - **A decision this page does not rule is built as the item's session judges best**, and written
   into the item's report as a call, in one line with its ground. It is not a reason to stop. A
@@ -163,8 +168,10 @@ It runs after the review and before the doc phase.
   lint, build, and the tests as the tail's gates run them (§2.6, step 2). Green, the branch is
   fast-forwarded into the base, locally. Nothing is pushed.
 - **A soft failure is what it is today**: its commits are left out, the store is put back, the
-  entries get the run loop's note, and the run goes on. One addition: `verification.json` is put
-  back with the store, since the wrap-up may now reword a criterion.
+  entries get the run loop's note, and the run goes on. Two changes: `verification.json` is put
+  back with the store, since the wrap-up may now reword a criterion; and the run "without them",
+  which decides whether a red is the wrap-up's, is a live run of the same suite on the same base,
+  never a green standing from an earlier run (the operator's ruling on AIWF-335).
 - **It is dispatched whenever the report holds a live entry**, since reconciling is now its job.
 
 Its four jobs from the consult, in `wrap-up.md`:
@@ -174,10 +181,16 @@ Its four jobs from the consult, in `wrap-up.md`:
    completion consult's" becomes the wrap-up's.
 2. **Mechanical residue**: comment and formatting fixes with no change of behaviour, in files
    the slice's diff touched. The generation bar's rider names the wrap-up where it named the
-   consult.
-3. **Entries owed before the push** (`owed_before_push`: marked `--due push`, or of impact
-   `severe` in a repo the slice touched or that names none). For each, it fixes what the push
-   would carry, or writes a note saying why the push does not carry it.
+   consult. By the operator's ruling on AIWF-322 it also names, as residue, a wording fix in
+   docs, in a description string a user reads and in an example value, in files the slice's diff
+   touched and that no test reads.
+3. **Entries owed before the push** (`owed_before_push`). For each, it fixes what the push would
+   carry, or writes a note saying why the push does not carry it. The list is narrowed by the
+   operator's ruling on AIWF-329, built here for the wrap-up where the card says the consult:
+   - it takes an entry marked `--due push` or whose area is sensitive, not every `severe` one;
+   - an entry noted as not owed stays out of a later list, unless it was amended or a commit
+     touched the files it names;
+   - every bucket lets the wrap-up strike an entry a commit already resolved, naming the commit.
 4. **Entries owed before the test** (`owed_before_test`). A criterion worded otherwise than the
    plan and its rulings require is reworded to them, no further, and the entry struck. A
    precondition the operator was to set up is read, changing nothing, and noted as met where it
@@ -444,7 +457,9 @@ blocking finding of a review is fixed before the next build item starts.
 - [ ] **W3. The wrap-up before the docs, with the consult's jobs, and the doc phase without its
   gate and landing.** §2.4, §2.5. The wrap-up's branch, gate and merge; its four jobs; the hold
   on owed entries; the doc phase after it, its diff files, its merge with no push, and its second
-  run. The doc gate's loop and the landing's push are deleted here, and until W4 lands nothing on
+  run. It builds three of the operator's rulings of 2026-12-22 that the Fieldnotes round had
+  planned on the old tail, each card read in full first: AIWF-322 and AIWF-329 (§2.4, jobs 2 and
+  3), and AIWF-335's first half (§2.4, the run "without them"). The doc gate's loop and the landing's push are deleted here, and until W4 lands nothing on
   this branch pushes with a test phase on: that is expected.
 - [ ] **W4. Delivery.** §2.6, §3, §4. The module, the round and its record; the gate; the
   `before` checks; origin and the lease; push and follow in the plan's order; the red build; the
@@ -455,6 +470,17 @@ blocking finding of a review is fixed before the next build item starts.
   writes; the session where `test_phase` is off; the generation bar reworded for Acceptance
   alone.
 - [ ] **W6. The fixes pass through Delivery.** §2.8.
+- [ ] **W6b. The Fieldnotes round's run-loop cards, on the new tail.** Four cards the operator
+  ruled on 2026-12-22, taken out of the Fieldnotes round of that day because they change code this
+  project rewrites. Each card is read in full, comments included, and built as its ruling says:
+  - AIWF-335, its second half: a test-fixer that answers `blocked` on a red its re-gate passed is
+    an event and the run goes on. Its first half is in W3;
+  - AIWF-337: a component whose `cwd` lies in a sibling repo is refused as a Target, and the full
+    test run keys that component's reuse on the repo that holds its `cwd`;
+  - AIWF-342: each repo's review diff file takes every commit a phase made there, whatever the
+    phase's Target;
+  - AIWF-332: the dry run fails on a Target that a phase `Creates:` and that already resolves to
+    another repository, and a phase may declare more than one `Creates:`.
 - [ ] **W7. The tail's mark, the names and the tools.** §3, §6. `tail: 2` and the refusal of an
   old state; the seeded steps and the kinds; `pilot_progress.py`, `debrief.py`, `seed_timings.py`,
   the labeller with its version, the close-out's owed readers and run header, preflight's report.
@@ -487,11 +513,13 @@ blocking finding of a review is fixed before the next build item starts.
 - [ ] **E2. The rehearsal.** The scenarios of §7, each a slice through pilot-dev. Its findings
   are written under this item, and each blocking one is a fix item before G.
 - [ ] **G. The deploy gate. The operator's word starts it.** With no run past its last coding
-  phase anywhere in the fleet: this branch rebased onto `origin/main` and merged; the version
+  phase anywhere in the fleet: `origin/main` merged into this branch once more, the suites green,
+  and the branch merged into `main`; the version
   from `origin/main` and one changelog entry from the list below; pushed; the plugin updated in
   both shared homes and the dev home's `ref` taken out; PilotApp's branch merged and pushed, its
   build followed; the first real slice watched through its tail; AIWF-346, P-665 and P-662
-  closed.
+  closed, and with them the six cards taken from the Fieldnotes round (AIWF-322, AIWF-329,
+  AIWF-335, AIWF-332, AIWF-337, AIWF-342).
 - [ ] **After G: the driver split.** A card, not an item of this project: `run_loop.py` cut into
   modules by step, behaviour unchanged, the suite as its proof (§9, C1).
 
@@ -551,6 +579,10 @@ phase is auto docs only; every Opus role at `xhigh`, the test agent and the test
 - **C7. A run begun on the old order is refused, not translated** (§3).
 - **C8. Acceptance runs in a project with no test phase**, in the consult's place.
 - **C9. A red phase is capped at one per red row**, then the operator's question.
+- **C11. `main` stays open while this project runs.** The operator wants the Fieldnotes round of
+  2026-12-22 started soon, and its plugin work lands on `main` as it goes. Six of its cards
+  change code this project rewrites and move into it (W3, W6b); the rest lands on `main`, and each
+  item here merges `main` in first (§0).
 - **C10. The spec repo still goes out after each session.** The docs and the feature ledger reach
   origin before Delivery. R1 gives that up for the docs; this is the same thing for their push.
 
