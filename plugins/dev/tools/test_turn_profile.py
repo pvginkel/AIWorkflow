@@ -422,7 +422,7 @@ def test_the_workflows_own_scripts_go_by_their_verb():
     assert tp.bash_ops("python3 /p/long_run.py start --dir /tmp/lr -- kc project test") == [
         "gate"]
     for script in ("preflight.py --for run", "slice_cards.py /s", "checks.py /s",
-                   "slice_cost.py /s"):
+                   "slice_cost.py /s", "find_quote.py /s/plan.md 'a quoted > line'"):
         assert tp.bash_ops(f"python3 /p/{script}") == ["read"], script
     assert tp.bash_ops("python3 /p/slice_cost.py /s --write-state") == ["record"]
     assert tp.bash_ops("python3 /p/close_slice.py /s") == ["git-mutate"]

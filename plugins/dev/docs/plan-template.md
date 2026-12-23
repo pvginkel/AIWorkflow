@@ -117,10 +117,11 @@ The mechanical rules the parser holds every author to:
   words; this is only its machine-readable half.
 - **`## Without a criterion` quotes the record that lets a requirement go without one**, where
   that record is not a ruling (§ verification.json has them): one bullet per requirement, or
-  part of one, the record's line quoted whole. The plan-writer writes it and the plan review holds
-  each quote against its source. The digests carry it to every executor and to the doc phase,
-  beside the requirements/rulings ([run-loop.md](run-loop.md) § The per-phase round); the parser
-  ignores it. The section sits before the phases and is absent from most plans.
+  part of one, the record's line quoted whole, even where it wraps in its source. The plan-writer
+  writes it and the plan review holds each quote against its source, with whitespace and line
+  breaks collapsed ([spec-tree.md](spec-tree.md) § Citing a line). The digests carry it to every
+  executor and to the doc phase, beside the requirements/rulings ([run-loop.md](run-loop.md)
+  § The per-phase round); the parser ignores it. The section sits before the phases and is absent from most plans.
 - **`Target:` is the first line of every phase body** — a `kc project list` component name, a
   sibling repo path (`../SiblingRepo`), or `github:<owner>/<repo>` for a repo the environment
   does not check out: the driver clones it into `/work/scratch/<repo>` and from there it is a

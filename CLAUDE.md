@@ -67,7 +67,8 @@ kc project lint        # cexec python uv run --with ruff ruff check .
   `.aiworkflowrc` schema and its read), `pilot_progress.py` (a loop's steps as Pilot shows
   them),
   `close_slice.py`, `slice_cards.py` (triage's check that every card a `slice.md` quotes in
-  full matches the dump), `refactor_check.py` (what in a repo owes a refactor: the files
+  full matches the dump), `find_quote.py` (a citation's check: where a quoted line stands in its
+  file, whitespace and line breaks collapsed), `refactor_check.py` (what in a repo owes a refactor: the files
   over its `[refactor]` table's line limit and, with `qlty = true`, the functions over its
   complexity bar and the identical code qlty finds, which preflight refuses planning on and the
   run loop fixes), `refactor_slice.py` (the slice `/dev:refactor` writes for what that check

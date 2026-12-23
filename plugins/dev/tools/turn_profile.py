@@ -493,8 +493,8 @@ KC_READ_RE = re.compile(r"\bkc\s+(?:project|env|session|config|timer)\s+"
                         r"(info|list|describe|status|show|get|logs)\b")
 WORKFLOW_RE = re.compile(
     r"(?:(?:\S*/)?python3?(?:\.\d+)?\s+(?:-[A-Za-z]+\s+)*)?[\"']?(?:[^\s\"']*/)?"
-    r"(?:(close_out|asks|run_loop|plan_loop|long_run|preflight|slice_cards|checks|slice_cost"
-    r"|close_slice)\.py|(allocate-next-slice)\.sh)[\"']?(?=\s|$)")
+    r"(?:(close_out|asks|run_loop|plan_loop|long_run|preflight|slice_cards|find_quote|checks"
+    r"|slice_cost|close_slice)\.py|(allocate-next-slice)\.sh)[\"']?(?=\s|$)")
 WORKFLOW_READ_VERBS = {
     "close_out": {"list", "show", "worklist", "labels", "counts", "render"},
     "asks": {"list", "show"},
@@ -677,7 +677,7 @@ def _workflow_op(sh: _Shell, s: str, depth: int) -> list[str] | None:
         return ["git-mutate"]
     if script == "allocate-next-slice":
         return ["record"]
-    return ["read"]                    # preflight, slice_cards, checks
+    return ["read"]                    # preflight, slice_cards, find_quote, checks
 
 
 def _kc_op(s: str) -> str | None:

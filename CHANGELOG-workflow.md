@@ -4,6 +4,30 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-23 — A sentence that wraps in its source is quoted whole (v0.10.184, AIWF-334)
+
+A citation had to be a fragment that sits on one physical line of its source, since the roles search
+with `grep -n`, while prose wraps at about 100 columns. All three planning roles of KubeCoder slice
+259 named the cost, a MyDownloads code reviewer rewrote its review twice into fragments, and
+`plan-template.md` asked for "the record's line quoted whole". This replaces the one-physical-line
+half of 0.10.127's rule. The other half stands: a code line holding double quotes goes in a backtick
+span.
+
+- **A quote is compared with its source with whitespace and line breaks collapsed on both sides**
+  (`spec-tree.md` § Citing a line). Nothing else is collapsed: a blockquote's `>` or a comment's `#`
+  at the start of a line still counts.
+- **`find_quote.py <file> '<quote>'…` is the check**, for the author of a citation, whoever follows
+  it and the plan reviewer. It prints the lines each quote stands on now and exits 1 on one the file
+  does not hold. A tool and not a command in the rule: `grep` reads one line at a time, and a
+  pipeline that joins the lines first can no longer say where the quote stands.
+- **The code-writer finds a cited line with it,** and the plan reviewer holds the quotes under
+  `## Without a criterion` against their source the same way.
+- **The CLIs of `asks.py` and `close_out.py` read a quote over the author's own line breaks,**
+  inside its paragraph, list item or table row. They paired quote marks a line at a time, so a
+  sentence quoted whole over two lines could be refused for the text between it and the next quote.
+  An escaped or cut-short quote that wraps is now refused as well.
+- **The labeller is 1.1.1:** a Call that runs `find_quote.py` is a read. Nothing is relabelled.
+
 ## 2026-12-23 — A planning with nothing to ask says what it cut and moved (v0.10.183, AIWF-339)
 
 A planning whose preparer has nothing to ask registers no document, and its last message was one line,

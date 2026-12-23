@@ -36,10 +36,11 @@ close-out entry the doc phase had shifted, a ruling citing lines 257–279 of a 
 So a citation is the path and the line quoted, never its number:
 
 - the path, then the line itself, enough of it to be unique in its file: a function's signature,
-  a heading, the sentence that is wrong. `grep -n` finds it wherever it has moved;
-- a fragment that sits on one physical line of the file: prose wrapped at about 100 columns puts
-  most sentences on two, and a sentence quoted whole across the break is one `grep -n` cannot
-  find;
+  a heading, the sentence that is wrong;
+- a sentence whole, even where it wraps in its file: a quote is compared with its source with
+  whitespace and line breaks collapsed on both sides, so it makes no difference where either
+  wraps. Nothing else is collapsed, so where every line of a passage opens with a marker, a
+  blockquote's `>` or a comment's `#`, the quote stays inside one of them;
 - a code line that holds double quotes in a backtick span, as it stands in the file —
   `<PackageReference Include="MQTTnet" Version="5.0.1.1416" />` — never as a double-quoted
   string: escaped, it holds backslashes no source line holds, and cut short at its first inner
@@ -47,6 +48,12 @@ So a citation is the path and the line quoted, never its number:
 - never `path:12` or `path:12-30`, nor "line 12 of";
 - a command's output, quoted as evidence, keeps its numbers inside a fenced block: it is a
   record of what ran, not a pointer.
+
+**One command makes that comparison**, for whoever writes a citation, follows one or checks one:
+`python3 ${CLAUDE_PLUGIN_ROOT}/tools/find_quote.py <file> '<quote>'…` prints the lines each quote
+stands on now, wherever it has moved, and exits 1 on a quote the file does not hold. With `-` in
+place of the quotes it reads one from stdin, for a quote that is awkward in a shell. `grep -n` reads
+one physical line at a time, so a quote it does not find may still be there, wrapped.
 
 The CLIs of `close_out.py` and `asks.py` refuse, in an author's text, a line cited by its number
 outside a fenced block, and, outside a backtick span too, a quote that holds an escaped double

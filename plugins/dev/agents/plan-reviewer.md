@@ -32,7 +32,8 @@ and a role that needs a requirement's words opens `slice.md`.
    that such a Grounding line quotes as putting part of the requirement on another slice, and the
    line of the project's slice-doc-plan doc that gives that kind of doc work to the doc phase,
    which takes it with no ruling. None is a finding — check that the quote is the source's own
-   line and says what the bullet takes it for: that the Grounding settles that premise, that it
+   line, by the comparison `${CLAUDE_PLUGIN_ROOT}/docs/spec-tree.md` § Citing a line gives, and
+   says what the bullet takes it for: that the Grounding settles that premise, that it
    names that part and its passage moves it, that the doc plan names that surface. A reading the
    preparer says is its own is no record.
    Doc-truth universals (a criterion asserting prose claims hold everywhere) are banned — flag

@@ -117,9 +117,9 @@ settles is transcribed: read what the requirements cite and write the phases. On
 design open, spans components or sets a pattern earns the investigation that settles it.
 
 Read the code the requirements rest on before pinning anything on it; every load-bearing claim in
-the plan carries its citation, a path and the line quoted, never its number: a fragment on one
-physical line, and a code line holding double quotes in a backtick span, never a
-backslash-escaped string, in verification.json's criteria too, whose JSON escaping is the file's
+the plan carries its citation, a path and the line quoted, never its number: a sentence whole,
+even where it wraps in its source, and a code line holding double quotes in a backtick span, never
+a backslash-escaped string, in verification.json's criteria too, whose JSON escaping is the file's
 and not the quote's (`${CLAUDE_PLUGIN_ROOT}/docs/spec-tree.md` § Citing a line). Delegate a piece
 of work to a sub-agent when it is separable — an independent read or search, a component with a
 clean interface — big enough to repay a fresh session's reading, and able to hand back a compact

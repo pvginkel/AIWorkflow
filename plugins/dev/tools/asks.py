@@ -184,9 +184,14 @@ _LINE_CITATION = re.compile(
 # follows it up to a run of the same length, across a line break too. A span
 # is code as it stands, so a quote inside it is never checked.
 _CODE_SPAN = re.compile(r"(`+)(?!`).*?(?<!`)\1(?!`)", re.DOTALL)
-# A quote (`citation_problems`): a straight double-quoted span on one line,
-# read escape-aware, so a `\"` inside it does not close it.
-_QUOTE = re.compile(r'"(?P<text>(?:[^"\\\n]|\\.)*)"')
+# A quote (`citation_problems`): a straight double-quoted span, read
+# escape-aware, so a `\"` inside it does not close it. It runs over a line
+# break inside its paragraph, since a sentence quoted whole wraps in the
+# author's text too, and never past a blank line or into a line that opens a
+# block of its own: a list item, a table row, a heading or a blockquote.
+_QUOTE = re.compile(
+    r'"(?P<text>(?:[^"\\\n]|\\.|\n(?![ \t]*(?:\n|\Z|[-*+]\s|\d+[.)]\s|[|#>])))*)"'
+)
 # What a `'` or a backtick ending a quote follows when it closes the quote's
 # last word rather than opens one (`_cut_short`): a word character or closing
 # punctuation.
@@ -416,8 +421,8 @@ def citation_problems(text, what: str) -> list[str]:
     session reads the text. Outside a fenced block and a backtick span, a
     quote that holds an escaped double quote, or that ends in an opening
     parenthesis or quote mark: a code line written as a string literal, or
-    cut short at its first inner double quote, neither of which `grep -n`
-    finds. The rule is the plugin's `docs/spec-tree.md` § Citing a line.
+    cut short at its first inner double quote, neither of which is the
+    source's line. The rule is the plugin's `docs/spec-tree.md` § Citing a line.
     The CLIs that take an author's text refuse one — this tool's and
     `close_out.py`'s — and a driver's own text, which quotes tool output, is
     never checked."""
@@ -434,23 +439,22 @@ def citation_problems(text, what: str) -> list[str]:
                     "itself (docs/spec-tree.md § Citing a line); a command's output goes in "
                     "a fenced block, which this check passes")
     # A span gives way to a space, its line breaks kept, so the quotes around
-    # it pair on each line as before.
+    # it pair as they would without it.
     prose = _CODE_SPAN.sub(lambda m: " " + "\n" * m[0].count("\n"), "\n".join(lines))
-    for line in prose.split("\n"):
-        for m in _QUOTE.finditer(line):
-            quote = m["text"]
-            if '\\"' in quote:
-                found.append(
-                    f'{what} quotes "{quote}" with a backslash before a double quote, which '
-                    "no source line holds, so grep -n finds nothing: quote a code line that "
-                    "holds double quotes in a backtick span, as it stands in the file "
-                    "(docs/spec-tree.md § Citing a line)")
-            elif _cut_short(quote):
-                found.append(
-                    f'{what} quotes "{quote}", which ends in an opening parenthesis or quote '
-                    "mark, as a code line cut short at its first inner double quote does: "
-                    "quote the line in a backtick span, as it stands in the file "
-                    "(docs/spec-tree.md § Citing a line)")
+    for m in _QUOTE.finditer(prose):
+        quote = " ".join(m["text"].split())
+        if '\\"' in quote:
+            found.append(
+                f'{what} quotes "{quote}" with a backslash before a double quote, which '
+                "no source line holds, so no search finds it: quote a code line that "
+                "holds double quotes in a backtick span, as it stands in the file "
+                "(docs/spec-tree.md § Citing a line)")
+        elif _cut_short(quote):
+            found.append(
+                f'{what} quotes "{quote}", which ends in an opening parenthesis or quote '
+                "mark, as a code line cut short at its first inner double quote does: "
+                "quote the line in a backtick span, as it stands in the file "
+                "(docs/spec-tree.md § Citing a line)")
     return found
 
 
