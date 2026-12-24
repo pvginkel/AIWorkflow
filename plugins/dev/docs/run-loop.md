@@ -1220,8 +1220,12 @@ review, not a cost. Then:
      driver takes no commit out of merged history. The resume runs it again, whatever the answer was: a
      hit that is none is cleared by the check, which reads the operator's `Accept it` in that document,
      and never by the driver. A range that origin or a fix changed since is checked again, so the driver
-     pushes no commit unread. What a session that delivers rebases or commits after the checks they have
-     not read. With `push.enabled = false` the round ends here.
+     pushes no commit unread. **A slice can add a check to its own pushes and take none off**: beside the
+     checks the table names now, those it named on the commit before the slice run, since the driver reads
+     the file off the working tree as it starts and any session can have edited it there. A check the slice
+     took out or changed is gone from the next slice on, and a stop on one says that it is. What a session
+     that delivers rebases or commits after the checks they have not read. With `push.enabled = false` the
+     round ends here.
   4. **Origin** is taken in, below.
   5. **The devlock**, where the project names one and something is to be pushed or waited for: a
      `flock` on the inode `devlock.lease` names, which releases on crash. Once it is held the round

@@ -364,8 +364,12 @@ the driver ends it with every process it started:
 What a command prints is `<slice>/delivery/r<N>/<Repo>_<what>.log`. One still running after three
 hours is ended, and the run stops: a `before` holds the push, and a `push` or a `follow` that hung is not
 started again. That is for a command that hangs, so the project's command keeps the build's own deadline.
-The table is read once, as the driver starts, unlike `push.enabled`: a phase that changes a command
-changes it for the next start. The run profile of preflight checks that each `path` is a git checkout.
+The table is read once, as the driver starts, unlike `push.enabled`: a phase that changes a `push` or a
+`follow` changes it for the next start. A `before` or an `others` that a slice takes out or changes still
+runs as it was before each push of that slice's, beside what the table says now
+([run-loop.md](run-loop.md) § After the last phase, *Delivery*). So a slice that retires a check on purpose
+keeps what the check runs until the slice after it. The run profile of preflight checks that each `path`
+is a git checkout.
 
 The order of the pushes is the slice's, in its plan ([plan-template.md](plan-template.md), `## Push
 order`).

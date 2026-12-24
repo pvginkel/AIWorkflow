@@ -638,7 +638,8 @@ def _check_hold(loop, root: Path, base: str, ran: dict, over: str) -> None:
             "headline": f"Clear what holds {root.name}'s push, or leave the "
                         "fixes out",
             "body": f"The project's check before a push did not pass: {said}. "
-                    f"{waits}\n\n" + delivery.HOLD_ADVICE
+                    f"{waits}\n\n" + delivery._dropped(loop, root, ran["cmd"])
+                    + delivery.HOLD_ADVICE
                     + f"The end of its output:\n\n{delivery._tail(ran['log'])}",
             "options": [delivery.CLEAR, delivery.ACCEPT, _leave(loop, fx)],
             "recommend": delivery.CLEAR["label"]}])

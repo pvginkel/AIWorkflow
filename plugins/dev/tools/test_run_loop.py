@@ -509,6 +509,9 @@ class FakeGit:
             if ref.startswith("phase/"):
                 return sha not in self.lost
             return sha in self.merged
+        if args[:2] == ("cat-file", "-e"):
+            rev, _, path = args[2].partition(":")
+            return not path or (rev, path) in self.blobs
         if args[:2] == ("worktree", "remove"):
             shutil.rmtree(args[-1], ignore_errors=True)
             self.worktrees.pop(args[-1], None)

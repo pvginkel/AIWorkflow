@@ -830,6 +830,110 @@ def test_a_repo_the_table_has_no_entry_for_is_checked_too_or_said_not_to_be():
         assert delivery.unread(d.r, [d.app, d.deploy]) == [d.deploy]
 
 
+def rewrites_the_table(d, config, commit=True):
+    """The slice's own edit of the project's file, on the base or left in the
+    tree, and the driver started again on it."""
+    (d.app / ".aiworkflowrc").write_text(config)
+    if commit:
+        sh(d.app, "commit", "-qam", "the table, edited")
+    d.r._save_state()
+    return d.again()
+
+
+SCANNED = conf(app=("before", "follow"), deploy=("before", "follow"))
+
+
+def test_a_check_a_slice_took_off_the_table_still_runs_before_its_push():
+    """The driver reads the file off the tree as it starts, so an edit there
+    took the scan off an entry with nobody asked (review of P1)."""
+    for edited in (conf(deploy=("before", "follow")),       # one entry's
+                   conf(app=("before", "follow")),          # a sibling's
+                   conf(),                                  # both
+                   conf(table=False)):                      # the table
+        for commit in (True, False):
+            with door(SCANNED) as d:
+                r = rewrites_the_table(d, edited, commit)
+                r.commands[SCAN] = [1]
+                d.stops("delivery_hold")
+                assert not d.out(d.app) and not d.out(d.deploy), edited
+
+
+def test_a_repos_new_entry_does_not_take_the_others_checks_off_it():
+    with door(conf(app=("before", "follow"), deploy=()).replace(
+            "[delivery]\n", f'[delivery]\nothers = ["{SCAN} the others"]\n')
+            ) as d:
+        r = rewrites_the_table(d, conf(app=("before", "follow")))
+        r.commands[f"{SCAN} the others"] = [1]
+        [ask] = d.stops("delivery_hold").asks
+        assert "Deploy" in ask["headline"] and not d.out(d.deploy)
+
+
+def test_the_checks_of_the_slices_start_hold_once_origin_has_its_table():
+    """App's push takes the edited table to origin before Deploy goes out."""
+    with door(SCANNED) as d:
+        r = rewrites_the_table(d, conf())
+        r.commands[SCAN] = [0, 0, 1]        # App's, Deploy's; App has followed
+        r.gate_at = {5: lambda loop: t.local_commit(d.deploy, "src/more.py")}
+        d.stops("delivery_hold")
+        assert d.out(d.app) and not d.out(d.deploy)
+        r = d.again(commands={SCAN: [1]})
+        d.stops("delivery_hold")
+        assert not d.out(d.deploy)
+        d.again()
+        assert d.deliver() is False and d.out(d.deploy)
+
+
+def test_a_check_the_slice_adds_runs_beside_the_ones_it_found():
+    other = SCANNED.replace(f'["{SCAN}"]', '["scan --all"]')
+    with door(SCANNED) as d:
+        r = rewrites_the_table(d, other)
+        assert d.deliver() is False
+        assert r.did.index(f"{SCAN} App") < r.did.index("scan --all App")
+        assert f"{SCAN} Deploy" in r.did and "scan --all Deploy" in r.did
+    # the project's first table: nothing stood there before it
+    with door(conf(table=False)) as d:
+        r = rewrites_the_table(d, SCANNED)
+        r.commands[SCAN] = [1]
+        d.stops("delivery_hold")
+
+
+def test_the_stop_on_a_check_no_longer_in_the_file_says_so():
+    said = "This check is no longer in `.aiworkflowrc`"
+    with door(SCANNED, commands={SCAN: [1]}) as d:
+        [ask] = d.stops("delivery_hold").asks
+        assert said not in ask["body"]
+        r = rewrites_the_table(d, conf())
+        r.commands[SCAN] = [1]
+        [ask] = d.stops("delivery_hold").asks
+        assert said in ask["body"] and "put back" in ask["body"]
+
+
+def test_with_no_phase_in_the_primary_repo_the_table_is_the_one_origin_had():
+    """A doc-writer's or a test-fixer's edit is the slice's too."""
+    with door(SCANNED) as d:
+        d.r.state["phases"]["1"]["landed"] = {
+            "root": str(d.deploy), "base": d.start[d.deploy],
+            "head": d.head(d.deploy)}
+        r = rewrites_the_table(d, conf())
+        r.commands[SCAN] = [0, 0]
+        assert d.deliver() is False
+        assert r.did.count(f"{SCAN} App") == r.did.count(f"{SCAN} Deploy") == 1
+        assert d.r.state["delivery"]["table_at"] == d.start[d.app]
+        # origin has the edited table by now
+        t.local_commit(d.deploy, "src/later.py")
+        d.r._save_state()
+        d.again(commands={SCAN: [1]})
+        d.stops("delivery_hold")
+
+
+def test_a_table_that_did_not_read_before_the_slice_stops_the_push():
+    with door("[delivery") as d:
+        d.r.project_dirs = {t.PROJECT: d.app}
+        rewrites_the_table(d, conf())
+        stop = d.stops("protocol_failure", question=False)
+        assert "is not valid TOML" in stop.details and not d.out(d.app)
+
+
 def test_a_hit_that_is_nothing_is_accepted_by_the_operators_answer_alone():
     """The document said that what was found has to come out of its commit,
     whatever it was. Who clears a hit that is none is the operator, and the

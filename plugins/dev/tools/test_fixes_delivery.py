@@ -716,6 +716,24 @@ def test_one_of_two_commits_taken_out_over_the_hold_is_carded_alone():
         assert "taken out of the base" in p.card("B2")
 
 
+def test_a_fix_cannot_take_the_check_off_its_own_push():
+    """The driver reads the table as it starts, so the second launch had none."""
+    def unchecks(repo):
+        def effect(loop):
+            t.commit_file(repo, ".aiworkflowrc", conf(), "B1: the table, edited")
+        return effect
+
+    for fixes_in in (APP, SIB):
+        with fixing(conf(app=("before", "follow"), sib=("before", "follow")),
+                    fixes=(("B1", fixes_in),), commands={SCAN: [1]}) as p:
+            p.stops(4, "delivery_hold", also=[unchecks(p.repos[APP])]
+                    if fixes_in == APP else [])
+            if fixes_in == SIB:         # an edit nobody committed
+                (p.repos[APP] / ".aiworkflowrc").write_text(conf())
+            p.stops(4, "delivery_hold", commands={SCAN: [1]})
+            assert p.out(fixes_in) == []
+
+
 def test_leaving_the_fixes_out_at_the_hold_ends_the_pass():
     with fixing(CHECKED, commands={SCAN: [1]}) as p:
         p.stops(4, "delivery_hold")

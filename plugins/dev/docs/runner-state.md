@@ -109,7 +109,9 @@ ran is its `cmd`, its `exit`, null for one ended at the driver's cap, its `log` 
 given. Beside the rounds, `unsettled` is per repo the two ends, `from` and `commit`, of the range a push
 would have carried when the driver last saw it ahead of its origin, there until a commit that carries it
 was followed to its end, and `behind` how many rounds in a row carried only what the test phase's session
-had committed. A round of the fixes pass's has `pass`, `fixes`; `again`, the reds it ran once more, each
+had committed, and `table_at`, in a run with no phase in the primary repo, the commit whose `[delivery]`
+table is taken for the one before the slice; `fixes` has one of its own. A round of the fixes pass's has
+`pass`, `fixes`; `again`, the reds it ran once more, each
 its repo, command and tree, and `late`, where the bases stood under a gate past its time; and a push the
 operator went on over has their words as `went_on`),
 `test_origin` (every origin that had

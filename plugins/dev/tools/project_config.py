@@ -181,6 +181,7 @@ from __future__ import annotations
 
 import json
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -324,9 +325,7 @@ class ProjectConfig:
     def delivery_for(self, root: Path) -> RepoDelivery:
         """The commands `[delivery]` names for the repo at `root`, or, for one
         it has no entry for, the checks it names for the others."""
-        root = root.resolve()
-        return next((entry for entry in self.delivery if entry.root == root),
-                    RepoDelivery(root, before=self.delivery_others))
+        return _entry_for(self.delivery, self.delivery_others, root)
 
     def unchecked(self, root: Path) -> bool:
         """Whether a push of the repo at `root` goes out with no check of the
@@ -350,6 +349,13 @@ class ProjectConfig:
         """Whether any repo names a `follow`, which has the run loop deliver
         the slice and not the test phase's session."""
         return any(entry.follow for entry in self.delivery)
+
+
+def _entry_for(entries: tuple[RepoDelivery, ...], others: tuple[str, ...],
+               root: Path) -> RepoDelivery:
+    root = root.resolve()
+    return next((entry for entry in entries if entry.root == root),
+                RepoDelivery(root, before=others))
 
 
 def config_path(root: Path) -> Path:
@@ -664,6 +670,26 @@ def _delivery(table: dict, root: Path, spec_repo: Path | None,
             f"`push` or a `follow`, `others`, or a `[[delivery.repos]]` entry "
             f"with one, or delete the table.")
     return tuple(entries)
+
+
+def checks_in(text: str, root: Path, where: Path
+              ) -> Callable[[Path], tuple[str, ...]]:
+    """The checks before a push, by the repo that is pushed, that the
+    `[delivery]` table of `text` names: a `.aiworkflowrc` of the repo at `root`
+    as a commit has it, which `where` says in a ConfigError. Nothing else of the
+    file is read, since a key of another plugin's in it has no say in this."""
+    try:
+        table = tomllib.loads(text).get("delivery")
+    except tomllib.TOMLDecodeError as e:
+        raise ConfigError(f"{where} is not valid TOML: {e}") from None
+    if table is None:
+        return lambda repo: ()
+    if not isinstance(table, dict):
+        raise ConfigError(f"`delivery` in {where} is no table.")
+    entries = _delivery(table, root, None, where)
+    others = (_strings(table, "others", "delivery.others", where)
+              if "others" in table else ())
+    return lambda repo: _entry_for(entries, others, repo).before
 
 
 def load(root: Path) -> ProjectConfig:

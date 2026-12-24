@@ -285,7 +285,8 @@ The driver's own step, with no session, in a module of its own. One round:
    document that carries the check's output (`delivery_hold`). The driver cannot take a commit
    out of merged history, so this is always a stop. A hit that is none is cleared by the operator's
    `Accept it` at that stop, which the check reads in the document as it runs again, and by nothing a
-   slice commits. Each check's output is kept in
+   slice commits. Nor does a slice take a check off its own pushes: those of the table on the commit
+   before the slice run beside those of the table as it is. Each check's output is kept in
    `<slice>/delivery/r<N>/` and handed to Acceptance.
 4. **Origin.** The driver fetches. Where origin moved since the full test run, it takes it in as
    `_take_test_origin` does, runs `kc project setup` where a repo took one, and runs the full
@@ -2133,6 +2134,9 @@ parallel to other work? I think that would gain more."
     - Stopping where the two tables differ would close it too. It asks the operator about every edit of the
       table, a `follow`'s option as much as a check, and needs an answer kept by content. In PilotApp a change
       of the scan's own line stops the run already.
+    - **Fixed**, in a commit of its own behind W6's: the checks alone are held, as this says, but by the table
+      on the commit before the slice and not by `origin`'s, and with the tree's own checks beside them. Under
+      W6, *The hole in the scan*, is why, and what it does to a slice that changes the table.
   - **Blocking 14. The last push of a repo is told to the next test round as new, though a round has ruled on
     it.** `_told_repos` gives `had` to a repo's earlier pushes alone.
     - Run, with PilotApp's own table and scripts: PilotDeploy goes first and its rollout fails for want of the
@@ -2723,6 +2727,24 @@ parallel to other work? I think that would gain more."
   - **E2**, beside scenario 10: a pass whose check holds the push, answered `Accept it` and `Leave the fixes
     out`; one whose rollout fails with a second repo behind it; and a slice run between a stop of the pass and
     its answer, in the same environment, whose base holds the fixes meanwhile.
+
+  **The hole in the scan** (W4's blocking 13): an edit of `.aiworkflowrc` could take a check off a repo's
+  entry before the driver's next start, and an entry a slice added with no `before` took `others` off that
+  repo. Closed the way the review of P1's fixes takes, with the checks alone held and `push` and `follow` read
+  from the tree, but for two things (`delivery._before`).
+  - **The checks are those of the commit before the slice, not `origin`'s before each push.** Once the first
+    repo's push is out, origin has the slice's table, and the second repo would go out by it: a check gone from
+    PilotDeploy's entry, or an entry added with none, is seen by no scan of PilotApp's own push. The commit
+    before the slice follows origin's where that is taken in (`RunLoop._slice_start`). With no phase in the
+    primary repo it is the last commit the base shared with origin when the driver first asked.
+  - **The tree's own checks run beside them**, so that a check a slice adds reads its own push, and a
+    project's first table needs no case of its own.
+  - **A slice that changes the table on purpose**: one that changes or retires a check has the old one run
+    before its own pushes still. Where that cannot run any more, as with a script the slice deleted, the push
+    is held, and the document says why: the script is put back until the slice after, or the operator pushes by
+    hand. No way past a check is new. That a run follows such a push waits for blocking 2 of the review of W4's
+    fixes; the fixes pass does.
+  - A commit before the slice whose table does not read stops the run (`protocol_failure`).
 - [ ] **W6b. The Fieldnotes round's run-loop cards, on the new tail.** Cards the operator ruled
   on 2026-12-22, asked out of the Fieldnotes round of that day because they change code this
   project rewrites. The move is the operator's to rule, in that round's item 10; a card the
@@ -3465,6 +3487,10 @@ Each item appends a line here for what it changed, in the changelog's own voice.
   out with the others, a fix committed in the spec repo before a stop is counted, its session is told of the
   redactor and the paths never to print, and what a person did on a fixes branch over a stop is put aside. An
   entry that the pass itself writes for the operator is named at its end, for the continuation to put.
+- **The hole in the scan.** A slice cannot take a check off its own pushes any more. The driver runs the
+  `before` and `others` checks that `.aiworkflowrc` named on the commit before the slice, beside those it
+  names now, since an edit of the file in the working tree could have dropped one before the driver's next
+  start.
 
 ## 9. Rulings
 

@@ -900,8 +900,68 @@ def _looked_at_again(loop, push: dict | None):
 
 # -- the project's checks before a push ----------------------------------------
 
+def _table_was(loop, root: Path) -> tuple[str, ...]:
+    """The checks the project's table had for a push of `root` before the slice,
+    or before the fixes pass's own commits. The driver reads the table off the
+    working tree as it starts, and an agent can have changed it there: a slice
+    can add a check to its own push, and take none off (`_before`). The commit
+    is the one the slice's work follows in the primary repo (`_slice_start`),
+    or, with no phase landed there, the last it shared with origin when the
+    driver first asked: once a push is out, origin has the slice's table."""
+    home, name = loop.repo_root, project_config.CONFIG_NAME
+    was = loop._slice_start(home)
+    if was is None:
+        held = (_record(loop) if loop._pass_repos is None
+                else loop.state["fixes"])
+        if "table_at" not in held:
+            base = loop._base_branch(home)
+            held["table_at"] = loop.git(
+                "merge-base", f"refs/remotes/origin/{base}", base, root=home,
+                check=False) or None
+            loop._save_state()
+        was = held["table_at"]
+    if was is None or not loop.git_ok("cat-file", "-e", f"{was}:{name}",
+                                      root=home):
+        return ()
+    try:
+        return project_config.checks_in(
+            loop.git_raw("show", f"{was}:{name}", root=home), home,
+            Path(f"{name} at {was[:12]}"))(root)
+    except project_config.ConfigError as e:
+        raise Bailout(
+            "protocol_failure",
+            details=f"the project's checks before a push cannot be read as "
+                    f"they were before the slice, and nothing is pushed "
+                    f"without them: {e}") from None
+
+
+def _before(loop, root: Path) -> list[str]:
+    """The checks before a push of `root`: those the table had before the slice
+    (`_table_was`), then what the table has beside them now."""
+    return list(dict.fromkeys(
+        [*_table_was(loop, root), *loop.cfg.delivery_for(root).before]))
+
+
+def _unread(loop, root: Path) -> bool:
+    """Whether a push of `root` goes out with no check of the project's."""
+    return loop.cfg.unchecked(root) and not _table_was(loop, root)
+
+
+def _dropped(loop, root: Path, cmd: str) -> str:
+    """What the stop on a check says of one that the slice took off the table,
+    empty for any other."""
+    if cmd in loop.cfg.delivery_for(root).before:
+        return ""
+    return (f"This check is no longer in `{project_config.CONFIG_NAME}`: it was "
+            "changed or taken out since the slice began. It still runs before "
+            "the slice's own pushes, and what the file says now counts from the "
+            "next slice on. Where that was meant and the check cannot run any "
+            "more, what it runs is put back until the next slice, or you push "
+            "the branch by hand.\n\n")
+
+
 def _checks(loop, rnd: dict, road: Road) -> None:
-    """The project's `before` commands, on every repo a push is owed in, over
+    """The project's checks (`_before`), on every repo a push is owed in, over
     the range it would carry; one that passed on that range in this round is
     not run again. The first that exits other than 0 holds the push and stops
     the run (`delivery_hold`): what it found may be in a commit, and the driver
@@ -909,7 +969,7 @@ def _checks(loop, rnd: dict, road: Road) -> None:
     for root, base in _going(loop):
         ends = _ends(loop, root, base)
         over = f"{ends[0] or ''}..{ends[1]}"
-        for n, cmd in enumerate(loop.cfg.delivery_for(root).before, 1):
+        for n, cmd in enumerate(_before(loop, root), 1):
             if any((c["repo"], c["cmd"], c["range"], c["exit"])
                    == (str(root), cmd, over, 0) for c in rnd["checks"]):
                 continue
@@ -969,7 +1029,7 @@ def _hold(loop, root: Path, base: str, ran: dict, over: str) -> None:
                     + ("What the slice pushed from that repo before is on "
                        "origin, and these commits are not.\n\n" if out else
                        "Nothing of the slice has gone out from that repo.\n\n")
-                    + HOLD_ADVICE
+                    + _dropped(loop, root, ran["cmd"]) + HOLD_ADVICE
                     + f"The end of its output:\n\n{_tail(ran['log'])}",
             "options": [
                 CLEAR, ACCEPT,
@@ -1149,7 +1209,7 @@ def _push(loop, rnd: dict, root: Path, base: str) -> dict | None:
     (`_refused`)."""
     tip, head = ends = _ends(loop, root, base)
     loop._halt_point(f"before pushing {base} in {root}")
-    if loop.cfg.unchecked(root):
+    if _unread(loop, root):
         loop.log(f"[delivery] no check of the project's reads {root}'s push: "
                  "`[delivery]` has no entry for it and names none in `others`")
     row = {"repo": str(root), "base": base, "from": tip, "commit": head,
@@ -1584,7 +1644,7 @@ def _told_row(loop, row: dict, before: bool = False,
                   f"{row['follow']['dir']}")
     if "by" in row:
         facts += "; it was not the driver that pushed it"
-    if not had and loop.cfg.unchecked(Path(row["repo"])):
+    if not had and _unread(loop, Path(row["repo"])):
         facts += "; NO CHECK of the project's read what it carried"
     facts = {"commit": row["commit"][:12], "ended": ended, "facts": facts}
     if before:
