@@ -53,7 +53,8 @@ that spec repo, and stops with "run from the code repo" when none or several do.
        - gate <target> — <substitute, or none> — <why>
        - accept <target> <lint|build|test> — <why>
        - prd <target> — <why>
-       - proceed R<n> — <why> -->
+       - proceed R<n> — <why>
+       - rewrite R<n> <finding ids> — <why> -->
 
 ## Without a criterion
 
@@ -127,8 +128,10 @@ The mechanical rules the parser holds every author to:
   substitute); `- accept <target> <verb> — <why>` makes that red sweep row non-blocking (verb
   `lint`, `build` or `test`); `- prd <target> — <why>` authorizes the test phase to run the
   promotion pipeline for it (a push needs no ruling, production included); `- proceed R<n> —
-  <why>`, the one kind that names a slice review and no target, has the slice go on with review
-  n's findings recorded where the driver would otherwise ask the operator about them
+  <why>`, which names a slice review and no target, has the slice go on with review
+  n's findings recorded where the driver would otherwise ask the operator about them, and
+  `- rewrite R<n> <finding ids> — <why>` says that those findings were taken out of the commits
+  that had them, so that none gets a fix phase
   ([run-loop.md](run-loop.md) § After the last phase, the slice review). A sibling path or a
   `github:` target covers every component of that repo; a component name covers that component, and
   so does `<repo path>:<component>`, for one whose name another repo has too. What each does in the

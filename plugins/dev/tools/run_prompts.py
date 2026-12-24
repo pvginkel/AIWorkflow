@@ -1118,7 +1118,8 @@ TEST_ORIGIN_LEFT = """\
 
 # The test phase's `{delivered_block}` where the driver delivered the slice
 # (delivery.py): `{first}` DELIVERED_FAILED where a rollout failed, else empty,
-# and `{rows}` a DELIVERED_ROW per repo pushed, a DELIVERED_WAITS per repo still
+# and `{rows}` a DELIVERED_ROW per repo pushed, a DELIVERED_BEFORE under it per
+# earlier push of that repo, a DELIVERED_WAITS per repo still
 # to be, a DELIVERED_HELD per one the plan holds back. It stands in the place of
 # the push check's line, of the held repos' and of origin's, which are about
 # pushes the session makes.
@@ -1156,6 +1157,13 @@ DELIVERED_FAILED = """\
   criteria.
 """
 DELIVERED_ROW = "  - {root}: `{commit}` is on origin/{base}, {ended}{facts}"
+# `{had}` is DELIVERED_HAD where a test round that ended was handed that push.
+DELIVERED_BEFORE = "    - before it, `{commit}`{had}: {ended}{facts}"
+DELIVERED_HAD = ", which an earlier test round ruled on"
+# Closes the rows where one of them is a DELIVERED_BEFORE.
+DELIVERED_EARLIER = """\
+  What the stage runs came with all of a repo's pushes. A log that says its push
+  rolled nothing, or that no deployed check is owed, speaks of that push alone."""
 DELIVERED_WAITS = ("  - {root}: NOT PUSHED YET. Its commits go out once you have "
                    "handed back, with a test round\n    after them. A criterion "
                    "that needs them is `owed` here, its rationale naming\n    "
@@ -1163,11 +1171,13 @@ DELIVERED_WAITS = ("  - {root}: NOT PUSHED YET. Its commits go out once you have
 DELIVERED_HELD = "  - {root}: held by the plan, not pushed — {why}"
 DELIVERED_NOTHING = "  - nothing was left to push"
 # What the project's checks before a push wrote (`[delivery] before`), a row
-# each, under both kinds of delivery.
+# per check and push, under both kinds of delivery.
 DELIVERY_CHECKS_BLOCK = """\
 - What the project's checks before the push wrote:
 {rows}
 """
+DELIVERY_CHECK_ROW = ("  - `{cmd}` in {root}, over what goes out up to "
+                      "`{commit}`: {log}, and its files in {dir}")
 
 # The test and doc phases' `{starts_line}`: each repo's commit before the
 # slice (`_slice_starts`), which a test-fixer the phase's session dispatches

@@ -237,6 +237,7 @@ import checks  # noqa: E402
 import debrief  # noqa: E402
 import delivery  # noqa: E402
 import github_target  # noqa: E402
+import history_rewrite  # noqa: E402
 import labeller_tools  # noqa: E402
 import long_run  # noqa: E402
 import owed  # noqa: E402
@@ -1850,12 +1851,14 @@ def run_action_ask(verdict: dict, role: str, phase_id: str | None = None,
 
 
 def review_question_ask(review: int, round_: int, call: "ReviewCall",
-                        path: str, attached: bool = True) -> dict:
+                        path: str, attached: bool = True,
+                        critical: bool = False) -> dict:
     """The ask the driver's own review question puts (`review_call`'s
     `ask`): the rule's sentence, the findings it names, the review file
-    (`path`, slice-relative) attached where it is on disk, and the three
-    courses. `review` is the slice review's number, `round_` its round
-    over the work it read."""
+    (`path`, slice-relative) attached where it is on disk, and the
+    courses, a fourth of them where the review said `critical`: what it
+    found may be in a commit that no later one takes it out of. `review` is
+    the slice review's number, `round_` its round over the work it read."""
     named = "\n".join(
         f"- {f.get('id', '?')} ({f.get('severity', '?')}, "
         f"{f.get('anchor', '?')}): "
@@ -1878,6 +1881,12 @@ def review_question_ask(review: int, round_: int, call: "ReviewCall",
             "body": body,
             "options": [
                 {"label": "Fix once more", "line": fix_line + "."},
+                *([{"label": "Take it out",
+                    "line": "For what a commit must not carry, a private text "
+                            "or a secret: the run's session takes it out of "
+                            "the commit that has it, none of which is on "
+                            "origin yet. It gets no fix phase, and any other "
+                            "finding here still does."}] if critical else []),
                 {"label": "Go on",
                  "line": "The slice goes on with the findings as they stand, "
                          "recorded in the close-out report."},
@@ -2229,6 +2238,8 @@ RULING_BULLET_RE = re.compile(r"^\s*[-*]\s+(\S+)\s+(.*?)\s*$")
 RULING_TARGET_RE = re.compile(r"^\**`?(\S+?)`?\**$")
 RULING_ACCEPT_RE = re.compile(r"^\**`?(\S+?)`?\**\s+`?(\S+?)`?$")
 RULING_REVIEW_RE = re.compile(r"^\**`?R(\d+)`?\**$")
+# A `rewrite` ruling's head: the review, then the ids of its findings.
+RULING_REWRITE_RE = re.compile(r"^\**`?R(\d+)`?\**\s+(.*\S)$")
 RULING_SEP_RE = re.compile(r"\s+—\s+")
 
 
@@ -2575,11 +2586,13 @@ class Ruling:
     pipeline for the target (a push needs no ruling, production included).
     `proceed` names a slice review, not a target (`review`): where that
     review would ask the operator (`review_call`), the slice goes on with
-    its findings recorded instead."""
+    its findings recorded instead. `rewrite` names one too, with those of its
+    `findings` that were taken out of the commits that had them
+    (history_rewrite.py): they get no fix phase."""
 
     def __init__(self, kind: str, target: str, why: str,
                  verb: str | None = None, substitute: str | None = None,
-                 text: str = ""):
+                 text: str = "", findings: tuple[str, ...] = ()):
         self.kind = kind
         self.target = target
         self.why = why
@@ -2587,6 +2600,7 @@ class Ruling:
         self.verb = "test" if kind == "gate" else verb
         self.substitute = substitute
         self.text = text
+        self.findings = findings
 
     @property
     def key(self) -> str:
@@ -2601,15 +2615,17 @@ class Ruling:
 
     @property
     def review(self) -> int | None:
-        """The slice review a `proceed` ruling names; None for every other
-        kind."""
-        return int(self.target[1:]) if self.kind == "proceed" else None
+        """The slice review a `proceed` or a `rewrite` ruling names; None for
+        every other kind."""
+        return (int(self.target[1:]) if self.kind in ("proceed", "rewrite")
+                else None)
 
 
 RULING_GRAMMAR = (
     "`- gate <target> — <substitute or none> — <why>`, "
     f"`- accept <target> <{'|'.join(SWEEP_VERBS)}> — <why>` or "
-    "`- prd <target> — <why>` or `- proceed R<n> — <why>`; em dashes, target "
+    "`- prd <target> — <why>` or `- proceed R<n> — <why>` or "
+    "`- rewrite R<n> <finding ids> — <why>`; em dashes, target "
     "written as a phase writes its `Target:`, or `<repo path>:<component>` "
     "for one component of that repo")
 
@@ -2657,7 +2673,8 @@ def _parse_ruling(line: str) -> Ruling | None:
     if not bullet:
         return None
     kind, rest = bullet.group(1).strip("*`").lower(), bullet.group(2)
-    fields = {"gate": 3, "accept": 2, "prd": 2, "proceed": 2}.get(kind)
+    fields = {"gate": 3, "accept": 2, "prd": 2, "proceed": 2,
+              "rewrite": 2}.get(kind)
     if fields is None:
         return None
     parts = [p.strip() for p in RULING_SEP_RE.split(rest, fields - 1)]
@@ -2673,6 +2690,11 @@ def _parse_ruling(line: str) -> Ruling | None:
     if kind == "proceed":
         match = RULING_REVIEW_RE.match(head)
         return (Ruling(kind, f"R{int(match.group(1))}", why, text=line.strip())
+                if match else None)
+    if kind == "rewrite":
+        match = RULING_REWRITE_RE.match(head)
+        return (Ruling(kind, f"R{int(match.group(1))}", why, text=line.strip(),
+                       findings=tuple(re.findall(r"[^\s,`]+", match.group(2))))
                 if match else None)
     match = RULING_TARGET_RE.match(head)
     if not match:
@@ -5129,9 +5151,10 @@ def review_call(round_: int, verdict: dict) -> ReviewCall:
         named = [f for f in listed if counts_blocking(f)]
         return ReviewCall("ask", asked=tuple(named or listed), raised=raised,
                           why=(
-            f"Review round {round_} reported `critical`: problems that put "
-            "the slice or its premise in question, which a fix phase of the "
-            "loop's own does not settle." + raised_line(raised)))
+            f"Review round {round_} reported `critical`: problems that a fix "
+            "phase of the loop's own does not settle, with the slice or its "
+            "premise, or in a commit that no later one takes them out of."
+            + raised_line(raised)))
     if round_ <= 1:
         return ReviewCall("fix", raised=raised)
     findings = review_findings(verdict)
@@ -7287,13 +7310,13 @@ class RunLoop:
     def _rulings(self, text: str
                  ) -> tuple[list[tuple[Ruling, ResolvedTarget]], list[str]]:
         """(each ruling with its resolved target, structure errors) — an
-        unresolvable target is an error, as for a push hold. A `proceed`
-        ruling names a slice review, not a target, and is in neither list
-        (`_proceed_ruling` reads it)."""
+        unresolvable target is an error, as for a push hold. One that names a
+        slice review and no target is in neither list (`_review_ruling` reads
+        it)."""
         rulings, errors = parse_rulings(text)
         resolved: list[tuple[Ruling, ResolvedTarget]] = []
         for ruling in rulings:
-            if ruling.kind == "proceed":
+            if ruling.review is not None:
                 continue
             try:
                 resolved.append((ruling, self._ruled_target(ruling.target)))
@@ -7330,19 +7353,20 @@ class RunLoop:
             return []
         return self._rulings(text)[0]
 
-    def _proceed_ruling(self, review: int) -> Ruling | None:
-        """The `proceed` ruling for slice review `review` as the plan stands
-        right now, if any: where that review would ask the operator, the
-        slice goes on with its findings recorded instead. Read at every
+    def _review_ruling(self, kind: str, review: int) -> Ruling | None:
+        """The ruling of `kind` for slice review `review` as the plan stands
+        right now, if any. With a `proceed` the slice goes on, its findings
+        recorded, where that review would ask the operator; a `rewrite` says
+        which of them were taken out of their commits. Read at every
         point of use, so the answer the run-slice session writes while the
-        run sits at the question takes effect on resume — and a ruling
+        run sits at the question takes effect on resume — and a `proceed`
         written before the review ran answers it before it is asked."""
         try:
             text = self.plan_path.read_text()
         except OSError:
             return None
         return next((r for r in parse_rulings(text)[0]
-                     if r.kind == "proceed" and r.review == review), None)
+                     if r.kind == kind and r.review == review), None)
 
     @staticmethod
     def _covering(rulings: list[tuple[Ruling, ResolvedTarget]], root,
@@ -13791,10 +13815,10 @@ class RunLoop:
                        call: ReviewCall) -> bool:
         """Where slice review `n` would ask the operator: True, the cycle
         closed with its findings recorded, when a `proceed` ruling for it
-        stands in the plan (`_proceed_ruling`) — the answer the run-slice
+        stands in the plan (`_review_ruling`) — the answer the run-slice
         session writes, or one written before the review ran — and False
         otherwise."""
-        ruling = self._proceed_ruling(n)
+        ruling = self._review_ruling("proceed", n)
         if ruling is None:
             return False
         listed = verdict.get("findings")
@@ -13814,17 +13838,17 @@ class RunLoop:
                     call: ReviewCall, subject: list[str]) -> None:
         """Stop the run with the operator question slice review `n` calls
         for (exit 4): the rule's sentence and the findings it names, the
-        review attached, and three courses — fix once more, go on, stop the
-        slice. The review and its call stay on record (`question`), so the
-        resume acts on the answer without reviewing again
-        (`_answer_review_question`)."""
+        review attached, and the courses — fix once more, go on, stop the
+        slice, and after a `critical` take it out of the history. The review
+        and its call stay on record (`question`), so the resume acts on the
+        answer without reviewing again (`_answer_review_question`)."""
         listed = verdict.get("findings")
         rv["question"] = {
             "review": n, "round": k, "outcome": verdict.get("outcome"),
             "findings": listed if isinstance(listed, list) else [],
             "asked": [str(f.get("id") or "").strip() for f in call.asked],
             "unfunded": list(call.unfunded), "why": call.why,
-            "subject": list(subject)}
+            "subject": list(subject), "heads": history_rewrite.heads(self)}
         self._save_state()
         review = self.review_dir / f"code_review_r{n}.md"
         rel = review.relative_to(self.slice_dir).as_posix()
@@ -13834,15 +13858,55 @@ class RunLoop:
         self.log(f"slice review {n} goes to the operator: {call.why}")
         raise Bailout(
             "review_question", question=True, details=call.why + named,
-            asks=[review_question_ask(n, k, call, rel, attached)],
+            asks=[review_question_ask(
+                n, k, call, rel, attached,
+                critical=verdict.get("outcome") == "critical")],
             attach=[rel] if attached else [])
+
+    def _rewrite_ruled(self, n: int, asked: dict) -> tuple[str, ...]:
+        """The findings of slice review `n` that the operator had taken out of
+        the commits that carried them, by the `rewrite` ruling the run-slice
+        session wrote; empty with none. The driver's record of the slice's
+        commits follows the rewrite first (`history_rewrite.follow`), and the
+        close-out report says what was done. A ruling over a history nobody
+        rewrote stops the run: what the finding names would go out."""
+        ruling = self._review_ruling("rewrite", n)
+        if ruling is None:
+            return ()
+        was = asked.get("heads") or {}
+        if not history_rewrite.happened(self, was):
+            raise Bailout("blocked", details=(
+                f"plan.md's `{ruling.text}` says that "
+                f"{_join(list(ruling.findings))} of slice review {n} "
+                "was taken out of the history, and every repo's base still "
+                "holds the commits that review read. Take it out of the "
+                "commit that has it, or take the ruling out of the plan, "
+                "then resume."))
+        history_rewrite.follow(self, was)
+        ids = _join(list(ruling.findings))
+        self._report(
+            "Notable events",
+            f"Slice review {n}'s {ids} was taken out of the history",
+            f"The operator ruled it, as `{ruling.text}` under plan.md's "
+            "`## Driver rulings` says, and the commits that had it were "
+            "rewritten by hand before anything of them was pushed.\n\n"
+            f"The review is {self.review_dir / f'code_review_r{n}.md'}.",
+            consequence="none — the commits that go out are the rewritten "
+                        "ones, gated and checked before the push as any.",
+            provenance="witnessed — a base of the slice's no longer holds the "
+                       f"commit it stood at when review {n} asked")
+        self.log(f"slice review {n}: {ids} taken out of the history, as "
+                 f"`{ruling.text}` rules")
+        return ruling.findings
 
     def _answer_review_question(self, rv: dict) -> bool:
         """The operator's answer to the review question the run stopped on
         (`_ask_review`), acted on without reviewing again. A `proceed`
         ruling for the review closes its cycle with its findings recorded
-        (`_proceed_ruled`): False, the slice goes on. Without one the answer
-        is one further fix round: the review file tagged with the question,
+        (`_proceed_ruled`): False, the slice goes on. So does a `rewrite` one
+        that names every finding asked about (`_rewrite_ruled`). Else the answer
+        is one further fix round for the rest: the review file tagged with the
+        question,
         fix phases appended for the findings the question named — every
         finding tagged blocking where it named none — and True: the loop
         runs them, and the cycle's next round reviews them."""
@@ -13859,6 +13923,12 @@ class RunLoop:
         if self._proceed_ruled(rv, n, k, verdict, call):
             return False
         funded = tuple(i for i in asked.get("asked") or () if i)
+        taken = self._rewrite_ruled(n, asked)
+        if taken:
+            funded = tuple(i for i in funded if i not in taken)
+            if not funded:
+                self._close_cycle(rv)
+                return False
         fix_call = ReviewCall("fix", funded=funded)
         subject = [pid for pid in asked.get("subject") or ()
                    if pid in self.state["phases"]]
@@ -16345,8 +16415,9 @@ class RunLoop:
         for pid in (p for p in unranged if p in only):
             rows.append(
                 f"- P{pid}: merged with no range on record (an earlier "
-                "plugin version, or a resume past a crash at its merge) — "
-                "its changes are not in the files above")
+                "plugin version, a resume past a crash at its merge, or its "
+                "commits rewritten by hand) — its changes are not in the "
+                "files above")
             self.log(f"doc phase: P{pid} merged with no range on record — "
                      "its changes are not in the diff files")
         return rows + unhandled + unreported
@@ -21500,6 +21571,11 @@ def cmd_dry_run(loop: RunLoop) -> None:
             print(f"  ruling  {ruling.key}  the slice goes on with slice "
                   f"review {ruling.review}'s findings where that review "
                   f"would ask: {ruling.why}")
+            continue
+        if ruling.kind == "rewrite":
+            print(f"  ruling  {ruling.key}  {_join(list(ruling.findings))} "
+                  f"of slice review {ruling.review} taken out of the "
+                  f"history: {ruling.why}")
             continue
         detail = {"gate": f"gate waived, substitute: {ruling.substitute_text}",
                   "accept": f"red {ruling.verb} accepted",

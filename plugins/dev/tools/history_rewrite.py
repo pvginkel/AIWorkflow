@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""The slice's own commits rewritten by hand over a stop, and the driver's
+record moved onto what they became.
+
+A slice review can find something in a commit that must never go out and that
+no later commit takes back: a secret, or what the project's rule for a public
+repository forbids. No fix phase settles that. On the operator's answer the
+run-slice session takes it out of the commit that has it, in commits origin
+does not have, and writes the ruling `- rewrite R<n> <ids> — <why>`
+(${CLAUDE_PLUGIN_ROOT}/docs/run-loop.md § After the last phase, the slice
+review). The resume then funds no fix phase for those findings.
+
+The driver names the slice's commits by their shas: each phase's landed range,
+and what the run's own rounds reported. Left as they were, the doc phase would
+be handed the diff of the old commits, with the very text that was taken out.
+So each of them follows the rewrite here (`follow`). A rewrite keeps a commit's
+author and author date, as a rebase, an amend and a cherry-pick do, and by those
+it is found again. A range whose ends are not found goes off the record, where
+every reader says that it has none: what was taken out is handed to nobody.
+
+Everything here takes the `RunLoop` it works for as `loop`, and reaches the
+driver through its methods alone (loop_errors.py says why). Stdlib only.
+"""
+
+from pathlib import Path
+
+
+def heads(loop) -> dict[str, str]:
+    """Where each repo's base stands as the question is asked, {root: sha}:
+    what `happened` holds the resume against."""
+    return {str(root): loop.git("rev-parse", f"refs/heads/{base}", root=root)
+            for root, base in loop._touched_roots()}
+
+
+def happened(loop, was: dict[str, str]) -> bool:
+    """Whether any base lacks the commit it stood at then. A commit added on
+    top leaves what is under it in the history, and is no rewrite."""
+    return any(not loop._work_is_in(base, was[str(root)], root)
+               for root, base in loop._touched_roots() if str(root) in was)
+
+
+def follow(loop, was: dict[str, str]) -> None:
+    """Every commit of the slice's on record that its base no longer holds,
+    moved to the one that took its place, `was` where each base stood before
+    (`heads`). A shared repo is passed over: other sessions stand on its
+    commits, so nobody rewrites them there."""
+    for root, base in loop._touched_roots():
+        if loop._is_shared(root) or str(root) not in was:
+            continue
+        start = loop._slice_start(root)
+        new = _Commits(loop, root, base, was[str(root)])
+        if start is not None and loop._work_is_in(base, start, root):
+            # a range that goes off the record moves the slice's start with it
+            loop.state.setdefault("slice_starts", {})[str(root)] = start
+        for pid, landed in loop._landed()[0]:
+            if _same(landed["root"], root) and not new.holds(landed["head"]):
+                _move_range(loop, pid, landed, new)
+        for rec in _reported(loop):
+            if _same(rec["repo"], root) and not new.holds(rec["sha"]):
+                now = new.became(rec["sha"])
+                loop.log(f"[rewrite] {rec['sha'][:12]} in {root.name} is "
+                         + (now[:12] if now else "in no commit any more"))
+                rec["sha"] = now
+    for rec in [*_rounds(loop), loop.state.get("review") or {}]:
+        for key in ("commits", "own_commits"):
+            if isinstance(rec.get(key), list):
+                rec[key] = [entry for entry in rec[key] if not (
+                    isinstance(entry, dict) and "sha" in entry
+                    and entry["sha"] is None)]
+    loop._save_state()
+
+
+def _same(one, other) -> bool:
+    return Path(one).resolve() == Path(other).resolve()
+
+
+def _rounds(loop) -> list[dict]:
+    return [rec for rec in loop.state.get("base_dispatches") or []
+            if isinstance(rec, dict)]
+
+
+def _reported(loop) -> list[dict]:
+    """The commits the run's own rounds reported, and those of them a slice
+    review was handed: each record with its `repo` and `sha`."""
+    held = [entry for rec in _rounds(loop)
+            for entry in rec.get("commits") or []]
+    held += (loop.state.get("review") or {}).get("own_commits") or []
+    return [entry for entry in held if isinstance(entry, dict)
+            and entry.get("repo") and entry.get("sha")]
+
+
+def _move_range(loop, pid: str, landed: dict, new: "_Commits") -> None:
+    """A phase's landed range on the commits its first and its last became.
+    One that merged origin's commits is not looked for: its first may be
+    origin's."""
+    root = Path(landed["root"])
+    olds = loop.git("rev-list", "--reverse",
+                    f"{landed['base']}..{landed['head']}", root=root).split()
+    first, last = ((new.became(olds[0]), new.became(olds[-1]))
+                   if olds and not landed.get("origin") else (None, None))
+    if first and last:
+        landed.update(base=loop.git("rev-parse", f"{first}^", root=root),
+                      head=last)
+        loop.log(f"[rewrite] P{pid} landed as {landed['base'][:12]}.."
+                 f"{last[:12]} in {root.name} now")
+        return
+    del loop.state["phases"][pid]["landed"]
+    loop.log(f"[rewrite] P{pid}'s commits in {root.name} are not to be found "
+             "after the rewrite: its range is off the record")
+
+
+class _Commits:
+    """The commits a base holds and its origin does not, found by who wrote
+    them and when. The subject tells two of one second apart. A commit whose
+    message was rewritten is found without it, among those that no old commit
+    has the subject of."""
+
+    def __init__(self, loop, root: Path, base: str, was: str):
+        self.loop, self.root, self.base = loop, root, base
+        tip = loop.git("rev-parse", "--verify", "--quiet",
+                       f"refs/remotes/origin/{base}", root=root, check=False)
+        self.old, self.new = (self._read(f"{tip}..{end}" if tip else end)
+                              for end in (was, base))
+
+    def _read(self, *what: str) -> dict[str, tuple[str, str]]:
+        """{sha: (its author with the date, its subject)}."""
+        out = self.loop.git("log", "--format=%H%x00%an <%ae> %at%x00%s", *what,
+                            root=self.root)
+        rows = (line.split("\0") for line in out.splitlines())
+        return {sha: (who, subject) for sha, who, subject in rows}
+
+    def holds(self, sha: str) -> bool:
+        return self.loop._work_is_in(self.base, sha, self.root)
+
+    def became(self, sha: str) -> str | None:
+        """The one commit that `sha` is now, None where none or several can
+        be."""
+        [stamp] = self._read("-1", sha).values()
+        found = ([new for new, its in self.new.items() if its == stamp]
+                 or [new for new, its in self.new.items()
+                     if its[0] == stamp[0] and its not in self.old.values()])
+        return found[0] if len(found) == 1 else None

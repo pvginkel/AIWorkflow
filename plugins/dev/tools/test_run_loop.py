@@ -7739,7 +7739,7 @@ def test_the_last_round_asks_the_operator_and_fix_once_more_reviews_on():
             "review": 3, "round": 3, "outcome": "issues",
             "findings": [ADVISORY, BLOCKER], "asked": ["F1"],
             "unfunded": [ADVISORY], "why": rv["question"]["why"],
-            "subject": ["3"]}
+            "subject": ["3"], "heads": {str(repo): "abc123"}}
         bail = json.loads((slice_dir / "bailout.json").read_text())
         assert (bail["reason"], bail["phase"], bail["question"]) == (
             "review_question", None, True)
@@ -7826,11 +7826,11 @@ def test_a_proceed_ruling_answers_the_review_question_without_a_review():
         assert "The slice goes on with slice review 1's findings unresolved" \
             in report
         assert ("Slice review 1 reported `critical`. Review round 1 reported "
-                "`critical`: problems that put the slice or its premise in "
-                "question, which a fix phase of the loop's own does not "
-                "settle. The operator ruled that the slice goes on with the "
-                "findings: `- proceed R1 — the premise holds; ship it` under "
-                "plan.md's `## Driver rulings`.") in flat(report)
+                "`critical`: problems that a fix phase of the loop's own does "
+                "not settle, with the slice or its premise, or in a commit "
+                "that no later one takes them out of. The operator ruled that "
+                "the slice goes on with the findings: `- proceed R1 — the "
+                "premise holds; ship it` under plan.md's `## Driver rulings`.") in flat(report)
         assert ("**Provenance:** witnessed — plan.md's `## Driver rulings`: "
                 "`- proceed R1 — the premise holds; ship it`, slice review 1 "
                 "(round 1 of its cycle)") in report
@@ -7925,8 +7925,8 @@ def test_a_proceed_ruling_names_a_slice_review():
         slice_dir, repo = make_slice(tmp)
         ruled_plan(slice_dir, "proceed R9 — a review not run yet")
         r = ScriptedLoop(slice_dir, [], repo_root=repo)
-        assert r._proceed_ruling(9) is not None
-        assert r._proceed_ruling(1) is None
+        assert r._review_ruling("proceed", 9) is not None
+        assert r._review_ruling("proceed", 1) is None
         # a proceed ruling is no target's: no gate, tool or sweep reads it
         assert r._current_rulings() == []
 
@@ -17778,8 +17778,9 @@ def test_ledger_lines_the_driver_cannot_diff_are_named_and_in_no_file():
         assert (f"- {repo}: {slice_dir / 'doc_phase' / 'repo.diff'} (P1: "
                 f"{LEDGER_SUMMARY})\n"
                 "- P2: merged with no range on record (an earlier plugin "
-                "version, or a resume past a crash at its merge) — its changes "
-                "are not in the files above\n"
+                "version, a resume past a crash at its merge, or its commits "
+                "rewritten by hand) — its changes are not in the files "
+                "above\n"
                 f"- P2: {gone} {SHA_A} in ledger.md — not a git checkout, "
                 f"{tail}\n"
                 f"- P2: {plain} {SHA_A} in ledger.md — not a git checkout, "

@@ -153,5 +153,8 @@ and the fix phases address findings by id):
 - `signoff` — nothing tagged blocking, and nothing the driver counts as it (rule 6): the slice
   goes on; advisory findings ride along in the close-out report, not as fix work.
 - `issues` — findings tagged blocking that a fix phase must resolve.
-- `critical` — problems that put the slice or its premise in question, beyond what a fix phase
-  settles: the run stops on it and asks the operator.
+- `critical` — problems beyond what a fix phase settles: the run stops on them and asks the
+  operator. One kind puts the slice or its premise in question. The other is in a commit that must
+  not go out as it is and that no later commit mends, a secret or what the project's rule for a
+  public repository forbids: tag that finding `blocking`, and have its summary name the commit and
+  the path and say nothing of what stands there.

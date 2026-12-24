@@ -193,7 +193,15 @@ ask is read back with `asks.py absorb <document>`, and its ruling lands by what 
   resume appends the further fix phases. `Go on`: their words there too, and a `- proceed R<n> —
   <their words>` bullet under `## Driver rulings`, `<n>` the review the question's headline
   names, which is what the driver reads: without it the resume spends a fix round and asks
-  again. `Stop the slice`: as stop here, below.
+  again. `Take it out`: what such a finding says a commit must not carry comes out of the commit that
+  has it, its message included, in each repo where it stands, and nothing of it is printed: a check
+  that it is gone counts matches. Fetch first. Only a commit that origin does not have is rewritten,
+  and none of a repo `kc env describe` calls shared, whose commits other sessions stand on: where one
+  of either has it, rewrite nothing and put what stands where to the operator as a new document.
+  Rewrite by an amend and a rebase, which keep each commit's author and date, since the driver finds
+  the slice's commits again by those. Then their words into the plan, and the bullet `- rewrite R<n>
+  <the ids so settled> — <their words>` under `## Driver rulings`: every other finding of the question
+  gets its fix phase. `Stop the slice`: as stop here, below.
 - **The driver's question on a red** (`reason: red_question`), one decision per red command —
   `Fix once more`, or `Fix it in a phase` for a red no phase was made for yet: their words into
   `plan.md`'s requirements and rulings section, and the resume
@@ -206,12 +214,15 @@ ask is read back with `asks.py absorb <document>`, and its ruling lands by what 
   again, so what it names has to be put right first. What kept the check from running you put right
   as the answer says. What has to come out of a commit is the operator's to take out, unless their
   words hand it to you: then exactly what they name, in commits origin does not have, and nothing
-  printed of it. `Stop the slice`: as stop here, below.
-- **A red build nobody settled** (`reason: delivery_red`) — `Build it again`: start the build of the
-  same commit again, the way the project's procedure doc or its CI does, and resume once it has
-  started: the run follows it. `Fix it in this slice`: a phase at the end of `plan.md`, under
-  `plan-template.md`'s rules, its `Target:` where the document's evidence puts the fault, its section
-  that evidence, the logs by path, and the operator's words. `Stop the slice`: as stop here, below.
+  printed of it. `Accept it`: nothing to write. The check reads the answer in the document itself, so
+  commit that as Pilot wrote it back, and change neither it nor the check. `Stop the slice`: as stop
+  here, below.
+- **A red build nobody settled** (`reason: delivery_red`) — `Build it again`: resume, and start no
+  build yourself: the driver pushes an empty commit on top of the red one, with the devlock held and
+  the project's check round the push, which a build started by hand has not. `Fix it in this slice`:
+  a phase at the end of `plan.md`, under `plan-template.md`'s rules, its `Target:` where the
+  document's evidence puts the fault, its section that evidence, the logs by path, and the
+  operator's words. `Stop the slice`: as stop here, below.
 - **What the slice owes before it goes out** (`reason: owed_hold`), one ask per close-out entry,
   under the entry's id. The answer is written where the driver reads it, on the entry, and
   committed by name before the resume; an entry left as it was is asked again.

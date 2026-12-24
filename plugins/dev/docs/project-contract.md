@@ -303,6 +303,11 @@ for the sibling repo at its `path`, which has no table of its own:
   to be pushed, a scan for credentials say, or records something to compare after the push. It runs
   again whenever that range changed, so it can run more than once in a round. The output it prints
   reaches a document and an agent's dispatch, so a scan says where a hit is and never what it is.
+  The driver passes over no check that failed, so **a hit that is nothing is the check's to clear, by
+  the operator's answer**: the stop's document offers `Accept it`, quotes the end of the output, and
+  stands answered in the slice folder's `asks/`, three folders up from `DEV_DELIVERY_DIR`
+  (`<slice>/delivery/r<N>/<name>`). A check that can be wrong reads it there, and takes nothing the
+  slice commits as an answer.
   Where the test phase's session delivers, the checks run before it starts: what it rebases or commits
   after that, its procedure doc has it check itself.
 - **`push`**: a wrapper that makes the push itself, for a project that measures something across it.
@@ -321,6 +326,10 @@ for the sibling repo at its `path`, which has no table of its own:
   It must bear being started again on the same commit, after a halt or a crash, and once the build is
   long over. After a red build somebody built again it follows the new one. It is started on any commit
   of the slice's that reached origin, also one that the operator or a session pushed.
+
+  The driver has a red commit built again by an empty commit that it pushes on top. So a push of one
+  has to start a build, of all that the red one left undone, and a build that skipped its work over a
+  red one is not "nothing to build".
 
 One `follow` anywhere in the table makes the driver deliver. It then pushes a repo that names none as
 well, and tells the test phase that nobody waited there. With no `follow` at all, the test phase's
