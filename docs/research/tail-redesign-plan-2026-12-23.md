@@ -2118,6 +2118,279 @@ parallel to other work? I think that would gain more."
     `ACCEPTED`, with the document and the words. An answer that is not the operator's (P1's fixes, advisory 2)
     would show to them if the driver entered each such line in the close-out report as an event.
   - **Advisory 31. The comment at `delivery.py:77`** still gives PilotApp's caps as 80 and 85 minutes. Read.
+
+  **Review of W4's fixes** (`1bc8ff1`, with the merge `6ad005d` under it; read 2026-12-24): 9 blocking
+  findings, 21 advisory.
+
+  "Run" and "read" mean what they mean in the review of W2. Everything was played at `1bc8ff1`, and the
+  blocking cases again at `d255957`, with W5 in, and at `6624163`, the branch's tip as this was written,
+  with the fixes of the reviews of P1 and of W3's fixes in. Each still holds there but where its line says
+  otherwise. The scripts, with a README, are in the shared home, `.pilot-xfer/tail-redesign/t5/w5-review/`.
+  The suite is green, 2,332 passed at `d255957`, and the linter at both.
+
+  Every blocking finding of the review of W4 is fixed for the case it names. What is left is the cases
+  beside those, and what the fixes opened:
+
+  - **Covered whole**: 2, 3, 4, 5 and 10.
+  - **Covered but for a case**: 1 (blocking 1, 5 and 6), 6 (advisory 1), 7 (blocking 4), 8 (blocking 1 to 3)
+    and 9 (blocking 3).
+  - **Of the advisory ones called fixed**: 2 (advisory 13), 4 (advisory 2), 15 (advisory 6) and 20 (advisory
+    16) leave a case. The others do what they say.
+
+  **Blocking, what is followed** (`delivery.py`):
+
+  - **Blocking 1. After a failed rollout, a repo that is out and was not followed to its end is dropped, and
+    the run ends with exit 0.** `owes` asks only for commits that origin lacks, and never reads `unsettled`,
+    where the repo still stands.
+    - Run, each with exit 0 and no question. App's rollout fails, the session answers `blocked`, and the
+      operator pushes Deploy, the cure, by hand: no `follow`, and no line about Deploy in the dispatch.
+      Another hand pushes Deploy while the session works: the same, and it was told "NOT PUSHED YET".
+    - Run: App's build is red, its phase's fix is in Deploy, and Deploy's rollout fails. App's red build is
+      never looked at again and nobody is asked. So blocking 1 of the review of W4 is still open there.
+    - `run-loop.md`: "A commit whose build went red is never taken as delivered but by an `accept` ruling",
+      and "A repo seen ahead of its origin is owed a follow until one has come to its end".
+    - A push of the cure by hand is a natural answer to `blocked`. The rest is rare. It was so at `cfcbe03`,
+      and W5 brings it to a project with no test phase.
+  - **Blocking 2. A commit that reached origin before Delivery first saw its repo ahead is never followed.**
+    `unsettled` is written in `_anything_owed`, behind the hold, the gate and the checks.
+    - Run: a check holds App's push (`delivery_hold`), the operator pushes App by hand and resumes. The
+      session reads "nothing was left to push", and that every wait is done. It is not told that the check
+      failed. The same for a repo the plan held, pushed by hand before the hold is lifted, and for a shared
+      repo whose commits another session's push carried out during the review.
+    - §2.6, step 6: "What is followed is every commit of the slice's that reached origin, whoever pushed
+      it".
+    - A shared repo is pushed by others all the time. Its half counts only where such a repo has a `follow`.
+  - **Blocking 3. The dispatch says "it was not the driver that pushed it" of the driver's own push.** New
+    with these fixes. **Settled since by `59a1d5e`**, but for advisory 5.
+    - Run: App went out by the wrapper, which exited 1, and its build is red. Then Deploy's origin
+      conflicts, so the session delivers. The red, the wrapper's finding and both logs are in no line.
+    - §2.7: the dispatch carries "how its build and rollout ended, the wrapper's findings".
+  - **Blocking 4. After a failed rollout, a commit anywhere sends every other repo out before a session has
+    looked.** `_unlooked` asks whether anything is new in any repo, and then opens an ordinary round.
+    - Run, three repos: App's rollout fails and the run stops before a round has ruled. Someone commits a
+      note in Site, or a phase that the operator added for something else merges. Deploy and Site both go
+      out, then the session starts. App is not followed again.
+    - §2.6, step 7: Acceptance comes first, "and the repos still to be pushed go out in a round after it".
+    - It takes a stop there, something new after it, and a repo still to go out.
+
+  **Blocking, a red build** (`delivery.py`):
+
+  - **Blocking 5. A red build can end in a question that no answer ends, with the build green by then.** New
+    with these fixes. A push still open with its red `follow` when another round starts is never followed
+    again: `_send` goes by the old exit, and `_push_of` looks for the push in the open round alone.
+    - Run, two ways: a kill while the red phase is written into the plan; and, with no kill, a phase of the
+      operator's added over the `red_question`. `Fix once more` buys a phase and the same question each
+      time, three times out of three.
+    - Run: a halt at the test-fixer of the second of two red suites. The operator is told that the first "is
+      red again" in a build that was followed once, and the second one's phase is dropped. One answer ends
+      it.
+    - `run-loop.md`: "Once nothing is left to push in its repo it is followed again".
+    - Rare: each needs a stop or a phase at that moment.
+  - **Blocking 6. A fix that went into another repo is not pushed first once the red repo has a commit of
+    its own again**, which a docs commit is enough for. `_landed_since` counts phases from App's last push.
+    A fix that the operator commits there counts at no time.
+    - Run, with no stop: App's build is red and the phase fixes Deploy. The docs commit in App, App goes out
+      without the fix, and is red again. No document names Deploy. After `Fix once more`, `delivery_red`
+      comes back at every `Build it again`, with Deploy's fix never pushed.
+    - `run-loop.md`: "that repo's push goes first, whatever the order says".
+    - A fix in another repo is uncommon. The docs commit behind one is not.
+  - **Blocking 7. The repo of the fix takes its other commits out with it, ahead of the plan's order.** See
+    the calls.
+    - Run: the plan has App first and then Deploy, whose chart needs App's image. App is red, and the fix is
+      in Deploy. Deploy's push carries the slice's chart commit too, with no green build of App. The log
+      does not say that the order was left.
+    - `plan-template.md` has `## Push order` for a repo that "has to be on `origin`, or its build over,
+      before another". `cfcbe03` sent it out too.
+
+  **Blocking, the merge of AIWF-358.** Every hunk of `main`'s is carried, and no assert of a test was lost.
+  Its rules hold in the phase gate, a red phase's gate and the slice review. They do not reach two places
+  that `main` has in another shape:
+
+  - **Blocking 8. Origin's commits go out with no full test run where a phase, or a hand, merged them after
+    that run.** Only the driver's own take writes `origin_since`. The merge of a phase knows `landed.origin`
+    and does not.
+    - Run: Delivery cannot take a conflicting origin, so the session delivers, and its finding becomes a
+      phase that merges it. The phase's gate selects by the slice's own work, as 0.10.187 has it, and
+      Delivery's by what changed. A backend test that is red on the two together is on origin. `main` runs
+      everything again there.
+    - Run: with no test phase the run stops with "Bring each base onto its origin by hand, then resume".
+      Whoever does that gets the same end.
+    - `run-loop.md`: "The full test run has the suites whole on the two together". It was so at `cfcbe03`,
+      and the merge brought that sentence. It comes each time that origin conflicts late.
+  - **Blocking 9. Under a `root` that has no tests, a file at the root that changes after the full run is
+    tested by nobody.** `root` takes the file, has nothing to run, and no other component's green falls.
+    - Run: a fix phase in `backend` changes `lib.py`, which both suites read. The frontend is red on it, and
+      it is on origin. Where the wrap-up makes that change, no suite runs at all. With `root` out of the
+      manifest both are caught.
+    - `run-loop.md`: "What the driver cannot attribute runs in full: … a file no component takes", and, of a
+      phase gate, "A root that declares no tests gates every component". Likely in each repo of that shape,
+      which is the one AIWF-358 was about. On `main` the sweep after the fix phase finds it.
+
+  **AIWF-359 holds the third place**, on `main` too, and it is not filed again here: a red that origin
+  brought through a phase's merge is measured as the slice's, the test-fixer is given origin's commits as
+  its work, and the wrap-up is handed origin's files as the slice's. The card has it from reading. Run here:
+  a red of origin's bought a red phase and then stopped on `red_question`, where the same red, taken in by
+  the driver, is noted and the run goes on. And of the 15 files the wrap-up was handed, 12 were another
+  slice's.
+
+  **Advisory, the delivery:**
+
+  - **1. Blocking 6 of the review of W4 is open where the full run never took one of the repos in.** A fix
+    phase is the first to touch Deploy, origin moves in App, and a flake there shows once. The record made
+    has no `heads`, so both repos run again, green, with no fixer, no note and no entry. The same where
+    another session commits in a shared repo during that run. Run.
+  - **2. The cap on commits behind a delivery counts no round whose rollout failed.** Twelve of twelve such
+    sessions had their push and their round. Run. And a commit of the operator's in the run's own repo is
+    counted, and told, as the session's (read).
+  - **3. "Fix it in a phase" is still dropped by a commit in another, unshared repo**, with no log line.
+    `run-loop.md` allows it: "a commit made since has the gate decide". Run.
+  - **4. Another session's red build can become this slice's.** A shared repo holds their unpushed commit
+    alone as a round starts, and they push it in the wait for the lease. The driver follows it, and a red
+    one buys a red phase. New. No shared repo with a `follow` is known. Run.
+  - **5. Of a push by another hand, two lines are off.** A commit the session rebased and pushed carries the
+    exit and the log of the wrapper that ran on the commit before it. Where nobody ran the wrapper, no line
+    says so. It is what `59a1d5e` leaves of blocking 3. Run.
+
+  **Advisory, the reds:**
+
+  - **6. A build's listed tests count as passed here where as many ran, and not where each did.** One test
+    repeated five times, two that were skipped, or vitest's total with its skipped ones: each is "every test
+    it listed passed here". Run.
+  - **7. A second suite's red after another's phase gets no fixer and no phase.** The question credits it
+    with the first one's phase and recommends another build, though it was measured as the slice's. Rare.
+    Run.
+  - **8. `Go on` promises too much where the manifest lists `root`**: any red test of the repo, where the
+    ruling covers `root` alone. It errs on the safe side. Run.
+  - **9. A hold that the plan gains after `delivery_red` ends the round as delivered over the red build.**
+    Run, with no script kept.
+
+  **Advisory, what is told and what the contract says:**
+
+  - **10. `- by hand` in a project with no `follow` is in no dispatch**, nor is its reason. The session
+    pushes there in any case, and loses why it was asked to. Run.
+  - **11. A `## Push order` of prose alone gives no error**, "../Deploy, then app", and the driver goes by
+    path. Run.
+  - **12. With `push.enabled = false` and a test phase, the dispatch says "Pushing is this phase's,
+    production included".** `run-loop.md` has that switch turn off the session's pushes too. Older, on
+    `main` as well. Run.
+
+  **Advisory, the project's commands** (`project_command.py`, the same at `d255957`):
+
+  - **13. A resume can leave a killed driver's wrapper running.** `finish_open_round` comes behind `kc
+    project setup` in each repo and behind the checks a start makes. The wrapper pushed during the setup,
+    with the lease free, and once with the run stopped on `missing_tools`. It needs a driver that was killed
+    alone. Run.
+  - **14. A SIGINT as a command starts leaves it running**: `Popen` stands before the `try`. The window is
+    some 5 ms, and the sweep of the stops hit it four times. Run.
+  - **15. What a wrapper has to know and no doc says.** What a command left in the background is ended at
+    its own exit, so the last line of `exec > >(tee …)` is lost now and then (older). Whatever a `trap`
+    starts to clean up is ended too, and a bash script whose trap does not exit goes on to its next line: 15
+    of 24 such stops got a local `git push` out. A process on another machine, by `kubectl exec` or ssh, is
+    out of reach. Run, but for the last.
+  - **16. `project-contract.md`: a command that hung "is ended, and the run stops"** is false for a wrapper
+    that hung once its push was out. The run goes on to the `follow`, which is right. A process that cannot
+    be ended is left with no word. The first run, the second read.
+
+  **Advisory, the merge:**
+
+  - **17. The driver's take of origin loses what a phase put into its merge commit.** `git rebase` drops the
+    merge: a mend made in it is gone with no word, and the slice is delivered without it. A conflict it
+    resolved is back, and leaves the round to the session. `main` does the same, so it is AIWF-363, and not
+    this project's. Rare. Run.
+
+  **Advisory, the tests:**
+
+  - **18. Advisory 15 of the review of W4 can go back in four places with every suite green**: what the
+    gate's fixer is told of its red, "every test it listed passed here" of a build that listed none, and the
+    consequence and the card of a noted build. Its line names no exception. Run.
+  - **19. `test_a_phase_or_a_commit_since_a_failed_rollout_is_an_answer_to_it` holds one of its two rules.**
+    Its phase makes a commit in App, which the other rule takes. With the phase's rule gone, all 631 tests
+    that reach it are green. Run.
+  - **20. `test_the_exit_and_the_output_are_kept` cannot fail on "reads no input"** under pytest, which
+    gives an empty input itself. Run.
+  - **21. Rules with no test**, the worst first. Each works as it stands, and each was broken with every test
+    that reaches it green, but for the guard of the last line, which was read. `w4tests/results.tsv` has the
+    others. What a run loses, played but for the lease:
+    - commits in a shared repo that a failed rollout held back never go out, and the run ends clean
+      (`_slices`); another session's commit there sends the other repos out behind one (`_unlooked`);
+    - a ruling on one suite accepts a red build that named no test (`_build_accepted`);
+    - a push is followed with no lease after a resume (`_anything_owed`);
+    - a red in the run's own repo passes for another session's edit (`_green_on_commit`);
+    - a repo the plan holds is never reported after a failed rollout (`_failed`);
+    - one byte that is no text in a check's output ends the driver in an error, and not in `delivery_hold`
+      (`_tail`);
+    - the components under a `root` with no tests run whole and not over the selection, which AIWF-358
+      brought;
+    - **a command with no folder has every process of the pod ended** (`bool(folder)` in
+      `project_command.run`). Delivery gives a folder each time. A break of that guard, played in this
+      review, did end everything in the pod, and the test for it wants a `_send` that signals nothing.
+
+  **The tests these fixes changed.** By `ast`: 69 new, 19 changed, none gone. None of the 19 lost what it
+  was there for, and the two of advisory 24 of the review of W4 hold it again. Every finding called fixed
+  has a test that is red without its fix, as the page says, but not each rule of a fix has one: of 142 rules
+  put back one at a time, 108 turned a test red. All of advisory 22, 23 and 26 did. Of 221 more of the
+  rewritten code, 134 did, and some of the other 87 change nothing that shows. What stayed green was broken
+  again at `d255957`, 111 of them, and stays green.
+
+  **The calls the session reported.**
+
+  - *A test session that leaves commits behind three deliveries in a row stops the run.* Right, and so is
+    the count: two rounds go out, a phase or the stop starts it over, and another stop does not. An honest
+    session hits it only by committing after each of three deliveries, which W5's dispatch forbids. The
+    question names the repo and the price, and the resume goes on. But for advisory 2.
+  - *A command that hangs to the three-hour cap is not started again.* Right: a second would hold the lease
+    as long. The resume starts it once more, after somebody looked.
+  - *A red build's fix in another repo is pushed first, whatever the plan's order.* Wrong as built (blocking
+    6 and 7). It is harmless where that repo holds the fix alone. Where it holds more, the order is there
+    for just this, and asking first costs no stop more: that push starts no build of the red repo, so the
+    question came either way at this commit.
+  - *After a failed rollout, a phase or commit made since goes out before the test round.* Right for the
+    repo that has it, since a cure has to go out to be one. Wrong for every other repo (blocking 4).
+  - *A suite that had its red phase goes to the operator, even if its red measures as older.* Right by
+    §2.2.1. §2.6, step 2, has no such exception and wants one. The question is put wrongly: "older" takes a
+    second run that is green, and it opens with "fails on the slice's tree" and recommends one more phase.
+    It spends a test-fixer's round first, and enters nothing in the report. Run.
+  - *The session rules criteria that need an unpushed repo as `owed`.* Right, and §2.7 says it. At this
+    commit the verdict check refused the word it had asked for, and the run stopped `unverified`. W5 put
+    that right.
+
+  **What was not proven.**
+
+  - **The wait for the lease that a red ends.** The session's reading is half right. With the rule broken, a
+    flake is caught by the loop's next pass. A steady red meets the gate first, which spends a fixer and
+    stops on `red_question`, where the rule has the full run's fixer look and the run goes on. Nothing red
+    goes out either way. Run, and the script can become the test.
+  - **The replay that was stopped.** Its list of 20 breaks is nowhere. The 142 rules of the fixes were put
+    back one at a time in its place. The worst of the 34 that no test saw are in advisory 18, 19 and 21.
+
+  **Left on purpose.**
+
+  - **The second half of advisory 14** of the review of W4. Defensible for a runner that the driver cannot
+    read. Its ground, "nothing tells a new red from the noted one", was not true where the noted red named
+    no test, a coverage bar, and the gate's red names one: that was pushed as the very same. Run. `b260681`
+    settled that half.
+  - **The untested rules that advisory 26 does not name.** None would have been blocking. The second and the
+    fifth line of advisory 21 are worth a test each.
+
+  **The stops.** The real `run()` was resumed over real git repos with bare origins and stub commands, at
+  `d255957`: 8,148 runs stopped once in 40 scenarios, 5,528 by a hard kill, 896 by the halt and 1,724 by an
+  interrupt; 485 more with somebody else pushing over the stop, and 435 stopped two or three times. No
+  commit was pushed twice or lost. None that the driver pushed went out unread by the gate or by a check. No
+  criterion stayed `owed`. The lease was held over each push, follow and session and free at each end, but
+  for a wrapper that outlived its driver (advisory 13). What did not hold is in blocking 1, 2, 5 and 6. A
+  driver killed inside its own `git rebase` leaves it standing, as before. One stop in eight costs one more
+  `follow`, and one in 24 one more session. No scenario had a shared or a held repo, or a delivery by hand.
+
+  **For the later items**: **E2** wants a push by hand of each kind (blocking 1 and 2), a fix in another
+  repo with a docs commit behind it, and an origin that conflicts late.
+
+  **What holds.** Origin's take in one repo, in both and twice, with and without the lease and the test
+  phase: 32 plays. Two suites red at the gate, each answered by a phase, `accept` or `gate`: all nine pairs.
+  What a command started is ended in every form played but `env -i` behind a double fork: under `timeout`,
+  with `setsid`, reparented, stopped, and in the `python` container behind `cexec`. No other slice's
+  command, no second driver's and no reused pid was touched. Numbered and `+` lists are errors in 19 forms,
+  and preflight's warning and `--json` agree in eight configs. A plain root with no tests has each component
+  gated by its own command, its greens and reds under the component's name.
 - [x] **W5. Acceptance.** §2.7. The dispatch from Delivery's record; `test-agent.md` without the
   rebase, the push and the wait where the driver delivered; the lease released while the run
   writes; the session where `test_phase` is off; the generation bar reworded for Acceptance
@@ -2175,6 +2448,208 @@ parallel to other work? I think that would gain more."
   most of those run a project with no test phase, whose run has one more session now. Each of 31 rules was
   broken on its own and turned a test red. A test of W4's raced the process it had just started, and waits
   for it now.
+
+  **Review of W5** (`d255957`, on top of `7e6b6cd`; read 2026-12-24): 1 blocking finding, 12 advisory.
+
+  "Run" and "read" mean what they mean in the review of W2. The blocking case was played again at `6624163`,
+  the branch's tip as this was written, and still holds there. The scripts, with a README, are in the shared
+  home, `.pilot-xfer/tail-redesign/t5/w5-review/`. The suite is green, 2,332 passed, and so is the linter.
+  What was found in the driver's older code while W5 was played is in *Review of W4's fixes*, under W4: its
+  blocking 1 reaches a project with no test phase through W5.
+
+  **Blocking, a failed rollout:**
+
+  - **Blocking 1. A run still ends clean and silent over a failed rollout: neither the driver's entry nor
+    what the session found reaches the operator.** `delivery._failed` opens the entry's Consequence with
+    "none by itself". `close_out.py` reads that as an event with no problem, and its table sends it to the
+    record.
+    - Run, each with exit 0 and no `close-out.md`: the only repo, the first or the last of two, a push by
+      another hand, and a project with no test phase. The session rules everything `pass`. The record holds
+      the entry's heading alone, and `run-slice` closes a report that has no ask.
+    - Run: the dispatch tells the session to `note` a cause that is not the slice's on that very event. The
+      note is in neither the document nor the record. The same finding entered as an entry of its own
+      becomes an ask.
+    - `close-out.md`: "An action, a decision or an event that describes a problem carries that problem's
+      trigger, impact and signal". §2.7 and R2: what the session enters "reaches the operator as written".
+    - It comes with every failed rollout that becomes no phase and no stop. With no test phase that is the
+      normal end, since that session rules from the code.
+    - Nothing settles the entry either once a later push has rolled, so one that does reach the operator
+      would ask about a stage that is well again.
+
+  **W4's blocking 14 holds a second one**, filed while this was written: a failed rollout that another
+  repo's push has cured is put to the next session as "a finding already". It was found here too, by four of
+  the scripts, and is not counted again. Three things beside it:
+
+  - It comes after a phase in the other repo as well. Run.
+  - The opening is a sentence of its own, `DELIVERED_FAILED`, which goes by the last push of each repo.
+    `had` on the row does not take it away.
+  - It is not rare where a rollout fails: another repo that holds the cure is the case the sentence was
+    written for. No test holds the sentence (advisory 12).
+
+  **Advisory, the driver:**
+
+  - **1. `owed` can outlive the run.** With `push.enabled` turned off over a stop behind a failed rollout,
+    `waits` says that a push is to come and `owes` that none is: exit 0, a criterion `owed`, a repo not out.
+    `waits` does not read the switch. Rare. Run.
+  - **2. A criterion that has an `owed_after` and was ruled `owed` to a repo's push passes the round after
+    it unruled**, since the check takes the old `owed` for the other kind. Run.
+  - **3. A session with no test phase can be sent to a stage that another slice holds.** See the calls. Run.
+  - **4. `owed.met` lists every struck precondition as met**, one the wrap-up struck as a duplicate among
+    them: "Met, by the report: duplicate of A1". The reason beside it takes most of the harm away. Run.
+  - **5. The entry of a failed rollout comes twice** after a kill between it and the save behind it, a
+    window of milliseconds. An accepted red's entry has the same. Run.
+  - **6. The generation bar miscounts twice**, both older than W5: a phase of the operator's beside a
+    `findings` that appended none spends a generation, and a kill between the verdict and the count spends
+    none. Run.
+
+  **Advisory, what is told:**
+
+  - **7. The residue rider drops false statements with no line.** See the calls. Read.
+  - **8. A session with no test phase is not told of Delivery's gate**, whose logs are of the tree that went
+    out. It has the full test run's alone. Run.
+  - **9. `close-out.md` still says that every agent "puts what it notices" in the report**, and "In doubt,
+    add it", with no word of the rider. The line for W5 under *For the changelog* does not say that residue
+    goes unreported, and its "no line speaks of … a wait of the session's" is off for a repo with no
+    `follow`. `run-slice/SKILL.md` still has the test phase hold the lease and push, stale since W4. Read.
+
+  **Advisory, the tests:**
+
+  - **10. One of the 59 lost what it was there for.**
+    `test_a_resume_that_dispatches_nothing_reports_the_stop_at_completion`: its resume takes a session's
+    verdict now, and that enters the stop. With the call at completion gone it is red at `7e6b6cd` and green
+    here, and no other test holds the call. Run.
+  - **11. Rules of W5's with no test**, the worst first. `waits` with nothing left to push: broken, a slice
+    in one repo whose rollout failed ends with a criterion `owed` and exit 0. The nudge that corrects a
+    missing verdict to `owed`. The lease let go for a finding's phase with no test phase. A prd ruling, and
+    origin's line, behind the driver's delivery. Run.
+  - **12. Most of what the new dispatches say can be deleted with every suite green**: what a failed rollout
+    asks of the session, what a later round does with a precondition that is gone, why residue stays, what
+    counts as proof with no test phase, and the folder beside each command's log. Run.
+
+  **The tests W5 changed.** The numbers hold by `ast`: ten new, two gone, 59 changed. 58 of the 59 still
+  assert what they were there for (advisory 10 is the other): 29 have the asserts they had, and 30 follow
+  the new name of `run_phase`, a new wording or the added session. None was loosened. Of 37 older rules
+  broken at both commits, each re-aimed test that went red before goes red here, but for that one. "Most of
+  those run a project with no test phase" does not hold, it is some 25 of them. Each of the ten new tests
+  can fail, for a rule it names. The two that are gone held "dispatches none" and "nothing is struck", which
+  are rightly over, and what else they held has its test. W5's list of 31 broken rules is nowhere, so that
+  claim was not checked. Of 141 rules broken here, 94 turned a test red and 47 did not, some 15 of which are
+  older or change next to nothing.
+
+  **The calls the session reported.**
+
+  - *With no test phase the session takes no lease of its own, since it checks no stage.* Right, and §2.7
+    says it. The ground is false once a rollout has failed: the dispatch then says "Find out what the stage
+    runs now, and why". On a resume it holds no lease there, and another slice can. Without a stop it still
+    has Delivery's lease, which nobody lets go before it, for up to its four hours. Whether any project has
+    a lease and no test phase was not looked up.
+  - *The driver enters a failed rollout itself, so that no run ends clean and silent over one.* Right that
+    the driver does it, and once a push. It does not reach its ground (blocking 1). R2 stands beside it: a
+    session's own entry on the same failure comes to the operator as written, and the driver's does not
+    double it there. The exit is 0 with the rollout still broken. §2.8 gives the fixes pass exit 4 for that,
+    and no line says what the main run does.
+  - *Behind a delivery of the driver's, mechanical residue is neither fixed nor reported, unless its words
+    would mislead a user.* Not fixing it is §2.7. Leaving it unreported breaks no ruling: R2 speaks of what
+    is entered, and a comment's typo that was entered became an ask to the operator, which nobody wants. But
+    the word is too wide. The rider names "comment or formatting fixes with no behaviour change" and wording
+    in docs, a list written for what may be fixed without asking, and the one exception is "the user who
+    reads them".
+    - **What can fall under it**: a comment that is wrong about a safety rule, a stale line in a runbook, a
+      dead link, a TODO. In Ansible's slice 048 a comment said that a missing keeper leaves a credential
+      alone, where dropping one mints it anew. That was entered as broken and silent.
+    - **What cannot**: a debug switch left on, a skipped test, a secret in a log. A dead key of a config is
+      unclear.
+    - **What would mend it**: the exception for whoever reads the words, an operator, a developer or an
+      agent as well as a user. It is little: the test agents of 61 past reports entered three such entries,
+      and the wrap-up and the docs now run before this session.
+  - *Later rounds are told which preconditions were met before.* Right. The checks are read afresh, so what
+    they show is true over a stop. One that is gone gives `action`, exit 4, and the resume ends well. But
+    for advisory 4.
+  - *Rulings for prd are not applied where no test phase runs*, as before. Right: nobody promotes there.
+
+  **What became of the inherited lines, and *Left by W5*.** Every line for W5 is answered, and each answer
+  is true but for "those that were met" (advisory 4). *Left by W5* gives each thing to the item that owns
+  it. It lacks two: that residue goes unreported, which only the commit's message says, and the dispatch
+  that tells a session to push with `push.enabled = false` (advisory 12 of *Review of W4's fixes*). What it
+  says of PilotApp's pages was not checked.
+
+  **What holds.**
+
+  - **The session with no test phase** is dispatched once with two repos out, with nothing to push, with
+    pushes off, with a failed rollout, and with no `[delivery]` table. A missing verdict and a `fail` stop
+    that run as they stop any.
+  - **The lease**: 447 stops from before the first session to the end of the run, 393 kills and 54 halts. It
+    is free over a phase and its review, held over each push, follow and session, and free at the end.
+  - **The verdict `owed`** is taken only while its push is to come, but for advisory 1: refused after it,
+    for a held repo, with pushes off from the start, and in a round that the session delivers.
+  - **After a failed rollout** nothing else went out before a session had looked, with one, two and three
+    repos, over 266 kills. What was held back then went out and was followed, but for blocking 1 and 4 of
+    *Review of W4's fixes*.
+  - **No reader looks for `test` in `run_phase`** any more. A state that says so goes on as one that is not
+    past the review. Refusing it is W7's.
+  - **The 16 dispatches rendered**: behind the driver's delivery no line gives the session a push or a
+    rebase.
+
+  **For the later items:**
+
+  - **W6**: blocking 1. The pass enters the same event, and §2.8 has it stop with exit 4.
+  - **W7**: a round of the old test phase in flight is finished on this driver, and the run ends there with
+    no Delivery.
+  - **E2**: a rollout that another repo's push cures, and a session that finds a cause outside the slice.
+
+  **Review of the tests on four workers** (`62f58bc`, no part of W5; read 2026-12-24): no blocking finding,
+  2 advisory. Measured at `d255957`, on a node whose load was 21 to 42 on 8 cores.
+
+  - **Advisory 13. Two tests go red by themselves on a busy node**, so "No test had to be kept apart" does
+    not hold. Both are older than this commit, and one process turns them red too. No whole run of the suite
+    did. By arithmetic about one in ten would at that load. A quiet node was not to be had. Run:
+
+    | Test | One process | Four workers | Six, with two burners |
+    |---|---|---|---|
+    | `test_the_heartbeat_rewrites_the_note_while_the_lock_is_held` (`test_run_loop.py`) | 68 of 2,393 | 4 of 61 | 11 of 98 |
+    | `test_a_timeout_kills_the_commands_process_group` (`test_long_run.py`) | 4 of 75 | 3 of 60 | 6 of 97 |
+
+    - The first has to read the lock's note before the first beat, 10 ms on. A forced pause of 20 ms turned
+      it red 180 times in 180. Any first beat would do for what it holds.
+    - The second wants a killed process gone at once. In the reds it was gone 0.3 s later. A look until a
+      deadline would do.
+  - **Advisory 14. The filter hides more than its ground covers.** See below. Run.
+
+  **Which tests can fail now and then.** The two above did. These can, by the pause of their process that
+  turns them red, and none did in some 155 runs each under load:
+
+  - `test_long_run.py`: `test_a_caller_names_its_own_next_line…` 0.3 s,
+    `test_a_second_start_in_a_running_dir…` 0.4 s, `test_start_returns_while_the_command_runs…` 0.5 s,
+    `test_wait_refuses_a_short_for…` 1 s;
+  - `test_project_command.py`: `test_a_second_interrupt_ends_the_grace` 0.5 s, at one line alone,
+    `test_a_child_that_ignores_sigterm…` 0.6 s, `test_a_command_under_timeout_is_ended` 1 s. It passed 195
+    runs more, in four processes at a load of 38;
+  - `test_delivery.py`: `test_a_command_is_ended_with_what_it_started` 0.6 s. The test whose race W5 fixed
+    passed 59 of 59;
+  - `test_run_loop.py`: seven tests that expect a duration of `0s`, by a full second inside a fake gate;
+  - `test_close_out.py`: three `test_settl…` tests, by midnight falling between two calls.
+
+  Every other bound is 3 s or more. No test has a port of its own.
+
+  **The filter in `pyproject.toml`.** Its ground is true and beside the point. What the warning is about is
+  a lock that another thread holds at the fork, and not whether the child uses that thread. Its conclusion
+  holds today, for another reason:
+
+  - At each of the 20 forks looked at, the one other thread was xdist's receiver, blocked in the read of a
+    pipe, with no lock a child needs. `long_run.py`'s child makes system calls and then execs. The child of
+    `run_loop.detach` runs the whole loop with no exec, and is the one exposed. The product starts its
+    heartbeat thread after the fork (read).
+  - **It can hide a real one.** With the product's own thread alive at the fork, pytest warned without the
+    filter and said nothing with it. A deadlock before the child reports is bounded by nothing: the parent
+    reads the pipe with no limit, and a forced one hung until it was killed.
+  - An assert in `detach` that `threading.active_count()` is 1 would say what the filter takes away: xdist's
+    thread is not in that count (run).
+
+  **What holds.** The same 2,332 tests pass in one process, in 662 s, and on four workers, and in a shuffled
+  order. No test leaves a file, an environment variable, a working directory or a signal handler behind it,
+  and none rests on another: `CLAUDE.md`'s new sentence is true. The peak is 536 MiB by process and 586 by
+  the container, so 1 GiB is enough for one run, and not for two at once. Each suite passes standalone too,
+  but for the one test of AIWF-356. `uv run` asks the network as it did before, for one package more.
 - [ ] **W6. The fixes pass through Delivery.** §2.8.
 - [ ] **W6b. The Fieldnotes round's run-loop cards, on the new tail.** Cards the operator ruled
   on 2026-12-22, asked out of the Fieldnotes round of that day because they change code this
