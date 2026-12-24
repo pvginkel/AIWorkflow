@@ -2187,20 +2187,25 @@ def test_a_run_pass_under_json_says_that_the_run_takes_origin():
 
 def test_a_run_pass_under_json_names_the_repos_of_each_delivery_command():
     """By folder name, in the table's order; a command no repo names has no
-    key, and a project with no table has no `delivery`."""
+    key, and a project with no table has no `delivery`. `others` says whether
+    a repo with no entry is checked."""
     entry = preflight.project_config.RepoDelivery
     app = entry(Path("/work/App"), before=("scan",), follow="f")
     deploy = entry(Path("/work/AppDeploy"), follow="f")
-    for table, said in (
-            ((app, deploy), {"before": ["App"], "follow": ["App", "AppDeploy"]}),
-            ((entry(Path("/work/App"), push="w"),), {"push": ["App"]}),
-            ((), None)):
-        cfg = a_config(delivery=table)
+    for table, others, said in (
+            ((app, deploy), (), {"before": ["App"],
+                                 "follow": ["App", "AppDeploy"],
+                                 "others": False}),
+            ((entry(Path("/work/App"), push="w"),), ("scan",),
+             {"push": ["App"], "others": True}),
+            ((), ("scan",), {"others": True}),
+            ((), (), None)):
+        cfg = a_config(delivery=table, delivery_others=others)
         with patched(preflight, run_profile=lambda args, cfg=cfg: cfg):
             _, run, _ = run_json("run", fake_subprocess())
             _, plan, _ = run_json("plan", fake_subprocess())
         assert run.get("delivery") == said
-        assert ("delivery" in run) is bool(table) and "delivery" not in plan
+        assert ("delivery" in run) is bool(said) and "delivery" not in plan
 
 
 def test_a_phase_gate_table_off_its_shape_fails_the_config_check():

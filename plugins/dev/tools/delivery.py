@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import project_command
+import project_config
 import red_run
 from loop_errors import Bailout
 from project_command import DIR_ENV
@@ -50,6 +51,7 @@ from run_prompts import (
     DELIVERED_NOTHING,
     DELIVERED_PART_BLOCK,
     DELIVERED_ROW,
+    DELIVERED_SO_FAR_BLOCK,
     DELIVERED_WAITS,
     DELIVERY_CHECK_ROW,
     DELIVERY_CHECKS_BLOCK,
@@ -869,6 +871,20 @@ def _checks(loop, rnd: dict) -> None:
                 _hold(loop, root, base, ran, over)
 
 
+def unread(loop, roots: list[Path]) -> list[Path]:
+    """Those of `roots`, repos a plan targets, that no check of the project's
+    reads before their push, in a project that has checks for its others
+    (`ProjectConfig.unchecked`): a dry run names them. None where the
+    project's file cannot be read, which is preflight's to say: a dry run
+    judges the plan alone."""
+    try:
+        cfg = project_config.load(loop.repo_root)
+    except project_config.ConfigError:
+        return []
+    return [root for root in roots if cfg.unchecked(root)
+            and not loop._is_spec_root(root)]
+
+
 def _hold(loop, root: Path, base: str, ran: dict, over: str) -> None:
     said = (f"`{ran['cmd']}` in {root}, over {base}'s unpushed commits "
             f"({over}): {_exited(ran)}")
@@ -1074,6 +1090,9 @@ def _push(loop, rnd: dict, root: Path, base: str) -> dict | None:
     (`_refused`)."""
     tip, head = ends = _ends(loop, root, base)
     loop._halt_point(f"before pushing {base} in {root}")
+    if loop.cfg.unchecked(root):
+        loop.log(f"[delivery] no check of the project's reads {root}'s push: "
+                 "`[delivery]` has no entry for it and names none in `others`")
     row = {"repo": str(root), "base": base, "from": tip, "commit": head,
            "pushed": False, "push": None, "follow": None, "outcome": None}
     rnd["pushes"].append(row)
@@ -1373,16 +1392,19 @@ def told(loop) -> str:
             for root, base in _repos(loop):
                 head = _ends(loop, root, base)[1]
                 pushes = out.setdefault(str(root), [])
-                if str(root) in _record(loop)["unsettled"] and not (
-                        pushes and pushes[-1]["commit"] == head
-                        and "by" in pushes[-1]):
+                if str(root) in _record(loop)["unsettled"] \
+                        and str(root) not in ahead and head not in [
+                            row["commit"] for row in pushes]:
                     pushes.append({
                         "repo": str(root), "base": base, "by": "another hand",
                         "commit": head, "push": None, "follow": None,
                         "outcome": None})
-        if rows := _told_repos(loop, [pushes for repo, pushes in out.items()
-                                      if pushes and repo not in ahead], had):
-            said += DELIVERED_PART_BLOCK.format(rows="\n".join(rows))
+        for block, more in ((DELIVERED_PART_BLOCK, False),
+                            (DELIVERED_SO_FAR_BLOCK, True)):
+            if rows := _told_repos(
+                    loop, [pushes for repo, pushes in out.items()
+                           if pushes and (repo in ahead) is more], had):
+                said += block.format(rows="\n".join(rows))
     if checks := _told_checks(rounds, had):
         said += DELIVERY_CHECKS_BLOCK.format(rows="\n".join(checks))
     return said
@@ -1482,6 +1504,8 @@ def _told_row(loop, row: dict, before: bool = False,
                   f"{row['follow']['dir']}")
     if "by" in row:
         facts += "; it was not the driver that pushed it"
+    if not had and loop.cfg.unchecked(Path(row["repo"])):
+        facts += "; NO CHECK of the project's read what it carried"
     facts = {"commit": row["commit"][:12], "ended": ended, "facts": facts}
     if before:
         return DELIVERED_BEFORE.format(**{

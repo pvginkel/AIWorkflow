@@ -1147,6 +1147,11 @@ DELIVERED_PART_BLOCK = """\
 - These are out already, and no push of theirs is left to you:
 {rows}
 """
+# And one per push that is out of a repo the session pushes the rest of.
+DELIVERED_SO_FAR_BLOCK = """\
+- These went out of repos you push more of:
+{rows}
+"""
 DELIVERED_FAILED = """\
 - First: the rollout of {repos} did not come through, as told below. Find out
   what the stage runs now, and why, before you check anything on it. It is a

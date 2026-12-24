@@ -436,11 +436,39 @@ def test_a_follow_in_any_repo_is_what_has_the_run_loop_deliver():
         assert load(tmp, checks + SIB + 'follow = "f"\n').follows is True
 
 
+def test_others_is_the_checks_of_a_repo_with_no_entry_and_of_no_other():
+    """R9: the scan runs before a push of every repo a slice reaches, one the
+    project could not name included."""
+    with tempfile.TemporaryDirectory() as tmp:
+        cfg = load(tmp, TAKES + '[delivery]\nbefore = ["scan", "record"]\n'
+                   'others = ["scan"]\n' + SIB + 'follow = "f"\n')
+        root = Path(tmp).resolve()
+        assert cfg.delivery_for(root).before == ("scan", "record")
+        assert cfg.delivery_for(root / "../Sib").before == ()
+        assert cfg.delivery_for(root / "../Far") == project_config.RepoDelivery(
+            (root / "../Far").resolve(), before=("scan",))
+        assert not any(cfg.unchecked(root / at) for at in (".", "../Sib",
+                                                            "../Far"))
+        # none named: a repo with no entry goes out unread, and that is said,
+        # but for a project that has no check at all
+        cfg = load(tmp, TAKES + '[delivery]\nbefore = ["scan"]\n')
+        assert cfg.unchecked(root / "../Far") and not cfg.unchecked(root)
+        cfg = load(tmp, TAKES + '[delivery]\nfollow = "f"\n')
+        assert not cfg.unchecked(root / "../Far")
+        # alone it is a table: every repo of the slice is one of the others
+        cfg = load(tmp, TAKES + '[delivery]\nothers = ["scan"]\n')
+        assert cfg.delivery == () and cfg.delivery_for(root).before == ("scan",)
+        refuses(tmp, TAKES + '[delivery]\nothers = "scan"\n',
+                "`delivery.others`")
+        refuses(tmp, TAKES + '[delivery]\nfollow = "f"\n' + SIB
+                + 'others = ["scan"]\n', "unknown key", "`others`")
+
+
 def test_a_delivery_table_refuses_a_key_or_a_shape_it_does_not_know():
     table = TAKES + '[delivery]\n'
     with tempfile.TemporaryDirectory() as tmp:
         refuses(tmp, table + 'follows = "f"\n', "`[delivery]`", "unknown key",
-                "`follows`", "`before`, `follow`, `push`, `repos`")
+                "`follows`", "`before`, `follow`, `others`, `push`, `repos`")
         refuses(tmp, TAKES + SIB + 'follow = "f"\nbranch = "main"\n',
                 "`[[delivery.repos]]` 1", "unknown key", "`branch`",
                 "`path`, `before`, `push`, `follow`")

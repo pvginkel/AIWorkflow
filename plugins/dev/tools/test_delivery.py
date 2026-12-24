@@ -807,6 +807,28 @@ def test_a_check_that_fails_holds_the_push_until_it_passes():
         assert r.did.count(f"{SCAN} App") == 1
 
 
+def test_a_repo_the_table_has_no_entry_for_is_checked_too_or_said_not_to_be():
+    """It went out unread, and no line said so (review of P1)."""
+    others = conf(app=("before", "follow"), deploy=()).replace(
+        "[delivery]\n", f'[delivery]\nothers = ["{SCAN} the others"]\n')
+    with door(others) as d:
+        d.r.commands[f"{SCAN} the others"] = [1, 0]
+        [ask] = d.stops("delivery_hold").asks
+        assert "Deploy" in ask["headline"] and not d.out(d.deploy)
+        r = d.again(commands={f"{SCAN} the others": [0]})
+        assert d.deliver() is False and d.out(d.deploy)
+        assert f"{SCAN} the others App" not in r.did
+        assert "NO CHECK" not in delivery.told(r)
+    with door(conf(app=("before", "follow"), deploy=())) as d:
+        assert d.deliver() is False and d.out(d.deploy)
+        said = "NO CHECK of the project's read what it carried"
+        assert said in told_of(d, d.deploy)[0]
+        assert said not in told_of(d, d.app)[0]
+        assert f"no check of the project's reads {d.deploy}'s push" in (
+            d.slice_dir / "log.txt").read_text()
+        assert delivery.unread(d.r, [d.app, d.deploy]) == [d.deploy]
+
+
 def test_a_hit_that_is_nothing_is_accepted_by_the_operators_answer_alone():
     """The document said that what was found has to come out of its commit,
     whatever it was. Who clears a hit that is none is the operator, and the
@@ -1035,6 +1057,40 @@ def test_every_push_no_test_round_has_ruled_on_is_told_with_its_findings():
                    and ".log" not in line for line in earlier)
         checks = delivery.told(d.r).split("checks before the push wrote")[1]
         assert first[:12] not in checks and third[:12] in checks
+
+
+def test_a_session_that_pushes_the_rest_is_told_what_is_out_of_the_same_repo():
+    """The driver's first push rolled the stage, and the next one is the
+    session's, since origin conflicts by then."""
+    with door(conf(app=("push", "follow")), ahead=("App",)) as d:
+        d.r.commands[WRAP] = [pushes(1)]
+        assert d.deliver() is False         # its test round is blocked
+        first = d.head(d.app)
+        sh(d.app_far, "pull", "-q")
+        t.pushed(d.app_far, "src/page.py", "theirs\n")
+        t.local_commit(d.app, "src/page.py")
+        assert d.deliver() is False
+        assert d.rounds[-1]["outcome"] == "agent"
+        said = delivery.told(d.r)
+        assert "These are out already, and no push" not in said
+        more = said.split("These went out of repos you push more of")[1]
+        assert f"{d.app}: `{first[:12]}` is on origin/main" in more
+        assert "ended with exit 1" in more
+
+
+def test_a_red_build_of_the_drivers_is_told_once_to_a_session_that_delivers():
+    with door(loop=BuildLoop, here=[[T1]],
+              script=[fixer("issues", "in_slice", target="../Deploy")],
+              commands={FOLLOW: [lists_red(T1)]}) as d:
+        assert d.deliver() is True
+        [pid] = d.r.state["red_phases"]
+        d.merges(pid, d.deploy)
+        t.pushed(d.deploy_far, "src/slice.py", "theirs\n")
+        assert d.deliver() is False
+        assert d.rounds[-1]["outcome"] == "agent"
+        out = delivery.told(d.r).split("These are out already")[1]
+        assert out.count(d.head(d.app)[:12]) == 1
+        assert "its BUILD RED" in out and "not the driver" not in out
 
 
 def test_two_pushes_of_one_round_are_both_told():

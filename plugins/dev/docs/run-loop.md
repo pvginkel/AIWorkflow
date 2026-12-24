@@ -1155,13 +1155,14 @@ review, not a cost. Then:
      operator about it.
   2. **The gate** (§ The doc gate), in every repo of the run that carries a kc manifest, on the base
      as it would be pushed.
-  3. **The project's checks** (`before`), in each repo with a push to make, over the range that push
-     would carry. One that exits other than 0 stops the run (`delivery_hold`, exit 4) with its output
-     in the document: what it found may be in a commit, and the driver takes no commit out of merged
-     history. The resume runs it again, whatever the answer was: a hit that is none is cleared by the
-     check, which reads the operator's `Accept it` in that document, and never by the driver. A range that origin or a fix changed since is checked again,
-     so the driver pushes no commit unread. What a session that delivers rebases or commits after the
-     checks they have not read. With `push.enabled = false` the round ends here.
+  3. **The project's checks** (`before`, and `others` in a repo the table has no entry for), in each repo
+     with a push to make, over the range that push would carry. One that exits other than 0 stops the run
+     (`delivery_hold`, exit 4) with its output in the document: what it found may be in a commit, and the
+     driver takes no commit out of merged history. The resume runs it again, whatever the answer was: a
+     hit that is none is cleared by the check, which reads the operator's `Accept it` in that document,
+     and never by the driver. A range that origin or a fix changed since is checked again, so the driver
+     pushes no commit unread. What a session that delivers rebases or commits after the checks they have
+     not read. With `push.enabled = false` the round ends here.
   4. **Origin** is taken in, below.
   5. **The devlock**, where the project names one and something is to be pushed or waited for: a
      `flock` on the inode `devlock.lease` names, which releases on crash. Once it is held the round

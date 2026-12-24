@@ -441,6 +441,11 @@ is pushed, with `DEV_PROJECT_ROOT`, `DEV_PUSH_REPO`, `DEV_PUSH_BRANCH`, `DEV_PUS
   rerun (`DEV_RERUN_TESTS`). It must bear being started twice on one commit. A push of an empty commit on
   top of a red one has to start a build of all that the red one left undone.
 
+- **`others`**, beside the table's own keys: the checks before a push of a repo of the slice's that has no
+  entry, since an entry needs its clone and a slice can reach a repo that no environment declares (§9, R9).
+  With checks for some repos and no `others`, such a push goes out unread, and the dry run, the log and
+  Acceptance's dispatch say so.
+
 **The follow command's exits:** 0 delivered, the build green and the stage rolled; 1 the build is
 red; 2 the rollout failed or did not come; any other, it could not tell.
 
@@ -1582,8 +1587,8 @@ parallel to other work? I think that would gain more."
     added: `heads` on a full run, `unsettled`, `behind` and `tested` in `delivery`, `by` and the outcome
     `red_accepted` on a push. So are those of the fixes of P1's review: `again` on a push, whose `asked` is a
     number now, and `heads` on the review's `question`.
-  - **E1**: Pebble's stub commands get the variables of `project-contract.md` § Delivery. A stub `follow`
-    that finds the build red writes the names Pebble's own `test` statement takes.
+  - **E1**: Pebble's stub commands get the variables of `project-contract.md` § Delivery, and its table gets
+    `others`. A stub `follow` that finds the build red writes the names Pebble's own `test` statement takes.
 
   **Review of W4** (`cfcbe03`, read 2026-12-23): 10 blocking findings, 26 advisory.
 
@@ -1984,6 +1989,11 @@ parallel to other work? I think that would gain more."
   - **Advisory 28**: fixed. The stop offers `Accept it` beside `Clear it`, and says what each is for. The
     driver passes no check over: the scan reads the answer in the document, as P1's fixes build it.
   - **Advisory 29**: fixed, for the gate's test-fixer behind a first push too.
+  - **Advisory 27**: fixed. `[delivery]` has `others` (§4). PilotApp's line, beside the table's own keys, is
+    the scan in the form its other entries have it, today `others = ['timeout 900
+    "$DEV_PROJECT_ROOT/scripts/scan-credentials.py"']`. Run with that line: a repo with no entry is held on a
+    token in an unpushed commit, and goes out without one. Nothing follows a push there, so Acceptance is
+    told that nobody waited.
   - **P1's advisory 19**: fixed. A `critical` stop offers `Take it out` (§2.3, `history_rewrite.py`). A ruling
     over a history nobody rewrote stops the run.
 - [x] **W5. Acceptance.** §2.7. The dispatch from Delivery's record; `test-agent.md` without the
@@ -2507,7 +2517,8 @@ Each item appends a line here for what it changed, in the changelog's own voice.
   push offers `Accept it` for a hit that is none, which the check itself reads. A slice review's `critical`
   can be answered `Take it out`: what a commit must not carry is taken out of the history, the plan's new
   `rewrite R<n> <finding ids>` ruling funds no fix phase for it, and the driver's record of the slice's
-  commits follows the rewrite (`history_rewrite.py`).
+  commits follows the rewrite (`history_rewrite.py`). `[delivery]` has `others`, the checks before a push of
+  a repo it has no entry for, and a push that no check reads is said to be one.
 
 ## 9. Rulings
 

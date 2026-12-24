@@ -49,8 +49,9 @@ sets `deploys` or the default stands, for the stage that asks before a push that
 `"doc_gate": {"selection": true}` the same for its doc gate ([run-loop.md](run-loop.md) § The doc
 gate), and
 `"devlock": {"take_origin": true}` where the run takes a moved origin before it pushes, and
-`"delivery": {"before": […], "push": […], "follow": […]}`, the repos `[delivery]` names each command
-for, with no key for one it names nowhere. A stage runs
+`"delivery": {"before": […], "push": […], "follow": […], "others": true}`, the repos `[delivery]` names
+each command for, with no key for one it names nowhere, and whether it names checks for a repo that has
+no entry. A stage runs
 `--json` and renders a failure into an `action` document ([pilot.md](pilot.md) § The
 documents). The exit code is the same either way.
 

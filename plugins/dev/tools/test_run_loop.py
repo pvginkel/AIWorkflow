@@ -25246,6 +25246,22 @@ def test_dry_run_reads_a_ruling_on_one_component_of_a_repo_as_the_run_does():
             assert all(f"  - {error}" in err.getvalue() for error in errors)
 
 
+def test_dry_run_names_a_repo_whose_push_no_check_reads():
+    """Told, and no plan problem: what is checked is the project's to name."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = dry_run_repo(tmp)
+        slice_dir, _ = make_slice(tmp, repo=False)
+        loop = RunLoop(slice_dir, resume=False)
+        loop.repo_root = root
+        for unread, said in (([root], True), ([], False)):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), patched(
+                    run_loop.delivery, unread=lambda *a, u=unread: u):
+                run_loop.cmd_dry_run(loop)
+            assert (f"  unchecked  root={root}  `[delivery]` has no entry for "
+                    "it" in out.getvalue()) is said
+
+
 def test_dry_run_prints_a_proceed_ruling_and_refuses_a_merge_ruling():
     for rulings, code in ((["proceed R1 — ship it"], None),
                           (["proceed R1 — ship it", "merge P1 — gone"], 2)):

@@ -60,6 +60,7 @@ TOML, parsed with `tomllib` (read-only, stdlib). Nothing writes this file —
     before = ["<a command that exits 0 where the push may go>"]
     push = "<a command that makes the push itself>"
     follow = "<a command that follows the pushed commit to its end>"
+    others = ["<a check before a push of a repo with no entry here>"]
 
     [[delivery.repos]]
     path = "../KestrelDeploy"
@@ -142,7 +143,9 @@ repos: `before`, one or more checks run in order, any exit but 0 holding the
 push; `push`, a wrapper that makes the push itself, in place of `git push`; and
 `follow`, which follows the pushed commit's build and rollout to their end. The
 table's own keys are the primary repo's, and each `[[delivery.repos]]` holds
-those of the sibling repo its `path` names. A command is run with `sh -c` from
+those of the sibling repo its `path` names. `others` is the checks run before a
+push of any repo that has no entry, one the project could not name included,
+since an entry needs its clone. A command is run with `sh -c` from
 the root of the repo being pushed. The table names at least one command, and
 each entry its `path` and at least one. The spec repo gets no entry: the run
 loop pushes it after each session, never in a delivery.
@@ -203,7 +206,7 @@ _TABLES = {
     "refactor": {"max_lines", "paths", "exclude", "spec_paths", "qlty",
                  "function_complexity", "identical_code", "test_patterns",
                  "allow"},
-    "delivery": {"before", "push", "follow", "repos"},
+    "delivery": {"before", "push", "follow", "others", "repos"},
 }
 # The key set of a `[[delivery.repos]]` entry.
 _DELIVERY_REPO_KEYS = ("path", "before", "push", "follow")
@@ -315,13 +318,24 @@ class ProjectConfig:
     # `[delivery]`: the primary repo's commands first, where it names any,
     # then each sibling's in the file's order — () with no table
     delivery: tuple[RepoDelivery, ...] = ()
+    # `[delivery] others`: the checks before a push of any repo with no entry
+    delivery_others: tuple[str, ...] = ()
 
     def delivery_for(self, root: Path) -> RepoDelivery:
-        """The commands `[delivery]` names for the repo at `root`, or an entry
-        with none."""
+        """The commands `[delivery]` names for the repo at `root`, or, for one
+        it has no entry for, the checks it names for the others."""
         root = root.resolve()
         return next((entry for entry in self.delivery if entry.root == root),
-                    RepoDelivery(root))
+                    RepoDelivery(root, before=self.delivery_others))
+
+    def unchecked(self, root: Path) -> bool:
+        """Whether a push of the repo at `root` goes out with no check of the
+        project's, in a project that has some and does not say that this repo
+        needs none: an entry with no `before` says so."""
+        root = root.resolve()
+        return (any(entry.before for entry in self.delivery)
+                and not self.delivery_others
+                and root not in [entry.root for entry in self.delivery])
 
     @property
     def takes_origin(self) -> bool:
@@ -597,7 +611,7 @@ def _delivery(table: dict, root: Path, spec_repo: Path | None,
     """`[delivery]`, checked: the primary repo's commands where it names any,
     then `repos`, an array of tables, each a `path` and one command or more,
     no other key; no repo twice, and never the primary or the spec repo. A
-    table with no command at all is refused."""
+    table with no command at all is refused, `others` a command here."""
     own = _commands(table, root, "delivery", "", path)
     entries = [own] if own != RepoDelivery(own.root) else []
     repos = table.get("repos", [])
@@ -644,11 +658,11 @@ def _delivery(table: dict, root: Path, spec_repo: Path | None,
                 f"{where} names `{value}` and no command. Give it a `before`, "
                 f"a `push` or a `follow`, or delete the entry.")
         entries.append(entry)
-    if not entries:
+    if not entries and "others" not in table:
         raise ConfigError(
             f"`[delivery]` in {path} names no command. Give it a `before`, a "
-            f"`push` or a `follow`, or a `[[delivery.repos]]` entry with one, "
-            f"or delete the table.")
+            f"`push` or a `follow`, `others`, or a `[[delivery.repos]]` entry "
+            f"with one, or delete the table.")
     return tuple(entries)
 
 
@@ -774,8 +788,11 @@ def load(root: Path) -> ProjectConfig:
     spec_repo = _resolve(root, spec_value) if spec_value else None
 
     delivery: tuple[RepoDelivery, ...] = ()
+    others: tuple[str, ...] = ()
     if "delivery" in data:
         delivery = _delivery(delivery_tbl, root, spec_repo, path)
+        if "others" in delivery_tbl:
+            others = _strings(delivery_tbl, "others", "delivery.others", path)
         # What a delivery pushes has been tested with the commits a moved
         # origin brought.
         if not take_origin:
@@ -817,4 +834,5 @@ def load(root: Path) -> ProjectConfig:
         take_origin=take_origin and push_on,
         refactor=refactor,
         delivery=delivery,
+        delivery_others=others,
     )

@@ -292,6 +292,7 @@ whether anything contends over it. `[delivery]` is for a repo whose push starts 
 command can follow that build and its rollout to the end and say how they ended
 (`project-contract.md` § Delivery), and leave the table out until one exists, since without it the
 test phase's session pushes and waits, or, with that phase off, the driver pushes and nobody waits.
+Where one of its repos is public, ask what scans a push, and name it in `before` and `others`.
 And `[migrations]`: ask whether the repo keeps migrations, and what command says they are consistent.
 
 While in `CLAUDE.md`, apply the diet in `project-contract.md` ("Keeping `CLAUDE.md` disciplined") —

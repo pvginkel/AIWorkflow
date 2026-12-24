@@ -1677,8 +1677,9 @@ QUESTION_DOCS = {
     "delivery_red": (
         "red-build", "a red build nobody settled",
         "The slice's push is on origin, and its build is red. Your answer is "
-        "carried out, and the run resumes: it follows the same commit again, "
-        "or runs the phase that fixes it. A slice you stop stays stopped."),
+        "carried out, and the run resumes: it looks at that build once more "
+        "and has the same code built again where it is still red, or runs the "
+        "phase that fixes it. A slice you stop stays stopped."),
     "owed_hold": (
         "before-the-push", "what it owes before its push",
         "Nothing more of the slice goes out until this is settled. Your "
@@ -21554,8 +21555,12 @@ def cmd_dry_run(loop: RunLoop) -> None:
     if order.by_hand:
         print(f"  delivered by hand, by the test phase's session: "
               f"{order.by_hand}")
-    errors.extend(delivery.order_problems(
-        loop, text, [root for root in roots.values() if root is not None]))
+    targeted = [root for root in roots.values() if root is not None]
+    # Said, and no plan problem: what checks a repo is the project's to name.
+    for root in delivery.unread(loop, list(dict.fromkeys(targeted))):
+        print(f"  unchecked  root={root}  `[delivery]` has no entry for it and "
+              "names no `others`: its push goes out with no check read")
+    errors.extend(delivery.order_problems(loop, text, targeted))
     # Reported, not a plan problem: a born-planned slice has no report, and
     # the dry run's verdict is on the plan alone.
     for action in prerun_actions(loop.slice_dir):

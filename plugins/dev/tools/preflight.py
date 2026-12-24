@@ -1299,12 +1299,15 @@ def main() -> None:
                 report["devlock"] = {"take_origin": True}
             # The repos that name each command of `[delivery]`; no key for a
             # command none names, nor without the table.
-            if cfg.delivery:
+            if cfg.delivery or cfg.delivery_others:
                 named = {command: [entry.root.name for entry in cfg.delivery
                                    if getattr(entry, command)]
                          for command in ("before", "push", "follow")}
-                report["delivery"] = {command: repos for command, repos
-                                      in named.items() if repos}
+                report["delivery"] = {
+                    **{command: repos for command, repos in named.items()
+                       if repos},
+                    # and whether a repo with no entry has its push checked
+                    "others": bool(cfg.delivery_others)}
         print(json.dumps(report, indent=2))
     finally:
         NOTES = None

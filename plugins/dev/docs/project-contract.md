@@ -151,6 +151,7 @@ deploys = true
 [delivery]
 before = ["scripts/leak-scan.sh"]
 follow = "scripts/follow-build.sh"
+others = ["$DEV_PROJECT_ROOT/scripts/leak-scan.sh"]
 
 [[delivery.repos]]
 path = "../KestrelDeploy"
@@ -330,6 +331,13 @@ for the sibling repo at its `path`, which has no table of its own:
   The driver has a red commit built again by an empty commit that it pushes on top. So a push of one
   has to start a build, of all that the red one left undone, and a build that skipped its work over a
   red one is not "nothing to build".
+
+**`others`**, a list beside the table's own keys, is the checks before a push of a repo of the slice's that
+has no entry, held to what `before` is. An entry needs its clone, so a repo that no environment of the
+project declares, a `github:` Target or a sibling, can have none, and a project whose repos are public
+names its scan here. In a project with `before` checks and no `others` such a push goes out with none: the
+dry run, the log and the test phase's dispatch name it. An entry with no `before` says that its repo needs
+none.
 
 One `follow` anywhere in the table makes the driver deliver. It then pushes a repo that names none as
 well, and tells the test phase that nobody waited there. With no `follow` at all, the test phase's
