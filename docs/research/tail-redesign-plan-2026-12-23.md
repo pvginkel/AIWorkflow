@@ -4558,7 +4558,7 @@ parallel to other work? I think that would gain more."
   Read against the driver at `36f1eb7`.
 
   **The ride of a build is still owed.** #346 is still the last there is, at 10:00 on 2026-12-24. `live/ride-a-build.sh`
-  was started on `9211d0d0` at 09:49 and waits for two hours. It stays in `.pilot-xfer/tail-redesign/t9/p1-review/`,
+  was started on `e0171d7b` at 10:01 and waits for two hours. It stays in `.pilot-xfer/tail-redesign/t9/p1-review/`,
   with its README, for the next session.
 
 - [ ] **E1. The rehearsal's setup.** The branch's plugin installed in `kubecoder-dev`'s shared
