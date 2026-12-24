@@ -72,8 +72,8 @@ run's record.
 - `target_roots`: the repos the unfinished phases' `Target:` lines resolved to, replaced at every plan load.
   A phase that is done drops out, and its `landed` root stands for it.
 - `slice_starts`: per repo the driver took origin into after the slice's first phase had landed there, and
-  before any of the slice was on origin, the commit its work follows since. A red is measured against it in
-  place of the first landing's base.
+  before any of the slice was on origin, the commit its work follows since; and per repo whose base somebody
+  rewrote, where that commit is by now. A red is measured against it in place of the first landing's base.
 - `base_seen`: per repo that a phase targets and no other session shares, its base branch and the commit it
   stood at as the driver last looked, as each phase merges, for commits that no session reported.
 - `spec_unpushed`: there while the spec repo's branch holds commits that the driver could not push, or was
@@ -411,9 +411,10 @@ run's record.
 - `measurements`, one per gate-fix round (§ A measurement); and `mended`, what the gate's test-fixer
   committed, as the branch held it then, none of which ends a clearing note once the phase has merged.
 - `outside_commits`: the commits its code-writer rounds reported making anywhere but on its branch,
-  `{repo, sha}`, or as the verdict had it where the driver cannot read one, and those the driver found as
-  the phase merged that no session had reported, `unreported`. `outside_read` is the last round whose
-  verdict was read for them.
+  `{repo, sha}`, or as the verdict had it where the driver cannot read one; and as `unreported` those that
+  no session had reported, which the driver found as the phase merged, or once somebody had rewritten its
+  commits, in place of a `landed` that is gone. `outside_read` is the last round whose verdict was read for
+  them.
 - `set_aside`: what a resume set aside from a dead round's tree, each its `round`, `by` `test-fixer` where
   one left it, and the files as a `put_aside` row names them. The phase's next code-writer prompt names it,
   and it goes once that session returns.
@@ -906,9 +907,9 @@ the repo as the run left it.
 - **Another branch that is checked out** is somebody's own: the one the driver left checked out is again,
   and theirs stays as it is.
 - **A base that somebody rewrote** has the driver's record of the slice's commits follow, with a ruling for
-  it or without. Where the branch of a phase, a wrap-up or docs under way still holds a commit that they
-  took off that base, the run stops (`blocked`) until the branch is taken along: its merge would bring it
-  back.
+  it or without ([run-loop.md](run-loop.md) § Delivery, *Whose a commit is*). Where the branch of a phase,
+  a wrap-up or docs under way still holds a commit that they took off that base, the run stops (`blocked`)
+  until the branch is taken along: its merge would bring it back.
 - **After a driver that was killed nobody can tell** a session's half-done work from an edit. All of it is
   put aside, and the session that is taken up again is told where, since it knows its own.
 - **A phase's own branch** is looked at for an edit alone, and not after a kill: what a dead round left

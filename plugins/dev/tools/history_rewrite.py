@@ -15,14 +15,23 @@ and what the run's own rounds reported. Left as they were, the doc phase would
 be handed the diff of the old commits, with the very text that was taken out.
 So each of them follows the rewrite here (`follow`). A rewrite keeps a commit's
 author and author date, as a rebase, an amend and a cherry-pick do, and by those
-it is found again. A range whose ends are not found goes off the record, where
-every reader says that it has none: what was taken out is handed to nobody.
+it is found again.
+
+**Nothing of the slice's is off the record for it.** Commits that were squashed
+or given a new date are known by nothing, and a range that has origin's commits
+in it has no first and last. Then what the base has over the slice's start, that
+origin did not bring and no record has, is what they became, and it goes on the
+record that lost them (`_put_down`): a phase's as commits that no verdict names,
+which the review, the docs and the hold read as they read any. The old commits
+are handed to nobody.
 
 Everything here takes the `RunLoop` it works for as `loop`, and reaches the
 driver through its methods alone (loop_errors.py says why). Stdlib only.
 """
 
 from pathlib import Path
+
+import slice_commits
 
 
 def heads(loop) -> dict[str, str]:
@@ -79,81 +88,153 @@ def over_a_stop(loop, was: dict[str, str]) -> None:
 def follow(loop, was: dict[str, str]) -> None:
     """Every commit of the slice's on record that its base no longer holds,
     moved to the one that took its place, `was` where each base stood before
-    (`heads`). A shared repo is passed over: other sessions stand on its
-    commits, so nobody rewrites them there. A reported commit that git cannot
-    read stays as it is: a session named one that never was, and the diff files
-    say so. A phase's range whose commits are gone, cleared out of the clone with
-    what they carried, goes off the record as one that is not found."""
+    (`heads`), and what took the place of those that are not found put down in
+    their stead (`_put_down`). A shared repo is passed over: other sessions stand
+    on its commits, so nobody rewrites them there. A reported commit that git
+    cannot read stays as it is: a session named one that never was, or it was
+    cleared out of the clone with what it carried, and the diff files say so."""
     for root, base in loop._touched_roots():
         if loop._is_shared(root) or str(root) not in was:
             continue
-        start = loop._slice_start(root)
-        new = _Commits(loop, root, base, was[str(root)])
-        if start is not None and loop._work_is_in(base, start, root):
-            # a range that goes off the record moves the slice's start with it
+        start = _start(loop, root, base)
+        if start is not None:
+            # by itself: a range that goes off the record had it until now
             loop.state.setdefault("slice_starts", {})[str(root)] = start
+        new = _Commits(loop, root, base, was[str(root)])
+        lost = [(rec, key, gone) for rec, key in _lists(loop)
+                if (gone := _move_list(loop, rec, key, new))
+                and key != HANDED]
+        moved = []
         for pid, landed in loop._landed()[0]:
             if _same(landed["root"], root) and not new.holds(landed["head"]):
-                _move_range(loop, pid, landed, new)
-        for rec in _reported(loop):
-            if _same(rec["repo"], root) and new.reads(rec["sha"]) \
-                    and not new.holds(rec["sha"]):
-                now = new.became(rec["sha"])
-                loop.log(f"[rewrite] {rec['sha'][:12]} in {root.name} is "
-                         + (now[:12] if now else "in no commit any more"))
-                rec["sha"] = now
-    for rec in [*_rounds(loop), *loop.state["phases"].values(),
-                loop.state.get("review") or {}]:
-        for key in ("commits", "own_commits", "outside_commits"):
-            if isinstance(rec.get(key), list):
-                rec[key] = [entry for entry in rec[key] if not (
-                    isinstance(entry, dict) and "sha" in entry
-                    and entry["sha"] is None)]
+                olds = _in_range(loop, landed)
+                (moved if _move_range(loop, pid, landed, olds, new) else lost
+                 ).append((loop.state["phases"][pid], OUTSIDE, olds))
+        if start is not None and not new.holds(was[str(root)]):
+            _put_down(loop, root, base, start, moved, lost)
     loop._save_state()
+
+
+def _start(loop, root: Path, base: str) -> str | None:
+    """The commit before the slice in `root` as the rewrite left it: the one on
+    record where `base` has it, the one that took its place, for a base with
+    commits of before the slice that were on no origin, or else the last commit
+    that both histories have, which is origin's where git has dropped the old
+    one. None where the slice made nothing there."""
+    start = loop._slice_start(root)
+    if start is None or loop._work_is_in(base, start, root):
+        return start
+    since = loop.git("rev-list", base, f"^{start}", root=root,
+                     check=False).split()
+    return next(iter(slice_commits.same(loop, root, [start], since)), None) \
+        or next(filter(None, (loop.git("merge-base", ref, base, root=root,
+                                       check=False)
+                              for ref in (start, f"refs/remotes/origin/{base}"))),
+                None)
 
 
 def _same(one, other) -> bool:
     return Path(one).resolve() == Path(other).resolve()
 
 
-def _rounds(loop) -> list[dict]:
-    return [rec for rec in loop.state.get("base_dispatches") or []
-            if isinstance(rec, dict)]
+# What a phase made outside its Target, and what a slice review was handed, by
+# the names that their lists have in state.json. The rounds' are `commits`.
+OUTSIDE, HANDED = "outside_commits", "own_commits"
 
 
-def _reported(loop) -> list[dict]:
-    """The commits the run's own rounds reported, those its phases made
-    outside their Targets, and those of the first a slice
-    review was handed: each record with its `repo` and `sha`."""
-    held = [entry for rec in _rounds(loop)
-            for entry in rec.get("commits") or []]
-    held += [entry for ps in loop.state["phases"].values()
-             for entry in ps.get("outside_commits") or []]
-    held += (loop.state.get("review") or {}).get("own_commits") or []
-    return [entry for entry in held if isinstance(entry, dict)
-            and all(entry.get(key) and isinstance(entry[key], str)
-                    for key in ("repo", "sha"))]
+def _lists(loop) -> list[tuple[dict, str]]:
+    """Each record that names commits one by one, with the key it has them under:
+    those the run's own rounds reported, those of each run of the docs, what the
+    slice reviews were handed of them, and those its phases made outside their
+    Targets."""
+    docs = loop.state.get("doc_phase") or {}
+    held = [*((rec, "commits") for rec in
+              loop.state.get("base_dispatches") or ()),
+            *((run, "commits") for run in (*docs.get("earlier", ()), docs)),
+            (loop.state.get("review") or {}, HANDED),
+            *((ps, OUTSIDE) for ps in loop.state["phases"].values())]
+    return [(rec, key) for rec, key in held
+            if isinstance(rec, dict) and isinstance(rec.get(key), list)]
 
 
-def _move_range(loop, pid: str, landed: dict, new: "_Commits") -> None:
-    """A phase's landed range on the commits its first and its last became.
-    One that merged origin's commits is not looked for: its first may be
-    origin's."""
-    root = Path(landed["root"])
-    olds = loop.git("rev-list", "--reverse",
-                    f"{landed['base']}..{landed['head']}", root=root,
-                    check=False).split()
+def _move_list(loop, rec: dict, key: str, new: "_Commits") -> list[str]:
+    """The commits of one record's list moved to what they became, and one that
+    is in no commit any more taken off it. Returns those that were lost, one that
+    git cannot read among them."""
+    gone = []
+    for entry in list(rec[key]):
+        if not (isinstance(entry, dict) and all(
+                entry.get(part) and isinstance(entry[part], str)
+                for part in ("repo", "sha"))) \
+                or not _same(entry["repo"], new.root):
+            continue
+        sha = entry["sha"]
+        if not new.reads(sha):
+            gone.append(sha)
+        elif not new.holds(sha):
+            now = new.became(sha)
+            loop.log(f"[rewrite] {sha[:12]} in {new.root.name} is "
+                     + (now[:12] if now else "in no commit any more"))
+            if now:
+                entry["sha"] = now
+            else:
+                gone.append(sha)
+                rec[key] = [other for other in rec[key] if other is not entry]
+    return gone
+
+
+def _in_range(loop, landed: dict) -> list[str]:
+    """The commits of a phase's landed range, the oldest first, without what it
+    merged of origin's. None where git has dropped them."""
+    return loop.git(
+        "rev-list", "--reverse", landed["head"], f"^{landed['base']}",
+        *([f"^{landed['origin']}"] if landed.get("origin") else []),
+        root=Path(landed["root"]), check=False).split()
+
+
+def _move_range(loop, pid: str, landed: dict, olds: list[str],
+                new: "_Commits") -> bool:
+    """A phase's landed range, the commits `olds`, on what its first and its last
+    became, or off the record: whether it was moved. One that merged origin's
+    commits is not looked for: its first may be origin's."""
     first, last = ((new.became(olds[0]), new.became(olds[-1]))
                    if olds and not landed.get("origin") else (None, None))
-    if first and last:
-        landed.update(base=loop.git("rev-parse", f"{first}^", root=root),
+    if first and last and loop._work_is_in(last, first, new.root):
+        landed.update(base=loop.git("rev-parse", f"{first}^", root=new.root),
                       head=last)
         loop.log(f"[rewrite] P{pid} landed as {landed['base'][:12]}.."
-                 f"{last[:12]} in {root.name} now")
-        return
+                 f"{last[:12]} in {new.root.name} now")
+        return True
     del loop.state["phases"][pid]["landed"]
-    loop.log(f"[rewrite] P{pid}'s commits in {root.name} are not to be found "
-             "after the rewrite: its range is off the record")
+    loop.log(f"[rewrite] P{pid}'s commits in {new.root.name} are not to be "
+             "found after the rewrite: its range is off the record")
+    return False
+
+
+def _put_down(loop, root: Path, base: str, start: str,
+              moved: list[tuple[dict, str, list[str]]],
+              lost: list[tuple[dict, str, list[str]]]) -> None:
+    """What `base` has over the slice's `start` that no record has (`unnamed`),
+    on the record whose commit of old it is, or else on the last one that `lost`
+    any, a phase's before a round's: each a record, its key and its old commits,
+    as those are whose range was `moved`, which can have left a commit behind.
+    With nothing lost, what is there is a person's, and goes on record as the
+    next phase merges (`slice_commits.find`)."""
+    for sha in slice_commits.unnamed(loop, root, base, start) \
+            if moved or lost else ():
+        rec, key, _ = next(
+            (at for at in (*lost, *moved)
+             if slice_commits.same(loop, root, at[2], [sha])),
+            lost[-1] if lost else (None, None, None))
+        if rec is None:
+            continue
+        rec.setdefault(key, []).append({
+            "repo": str(root), "sha": sha,
+            **({"unreported": True} if key == OUTSIDE else {})})
+        whose = next((f"P{pid}'s" for pid, ps in loop.state["phases"].items()
+                      if ps is rec), "one of the run's own rounds'")
+        loop.log(f"[rewrite] {sha[:12]} in {root.name} is on no record: it goes "
+                 f"on {whose}, whose commits are not all to be found")
 
 
 class _Commits:

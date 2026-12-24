@@ -236,8 +236,9 @@ verbatim, **this phase's section whole**, earlier phases' done-record **summarie
 never the record's narrative nor the phase text, which is the distractor; a record without the
 list rides whole and the driver's log says so — later phases' headings and `Target:` lines, every
 acceptance criterion, and `git diff --stat` of what each earlier phase changed, over the phase's
-own landed range in its repo (`landed` in `state.json`, recorded at its ff-merge) — never the
-base branch since the slice began, which in parallel lanes carries the other lanes' merges.
+own landed range in its repo (`landed` in `state.json`, recorded at its ff-merge) and over each
+commit it made outside that — never the base branch since the slice began, which in parallel lanes
+carries the other lanes' merges.
 The writer reads that instead of the whole plan; the plan stays the file it edits and the file it
 opens for what the digest points at. The slice review reads the whole plan — a feature of the
 review, not a cost. Then:
@@ -900,8 +901,8 @@ resume's first work, ahead of a phase the operator added with it. What the resum
   message and its lines, moved by a rebase or not, the run stops (`blocked`), as it does over an id
   the review did not find. It is read before a `proceed` of the same review; the two together have
   the slice go on with what the first does not name. The driver's record of the slice's commits
-  follows a rewrite (`tools/history_rewrite.py`), so that the doc phase is not handed the old diff
-  with the text in it.
+  follows a rewrite (§ Delivery, *Whose a commit is*), so that nobody is handed the old diff with the
+  text in it.
 - **Stop the slice**: the run stays stopped.
 
 What the slice goes on with unresolved, the findings a later round left unfunded among it, stands in
@@ -1223,10 +1224,22 @@ its subject, which a rebase, a cherry-pick and an amend keep, against the run's 
 phases landed, what they committed outside their Targets and what its other sessions reported. As
 each phase merges the driver looks at what came into the base of every repo of the run that no other
 session shares. What is on no record there, and origin did not bring, goes on that phase's record as
-`unreported`: its writer left it out, or somebody made it by hand. **A repo that a phase committed
-in and none targets is one of the run's from then on**, with its place in the full test run, the
-gates and the pushes. Where nothing can push it, for want of an `origin` or since the commit is on
-no branch that is checked out, it is an action of the operator's in the close-out report.
+`unreported`: its writer left it out, or somebody made it by hand.
+
+**A base that somebody rewrote takes nothing of the slice's off the record**
+(`tools/history_rewrite.py`), whether or not a ruling says so. Each commit on record is moved to the
+one it is now, those of the docs among them, and a phase's range to where its first and its last are.
+A squash with new words or a new date leaves nothing to know a commit by, and a range that holds
+origin's commits is not looked for as one. What the base has then over the slice's start, that origin
+did not bring and no record has, goes on the record that lost its own: a phase's as `unreported`, of
+the phase whose old commit it is, else of the last that lost any. So the review, the docs, the digest,
+the migration check and the hold read it, and no old commit is handed to anybody. Whose work is in a
+commit that no verdict names nobody can say, so every phase's `Never print:` paths are held out of it.
+
+**A repo that a phase committed in and none targets is one of the run's from then on**, with its
+place in the full test run, the gates and the pushes. Where nothing can push it, for want of an
+`origin` or since the commit is on no branch that is checked out, it is an action of the operator's
+in the close-out report.
 
 **A push** is of the commit that was gated and checked, never of the branch: the project's `push`
 command, else `git push origin <commit>:refs/heads/<base>`. Whether it went out is read off origin,

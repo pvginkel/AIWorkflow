@@ -2104,7 +2104,8 @@ class OutsideCommit(NamedTuple):
     `Never print:` paths. `named` is where the phase named it: `ledger
     <file>`, its `Review:` file, or empty for its writer's verdict. `found` is
     one that nobody named, and that the driver found in the base as the phase
-    merged (slice_commits.py)."""
+    merged (slice_commits.py) or once its commits were rewritten
+    (history_rewrite.py): `held` is every phase's paths then."""
     key: Path
     repo: str
     phase: str
@@ -2118,9 +2119,10 @@ class OutsideCommit(NamedTuple):
     def label(self) -> str:
         """Its section's, in a diff file."""
         return f"P{self.phase}, " + (
-            self.named or ("a commit that came into the base by its merge and "
-                           "that NO VERDICT NAMES, its writer's or one made "
-                           "by hand" if self.found
+            self.named or ("a commit that came into the base by its merge, or "
+                           "as its commits were rewritten by hand, and that NO "
+                           "VERDICT NAMES, its writer's or one made by hand"
+                           if self.found
                            else "a commit outside its Target"))
 
     @property
@@ -10967,7 +10969,9 @@ class RunLoop:
         contributes nothing here — those are reported in the doc phase's
         rows, not the digest. An earlier record the digest could not
         summarise gets a log line, so a run whose writers wrote records
-        off-shape says so (`records_without_summary`)."""
+        off-shape says so (`records_without_summary`). A commit outside its
+        Target has a `--stat` too, and so has each one that stands for a range
+        a rewrite put off the record (`slice_commits.made`)."""
         try:
             plan_text = self.plan_path.read_text()
         except OSError:
@@ -10985,15 +10989,13 @@ class RunLoop:
         except (OSError, ValueError, AttributeError):
             criteria = []
         touched: list[tuple[str, str]] = []
-        for pid, landed in self._landed()[0]:
-            root = Path(landed["root"])
-            pathspec = self._bookkeeping_pathspec(root)
-            stat = self.git("diff", "--stat=100",
-                            f"{landed['base']}..{landed['head']}",
+        for at in slice_commits.made(self):
+            pathspec = self._bookkeeping_pathspec(at.root)
+            stat = self.git("diff", "--stat=100", f"{at.base}..{at.head}",
                             *(["--", *pathspec] if pathspec else []),
-                            root=root, check=False)
+                            root=at.root, check=False)
             if stat:
-                touched.append((f"P{pid} in {landed['root']}", stat))
+                touched.append((f"P{at.phase} in {at.root}", stat))
         return build_phase_digest(plan_text, phase_id, intent, criteria,
                                   touched)
 
@@ -13831,10 +13833,7 @@ class RunLoop:
         rows += held_rows + outside_rows + own_rows
         for pid in subject:
             if pid in unranged:
-                rows.append(
-                    f"- P{pid}: merged with no range on record (an earlier "
-                    "plugin version, or a resume past a crash at its merge) "
-                    "— its changes are not in the files above")
+                rows.append(self._unranged_row(pid))
             elif pid not in shown:
                 fix = self._fix_phase(pid) or {}
                 if fix.get("refuted"):
@@ -14578,8 +14577,15 @@ class RunLoop:
         subject = asked.get("subject") or ()
         outside = {at.root.resolve() for at in slice_commits.made(
             self, subject)}
-        landed = {Path(at["root"]).resolve() for pid, at in self._landed()[0]
-                  if pid in subject}
+        ranged, unranged = self._landed()
+        homes = [at["root"] for pid, at in ranged if pid in subject]
+        for pid in unranged:
+            # its range is off the record after a rewrite: its Target's
+            if pid in subject:
+                with contextlib.suppress(ValueError, Bailout):
+                    homes.append(self._resolve_target(str(
+                        self.state["phases"][pid].get("target"))).git_root)
+        landed = {Path(home).resolve() for home in homes}
         return [at for at in every if at.resolve() == root.resolve()
                 or at.resolve() in outside - landed] or every
 
@@ -17515,16 +17521,24 @@ class RunLoop:
                         "report")
             rows.append(row)
         for pid in (p for p in unranged if p in only):
-            rows.append(
-                f"- P{pid}: merged with no range on record (an earlier "
-                "plugin version, a resume past a crash at its merge, or its "
-                "commits rewritten by hand) — its changes are not in the "
-                "files above")
-            self.log(f"doc phase: P{pid} merged with no range on record — "
-                     "its changes are not in the diff files")
+            rows.append(self._unranged_row(pid))
+            self.log(f"doc phase: {rows[-1].removeprefix('- ')}")
         return rows + held_rows + unhandled + unreported
 
     # What the doc phase's diff files and a slice review's are made of alike.
+
+    def _unranged_row(self, pid: str) -> str:
+        """The dispatch row of merged phase `pid`, which has no landed range on
+        record. What a rewrite made of its commits is on record all the same,
+        its own or a later phase's (`history_rewrite.follow`)."""
+        return (f"- P{pid}: merged with no range on record (an earlier plugin "
+                "version, a resume past a crash at its merge, or its commits "
+                "rewritten by hand) — "
+                + ("what came into the base and no verdict names is in the "
+                   "files above, a section per commit, this phase's changes "
+                   "among it where they are there"
+                   if any(at.found for at in slice_commits.made(self)) else
+                   "its changes are not in the files above"))
 
     def _section_spec(self, repo: str, held: Sequence[str]) -> list[str]:
         """The pathspec a section over `repo` is diffed with: the workflow's
@@ -17626,6 +17640,10 @@ class RunLoop:
         commits: list[OutsideCommit] = []
         rows: list[str] = []
         seen: set[tuple[Path, str]] = set()
+        every = tuple(dict.fromkeys(
+            path for pid, ps in self.state["phases"].items()
+            if ps.get("status") == "merged" and pid in by_id
+            for path in by_id[pid].never_print or ()))
 
         def take(phase: Phase, named: str, resolved: tuple[str, str, str],
                  found: bool = False) -> None:
@@ -17637,7 +17655,9 @@ class RunLoop:
             if not self._in_landed(ranged, top, sha):
                 commits.append(OutsideCommit(
                     key, top, phase.id, named, parent, sha,
-                    tuple(phase.never_print or ()), found))
+                    # whose work is in one that nobody named, nobody can say
+                    every if found else tuple(phase.never_print or ()),
+                    found))
         for pid, ps in self.state["phases"].items():
             phase = by_id.get(pid)
             if ps.get("status") != "merged" or phase is None \

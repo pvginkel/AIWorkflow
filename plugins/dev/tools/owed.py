@@ -127,18 +127,17 @@ def fixed(loop, reported: list | None, root: Path, start: str) -> None:
 
 def _in_phases(loop) -> list[tuple[str, str, str]]:
     """What the test-fixers of the merged phases' own gates committed
-    (`mended`), each commit as its phase landed it, in the order they
+    (`mended`), each commit as its phase landed it, or as its record has it
+    where the range is off it (history_rewrite.py), in the order they
     landed."""
     out = []
-    for ps in (loop.state.get("phases") or {}).values():
-        made, at = ps.get("mended"), ps.get("landed")
-        if not made or not at:
-            continue
-        root = Path(at["root"])
-        landed = loop.git("rev-list", "--reverse", at["head"], f"^{at['base']}",
-                          root=root, check=False).split()
-        mended = slice_commits.same(loop, root, made, landed)
-        out += [(str(root), f"{sha}^", sha) for sha in landed if sha in mended]
+    for pid, ps in (loop.state.get("phases") or {}).items():
+        for at in slice_commits.made(loop, [pid]) if ps.get("mended") else ():
+            landed = loop.git("rev-list", "--reverse", at.head, f"^{at.base}",
+                              root=at.root, check=False).split()
+            mended = slice_commits.same(loop, at.root, ps["mended"], landed)
+            out += [(str(at.root), f"{sha}^", sha) for sha in landed
+                    if sha in mended]
     return out
 
 
