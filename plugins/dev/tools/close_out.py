@@ -42,12 +42,12 @@ the agents and the skills:
                beside the others.
   strike       strike one entry, with the reason and the commit; a second
                strike replaces the first, kept as a note. `--commit` is
-               refused where no repository of the slice's, nor one beside
-               them, has it (`_check_commit`).
+               refused where it names no hash, or one that no repository of
+               the slice's, nor one beside them, has (`_check_commit`).
   unstrike     put an entry back whose strike does not hold: it is live
                again, and the strike stays as a history note, with who took
                it off and what shows that it does not hold. Refused on one
-               the operator's ruling closed, and once the report is closed.
+               the operator's word closed, and once the report is closed.
   amend        correct a live entry: each field given replaces the entry's,
                or `--replace OLD NEW` one passage of a field, checked as
                `append` checks it. A history note says who amended it
@@ -1129,7 +1129,9 @@ def unstrike_entry(slice_dir: Path | str, eid: str, by: str, reason: str,
     that does not do what the reason says, say. The strike stays as a history
     note of `by`'s that opens with their `reason`. Refused where nothing
     struck it, where the operator's ruling or its execution did, and on a
-    closed report. Returns the entry's heading."""
+    closed report. A strike that the run-slice session wrote is the operator's
+    answer to a stop, `done` say, and it alone takes that off again. Returns
+    the entry's heading."""
     who, why, day = _collapse(by), _collapse(reason).rstrip("."), _date(date)
     if not who or not why:
         raise ReportError("unstrike needs --by and a --reason: what shows that the "
@@ -1139,10 +1141,12 @@ def unstrike_entry(slice_dir: Path | str, eid: str, by: str, reason: str,
         old = entry.get("strike")
         if not old:
             raise ReportError(f"{entry['id']} is not struck")
-        if store.get("closed") or _ruled(entry) or old.get("by") in (
+        answered = (_OPERATORS_BY_RE.match(old.get("by") or "")
+                    and not _OPERATORS_BY_RE.match(who))
+        if store.get("closed") or _ruled(entry) or answered or old.get("by") in (
                 RULED_BY, PILOT, PILOT_RULED_BY):
             raise ReportError(f"{entry['id']} was closed with the report or on the "
-                              "operator's ruling, which stands")
+                              "operator's word, which stands")
         entry["strike"] = None
         entry["notes"].append({"by": who, "date": day, "history": "strike",
                                "text": [f"strike taken off: {why} — was: "
@@ -1743,7 +1747,8 @@ def wrap_up_dropped(slice_dir: Path | str, ids: list[str], left: dict, reason: s
     the entry in a commit, that the commit stays on `branch`, unmerged. An
     entry it left `unsettled` stays so: what it read is about the slice's
     commits, which stand, and not about its own. For the same reason what has
-    an entry owed stays on it (take_back.py), and the text says so. What it
+    an entry owed stays on it (take_back.py), and the text says so; one of its
+    own that is owed stands without what had settled it. What it
     had `cleared` an entry for is on the note too, and clears nothing: that
     may rest on its own commits, which the hold looks at (owed.py).
     The run loop's, after it takes the store back. The note is a history
@@ -1764,8 +1769,9 @@ def wrap_up_dropped(slice_dir: Path | str, ids: list[str], left: dict, reason: s
             entry = by_id.get(eid)
             if entry is None or eid not in after:
                 continue
-            stay = [note for note in entry["notes"] if _WRAP_UP_BY_RE.match(note["by"])
-                    and not _WRAP_UP_BY_RE.match(entry.get("by") or "")]
+            its_own = _WRAP_UP_BY_RE.match(entry.get("by") or "")
+            stay = [note for note in entry["notes"]
+                    if _WRAP_UP_BY_RE.match(note["by"]) and not its_own]
             did, words, committed = _wrap_up_did(
                 {**entry, "notes": [n for n in entry["notes"] if n not in stay]},
                 after[eid])
@@ -1777,9 +1783,11 @@ def wrap_up_dropped(slice_dir: Path | str, ids: list[str], left: dict, reason: s
                         else "The entry")
                 but = (", but for what has it owed before the slice goes out: that is about "
                        "the slice's own commits, which stand" if stay else "")
-                text = [f"The wrap-up reached this entry and {_join(did)}, and was left "
-                        f"out of the landing: {reason} {kept} is back as it stood "
-                        f"before the wrap-up{but}."]
+                stands = ("stands without that" if its_own else
+                          f"is back as it stood before the wrap-up{but}")
+                text = [f"The wrap-up {'entered' if its_own else 'reached'} this entry "
+                        f"and {_join(did)}, and was left out of the landing: {reason} "
+                        f"{kept} {stands}."]
                 for lines in words:
                     text += ["", f"In its words: {lines[0]}", *lines[1:]]
             else:
@@ -3419,6 +3427,10 @@ def report_section(key: str) -> str:
 # that the push carries it.
 _CRITERION_RE = re.compile(r"\bV(\d+)\b")
 
+# What a relabel changes, its kind among it, that can have an entry owed
+# (`_push_reasons`). A due date is no label, and an amendment gives it.
+OWED_ON = frozenset({"kind", "area", "repo"})
+
 
 def _standing(entry: dict, before: str, key: str) -> dict | None:
     """The last note that settled the entry one way or the other for
@@ -3493,15 +3505,15 @@ def _owing(slice_dir: Path | str, before: str) -> Callable[[dict], list[str]]:
 Touched = Callable[[dict, dict], bool]
 
 
-def _owed(slice_dir: Path | str, before: str,
-          touched: Touched | None) -> list[tuple[dict, list[str]]]:
+def _owed(slice_dir: Path | str, before: str, touched: Touched | None,
+          entries: list[dict] | None = None) -> list[tuple[dict, list[str]]]:
     """(entry, the reasons) for every live entry owed before `before`
     (`_owing`), in id order, but one a standing note clears — unless
     `touched(entry, note)` is given and says the code moved under that note.
-    Reads the store, never writes it."""
+    Reads the store, never writes it, or takes `entries` in its place."""
     reasons_of = _owing(slice_dir, before)
     out = []
-    for entry in _read_store(slice_dir)["entries"]:
+    for entry in _read_store(slice_dir)["entries"] if entries is None else entries:
         reasons = [] if entry.get("strike") else reasons_of(entry)
         if not reasons:
             continue
@@ -3524,6 +3536,13 @@ def owed_before_test(slice_dir: Path | str, touched: Touched | None = None
     the entries that say a criterion is worded wrong, and the actions, its
     preconditions (`_test_reasons`, `_owed`)."""
     return _owed(slice_dir, "test", touched)
+
+
+def owed_of(slice_dir: Path | str, entries: list[dict]) -> set[str]:
+    """The ids of those of `entries`, whatever the store holds, that are owed
+    before the push or before the test phase."""
+    return {entry["id"] for before in CLEARABLE
+            for entry, _ in _owed(slice_dir, before, None, entries)}
 
 
 def operators_word(note: dict) -> bool:
@@ -3562,7 +3581,13 @@ def names_file(entry: dict, path: str, repo: str) -> bool:
     why they hold nothing up, and its restatement and its proposal those that
     a later fix would touch."""
     parts = [part for part in path.split("/") if part not in ("", ".")]
-    if not parts:
+    texts = [entry.get("headline"), *(entry.get("body") or []),
+             entry.get("consequence"), _provenance(entry)]
+    if not _WRAP_UP_BY_RE.match(entry.get("proposal_by") or ""):
+        texts.append(entry.get("proposal"))
+    # Its own name is in every spelling, and few of a repository's paths have it.
+    texts = [text for text in texts if text and parts and parts[-1] in text]
+    if not texts:
         return False
     tails = ["/".join(parts[i:]) for i in range(len(parts))]
     # Whole names only: `foo.py` is not in `barfoo.py`, `other/foo.py`,
@@ -3571,11 +3596,7 @@ def names_file(entry: dict, path: str, repo: str) -> bool:
                if "/" in tail or re.search(r"\.\w|[A-Z]", tail)]
     spelled.append(rf"(?<![\w.-]){re.escape(repo)}/{re.escape(tails[0])}")
     pattern = re.compile(rf"(?:{'|'.join(spelled)})(?![\w/]|[.-]\w)")
-    texts = [entry.get("headline"), *(entry.get("body") or []),
-             entry.get("consequence"), _provenance(entry)]
-    if not _WRAP_UP_BY_RE.match(entry.get("proposal_by") or ""):
-        texts.append(entry.get("proposal"))
-    return any(pattern.search(text) for text in texts if text)
+    return any(pattern.search(text) for text in texts)
 
 
 # -- worklist ----------------------------------------------------------------
@@ -5357,13 +5378,15 @@ def _check_repos(slice_dir: Path | str, check: str | None) -> list[str]:
 
 
 def _check_commit(slice_dir: Path | str, commit: str | None) -> None:
-    """Refuse a `strike --commit` that no repository has: it would close an
-    entry on work nobody did. The repositories are those of the run
+    """Refuse a `strike --commit` that no repository has, or that names no
+    commit by its hash: it would close an entry on work nobody can look up.
+    Each hash in it counts, since a fix can be two commits and stand beside its
+    repository's name. The repositories are those of the run
     (state.json's `bases`), the spec repo, and every checkout beside one of
     them, since a slice elsewhere may have resolved the entry; without a run
     nothing says where to look. A commit a rebase has rewritten since passes,
-    its object being there still, and so does one not written as a hash."""
-    if not re.fullmatch(r"[0-9a-fA-F]{7,40}", _collapse(commit)):
+    its object being there still."""
+    if not _collapse(commit):
         return
     try:
         bases = json.loads((Path(slice_dir) / "state.json").read_text())["bases"]
@@ -5374,12 +5397,17 @@ def _check_commit(slice_dir: Path | str, commit: str | None) -> None:
         return
     beside = [folder for where in dict.fromkeys(root.parent for root in mine)
               for folder in sorted(where.iterdir()) if (folder / ".git").exists()]
-    if not any(_git_check(root, "cat-file", "-e", f"{commit}^{{commit}}").returncode == 0
-               for root in dict.fromkeys([*mine, slice_dir, *beside])):
+    named = re.findall(r"(?<!\w)[0-9a-fA-F]{7,40}(?!\w)", commit)
+    lost = [sha for sha in named if not any(
+        _git_check(root, "cat-file", "-e", f"{sha}^{{commit}}").returncode == 0
+        for root in dict.fromkeys([*mine, slice_dir, *beside]))]
+    if lost or not named:
         raise ReportError(
-            f"--commit {commit}: no commit of {_join([root.name for root in mine])} or of a "
-            "repository beside them — name the one that resolved the entry as `git log` has "
-            "it, or strike without --commit where no commit did")
+            f"--commit {_join(lost) if lost else commit}: "
+            + (f"no commit of {_join([root.name for root in mine])} or of a repository "
+               "beside them" if lost else "no commit's hash, of seven characters or more")
+            + " — name the one that resolved the entry as `git log` has it, or strike "
+              "without --commit where no commit did")
 
 
 def _stdin_or(value: str) -> str:

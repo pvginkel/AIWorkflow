@@ -9,9 +9,10 @@ another. So neither file goes back whole to where it stood before the session.
 
 In the store the signature says whose a write is: the wrap-up signs `--by
 wrap-up`, and whatever is signed otherwise, or by nobody, stays. So does one
-thing it signed itself, where its landing is left out: what has an entry owed
-before the slice goes out. That is about the slice's commits, which stand, and
-the hold reads it (owed.py).
+thing it signed itself: what has an entry owed before the slice goes out. That
+is about the slice's commits, which stand, and the hold reads it (owed.py). The
+fix behind a strike of its own does not stand, nor what a clearing note may
+rest on. So an entry that is owed without the two comes back live.
 verification.json carries no signature, so the driver keeps what the session
 left of the criteria (`left`), and one that says something else since was
 changed by hand.
@@ -23,14 +24,17 @@ changed by hand.
 import copy
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
 from close_out import (
     _WRAP_UP_BY_RE,
     CARRIES,
+    CLEARABLE,
     DROPPED,
     LABELS,
+    OWED_ON,
     REQUIRED,
     VERIFICATION_NAME,
     ReportError,
@@ -41,9 +45,9 @@ from close_out import (
     _save,
     _verification_doc,
     _write_atomic,
-    owed_before_push,
-    owed_before_test,
+    owed_of,
     spend_ids,
+    standing_unsettled,
     store_path,
 )
 from run_prompts import WRAP_UP_LEFT_OUT_HEADLINE
@@ -98,8 +102,18 @@ def _changed_with(note: dict) -> list[str | tuple[str, str]]:
 def _has_it_owed(note: dict) -> bool:
     """Whether the note changed one of the facts an entry is owed on before
     the push or the test phase (`close_out._push_reasons`, `_test_reasons`)."""
-    return bool({"kind", "area", "repo"} & _labels_of(note).keys()
+    return bool(OWED_ON & _labels_of(note).keys()
                 or "due" in _changed_with(note))
+
+
+def _marks(entry: dict) -> list[dict]:
+    """The notes that leave the entry unsettled (`note --unsettled`), those
+    that are the last word on it. The run loop's, that the wrap-up was left
+    out, carries such a mark on and is none."""
+    written = {"notes": [note for note in entry["notes"]
+                         if note.get("history") != DROPPED]}
+    return [note for before in CLEARABLE
+            if (note := standing_unsettled(written, before))]
 
 
 def _labels_back(was: dict, now: dict, last: dict) -> tuple:
@@ -126,10 +140,11 @@ def _entry(was: dict, now: dict, owed: bool = False) -> dict:
     """An entry the store held already, `now`, less what the wrap-up wrote on
     it: each field it was the last to write as it `was`, and none of its
     notes. Given `owed`, the relabel or the amendment that has the entry owed
-    stays, whole."""
+    stays, whole, and its mark that leaves the entry unsettled."""
     held, notes = was["notes"], now["notes"]
-    gained = notes[len(held):]
-    goes = [_ours_note(note) and not (owed and _has_it_owed(note))
+    gained, marks = notes[len(held):], _marks(now)
+    goes = [_ours_note(note) and not (owed and (
+        _has_it_owed(note) or any(note is mark for mark in marks)))
             for note in gained]
     last: dict = {key: _ours((now.get(key) or {}).get("by")) for key in _SIGNED
                   if now.get(key) != was.get(key)}
@@ -155,6 +170,21 @@ def _entry(was: dict, now: dict, owed: bool = False) -> dict:
     return back
 
 
+def _unsettled(entry: dict) -> dict:
+    """An entry appended since, less what the wrap-up settled it with: its
+    strike and its clearing notes, and what the run loop wrote of a leave-out
+    that a stop cut short."""
+    marks, back = _marks(entry), copy.deepcopy(entry)
+    if _ours((entry.get("strike") or {}).get("by")):
+        back["strike"] = None
+    back["notes"] = [copy.deepcopy(note) for note in entry["notes"]
+                     if note.get("history") != DROPPED and not (
+                         _ours(note.get("by")) and (
+                             note.get("clears") or (note.get("unsettled") and
+                             not any(note is mark for mark in marks))))]
+    return back
+
+
 def _others_on(entry: dict) -> bool:
     """Whether anyone but the wrap-up wrote on an entry it appended."""
     strike = entry.get("strike")
@@ -171,42 +201,46 @@ def _of_the_stage(entry: dict) -> bool:
                     WRAP_UP_LEFT_OUT_HEADLINE.partition("{")[0])))
 
 
-def store(before: dict, now: dict, owed: set | frozenset = frozenset()) -> dict:
+def store(before: dict, now: dict,
+          owed: Callable[[list[dict]], set[str]] = lambda entries: set()
+          ) -> dict:
     """The store `now` less what the wrap-up wrote in it since `before`: every
     entry it had as `_entry` takes it back, one appended since kept unless the
     wrap-up appended it and nobody else wrote on it, one no longer there not
-    brought back. An entry in `owed` keeps what has it owed, and one of those
-    that the wrap-up appended stays whole. The ids of the entries that go are
-    spent: a stopped run's report has shown them."""
+    brought back. `owed` picks the ids of what is owed before the slice goes
+    out. Each entry that is, once the wrap-up's strike and its clearing notes
+    are off it, comes back so: with what has it owed, live, whoever appended
+    it. The ids of the entries that go are spent: a stopped run's report has
+    shown them."""
     stood = {entry["id"]: entry for entry in before["entries"]}
+    live = {entry["id"]: _entry(stood[entry["id"]], entry, True)
+            if entry["id"] in stood else _unsettled(entry)
+            for entry in now["entries"]}
+    due = owed(list(live.values()))
     entries, gone = [], []
     for entry in now["entries"]:
         eid = entry["id"]
-        if eid in stood:
-            entries.append(_entry(stood[eid], entry, eid in owed))
-        elif eid in owed or not _of_the_stage(entry) or _others_on(entry):
+        if eid in due:
+            entries.append(live[eid])
+        elif eid in stood:
+            entries.append(_entry(stood[eid], entry))
+        elif not _of_the_stage(entry) or _others_on(entry):
             entries.append(copy.deepcopy(entry))
         else:
             gone.append(eid)
     return spend_ids({**now, "entries": entries}, gone)
 
 
-def take_store(slice_dir: Path | str, before: dict,
-               left_out: bool = False) -> list[str]:
+def take_store(slice_dir: Path | str, before: dict) -> list[str]:
     """The slice's store less what the wrap-up wrote in it since `before`
-    (`store`), written. Returns the entries on which something others wrote
-    since stays. `left_out`, the wrap-up is over and none of it lands: an
-    entry still owed before the push or the test phase as it left it, neither
-    struck nor cleared, stays owed, since no other session reads the slice's
-    commits for that. A store that no longer reads tells nothing apart, and is
-    `before` again."""
+    (`store`), written. Returns the entries that stand otherwise than they did
+    then. What it found to be owed before the push or the test phase stays,
+    since no other session reads the slice's commits for that. A store that no
+    longer reads tells nothing apart, and is `before` again."""
     with _locked(slice_dir):
         try:
             now = _load(slice_dir)
-            back = store(before, now, {
-                entry["id"] for entry, _ in (*owed_before_push(slice_dir),
-                                             *owed_before_test(slice_dir))
-            } if left_out else frozenset())
+            back = store(before, now, lambda entries: owed_of(slice_dir, entries))
         except ReportError:
             back = spend_ids(dict(before), _ID_IN_TEXT_RE.findall(
                 store_path(slice_dir).read_text(errors="replace")

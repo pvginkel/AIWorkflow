@@ -24,6 +24,7 @@ is routed by, `run`, `commits` and `results`. Stdlib only.
 
 from pathlib import Path
 
+import project_command
 from close_out import ReportError, find_by_headline
 from loop_errors import Bailout
 from run_prompts import (
@@ -447,7 +448,7 @@ def report_noted(loop, n: int, row: dict, where: str) -> str | None:
     return loop._report(
         "defect", headline, "\n\n".join(body),
         consequence="a build of this repo can go red on it again, and one that "
-                    "does deploys nothing." if build else
+                    "does holds up the slice that pushed it." if build else
                     "this suite can go red in any run, a phase's gate, a full "
                     "test run or CI, until its tests are fixed."
                     + (" This slice went on past it."
@@ -637,11 +638,34 @@ def phases_said(ids: list[str]) -> str:
 
 # -- the operator's question -------------------------------------------------
 
+def build_said(row: dict) -> str:
+    """The end of what the project's command that followed a red build printed,
+    `row` a red of that build: what the stage came to it alone can say, and a
+    question on the red holds nothing against it."""
+    return ("The end of what the command that followed the build printed:\n\n"
+            + project_command.tail(row["log"]))
+
+
 def goes_on(row: dict, full: bool) -> str:
     """What the slice goes on to over a red the operator accepts, by where it
     was met: the full test run, the build, or the gate before the push."""
     return ("its review and its push" if full else
             "its acceptance" if "build" in row else "its push")
+
+
+def _reach(row: dict, ruled: str) -> str:
+    """What `Go on` accepts beside the red it is asked about: the ruling is on
+    the suite, `ruled` as it names that, and holds to the run's end."""
+    if row["verb"] != "test":
+        return (f"This accepts any red `{row['verb']}` of {suite(row)} for the "
+                "rest of the run.")
+    tests = f"any red test of {suite(row)}"
+    if row["component"]:
+        return (f"This accepts {tests} for the rest of the run, one in a later "
+                "build too.")
+    return ("The build named no test that is red here, so this accepts "
+            + tests + ("'s `root`" if ruled == "root" else "")
+            + " for the rest of the run.")
 
 
 def ask(loop, sweep: dict, rows: list[dict]) -> None:
@@ -684,6 +708,7 @@ def ask(loop, sweep: dict, rows: list[dict]) -> None:
                 "on sends the slice out with this command red.",
                 "What the phase did is its done-record in the attached "
                 "`plan.md`." if ids else "",
+                build_said(row) if "build" in row else "",
                 f"What was measured: {measured}" if measured else "",
                 fixer_said(rec, n) if rec else "",
                 f"What the runs left, in the environment, {run_said(n)}:"
@@ -697,12 +722,8 @@ def ask(loop, sweep: dict, rows: list[dict]) -> None:
                          + " Red after that asks you again."},
                 {"label": "Go on",
                  "line": "The red stands, accepted on your word, and the "
-                         f"slice goes on to {goes_on(row, full)} with it."
-                         + (" The build named no test that is red here, so "
-                            f"this accepts any red test of {suite(row)}"
-                            + ("'s `root`" if ruled == "root" else "")
-                            + " for the rest of the run."
-                            if not row["component"] else "")},
+                         f"slice goes on to {goes_on(row, full)} with it. "
+                         + _reach(row, ruled)},
                 {"label": "Stop the slice",
                  "line": "The run stays stopped here."}],
             "recommend": "Go on" if older else

@@ -16,12 +16,16 @@ check then cannot run, so the stop on it offers `Retire it`, which the driver
 reads in the stop's document itself and takes from a person alone. And whoever
 changed the table, the operator is told in the close-out report once it is out.
 
+The rest of the table is as the driver read it at its start, but for a project's
+first one, which the run takes up as it comes (`take_first`).
+
 What the driver goes by is on record in state.json's `delivery`, and the fixes
 pass has a `table_at` of its own in `fixes`. Everything here takes the
 `RunLoop` it works for as `loop`, and reaches the driver through its methods
 alone (loop_errors.py says why). Stdlib only.
 """
 
+from dataclasses import replace
 from pathlib import Path
 
 import asks
@@ -65,6 +69,41 @@ def _tree(loop) -> project_config.ProjectConfig:
         return project_config.load(loop.repo_root)
     except ConfigError:
         return loop.cfg
+
+
+# What a table's commands rest on elsewhere in the file, which the run has from
+# the driver's start: a delivery takes origin in first and pushes under the
+# lease, and with no `follow` a project with a test phase is delivered by its
+# session.
+RESTS_ON = {"take_origin": "`take_origin`", "devlock_lease": "`lease`",
+            "test_phase": "`[test_phase] enabled`"}
+
+
+def take_first(loop) -> str | None:
+    """The project's first `[delivery]` table: one that the file has gained
+    since the driver started, mostly by what the run took in of origin, is the
+    run's from here on, as it would be a resume's. Why it is not gone by, where
+    what it rests on (`RESTS_ON`) is not as the driver started with it, and None
+    where there is nothing to say. A table that was there at the start stays as
+    it was read then."""
+    def named(cfg) -> bool:
+        return bool(cfg.delivery or cfg.delivery_others)
+
+    now = _tree(loop)
+    if named(loop.cfg) or not named(now):
+        return None
+    other = [said for key, said in RESTS_ON.items()
+             if getattr(now, key) != getattr(loop.cfg, key)]
+    if other:
+        return (f"`{CONFIG_NAME}` gained its `[delivery]` table after this "
+                f"driver started, and its {_join(other)} "
+                f"{'is' if len(other) == 1 else 'are'} not what the driver "
+                "started with: the table holds from the driver's next start on")
+    loop._cfg = replace(loop.cfg, delivery=now.delivery,
+                        delivery_others=now.delivery_others)
+    loop.log(f"[delivery] `{CONFIG_NAME}` gained its `[delivery]` table since "
+             "this driver started: the run goes by it from here on")
+    return None
 
 
 def _parsed(loop, sha: str) -> Checks:
@@ -190,9 +229,11 @@ def before(loop, root: Path) -> list[str]:
          *_tree(loop).delivery_for(root).before]))
 
 
-def unread(loop, root: Path) -> bool:
-    """Whether a push of `root` goes out with no check of the project's."""
-    return _tree(loop).unchecked(root) and not before(loop, root)
+def unread(loop, root: Path) -> str | None:
+    """Why a push of `root` goes out with no check of the project's, None where
+    one reads it."""
+    why = _tree(loop).unchecked(root)
+    return why if why and not before(loop, root) else None
 
 
 # -- the stop on a check that the file no longer names --------------------------

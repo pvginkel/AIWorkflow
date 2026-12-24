@@ -267,7 +267,7 @@ class FakeGit:
             return self.stats.get(rng, self.stat)
         if args[0] == "diff":
             return self.diffs.pop(0) if self.diffs else self.diff
-        if args[:2] == ("rev-list", "--reverse"):
+        if args[0] == "rev-list" and "--count" not in args:
             return ""       # no commit there; a modelled repo lists its own
         if args[0] == "rev-list":
             if args[-1].startswith("origin/"):
@@ -2022,8 +2022,8 @@ def test_a_commit_outside_the_target_outlives_the_round_that_made_it():
         assert ps["outside_commits"] == [
             named(specs, sh(specs, "log", "-1", "--format=%H", "--",
                             "golden/card.md"))]
-        ps["landed"] = {"root": str(r.repo_root), "base": "HEAD",
-                        "head": "HEAD"}
+        ps.update(status="merged", landed={
+            "root": str(r.repo_root), "base": "HEAD", "head": "HEAD"})
         r.state["phases"]["1"] = ps
         assert not r._landed_empty("1") and r._ledger_gained("1", ps)
         del ps["outside_commits"]
@@ -21375,9 +21375,9 @@ def test_a_kill_around_the_docs_merge_keeps_their_commits_on_record():
 def test_a_phase_with_commits_in_its_ledger_alone_has_the_docs_run_again():
     """P3 lands nothing in its Target, and its `Review:` file gains a line
     for a commit in the sibling: the run after it holds that commit. So does
-    a line naming two, which the driver cannot tell apart and the dispatch
-    names. P4 landed nothing and added no line: no run is owed it, and none
-    is handed it."""
+    a line naming two, which the driver cannot tell apart and found in the
+    sibling's base itself. P4 landed nothing and added no line: no run is owed
+    it, and none is handed it."""
     for twice in (False, True):
         with tempfile.TemporaryDirectory() as tmp, plain_git():
             slice_dir, repo, sib, specs = tail_world(tmp)
@@ -21420,9 +21420,8 @@ def test_a_phase_with_commits_in_its_ledger_alone_has_the_docs_run_again():
             second = [p for role, p in r.prompts if role == "doc-writer"][1]
             path = slice_dir / "doc_phase" / "r2" / "Sibling.diff"
             if twice:
-                assert not path.exists()
-                assert (f"- P3: {ledger} names more than one commit for "
-                        f"{sib} on one line") in second
+                assert path.read_text().count("NO VERDICT NAMES") == 2
+                assert "names more than one commit" not in second
             else:
                 assert path.read_text().startswith(
                     f"{sib} — P3, ledger {ledger}: git diff ")
@@ -26840,13 +26839,14 @@ def test_dry_run_names_a_repo_whose_push_no_check_reads():
         slice_dir, _ = make_slice(tmp, repo=False)
         loop = RunLoop(slice_dir, resume=False)
         loop.repo_root = root
-        for unread, said in (([root], True), ([], False)):
+        for unread in ({root: "`[delivery]` has no entry for it"}, {}):
             out = io.StringIO()
             with contextlib.redirect_stdout(out), patched(
                     run_loop.delivery, unread=lambda *a, u=unread: u):
                 run_loop.cmd_dry_run(loop)
             assert (f"  unchecked  root={root}  `[delivery]` has no entry for "
-                    "it" in out.getvalue()) is said
+                    "it: its push goes out with no check read"
+                    in out.getvalue()) is bool(unread)
 
 
 def test_dry_run_prints_a_proceed_ruling_and_refuses_a_merge_ruling():

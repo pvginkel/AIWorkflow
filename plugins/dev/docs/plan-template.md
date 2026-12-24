@@ -123,8 +123,11 @@ The mechanical rules the parser holds every author to:
   **`- by hand — <why>`** has the test phase's session deliver the slice, by the project's procedure
   doc, in place of the driver: a stage's first deploy, or pushes that interleave with something only a
   session can do. It needs the test phase on. It may stand beside an order, which the session then
-  follows. A bullet the parser cannot read is a structure error, as with holds, and so is a section of
-  prose alone.
+  follows.
+  The driver reads the rows alone, under a heading that may say more behind `Push order`. **What it would
+  read as another order than was written is a structure error**, as with holds: a bullet it cannot read, a
+  row under another row, `by hand` said in prose or of one repo with no such row, a comment left open, and
+  a section of prose alone.
 - **`## Driver rulings` bends a fixed rule of the driver.** Each bullet has a fixed kind, then a
   target written as in `Target:`, with em-dash-separated fields: `- gate <target> —
   <substitute> — <why>` waives the driver's test gate for that target (`none` for no

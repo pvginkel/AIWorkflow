@@ -8,6 +8,8 @@ Run: `python3 ${CLAUDE_PLUGIN_ROOT}/tools/test_let_out.py` or via pytest.
 """
 
 import ast
+import contextlib
+import subprocess
 import sys
 from pathlib import Path
 
@@ -23,19 +25,39 @@ from loop_errors import Bailout  # noqa: E402
 
 
 def enter(x, headline="A race", body="In `src/app.py`.", by="code-reviewer R1",
-          kind="defect", area="sensitive", **kw):
+          kind="defect", area="sensitive", repo="App", **kw):
     return close_out.append_entry(
         x.slice_dir, kind, headline, body, consequence="two writers lose one",
         provenance="read — code-reviewer", by=by, proposal="Take the lock.",
         labels={"trigger": "rare-condition", "impact": "broken",
                 "signal": "silent", "fix": "design", "area": area,
-                "repo": "App"}, **kw)
+                "repo": repo}, **kw)
 
 
-def changes(root, path="src/app.py", text="changed = 'by the finding'\n"):
+def changes(root, path="src/app.py", text="changed = 'by the finding'\n",
+            subject=None):
+    (root / path).parent.mkdir(exist_ok=True)
     (root / path).write_text(text)
     t.sh(root, "add", "-A")
-    t.sh(root, "commit", "-qm", f"touch {path}")
+    t.sh(root, "commit", "-qm", subject or f"touch {path}")
+
+
+def phase_in_deploy(x, path="src/app.py", text="changed = 'by P2'\n"):
+    """P2 of the slice, run and merged before its delivery: its commit in
+    Deploy."""
+    t.append_phase("2", "Deploy's part", "../Deploy")(x.r)
+    x.merges("2")
+    was = x.head(x.deploy)
+    changes(x.deploy, path, text)
+    state, now = x.r.state, x.head(x.deploy)
+    state["phases"]["2"].update(target="../Deploy", landed={
+        "root": str(x.deploy), "base": was, "head": now})
+    state["known_phases"].append("2")
+    state["gate_sweep"]["commits"][str(x.deploy)] = now
+    state["review"] = {"runs": 1, "cycle": 1, "round": 0,
+                       "reviewed": ["1", "2"], "fix_phases": {},
+                       "unfunded": [], "question": None}
+    x.r._save_state()
 
 
 def cleared(x, *eids):
@@ -46,6 +68,12 @@ def cleared(x, *eids):
     x.r.state["wrap_up"] = {"outcome": "landed", "store": "s",
                             "entries": list(eids)}
     d.quiet(lambda: owed.stamp(x.r))
+
+
+def finds(*effects):
+    """A test round that found something: the session's step."""
+    return ("test-agent", {"outcome": "findings", "summary": "one gap"},
+            lambda loop: [effect(loop) for effect in effects])
 
 
 def asked(x):
@@ -73,6 +101,103 @@ def test_what_a_push_took_out_is_not_asked_about_before_the_next():
         close_out.amend_entry(x.slice_dir, eid, amended_by="code-reviewer R2",
                               note="another one", body="In `src/app.py`, twice.")
         assert asked(x) == [eid]
+
+
+def test_a_push_lets_out_no_entry_about_a_repo_that_is_still_to_go_out():
+    """App is out and its rollout failed. The finding's phase then writes the
+    live password into the file of Deploy's that a cleared entry names, and it
+    went out with no question (review of the driver's fixes, blocking 8)."""
+    said = "`chart/values.yaml` sets the password by hand."
+    with d.door() as x:
+        phase_in_deploy(x, "chart/values.yaml", "password: placeholder\n")
+        eid = enter(x, body=said, repo="Deploy")
+        cleared(x, eid)
+        assert x.runs(
+            [finds(t.append_phase("3", "The password", "../Deploy")),
+             (*t.V["exec_done"], lambda loop: changes(
+                 x.deploy, "chart/values.yaml", "password: the-live-one\n")),
+             t.V["review_signoff"]], commands={d.FOLLOW: [2]}) == 4
+        assert x.out(x.app) and not x.out(x.deploy)
+        [stop] = x.r.state["bailouts"]
+        assert stop["reason"] == "owed_hold" and eid in stop["details"]
+        assert "let_out" not in x.r.state
+
+
+def test_what_an_entry_can_be_about_is_what_its_label_and_its_files_say():
+    """All that was to go out, where they say nothing. App is pushed over a
+    stop, and Deploy is not."""
+    for repo, body, waits in (
+            ("App", "The token is printed.", False),
+            ("App", "In `only/there.py`.", True),
+            ("App", "In `Deploy/src/slice.py`.", True),
+            ("Deploy", "In `src/app.py`.", True),
+            ("Elsewhere", "In `src/app.py`.", False),
+            ("Elsewhere", "The token is printed.", True),
+            ("none", "In `src/app.py`.", False),
+            ("none", "The token is printed.", True)):
+        with d.door() as x:
+            changes(x.app)
+            phase_in_deploy(x, "only/there.py")
+            eid = enter(x, body=body, repo=repo, due="push")
+            cleared(x, eid)
+            d.quiet(x.r._owed_hold)
+            t.sh(x.app, "push", "-q", "origin", "main")
+            d.quiet(x.r._owed_hold)
+            assert (x.r.state.get("let_out") == {eid: 1}) is not waits, (
+                repo, body)
+            t.sh(x.deploy, "push", "-q", "origin", "main")
+            d.quiet(x.r._owed_hold)
+            # one about a repo with nothing to go out stays what it was
+            assert ("let_out" in x.r.state) is not (
+                repo == "Elsewhere" and waits), (repo, body)
+
+
+def test_a_repo_whose_push_the_plan_holds_keeps_no_entry_from_going_out():
+    """Nothing of it goes out in this run, whatever is committed there."""
+    with d.door(plan="## Push holds\n\n- ../Deploy — once the stage is up"
+                ) as x:
+        phase_in_deploy(x)
+        eid = enter(x, body="The token is printed.", repo="none")
+        cleared(x, eid)
+        assert asked(x) == [] and x.out(x.app) and not x.out(x.deploy)
+        d.quiet(x.r._owed_hold)
+        assert x.r.state["let_out"] == {eid: 1}
+
+
+def test_a_repo_behind_its_origin_is_no_push_of_the_slices():
+    """Every commit of it is in Deploy, and another slice moved App's origin:
+    every entry was let out, with nothing pushed (blocking 9)."""
+    for moved in (True, False):
+        with d.door(ahead=("Deploy",)) as x:
+            phase_in_deploy(x)
+            eid = enter(x, repo="Deploy")
+            cleared(x, eid)
+            if moved:
+                t.pushed(x.app_far, "theirs.py", "x = 1\n")
+                t.sh(x.app, "fetch", "-q")
+            d.quiet(x.r._owed_hold)
+            changes(x.deploy, text="changed = 'by a red phase'\n")
+            assert asked(x) == [eid], moved
+            assert not x.out(x.deploy)
+            assert list(x.r.state["owed_passed"]["repos"]) == [str(x.deploy)]
+
+
+def test_a_push_that_did_not_go_out_lets_nothing_out():
+    """Refused three times, and the file changed over that stop."""
+    with d.door(ahead=("App",)) as x:
+        changes(x.app)
+        eid = enter(x)
+        cleared(x, eid)
+        hook = Path(t.sh(x.app, "remote", "get-url", "origin")
+                    ) / "hooks" / "pre-receive"
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        x.stops("blocked", question=False)
+        assert x.rows and not any(row["pushed"] for row in x.rows)
+        hook.unlink()
+        changes(x.app, text="changed = 'over the stop'\n")
+        x.again()
+        assert asked(x) == [eid] and not x.out(x.app)
 
 
 def test_a_file_that_origin_brought_a_change_to_asks_nothing_once_it_is_out():
@@ -111,6 +236,68 @@ def test_an_entry_of_the_test_phases_holds_no_push():
             assert asked(x) == [due], by
 
 
+def test_what_another_role_says_on_an_acceptance_entry_holds_the_next_push():
+    """The writer of a finding's phase left the live token in a commit, and
+    marked the entry that funded it, as its definition says. The token went out
+    with no question, where the same mark on a reviewer's entry stops the run
+    (blocking 10). What the session itself wrote on it holds nothing."""
+    held = {}
+
+    def enters(loop):
+        held["id"] = enter(x, by="test-agent test r1", area="plain")
+        close_out.relabel_entry(x.slice_dir, held["id"], "test-agent test r1",
+                                "It is the token.", labels={"area": "sensitive"})
+
+    def marks(loop):
+        changes(x.app, text="token = 'live'\n")
+        close_out.add_note(x.slice_dir, held["id"], "code-writer P2 r1",
+                           "P2's first commit holds it.", unsettled="push")
+
+    for says in (marks, lambda loop: changes(x.app)):
+        with d.door(ahead=("App",)) as x:
+            code = x.runs([
+                finds(enters, t.append_phase("2", "The token")),
+                (*t.V["exec_done"], says), t.V["review_signoff"],
+                t.V["test_clean"]])
+            assert code == (4 if says is marks else 0)
+            assert x.out(x.app) is (says is not marks)
+
+
+def test_an_acceptance_entry_on_a_repo_that_is_not_out_holds_its_push():
+    """App's rollout failed, so the session read a stage with none of Deploy's
+    commits on it, and found in them what must not go out (advisory 12). One on
+    what is out is no question, whatever else is still to go."""
+    for repo, waits in (("Deploy", True), ("App", False)):
+        with d.door() as x:
+            code = x.runs([
+                (*t.V["test_clean"], lambda loop, repo=repo: enter(
+                    x, by="test-agent test r1", repo=repo, due="push",
+                    body="The live password.")),
+                t.V["test_clean"]], commands={d.FOLLOW: [2]})
+            assert code == (4 if waits else 0), repo
+            assert x.out(x.app) and x.out(x.deploy) is not waits
+
+
+def test_a_label_that_has_an_entry_owed_since_the_push_holds_the_next():
+    """It was plain when it went out, and a later phase made it what its
+    reviewer calls it (blocking 10). Another label says nothing of that."""
+    for labels, owes in (({"area": "sensitive"}, True),
+                         ({"impact": "severe"}, False)):
+        with d.door(ahead=("App",)) as x:
+            changes(x.app)
+            eid = enter(x, area="plain")
+            assert asked(x) == [] and x.out(x.app)
+            changes(x.app, text="print(token)\n")
+            close_out.relabel_entry(x.slice_dir, eid, "code-reviewer R2",
+                                    "P2 has it print the token.", labels=labels)
+            assert asked(x) == ([eid] if owes else [])
+            if owes:        # and the operator reads why
+                stop = x.stops("owed_hold")
+                assert ("The last note on it, by code-reviewer R2, said:\n\n> "
+                        "relabelled (area: plain → sensitive): P2 has it print "
+                        "the token.") in stop.asks[0]["body"]
+
+
 def test_what_a_phases_role_enters_after_a_push_holds_the_next():
     """It is about commits still to go out. So is a mark that one of them
     holds what an entry already out describes."""
@@ -137,6 +324,21 @@ def test_an_entry_put_back_since_the_push_was_never_let_out():
         close_out.unstrike_entry(x.slice_dir, eid, "code-reviewer R2",
                                  "the commit is another's")
         t.local_commit(x.app, "src/other.py")
+        assert asked(x) == [eid]
+
+
+def test_a_strike_that_a_later_phase_made_and_its_reviewer_took_off_asks():
+    """The entry was live when it went out. Its strike was about a commit that
+    is still to go, and so is what its reviewer says of it (advisory 9)."""
+    with d.door(ahead=("App",)) as x:
+        eid = enter(x)
+        cleared(x, eid)
+        assert asked(x) == []
+        changes(x.app)
+        close_out.strike_entry(x.slice_dir, eid, "it no longer prints it",
+                               by="code-writer P2 r1")
+        close_out.unstrike_entry(x.slice_dir, eid, "code-reviewer R2",
+                                 "it prints it twice now")
         assert asked(x) == [eid]
 
 
@@ -173,6 +375,89 @@ def test_a_push_of_the_sessions_counts_by_what_origin_holds():
             assert asked(x) == ([eid] if how == "not at all" else []), how
 
 
+def test_a_push_counts_whatever_became_of_the_commits_on_the_way():
+    """In a repo that other sessions commit to as well, by the slice's own
+    commits; where the session's rebase had a conflict to resolve; and where it
+    made one commit of two (advisory 13). A commit that somebody picked onto
+    origin takes no other with it."""
+    def as_it_stands(x):
+        t.sh(x.app, "push", "-q", "origin", "main")
+
+    def resolved(x):
+        t.pushed(x.app_far, "src/app.py", "app = 'theirs'\n")
+        t.sh(x.app, "fetch", "-q")
+        with contextlib.suppress(subprocess.CalledProcessError):
+            t.sh(x.app, "rebase", "origin/main")
+        (x.app / "src/app.py").write_text("app = 'both'\n")
+        t.sh(x.app, "add", "-A")
+        t.sh(x.app, "-c", "core.editor=true", "rebase", "--continue")
+        as_it_stands(x)
+
+    def squashed(x):
+        t.sh(x.app, "reset", "-q", "--soft", "origin/main")
+        t.sh(x.app, "commit", "-qm", "all of it")
+        as_it_stands(x)
+
+    def picked(x):
+        t.sh(x.app, "push", "-q", "origin", "main~1:refs/heads/side")
+        for args in (("fetch", "-q"), ("checkout", "-q", "main"),
+                     ("cherry-pick", "origin/side"), ("push", "-q")):
+            t.sh(x.app_far, *args)
+        t.sh(x.app, "fetch", "-q")
+
+    def by_anothers_clone(x):
+        t.sh(x.app, "push", "-q", "origin", "main:refs/heads/side")
+        t.sh(x.app_far, "fetch", "-q")
+        t.sh(x.app_far, "push", "-q", "origin", "origin/side:main")
+        t.sh(x.app, "fetch", "-q")
+
+    for goes, shared, out in (
+            (as_it_stands, False, True), (as_it_stands, True, True),
+            (resolved, False, True), (squashed, False, True),
+            (by_anothers_clone, False, True), (picked, False, False)):
+        with d.door(d.conf(app=(), deploy=(), lease=False, table=False),
+                    ahead=()) as x, t.patched(
+                        t.run_loop, shared_repo_dirs=lambda x=x, shared=shared:
+                        {x.app} if shared else set()):
+            changes(x.app, "src/other.py")
+            changes(x.app)
+            x.r.state["phases"]["1"]["landed"]["head"] = x.head(x.app)
+            eid = enter(x)
+            cleared(x, eid)
+            assert asked(x) == []
+            goes(x)
+            changes(x.app, text="changed = 'by P2'\n", subject="P2: it")
+            assert asked(x) == ([] if out else [eid]), (goes.__name__, shared)
+
+
+def test_in_a_shared_repo_the_slices_own_commits_alone_count():
+    """Another session's push of what stood under them lets nothing out, and
+    another session's commit on top of them, still to go, holds nothing
+    back."""
+    for theirs_first in (True, False):
+        with d.door(d.conf(app=(), deploy=(), lease=False, table=False),
+                    ahead=()) as x, t.patched(
+                        t.run_loop, shared_repo_dirs=lambda x=x: {x.app}):
+            made = {}
+            for whose in ("theirs", "ours") if theirs_first else (
+                    "ours", "theirs"):
+                was = x.head(x.app)
+                if whose == "ours":
+                    changes(x.app)
+                else:
+                    t.local_commit(x.app, "src/theirs.py")
+                made[whose] = {"root": str(x.app), "base": was,
+                               "head": x.head(x.app)}
+            x.r.state["phases"]["1"]["landed"] = made["ours"]
+            eid = enter(x)
+            cleared(x, eid)
+            assert asked(x) == []
+            first = made["theirs" if theirs_first else "ours"]["head"]
+            t.sh(x.app, "push", "-q", "origin", f"{first}:main")
+            changes(x.app, text="changed = 'again'\n")
+            assert asked(x) == ([eid] if theirs_first else [])
+
+
 def test_the_module_reaches_the_driver_through_the_loop_alone():
     """run_loop runs as `__main__` (loop_errors.py says why)."""
     tree = ast.parse((TOOLS / "let_out.py").read_text())
@@ -181,7 +466,7 @@ def test_the_module_reaches_the_driver_through_the_loop_alone():
                              if isinstance(n, ast.Import) else
                              [n.module] if isinstance(n, ast.ImportFrom)
                              else [])}
-    assert imported == {"pathlib", "re"}
+    assert imported == {"close_out", "pathlib", "re", "slice_commits"}
 
 
 if __name__ == "__main__":

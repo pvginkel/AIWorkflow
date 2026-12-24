@@ -457,7 +457,8 @@ invariants).
   `card:` proposal asks for one. Two more events have labels the driver fixes, which bring them to
   the operator as a risk: work found in a repo that the run could not tell for its own and put aside
   ([runner-state.md](runner-state.md) § Resume and crash recovery), and a hit of a check before a
-  push that an answer let out. A rollout of the slice's that failed is an action, whose text the
+  push that an answer let out. In the fixes pass a third does: what the project's push command found
+  across a push that went out. A rollout of the slice's that failed is an action, whose text the
   test phase brings up to what it found, and which the driver strikes once the rollout came through;
   in the fixes pass, which asks about it at once, an event. Three are defects, each a suite's, with
   labels the driver fixes and a `card:` proposal: a red of the full test run the driver noted, older

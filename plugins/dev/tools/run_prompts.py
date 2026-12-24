@@ -763,7 +763,7 @@ FIXER_BUILD_UNLISTED = ("the driver could run none of its failing tests here: "
 FIXER_BUILD_UNSETTLED = """\
 A red you leave unsettled as `in_slice` becomes a phase of the slice. One you
 leave `before_slice` or `unplaced` goes into the close-out report as a card
-request, and the operator is asked about the build, which deployed nothing."""
+request, and the operator is asked about the build."""
 FIXER_BUILD_AFTER = ("The driver gates\nyour commit, pushes it and follows "
                      "its build, so do not run a suite whole yourself")
 
@@ -1188,6 +1188,11 @@ DELIVERED_PART_BLOCK = """\
 - These are out already, and no push of theirs is left to you:
 {rows}
 """
+# Closes those rows where a build among them is red.
+DELIVERED_RED_LEFT = """\
+  Nothing you push has {repos} built again. The driver does that once you have
+  handed back, with a test round after it, and a criterion that needs it is
+  `owed` to that."""
 # And one per push that is out of a repo the session pushes the rest of.
 DELIVERED_SO_FAR_BLOCK = """\
 - These went out of repos you push more of:
@@ -1243,7 +1248,9 @@ DELIVERY_KEPT = """\
   does not have of the slice stays local, and no stage carries it.
 """
 # What the project's checks before a push wrote (`[delivery] before`), a row
-# per check and push, under both kinds of delivery.
+# per check and push, under both kinds of delivery. Where the session pushes, a
+# DELIVERY_UNREAD_ROW per repo it has to push that none of them reads; of the
+# driver's own pushes each one's row says it.
 DELIVERY_CHECKS_BLOCK = """\
 - What the project's checks before the push wrote:
 {rows}
@@ -1258,6 +1265,8 @@ DELIVERY_GATES_BLOCK = """\
 DELIVERY_GATE_ROW = "  - {root}: {outcome}, its output in {log}"
 DELIVERY_CHECK_ROW = ("  - `{cmd}` in {root}, over what goes out up to "
                       "`{commit}`: {log}, and its files in {dir}")
+DELIVERY_UNREAD_ROW = ("  - {root}: NO CHECK of the project's reads what you "
+                       "push of it: {why}")
 
 # The test and doc phases' `{starts_line}`: each repo's commit before the
 # slice (`_slice_starts`), which a test-fixer the phase's session dispatches

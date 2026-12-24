@@ -447,12 +447,12 @@ def test_others_is_the_checks_of_a_repo_with_no_entry_and_of_no_other():
         assert cfg.delivery_for(root / "../Sib").before == ()
         assert cfg.delivery_for(root / "../Far") == project_config.RepoDelivery(
             (root / "../Far").resolve(), before=("scan",))
-        assert not any(cfg.unchecked(root / at) for at in (".", "../Sib",
-                                                            "../Far"))
+        assert not any(cfg.unchecked(root / at) for at in (".", "../Far"))
         # none named: a repo with no entry goes out unread, and that is said,
         # but for a project that has no check at all
         cfg = load(tmp, TAKES + '[delivery]\nbefore = ["scan"]\n')
-        assert cfg.unchecked(root / "../Far") and not cfg.unchecked(root)
+        assert "has no entry for it" in cfg.unchecked(root / "../Far")
+        assert not cfg.unchecked(root)
         cfg = load(tmp, TAKES + '[delivery]\nfollow = "f"\n')
         assert not cfg.unchecked(root / "../Far")
         # alone it is a table: every repo of the slice is one of the others
@@ -462,6 +462,20 @@ def test_others_is_the_checks_of_a_repo_with_no_entry_and_of_no_other():
                 "`delivery.others`")
         refuses(tmp, TAKES + '[delivery]\nfollow = "f"\n' + SIB
                 + 'others = ["scan"]\n', "unknown key", "`others`")
+
+
+def test_an_entry_that_names_no_check_beside_others_is_said_to_have_none():
+    """It may mean that the repo needs none, or may have been forgotten."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        for checks in ('before = ["scan"]\n', 'others = ["scan"]\n'):
+            cfg = load(tmp, TAKES + "[delivery]\n" + checks + SIB
+                       + 'follow = "f"\n')
+            assert "names no `before`" in cfg.unchecked(root / "../Sib")
+            assert cfg.unchecked(root) is None
+        cfg = load(tmp, TAKES + '[delivery]\nfollow = "f"\n' + SIB
+                   + 'before = ["scan"]\n')
+        assert "names no `before`" in cfg.unchecked(root)
 
 
 def test_a_delivery_table_refuses_a_key_or_a_shape_it_does_not_know():

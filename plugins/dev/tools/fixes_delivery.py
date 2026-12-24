@@ -50,6 +50,7 @@ import let_out
 import owed
 import put_aside
 import red_run
+import slice_commits
 from close_out import (
     ReportError,
     _join,
@@ -58,6 +59,7 @@ from close_out import (
     strike_entry,
 )
 from loop_errors import Bailout, FixesLeftOut
+from slice_commits import LIKELY, SURE, Commit, match
 
 # The stage of `fixes` the round is in, and the operator's two answers that the
 # pass's command carries (`RunLoop.fixes_answer`).
@@ -71,13 +73,7 @@ GONE_OVER = (RED, ROLLOUT)
 LEFT = "left_out"
 
 
-# -- the pass's commits, and what became of each -------------------------------
-
-class Commit(NamedTuple):
-    sha: str
-    subject: str
-    stamp: str      # its author and when, which a rebase and an amend keep
-
+# -- the pass's commits, and what became of each (slice_commits.py) ------------
 
 @contextlib.contextmanager
 def _scoped(loop, fx: dict):
@@ -94,43 +90,12 @@ def _hold_to(loop, fx: dict) -> None:
                         if info["commits"]}
 
 
-def _log(loop, root: Path, *what: str) -> list[Commit]:
-    out = loop.git("log", "--reverse", "--format=%H%x1f%s%x1f%ae %at", *what,
-                   root=root, check=False)
-    return [Commit(*line.split("\x1f")) for line in out.splitlines()
-            if line.count("\x1f") == 2]
-
-
 def names_entry(subject: str, eid: str) -> bool:
     """Whether a commit's subject names close-out entry `eid` as a whole
     token — `B3:`, `(B3)`, `B3,` name B3; `B30` and `AB3` do not. The
     wrap-up's commits carry their entry's id in the subject."""
     return re.search(rf"(?<![A-Za-z0-9]){re.escape(eid)}(?![A-Za-z0-9])",
                      subject or "") is not None
-
-
-# How a commit is known again after a rewrite, the surest first. The first two
-# hold anywhere, and the others on the pass's own branch alone: somebody else's
-# commit on origin can have the subject of a fix.
-SURE = (lambda c: c.sha, lambda c: (c.stamp, c.subject))
-LIKELY = (lambda c: c.stamp, lambda c: c.subject)
-
-
-def match(old: list[Commit], new: list[Commit], keys) -> dict[str, Commit]:
-    """{old sha: what it is now} for the commits a rewrite left, by the first of
-    `keys` under which each finds one that no other has taken. One that went
-    maps to nothing."""
-    out: dict[str, Commit] = {}
-    free = list(new)
-    for key in keys:
-        for was in old:
-            if was.sha in out:
-                continue
-            now = next((c for c in free if key(c) == key(was)), None)
-            if now is not None:
-                free.remove(now)
-                out[was.sha] = now
-    return out
 
 
 def _in(loop, root: Path, sha: str, *refs: str) -> bool:
@@ -172,17 +137,17 @@ def _read(loop, fx: dict) -> None:
     for key, info in fx["repos"].items():
         root = Path(key)
         there = _origins(loop, root, info)
-        origins = _log(loop, root, f"{info['cut']}..{there}") if there else []
+        origins = slice_commits.log(loop, root, f"{info['cut']}..{there}") if there else []
         branch = info.get("branch") or info["base"]
         tip = loop.git("rev-parse", "--verify", "--quiet",
                        f"refs/heads/{branch}", root=root, check=False)
         if not tip and there is None:       # landed for good, and deleted
             tip = loop.git("rev-parse", info["base"], root=root)
-        made = _log(loop, root, f"{info['cut']}..{tip}") if tip else []
+        made = slice_commits.log(loop, root, f"{info['cut']}..{tip}") if tip else []
         known = [(sha, said, part) for part in ("commits", "gone", "left")
                  for sha, said in info.get(part, ())]
         was = {part: [c for sha, _, of in known if of == part
-                      for c in _log(loop, root, "-1", sha)]
+                      for c in slice_commits.log(loop, root, "-1", sha)]
                for part in ("commits", "gone", "left")}
         pushed = match([c for part in was.values() for c in part], origins,
                        SURE)
@@ -204,7 +169,7 @@ def _read(loop, fx: dict) -> None:
         # a branch that keeps what was left out is the pass's no longer
         if tip and not info.get("shared") and key not in fixing and (
                 info["commits"] or not info["left"]):
-            own = _log(loop, root, f"{_upstream(loop, root, info)}..{tip}")
+            own = slice_commits.log(loop, root, f"{_upstream(loop, root, info)}..{tip}")
             twice = match(own, origins, SURE)
             info["commits"] += [
                 [c.sha, c.subject] for c in own if c.sha not in twice
@@ -271,7 +236,7 @@ def _stands_in(loop, root: Path, info: dict, sha: str, tip: str
     if not (was and tip and files and loop.git_ok(
             "diff", "--quiet", was, tip, "--", *files, root=root)):
         return None
-    return next(iter(_log(loop, root, "-1", f"{info['cut']}..{tip}", "--",
+    return next(iter(slice_commits.log(loop, root, "-1", f"{info['cut']}..{tip}", "--",
                           *files)), None)
 
 
@@ -481,6 +446,7 @@ def deliver(loop, fx: dict) -> None:
             _stand_down(loop, fx)
             raise
         _settle(loop, fx)
+        _tell_found(loop, fx)
         _close_events(loop, fx)
     put_aside.report(loop)
 
@@ -587,7 +553,7 @@ def _alone(loop, root: Path, info: dict) -> None:
     are not the pass's, a run's that stands stopped or a person's: a push of
     the base would take them out unread, and the pass pushes its own alone."""
     base, there = info["base"], _origins(loop, root, info)
-    theirs = _log(loop, root, f"refs/heads/{base}",
+    theirs = slice_commits.log(loop, root, f"refs/heads/{base}",
                   *(f"^{ref}" for ref in (info["branch"], there) if ref))
     if not theirs:
         return
@@ -641,9 +607,9 @@ def _adopt(loop, root: Path, info: dict) -> None:
     base, there = info["base"], _origins(loop, root, info)
     if not (there and _is(loop, root, info["branch"])):
         return
-    held = _log(loop, root, f"{there}..{base}")
+    held = slice_commits.log(loop, root, f"{there}..{base}")
     mine = [c for sha, _ in info["commits"]
-            for c in _log(loop, root, "-1", sha)]
+            for c in slice_commits.log(loop, root, "-1", sha)]
     if held and mine and len(match(mine, held, SURE)) == len(mine) == len(held):
         if loop._current_branch(root) != base:
             loop.git("checkout", base, root=root)
@@ -814,6 +780,7 @@ def _round(loop, fx: dict) -> None:
     if loop._push_on():     # a stop can stand for days: before the first gate
         _onto_origin(loop, fx)
     while True:
+        delivery._first_table(loop, rnd)
         _read(loop, fx)
         left = bool(fx.get("reason"))
         if loop._push_on():     # on record before a stop, over which another
@@ -951,6 +918,7 @@ def _gate_red(loop, rnd: dict, root: Path, cmd: str, log: Path,
     it is a suite of the pass's own repo, and what stands after it leaves the
     fixes out. One of the suite that the full test run noted is on record
     already, so it gets no entry more."""
+    loop.devlock.release(loop.log)      # each look runs the gate once more
     again = rnd.setdefault("again", [])
     at = [str(root), cmd, loop._tree_now(root)]
     if at not in again:
@@ -1264,8 +1232,7 @@ def _ask_build(loop, name: str, root: Path, row: dict, rows: list[dict],
             "body": "\n\n".join([
                 f"{_named(loop, fx, [str(root)])} is on origin, and the build of "
                 f"`{row['commit'][:12]}` is red on "
-                f"{', '.join(red_run.suite(r) for r in rows)}, so nothing says "
-                "that the stage runs it."
+                f"{', '.join(red_run.suite(r) for r in rows)}."
                 + (" The test-fixer did not settle it." if fixer else "")
                 + f" {why}", *_left_beside(fx, str(root)), *body]),
             "options": [
@@ -1321,6 +1288,48 @@ def _ask_rollout(loop, fx: dict, row: dict) -> None:
                          "rollout failed." + _behind(loop, fx)},
                 *([_leave(loop, fx)] if _waiting(loop) else ())],
             "recommend": "Look again"}])
+
+
+def _tell_found(loop, fx: dict) -> None:
+    """What the project's push command found across a push of the pass's that
+    went out, by an exit other than 0, or by none where a stop fell while it
+    ran: an entry for the operator, once a push. A run hands it to acceptance,
+    and the pass has none. The pass names the entry at its end
+    (`close_out.unasked`), since nobody reads the report for it by then."""
+    for row in _pushes(loop, fx):
+        ran = row["push"]
+        if not row["pushed"] or not ran or ran["exit"] == 0:
+            continue
+        name, commit = Path(row["repo"]).name, row["commit"][:12]
+        cut = ran.get("cut")
+        ended = ("was cut off by a stop" if cut else
+                 f"ended with {delivery._exited(ran)}")
+        headline = (f"The fixes went out to {name} at {commit}, and the command "
+                    f"that pushed them {ended}")
+        try:
+            if find_by_headline(loop.slice_dir, "event", headline):
+                continue        # followed again, or behind a stop
+        except ReportError:
+            pass                # `_report` says that it cannot be written
+        loop._report(
+            "Notable events", headline,
+            f"The push is on origin. `{ran['cmd']}` looks at more than the "
+            "push itself, and what it says of that is in its output alone: "
+            "the fixes pass has no session that reads it.\n\nThe end of that "
+            f"output:\n\n{delivery._tail(ran['log'])}\n\nAll of it: "
+            f"{ran['log']}, its files in {ran['dir']}.",
+            consequence="where it names something on the stage that is still "
+                        "wrong, nobody is on it.",
+            proposal="close, where nothing it names is still so. Where "
+                     "something is, a card for that",
+            provenance=f"witnessed — `{ran['cmd']}`, "
+                       + ("cut off by a stop of the pass" if cut else
+                          delivery._exited(ran)),
+            labels=FOUND_LABELS)
+
+
+# By which that entry comes to the operator (close_out.py's table).
+FOUND_LABELS = {"trigger": "fault", "impact": "severe", "signal": "silent"}
 
 
 def _close_events(loop, fx: dict) -> None:

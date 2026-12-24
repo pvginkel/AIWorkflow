@@ -15,7 +15,7 @@ question, or the operator's action
 An agent's clearing note is about the code as it stood. `owed_cleared` in
 state.json keeps, for each one, where every code repo's base was when the
 driver first saw it, and a file the entry names that has changed since ends
-it, but by a test-fixer's commit (`fixed`). A note the session wrote is the
+it, but by a test-fixer's commit (`_mended`). A note the session wrote is the
 operator's answer, and stands. What a push has taken out is not asked about
 before the next one (let_out.py).
 
@@ -27,10 +27,12 @@ from pathlib import Path
 
 import asks
 import let_out
+import slice_commits
 from close_out import (
     _WRAP_UP_BY_RE,
     CLEARABLE,
     DROPPED,
+    OWED_ON,
     RUN_LOOP,
     ReportError,
     _join,
@@ -106,25 +108,50 @@ def moved(loop, entry: dict, before: str, note: dict) -> list[str]:
 
 
 def fixed(loop, reported: list | None, root: Path, start: str) -> None:
-    """A test-fixer's round is over, its commits standing on the base: those
-    its verdict `reported`, else what `root` holds since `start`. What it
-    commits is mechanical and gated green, so it ends no note that cleared an
-    entry: the note counts from that commit on, unless another change had
-    ended it, and the entry says which commit it was. Never a failure."""
+    """A test-fixer's round is over, its commits standing on the base: what
+    `root` holds since `start`, and of that what its verdict `reported`, where
+    it reported any, since somebody else can commit there meanwhile. Never a
+    failure."""
     try:
-        order = loop.git("rev-list", "--reverse", f"{start}..HEAD", root=root,
+        since = loop.git("rev-list", "--reverse", f"{start}..HEAD", root=root,
                          check=False).split()
-        made = [at for at in map(loop._reported_commit, reported
-                                 if isinstance(reported, list) else ())
-                if not isinstance(at, str)]
-        made = made or [(str(root), f"{sha}^", sha) for sha in order]
-        made.sort(key=lambda at: order.index(at[2]) if at[2] in order else -1)
-        for entry in _read_store(loop.slice_dir)["entries"]:
-            if not entry.get("strike"):
-                _outlives(loop, entry, made)
+        named = {at[2] for at in map(loop._reported_commit, reported
+                                     if isinstance(reported, list) else ())
+                 if not isinstance(at, str)}
+        _mended(loop, [(str(root), f"{sha}^", sha) for sha in since
+                       if sha in named or not named.intersection(since)])
     except Exception as e:
         loop.log("the clearing notes were not held against the test-fixer's "
                  f"commits ({getattr(e, 'details', None) or e})")
+
+
+def _in_phases(loop) -> list[tuple[str, str, str]]:
+    """What the test-fixers of the merged phases' own gates committed
+    (`mended`), each commit as its phase landed it, in the order they
+    landed."""
+    out = []
+    for ps in (loop.state.get("phases") or {}).values():
+        made, at = ps.get("mended"), ps.get("landed")
+        if not made or not at:
+            continue
+        root = Path(at["root"])
+        landed = loop.git("rev-list", "--reverse", at["head"], f"^{at['base']}",
+                          root=root, check=False).split()
+        mended = slice_commits.same(loop, root, made, landed)
+        out += [(str(root), f"{sha}^", sha) for sha in landed if sha in mended]
+    return out
+
+
+def _mended(loop, made: list | tuple = ()) -> None:
+    """What a test-fixer commits is mechanical and gated green, so it ends no
+    note that cleared an entry: the note counts from that commit on, unless
+    another change had ended it, and the entry says which commit it was. Those
+    of the phases' gates are read off the record each time, and once more
+    changes nothing. `made` is a round's on a base."""
+    made = [*_in_phases(loop), *made]
+    for entry in _read_store(loop.slice_dir)["entries"] if made else ():
+        if not entry.get("strike"):
+            _outlives(loop, entry, made)
 
 
 def _outlives(loop, entry: dict, made: list[tuple[str, str, str]]) -> None:
@@ -156,6 +183,7 @@ def _outlives(loop, entry: dict, made: list[tuple[str, str, str]]) -> None:
 def _still_owed(loop) -> list[tuple[dict, dict[str, list[str]]]]:
     """Every entry the slice still owes something on, those owed before the
     push first: (entry, {what it is owed before: the reasons})."""
+    _mended(loop)
     held: dict[str, tuple[dict, dict[str, list[str]]]] = {}
     for before, picks in ((PUSH, owed_before_push), (TEST, owed_before_test)):
         for entry, reasons in picks(
@@ -255,8 +283,8 @@ def hold(loop) -> None:
     read stops the run too, since nobody could say what it owes."""
     loop.state["run_phase"] = "delivery"
     loop._save_state()
-    let_out.look(loop)
     try:
+        let_out.look(loop, _read_store(loop.slice_dir)["entries"])
         owed, failed = _unmet(loop, _still_owed(loop))
         if not owed:
             let_out.passed(loop, _read_store(loop.slice_dir)["entries"])
@@ -373,13 +401,18 @@ def _standing(loop, entry: dict, before: str) -> tuple[str, str]:
 def _later(entry: dict) -> dict | None:
     """The last note somebody wrote on the entry, where that is not the
     wrap-up's and nothing settled or put the entry back since: a phase's says
-    at times that it fixed it, and the wrap-up is over by then."""
+    at times that it fixed it, and the wrap-up is over by then. A relabel that
+    has the entry owed is one too, which says why."""
     for note in reversed(entry["notes"]):
         if (note.get("clears") or note.get("unsettled")
                 or note.get("history") == DROPPED):
             return None
+        wraps = _WRAP_UP_BY_RE.match(note["by"])
+        if note.get("relabel") and not wraps \
+                and OWED_ON & note["relabel"].keys():
+            return note
         if not note.get("history") and not note.get("relabel"):
-            return None if _WRAP_UP_BY_RE.match(note["by"]) else note
+            return None if wraps else note
     return None
 
 
@@ -461,18 +494,23 @@ def _left_out(loop, entry: dict) -> dict | None:
 
 def _read_as_clear(loop, entry: dict, before: str) -> bool:
     """Whether the left-out wrap-up had cleared the entry for `before`, and on
-    what still stands: neither its own commits, which did not land, nor any
-    since it began changed a file the entry names. What the hold asks then
-    says so, in place of recommending the fix above its words that nothing
-    of it goes out."""
+    what still stands: its words name none of its own commits, which did not
+    land, and neither those nor any since it began changed a file the entry
+    names. What the hold asks then says so, in place of recommending the fix
+    above its words that nothing of it goes out."""
     note = _left_out(loop, entry)
     if note is None or before not in (note.get("cleared") or ()):
         return False
-    bases = _bases(loop)
-    return not any(
-        _named(loop, entry, Path(key), info.get("base"), now)
-        for key, info in ((loop.state["wrap_up"].get("repos")) or {}).items()
-        for now in (info.get("head"), bases.get(key)) if now)
+    bases, words = _bases(loop), " ".join(note["text"])
+    for key, info in (loop.state["wrap_up"].get("repos") or {}).items():
+        root, base, head = Path(key), info.get("base"), info.get("head")
+        if any(_named(loop, entry, root, base, now)
+               for now in (head, bases.get(key)) if now):
+            return False
+        if base and head and any(sha[:7] in words for sha in loop.git(
+                "rev-list", head, f"^{base}", root=root, check=False).split()):
+            return False
+    return True
 
 
 def _wrote(entry: dict) -> list[str]:

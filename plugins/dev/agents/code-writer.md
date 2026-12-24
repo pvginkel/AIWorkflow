@@ -114,8 +114,9 @@ failure first, a finding you cannot make fail refuted in your verdict.
 12. **Commit everything before handing back** — code on the phase branch; plan-doc edits in the
     specs repo, staged by name (`${CLAUDE_PLUGIN_ROOT}/docs/spec-tree.md`). A commit you make anywhere
     but on the phase branch, in the specs repo or another, goes into your verdict's `commits`, with the
-    repo's path and the full sha it has as you hand back: no range of the driver's holds it, and the
-    reviewer and the doc-writer are handed it by your word alone. Leave out those of the slice's own
+    repo's path and the full sha it has as you hand back: no range of the driver's holds it, so the
+    review, the docs and the push of another repo go by your word. Make one on the base branch that repo
+    has checked out, and leave its push to the driver. Leave out those of the slice's own
     folder, the plan's and the report's.
 13. **An experiment is bounded and leaves nothing behind.** A mutation run, a probe, a server you
     start beside the project's own: on one process, a handful and not a sweep, each under

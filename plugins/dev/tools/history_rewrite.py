@@ -43,7 +43,10 @@ def follow(loop, was: dict[str, str]) -> None:
     """Every commit of the slice's on record that its base no longer holds,
     moved to the one that took its place, `was` where each base stood before
     (`heads`). A shared repo is passed over: other sessions stand on its
-    commits, so nobody rewrites them there."""
+    commits, so nobody rewrites them there. A reported commit that git cannot
+    read stays as it is: a session named one that never was, and the diff files
+    say so. A phase's range whose commits are gone, cleared out of the clone with
+    what they carried, goes off the record as one that is not found."""
     for root, base in loop._touched_roots():
         if loop._is_shared(root) or str(root) not in was:
             continue
@@ -56,7 +59,8 @@ def follow(loop, was: dict[str, str]) -> None:
             if _same(landed["root"], root) and not new.holds(landed["head"]):
                 _move_range(loop, pid, landed, new)
         for rec in _reported(loop):
-            if _same(rec["repo"], root) and not new.holds(rec["sha"]):
+            if _same(rec["repo"], root) and new.reads(rec["sha"]) \
+                    and not new.holds(rec["sha"]):
                 now = new.became(rec["sha"])
                 loop.log(f"[rewrite] {rec['sha'][:12]} in {root.name} is "
                          + (now[:12] if now else "in no commit any more"))
@@ -90,7 +94,8 @@ def _reported(loop) -> list[dict]:
              for entry in ps.get("outside_commits") or []]
     held += (loop.state.get("review") or {}).get("own_commits") or []
     return [entry for entry in held if isinstance(entry, dict)
-            and entry.get("repo") and entry.get("sha")]
+            and all(entry.get(key) and isinstance(entry[key], str)
+                    for key in ("repo", "sha"))]
 
 
 def _move_range(loop, pid: str, landed: dict, new: "_Commits") -> None:
@@ -99,7 +104,8 @@ def _move_range(loop, pid: str, landed: dict, new: "_Commits") -> None:
     origin's."""
     root = Path(landed["root"])
     olds = loop.git("rev-list", "--reverse",
-                    f"{landed['base']}..{landed['head']}", root=root).split()
+                    f"{landed['base']}..{landed['head']}", root=root,
+                    check=False).split()
     first, last = ((new.became(olds[0]), new.became(olds[-1]))
                    if olds and not landed.get("origin") else (None, None))
     if first and last:
@@ -129,9 +135,13 @@ class _Commits:
     def _read(self, *what: str) -> dict[str, tuple[str, str]]:
         """{sha: (its author with the date, its subject)}."""
         out = self.loop.git("log", "--format=%H%x00%an <%ae> %at%x00%s", *what,
-                            root=self.root)
+                            root=self.root, check=False)
         rows = (line.split("\0") for line in out.splitlines())
         return {sha: (who, subject) for sha, who, subject in rows}
+
+    def reads(self, sha: str) -> bool:
+        return self.loop.git_ok("cat-file", "-e", f"{sha}^{{commit}}",
+                                root=self.root)
 
     def holds(self, sha: str) -> bool:
         return self.loop._work_is_in(self.base, sha, self.root)

@@ -54,7 +54,8 @@ def left(folder):
 def fence(folder):
     """Nothing outside `folder` is signalled, and a test in which the module
     wants to fails. The containers of a pod share its /proc, so a module that
-    matches too much would end all of it, the test's own session first."""
+    matches too much would end all of it, the test's own session first. Every
+    suite that has the module end something for real runs inside one."""
     strays, send = [], pc._send
 
     def fenced(proc, sig):

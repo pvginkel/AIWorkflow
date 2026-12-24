@@ -326,14 +326,18 @@ class ProjectConfig:
         it has no entry for, the checks it names for the others."""
         return _entry_for(self.delivery, self.delivery_others, root)
 
-    def unchecked(self, root: Path) -> bool:
-        """Whether a push of the repo at `root` goes out with no check of the
-        project's, in a project that has some and does not say that this repo
-        needs none: an entry with no `before` says so."""
-        root = root.resolve()
-        return (any(entry.before for entry in self.delivery)
-                and not self.delivery_others
-                and root not in [entry.root for entry in self.delivery])
+    def unchecked(self, root: Path) -> str | None:
+        """Why a push of the repo at `root` goes out with no check of the
+        project's, in a project that has some, as the dry run, the log and the
+        test phase's dispatch say it; None where it has one. An entry with no
+        `before` may mean it, which is not for the driver to tell."""
+        if self.delivery_for(root).before or not (
+                self.delivery_others
+                or any(entry.before for entry in self.delivery)):
+            return None
+        return ("`[delivery]` has an entry for it that names no `before`"
+                if root.resolve() in [entry.root for entry in self.delivery]
+                else "`[delivery]` has no entry for it and names no `others`")
 
     @property
     def takes_origin(self) -> bool:

@@ -2010,8 +2010,15 @@ def test_a_strike_on_a_commit_no_repository_has_is_refused():
         assert code == 2 and not out, out
         assert "--commit deadbee: no commit of App or of a repository beside them" in err
         assert _files(slice_dir) == before
-        for commit in (*shas, shas[0][:7], "see P2"):
+        for commit in (*shas, shas[0][:7], f"App {shas[0]}, {shas[1][:12]}"):
             assert run_cli(*strike, commit)[0] == 0, commit
+        # each hash of several is looked up, and a name that is none is no commit
+        for commit, said in ((f"{shas[0]}, deadbee", "--commit deadbee: no commit of"),
+                             ("App deadbee", "--commit deadbee: no commit of"),
+                             ("HEAD~9", "--commit HEAD~9: no commit's hash"),
+                             (shas[0][:6], "no commit's hash, of seven characters")):
+            code, _, err = run_cli(*strike, commit)
+            assert code == 2 and said in err, (commit, err)
         (slice_dir / "state.json").unlink()
         assert run_cli(*strike, "deadbee")[0] == 0
 
@@ -2045,6 +2052,21 @@ def test_an_entry_whose_strike_does_not_hold_is_put_back():
                 close_out.close_report(slice_dir)
             code, _, err = run_cli("unstrike", slice_dir, eid, "--by", "x", "--reason", "y")
             assert code == 2 and "which stands" in err, (eid, err)
+
+
+def test_the_operators_answer_to_a_stop_is_taken_back_by_their_session_alone():
+    """The session's strike carries out their `done`, and a reviewer's
+    `unstrike` took it off."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = make_slice(tmp)
+        close_out.init_report(slice_dir)
+        run_cli("append", slice_dir, *DEFECT)
+        close_out.strike_entry(slice_dir, "B1", "done: 'I rotated it'", by="run-slice")
+        back = ("unstrike", slice_dir, "B1", "--reason", "it was another's", "--by")
+        code, _, err = run_cli(*back, "code-reviewer R2")
+        assert code == 2 and "on the operator's word, which stands" in err, err
+        assert run_cli(*back, "run-slice")[0] == 0
+        assert "B1" in close_out.live_ids(slice_dir)
 
 
 # -- relabel ---------------------------------------------------------------------

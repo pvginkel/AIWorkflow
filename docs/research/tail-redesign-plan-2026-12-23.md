@@ -176,8 +176,10 @@ Unchanged, but for five things.
   plan and every done-record: a done-record that admits a leftover, and a phase that depends on
   something no phase produced. Each is a finding like any other.
 - **It is handed every commit a phase made**, whatever the phase's Target (AIWF-342): those its writer's
-  verdict reports beside those its `Review:` file names. One the driver cannot diff, or whose every change
-  is never to be printed, has a row that says so. The doc phase's files hold the same.
+  verdict reports beside those its `Review:` file names. In a repo of the run's that no other session
+  shares the driver looks itself, as each phase merges, at what came into the base and is on no record
+  (§2.6, *Whose a commit is*), and hands that on as one no verdict names. One the driver cannot diff, or
+  whose every change is never to be printed, has a row that says so. The doc phase's files hold the same.
 - **A `critical` can be taken out of the history.** What a commit must not carry, a secret or what
   the rule for a public repository forbids, no fix phase settles. The stop offers `Take it out`: the
   run-slice session takes it out of the commit that has it, none of them on origin, and the plan's
@@ -203,7 +205,8 @@ It runs after the review and before the doc phase.
     stays. One exception: where the driver died with the session, it cannot tell whose a wording is, so
     every criterion worded otherwise goes back, and an event of the report has both wordings.
   - What has an entry owed before the slice goes out stays in the store, since that is about the slice's
-    commits and not the wrap-up's.
+    commits and not the wrap-up's. So does the entry itself, live, where the wrap-up had struck or cleared
+    it: the fix behind that did not land.
   - The run "without them", which decides whether a red is the wrap-up's, is a live run of the same
     suite on the same base, never a green standing from an earlier run (the operator's ruling on
     AIWF-335).
@@ -251,10 +254,13 @@ carry, and going on, where the criterion is worded right and the slice falls sho
 that a wrap-up never stops a run stays. The hold is the driver's, on
 the entry, and it holds over a wrap-up that was left out too.
 
-It asks about what the push to come would carry. Once a push of the slice's is on origin, what the hold
-let through before it is not asked about again unless it is amended, and an entry of Acceptance's holds
-no push (§9, R2). A test-fixer's commit to a file an entry names ends no clearing: the driver notes the
-commit on the entry.
+It asks about what the push to come would carry. What the hold let through is out once every repo it can be
+about has gone out, whoever pushed it: the one its label names and those with a file it names, or all that had
+something to go out where it names neither. It is not asked about again after that, unless what was written on
+it since is about the next push: an amendment, a label that has it owed, a mark that an unpushed commit holds
+it, a strike taken off. An entry of Acceptance's is written on what is deployed (§9, R2). So it holds back
+nothing but the push of a repo it is about that is not out yet. A test-fixer's commit to a file an entry names
+ends no clearing, on a base or in a phase's gate: the driver notes the commit on the entry.
 
 ### 2.5 Doc phase
 
@@ -336,11 +342,16 @@ The driver's own step, with no session, in a module of its own. One round:
    - the push, through the project's wrapper where it names one, else `git push origin <base>`;
    - the project's follow command for that repo, where it names one, waited on to its end.
 
-   What is followed is every commit of the slice's that reached origin, whoever pushed it: the operator
-   over a stop, another session out of a shared repo, or the test phase's session in a round of its own. A
-   repo is on record as owed a follow from when a step of the run lands a commit there, a held one too, and
-   the run does not end before each has come to its end. In a shared repo nothing is pushed or followed but
+   What is followed is every push that took the slice's commits to origin, whoever made it: the operator
+   over a stop, another session out of a shared repo, or the test phase's session in a round of its own or
+   behind the driver's. Those the driver did not make it reads off git's own log of origin's branch, and one
+   out of another clone off the slice's commits that origin holds. A held repo's are among them, and the run
+   does not end before each has come to its end. In a shared repo nothing is pushed or followed but
    the slice's own.
+
+   **How a push ended says that of its own commit alone.** Exit 0 is also "there was nothing to build", so a
+   good end behind a push that nobody had followed, or whose rollout had failed, is no word on that one: it is
+   looked at by itself behind the later one.
 
    The pushed commit, the wrapper's exit and output, and the follow's exit and output go on
    record in `state.json` (`delivery`), a row per push.
@@ -350,13 +361,23 @@ The driver's own step, with no session, in a module of its own. One round:
    - **the rollout failed:** the driver enters it in the report as an action of the operator's, Acceptance
      is dispatched with that as its first fact, in a project with no test phase too, and the repos still to
      be pushed go out in a round after it. Over a stop before that session, a commit made since or a push
-     made by hand is an answer to it: that repo alone goes out, and the rollout is looked at again. Come
-     through, the others follow in the same round, and else the session is next. In each later round the
-     driver looks at a rollout that failed again, once the rest is out (§2.8 says how a run ends over one);
+     made by hand is an answer to it, in the failed repo too, but no commit of the docs': that repo alone
+     goes out, and the rollout is looked at again. Come through, the others follow in the same round, and else
+     the session is next. In each later round the driver looks at a rollout that failed again, once the rest is
+     out (§2.8 says how a run ends over one). **Nothing but that look, at the commit whose rollout failed, says
+     that it came through**: no later push of its repo does;
    - **the command could not tell:** once more, then the bail `blocked`.
 
 A held repo is reported and not pushed, as today. With `push.enabled = false` a round is steps 1
 to 3 and nothing more.
+
+**Whose a commit is** is asked all along a run, and answered in one place (`slice_commits.py`). A commit is
+known by its author, the second it was made in and its subject, which a rebase and an amend keep, and never
+by its sha or by what it changes. The slice's are those the run has on record: what its phases landed, what
+they committed outside their Targets and what its other sessions reported. What came into a base beside those,
+and origin did not bring, was left out of a verdict or made by hand. A repo that a phase committed in and none
+targets is one of the run's from then on: tested, gated, checked, pushed and followed as any, and the commit
+before the slice is below that commit.
 
 #### 2.6.1 A red build
 
@@ -368,8 +389,9 @@ The build is the second full run (§9, R6), and its red is routed as the first o
 - From there the table of §2.2.1 applies, with a fixer round count of Delivery's own.
 - **A red that does not reproduce in the environment**, or a build that left no list, goes to the
   test-fixer with the build's log.
-- **The lease is let go before a red is looked into**, the gate's under it too: a red build left the stage
-  as it was, and a test-fixer's round can take an hour. The next push takes it again.
+- **The lease is let go before a red is looked into**, the gate's under it too, and before that red is
+  measured: a red build left the stage as it was, and a test-fixer's round can take an hour. The next push
+  takes it again.
 - A fix lands on the base, and the round goes over its steps again from the hold, since the fix changes
   the range the checks read.
 - **A commit whose build went red is followed again** once nothing is left to push in its repo: a red
@@ -379,7 +401,10 @@ The build is the second full run (§9, R6), and its red is routed as the first o
   A suite that shows red first in that second build still has its fixer and its phase.
 - **A fix that went into another repo goes out first**, before the red repo is owed anything more, a
   commit of docs behind the red one included, and whatever the plan's order says: no build of it is green
-  without the fix. A fix is what a red phase of that build committed there, or somebody by hand. **Where
+  without the fix. A fix is what a phase that merged since that build was first red committed there, inside
+  its Target or outside, but a red phase of another red, or what somebody committed there by hand: never the
+  docs' commit, nor one that a rebase gave another sha. It keeps its turn over any later look at the red build,
+  and where its own build is red, that is seen to first. **Where
   that repo holds more of the slice**, unpushed since before the red, and the plan's order has it go out
   after the red one, the operator is asked first (`delivery_red`): push all of it first, which is the
   recommendation and what a plain resume does, or put the fix there alone by hand. That push starts no
@@ -400,12 +425,14 @@ Three cases keep today's shape, in which the acceptance session pushes and waits
 procedure doc and the driver's push check follows it:
 
 - **the project names no follow command.** Every project other than PilotApp that runs a test phase
-  starts here. With no test phase there is no session, and the driver takes origin and pushes;
+  starts here. With no test phase there is no session, and the driver takes origin and pushes. A first table
+  that the run's own commits or origin's bring while it codes counts from there on (§4);
 - **the plan says this slice's delivery is by hand**: a stage's first deploy, pushes that
   interleave with something only a session can do;
 - **the driver could not take origin** for a repo this round: a rebase that conflicts, or
   migrations on both sides. The session rebases, gates and pushes, as 0.10.167's dispatch
-  already tells it.
+  already tells it. Where a build of the driver's is red behind that round, the driver has it built again
+  once the session has handed back, and a criterion that needs it is `owed` to that.
 
 Steps 1 to 5 run in every case.
 
@@ -501,7 +528,9 @@ pass does not read it.
 had the slice delivered by hand: by then the stage's first deploy is over, and the pass has no session.
 
 **What the pass enters in the report** nobody would read, since its document is answered. So the pass
-names each such entry that is the operator's at its end, and the continuation puts it to them.
+names each such entry that is the operator's at its end, and the continuation puts it to them. What the push
+wrapper found is one, where it exits other than 0 behind a push that went out: in a run that is Acceptance's to
+rule on, and the pass has none.
 
 ## 3. State, resume and runs in flight
 
@@ -553,13 +582,19 @@ is pushed, with `DEV_PROJECT_ROOT`, `DEV_PUSH_REPO`, `DEV_PUSH_BRANCH`, `DEV_PUS
 - **`follow`**: the command that follows the pushed commit to its end. The driver gives it the
   repo, the branch and the commit, a folder for its logs, and the path of a file to write a red
   build's failing tests into, one a line, in the form the project's test command takes for a
-  rerun (`DEV_RERUN_TESTS`). It must bear being started twice on one commit. A push of an empty commit on
+  rerun (`DEV_RERUN_TESTS`). It must bear being started twice on one commit. **Asked about a commit that a
+  later push stands on, it says what became of that commit's work**: how the newest build that carries it and
+  had work to do ended. PilotApp's does. A push of an empty commit on
   top of a red one has to start a build of all that the red one left undone.
 
 - **`others`**, beside the table's own keys: the checks before a push of a repo of the slice's that has no
   entry, since an entry needs its clone and a slice can reach a repo that no environment declares (§9, R9).
-  With checks for some repos and no `others`, such a push goes out unread, and the dry run, the log and
-  Acceptance's dispatch say so.
+  With checks for some repos and no `others`, such a push goes out unread, and so does one of a repo whose
+  entry names no `before`. The dry run, the log and Acceptance's dispatch say so, whoever makes the push.
+
+**The table is read once, as the driver starts**, but for a project's first one: a run that began without it
+takes it up as its file gains it, where what the table rests on (`take_origin`, the lease, the test phase) is as
+the driver started with it. Else the dispatch and the log say why the session delivers.
 
 **The follow command's exits:** 0 delivered, the build green and the stage rolled; 1 the build is
 red; 2 the rollout failed or did not come; any other, it could not tell.
@@ -2263,6 +2298,17 @@ parallel to other work? I think that would gain more."
     delivers by its session, and the dispatch gives no reason. It matters once, at the release: under P1, *For the
     later items* of that review. Run.
 
+  **What became of 32 to 36.** Each has a test that was red before its fix.
+
+  - **Advisory 32**: fixed. The stop on a `follow` that could not tell quotes the end of its output, in a run and in
+    the fixes pass, and so does the one on a wrapper that did not get its push out.
+  - **Advisory 33**: fixed, as §2.8 has it: an event that the pass names at its end. One that a stop cut off has it too.
+  - **Advisory 34**: fixed. The questions on a red build quote the end of what the follow said, and claim nothing of
+    the stage.
+  - **Advisory 35**: fixed. The dispatch says that a stop came while the command ran, and where its log and its files
+    are.
+  - **Advisory 36**: fixed, as §4 has it. The run takes the project's first table up as its file gains it.
+
   **Review of W4's fixes** (`1bc8ff1`, with the merge `6ad005d` under it; read 2026-12-24): 9 blocking
   findings, 21 advisory.
 
@@ -2884,6 +2930,33 @@ parallel to other work? I think that would gain more."
     with an old red in it. Pebble is such a one.
   - **W8**: `plan-template.md` and the skill say nothing of `rewrite` and `proceed` in one answer.
 
+  **What became of its blocking findings 5 to 12, and of advisory 6, the second half of 7, and 8 to 13.** Played on
+  `0f185a2` first, where each still held but one: `told` says what is out with pushes turned off over a stop (part of
+  advisory 8). Each fix has a test that was red before it. What makes most of the first and the last group impossible is
+  §2.6, *Whose a commit is*, and one rule on what a push let out (§2.4).
+
+  - **Blocking 5**: fixed. A fix in another repo keeps its turn until it came to a good end there, so the red build of
+    that repo is seen to first, and its answer with it.
+  - **Blocking 6**: fixed. A push that the driver did not make is a row like its own, read off git's log of origin's
+    branch, and is told and followed whatever goes out on top of it.
+  - **Blocking 7**: fixed. The log and the dispatch say it whoever makes the push.
+  - **Blocking 8 and 9**: gone. What the hold let through is out repo by repo, by the slice's own commits.
+  - **Blocking 10**: fixed. What another role writes on an entry since, a mark or a label that has it owed, counts.
+  - **Blocking 11**: fixed. An entry that is owed without the wrap-up's strike or clearing note comes back live.
+  - **Blocking 12**: fixed. A test-fixer's commit in a phase's own gate ends no clearing either.
+  - **Advisory 6**: fixed, in the fixes pass too.
+  - **Advisory 7**: its second half is fixed. The empty commit goes on top of whatever the base holds, and where the
+    slice has a commit to push there, that push starts the build.
+  - **Advisory 8**: fixed. The dry run looks at the primary repo in every plan.
+  - **Advisory 9 to 13**: fixed. A strike that the run-slice session wrote is the operator's answer, which it alone takes
+    off. `strike --commit` wants each hash it names to be one that some repository has.
+  - **Of the rules without a test**: those of advisory 26 on a push that did not go out, on what a left-out wrap-up
+    corrected and on the empty commit beside the index have one, and so has the second half of 27.
+  - **Not asked of this item, and settled by it: blocking 4.** A commit on record that git cannot read ends no resume.
+    A reported one keeps its row, and a phase's range that is gone from the clone goes off the record.
+  - **Advisory 23**: settled for a commit by hand that a later phase's merge finds: the review and the docs are handed
+    it (§2.3). One made behind the last phase has no line still.
+
 - [x] **W5. Acceptance.** §2.7. The dispatch from Delivery's record; `test-agent.md` without the
   rebase, the push and the wait where the driver delivered; the lease released while the run
   writes; the session where `test_phase` is off; the generation bar reworded for Acceptance
@@ -3429,6 +3502,36 @@ parallel to other work? I think that would gain more."
   - **E2**: a rollout that stays broken with the docs run again behind it; a cure pushed by hand over a `blocked`
     stop; a phase in another repo that is no cure, whose writer strikes the entry; and a red build of the first repo
     while another slice's pin arrives in the second, beside this slice's own change there.
+
+  **What became of its blocking findings 1 to 7, and of advisory 1 to 5, 9, 12, 14, 15 and 17.** Each was played on
+  `0f185a2` first and still held, and each fix has a test that was red before it. Two rules make most of them
+  impossible: a push's end says that of its own commit alone (§2.6), and a commit is known by its author, second and
+  subject (§2.6, *Whose a commit is*).
+
+  - **Blocking 1**: gone. Only a look at the commit whose rollout failed says that it came through. A push that a later
+    one overtook before it was followed is looked at too: the older case there, a commit pushed by hand with docs on top.
+  - **Blocking 2**: fixed. The entry is known by the push's record, comes back where a phase had struck it for a cure
+    that was none, and is a new one where the strike was the operator's answer.
+  - **Blocking 3**: fixed. A push out of the checkout is seen by git's own log, whatever the driver had seen standing.
+  - **Blocking 4**: gone. An answer is what a phase or a person committed.
+  - **Blocking 5**: fixed, as §2.6.2 has it now.
+  - **Blocking 6 and 7**: gone. A rebase makes no commit another, and the fix is looked for from the first of a repo's
+    red builds in a row.
+  - **Advisory 1, 2 and 4**: fixed, 4 in all its three parts.
+  - **Advisory 3**: fixed. **Advisory 5**: fixed. The strike comes before the record of the good end.
+  - **Advisory 9**: fixed. A tail behind the heading is read, and a row under a row, or `by hand` in no row of its own,
+    is an error.
+  - **Advisory 12, 14 and 15**: fixed. The question over the order names the fix, says "what may be its fix" of a
+    person's commit, and `Go on` says how far it reaches.
+  - **Advisory 17**: fixed. Both suites, and the pass's, stand in the one fence.
+  - **Of the rules without a test** (advisory 16): the docs' and the wrap-up's commits, a shared repo's among them, what
+    `note` saves, the order in a round with no red build, a phase that the operator adds, and the lease of a second look
+    have one.
+  - **Not asked of this item, and settled by it: blocking 10.** The commit before the slice is found again after a rebase
+    by what it is and not by a count (`_move_start`), and it stays below a fix that somebody put on origin alone.
+  - **Advisory 6**: its second half is settled. What a session commits and pushes behind the driver's delivery is
+    followed by the driver, with a test round behind it. **Advisory 7**: its first case is settled. The operator's own
+    fix, pushed out of the checkout, has no full test run made again.
 
 - [x] **W6. The fixes pass through Delivery.** §2.8. `fixes_delivery.py`, over the steps of
   `delivery.py`: a red, a red build and the two questions a push can end on are what a `Road` names, the
@@ -4045,7 +4148,8 @@ parallel to other work? I think that would gain more."
   - **14. An answer given while Pilot's halt stands is not kept**: the command that `wait` names next carries none, and
     pushes. The stop does say "the same command". Run.
   - **15. A fix that was left out is made again and pushed** by a next pass that starts before its card is recorded. Run.
-  - **16. An entry made sensitive by `relabel` holds nothing up**, where the same by `amend` does. Run.
+  - **16. An entry made sensitive by `relabel` holds nothing up**, where the same by `amend` does. Run. **Settled** by the
+    fixes of the reviews of W6b and of the driver's next fixes: what has an entry owed counts whatever command wrote it.
 
   **Advisory, the table:**
 
@@ -4372,6 +4476,90 @@ parallel to other work? I think that would gain more."
   - **E2**: a service out of memory in the second run behind a `blocked` fixer, answered by a commit; two suites red
     by one fault of the harness; a red build whose phase puts the fix in another repo than its Target; a commit in a
     repo that no phase targets.
+  **What became of its blocking findings 4 to 6, and of advisory 12 to 15.** Each was played on `0f185a2` first and
+  still held, and each fix has a test that was red before it. What answers them once is §2.6, *Whose a commit is*: a
+  commit outside a phase's Target is as much the slice's as one inside it, in every question that is asked of it.
+
+  - **Blocking 4**: fixed. What a phase made outside its Target counts as the fix of a red build.
+  - **Blocking 5**: fixed. The repo is one of the run's from the round that reports the commit on. Where nothing can push
+    it, for want of an `origin` or since the commit is on no branch that is checked out, it is an action of the
+    operator's in the report.
+  - **Blocking 6**: fixed. The commit before the slice is below what a phase made there outside its Target.
+  - **AIWF-342's ruling, "every commit a phase made in that repo"**: met in the repos of the run's that no other session
+    shares, by what the driver finds in the base as each phase merges. In a shared repo and the spec repo the writer's
+    word is all there is still, since other sessions commit there the whole time.
+  - **Advisory 12**: fixed. A commit that changed nothing beside the slice's folder, or that is nowhere, starts no review.
+  - **Advisory 13**: fixed. Each verdict on disk that no round has read yet is read.
+  - **Advisory 14**: fixed, with blocking 4 of the review of the driver's fixes.
+  - **Advisory 15**: fixed. A commit made before the phase began is another session's.
+  - **Of the rules without a test** (advisory 17): a commit that `Take it out` drops goes off the record, and one that git
+    cannot read stays, each has one.
+
+  **Stops and kills, after these fixes.** The sweep has 81 scenarios, nine of them new, and three stricter rules: every
+  push is followed to its end, an overtaken one too; a rollout counts as come through by a look at its own commit alone;
+  and a wrapper that a stop fell on is told as that. The real `run()` was
+  stopped once and resumed at 13,653 points over real git: each kill and halt of the 42 scenarios that these fixes touch,
+  each sixth of the others, each ninth interrupt, and each fourth again on the last state of the code. No commit was lost,
+  pushed twice, pushed unread or without the lease, or left unfollowed. The fixes pass was stopped at 2,360 points of its 56
+  scenarios, and no rule of it broke. 34 random runs of three repos ended with every push followed and the right entries.
+  - *What it found in these fixes, closed since*: a build known to be red as a kill fell was told as "not followed" where the
+    resume's round was the session's, and the run ended over it; a run ended behind a failed rollout with an overtaken push
+    not looked at; and a fix that somebody put on origin out of another clone was followed by nobody.
+  - *What it found that is older*: a kill inside the driver's own rebase onto origin left that under way, and each resume at a
+    phase's start stopped on git's error. The resume takes it back now (`taking` in `state.json`).
+  - *The stop on the third commit behind a delivery* comes at every stop but the two saves behind its own record, as with
+    any stop that asks nothing.
+  - *What still differs is what the review of the next fixes judged*: the docs' pages put aside, a `plan.md` left staged, a
+    blocked fixer's event lost at a phase's gate, and in `red_nothing` one save at which the other question on a red build is
+    asked, which is there on `0f185a2` as well.
+
+  **The tests.** By `ast` 102 are new, 20 changed and one gone, with its rule that a wrap-up which starts over loses its
+  marks. 59 rules of these fixes were broken one at a time, and each turns a test red. Three clauses that none missed were
+  redundant, and are gone. In the suites' fake git a `rev-list` without `--count` answers nothing now, where it answered "0".
+
+  **Calls of these fixes that this page did not rule**, those of the review of the driver's fixes and of its next fixes
+  among them. The first group changes what the operator sees or does.
+
+  - **A run looks at a push more often.** Behind a cure in the same repo the failed commit is followed once more, and so
+    is each push that was overtaken before its follow ended. Such a look starts no build. It asks of the project's `follow`
+    that it goes by the newest build that carries a commit and had work to do, which PilotApp's does (§4).
+  - **What a session or a person pushes is followed by the driver, with a test round behind it**, also where the
+    session's dispatch asked for no push.
+  - **A repo that no phase targets is gated, checked and pushed** once a phase has committed in it, by §2.6, step 6: a
+    slice whose code is half out is broken. The plan's hold keeps it back as any other.
+  - **A commit that no verdict names is told to the reviewer as that**, a person's own among them, and it is reviewed.
+  - **An entry of Acceptance's about a repo that is not out yet can stop its push** (`owed_hold`). R2 stands: the entry
+    reaches the operator as written.
+  - **An entry that a left-out wrap-up had settled comes back live**, and where its clearing note rested on a commit of its
+    own the recommendation is `Fix it first`.
+  - **`strike --commit` takes hashes alone**, and only the run-slice session takes its own strike off.
+  - **A push order that says `by hand` in prose is an error**, which the planner's dry run shows.
+  - **A project's first `[delivery]` table counts from when the run's file has it**, in the fixes pass too, unless
+    `take_origin`, the lease or the test phase differ from the driver's start.
+  - **What the push wrapper found in the fixes pass comes to the operator** at the pass's end, one entry a push.
+  - **Commits are told apart by author, second and subject.** One that somebody gave other words is another commit, a
+    person's. Two commits of one author in one second under one subject are told apart where they stand on one line of
+    history, and else not.
+  - **A push out of another clone is found by the slice's own commits alone.** What a person commits and pushes there is
+    origin's, as before.
+
+  **For the later items, from these fixes:**
+
+  - **The third fix item**: `slice_commits.py` answers whose a commit is and who pushed it. Its blocking 4 of the first
+    review and 10 of the second are settled, and parts of advisory 7 and 23 (under W4 and W5). Seen on the way and left: a
+    full test run that is made under the lease, for origin's commits that came in during the wait, measures its red with the
+    lease held (§2.6.1), and `run_loop._outside_commits` still takes a ledger's commits for the review and the docs alone,
+    not for the push and the measuring. A ledger names clones that the project's own page pushes from.
+  - **W8**: `slice_commits.py` is new, and this repo's `CLAUDE.md` does not list it. `run-loop.md` § After the last phase,
+    *Delivery*, has two paragraphs more, on whose a commit is and on who pushed what. The `trap` recipe (advisory 13 of
+    the next fixes) and the words of §2.6.2 on a session's waits (advisory 6) are still yours.
+  - **E2**, beside what the three reviews name: a cure committed and pushed by hand in the failed repo over `blocked`; a
+    page pushed on top of a broken rollout, by the session and by hand over a check's stop; a red build whose phase puts
+    the fix next door and reports it; a fix that waits while origin conflicts in its repo, so that the session takes it
+    out; and a commit left out of a verdict, read in the review's file. Each is a scenario of the sweep (`FIXED` in
+    `t6/w6b-review/stops/harness.py`), so its stops are played.
+  - **E1**: Pebble's stub `follow` has to answer for an overtaken commit as §4 has it now, or a cure never counts as one.
+
 - [x] **W7. The tail's mark, the names and the tools.** §3, §6. `tail: 2` and the refusal of an
   old state; the seeded steps and the kinds; `pilot_progress.py`, `debrief.py`, `seed_timings.py`,
   the labeller with its version, the close-out's owed readers and run header, preflight's report.
@@ -4425,7 +4613,9 @@ parallel to other work? I think that would gain more."
   the main one every eleventh stop was played, over its 43 scenarios. Each way in which a stop differs from the
   unstopped run is there on `110621b` too, at the same step. One of those may want
   a look: in `repair_3`, a stop at 19 of the 52 saves of acceptance keeps the stop on the third commit behind a
-  delivery from coming, and the review of W4's fixes has it that no stop but that one starts the count over.
+  delivery from coming, and the review of W4's fixes has it that no stop but that one starts the count over. **Looked at
+  and closed**: a round is counted as it opens, by what the test round reported, and not where the loop asks whether to go
+  round again, which a stop there skipped. The newest form of that sweep is `t6/w6b-review/stops/`.
 
   **The tests.** 34 are new. One went with its rule, that a run whose tail began before the split step
   is not counted: the refusal comes before it. Of the rest, those that change have a name, the order of the
@@ -5401,7 +5591,10 @@ parallel to other work? I think that would gain more."
     scan alone, a comment too, and each line of `.aiworkflowrc` that names it.
   - **G**: a run in its coding phases as PilotApp's branch lands goes on with the table it read as it started, which is
     none, and Acceptance's session delivers it by itself. Its dispatch says "Pushing is this phase's" and not why. A
-    halt and a resume once origin is taken in puts it right. 055 and 104 are in their phases now.
+    halt and a resume once origin is taken in puts it right. 055 and 104 are in their phases now. **Not needed any
+    more** since the driver takes a project's first table up as its file gains it (advisory 36 under W4). A run that is
+    coding at the release has to be halted and resumed once all the same, to be on the new plugin at all, and that one
+    resume can come before PilotApp's branch lands.
 
   **What became of the findings** (`9211d0d0`, the follow, and `e0171d7b`, the pages, in PilotApp, 2026-12-24). The
   replays of the two blocking ones end 0, and are gone. One rule was behind the pages' findings, and holds since: what
@@ -5620,6 +5813,18 @@ Each item appends a line here for what it changed, in the changelog's own voice.
   told of a ruled push as news, a session with no test phase has the gate's logs, and a push order of prose
   alone is an error. An interrupt as a project's command starts ends it too, a killed driver's command is ended
   before the resume installs anything, and `project-contract.md` says what a command has to know of its end.
+- **The fixes of the reviews of the driver's fixes and of W6b.** The driver knows a commit by its author, its second
+  and its subject, so a rebase onto a moved origin makes none of the slice's a stranger's, and it reads who pushed what
+  off git's own log (`slice_commits.py`). A phase's commit outside its Target is the slice's in every way: its repo is
+  tested, gated and pushed though no phase targets it, a red it made is no older one, and it counts as the fix of a red
+  build. One that no verdict names is found as the phase merges, and the review is handed it. How a push ended says that
+  of its own commit alone: a page of docs pushed on top of a broken rollout strikes the operator's entry no more, each
+  push that a later one overtook is followed too, and a cure that was none brings a struck entry back. A project's
+  `follow` has to say of an overtaken commit what became of its work (`project-contract.md`). The hold lets an entry out
+  repo by repo, hears what another role writes on it since, and asks about a defect whose fix was left out with the
+  wrap-up. A project's first `[delivery]` table counts from when a run's file has it. A stop on a command quotes the end
+  of its output, what the push wrapper finds in the fixes pass comes to the operator, a push that no check reads is said
+  to be one whoever makes it, and a push order that says `by hand` in prose or nests its rows is an error.
 
 ## 9. Rulings
 

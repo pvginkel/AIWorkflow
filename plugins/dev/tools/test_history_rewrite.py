@@ -221,6 +221,31 @@ def test_what_the_rounds_reported_follows_and_a_lost_commit_goes_off_record():
         assert state["slice_starts"] == {str(d.app): start}
 
 
+def test_a_commit_that_git_cannot_read_ends_no_resume():
+    """A session named one that never was, or cleared what the old commits
+    carried out of the clone with them: each resume stopped on git's error. The
+    first keeps its row in the diff files, and what went off its range is off
+    the record as after any rewrite."""
+    for pruned in (False, True):
+        with door(conf()) as d:
+            leaks(d)
+            gone = d.head(d.app)
+            d.r.state["phases"]["1"]["outside_commits"] = [
+                {"repo": str(d.app), "sha": "f" * 40},
+                {"repo": str(d.app), "sha": ["a", "list"]}]
+            was = history_rewrite.heads(d.r)
+            take_out(d)
+            if pruned:
+                sh(d.app, "reflog", "expire", "--expire=now", "--all")
+                sh(d.app, "gc", "-q", "--prune=now")
+                assert not d.r.git_ok("cat-file", "-e", gone, root=d.app)
+            history_rewrite.follow(d.r, was)
+            phase = d.r.state["phases"]["1"]
+            assert [made["sha"] for made in phase["outside_commits"]] == [
+                "f" * 40, ["a", "list"]]
+            assert ("landed" in phase) is not pruned
+
+
 def test_a_shared_repo_keeps_its_record():
     with door(conf()) as d:
         leaks(d)

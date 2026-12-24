@@ -85,6 +85,19 @@ def run(cmd: str, cwd: Path, env: dict[str, str], log_path: Path, cap: float,
     return proc.returncode if exited else None
 
 
+def tail(log: str, lines: int = 40, chars: int = 4000) -> str:
+    """The end of a command's output as a document quotes it, or the details
+    of a stop that no document carries."""
+    try:
+        text = Path(log).read_text(errors="replace")
+    except OSError:
+        return "> (its output cannot be read)"
+    said = "\n".join([ln.rstrip() for ln in text.splitlines()
+                      if ln.strip()][-lines:])[-chars:]
+    return ("\n".join(f"> {ln}".rstrip() for ln in said.split("\n"))
+            if said else "> (it printed nothing)")
+
+
 def _say(log: int, line: str) -> None:
     """A line of the driver's own in a command's log, by the file descriptor
     the command was given: what still writes there goes on behind it."""

@@ -27,10 +27,13 @@ if str(TOOLS) not in sys.path:
 import close_out  # noqa: E402
 import delivery  # noqa: E402
 import pilot_progress  # noqa: E402
+import project_command  # noqa: E402
 import red_run  # noqa: E402
 import run_tail  # noqa: E402
+import slice_commits  # noqa: E402
 import test_run_loop as t  # noqa: E402
 from loop_errors import Bailout, Halted  # noqa: E402
+from test_project_command import a_folder, fence  # noqa: E402
 from test_run_loop import V, patched, sh  # noqa: E402
 
 APP_TEST = "kc project test --project app"
@@ -263,7 +266,8 @@ def quiet(call):
 @contextlib.contextmanager
 def door(*args, **kw):
     with tempfile.TemporaryDirectory() as tmp, t.plain_git(), patched(
-            t.run_loop, WORKTREE_ROOT=Path(tmp) / "worktrees"):
+            t.run_loop, WORKTREE_ROOT=Path(tmp) / "worktrees"), \
+            fence(Path(tmp).resolve()):
         yield Door(tmp, *args, **kw)
 
 
@@ -289,6 +293,23 @@ def fixer(outcome, placed=None, effect=None, **more):
     verdict = {"outcome": outcome, "summary": "measured", **more,
                **({"placed": placed} if placed else {})}
     return ("test-fixer", verdict, *([effect] if effect else []))
+
+
+def says(code, *lines, does=None):
+    """A command of the project's that prints `lines` and exits `code`, behind
+    what `does`, another one, did."""
+    def runs(loop, env, log_path):
+        if does is not None:
+            does(loop, env, log_path)
+        log_path.write_text("".join(f"{line}\n" for line in lines))
+        return code
+    return runs
+
+
+def logged(d, words):
+    """The log's lines that hold `words`."""
+    return [ln for ln in (d.slice_dir / "log.txt").read_text().splitlines()
+            if words in ln]
 
 
 def entries(d, words=""):
@@ -626,12 +647,12 @@ def test_whether_a_wrapper_pushed_is_read_off_origin_never_off_its_exit():
         said = t.flat(delivery.told(d.r))
         assert f"`{WRAP}` ended with exit 1" in said
         assert "what it found is yours to rule on" in said
-    # cut short by a stop: what it looks at across the push nobody saw
+    # not run on it: what it looks at across the push nobody saw
     with door(config, ahead=("App",)) as d:
         d.r.commands[WRAP] = [pushes(0)]
         assert d.deliver() is False
         d.rows[-1]["push"] = None
-        assert "was cut short by a stop" in t.flat(delivery.told(d.r))
+        assert f"`{WRAP}` was not run on it" in t.flat(delivery.told(d.r))
     # a success said over a push that was not made, and one a roll held up
     with door(config, ahead=("App",)) as d:
         d.r.commands[WRAP] = [0, 4, pushes(0)]
@@ -849,7 +870,7 @@ def test_a_repo_the_table_has_no_entry_for_is_checked_too_or_said_not_to_be():
         assert said not in told_of(d, d.app)[0]
         assert f"no check of the project's reads {d.deploy}'s push" in (
             d.slice_dir / "log.txt").read_text()
-        assert delivery.unread(d.r, [d.app, d.deploy]) == [d.deploy]
+        assert list(delivery.unread(d.r, [d.app, d.deploy])) == [d.deploy]
 
 
 def rewrites_the_table(d, config, commit=True):
@@ -1116,6 +1137,54 @@ def test_a_byte_that_is_no_text_in_a_checks_output_ends_no_run():
         assert d.deliver() is False and d.out(d.app)
 
 
+NO_ENTRY = "`[delivery]` has no entry for it and names no `others`"
+NO_BEFORE = "`[delivery]` has an entry for it that names no `before`"
+
+
+def test_a_repo_that_goes_out_unread_is_named_each_round_whoever_pushes_it():
+    """The log's line and the dispatch's were written of the driver's own push
+    alone (review of the driver's fixes)."""
+    by_hand = "## Push order\n\n- by hand — the stage's first deploy"
+    for config, plan in ((conf(app=("before",), deploy=()), ""),
+                         (conf(app=("before", "follow"), deploy=()), by_hand),
+                         (conf(app=("before", "follow"), deploy=()), "")):
+        with door(config, plan=plan) as d:
+            for n in (1, 2):
+                assert d.deliver() is False
+                lines = logged(d, "no check of the project's reads")
+                assert len(lines) == n and all(
+                    f"{d.deploy}'s push: {NO_ENTRY}" in ln for ln in lines)
+                [told] = [ln for ln in delivery.told(d.r).splitlines()
+                          if "NO CHECK of the project's read" in ln]
+                assert str(d.deploy) in told and NO_ENTRY in told
+                delivery.tested(d.r)
+                t.local_commit(d.deploy, f"src/more{n}.py")
+
+
+def test_an_entry_that_names_no_check_is_named_beside_those_that_do():
+    """It may mean that its repo needs none, and nobody can tell that from one
+    that was forgotten."""
+    others = conf(app=("follow",), deploy=("follow",)).replace(
+        "[delivery]\n", f'[delivery]\nbefore = ["{SCAN}"]\n'
+        f'others = ["{SCAN} the others"]\n')
+    for config in (conf(app=("before", "follow")), others):
+        with door(config) as d:
+            assert d.deliver() is False and d.out(d.deploy)
+            assert f"read what it carried: {NO_BEFORE}" in told_of(
+                d, d.deploy)[0]
+            assert NO_BEFORE in logged(d, f"reads {d.deploy}'s push")[0]
+            assert delivery.unread(d.r, [d.app, d.deploy]) == {
+                d.deploy: NO_BEFORE}
+
+
+def test_a_dry_run_names_the_primary_repo_too_where_the_docs_go_out_unread():
+    for app, why in (((), NO_ENTRY), (("follow",), NO_BEFORE)):
+        with door(conf(app=app, deploy=("before", "follow"))) as d:
+            assert delivery.unread(d.r, [d.deploy]) == {d.app: why}
+    with door(conf(app=(), deploy=("before",), push=False)) as d:
+        assert delivery.unread(d.r, [d.deploy]) == {}, "nothing goes out"
+
+
 # -- where the test phase's session delivers -----------------------------------
 
 def test_the_session_delivers_where_the_driver_cannot():
@@ -1311,6 +1380,40 @@ def test_a_repo_nothing_follows_is_the_sessions_to_wait_for():
         assert "is yours" not in by_repo[str(d.app)]
 
 
+def test_the_projects_first_table_is_gone_by_once_the_run_has_it():
+    """Origin brings it while the slice runs, and the session delivered with no
+    word of why (review of P1's last fixes). A resume would have read it."""
+    with door(conf(table=False)) as d:
+        assert not d.r.cfg.follows, "as the driver started"
+        t.pushed(d.app_far, ".aiworkflowrc", conf(app=("before", "follow")))
+        assert d.deliver() is False
+        assert [row["outcome"] for row in d.rows] == ["delivered"] * 2
+        assert d.r.did.index(f"{SCAN} App") < d.r.did.index("push App") \
+            < d.r.did.index(f"{FOLLOW} App")
+        assert len(logged(d, "the run goes by it from here on")) == 1
+    # one that was there stays as it was read then
+    with door() as d:
+        assert d.r.cfg.follows
+        t.pushed(d.app_far, ".aiworkflowrc", conf().replace(FOLLOW, "another"))
+        assert d.deliver() is False
+        assert f"{FOLLOW} App" in d.r.did and "another App" not in d.r.did
+
+
+def test_a_first_table_that_rests_on_another_lease_waits_for_the_next_start():
+    with door(conf(table=False, lease=False)) as d:
+        assert not d.r.cfg.follows
+        t.pushed(d.app_far, ".aiworkflowrc", conf())
+        assert d.deliver() is False
+        assert d.rounds[-1]["outcome"] == "agent" and not d.rows
+        why = ("`.aiworkflowrc` gained its `[delivery]` table after this driver "
+               "started, and its `lease` is not what the driver started with")
+        assert f"are yours: {why}" in t.flat(delivery.told(d.r))
+        assert logged(d, f"[delivery] {why}")
+        d.again()
+        assert d.deliver() is False
+        assert [row["outcome"] for row in d.rows] == ["delivered"] * 2
+
+
 # -- how the follow command says it ended --------------------------------------
 
 def test_a_command_that_cannot_tell_is_run_once_more_and_then_the_run_stops():
@@ -1492,6 +1595,42 @@ def test_nothing_else_goes_out_over_a_failed_rollout_nobody_has_looked_at():
             assert d.runs([clean, clean], at=d.r.state["run_phase"]) == 0
             assert "push Deploy" not in seen[0]
             assert "push Deploy" in seen[1] and d.out(d.deploy), stopped
+
+
+def test_a_stop_that_no_document_carries_quotes_the_end_of_the_output():
+    """The session reads such a stop in bailout.json alone, and a command says
+    the way out in its last line (review of P1's last fixes)."""
+    way_out = "nothing builds this repo: start it by hand, then resume"
+    for cmd in (FOLLOW, WRAP):
+        with door(conf(app=("push", "follow")), ahead=("App",)) as d:
+            d.r.commands[WRAP] = [pushes()]
+            d.r.commands[cmd] = [says(4, "looking", way_out)] * 3
+            bail = d.stops("blocked", question=False)
+            assert bail.details.endswith(
+                f"The end of its output:\n\n> looking\n> {way_out}")
+            assert way_out in json.loads(
+                (d.slice_dir / "bailout.json").read_text())["details"]
+
+
+def test_a_wrapper_that_a_stop_left_at_work_is_told_with_its_log():
+    """The driver alone was killed: its wrapper went on to the end of what it
+    checks, and the session read that it was cut short, with no word of the log
+    (review of P1's last fixes)."""
+    def killed(loop, env, log_path):
+        says(0, "the site was down for 40 s", does=pushes())(
+            loop, env, log_path)
+        raise KeyboardInterrupt
+    with door(conf(app=("push", "follow")), ahead=("App",)) as d:
+        d.r.commands[WRAP] = [killed]
+        with contextlib.suppress(KeyboardInterrupt):
+            d.deliver()
+        r = d.again()
+        assert d.deliver() is False and f"{WRAP} App" not in r.did
+        [line] = told_of(d, d.app)
+        at = d.slice_dir / "delivery" / "r1" / "App_push"
+        assert f"stopped while the push command `{WRAP}` was at work" in line
+        assert f"is in {at}.log, and its files in {at}" in line
+        assert "cut short" not in line and "ended with" not in line
 
 
 # -- a red build ---------------------------------------------------------------
@@ -2104,7 +2243,7 @@ def test_the_red_of_a_build_is_noted_as_a_builds():
             assert says in d.stops("delivery_red").details
             entry, _ = t.the_one_entry(d.slice_dir)
             assert card in entry["proposal"]
-            assert ("one that does deploys nothing" in entry["consequence"]
+            assert ("one that does holds up the slice" in entry["consequence"]
                     ) is (not tests)
             assert "went on past it" not in entry["consequence"]
 
@@ -2124,6 +2263,44 @@ def test_a_ruling_on_one_suite_accepts_no_build_that_named_no_test():
                 assert [row["outcome"] for row in d.rows] == ["red_accepted"]
             else:
                 d.stops("delivery_red")
+
+
+def test_a_later_look_at_one_build_is_no_second_build():
+    """The operator's phase was in another repo, so the same commit is looked at
+    again behind it. Nothing had built it a second time, and the question said
+    so and recommended a phase (review of the driver's next fixes)."""
+    with door(loop=BuildLoop, here=[[]], ahead=("App",),
+              script=[fixer("issues", "unplaced")],
+              commands={FOLLOW: [lists_red(T1)]}) as d:
+        d.stops("delivery_red")
+        d.merges("2", d.deploy)
+        r = d.again([fixer("issues", "unplaced")], here=[[]],
+                    commands={FOLLOW: [0, lists_red(T1)]})
+        [ask] = d.stops("delivery_red").asks
+        assert "push App" not in r.did and f"{FOLLOW} App" in r.did
+        assert "second build" not in ask["body"]
+        assert ask["recommend"] == "Build it again"
+
+
+def test_the_question_on_a_red_build_quotes_the_command_that_followed_it():
+    """The build of a repo can have more than one job, and the command knows
+    which one was red. The question said that nothing shows that the stage runs
+    the slice (review of P1's last fixes)."""
+    known = "the stage runs the slice: the red is in the image's second job"
+    red = says(1, "waiting", known)
+    for had, reason in ((False, "delivery_red"), (True, "red_question")):
+        with door(loop=BuildLoop, ahead=("App",),
+                  script=[] if had else [fixer("issues", "unplaced")],
+                  commands={FOLLOW: [red]}) as d:
+            if had:
+                d.r.state["red_phases"] = {"8": {
+                    "target": "app", "sweep": 1, "appended": True,
+                    "rows": [{"repo": str(d.app), "component": None,
+                              "verb": "test"}]}}
+            [ask] = d.stops(reason).asks
+            assert ("The end of what the command that followed the build "
+                    f"printed:\n\n> waiting\n> {known}") in ask["body"]
+            assert "nothing says" not in ask["body"]
 
 
 # -- what a repo is owed, whoever pushed it ------------------------------------
@@ -2419,7 +2596,7 @@ def test_a_commit_a_phase_made_outside_its_target_is_the_slices_to_push():
         d.r.state["phases"]["2"] = {
             "status": "merged", "target": t.PROJECT, "outside_commits": [
                 {"repo": str(d.deploy), "sha": made}, "no commit"]}
-        assert delivery.own(d.r, d.deploy) == {made}
+        assert slice_commits.own(d.r, d.deploy) == {made}
         assert delivery._slices(d.r, d.deploy, "main")
 
 
@@ -2824,8 +3001,10 @@ def test_a_fix_that_takes_more_out_ahead_of_the_plans_order_is_asked_about():
         fixed(d)
         [ask] = d.stops("delivery_red").asks
         assert ask["recommend"] == "Push Deploy first"
-        assert "local: src/slice.py" in ask["body"]
-        assert "local: src/fix.py" not in ask["body"]
+        fix, along = ask["body"].split("would take along:")
+        assert "local: src/slice.py" in along and "src/fix.py" not in along
+        assert "local: src/fix.py" in fix and "committed in Deploy" in fix
+        assert d.head(d.deploy)[:12] in ask["options"][1]["line"]
         assert not d.out(d.deploy)
         # a plain resume is that answer, and the red build asks nothing more
         d.again(commands={FOLLOW: [0, lists_red(T1)]})
@@ -2841,11 +3020,11 @@ def test_a_fix_that_takes_more_out_ahead_of_the_plans_order_is_asked_about():
         sh(d.deploy_far, "fetch", "-q", str(d.deploy), "main")
         sh(d.deploy_far, "cherry-pick", fix)
         sh(d.deploy_far, "push", "-q", "origin", "main")
-        d.again(commands={FOLLOW: [lists_red(T1)]})
+        d.again(commands={FOLLOW: [0, lists_red(T1)]})
         assert d.deliver() is False
         assert [s for s in steps(d) if not s.startswith("sweep")] == [
-            f"{FOLLOW} App", "push App", f"{FOLLOW} App", "push Deploy",
-            f"{FOLLOW} Deploy"]
+            f"{FOLLOW} Deploy", f"{FOLLOW} App", "push App", f"{FOLLOW} App",
+            "push Deploy", f"{FOLLOW} Deploy"]
     with red() as d:            # no order to go by, so nothing to ask
         fixed(d)
         assert d.deliver() is False
@@ -2854,6 +3033,827 @@ def test_a_fix_that_takes_more_out_ahead_of_the_plans_order_is_asked_about():
 
 
 # -- origin's commits that came in by another way ------------------------------
+
+# -- how a push ended says that of its own commit alone ------------------------
+
+def broken_by(*commits):
+    """The `follow` commands of a stage that `commits` broke: each says 2 of
+    one of those whenever it is asked, and 0 of any other, a page of docs'
+    among them."""
+    return {FOLLOW: [lambda loop, env, log: 2 if env["DEV_PUSH_COMMIT"]
+                     in commits else 0] * 12}
+
+
+def live(d, words="the rollout of"):
+    return [e for e in entries(d, words) if not e["strike"]]
+
+
+def test_a_push_of_docs_is_no_cure_of_a_broken_rollout():
+    """Its build has nothing to do, so its good end says nothing of the stage:
+    the operator's entry was struck, and the broken push was never looked at
+    again."""
+    for config in (None, conf(test=False)):
+        with door(config) as d:
+            first = d.head(d.app)
+            clean = V["test_clean"]
+            page = (*clean, lambda loop, d=d: t.local_commit(
+                d.app, "docs/page.md"))
+            assert d.runs([page, clean], commands=broken_by(first)) == 0
+            assert steps(d) == [
+                "push App", f"{FOLLOW} App", "test-agent", "push App",
+                f"{FOLLOW} App", "push Deploy", f"{FOLLOW} Deploy",
+                f"{FOLLOW} App", "test-agent"]
+            [entry] = live(d)
+            assert first[:12] in entry["headline"]
+            assert not any(note.get("history") for note in entry["notes"]), (
+                "nor was it struck and put back")
+            assert "## See to the rollout of App at" in (
+                d.slice_dir / "close-out.md").read_text()
+            last = t.flat(prompts(d.r, "test-agent")[-1])
+            assert "First: the rollout of App did not come through" in last
+            # the last push first, though the other was looked at behind it
+            assert last.index(d.head(d.app)[:12]) < last.index(first[:12])
+
+
+def test_a_push_of_docs_lets_no_other_repo_go_before_a_session_looked():
+    with door() as d:
+        first = d.head(d.app)
+        d.r.commands = broken_by(first)
+        assert d.deliver() is False
+        t.local_commit(d.app, "docs/by-hand.md")
+        d.r.did.clear()
+        assert d.deliver() is False
+        assert steps(d) == ["push App", f"{FOLLOW} App", f"{FOLLOW} App"]
+        assert not d.out(d.deploy)
+        assert d.rounds[-1]["outcome"] == "rollout_failed"
+
+
+def test_the_docs_own_commit_is_no_answer_to_a_failed_rollout():
+    """Deploy's rollout fails with App and Site to go. A phase in Site is an
+    answer, and the page written behind it in App is none."""
+    with door() as d:
+        site = third(d)
+        d.r.commands = broken_by(d.head(d.app))
+        assert d.deliver() is False
+        d.merges("2", site)
+        d.r.state["doc_phase"] = {"stage": "done", "commits": [
+            {"repo": str(d.deploy),
+             "sha": t.local_commit(d.deploy, "docs/page.md")}]}
+        d.r.did.clear()
+        assert d.deliver() is False
+        assert steps(d) == ["push Site", f"{FOLLOW} App"]
+        assert d.rounds[-1]["only"] == [str(site)] and not d.out(d.deploy)
+
+
+def test_a_cure_pushed_by_hand_in_the_failed_repo_is_an_answer():
+    """Committed and pushed over the session's `blocked`, before the driver saw
+    it stand there: nothing followed it, and the run ended on the old push."""
+    blocked = ("test-agent", {"outcome": "blocked", "summary": "it is down"})
+    for config in (None, conf(test=False)):
+        with door(config) as d:
+            first = d.head(d.app)
+            assert d.runs([blocked], commands=broken_by(first)) == 3
+            d.r.state = t.load_state(d.slice_dir)
+            cure = t.local_commit(d.app, "src/cure.py")
+            by_hand(d.app)
+            assert d.runs([V["test_clean"]], at=d.r.state["run_phase"]) == 0
+            assert steps(d) == [
+                f"{FOLLOW} App", f"{FOLLOW} App", "push Deploy",
+                f"{FOLLOW} Deploy", "test-agent"], "and no full test run"
+            assert not live(d)
+            last = prompts(d.r, "test-agent")[-1]
+            line = next(ln for ln in last.splitlines()
+                        if f"{d.app}: `{cure[:12]}`" in ln)
+            assert "it was not the driver that pushed it" in line
+            assert "its rollout, which had failed, come through" in last
+
+
+def test_a_build_that_was_red_already_is_no_answer_to_a_failed_rollout():
+    """It waits for its fix, whose own rollout failed: a session comes first."""
+    with red_app(ahead=("App",)) as d:
+        assert d.deliver() is True
+        d.merges(*d.r.state["red_phases"], d.deploy)
+        d.again(commands={FOLLOW: [2]})
+        assert d.deliver() is False
+        assert d.rounds[-1]["outcome"] == "rollout_failed"
+        d.r.did.clear()
+        assert d.deliver() is False and d.r.did == []
+
+
+def test_a_cure_pushed_by_hand_under_a_page_is_an_answer_too():
+    """What stands unpushed in that repo is the docs' own commit, and is none."""
+    with door() as d:
+        first = d.head(d.app)
+        d.r.commands = broken_by(first)
+        assert d.deliver() is False
+        t.local_commit(d.app, "src/cure.py")
+        by_hand(d.app)
+        d.r.state["doc_phase"] = {"stage": "done", "commits": [
+            {"repo": str(d.app), "sha": t.local_commit(d.app, "docs/p.md")}]}
+        d.r.did.clear()
+        assert d.deliver() is False
+        assert steps(d)[-1] == f"{FOLLOW} App" and "push App" in steps(d)
+        assert not d.out(d.deploy)
+
+
+def test_a_struck_entry_of_a_rollout_is_put_back_where_it_fails_again():
+    """The phase that was to cure it strikes it, as its writer is told to. Where
+    the strike is the operator's own answer it stands, and the second failure
+    has an entry of its own."""
+    for by_operator in (False, True):
+        with door() as d:
+            d.r.commands = broken_by(d.head(d.app))
+            assert d.deliver() is False
+            delivery.tested(d.r)
+            [entry] = live(d)
+            close_out.strike_entry(d.slice_dir, entry["id"], "P2 mends it",
+                                   by="code-writer")
+            if by_operator:
+                with patched(delivery, unstrike_entry=refuses):
+                    assert d.deliver() is False
+            else:
+                assert d.deliver() is False
+            [now] = live(d)
+            assert (now["id"] == entry["id"]) is not by_operator
+            assert (now["headline"] == entry["headline"]) is not by_operator
+            assert d.rows[-1]["event"] == now["id"]
+
+
+def refuses(*args, **kw):
+    raise close_out.ReportError("struck on the operator's ruling, which stands")
+
+
+def test_the_entry_of_a_rollout_is_known_whatever_its_headline_says():
+    with door() as d:
+        d.r.commands = broken_by(d.head(d.app))
+        assert d.deliver() is False
+        delivery.tested(d.r)
+        [entry] = live(d)
+        close_out.amend_entry(d.slice_dir, entry["id"], amended_by="test-agent",
+                              note="looked", headline="The registry is full")
+        assert d.deliver() is False
+        assert [e["id"] for e in entries(d)] == [entry["id"]]
+
+
+def test_a_stop_between_a_cure_and_its_strike_leaves_no_entry_open():
+    with door(ahead=("App",)) as d:
+        d.r.commands[FOLLOW] = [2]
+        assert d.deliver() is False
+        delivery.tested(d.r)
+        t.local_commit(d.deploy, "chart/fix.yaml")
+
+        def killed(*args, **kw):
+            raise KeyboardInterrupt
+
+        with patched(delivery, strike_entry=killed), \
+                contextlib.suppress(KeyboardInterrupt):
+            d.deliver()
+        assert live(d)
+        d.again()
+        assert d.deliver() is False
+        assert not live(d) and d.rounds[-1]["outcome"] == "delivered"
+
+
+def test_what_a_later_push_overtook_is_followed_behind_it():
+    """The driver's own push, halted in its follow, and one by hand over the
+    stop on a check, each with a page of docs on top by the resume."""
+    for hand in (False, True):
+        config = conf(app=("before", "follow")) if hand else None
+        with door(config, ahead=("App",)) as d:
+            first = d.head(d.app)
+            if hand:
+                d.r.commands[SCAN] = [1]
+                d.stops("delivery_hold")
+                by_hand(d.app)
+            else:
+                def halts(*_, **kw):
+                    raise Halted("the test stops it")
+                d.r.commands[FOLLOW] = [halts]
+                with contextlib.suppress(Halted):
+                    d.deliver()
+            t.local_commit(d.app, "docs/page.md")
+            d.again(commands=broken_by(first))
+            assert d.deliver() is False
+            assert steps(d)[-3:] == ["push App", f"{FOLLOW} App",
+                                     f"{FOLLOW} App"]
+            [entry] = live(d)
+            assert first[:12] in entry["headline"]
+
+
+def test_what_a_push_by_hand_overtook_is_followed_behind_it():
+    with door(ahead=("App",)) as d:
+        first = d.head(d.app)
+
+        def halts(*_, **kw):
+            raise Halted("the test stops it")
+        d.r.commands[FOLLOW] = [halts]
+        with contextlib.suppress(Halted):
+            d.deliver()
+        t.local_commit(d.app, "docs/page.md")
+        by_hand(d.app)
+        d.again(commands=broken_by(first))
+        assert d.deliver() is False
+        assert steps(d) == [f"{FOLLOW} App", f"{FOLLOW} App"]
+        assert first[:12] in live(d)[0]["headline"]
+
+
+def test_a_red_build_of_a_push_by_hand_is_no_less_owed():
+    with door(conf(app=("before", "follow")), loop=BuildLoop,
+              ahead=("App",)) as d:
+        d.r.commands[SCAN] = [1]
+        d.stops("delivery_hold")
+        by_hand(d.app)
+        d.again([fixer("issues", "unplaced")], here=[[]],
+                commands={FOLLOW: [lists_red(T1)]})
+        d.stops("delivery_red")
+        d.again(commands={FOLLOW: [lists_red(T1)]})
+        assert d.deliver() is False
+        assert steps(d) == [f"{FOLLOW} App", f"{SCAN} App", "push App",
+                            f"{FOLLOW} App"]
+    # nor of one that went out before the driver saw its commit standing there
+    with door(loop=BuildLoop, here=[[]], ahead=("App",),
+              commands={FOLLOW: [lists_red(T1)]},
+              script=[fixer("issues", "unplaced")]) as d:
+        by_hand(d.app)
+        d.stops("delivery_red")
+        d.again(commands={FOLLOW: [lists_red(T1)]})
+        assert d.deliver() is False
+        assert steps(d) == [f"{FOLLOW} App", "push App", f"{FOLLOW} App"]
+
+
+def test_no_run_ends_before_an_overtaken_push_was_looked_at():
+    """The last repo's rollout failed, so the round was over before that look,
+    and with nothing left to push so was the run."""
+    with door() as d:
+        first = d.head(d.app)
+        by_hand(d.app)
+        t.local_commit(d.app, "docs/page.md")
+        clean = V["test_clean"]
+        assert d.runs([clean, clean],
+                      commands=broken_by(d.head(d.deploy))) == 0
+        followed = [env["DEV_PUSH_COMMIT"]
+                    for cmd, _, env in d.r.command_calls if cmd == FOLLOW]
+        assert first in followed
+        told = t.flat(prompts(d.r, "test-agent")[0])
+        assert f"NOT DELIVERED YET, though `{first[:12]}`" in told
+
+
+def test_the_second_look_at_a_rollout_has_the_lease_and_outlives_a_kill():
+    with door() as d:
+        d.r.commands[FOLLOW] = [2]
+        assert d.deliver() is False
+        delivery.tested(d.r)
+        d.r.devlock.release(lambda *_: None)
+
+        def killed(*args):
+            raise KeyboardInterrupt
+        d.r.commands[FOLLOW] = [0, killed]
+        with contextlib.suppress(KeyboardInterrupt):
+            d.deliver()
+        assert d.r.leased[-1] is True
+        d.again(commands={FOLLOW: [0]})
+        assert d.deliver() is False
+        assert steps(d) == [f"{FOLLOW} App"] and not live(d)
+
+
+# -- a push that the driver did not make ---------------------------------------
+
+def test_a_push_by_hand_is_told_though_the_driver_pushed_on_top_of_it():
+    """The dispatch had the driver's commit of docs alone, and not that a push
+    before it rolled the stage."""
+    with door(conf(app=("push", "follow")), ahead=("App",)) as d:
+        d.r.commands[WRAP] = [1, 1, 1]
+        d.stops("blocked", question=False)
+        first = d.head(d.app)
+        by_hand(d.app)
+        t.local_commit(d.app, "docs/page.md")
+        d.again(commands={WRAP: [pushes()]})
+        assert d.deliver() is False
+        last, before = told_of(d, d.app)
+        assert d.head(d.app)[:12] in last and "not the driver" not in last
+        assert first[:12] in before and "it was not the driver that" in before
+        assert "What the stage runs came with all of a repo's pushes" in \
+            delivery.told(d.r)
+
+
+def test_what_a_step_commits_and_somebody_pushes_before_its_end_is_followed():
+    """The driver looks at what origin lacks as each step ends, and by then
+    there was nothing: a phase's commit, the wrap-up's and the docs'."""
+    def lands(d, role):
+        if role == "phase":
+            d.merges("2", d.deploy)
+            return
+        sha = t.local_commit(d.deploy, "docs/page.md")
+        made = [{"repo": str(d.deploy), "sha": sha}]
+        if role == "wrap-up":
+            d.r.state["base_dispatches"] = [
+                {"role": role, "round": 1, "commits": made}]
+        else:
+            d.r.state["doc_phase"] = {"stage": "done", "commits": made}
+
+    for shared in (False, True):
+        for role in ("phase", "wrap-up", "docs"):
+            with door(ahead=("App",)) as d:
+                d.r._is_shared = lambda root, d=d, on=shared: (
+                    on and Path(root) == d.deploy)
+                lands(d, role)
+                by_hand(d.deploy)
+                assert d.deliver() is False
+                assert steps(d) == ["push App", f"{FOLLOW} App",
+                                    f"{FOLLOW} Deploy"], (role, shared)
+                assert ["by" in row for row in d.rows
+                        if row["repo"] == str(d.deploy)] == [True]
+
+
+def test_another_sessions_push_out_of_a_shared_repo_is_none_of_the_slices():
+    with door(ahead=("App",)) as d:
+        d.r._is_shared = lambda root: Path(root) == d.deploy
+        t.local_commit(d.deploy, "docs/theirs.md")
+        by_hand(d.deploy)
+        assert d.deliver() is False
+        assert steps(d) == ["push App", f"{FOLLOW} App"]
+        assert not delivery.owes(d.r)
+        # nor is one behind the slice's own, which is out by then
+        d.merges("2", d.deploy)
+        d.r.did.clear()
+        assert d.deliver() is False
+        assert steps(d) == ["push Deploy", f"{FOLLOW} Deploy"]
+        delivery.tested(d.r)
+        t.local_commit(d.deploy, "docs/theirs-too.md")
+        by_hand(d.deploy)
+        assert not delivery.owes(d.r)
+
+
+def test_a_held_repo_that_is_out_in_part_is_followed():
+    """Its first commit is pushed by hand and a second one lands: the run ended
+    with that build followed by nobody."""
+    hold = "## Push holds\n\n- ../Deploy — its cluster is down"
+    for late in (False, True):
+        with door(plan=hold) as d:
+            d.merges("2", d.deploy, "chart/one.yaml")
+            if late:
+                assert d.deliver() is False
+                delivery.tested(d.r)
+            by_hand(d.deploy)
+            d.merges("3", d.deploy, "chart/more.yaml")
+            assert not late or delivery.owes(d.r)
+            d.r.did.clear()
+            assert d.deliver() is False
+            assert f"{FOLLOW} Deploy" in steps(d) and not d.out(d.deploy)
+            assert entries(d, "Push Deploy by hand when its hold lifts")
+
+
+def test_a_push_the_session_makes_behind_the_drivers_is_followed():
+    """Its dispatch asks for none, and nobody watched that build."""
+    with door(ahead=("App",)) as d:
+        clean = V["test_clean"]
+        more = (*clean, lambda loop: (
+            t.local_commit(d.app, "src/late.py"), by_hand(d.app)))
+        assert d.runs([more, clean]) == 0
+        assert steps(d) == ["push App", f"{FOLLOW} App", "test-agent",
+                            f"{FOLLOW} App", "test-agent"]
+        assert d.rows[-1]["by"] == "another hand"
+
+
+def test_pushes_turned_off_over_a_stop_are_not_promised():
+    """The dispatch had Deploy's push to come, and asked for an `owed` that the
+    check on the verdicts then refused."""
+    with door() as d:
+        d.r.commands[FOLLOW] = [2]
+        assert d.deliver() is False
+        assert "NOT PUSHED YET" in delivery.told(d.r)
+        rc = d.app / ".aiworkflowrc"
+        rc.write_text(conf(push=False))
+        assert "NOT PUSHED YET" not in delivery.told(d.r)
+        assert not delivery.waits(d.r)
+
+
+def test_a_clone_made_anew_still_has_its_last_push_followed():
+    """No log of git's says who pushed it then: what stood there unpushed is on
+    record for this, and is saved as the step ends."""
+    with door(ahead=("App",)) as d:
+        delivery.note(d.r)
+        by_hand(d.app)
+        sh(d.app, "reflog", "expire", "--expire=now", "--all")
+        d.again()
+        assert d.deliver() is False
+        assert steps(d) == [f"{FOLLOW} App"]
+        assert d.rows[-1]["by"] == "another hand"
+
+
+def test_the_stop_on_commits_behind_deliveries_comes_whatever_stopped_between():
+    """A stop between a session's round and the question whether the loop goes
+    round again had the count start over."""
+    with door(ahead=("App",)) as d:
+        for n in range(3):
+            assert d.deliver() is False
+            delivery.tested(d.r)
+            sha = t.local_commit(d.app, f"src/behind{n}.py")
+            d.r.state.setdefault("base_dispatches", []).append(
+                {"role": "test-agent", "round": n + 1, "commits": [
+                    {"repo": str(d.app), "sha": sha}]})
+        # each round but the first opened with no such question before it, and
+        # so would the next one, or the question is asked as ever
+        d.r._save_state()
+        for asks in (d.deliver, lambda: delivery.owes(d.r)):
+            d.r.state = t.load_state(d.slice_dir)
+            try:
+                asks()
+            except Bailout as bail:
+                assert "commits came in behind 3 deliveries" in bail.details
+            else:
+                raise AssertionError("it did not stop")
+        # a person's own commit over a stop is none of them
+        assert d.deliver() is False
+        t.local_commit(d.app, "src/by-hand.py")
+        assert d.deliver() is False
+        assert d.r.state["delivery"]["behind"] == 0
+
+
+def test_the_commits_of_a_round_whose_verdict_nobody_read_are_read_by_a_resume():
+    with door(ahead=("App",)) as d:
+        d.r.state["base_dispatches"] = [{"role": "test-agent", "round": 1}]
+        made = [{"repo": str(d.app), "sha": d.head(d.app)}]
+        (d.slice_dir / "test_phase_result_r1.json").write_text(
+            json.dumps({"outcome": "clean", "commits": made}))
+        d.r.state["test_rounds"] = 1
+        assert d.runs([V["test_clean"]]) == 0
+        assert t.load_state(d.slice_dir)["base_dispatches"][0][
+            "commits"] == made
+
+
+# -- whose commit a fix is -----------------------------------------------------
+
+def red_app(**kw):
+    """App's build is red, by its own order ahead of Deploy's chart, and its
+    red phase is the test-fixer's to place: in Deploy, given `placed`."""
+    placed = kw.pop("placed", "in_slice")
+    return door(loop=BuildLoop, here=[[T1] if placed == "in_slice" else []] * 9,
+                script=[fixer("issues", placed, target="../Deploy")] * 3,
+                commands={FOLLOW: [lists_red(T1)]}, **kw)
+
+
+CHART = "image: one\nreplicas: 1\nhost: app\nkey: none\nport: 80\n"
+
+
+def with_a_chart(d):
+    """A chart in Deploy that origin has, and the slice's change of its key."""
+    sh(d.deploy, "reset", "-q", "--hard", "origin/main")
+    (d.deploy / "chart.yaml").write_text(CHART)
+    sh(d.deploy, "add", "-A")
+    sh(d.deploy, "commit", "-qm", "a chart")
+    by_hand(d.deploy)
+    (d.deploy / "chart.yaml").write_text(CHART.replace("none", "the slice's"))
+    sh(d.deploy, "commit", "-qam", "the slice's key")
+
+
+def pins(d):
+    """Another slice's green build pins its image in Deploy, close enough above
+    the slice's own change that a rebase gives that another patch."""
+    sh(d.deploy_far, "pull", "-q", "--rebase")
+    t.pushed(d.deploy_far, "chart.yaml", CHART.replace("image: one", "image: two"))
+
+
+def test_a_rebase_makes_no_commit_of_the_slices_somebodys_fix():
+    """Its shas are others then, and its patches where a line beside one moved:
+    Deploy went out first, "it holds the fix", and nobody had fixed anything."""
+    with red_app(plan=ORDERED, placed="unplaced") as d:
+        with_a_chart(d)
+        d.stops("delivery_red")
+        pins(d)
+        d.again(commands={FOLLOW: [lists_red(T1)]})
+        assert d.deliver() is False
+        assert [s for s in steps(d) if not s.startswith("sweep")] == [
+            f"{FOLLOW} App", "push App", f"{FOLLOW} App", "push Deploy",
+            f"{FOLLOW} Deploy"]
+
+
+def test_a_fix_beside_what_a_rebase_changed_is_asked_about_and_named():
+    """With the fix in Deploy too, the question was not asked."""
+    with red_app(plan=ORDERED) as d:
+        with_a_chart(d)
+        assert d.deliver() is True
+        d.merges(*d.r.state["red_phases"], d.deploy)
+        pins(d)
+        stop = d.stops("delivery_red")
+        [ask] = stop.asks
+        fix, along = ask["body"].split("would take along:")
+        assert "local: src/fix.py" in fix and "the slice's key" in along
+        assert "with 1 other commit" in stop.details
+        assert d.head(d.deploy)[:12] in ask["options"][1]["line"]
+
+
+def test_the_docs_commit_in_the_other_repo_is_not_the_fix():
+    """The fix is in App itself, and origin moved in Deploy."""
+    with red_app(plan=ORDERED) as d:
+        assert d.deliver() is True
+        d.merges(*d.r.state["red_phases"], d.app)
+        d.r.state["doc_phase"] = {"stage": "done", "commits": [
+            {"repo": str(d.deploy),
+             "sha": t.local_commit(d.deploy, "docs/page.md")}]}
+        t.pushed(d.deploy_far, "src/theirs.py", "x = 1\n")
+        d.r._save_state()
+        d.again()
+        assert d.deliver() is False
+        assert [s for s in steps(d) if s.startswith("push")] == [
+            "push App", "push Deploy"]
+
+
+def test_a_commit_by_hand_is_said_to_be_what_may_be_the_fix():
+    """Nobody but the person who made it knows what it is for."""
+    with red_app(plan=ORDERED, placed="unplaced") as d:
+        d.stops("delivery_red")
+        sha = t.local_commit(d.deploy, "docs/unrelated.md")
+        d.again()
+        [ask] = d.stops("delivery_red").asks
+        assert "somebody committed what may be its fix in Deploy" in \
+            t.flat(ask["body"])
+        assert f"(`{sha[:12]}`)" in ask["options"][1]["line"]
+
+
+def test_a_fix_that_had_to_wait_goes_first_once_it_can():
+    """The plan held Deploy; the red repo was followed again meanwhile, and the
+    fix was not looked for before that look any more."""
+    hold = "## Push holds\n\n- ../Deploy — its cluster is down"
+    with red_app(plan=hold, ahead=("App",)) as d:
+        assert d.deliver() is True
+        d.merges(*d.r.state["red_phases"], d.deploy)
+        d.again(commands={FOLLOW: [lists_red(T1)]}, here=[[T1]])
+        d.stops("delivery_red")
+        plan = d.slice_dir / "plan.md"
+        plan.write_text(plan.read_text().replace(hold, ""))
+        d.again()
+        assert d.deliver() is False
+        assert steps(d) == ["push Deploy", f"{FOLLOW} Deploy", f"{FOLLOW} App"]
+
+
+def test_a_phase_added_for_a_red_build_counts_beside_another_reds_phase():
+    """App's gate had a red phase merged behind the red build too, and the
+    operator's phase in Deploy was looked for in vain."""
+    with red_app(plan=ORDERED, ahead=("App",), placed="unplaced") as d:
+        d.stops("delivery_red")
+        d.r.state["red_phases"] = {"2": {
+            "target": "app", "sweep": "Delivery r1's gate", "appended": True,
+            "rows": [{"repo": str(d.app), "component": "app", "verb": "test",
+                      "evidence": [], "measured": "", "fixer": None,
+                      "after": []}]}}
+        d.merges("2", d.app)
+        d.merges("3", d.deploy, "chart/fix.yaml")
+        d.again()
+        assert d.deliver() is False
+        assert [s for s in steps(d) if s.startswith("push")] == [
+            "push Deploy", "push App"]
+
+
+def test_what_mends_another_red_or_is_another_sessions_is_no_fix():
+    """A red phase of Deploy's own gate, and in a shared Deploy what another
+    session commits there: neither goes out ahead of App, nor is asked about."""
+    for shared in (False, True):
+        with red_app(plan=ORDERED, placed="unplaced") as d:
+            def is_shared(root, d=d, on=shared):
+                return on and Path(root) == d.deploy
+            d.r._is_shared = is_shared
+            if shared:
+                d.r.state["phases"]["1"]["outside_commits"] = [
+                    {"repo": str(d.deploy), "sha": d.head(d.deploy)}]
+            d.stops("delivery_red")
+            if shared:
+                t.local_commit(d.deploy, "docs/theirs.md")
+            else:
+                d.r.state["red_phases"] = {"2": {
+                    "target": "../Deploy", "sweep": "Delivery r1's gate",
+                    "appended": True, "rows": [{
+                        "repo": str(d.deploy), "component": "app",
+                        "verb": "test", "evidence": [], "measured": "",
+                        "fixer": None, "after": []}]}}
+                d.merges("2", d.deploy)
+            d.r._save_state()
+            d.again(commands={FOLLOW: [0]})
+            d.r._is_shared = is_shared
+            assert d.deliver() is False
+            assert steps(d) == [f"{FOLLOW} App", "push Deploy",
+                                f"{FOLLOW} Deploy"], shared
+
+
+def test_a_red_build_is_over_once_a_later_one_was_green():
+    """What came into another repo while it was red is no fix by then."""
+    with red_app(plan=ORDERED, placed="unplaced") as d:
+        d.stops("delivery_red")
+        d.again(commands={FOLLOW: [lists_red(T1), 0]})
+        assert d.deliver() is False and d.out(d.deploy)
+        delivery.tested(d.r)
+        t.local_commit(d.app, "src/more.py")
+        t.local_commit(d.deploy, "chart/more.yaml")
+        d.r.did.clear()
+        assert d.deliver() is False
+        assert steps(d) == ["push App", f"{FOLLOW} App", "push Deploy",
+                            f"{FOLLOW} Deploy"]
+
+
+def test_a_red_phase_that_fixes_the_build_outside_its_target_has_that_go_first():
+    """Its writer found the fault next door and reported the commit: the build
+    was asked for again and again without it, and no document named Deploy."""
+    with red_app(ahead=("App",)) as d:
+        assert d.deliver() is True
+        [pid] = d.r.state["red_phases"]
+        d.merges(pid)
+        fix = t.local_commit(d.deploy, "chart/fix.yaml")
+        d.r.state["phases"][pid]["outside_commits"] = [
+            {"repo": str(d.deploy), "sha": fix}]
+        d.r._save_state()
+        d.again()
+        assert d.deliver() is False
+        assert steps(d) == ["push Deploy", f"{FOLLOW} Deploy", f"{FOLLOW} App"]
+
+
+def test_a_fix_whose_own_build_is_red_is_seen_to_before_the_first_one():
+    """The answer on Deploy was dropped, since App stands first in the order and
+    was asked about again, once per answer."""
+    with red_app(ahead=("App",)) as d:
+        assert d.deliver() is True
+        d.merges(*d.r.state["red_phases"], d.deploy)
+        d.again(commands={FOLLOW: [lists_red(T1)]}, here=[[]],
+                script=[fixer("issues", "unplaced")])
+        assert "red build of Deploy" in \
+            d.stops("delivery_red").asks[0]["headline"]
+        d.again(commands={FOLLOW: [lists_red(T1)]})
+        assert d.deliver() is False
+        assert steps(d) == [
+            f"{FOLLOW} Deploy", "push Deploy", f"{FOLLOW} Deploy",
+            f"{FOLLOW} App"]
+
+
+def test_a_fix_put_on_origin_out_of_another_clone_is_followed_too():
+    """Alone, as the question over the order offers it: no log of this checkout
+    has that push, and its build was followed by nobody."""
+    with red_app(plan=ORDERED) as d:
+        assert d.deliver() is True
+        d.merges(*d.r.state["red_phases"], d.deploy)
+        d.stops("delivery_red")
+        sh(d.deploy_far, "fetch", "-q", str(d.deploy), "main")
+        sh(d.deploy_far, "cherry-pick", d.head(d.deploy))
+        sh(d.deploy_far, "push", "-q", "origin", "main")
+        fix = d.head(d.deploy_far)
+        d.again()
+        assert d.deliver() is False
+        assert steps(d).index(f"{FOLLOW} Deploy") < \
+            steps(d).index(f"{FOLLOW} App")
+        [row] = [row for row in d.rows if row["commit"] == fix]
+        assert (row["by"], row["outcome"]) == ("another hand", "delivered")
+
+
+def test_with_no_red_build_a_later_round_keeps_the_plans_order():
+    with door(plan=ORDERED) as d:
+        assert d.deliver() is False
+        delivery.tested(d.r)
+        d.merges("2", d.deploy, "chart/more.yaml")
+        d.merges("3", d.app)
+        d.r.did.clear()
+        assert d.deliver() is False
+        assert steps(d) == ["push App", f"{FOLLOW} App", "push Deploy",
+                            f"{FOLLOW} Deploy"]
+
+
+def test_a_red_build_behind_a_round_the_session_delivers_is_the_drivers_still():
+    """Deploy's origin conflicts, so the session takes the fix out, and nobody
+    had App built again: the run ended with exit 0 over its red build."""
+    def takes_it_out(d):
+        def effect(loop):
+            sh(d.deploy, "rebase", "-q", "-X", "theirs", "origin/main")
+            by_hand(d.deploy)
+        return effect
+
+    with red_app() as d:
+        assert d.deliver() is True
+        d.merges(*d.r.state["red_phases"], d.deploy)
+        t.pushed(d.deploy_far, "src/slice.py", "theirs\n")
+        waits = (*V["test_clean"], takes_it_out(d))
+        assert d.runs([V["review_signoff"], waits, V["test_clean"]]) == 0
+        assert steps(d) == ["code-reviewer", "test-agent", "sweep Deploy",
+                            f"{FOLLOW} Deploy", f"{FOLLOW} App", "test-agent"]
+        first, last = map(t.flat, prompts(d.r, "test-agent"))
+        assert "Nothing you push has App built again" in first
+        assert "a criterion that needs it is `owed` to that" in first
+        assert "BUILD RED" not in last
+        assert not d.r.state["delivery"]["unsettled"]
+
+
+def test_a_build_known_to_be_red_as_a_stop_fell_is_told_as_that():
+    """Killed before it was routed, with the resume's round the session's: the
+    dispatch had it as not followed, and the run ended over it."""
+    with door(loop=BuildLoop, here=[[T1]]) as d:
+        def killed(*args, **kw):
+            raise KeyboardInterrupt
+        d.r.commands[FOLLOW] = [lists_red(T1)]
+        with patched(delivery, _build_red=killed), \
+                contextlib.suppress(KeyboardInterrupt):
+            d.deliver()
+        t.pushed(d.deploy_far, "src/slice.py", "theirs\n")
+        d.again()
+        assert d.deliver() is False
+        assert d.rounds[-1]["outcome"] == "agent"
+        assert "its BUILD RED" in delivery.told(d.r)
+        assert delivery.waits(d.r)
+
+
+def test_a_take_of_origin_that_a_kill_cut_short_is_taken_back():
+    """The rebase stood under way in the repo, and the next phase there could
+    not be begun."""
+    with door(ahead=("Deploy",)) as d:
+        t.pushed(d.deploy_far, "src/slice.py", "theirs\n")
+        real = d.r._git_attempt
+
+        def killed(*args, root):
+            done = real(*args, root=root)
+            if args[0] == "rebase":
+                raise KeyboardInterrupt
+            return done
+        d.r._git_attempt = killed
+        with contextlib.suppress(KeyboardInterrupt):
+            d.deliver()
+        assert d.r._merge_under_way(d.deploy)
+        seen = []
+        clean = (*V["test_clean"], lambda loop: (
+            seen.append(loop._merge_under_way(d.deploy)),
+            sh(d.deploy, "rebase", "-q", "-X", "theirs", "origin/main"),
+            by_hand(d.deploy)))
+        assert d.runs([clean]) == 0 and seen == [False]
+        assert "taking" not in t.load_state(d.slice_dir)
+
+
+def test_a_shared_repos_commit_is_the_slices_under_another_sha():
+    """Another session pulls with a rebase: the slice's commit was never pushed,
+    with exit 0. And the question over the order counts the slice's alone."""
+    with door(ahead=("App",)) as d:
+        d.r._is_shared = lambda root: Path(root) == d.deploy
+        d.merges("2", d.deploy, "chart/slice.yaml")
+        t.pushed(d.deploy_far, "src/theirs.py", "x = 1\n")
+        sh(d.deploy, "pull", "-q", "--rebase")
+        assert d.deliver() is False
+        assert d.out(d.deploy) and "push Deploy" in steps(d)
+    with red_app(plan=ORDERED) as d:
+        d.r._is_shared = lambda root: Path(root) == d.deploy
+        d.r.state["phases"]["1"]["outside_commits"] = [
+            {"repo": str(d.deploy), "sha": d.head(d.deploy)}]
+        t.local_commit(d.deploy, "docs/theirs.md")
+        assert d.deliver() is True
+        d.merges(*d.r.state["red_phases"], d.deploy)
+        [ask] = d.stops("delivery_red").asks
+        along = ask["body"].split("would take along:")[1]
+        assert "local: src/slice.py" in along and "theirs" not in along
+
+
+def test_a_base_that_moved_during_the_last_look_is_built_by_its_own_push():
+    """The empty commit was made for the red one alone, and git refused to move
+    the base over the commit that stood there by then."""
+    for shared in (False, True):
+        with red_app(ahead=("App",), placed="unplaced") as d:
+            d.stops("delivery_red")
+
+            def moves(loop, env, log, d=d):
+                t.local_commit(d.app, "src/in-the-look.py")
+                return lists_red(T1)(loop, env, log)
+            d.again(commands={FOLLOW: [moves]})
+            d.r._is_shared = lambda root, on=shared: on
+            assert d.deliver() is False and d.out(d.app)
+            subjects = sh(d.app, "log", "--format=%s", "origin/main")
+            assert ("Build " in subjects) is shared
+            assert steps(d) == [f"{FOLLOW} App", "push App", f"{FOLLOW} App"]
+
+
+def test_the_build_again_carries_nothing_that_stands_beside_it():
+    """Another session's staged work in a shared repo, and an edit."""
+    with red_app(ahead=("App",), placed="unplaced") as d:
+        d.stops("delivery_red")
+        (d.app / "src" / "staged.py").write_text("half\n")
+        sh(d.app, "add", "src/staged.py")
+        d.again(commands={FOLLOW: [lists_red(T1)]})
+        assert d.deliver() is False and d.out(d.app)
+        assert not sh(d.app, "show", "--name-only", "--format=", "HEAD")
+        assert "src/staged.py" in sh(d.app, "diff", "--cached", "--name-only")
+
+
+def test_a_kill_behind_the_empty_commit_makes_no_second_one():
+    for shared in (False, True):
+        with red_app(ahead=("App",), placed="unplaced") as d:
+            d.r.state["phases"]["1"]["landed"]["head"] = d.head(d.app)
+            d.stops("delivery_red")
+            real = delivery._ended
+
+            def killed(loop, row, outcome, real=real):
+                if "again" in row:
+                    raise KeyboardInterrupt
+                real(loop, row, outcome)
+            d.again(commands={FOLLOW: [lists_red(T1)]})
+            d.r._is_shared = lambda root, on=shared: on
+            with patched(delivery, _ended=killed), \
+                    contextlib.suppress(KeyboardInterrupt):
+                d.deliver()
+            d.again()
+            d.r._is_shared = lambda root, on=shared: on
+            assert d.deliver() is False and d.out(d.app)
+            assert sh(d.app, "log", "--format=%s").count("Build ") == 1
+
 
 def test_origins_commits_a_hand_merged_have_the_full_run_made_again():
     """They went out on the gate alone, which runs what changed."""
@@ -2905,6 +3905,33 @@ def test_a_hit_that_an_answer_let_out_is_entered_for_the_operator():
         d.merges("3", d.app, "src/more.py")
         assert d.deliver() is False
         assert len(entries(d, "went out on an answer")) == 2
+
+
+def test_a_hit_that_two_repos_checks_print_alike_is_entered_for_each():
+    hit = "ACCEPTED src/slice.py: `Accept it`"
+    with door(SCANNED) as d:
+        d.r.commands[SCAN] = [says(0, hit)] * 2
+        assert d.deliver() is False and d.out(d.deploy)
+        assert [next(name for name in ("App", "Deploy")
+                     if f"before {name}'s push" in e["headline"])
+                for e in entries(d, "went out on an answer")] == [
+            "App", "Deploy"]
+
+
+def test_a_stop_behind_a_check_loses_no_hit_that_an_answer_let_out():
+    """It fell between the check's record and the entry."""
+    def dies(*args):
+        raise KeyboardInterrupt
+    with door(conf(app=("before", "follow")), ahead=("App",)) as d:
+        d.r.commands[SCAN] = [says(0, "ACCEPTED a1: `Accept it`")]
+        with patched(delivery, _let_out=dies), \
+                contextlib.suppress(KeyboardInterrupt):
+            d.deliver()
+        assert not entries(d, "went out on an answer")
+        r = d.again()
+        assert d.deliver() is False and d.out(d.app)
+        assert f"{SCAN} App" not in r.did, "it stands on its range"
+        assert len(entries(d, "went out on an answer")) == 1
 
 
 # -- the gate's red ------------------------------------------------------------
@@ -3357,6 +4384,28 @@ def test_a_file_left_in_the_runs_own_repo_excuses_no_red():
         assert not d.rows
 
 
+def test_the_lease_is_let_go_before_a_gates_red_is_measured():
+    """Behind a first push the measurement held it, and it can take as long as
+    the gate did (review of the driver's fixes)."""
+    held = []
+    with door(delivery_gates=[True] * 4 + [False]) as d:
+        def measures(*args, **kw):
+            held.append((d.out(d.app), d.r.devlock.held))
+            return {"older": True, "text": "measured", "red": APP_TEST}
+        d.r._measure_doc_red = measures
+        d.r._report_older_doc_red = lambda *args: None
+        assert d.deliver() is False and d.out(d.deploy)
+        assert held == [(True, False)]
+        assert all(d.r.leased) and d.r.devlock.held, "and taken for the push"
+    # a red that needs no run to be told lets go of nothing
+    with door(delivery_gates=[True] * 4 + [False]) as d:
+        d.r._noted_again = lambda *args: True
+        released = []
+        real = d.r.devlock.release
+        d.r.devlock.release = lambda log: released.append(1) or real(log)
+        assert d.deliver() is False and d.out(d.deploy) and not released
+
+
 # -- a stop, and the resume ----------------------------------------------------
 
 def test_a_push_a_stop_fell_behind_is_not_made_again():
@@ -3506,12 +4555,12 @@ class Bare:
 
 
 def test_a_command_is_a_shells_with_its_output_and_its_exit_kept():
-    with tempfile.TemporaryDirectory() as tmp:
-        log = Path(tmp) / "out.log"
+    with a_folder() as folder:
+        log = folder / "out.log"
         assert delivery.execute(
             Bare(), 'echo "$DEV_PUSH_BRANCH in $(pwd)"; echo no >&2; exit 7',
-            Path(tmp), {"DEV_PUSH_BRANCH": "main"}, log, None) == 7
-        assert log.read_text() == f"main in {Path(tmp).resolve()}\nno\n"
+            folder, {"DEV_PUSH_BRANCH": "main"}, log, None) == 7
+        assert log.read_text() == f"main in {folder}\nno\n"
 
 
 def test_a_command_is_ended_with_what_it_started():
@@ -3523,38 +4572,44 @@ def test_a_command_is_ended_with_what_it_started():
             ("(sleep 0.8; touch late) & sleep 5", 0.2, False, None),
             ("(sleep 0.8; touch late) & sleep 5", 60, True, "halted"),
             ("(sleep 0.8; touch late) & exit 0", 60, False, 0)):
-        with tempfile.TemporaryDirectory() as tmp, patched(
+        with a_folder() as folder, patched(
                 delivery, COMMAND_TIMEOUT=cap, POLL_S=0.1):
             t0 = time.monotonic()
             try:
-                came = delivery.execute(Bare(halts), cmd, Path(tmp), {},
-                                        Path(tmp) / "log", "in the wait")
+                came = delivery.execute(Bare(halts), cmd, folder, {},
+                                        folder / "log", "in the wait")
             except Halted as e:
                 came = "halted"
                 assert e.where == "in the wait"
             assert came == end and time.monotonic() - t0 < 3
             time.sleep(1)
-            assert not (Path(tmp) / "late").exists(), cmd
+            assert not (folder / "late").exists(), cmd
+
+
+@contextlib.contextmanager
+def left_running(slice_dir):
+    """A wrapper of round 1 that outlived the driver it was started by."""
+    folder = slice_dir / "delivery" / "r1" / "App_push"
+    folder.mkdir(parents=True, exist_ok=True)
+    left = subprocess.Popen(
+        ["sleep", "30"], start_new_session=True, cwd=folder,
+        env={**os.environ, "DEV_DELIVERY_DIR": str(folder)})
+    try:
+        # its environment can be read a moment after it started
+        environ = Path(f"/proc/{left.pid}/environ")
+        while str(folder).encode() not in environ.read_bytes():
+            time.sleep(0.01)
+        yield left
+    finally:
+        left.kill()
+        left.wait()
 
 
 def test_what_a_driver_killed_alone_left_running_is_ended_before_anything():
     """Its wrapper would push the main the resume is about to rebase."""
-    with door(ahead=("App",)) as d:
-        folder = d.slice_dir / "delivery" / "r1" / "App_push"
-        folder.mkdir(parents=True)
-        left = subprocess.Popen(
-            ["sleep", "30"], start_new_session=True,
-            env={**os.environ, "DEV_DELIVERY_DIR": str(folder)})
-        try:
-            # its environment can be read a moment after it started
-            environ = Path(f"/proc/{left.pid}/environ")
-            while str(folder).encode() not in environ.read_bytes():
-                time.sleep(0.01)
-            quiet(d.r._finish_sweep_fixer)
-            assert left.poll() is not None or left.wait(timeout=1)
-        finally:
-            left.kill()
-            left.wait()
+    with door(ahead=("App",)) as d, left_running(d.slice_dir) as left:
+        quiet(d.r._finish_sweep_fixer)
+        assert left.poll() is not None or left.wait(timeout=1)
 
 
 def test_it_is_ended_before_the_resume_installs_anything():
@@ -3570,9 +4625,50 @@ def test_it_is_ended_before_the_resume_installs_anything():
 
 
 def test_a_wrapper_is_let_finish_over_a_halt():
-    with tempfile.TemporaryDirectory() as tmp, patched(delivery, POLL_S=0.05):
+    with a_folder() as folder, patched(delivery, POLL_S=0.05):
         assert delivery.execute(Bare(halts=True), "sleep 0.3; exit 4",
-                                Path(tmp), {}, Path(tmp) / "log", None) == 4
+                                folder, {}, folder / "log", None) == 4
+
+
+def test_a_start_that_pilots_halt_refuses_ends_what_was_left_running():
+    """It exited before it looked, and a wrapper pushes under the halt too
+    (review of the driver's next fixes). Nothing is written: the next start
+    counts the killed driver's step up to the log's last line."""
+    with door(ahead=("App",)) as d, t.halt_file(d.app.parent) as halt, \
+            left_running(d.slice_dir) as left:
+        d.r.log("the last line of the driver that was killed")
+        d.r.state["run_phase"] = "delivery"
+        d.r._save_state()
+        d.r._slice_lock.release()
+        halt.touch()
+        before = [(d.slice_dir / name).read_bytes()
+                  for name in ("log.txt", "state.json")]
+        assert d.runs([]) == 7
+        assert left.poll() is not None or left.wait(timeout=1)
+        assert (d.slice_dir / "log.txt").read_bytes() == before[0]
+
+
+def test_nothing_of_this_suite_ends_what_it_did_not_start():
+    """Each real run of the module stands inside the other suite's fence: the
+    containers of a pod share its processes."""
+    other = subprocess.Popen(["sleep", "30"], cwd="/", start_new_session=True)
+    try:
+        stat = project_command._stat(other.pid)
+        proc = project_command.Process(
+            other.pid, int(stat[4]), int(stat[6]), int(stat[22]), None)
+        for fenced in (door, a_folder):
+            try:
+                with fenced():
+                    project_command._send(proc, project_command.signal.SIGTERM)
+            except AssertionError as e:
+                assert "did not start" in str(e)
+            else:
+                raise AssertionError("it was let through")
+            time.sleep(0.05)
+            assert other.poll() is None
+    finally:
+        other.kill()
+        other.wait()
 
 
 class RealCommandsLoop(DoorLoop):
@@ -3653,6 +4749,54 @@ def test_a_number_that_opens_a_line_of_prose_is_no_item():
             "in slice\n094. Its build takes\n1.5 hours, or\n2 with a roll.\n"
             "- ../Deploy\n")
     assert delivery.parse_order(text) == (["../Deploy"], None, [])
+
+
+def test_the_headings_tail_and_a_comment_behind_a_row_change_nothing():
+    """The order was by path then, with no word of it (review of the driver's
+    next fixes)."""
+    for head in ("## Push order:", "## Push order (chart first)",
+                 "## **Push order**", "## push order — the chart first"):
+        assert delivery.parse_order(
+            f"{head}\n\n- ../Deploy <!-- its key -->\n- app \n") == (
+            ["../Deploy", "app"], None, []), head
+    # rows in a comment are none, wherever it begins
+    assert delivery.parse_order(
+        "## Push order\n\nThe chart first. <!-- it was:\n- app\n"
+        "- ../Deploy\n-->\n- ../Deploy\n- app\n") == (
+        ["../Deploy", "app"], None, [])
+
+
+def test_a_delivery_by_hand_that_no_row_says_is_an_error():
+    rows = "- ../Deploy\n- app\n"
+    for text, line in (
+            ("## Push order\n\nBy hand — the first deploy, in this order:\n\n"
+             + rows, 3),
+            (f"## Push order\n\n{rows}\nDelivered by hand.\n", 6),
+            (f"## Push order: by hand\n\n{rows}", 1),
+            ("## Push order\n\n- ../Deploy — by hand, the first deploy\n", 3)):
+        _, by_hand, [error] = delivery.parse_order(text)
+        assert by_hand is None and error.startswith(f"line {line}: "), error
+        assert "`- by hand — <why>`" in error
+    # said in a row of its own, or of something else under its row
+    for text in ("By hand, since\n\n- by hand — the first deploy\n",
+                 "- ../Deploy — its key is put there\n  by hand first\n- app\n"):
+        assert not delivery.parse_order(f"## Push order\n\n{text}")[2]
+
+
+def test_a_list_under_a_row_or_an_open_comment_is_an_error():
+    """`app` went first, which was to wait for what stands under it."""
+    targets, _, [error] = delivery.parse_order(
+        "## Push order\n\n- app — once these are out:\n  - ../Deploy\n")
+    assert targets == ["app"] and error.startswith("line 4: `- ../Deploy` is a "
+                                                   "row under another row")
+    # indented alike they are one list, and so are two with prose between
+    for text in ("  - ../Deploy\n   - app\n", "- ../Deploy\n\nThen\n\n  - app\n"):
+        assert delivery.parse_order(f"## Push order\n\n{text}") == (
+            ["../Deploy", "app"], None, [])
+    for end in ("", "\n## Phases\n\n<!-- one each -->\n"):
+        targets, _, [error] = delivery.parse_order(
+            f"## Push order\n\n<!-- the order\n- ../Deploy\n- app\n{end}")
+        assert not targets and error.startswith("line 3: a comment")
 
 
 def test_an_order_the_run_cannot_follow_is_a_plan_problem():

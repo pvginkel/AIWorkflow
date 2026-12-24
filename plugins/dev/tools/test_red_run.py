@@ -23,6 +23,7 @@ if str(TOOLS) not in sys.path:
 import close_out  # noqa: E402
 import red_run  # noqa: E402
 import test_run_loop as t  # noqa: E402
+from loop_errors import Bailout  # noqa: E402
 
 V, PROJECT = t.V, t.PROJECT
 RED = ("app", "test")
@@ -917,6 +918,26 @@ def test_going_on_accepts_the_asked_suite_alone_in_a_repo_named_by_its_path():
             assert "`nope` is no `kc project list` component of" in error
 
 
+def test_going_on_says_how_far_the_word_reaches():
+    """An `accept` covers its suite to the run's end: one given at the full
+    test run let a build out that was red on another test, and its option did
+    not say so."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo, r = asked(tmp)
+        doc = Path(json.loads((slice_dir / "bailout.json").read_text())
+                   ["document"]).read_text()
+        assert ("This accepts any red test of repo/app for the rest of the "
+                "run, one in a later build too.") in doc
+        lint = {"repo": str(repo), "component": "app", "verb": "lint",
+                "log": "lint.log"}
+        try:
+            red_run.ask(r, {"run": 2, "commits": {}}, [lint])
+        except Bailout as bail:
+            assert bail.asks[0]["options"][1]["line"].endswith(
+                "This accepts any red `lint` of repo/app for the rest of the "
+                "run.")
+
+
 def test_a_stop_while_the_answers_phase_is_written_leaves_no_second_one():
     """The phase's record and the question's end are one write, so that a red
     after that phase asks again, also where the phase moved no commit, so that
@@ -1766,7 +1787,8 @@ def test_it_never_imports_the_driver():
                              if isinstance(n, ast.Import) else
                              [n.module] if isinstance(n, ast.ImportFrom)
                              else [])}
-    assert imported == {"pathlib", "close_out", "loop_errors", "run_prompts"}
+    assert imported == {"pathlib", "close_out", "loop_errors",
+                        "project_command", "run_prompts"}
 
 
 if __name__ == "__main__":

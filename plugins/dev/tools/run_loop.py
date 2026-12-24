@@ -254,6 +254,7 @@ import put_aside  # noqa: E402
 import red_run  # noqa: E402
 import refactor_check  # noqa: E402
 import run_tail  # noqa: E402
+import slice_commits  # noqa: E402
 import take_back  # noqa: E402
 from close_out import (  # noqa: E402
     ReportError,
@@ -2097,7 +2098,9 @@ class OutsideCommit(NamedTuple):
     its repo's git root, resolved, `repo` that root, `phase` the phase's id,
     `parent` what the commit `sha` is diffed over, and `held` the phase's
     `Never print:` paths. `named` is where the phase named it: `ledger
-    <file>`, its `Review:` file, or empty for its writer's verdict."""
+    <file>`, its `Review:` file, or empty for its writer's verdict. `found` is
+    one that nobody named, and that the driver found in the base as the phase
+    merged (slice_commits.py)."""
     key: Path
     repo: str
     phase: str
@@ -2105,19 +2108,23 @@ class OutsideCommit(NamedTuple):
     parent: str
     sha: str
     held: tuple[str, ...]
+    found: bool = False
 
     @property
     def label(self) -> str:
         """Its section's, in a diff file."""
-        return f"P{self.phase}, " + (self.named or
-                                     "a commit outside its Target")
+        return f"P{self.phase}, " + (
+            self.named or ("a commit that came into the base by its merge and "
+                           "that NO VERDICT NAMES, its writer's or one made "
+                           "by hand" if self.found
+                           else "a commit outside its Target"))
 
     @property
     def tag(self) -> str:
         """What a row names it by."""
-        return (f"P{self.phase} "
-                f"{'ledger' if self.named else 'outside its Target'} "
-                f"{self.sha[:12]}")
+        how = ("ledger" if self.named else
+               "no verdict names" if self.found else "outside its Target")
+        return f"P{self.phase} {how} {self.sha[:12]}"
 
 
 def session_limit_notice(result) -> str | None:
@@ -7177,6 +7184,9 @@ class RunLoop:
             return left(f"a rebase or merge is under way in {root}")
         was = self.git("rev-parse", f"refs/heads/{line}", root=root)
         noted = self._note_origin(root)
+        if self._pass_repos is None:    # which has a mark of its own
+            self.state["taking"] = str(root)
+            self._save_state()
         if shared:
             verb, how = "merge", "merged"
             rc, out = self._git_attempt(
@@ -7204,10 +7214,12 @@ class RunLoop:
                             f"({reason}), and `git {verb} --abort` did not "
                             f"put the tree back; put {line} back at "
                             f"{was} there, checked out, and resume")
+            self.state.pop("taking", None)
             if noted:
                 self._forget_origin(root)
             return left(f"git's {verb} did not finish, and the tree stands "
                         f"as it did ({reason})")
+        self.state.pop("taking", None)
         now = self.git("rev-parse", f"refs/heads/{line}", root=root)
         self._move_start(root, was, tip, now, shared)
         check_table.origin_taken(self, root, was, tip)
@@ -7219,6 +7231,18 @@ class RunLoop:
                  + f", {was[:12]} → {now[:12]}")
         return {"how": how, "base": base, "own": int(own),
                 "behind": int(behind)}, ""
+
+    def _end_take(self) -> None:
+        """A rebase or a merge of the driver's own that a kill cut short
+        (`taking`), taken back as a resume starts: it stood in the way of every
+        checkout after it. One that somebody else has under way has no such
+        mark, and is left."""
+        root = Path(self.state.pop("taking", None) or "")
+        if root.name and root.is_dir() and self._merge_under_way(root):
+            verb = "merge" if self._works_in_worktree(root) else "rebase"
+            self.git(verb, "--abort", root=root, check=False)
+            self.log(f"[origin] the {verb} in {root.name} that the driver was "
+                     "killed in is taken back")
 
     @staticmethod
     def _origin_label(phase_id: str | None) -> str:
@@ -7244,21 +7268,20 @@ class RunLoop:
 
     def _slice_migrations(self, root: Path) -> list[str]:
         """The files under `.aiworkflowrc`'s `migrations.paths` the slice's
-        merged phases added in `root` (AIWF-140), read from their landed
-        ranges — the run's own record of its work there, whose shas a
-        rebase at a phase start leaves readable. Empty for a repo other
+        merged phases added in `root` (AIWF-140), read from what each made
+        there (`slice_commits.made`) — the run's own record of its work, whose
+        shas a rebase at a phase start leaves readable. Empty for a repo other
         than the invoking one, and where the project names no check."""
         if Path(root).resolve() != Path(self.repo_root).resolve() \
                 or not self.cfg.migration_paths \
                 or not self.cfg.migration_check:
             return []
         found: list[str] = []
-        for _, landed in self._landed()[0]:
-            if Path(landed["root"]).resolve() != Path(root).resolve():
+        for at in slice_commits.made(self):
+            if at.root.resolve() != Path(root).resolve():
                 continue
             found += [name for name in self._added_migrations(
-                root, f"{landed['base']}..{landed['head']}")
-                if name not in found]
+                root, f"{at.base}..{at.head}") if name not in found]
         return found
 
     def _merge_under_way(self, root: Path) -> bool:
@@ -7588,6 +7611,27 @@ class RunLoop:
             self.state["bases"][key] = cur
             self._save_state()
         return self.state["bases"][key]
+
+    def _touch(self, root: Path, base: str, sha: str = "") -> str | None:
+        """A repo the slice committed in, one of the run's from here on where no
+        phase targets it: it has its place in the full test run, the gates and
+        the pushes as any other. None, or why it cannot be: `sha`, the commit
+        there, does not stand on `base`, its checked-out branch, or that branch
+        has no origin to go out to."""
+        here = Path(root).resolve()
+        if self._is_spec_root(root) or here in {
+                Path(key).resolve() for key in self.state["bases"]}:
+            return None
+        if base == "HEAD" or base.startswith("phase/"):
+            return ("no branch is checked out there" if base == "HEAD" else
+                    f"{base} is checked out there, a phase branch")
+        if sha and not self._work_is_in(base, sha, root):
+            return f"it is not on {base}, which is checked out there"
+        if "origin" not in self.git("remote", root=root).split():
+            return "that repo has no `origin`"
+        self.state["bases"][str(root)] = base
+        self._save_state()
+        return None
 
     def _restore_bases(self) -> None:
         """Put every repo the run touched back on its base branch — run at a
@@ -7947,7 +7991,11 @@ class RunLoop:
         stands in `landed`, and one the plan dropped is no repo of the
         slice's. The close-out routes read them with the landed roots
         (`close_out.touched_repos`), so an entry naming the repo a phase
-        still in its rounds targets is not elsewhere."""
+        still in its rounds targets is not elsewhere. Where each stands as the
+        run first sees it is what a commit nobody reported is told by
+        (`slice_commits.watch`)."""
+        slice_commits.watch(self, [
+            *map(Path, self.state.get("bases", ())), *map(Path, roots)])
         if roots != self.state.get("target_roots"):
             self.state["target_roots"] = roots
             self._save_state()
@@ -9143,6 +9191,17 @@ class RunLoop:
             rec.pop("commits", None)
         self._save_state()
         return rec
+
+    def _read_test_rounds(self) -> None:
+        """The commits of a test round whose verdict a stop kept from being
+        read, off that verdict (`_record_commits`): the next round of Delivery
+        tells by them whose commit it takes out."""
+        for rec in self.state.get("base_dispatches") or ():
+            if isinstance(rec, dict) and rec.get("role") == "test-agent" \
+                    and "commits" not in rec:
+                self._record_commits(rec, _read_json(
+                    self.slice_dir
+                    / f"test_phase_result_r{rec.get('round')}.json"))
 
     def _record_commits(self, rec: dict, verdict: dict | None) -> None:
         """`rec`'s `commits`: the verdict's, as it stands — None where it
@@ -10934,15 +10993,16 @@ class RunLoop:
         return ranged, unranged
 
     def _slice_starts(self) -> dict[str, str]:
-        """Where each repo a merged phase landed in stood before the slice:
-        {its root, as the first landing there recorded it: that landing's
-        base} — the first landed range per repo in merge order, roots
-        compared resolved, so the commit its base branch stood at before
-        the slice's first phase merged there; or, where origin was taken in
-        since, the commit the slice's work follows now (`_move_start`). A
-        test-fixer measures a red against it (BEFORE_KNOWN, STARTS_LINE). A
-        repo whose phases all merged with no range on record has no row. While
-        the fixes pass delivers, the commit its own work stands on."""
+        """Where each repo a merged phase made something in stood before the
+        slice: {its root, as the first record there has it: the commit under
+        that} — the first landed range or commit outside a Target per repo, in
+        merge order (`slice_commits.made`), roots compared resolved; or, where
+        origin was taken in since, the commit the slice's work follows now
+        (`_move_start`). A test-fixer measures a red against it (BEFORE_KNOWN,
+        STARTS_LINE). A repo whose phases all merged with no range on record
+        has no row, nor has the spec repo for a commit outside a Target, where
+        every session commits. While the fixes pass delivers, the commit its
+        own work stands on."""
         if self._pass_repos is not None:
             return {key: info["without"]
                     for key, info in self._pass_repos.items()}
@@ -10950,11 +11010,13 @@ class RunLoop:
                  (self.state.get("slice_starts") or {}).items()}
         starts: dict[str, str] = {}
         seen: set[Path] = set()
-        for _, landed in self._landed()[0]:
-            root = Path(landed["root"]).resolve()
-            if root not in seen:
+        landed = {pid: at["root"] for pid, at in self._landed()[0]}
+        for at in slice_commits.made(self):
+            root = at.root.resolve()
+            if root not in seen and (str(at.root) == landed.get(at.phase)
+                                     or not self._is_spec_root(at.root)):
                 seen.add(root)
-                starts[landed["root"]] = moved.get(root, landed["base"])
+                starts[str(at.root)] = moved.get(root, at.base)
         return starts
 
     def _move_start(self, root: Path, was: str, tip: str, now: str,
@@ -10964,8 +11026,12 @@ class RunLoop:
         of it from here on (state.json's `slice_starts`). Held against the one
         its first phase was cut from, a red that origin's commits brought
         would be the slice's. It is `tip`, or the last of the commits the base
-        had before the slice and had not pushed, where the rebase put it;
-        `merged` in, those are behind the merge, and it is `tip`. Left where
+        had before the slice and had not pushed, where the rebase put it, each
+        known again whatever sha it has (`slice_commits.same`), since the rebase
+        drops one that origin has and every merge;
+        `merged` in, those are behind the merge, and it is `tip`. A fix that
+        somebody put on origin out of another clone is the slice's, and it is
+        the commit under that. Left where
         it was for a repo no phase landed in, and once origin has commits of
         the slice's own, since then no commit of origin's is without them. The
         fixes pass keeps its own (`fixes_delivery._read`)."""
@@ -10978,11 +11044,17 @@ class RunLoop:
         if fork != start and not self.git_ok("merge-base", "--is-ancestor",
                                              fork, start, root=root):
             return
-        older = self.git("rev-list", "--reverse", f"{fork}..{start}",
-                         root=root).split()
-        if older and not merged:
-            tip = self.git("rev-list", "--reverse", f"{tip}..{now}",
-                           root=root).split()[len(older) - 1]
+        older = self.git("rev-list", f"{fork}..{start}", root=root).split()
+        came = self.git("rev-list", f"{start}..{tip}", root=root).split()
+        stood = self.git("rev-list", f"{tip}..{now}", root=root).split()
+        put = slice_commits.same(self, root, older, stood) if older \
+            and not merged else set()
+        ours = slice_commits.mine(self, root, came)
+        if ours:
+            first = [sha for sha in came if sha in ours][-1]
+            tip = self.git("rev-parse", f"{first}^", root=root)
+        elif put:
+            tip = next(sha for sha in stood if sha in put)
         self.state.setdefault("slice_starts", {})[str(root)] = tip
         self._save_state()
 
@@ -11171,7 +11243,7 @@ class RunLoop:
             if landing and self._work_is_in(base, landing["head"], root):
                 ps["landed"] = landing
             ps.update(status="merged", stage=None)
-            self._save_state()
+            slice_commits.find(self, phase_id, ps)
             delivery.note(self)
         self._clear_merged_branch(phase_id, ps, root, base, branch)
         self.log(f"[P{phase_id}] already merged into {base} "
@@ -11377,8 +11449,7 @@ class RunLoop:
                 phase_id, "code-writer", session, work,
                 verdict, executor_verdict_path(r))
             self._assert_record_still_on(phase_id, ps, root, branch)
-            self._keep_outside(phase_id, ps, r, verdict, target, branch)
-            self._save_state()
+            self._keep_outside(phase_id, ps, outputs, target, branch, verdict)
             self._handle_executor_terminals(verdict, phase_id)
             self._keep_handover(phase_id, ps, r, verdict)
             self._keep_named_tests(phase_id, ps, r, verdict, work)
@@ -11417,6 +11488,9 @@ class RunLoop:
                 self._handle_refutations(phase_id, fix, verdict)
             ps["stage"] = "gate"
             self._save_state()
+
+        if not fresh:           # a stop fell between a round and its record
+            self._keep_outside(phase_id, ps, outputs, target, branch)
 
         # ---- gate + executor-fix loop ----
         if ps["stage"] == "gate":
@@ -11458,7 +11532,7 @@ class RunLoop:
                 self.git("branch", "-D", branch, root=root)
             ps.pop("rebase_requested", None)
             ps.update(status="merged", stage=None, landed=ps.pop("landing"))
-            self._save_state()
+            slice_commits.find(self, phase_id, ps)
             delivery.note(self)
             merged_at = _now_iso()
             self._progress(lambda steps: pilot_progress.finish_phase(
@@ -12759,6 +12833,10 @@ class RunLoop:
         fixer = self._check_fixer(phase_id, work, branch, head_before,
                                   verdict, session, verdict_path)
         m["fixer"] = fixer
+        if fixer["as"] == "clean":      # what ends no clearing note (owed.py)
+            ps.setdefault("mended", []).extend(self.git(
+                "rev-list", "--reverse", f"{head_before}..HEAD",
+                root=work).split())
         self._mark_fixer_row(phase_id, r, fixer)
         self._save_state()
         self._assert_record_still_on(phase_id, ps, target.git_root, branch)
@@ -12944,40 +13022,89 @@ class RunLoop:
                            for b in given.get("breaks") or ()]}
         self._save_state()
 
-    def _keep_outside(self, phase_id: str, ps: dict, r: int, verdict: dict,
-                      target: ResolvedTarget, branch: str) -> None:
-        """The commits code-writer round `r`'s verdict says it made anywhere but
-        on the phase's branch (`commits`, AIWF-342), added to the phase's
+    def _keep_outside(self, phase_id: str, ps: dict, outputs: Path,
+                      target: ResolvedTarget, branch: str,
+                      last: dict | None = None) -> None:
+        """The commits that the phase's code-writer rounds say they made anywhere
+        but on its branch (`commits`, AIWF-342), added to the phase's
         `outside_commits`, each once: `{repo, sha}`, the repo by its own
         checkout and the sha in full. No range of the driver's holds one: slice
         004 of RecipeImportServer's P3 targeted the backend and moved a golden
         card in the spec repo too, and the reviewer had it from the done-record
-        alone. The other sessions that commit there are why no range over that
-        repo is asked (`_own_commits`). One that is on the branch after all is
-        in the phase's range. One the driver cannot diff is kept as the verdict
-        has it, for a row that says why (`_outside_commits`)."""
-        given = verdict.get("commits")
-        if given is None:
-            return
+        alone. They are the `last` round's, whose verdict that is, and those of
+        each round before it that a stop kept from being read (`outside_read`),
+        off its verdict on disk.
+
+        One that is on the branch after all is in the phase's range. One the
+        driver cannot diff is kept as the verdict has it, for a row that says
+        why (`_outside_commits`). One made before the phase began is another
+        session's, named by mistake: in a shared repo it would send out all
+        that stands there."""
+        for r in range(ps.get("outside_read", 0) + 1,
+                       ps["executor_rounds"] + 1):
+            verdict = last if last and r == ps["executor_rounds"] else \
+                _read_json(outputs / f"executor_result_r{r}.json")
+            given = verdict.get("commits") if isinstance(verdict, dict) \
+                else None
+            for entry in given if isinstance(given, list) else \
+                    [] if given is None else [given]:
+                self._keep_one_outside(phase_id, ps, r, entry, target, branch)
+        ps["outside_read"] = ps["executor_rounds"]
+        self._save_state()
+
+    def _keep_one_outside(self, phase_id: str, ps: dict, r: int, entry: object,
+                          target: ResolvedTarget, branch: str) -> None:
+        """`_keep_outside` for one `entry` of round `r`'s verdict. Its repo is
+        one of the run's from here on (`_touch`), and where it cannot be the
+        operator is told, since nothing of the run pushes it."""
+        who = f"[P{phase_id}] code-writer round {r}"
+        resolved = self._reported_commit(entry)
+        left = None
+        if not isinstance(resolved, str):
+            top, _, sha = resolved
+            root = Path(top)
+            if root.resolve() in (Path(target.work_root).resolve(),
+                                  Path(target.git_root).resolve()):
+                if self._work_is_in(branch, sha, target.work_root):
+                    return
+                root = target.git_root
+            entry = {"repo": str(root), "sha": sha}
+            if self._older_than_phase(phase_id, root, sha):
+                self.log(f"{who} names {root} {sha[:12]} as its own, which was "
+                         "made before the phase began: another session's, and "
+                         "left out")
+                return
+            left = self._touch(root, self._current_branch(root), sha)
         kept = ps.setdefault("outside_commits", [])
-        for entry in given if isinstance(given, list) else [given]:
-            resolved = self._reported_commit(entry)
-            if not isinstance(resolved, str):
-                top, _, sha = resolved
-                if Path(top).resolve() in (Path(target.work_root).resolve(),
-                                           Path(target.git_root).resolve()):
-                    if self._work_is_in(branch, sha, target.work_root):
-                        continue
-                    top = str(target.git_root)
-                entry = {"repo": top, "sha": sha}
-            if entry in kept:
-                continue
-            kept.append(entry)
-            self.log(f"[P{phase_id}] code-writer round {r} made a commit "
-                     "outside the phase's Target: " + (
-                         f"{entry['repo']} {entry['sha']}"
-                         if _commit_entry(entry) else json.dumps(entry)[:120])
-                     + (f" — {resolved}" if isinstance(resolved, str) else ""))
+        if entry in kept:
+            return
+        kept.append(entry)
+        self.log(f"{who} made a commit outside the phase's Target: " + (
+                     f"{entry['repo']} {entry['sha']}"
+                     if _commit_entry(entry) else json.dumps(entry)[:120])
+                 + (f" — {resolved}" if isinstance(resolved, str) else "")
+                 + (f" — nothing pushes it: {left}" if left else ""))
+        if left:
+            self._report(
+                "Outstanding actions",
+                f"Take P{phase_id}'s commit {entry['sha'][:12]} in "
+                f"{Path(entry['repo']).name} out by hand",
+                f"The code-writer of P{phase_id} committed "
+                f"`{entry['sha'][:12]}` in {entry['repo']}, which the plan "
+                f"does not target, and the run cannot push it: {left}.",
+                consequence="what the slice needs of it is on no origin, and "
+                            "on no stage.",
+                provenance=f"witnessed — P{phase_id}, code-writer round {r}")
+
+    def _older_than_phase(self, phase_id: str, root: Path, sha: str) -> bool:
+        """Whether the commit was made before the phase's first round began."""
+        began = next((row["started_at"] for row in self.state["history"]
+                      if row.get("phase") == phase_id
+                      and row.get("started_at")), None)
+        made = self.git("log", "-1", "--format=%ct", sha, root=root,
+                        check=False)
+        return bool(began and made.isdigit()) and int(made) < int(
+            datetime.fromisoformat(began).timestamp())
 
     def _keep_named_tests(self, phase_id: str, ps: dict, r: int,
                           verdict: dict, work: Path) -> None:
@@ -14126,20 +14253,17 @@ class RunLoop:
         return set() if "" in ids else ids | set(self._raised_ids(n))
 
     def _landed_empty(self, pid: str) -> bool:
-        """Whether phase `pid` landed nothing: a range on record whose
+        """Whether phase `pid` changed nothing: a range on record whose
         trees are the same, the bookkeeping held out, and no commit outside
-        its Target beside it. No range on record
+        its Target that changed anything but that. No range on record
         is not empty — the flag is raised only on evidence."""
-        ps = self.state["phases"].get(pid, {})
-        landed = ps.get("landed")
-        if not isinstance(landed, dict) or not landed.get("head") \
-                or ps.get("outside_commits"):
-            return False
-        pathspec = self._bookkeeping_pathspec(Path(landed["root"]))
-        return not self.git("diff", "--stat",
-                            f"{landed['base']}..{landed['head']}",
-                            *(["--", *pathspec] if pathspec else []),
-                            root=Path(landed["root"]), check=False)
+        landed = self.state["phases"].get(pid, {}).get("landed")
+        return bool(isinstance(landed, dict) and landed.get("head")) and all(
+            not self.git("diff", "--stat", f"{at.base}..{at.head}",
+                         *(["--", *spec] if (
+                             spec := self._bookkeeping_pathspec(at.root))
+                           else []), root=at.root, check=False)
+            for at in slice_commits.made(self, [pid]))
 
     def _finding_summary(self, n, fid: str) -> str | None:
         """The one-line summary slice review `n` reported for finding `fid`,
@@ -14515,8 +14639,9 @@ class RunLoop:
         record (`_note_origin`): somebody brought the base onto a moved origin
         by hand, an operator over a stop or a session that delivers. What
         origin has of the base is the slice's own by the driver's pushes, by
-        what the driver saw unpushed there (`delivery.note`) and by what its
-        phases and sessions reported, and anything else is origin's.
+        what the driver saw unpushed there (`delivery.note`), by what was pushed
+        out of this checkout and by what its phases and sessions reported
+        (slice_commits.py), and anything else is origin's.
 
         Not in a repo that sessions share, where other sessions' commits come
         and go the whole time: the gate takes what changed there."""
@@ -14533,7 +14658,9 @@ class RunLoop:
                 if self.git_ok("cat-file", "-e", f"{sha}^{{commit}}",
                                root=root)]
         came = set(self.git("rev-list", "--no-merges", fork, "--not", *seen,
-                            root=root).split()) - delivery.own(self, root)
+                            root=root).split()) \
+            - slice_commits.sent(self, root, base)
+        came -= slice_commits.mine(self, root, came)
         if came and self._note_origin(root):
             self.log(f"[origin] {base} in {root.name} holds {len(came)} "
                      f"commit(s) of origin/{base}'s that the full test run did "
@@ -16078,15 +16205,16 @@ class RunLoop:
 
     def _landed_here(self, root: Path
                      ) -> tuple[list[tuple[str, str]], list[str]]:
-        """The ranges the merged phases landed in `root`, in merge order, and
+        """The ranges of what the merged phases made in `root`, in merge order,
+        each commit outside a Target one of its own, and
         the lines that name them, each phase's own and never the base branch
         since the slice began, which in parallel lanes carries the other
         lanes' merges. A merged phase with no range on record, whichever repo
         it is in, is a line saying so."""
-        ranged, unranged = self._landed()
-        here = [(pid, landed["base"], landed["head"])
-                for pid, landed in ranged
-                if Path(landed["root"]).resolve() == Path(root).resolve()]
+        _, unranged = self._landed()
+        here = [(at.phase, at.base, at.head)
+                for at in slice_commits.made(self)
+                if at.root.resolve() == Path(root).resolve()]
         lines = [f"- P{pid}: git diff {base}..{head}"
                  for pid, base, head in here]
         lines += [f"- P{pid}, on "
@@ -17309,7 +17437,8 @@ class RunLoop:
         named is not repeated. Apart, the dispatch rows of what the driver
         cannot diff — no checkout, no such commit, a root commit, a merge
         commit a writer reported, a report that names none, or more than one
-        commit on a gained line — each logged under `who`. A plan that cannot
+        commit on a gained line, of which it found none itself — each logged
+        under `who`. A plan that cannot
         be read holds no ledger."""
         try:
             phases, _ = parse_plan(self.plan_path.read_text())
@@ -17322,8 +17451,8 @@ class RunLoop:
         rows: list[str] = []
         seen: set[tuple[Path, str]] = set()
 
-        def take(phase: Phase, named: str, resolved: tuple[str, str, str]
-                 ) -> None:
+        def take(phase: Phase, named: str, resolved: tuple[str, str, str],
+                 found: bool = False) -> None:
             top, parent, sha = resolved
             key = Path(top).resolve()
             if (key, sha) in seen:
@@ -17332,7 +17461,7 @@ class RunLoop:
             if not self._in_landed(ranged, top, sha):
                 commits.append(OutsideCommit(
                     key, top, phase.id, named, parent, sha,
-                    tuple(phase.never_print or ())))
+                    tuple(phase.never_print or ()), found))
         for pid, ps in self.state["phases"].items():
             phase = by_id.get(pid)
             if ps.get("status") != "merged" or phase is None \
@@ -17353,19 +17482,6 @@ class RunLoop:
                              "not in the diff files")
                     continue
                 take(phase, f"ledger {phase.review}", resolved)
-            start_unclear = self._review_set_ambiguous_start(ps)
-            for clone, shas in ambiguous:
-                if (clone, shas) in start_unclear:
-                    continue
-                rows.append(
-                    f"- P{pid}: {phase.review} names more than one commit "
-                    f"for {clone} on one line ({', '.join(shas)}) — the "
-                    "driver cannot tell which is the phase's, so none of "
-                    "them is in the files above")
-                self.log(f"{who}: P{pid} ledger {phase.review} names more "
-                         f"than one commit for {clone} on one line "
-                         f"({', '.join(shas)}); none of them is in the diff "
-                         "files")
             for entry in ps.get("outside_commits") or ():
                 resolved = self._reported_commit(entry)
                 if isinstance(resolved, str):
@@ -17376,7 +17492,22 @@ class RunLoop:
                         "", f"P{pid}, a commit its writer reported outside "
                             "its Target", "", "", what, lost=resolved), who))
                 else:
-                    take(phase, "", resolved)
+                    take(phase, "", resolved, bool(entry.get("unreported")))
+            start_unclear = self._review_set_ambiguous_start(ps)
+            for clone, shas in ambiguous:
+                if (clone, shas) in start_unclear or any(
+                        made.sha.startswith(sha) for made in commits
+                        for sha in shas):
+                    continue
+                rows.append(
+                    f"- P{pid}: {phase.review} names more than one commit "
+                    f"for {clone} on one line ({', '.join(shas)}) — the "
+                    "driver cannot tell which is the phase's, so none of "
+                    "them is in the files above")
+                self.log(f"{who}: P{pid} ledger {phase.review} names more "
+                         f"than one commit for {clone} on one line "
+                         f"({', '.join(shas)}); none of them is in the diff "
+                         "files")
         return commits, rows
 
     def _ledger_commit(self, clone: str,
@@ -18856,10 +18987,14 @@ class RunLoop:
 
     def _phase_roots(self) -> list[Path]:
         """The repos the slice's merged phases landed in, each once, in the
-        order the phases merged. A phase merged with no range on record
+        order the phases merged, and those of the run's that one committed in
+        outside its Target. A phase merged with no range on record
         names its repo through its Target."""
         ranged, unranged = self._landed()
         roots = [Path(landed["root"]) for _, landed in ranged]
+        roots += [root for root, _ in self._touched_roots()
+                  if root.resolve() in {at.root.resolve() for at in
+                                        slice_commits.made(self)}]
         for pid in unranged:
             target = (self.state["phases"].get(pid) or {}).get("target")
             if not target:
@@ -19433,13 +19568,13 @@ class RunLoop:
 
     def _wrap_up_restore_store(self, rec: dict, what: str = "the wrap-up",
                                label: str = "[wrap-up]",
-                               criteria: bool = True, left_out: bool = False
+                               criteria: bool = True
                                ) -> tuple[str | None, str]:
         """What the wrap-up wrote in the store since `rec["store"]`, the spec
         repo's commit it stood at before the session, taken back, and with
         `criteria` what it made of the acceptance criteria; what anyone else
-        wrote there since stays (take_back.py), and `left_out`, what has an
-        entry owed. Both files are committed as they stand
+        wrote there since stays, and what has an entry owed (take_back.py).
+        Both files are committed as they stand
         first, so that what goes is in the history, then rendered and
         committed as they are after it. Returns the two commits, the first
         None where it could not be made. The fixes pass takes its session's
@@ -19456,7 +19591,7 @@ class RunLoop:
             self.log(f"{label} the store as {what} left it was not committed "
                      f"({why})")
         stay = take_back.take_store(self.slice_dir, json.loads(self.specs_git(
-            "show", f"{sha}:./{store_path(self.slice_dir).name}")), left_out)
+            "show", f"{sha}:./{store_path(self.slice_dir).name}")))
         before = self._criteria_at(sha) if criteria else None
         if before:
             self._take_criteria(rec, before, what, label,
@@ -19576,8 +19711,7 @@ class RunLoop:
                 self.log(f"[wrap-up] the store as it left it could not be "
                          f"read ({e}) — its entries are not noted")
             try:
-                left_at, back_at = self._wrap_up_restore_store(
-                    wu, left_out=True)
+                left_at, back_at = self._wrap_up_restore_store(wu)
             except Exception as e:
                 left = None
                 why = e.details if isinstance(e, Bailout) else str(e)
@@ -19803,6 +19937,7 @@ class RunLoop:
         (`fixes_ended`)."""
         last_seen = self._log_last_written()
         if halt_requested():
+            self._end_left_halted()
             print(f"Halted: {HALT_FILE} is present — Pilot's halt holds, and "
                   "the fixes pass does not start. Run the same command again "
                   "once the file is gone.", file=sys.stderr)
@@ -20796,8 +20931,7 @@ class RunLoop:
         if fx.get("store"):
             try:
                 self._wrap_up_restore_store(fx, what="the fixes pass",
-                                            label="[fixes]", criteria=False,
-                                            left_out=True)
+                                            label="[fixes]", criteria=False)
             except Exception as e:
                 why = e.details if isinstance(e, Bailout) else str(e)
                 self.log(f"[fixes] the store could not be taken back ({why})")
@@ -20916,12 +21050,21 @@ class RunLoop:
         finally:
             self._slice_lock.release()
 
+    def _end_left_halted(self) -> None:
+        """What a driver killed alone left running, ended by a start that
+        Pilot's halt refuses: a wrapper pushes under the halt too, and nobody
+        starts again before it is lifted. Said on stderr, since such a start
+        writes nothing, its log line included: the next one counts the killed
+        driver's last step up to the log's last write."""
+        delivery.end_left(self, lambda line: print(line, file=sys.stderr))
+
     def _run(self) -> None:
         unasked = False
         # Before anything is read or written: a halt at the start is not a
         # run, so nothing records it, and the start after it is the same
         # command again.
         if halt_requested():
+            self._end_left_halted()
             print(f"Halted: {HALT_FILE} is present — Pilot's halt holds, and "
                   "the run does not start. Run the same command again once "
                   "the file is gone.", file=sys.stderr)
@@ -20971,6 +21114,8 @@ class RunLoop:
             # with nobody holding the lease, for as long as the checks and the
             # installs below take.
             delivery.end_left(self)
+            self._end_take()
+            self._read_test_rounds()
         self._owns_state = True
         if not self.state:
             self.state = {
@@ -22600,9 +22745,9 @@ def cmd_dry_run(loop: RunLoop) -> None:
               f"{order.by_hand}")
     targeted = [root for root in roots.values() if root is not None]
     # Said, and no plan problem: what checks a repo is the project's to name.
-    for root in delivery.unread(loop, list(dict.fromkeys(targeted))):
-        print(f"  unchecked  root={root}  `[delivery]` has no entry for it and "
-              "names no `others`: its push goes out with no check read")
+    for root, why in delivery.unread(loop, targeted).items():
+        print(f"  unchecked  root={root}  {why}: its push goes out with no "
+              "check read")
     errors.extend(delivery.order_problems(loop, text, targeted))
     # Reported, not a plan problem: a born-planned slice has no report, and
     # the dry run's verdict is on the plan alone.

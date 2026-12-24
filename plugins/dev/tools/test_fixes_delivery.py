@@ -30,6 +30,7 @@ import test_delivery as d  # noqa: E402
 import test_run_loop as t  # noqa: E402
 from loop_errors import Bailout, Halted  # noqa: E402
 from test_delivery import FOLLOW, SCAN, T1, WRAP, fixer, fixes, lists_red  # noqa: E402
+from test_project_command import fence  # noqa: E402
 from test_run_loop import patched, sh  # noqa: E402
 
 APP, SIB = "repo", "Sibling"
@@ -367,7 +368,8 @@ class Pass:
 @contextlib.contextmanager
 def fixing(*args, **kw):
     with tempfile.TemporaryDirectory() as tmp, t.plain_git(), patched(
-            t.run_loop, WORKTREE_ROOT=Path(tmp) / "worktrees"):
+            t.run_loop, WORKTREE_ROOT=Path(tmp) / "worktrees"), \
+            fence(Path(tmp).resolve()):
         yield Pass(tmp, *args, **kw)
 
 
@@ -516,6 +518,46 @@ def test_the_projects_wrapper_makes_the_push_and_origin_says_that_it_did():
         assert p.delivers() == {"B1": "landed"}
         assert p.steps == [f"{WRAP} {APP}", f"{FOLLOW} {APP}"]
         assert p.out(APP) == [fix("B1")]
+
+
+def test_what_the_push_command_found_comes_to_the_operator():
+    """A run hands it to acceptance. The pass has none, so it was in the log
+    alone (review of P1's last fixes)."""
+    finds = d.says(10, "site: down for 94 s", does=d.pushes())
+
+    def killed(*args):
+        finds(*args)
+        raise Killed
+
+    config = conf(app=("push", "follow"))
+    for ends, ended in ((finds, "ended with exit 10"),
+                        (killed, "was cut off by a stop")):
+        # over a stop behind it, and entered once
+        with fixing(config, commands={WRAP: [ends], FOLLOW: [2]}) as p:
+            if ends is killed:
+                p.killed()
+            p.stops(4, "rollout_failed", commands={WRAP: [ends], FOLLOW: [2]})
+            assert p.delivers() == {"B1": "landed"}
+            assert f"{WRAP} {APP}" not in p.r.did
+            [entry] = [e for e in p.entered() if not e.get("strike")]
+            assert entry["headline"].endswith(ended)
+            assert close_out.route(entry)[0] == "operator:risk"
+            assert "> site: down for 94 s" in entry["body"]
+            assert f"asks: {entry['id']} — {entry['headline']}" in p.lines()
+    # one that found nothing, or that made no push
+    for runs, code in (([d.says(0, does=d.pushes())], None), ([d.says(4)] * 3, 3)):
+        with fixing(config, commands={WRAP: runs}) as p:
+            if code:
+                p.stops(3, "blocked")
+            p.delivers(answer=("leave-out", "no") if code else None)
+            assert not p.entered()
+
+
+def test_a_first_table_that_origin_brings_is_the_passs_too():
+    with fixing(conf(table=False)) as p:
+        assert p.delivers(prep=lambda r: r.cfg, also=[
+            p.moves(APP, ".aiworkflowrc", conf())]) == {"B1": "landed"}
+        assert p.steps == [f"push {APP}", f"{FOLLOW} {APP}"]
 
 
 # -- origin moved --------------------------------------------------------------
@@ -689,6 +731,17 @@ def test_a_red_in_the_second_repo_leaves_out_its_fixes_alone():
         assert p.r.ran_without == [(APP, theirs[0])]
         assert p.kept_on_its_branch(APP, fix("B2"))
         assert p.fx["outcome"] == "partial"
+
+
+def test_the_lease_is_let_go_while_a_red_of_the_gate_is_looked_into():
+    """The second look runs the gate as long again."""
+    held = []
+    with fixing(delivery_gates=[True, False, False], without=[False]) as p:
+        assert p.delivers(prep=lambda r: r.gate_at.update(dict.fromkeys(
+            (1, 2, 3), lambda r: held.append(r.devlock.held)))) == {
+                "B1": "landed"}
+        assert held == [False, True, False]
+        assert p.r.ran_without and p.r.leased == [True] * 2
 
 
 # -- a check that holds the push -----------------------------------------------
@@ -939,6 +992,28 @@ def test_a_failed_rollout_is_followed_again_and_the_next_repo_waits():
                                  f"landed: B2 {p.head(APP)}"]
 
 
+def test_a_rollout_of_the_runs_own_is_not_looked_at_again_by_the_pass():
+    """The operator read of it in the report they answered, and a good end of
+    the pass's own push in that repo would have had it asked about once more."""
+    with fixing() as p:
+        root, old = p.repos[APP], p.head(APP)
+        state = p.state
+        state["delivery"] = {
+            "gate_runs": 0, "gates": {}, "unsettled": {}, "rounds": [{
+                "round": 1, "started_at": "", "merged": 1, "accepted": [],
+                "checks": [], "reds": [], "refused": {}, "why": None,
+                "outcome": "rollout_failed", "pushes": [{
+                    "repo": str(root), "base": "main", "pushed": True,
+                    "from": None, "commit": old, "push": None,
+                    "follow": {"cmd": FOLLOW, "exit": 2, "log": "", "dir": ""},
+                    "outcome": "rollout_failed"}]}]}
+        (p.slice_dir / "state.json").write_text(json.dumps(state))
+        p.delivers()
+        followed = [env["DEV_PUSH_COMMIT"]
+                    for cmd, _, env in p.r.command_calls if cmd == FOLLOW]
+        assert followed == [p.head(APP)] and old not in followed
+
+
 def test_going_on_over_a_failed_rollout_pushes_the_other_repo():
     with fixing(fixes=TWO, commands={FOLLOW: [2]}) as p:
         p.stops(4, "rollout_failed")
@@ -985,6 +1060,27 @@ def test_a_command_that_cannot_tell_is_run_again_and_nothing_is_pushed_twice():
         assert p.delivers() == {"B1": "landed"}
         assert p.steps == [f"{FOLLOW} {APP}"]
         assert p.pushes == [(APP, True, "delivered")]
+
+
+def test_the_stop_of_a_command_that_cannot_tell_quotes_its_last_words():
+    with fixing(commands={FOLLOW: [d.says(3, "start the build by hand")] * 2}
+                ) as p:
+        assert p.stops(3, "blocked")["details"].endswith(
+            "\n\n> start the build by hand")
+
+
+def test_a_start_that_pilots_halt_refuses_ends_what_the_pass_had_left():
+    with fixing(commands={FOLLOW: [3, 3]}) as p, tempfile.TemporaryDirectory(
+            ) as tmp:
+        p.stops(3, "blocked")
+        halt = Path(tmp) / "halt"
+        halt.write_text("")
+        with patched(t.run_loop, HALT_FILE=halt), d.left_running(
+                p.slice_dir) as left:
+            before = p.log()
+            assert p.run() == 7 and not p.r.did
+            assert left.poll() is not None or left.wait(timeout=1)
+            assert p.log() == before
 
 
 def test_a_test_fixer_that_is_blocked_stops_the_pass():
@@ -1630,6 +1726,12 @@ def test_what_the_session_writes_on_an_entry_it_fixes_is_held_too():
         p.stops(4, "owed_hold", also=[says(
             "amend", "B1", "--amended-by", "wrap-up", "--note", SECRET,
             "--due", "push")])
+        assert p.delivers(answer=("leave-out", "it is one")) == {
+            "B1": "carded"}
+    with fixing() as p:         # and a label that has it owed says as much
+        p.stops(4, "owed_hold", also=[says(
+            "relabel", "B1", "--by", "wrap-up", "--note", SECRET,
+            "--area", "sensitive")])
         assert p.delivers(answer=("leave-out", "it is one")) == {
             "B1": "carded"}
 

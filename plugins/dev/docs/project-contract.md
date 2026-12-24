@@ -320,8 +320,9 @@ for the sibling repo at its `path`, which has no table of its own:
   after that, its procedure doc has it check itself.
 - **`push`**: a wrapper that makes the push itself, for a project that measures something across it.
   Without one the driver runs `git push`. The driver asks origin whether the commit arrived and does
-  not go by the wrapper's exit, which goes to the test phase with its output. A wrapper that did not
-  push is run again, three times in all, unless it ran into the cap below.
+  not go by the wrapper's exit, which goes to the test phase with its output. The fixes pass has no test
+  phase, so there an exit other than 0 after a push that went out goes to the operator, in the close-out
+  report. A wrapper that did not push is run again, three times in all, unless it ran into the cap below.
 - **`follow`**: the command that follows the pushed commit to its end. Its exit says how that was:
   - **0**, delivered: the build is green and the stage rolled, or there was nothing to build;
   - **1**, the build is red, the tests that failed listed in `DEV_FAILED_TESTS`;
@@ -331,9 +332,19 @@ for the sibling repo at its `path`, which has no table of its own:
   **So a failure the command did not foresee must exit 3 or more**, or it reads as a verdict: an
   uncaught error exits 1 in most languages, and a wrong argument or a shell's syntax error 2.
 
+  **Its last lines are read by whoever has to act on it.** The question on a red build quotes the end of
+  what it printed, and so does a stop on one that could not tell. So they say what the command alone
+  knows: that the stage runs the slice though a second job was red, or what gets a build going again.
+
   It must bear being started again on the same commit, after a halt or a crash, and once the build is
   long over. After a red build somebody built again it follows the new one. It is started on any commit
   of the slice's that reached origin, also one that the operator or a session pushed.
+
+  **Asked about a commit that a later push stands on, it says what became of that commit's work**: how the
+  newest build that carries it and had work to do ended. The driver asks so of a commit whose rollout
+  failed, behind whatever goes out after it, and takes no other command's exit 0 for its cure. So a fix
+  that a later push rolled is exit 0 here, and a page of docs pushed on top of a broken rollout is still
+  2.
 
   The driver has a red commit built again by an empty commit that it pushes on top. So a push of one
   has to start a build, of all that the red one left undone, and a build that skipped its work over a
@@ -342,9 +353,10 @@ for the sibling repo at its `path`, which has no table of its own:
 **`others`**, a list beside the table's own keys, is the checks before a push of a repo of the slice's that
 has no entry, held to what `before` is. An entry needs its clone, so a repo that no environment of the
 project declares, a `github:` Target or a sibling, can have none, and a project whose repos are public
-names its scan here. In a project with `before` checks and no `others` such a push goes out with none: the
-dry run, the log and the test phase's dispatch name it. An entry with no `before` says that its repo needs
-none.
+names its scan here. In a project with `before` checks and no `others` such a push goes out with none. An
+entry with no `before` says that its repo needs none, and the driver cannot tell it from one where the check
+was forgotten. So in a project that has checks the dry run, the log and the test phase's dispatch name
+every repo that goes out with none, whoever pushes it, and which of the two it is.
 
 One `follow` anywhere in the table makes the driver deliver. It then pushes a repo that names none as
 well, and tells the test phase that nobody waited there. With no `follow` at all, the test phase's
@@ -387,7 +399,11 @@ named at the end of the command's log. So a command:
   reaches the processes of its own pod alone, those behind `cexec` among them.
 
 The table is read once, as the driver starts, unlike `push.enabled`: a phase that changes a `push` or a
-`follow` changes it for the next start. A `before` or an `others` that a slice takes out or changes still
+`follow` changes it for the next start. **A project's first table is gone by at once**: where the file
+named none as the driver started and has one since, by origin's commits or a phase's, Delivery takes it
+up, and the log says so. Only where `take_origin`, `lease` or `[test_phase] enabled` came to be another
+beside it does it wait for the next start, and the log and the dispatch of the session that delivers
+meanwhile say that. A `before` or an `others` that a slice takes out or changes still
 runs as it was before each push of that slice's and of its fixes pass's, beside what the table says now
 ([run-loop.md](run-loop.md) § After the last phase, *Delivery*). So a slice that retires a check on purpose
 leaves what the check runs in place, for the slice after it to remove. Where it is gone too, the push is

@@ -79,6 +79,10 @@ phase gate's or a doc gate's `test` over a selection is never among them),
 `slice_starts` (per repo the driver took origin into after the slice's first phase had landed there,
 and before any of the slice was on origin, the commit its work follows since: what a red is measured
 against in place of the first landing's base; absent where it took none),
+`taking` (the repo whose base the driver is taking origin into, there for as long as its rebase or merge
+runs: a resume takes back one that a kill cut short),
+`base_seen` (per repo that a phase targets and no other session shares, its base branch and the commit
+that stood at as the driver last looked for commits that no session reported, as each phase merges),
 `delivery` (Delivery's record, [run-loop.md](run-loop.md) § After the last phase, *Delivery*:
 `gate_runs`, its gate's runs over every repo; `gates`, per repo that gate's `gate_selection`,
 `selected_greens` and `gate_red`, as `wrap_up` has them, and `measurements`, one per red over a
@@ -96,7 +100,8 @@ goes on in unless a phase merged since; `tested`, the test round that ended behi
 until one has, which a failed rollout waits for before anything else is pushed; `only`, in a round before
 that, the repos that hold an answer to it, which alone go out; and `stood`, at an end by the driver, per
 repo the commit it stood at and what it was owed, `push`, `follow` or null, by which such an answer is
-known. `accepted` is the reds
+known, and `behind`, true where a test round's commits had the loop go round again behind it.
+`accepted` is the reds
 its gate passes over, each its `repo`,
 `cmd`, the `tree` it holds on alone, its `log` and `why`; `checks` the project's checks before a push,
 each its `repo`, the `range` it read and how it ran, as below; `reds` the runs whose red the round
@@ -105,14 +110,16 @@ routed, each with its name as `run`, the `commits` and the `results`, rows as `g
 it, null where nothing looked, and `passed`, there where its test-fixer was `blocked`: whether the gate
 went on over it, and, for a build's, `build`: its `commit`, the `dir` of what the project's command wrote,
 the `tests` it listed and `why` they could not run here; `refused`, per repo how often in a row its
-push did not go out; and `pushes`, one per push made: its `repo` and `base`, `from`, where origin stood
-(null for a base it has no branch of), the `commit`, `pushed`, whether origin has it, `push`, how the
-project's wrapper ran, null for a plain `git push`, `follow`, how the command that followed it last ran,
-and `outcome`: `delivered`, `pushed` where nothing follows it, `build_red`, `red_accepted` where the
-plan's ruling accepts that red, `rollout_failed`,
-`overtaken` by a later push, or `not_pushed`; null until it is known. A commit followed afresh, after a
-red build, a failed rollout or because another hand pushed it, is a row of its own, `by` saying the
-latter; `asks` is on the row of a red build that is the operator's question, and `asked`, how many phases
+push did not go out; `unread`, the repos whose push no check of the project's reads, as the log has said
+of the round; `table`, why the project's first `[delivery]` table, gained since the driver started, waits
+for its next start, absent where nothing does; and `pushes`, one per push made: its `repo` and `base`,
+`from`, where origin stood (null for a base it has no branch of), the `commit`, `pushed`, whether origin
+has it, `push`, how the project's wrapper ran, null for a plain `git push`, `follow`, how the command that
+followed it last ran, and `outcome`: `delivered`, `pushed` where nothing follows it, `build_red`,
+`red_accepted` where the plan's ruling accepts that red, `rollout_failed`,
+`overtaken` by a later push, or `not_pushed`; null until it is known. A push that another hand made is a
+row too, `by` saying so, and a commit followed afresh, after a red build, a failed rollout or a push that
+overtook it, one more; `asks` is on the row of a red build that is the operator's question, and `asked`, how many phases
 had merged by then, which counts once the stops on record are as many as `stop` says and that one is not
 `untold`: a driver killed before that asked nobody;
 `stood` on that of any, where each repo stood as it was found red, `ahead_of_order` the repos with its fix
@@ -120,10 +127,12 @@ that the operator was asked to push ahead of the plan's order, `again` on that o
 again, the empty commit it made for that, and `event` on that of a failed rollout, the id of the close-out
 entry the driver made of it, null where it could not be written. How a command
 ran is its `cmd`, its `exit`, null for one ended at the driver's cap, its `log` and the `dir` it was
-given. Beside the rounds, `unsettled` is per repo the two ends, `from` and `commit`, of the range a push
+given; a wrapper is there with `cut` and no exit while it runs, which a stop of the run leaves so.
+Beside the rounds, `unsettled` is per repo the two ends, `from` and `commit`, of the range a push
 would have carried when the driver last saw commits of the slice's there that origin lacked, looked at as
-each step lands something, and there until a commit that carries it was followed to its end; `behind` how
-many rounds in a row carried only what came in behind the one before; `let_through`, per repo the lines by
+each step lands something, and there until the repo's last push was followed to its end; `behind` how
+many rounds in a row carried what a test round had committed behind the one before, -1 once that stopped
+the run, whose resume counts for none; `let_through`, per repo the lines by
 which a check said that an answer let a hit out, each entered in the close-out report once; `table_at`,
 the commit whose `[delivery]` table is taken for the one before the slice, `fixes` having one of its own;
 `table_left`, where the primary repo's base stood as the run last asked, by which the fixes pass knows what
@@ -301,9 +310,10 @@ place among the entry's notes, and `bases`, the sha each code repo's base stood 
 test-fixer's commit since, which a later change to a
 file the entry names is read against), `owed_asked` (per entry the hold last asked about, how many
 `notes` it had then and the phases that were `merged`), `owed_passed` (how things stood when the
-hold last passed, until a push is out: the `notes` each live entry had, how many `pushes` the driver
-had made, and `ahead`, per repo with commits to push its base, origin's commit and its own),
-`let_out` (per entry that a push of the slice's took out, how many notes it had: what came after
+hold last passed: how many `notes` each live entry had, and `repos`, each with commits of the slice's
+still to go out: its `base`, those `commits`, the commit `origin` had, empty for a branch it had not,
+and how many `pushes` had gone out of the checkout),
+`let_out` (per entry that the slice's pushes took out, how many notes it had: what came after
 them is what the next push can still be held on), `put_aside` (what a resume, or a round taken back,
 found in a repo and could not tell for the run's own (§ Resume and crash recovery), a row each: the
 `step`, `docs`, `wrap-up`, `test-fixer` or `fixes`, the
@@ -395,10 +405,13 @@ was the whole gate, green, whether the red is `older` than the phase, the `text`
 executor round read, the `test-results/` copies of the red gate and of the measurement's runs on the tree as
 `copied` (from 0.10.93), and the round's `fixer`, if one ran — its
 `verdict` file, its `outcome` as answered and `as` the driver took it, `summary`, `head_before` and
-how many commits it had `taken_back`), `outside_commits` (the commits the phase's code-writer rounds
+how many commits it had `taken_back`), `mended` (the shas of what its gate's test-fixer committed, as
+the phase's branch held them then, absent where none did: once the phase has merged, none of them
+ends a clearing note), `outside_commits` (the commits the phase's code-writer rounds
 reported making anywhere but on its branch, `{repo, sha}`, or as the verdict had it where the driver
-cannot read one: what the slice review and the doc phase are handed beside the phase's range; absent
-where they reported none), `named_tests` (the tests the phase's code-writer rounds
+cannot read one, and those the driver found as the phase merged that no session had reported,
+`unreported` true: what the slice review and the doc phase are handed beside the phase's range; absent
+where there is none), `outside_read` (the last round whose verdict was read for them), `named_tests` (the tests the phase's code-writer rounds
 named, each once in the order first named; absent where they named none) and `gate_selection` (the
 last gate's two files as `changed` and `named`, and as `origin` the origin commit `changed` is
 counted from where the phase's branch merged it), both only in a repo whose phase gates select,

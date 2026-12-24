@@ -207,10 +207,10 @@ def test_labels_go_back_one_by_one():
             "improvement", {**left["labels"], "product-call": "yes"})
 
 
-def test_what_has_an_entry_owed_stays_where_the_wrap_up_is_left_out():
-    """And nothing else it wrote: the relabel, or the due date, that a mark or
-    a plain note of its own rests on. Not where it cleared the entry after it,
-    nor where the stage starts over and reads the entry again."""
+def test_what_has_an_entry_owed_stays():
+    """And nothing else it wrote but its mark: the relabel, or the due date,
+    that the mark or a plain note of its own rests on. Taken back twice, as
+    where a stop had the leave-out start over, it is the same."""
     def owes(slice_dir):
         close_out.relabel_entry(slice_dir, "B1", WU, "a race", labels={
             "area": "sensitive"})
@@ -220,31 +220,103 @@ def test_what_has_an_entry_owed_stays_where_the_wrap_up_is_left_out():
         close_out.amend_entry(slice_dir, "B2", amended_by=WU, note="V03 is on it",
                               due="test")
         close_out.add_note(slice_dir, "B2", WU, "no lock", unsettled="test")
-        close_out.relabel_entry(slice_dir, "B3", WU, "a race", labels={
-            "area": "sensitive"})
-        close_out.add_note(slice_dir, "B3", WU, "on origin", clears="push")
         close_out.append_entry(slice_dir, "defect", "its own", "b", by=WU, labels={
             **LABELS, "area": "sensitive"})
 
-    for left_out in (True, False):
-        with report(3) as (slice_dir, before):
-            owes(slice_dir)
-            left = {e["id"]: e for e in read(slice_dir)["entries"]}
-            took = take_back.take_store(slice_dir, before, left_out)
-            now = {e["id"]: e for e in read(slice_dir)["entries"]}
-            if not left_out:
-                assert list(now.values()) == before["entries"]
-                continue
-            assert took == ["B1", "B2", "B4"]
-            assert now["B1"]["labels"] == {**LABELS, "area": "sensitive"}
-            assert now["B1"]["notes"] == left["B1"]["notes"][:2]
-            assert now["B2"]["due"] == "test"
-            assert now["B2"]["notes"] == left["B2"]["notes"][:2]
-            assert now["B3"] == before["entries"][2]
-            assert now["B4"] == left["B4"]
-            # and all of it goes where a stop had that leave-out start over
+    with report(2) as (slice_dir, before):
+        owes(slice_dir)
+        left = {e["id"]: e for e in read(slice_dir)["entries"]}
+        assert take_back.take_store(slice_dir, before) == ["B1", "B2", "B3"]
+        now = {e["id"]: e for e in read(slice_dir)["entries"]}
+        assert now["B1"]["labels"] == {**LABELS, "area": "sensitive"}
+        assert now["B1"]["notes"] == left["B1"]["notes"][:2]
+        assert now["B2"]["due"] == "test"
+        assert now["B2"]["notes"] == left["B2"]["notes"]
+        assert now["B3"] == left["B3"]
+        close_out.wrap_up_dropped(slice_dir, ["B1", "B2"], {
+            "entries": list(left.values())}, "it timed out")
+        take_back.take_store(slice_dir, before)
+        assert read(slice_dir)["entries"] == list(now.values())
+
+
+def test_an_entry_owed_without_the_wrap_ups_strike_is_live_again():
+    """It fixed the entry and struck it, or cleared it for that fix, and the
+    fix does not land. One whose label it took back itself, or that is owed for
+    nothing, goes with its strike. So does its own."""
+    owed = {"area": "sensitive"}
+
+    def strikes(slice_dir, eid):
+        close_out.strike_entry(slice_dir, eid, "fixed", by=WU, commit="abc1234")
+
+    def clears(slice_dir, eid):
+        close_out.add_note(slice_dir, eid, WU, "a commit holds it",
+                           unsettled="push")
+        close_out.add_note(slice_dir, eid, WU, "fixed", clears="push")
+
+    for settles in (strikes, clears):
+        with report(3) as (slice_dir, _):
+            close_out.relabel_entry(slice_dir, "B2", OP, "a race", labels=owed)
+            before = read(slice_dir)
+            close_out.relabel_entry(slice_dir, "B1", WU, "a race", labels=owed)
+            for _ in range(2):
+                close_out.append_entry(slice_dir, "defect", "its own", "b",
+                                       by=WU, labels={**LABELS, **owed})
+            close_out.append_entry(slice_dir, "defect", "by hand", "b", by=OP,
+                                   labels={**LABELS, **owed})
+            for eid in ("B1", "B2", "B4", "B6"):
+                settles(slice_dir, eid)
+            close_out.relabel_entry(slice_dir, "B5", WU, "no race",
+                                    labels={"area": "plain"})
+            for eid in ("B3", "B5"):
+                strikes(slice_dir, eid)
+            left = read(slice_dir)
+            now = back(slice_dir, before)
+            # and the same again behind a leave-out that a stop cut short
+            close_out.wrap_up_dropped(slice_dir, ["B1"], left, "it timed out")
+            assert back(slice_dir, before) == now
+            assert list(now) == ["B1", "B2", "B3", "B4", "B6"]
+            assert not any(entry["strike"] for entry in now.values())
+            assert not any(note.get("clears") or note.get("unsettled")
+                           for entry in now.values() for note in entry["notes"])
+            assert [now[eid]["labels"]["area"] for eid in now] == [
+                "sensitive", "sensitive", "plain", "sensitive", "sensitive"]
+            assert close_out.owed_of(slice_dir, list(now.values())) == {
+                "B1", "B2", "B4", "B6"}
+
+
+def test_what_the_wrap_up_corrected_has_an_entry_owed_too():
+    """Its repo, to one that the slice touched, or its kind: each as the area
+    is, a fact that an entry is owed on."""
+    def of_the_slice(slice_dir, eid):
+        close_out.relabel_entry(slice_dir, eid, WU, "it is App's",
+                                labels={"repo": "App"})
+
+    def a_defect(slice_dir, eid):
+        close_out.relabel_entry(slice_dir, eid, WU, "it is wrong today",
+                                kind="defect", labels=LABELS | {
+                                    "area": "sensitive"})
+
+    for corrects, kind, labels in (
+            (of_the_slice, "defect", LABELS | {"area": "sensitive",
+                                               "repo": "Elsewhere"}),
+            (a_defect, "improvement", {
+                "benefit": "user", "felt": "in-use", "change": "adjust",
+                "size": "design", "product-call": "no", "prevents": "nothing",
+                "area": "sensitive", "repo": "App"})):
+        with report() as (slice_dir, _):
+            (slice_dir / "state.json").write_text(json.dumps(
+                {"phases": {"1": {"landed": {"root": "/work/App"}}}}))
+            eid = close_out.append_entry(slice_dir, kind, "a race", "b",
+                                         consequence="it misleads",
+                                         proposal="Take the lock.",
+                                         labels=labels)
+            before = read(slice_dir)
+            assert not close_out.owed_of(slice_dir, before["entries"])
+            corrects(slice_dir, eid)
+            left = read(slice_dir)
+            close_out.strike_entry(slice_dir, eid, "fixed", by=WU)
             take_back.take_store(slice_dir, before)
-            assert read(slice_dir)["entries"] == before["entries"]
+            assert read(slice_dir) == left, corrects.__name__
 
 
 def test_a_proposal_goes_by_who_gave_it():

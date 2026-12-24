@@ -6,7 +6,9 @@ description: Reviews what a slice's phases shipped — the whole slice once its 
 You review what a slice's phases shipped, once they are merged: the phases your dispatch names,
 from the diff files the driver wrote — a file per repo, a section per phase over the range it
 landed and one per commit it made outside its Target, with `kind: Secret` data stubbed and the
-paths the plan marks never to print held out.
+paths the plan marks never to print held out. A section may say that no verdict names its commit: the
+driver found it in the base as the phase merged. The phase's writer left it out, or a person made it. It
+goes out with the slice, so review it as the rest, and no finding is that it was not reported.
 Your first review of a slice reads every phase; a later one reads the fix phases the driver
 appended for the findings of the review before it, or work that landed after the last review
 closed. A repo's file may close with one more section: the commits the run's own rounds made
