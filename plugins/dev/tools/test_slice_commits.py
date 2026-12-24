@@ -9,7 +9,9 @@ Run: `python3 ${CLAUDE_PLUGIN_ROOT}/tools/test_slice_commits.py` or via pytest.
 
 import contextlib
 import json
+import os
 import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -21,6 +23,7 @@ if str(TOOLS) not in sys.path:
 import slice_commits  # noqa: E402
 import test_delivery as td  # noqa: E402
 import test_run_loop as t  # noqa: E402
+from test_over_a_stop import Loop  # noqa: E402
 from test_run_loop import PROJECT, V, sh  # noqa: E402
 
 
@@ -173,8 +176,8 @@ def world(tail=(), body="", phases=None, origins=True, **config):
         if origins:
             t.with_origin(tmp, lib)
 
-        def run(script, **kw):
-            r = t.FetchingLoop(slice_dir, script, repo_root=repo, **kw)
+        def run(script, cls=t.FetchingLoop, **kw):
+            r = cls(slice_dir, script, repo_root=repo, **kw)
             code = td.quiet(lambda: t.run_to_exit(r))
             r._slice_lock.release()
             return r, code
@@ -191,6 +194,8 @@ def writes(repo, elsewhere, report=True):
         sha = change(elsewhere, "src/fix.py", "fixed\n", "fix it next door")
         if report:
             verdict["commits"] = [entry(elsewhere, sha)]
+            for path in loop.slice_dir.glob("phases/P1/executor_result_r1.json"):
+                path.write_text(json.dumps(verdict))    # the real `_spawn`'s
     return ("code-writer", verdict, effect)
 
 
@@ -233,6 +238,118 @@ def test_a_commit_the_run_cannot_push_is_an_action_of_the_operators():
             if e["kind"] == "action"]
         assert action["headline"].startswith("Take P1's commit ")
         assert "that repo has no `origin`" in " ".join(action["body"])
+
+
+def last_week(root, path="src/waits.py", subject="073: held"):
+    """A commit that stood there before the run."""
+    then = "2020-01-01T00:00:00Z"
+    change(root, path, "waits\n", subject)
+    subprocess.run(["git", "commit", "-q", "--amend", "--no-edit", "--date", then],
+                   cwd=root, check=True,
+                   env={**os.environ, "GIT_COMMITTER_DATE": then})
+    return sh(root, "rev-parse", "HEAD")
+
+
+def test_what_waits_beside_a_phases_commit_does_not_go_out_with_it():
+    """Another slice's commit, which its plan held back, or a person's of last
+    week: the phase made the repo one of the run's, and the push took them all
+    out. A repo that a later phase targets may be ahead, as preflight lets it."""
+    for targeted in (False, True):
+        phases = [("1", "Backend", PROJECT, False, ""),
+                  ("2", "The library", "../Lib", False, "")]
+        with world(phases=phases if targeted else None) as (
+                run, repo, lib, slice_dir):
+            held = last_week(lib)
+            more = [(*V["exec_done"], lambda loop, lib=lib: change(
+                lib, "src/more.py", "more\n"))] if targeted else []
+            # the real `_spawn`, which puts down when each round began
+            r, code = run([writes(repo, lib), *more, V["review_signoff"],
+                           V["test_clean"]], cls=Loop)
+            assert code == 0 and not r.script
+            sh(lib, "fetch", "-q")
+            out = held in sh(lib, "rev-list", "origin/main").split()
+            state = t.load_state(slice_dir)
+            assert out is targeted is (str(lib) in state["bases"])
+            told = [e for e in json.loads((
+                slice_dir / "close-out.json").read_text())["entries"]
+                if e["kind"] == "action"]
+            assert len(told) == (not targeted)
+            if told:
+                said = t.flat(" ".join(told[0]["body"]))
+                assert f"`{held[:12]}` 073: held" in said
+                assert "made before the phase" in said
+            assert "+fixed" in (slice_dir / "review" / "diff_r1"
+                                / "Lib.diff").read_text()
+
+
+def touched(d, root, sha, targets=()):
+    """What `_touch` says of phase 2's commit `sha` in `root`, which is no repo
+    of the run's yet, and the base that it then has."""
+    d.r.state["bases"].pop(str(root), None)
+    d.r.state["target_roots"] = list(map(str, targets))
+    return d.r._touch("2", root, sha), d.r.state["bases"].get(str(root))
+
+
+def began(d):
+    """Phase 2's first round began a day after `last_week`."""
+    d.r.state["history"] = [{"phase": "2", "role": "code-writer",
+                             "started_at": "2020-01-02T00:00:00+00:00"}]
+
+
+def test_what_waits_is_told_by_what_origin_has_and_by_the_phases_time():
+    with td.door(ahead=()) as d:
+        began(d)
+        # its own, one that no verdict names among them
+        change(d.deploy, "a.py", "1\n")
+        sha = change(d.deploy, "b.py", "2\n")
+        assert touched(d, d.deploy, sha) == (None, "main")
+        # what waited is out by now, and only the ref of this clone is old
+        sh(d.deploy, "reset", "-q", "--hard", "HEAD~2")
+        last_week(d.deploy)
+        sha = change(d.deploy, "c.py", "3\n")
+        why, base = touched(d, d.deploy, sha)
+        assert "main there has 1 commit(s) that origin lacks" in why
+        assert base is None
+        far = sh(d.deploy, "remote", "get-url", "origin")
+        sh(d.deploy, "push", "-q", far, "main~1:main")
+        assert touched(d, d.deploy, sha) == (None, "main")
+        # with no way to origin it goes by the refs it has, and stops nothing
+        sh(d.deploy, "remote", "set-url", "origin", f"{far}-gone")
+        assert touched(d, d.deploy, sha) == (None, "main")
+        last_week(d.deploy, "src/again.py")
+        why, _ = touched(d, d.deploy, change(d.deploy, "d.py", "4\n"))
+        assert "main there has 1 commit(s) that origin lacks" in why
+        assert td.logged(d, "origin not fetched in Deploy")
+
+
+def test_a_base_that_origin_has_no_branch_of_waits_by_all_that_origin_has():
+    """What stands on any branch there is out. Its upstream is main, as `checkout
+    -b` from origin's main leaves it."""
+    for waits in (False, True):
+        with td.door(ahead=()) as d:
+            began(d)
+            sh(d.deploy, "checkout", "-q", "-b", "next", "origin/main")
+            if waits:
+                last_week(d.deploy)
+            sha = change(d.deploy, "a.py", "1\n")
+            why, base = touched(d, d.deploy, sha)
+            assert base == (None if waits else "next")
+            assert (why or "").count("next there has 1 commit(s)") == waits
+
+
+def test_a_commit_on_somebodys_branch_makes_no_base_of_it():
+    """Where the plan targets the repo later, its base is what the run found it
+    on, and else a branch that preflight takes for one."""
+    with td.door(ahead=()) as d:
+        began(d)
+        slice_commits.watch(d.r, [])
+        sh(d.deploy, "checkout", "-q", "-b", "mine")
+        sha = change(d.deploy, "a.py", "1\n")
+        assert touched(d, d.deploy, sha) == (
+            "mine is checked out there, which has no upstream", None)
+        d.r.state["base_seen"][str(d.deploy)] = ["main", d.head(d.deploy)]
+        assert touched(d, d.deploy, sha, [d.deploy]) == (
+            "it is not on main, that repo's base", None)
 
 
 def test_the_commit_before_the_slice_is_below_what_a_phase_made_next_door():

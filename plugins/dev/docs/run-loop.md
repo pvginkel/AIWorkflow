@@ -1222,8 +1222,13 @@ each phase merges the driver looks at what came into the base of every repo of t
 session shares. What is on no record there, and origin did not bring, goes on that phase's record as
 `unreported`: its writer left it out, or somebody made it by hand. **A repo that a phase committed
 in and none targets is one of the run's from then on**, with its place in the full test run, the
-gates and the pushes. Where nothing can push it, for want of an `origin` or since the commit is on
-no branch that is checked out, it is an action of the operator's in the close-out report.
+gates and the pushes. The run does not take it, and the commit is an action of the operator's in the
+close-out report,
+
+- where nothing could push it: the repo has no `origin` or no base, or its base has not got the commit;
+- where its base holds a commit that origin lacks and that was made before the phase began: another
+  slice's that its plan or a check holds back, or a person's. The push would take that out too. A repo
+  that a later phase targets may be ahead, as at the start of a run.
 
 **A push** is of the commit that was gated and checked, never of the branch: the project's `push`
 command, else `git push origin <commit>:refs/heads/<base>`. Whether it went out is read off origin,
