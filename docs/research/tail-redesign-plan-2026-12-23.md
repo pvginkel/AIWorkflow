@@ -4321,12 +4321,13 @@ parallel to other work? I think that would gain more."
     gives eight hits and nothing else, the scan and its line in `.aiworkflowrc`, each in `ef36cfae`, `cf2b7f96`,
     `40d3ff76` and `14837bf7`. One `Accept it` over the eight lets it go, by `--answers <document>`, with no note
     and with "These are the change of the scan itself, as planned."
-  - **It is asked**, on 2026-12-24, in the document *The new credential check reports its own change*. It has the
+  - **It is given**: `Accept it`, with no note, on 2026-12-24, in the document *The new credential check reports its
+    own change*. Run with it at `e0171d7b`, the scan lets the eight go and ends 0. The document has the
     `HIT` lines as printed above a decision with the option `Accept it`, and asks for it with no note: one that says
     something else, as "I have read it" or "As planned", accepts nothing and costs a second answer. Played on copies
     that Pilot's own writer answered: `Accept it` lets the eight go, "As planned" beside it and an answer of Pilot's
-    let none. Answered, it stands in PilotAppSpecs as `handovers/tail-redesign-scan-acceptance_2026-12-24.md`, and
-    the release's session runs, from `/work/PilotApp`,
+    let none. It stands in PilotAppSpecs as `handovers/tail-redesign-scan-acceptance_2026-12-24.md`, and the
+    release's session runs, from `/work/PilotApp`,
     `scripts/scan-credentials.py --answers ../PilotAppSpecs/handovers/tail-redesign-scan-acceptance_2026-12-24.md origin/main..main`.
   - **It lapses** by any further change of `scripts/scan-credentials.py`, a comment too, or of a line of
     `.aiworkflowrc` that names the scan, for that change alone. A commit of anything else, `main` moving on, a
@@ -4557,9 +4558,9 @@ parallel to other work? I think that would gain more."
   stopped, which version of the table a slice's checks are taken from, or what becomes of a check that a slice retires.
   Read against the driver at `36f1eb7`.
 
-  **The ride of a build is still owed.** #346 is still the last there is, at 10:00 on 2026-12-24. `live/ride-a-build.sh`
-  was started on `e0171d7b` at 10:01 and waits for two hours. It stays in `.pilot-xfer/tail-redesign/t9/p1-review/`,
-  with its README, for the next session.
+  **The ride of a build is still owed.** #346 is still the last there is, at 10:06 on 2026-12-24. `live/ride-a-build.sh`
+  waited from 09:49 to 10:06, on `9211d0d0` and then on `e0171d7b`, whose scripts are the same. It stays in
+  `.pilot-xfer/tail-redesign/t9/p1-review/`, with its README, for the next session.
 
 - [ ] **E1. The rehearsal's setup.** The branch's plugin installed in `kubecoder-dev`'s shared
   home, by a `ref` on the marketplace as the 2026-10 redesign did it; Pebble's contract and its
