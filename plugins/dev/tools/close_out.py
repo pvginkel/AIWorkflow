@@ -2761,7 +2761,7 @@ def settle_criterion(slice_dir: Path | str, vid: str, verdict: str,
         after = item.get("owed_after")
         if not isinstance(after, str) or not after.strip():
             raise ReportError(f"{vid} has no owed_after — settle takes a criterion owed "
-                              "after an operator's action; the test phase settles the rest")
+                              "after an operator's action; acceptance settles the rest")
         held = item.get("verdict")
         again = held in SETTLE_VERDICTS
         if held not in (None, "owed") and not again:
@@ -3422,7 +3422,7 @@ def _test_reasons(entry: dict, criteria: dict[int, str]) -> list[str]:
              *(entry.get("body") or [])]
     named = {int(n) for text in texts for n in _CRITERION_RE.findall(text)}
     return ([criteria[n] for n in sorted(named & criteria.keys())]
-            or ["due before the test phase"])
+            or ["due before acceptance"])
 
 
 def _owing(slice_dir: Path | str, before: str) -> Callable[[dict], list[str]]:
@@ -3883,7 +3883,8 @@ def _ask_field_lines(entry: dict) -> list[str]:
     if entry.get("check"):
         out += [f"**Check:** {entry['check']}", ""]
     if entry.get("due"):
-        out += [f"**Due:** before the {entry['due']}", ""]
+        before = "acceptance" if entry["due"] == "test" else f"the {entry['due']}"
+        out += [f"**Due:** before {before}", ""]
     settles = _settles_line(entry)
     if settles:
         out += [settles, ""]
@@ -3923,8 +3924,9 @@ _OWED_HEADLINE_RE = re.compile(r"^Settle (?P<vid>V\d+) after\b")
 # so the document leaves it out (`show` keeps it). The proposal is matched
 # whole: one that goes on names work of its own (`owed_work`).
 _VIDS = r"V\w+(?:, V\w+)*"
-_OWED_CONSEQUENCE_RE = re.compile(rf"^{_VIDS} stays? unproven until then; the test phase "
-                                  r"does not settle (?:it|them)\.?$")
+_OWED_CONSEQUENCE_RE = re.compile(rf"^{_VIDS} stays? unproven until then; "
+                                  r"(?:the test phase|acceptance) does not settle "
+                                  r"(?:it|them)\.?$")
 _OWED_PROPOSAL_RE = re.compile(r"^When that has happened, say so: the session settles "
                                rf"{_VIDS} in verification\.json\.?$")
 
@@ -4715,6 +4717,13 @@ def _fmt_ts(value, day_of: str | None = None) -> str | None:
     return hm if day_of == day else f"{day} {hm}"
 
 
+# The stages of a run whose names in `run_phase` are not the operator's.
+_STAGE_SAID = {"phases": "its phases", "sweep": "the full test run",
+               "review": "the slice review", "wrap-up": "the wrap-up",
+               "docs": "the doc phase", "delivery": "delivery",
+               "acceptance": "acceptance"}
+
+
 def run_header(state: dict, slice_dir: Path | str | None = None) -> str:
     """The `Run:` line from a run loop state.json — each piece only when
     the state carries it. `slice_dir` is read for one fact state.json does
@@ -4746,28 +4755,36 @@ def run_header(state: dict, slice_dir: Path | str | None = None) -> str:
         if questions:
             phrase += f" ({_plural(questions, 'operator question')})"
         bits.append(phrase)
-    if isinstance(state.get("test_rounds"), int):
-        bits.append(_plural(state["test_rounds"], "test round"))
-    doc = state.get("doc_phase")
-    # A project with no doc phase still runs its ladder for the wrap-up,
-    # marked `writer: false`: that is no doc phase done.
-    if isinstance(doc, dict) and doc.get("stage") and doc.get("writer", True):
-        stage = doc["stage"]
-        bits.append("doc phase done" if stage == "done"
-                    else f"doc phase at stage {stage}")
     wrap_up = state.get("wrap_up")
     outcome = wrap_up.get("outcome") if isinstance(wrap_up, dict) else None
     if outcome in ("landed", "left_out"):
         bits.append("wrap-up landed" if outcome == "landed"
                     else "wrap-up left out")
+    doc = state.get("doc_phase")
+    # An older plugin ran the ladder of a project with no doc phase for the
+    # wrap-up, marked `writer: false`: that is no doc phase done.
+    if isinstance(doc, dict) and doc.get("stage") and doc.get("writer", True):
+        stage = doc["stage"]
+        bits.append("doc phase done" if stage == "done"
+                    else f"doc phase at stage {stage}")
+    held = state.get("delivery")
+    # the fixes pass delivers behind the run, in rounds of its own
+    rounds = [rnd for rnd in (held.get("rounds") if isinstance(held, dict)
+                              else None) or [] if not rnd.get("pass")]
+    if rounds:
+        bits.append(_plural(len(rounds), "delivery", "deliveries"))
+    if isinstance(state.get("test_rounds"), int):
+        bits.append(_plural(state["test_rounds"], "acceptance round"))
     run_phase = state.get("run_phase")
     if run_phase and run_phase != "done":
         bailed = bool(slice_dir
                       and (Path(slice_dir) / "bailout.json").exists())
         # A pre-0.9.28 state literally carrying "bailed" says it already;
-        # a stage plus the file reads `run bailed in docs`.
-        bits.append(f"run bailed in {run_phase}"
+        # a stage plus the file reads `run bailed in the doc phase`.
+        stage = _STAGE_SAID.get(run_phase, run_phase)
+        bits.append(f"run bailed in {stage}"
                     if bailed and run_phase != "bailed"
+                    else f"run in {stage}" if run_phase in _STAGE_SAID
                     else f"run {run_phase}")
     return "Run: " + (" · ".join(bits) if bits else "(no run record)")
 
@@ -5477,7 +5494,7 @@ def _note_cli(slice_dir: Path, args) -> str:
     if args.unsettled:
         offer = ("to stop the slice, and offered no phase that fixes it"
                  if args.unsettled == "push" else
-                 "to go on, for the test phase to fail the criterion")
+                 "to go on, for acceptance to fail the criterion")
         return (f"{args.id} noted, unsettled for the {args.unsettled}: the operator is "
                 f"recommended {offer}")
     return f"{args.id} noted" + (f", cleared for the {args.clears}" if args.clears else "")

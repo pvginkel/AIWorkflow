@@ -6687,11 +6687,11 @@ def test_a_red_sweep_after_gates_that_selected_is_on_record():
         assert set(row) == {"repo", "component", "verb", "outcome", "green",
                             "log", "duration_s", "artifacts", "rerun"}
         log = (slice_dir / "log.txt").read_text()
-        assert ("[sweep] repo/frontend test went red after phase gates over a "
+        assert ("[full test run] repo/frontend test went red after phase gates over a "
                 f"selection of it (P1 gate r1): `{T_RACE}`, `{T_SORT}`\n") in log
-        assert ("[sweep] repo/backend test went red after phase gates over a "
+        assert ("[full test run] repo/backend test went red after phase gates over a "
                 "selection of it (P1 gate r1): it listed no tests\n") in log
-        assert ("[sweep] repo/worker test went red and no phase gate ran a "
+        assert ("[full test run] repo/worker test went red and no phase gate ran a "
                 f"selection of it: `{T_OLD}`\n") in log
         r._note_selection_red(2, row)
         assert [x["sweep"] for x in r.state["selection_reds"]] == [1, 1, 1, 2]
@@ -6823,9 +6823,9 @@ def test_a_sweeps_red_goes_to_the_test_fixer_and_its_fix_is_swept_again():
         assert active == [["sweep"]]
         assert [c for c, _ in progress_of(state)] == [
             "P1.code", "sweep", "sweep-2", "review", "wrap-up", "docs",
-            "test"]
+            "delivery", "acceptance"]
         assert whys(state) == {"sweep-2": (
-            "The test-fixer committed in repo on gate sweep 1's red, so the "
+            "The test-fixer committed in repo on full test run 1's red, so the "
             "sweep runs again")}
         # the review and the test phase read a green sweep, nothing beside it
         for role in ("code-reviewer", "test-agent"):
@@ -6859,7 +6859,7 @@ def test_the_sweeps_fixer_is_told_the_red_and_what_the_slice_changed():
         alone, before = (sweeps / f"repo_{PROJECT}_test_rerun_{where}"
                          for where in ("tree", "base"))
         assert ("What the runs left, copied before anything else ran:\n"
-                f"  - the sweep's run: {sweeps / f'repo_{PROJECT}_test.log'}\n"
+                f"  - the full test run: {sweeps / f'repo_{PROJECT}_test.log'}\n"
                 f"  - the tests it listed as red: {listed}\n"
                 f"  - its re-run ({SWEEP_RED_MARK}): {alone}.log, its reds in "
                 f"{alone}_{PROJECT}_failed-tests.txt\n"
@@ -7028,7 +7028,7 @@ def test_a_red_the_sweeps_fixer_hands_back_as_the_slices_becomes_a_red_phase():
             assert handed in writer
             assert "Resolve each red failure-first" in writer
             assert whys(state)["sweep-2"] == (
-                f"Follows P2, for gate sweep 1's red: repo/{PROJECT} test")
+                f"Follows P2, for full test run 1's red: repo/{PROJECT} test")
             assert state["review"]["reviewed"] == ["1", "2"]
             assert "made by the test-fixer" not in "".join(
                 f.read_text() for f in (slice_dir / "doc_phase").glob("*.diff"))
@@ -7070,7 +7070,7 @@ def test_the_sweeps_fixer_leaves_no_commit_on_the_base_it_did_not_settle():
                                {"outcome": "clean", "summary": "fixed"},
                                None, Path(tmp) / "v.json")
         assert fixer["as"] == "issues" and fixer["taken_back"] == 0
-        assert "a fix off the branch the sweep ran on is none" \
+        assert "a fix off the branch the full test run was on is none" \
             in fixer["summary"]
         assert sh(repo, "rev-parse", "--abbrev-ref", "HEAD") == "main"
         assert "[test-fixer] it left " in (slice_dir / "log.txt").read_text()
@@ -7292,9 +7292,9 @@ def test_a_resume_mid_fixer_finishes_the_round_before_anything_sweeps():
             == ("sweep", "done", ["sess-2", "sess-1"])
         assert "conversations" not in again and again["code"] == "sweep-2"
         assert [row[:3] for row in debrief_rows(slice_dir)][1:4] == [
-            ("Completion check", 1, "Gate sweep"),
-            ("Completion check", 1, "Test fixer"),
-            ("Completion check", 2, "Gate sweep")]
+            ("Full test run", 1, "Full test run"),
+            ("Full test run", 1, "Test fixer"),
+            ("Full test run", 2, "Full test run")]
 
 
 def test_a_resume_takes_a_fixers_verdict_already_given_and_never_a_second():
@@ -7473,9 +7473,9 @@ def test_the_sweep_fixers_commits_are_the_doc_diffs_and_none_taken_back():
         text = (slice_dir / "doc_phase" / "repo.diff").read_text()
         assert text.endswith(own_commits(
             repo,
-            (SHA_A, "the test-fixer on a sweep's red (r1)", stat,
+            (SHA_A, "the test-fixer on a full test run's red (r1)", stat,
              one_line_diff("fix.py")),
-            (SHA_B, "the test agent (test phase r1)", stat,
+            (SHA_B, "the test agent (acceptance r1)", stat,
              one_line_diff("c.py"))))
         prompt = next(p for role, p in r.prompts if role == "doc-writer")
         assert f"; test-fixer r1 {SHA_A[:12]}: {LEDGER_SUMMARY}; " in prompt
@@ -8574,21 +8574,21 @@ def test_a_red_suite_of_the_sweep_runs_its_failing_tests_alone():
         assert f"RED (repo/{PROJECT} test (reproduced, 1 of 1 failing tests " \
                "alone))" in out
         log = (slice_dir / "log.txt").read_text()
-        assert (f"[sweep] the failing tests alone on the commit before the "
+        assert (f"[full test run] the failing tests alone on the commit before the "
                 f"slice base123: `{APP_TEST}` GREEN ({base_log})\n") in log
-        assert (f"[sweep] repo/{PROJECT} test → RED ({SWEEP_RED_MARK}) after "
+        assert (f"[full test run] repo/{PROJECT} test → RED ({SWEEP_RED_MARK}) after "
                 "its re-run (") in log
         assert "whole suite runs again" not in log
         evidence, measured = red_facts_of(r, sweep)
         assert evidence == [
-            f"- the sweep's run: {row['log']}",
+            f"- the full test run: {row['log']}",
             f"- the tests it listed as red: {listed}",
             f"- its re-run ({SWEEP_RED_MARK}): {tree_log}, its reds in "
             f"{tree_list}",
             "- the same tests on the commit before the slice, base123: "
             f"{base_log}, its reds in {base_list}"]
         assert measured == (
-            f"`{APP_TEST}` went red in the sweep on 1 test, which the driver "
+            f"`{APP_TEST}` went red in the full test run on 1 test, which the driver "
             "ran again alone on the same tree and on base123, the commit "
             f"before the slice: `{T_SORT}` red on the tree and green on that "
             "commit: the slice's red (a test the slice added has no run there "
@@ -8656,7 +8656,7 @@ def test_a_red_no_test_shows_alone_has_the_whole_suites_re_run():
                 "alone": {"log": str(alone), "duration_s": 0}}
             evidence, measured = red_facts_of(r, sweep)
             assert evidence == [
-                f"- the sweep's run: {row['log']}",
+                f"- the full test run: {row['log']}",
                 f"- the tests it listed as red: {listed}",
                 f"- those tests alone, none red again: {alone}",
                 f"- its re-run ({mark}; the failing tests alone: 0 of 2 red "
@@ -8665,17 +8665,17 @@ def test_a_red_no_test_shows_alone_has_the_whole_suites_re_run():
             came_to = {"green": "GREEN", "red": "RED",
                        "timeout": "timed out"}[outcome]
             assert measured == (
-                f"`{APP_TEST}` went red in the sweep on 2 tests, which the "
+                f"`{APP_TEST}` went red in the full test run on 2 tests, which the "
                 f"driver ran again alone on the same tree: `{T_RACE}`, "
                 f"`{T_SORT}` green alone. The whole suite then ran again: "
                 f"{came_to}" + (f", {runs}" if runs else "") + "."), mark
             assert (f"(repo/{PROJECT} test ({short}, 0 of 2 failing tests "
                     "alone))") in out
             log = (slice_dir / "log.txt").read_text()
-            assert (f"[sweep] repo/{PROJECT} test: its whole suite runs again: "
+            assert (f"[full test run] repo/{PROJECT} test: its whole suite runs again: "
                     "none of its 2 failing tests red again alone (0s, "
                     f"{alone})\n") in log
-            assert (f"[sweep] repo/{PROJECT} test → RED ({mark}; the failing "
+            assert (f"[full test run] repo/{PROJECT} test → RED ({mark}; the failing "
                     "tests alone: 0 of 2 red again) after its re-run (") in log
             # what the whole re-run came to is what everything after reads
             assert run_loop.red_run.passed_again(row) is (outcome == "green")
@@ -8741,7 +8741,7 @@ def test_a_list_the_sweep_cannot_run_alone_takes_the_whole_re_run():
     alone = "its failing tests alone "
     for first, listed, says, why in (
             ((1, None), None, "", None),
-            ((1, []), None, "", "the sweep's run went red with an empty "
+            ((1, []), None, "", "the full test run went red with an empty "
                                 "DEV_FAILED_TESTS list"),
             ((1, many), None, "",
              f"{cap + 1} tests went red, over the cap of {cap}"),
@@ -8776,10 +8776,10 @@ def test_a_list_the_sweep_cannot_run_alone_takes_the_whole_re_run():
                     "outcome": "red" if rc_ else "green", "duration_s": 0,
                     "log": str(log_path), "reds": None, "artifacts": []}, why
                 assert red_facts_of(r, sweep) == ([
-                    f"- the sweep's run: {row['log']}",
+                    f"- the full test run: {row['log']}",
                     f"- its re-run ({mark}): {log_path}"], ""), why
                 log = (slice_dir / "log.txt").read_text()
-                said = f"[sweep] repo/{PROJECT} test: its whole suite runs " \
+                said = f"[full test run] repo/{PROJECT} test: its whole suite runs " \
                        "again: "
                 assert (said in log) is (why is not None)
                 assert why is None or said + why in log, why
@@ -8822,10 +8822,10 @@ def test_the_whole_re_runs_reds_are_held_against_the_first_runs():
             listed, again = (
                 out_dir / f"repo_{PROJECT}_test{of}_{PROJECT}_failed-tests.txt"
                 for of in ("", "_rerun"))
-            said = (f"`{APP_TEST}` went red in the sweep {went}. The whole "
+            said = (f"`{APP_TEST}` went red in the full test run {went}. The whole "
                     f"suite then ran again: RED, {runs}.")
             assert red_facts_of(r, sweep) == ([
-                f"- the sweep's run: {row['log']}",
+                f"- the full test run: {row['log']}",
                 *([f"- the tests it listed as red: {listed}"] if first
                   else []),
                 f"- its re-run (reproduced, {mark}): {row['rerun']['log']}, "
@@ -8876,7 +8876,7 @@ def test_a_sweeps_red_the_base_cannot_place_stands_as_the_tree_said():
                 " which the driver ran again alone on the same tree: "
                 f"`{T_SORT}` red again; `{T_RACE}` green alone.")
             log = (slice_dir / "log.txt").read_text()
-            said = (f"[sweep] repo/{PROJECT} test: its red not placed: its "
+            said = (f"[full test run] repo/{PROJECT} test: its red not placed: its "
                     "failing tests alone on the commit before the slice ")
             assert (said in log) is (why is not None)
             assert why is None or said + why in log, why
@@ -9110,7 +9110,7 @@ def test_the_sweeps_fixer_is_told_what_the_driver_ran_alone():
                 "duration_s": 3, "artifacts": [], "list": "/s/list.txt",
                 "tests": tests, **extra}})
             assert (f" - The driver's measurement: `{APP_TEST}` went red "
-                    f"in the sweep on {flat(said)} - "
+                    f"in the full test run on {flat(said)} - "
                     "`DEV_RERUN_TESTS=<file> "
                     f"{APP_TEST}`, run from {repo}, runs only the tests "
                     "named in `<file>`, repeated on one process. The "
@@ -9161,12 +9161,12 @@ def test_the_sweeps_fixer_is_told_what_the_suite_did_after_its_tests_passed():
             prompt, repo = told_of_a_sweep_row(tmp, row)
             again = (f", its reds in /s/t_rerun_{PROJECT}_failed-tests.txt"
                      if reds else "")
-            assert (" - the sweep's run: /s/t.log - the tests it listed "
+            assert (" - the full test run: /s/t.log - the tests it listed "
                     "as red: /s/list.txt - those tests alone, none red "
                     "again: /s/t_rerun_tree.log - its re-run "
                     f"({run_loop.rerun_mark(row)}): /s/t_rerun.log{again}"
                     f" - The driver's measurement: `{APP_TEST}` went red "
-                    "in the sweep on 2 tests, which the driver ran again "
+                    "in the full test run on 2 tests, which the driver ran again "
                     f"alone on the same tree: `{T_SORT}`, `{T_OLD}` green "
                     f"alone. The whole suite then ran again: {said} - "
                     f"`DEV_RERUN_TESTS=<file> {APP_TEST}`, run from {repo}"
@@ -9188,7 +9188,7 @@ def test_a_whole_re_runs_row_reads_as_it_did_before_the_lists():
     assert run_loop.rerun_mark(row) == "reproduced"
     assert run_loop.rerun_mark(row, short=True) == "reproduced"
     assert run_loop.red_run.placed_by_driver(row) is None
-    evidence = ["- the sweep's run: /s/t.log",
+    evidence = ["- the full test run: /s/t.log",
                 "- its re-run (reproduced): /s/t_rerun.log",
                 "- copied: /s/kept"]
     with tempfile.TemporaryDirectory() as tmp:
@@ -9471,7 +9471,7 @@ def test_bail_outs_and_appended_phases_are_recorded_for_the_header():
         header = " ".join(header.split())
         assert "2 phases (1 planned, P2 appended)" in header
         assert "1 bail-out" in header
-        assert "2 test rounds" in header
+        assert "2 acceptance rounds" in header
         assert "doc phase done" in header
         assert "$" not in header      # the header carries no cost
         log = (slice_dir / "log.txt").read_text()
@@ -9497,7 +9497,7 @@ def test_a_bail_renders_the_report_and_commits_nothing():
         assert run_to_exit(r) == 3
         report = load_report(slice_dir)
         assert "### B1 — found on the way" in report
-        assert "run bailed in phases" in " ".join(report.split())
+        assert "run bailed in its phases" in " ".join(report.split())
         assert ("close-out rendered: close-out-record.md and close-out.md written: 1 ask"
                 in (slice_dir / "log.txt").read_text())
         commits = [c for c in r.fake_git.specs_ops() if c[2] == "commit"]
@@ -12388,8 +12388,8 @@ def test_a_clean_round_beside_an_operators_phase_spends_no_generation():
         state = load_state(slice_dir)
         assert (state["generation"], state["test_rounds"]) == (2, 4)
         assert state["phases"]["4"]["status"] == "merged"
-        assert whys(state)["test-4"] == ("The plan gained P4 while the test "
-                                         "phase ran")
+        assert whys(state)["acceptance-4"] == (
+            "The plan gained P4 while acceptance ran")
 
 
 def test_test_phase_prompt_routes_sub_bar_findings_to_the_report():
@@ -13033,11 +13033,11 @@ def test_a_red_sweep_test_row_that_passes_its_rerun_is_red_and_flaky():
         summary = next(h for h in state["history"]
                        if h["role"] == "sweep")["summary"]
         assert summary == f"repo/{PROJECT} test (flaky)"
-        assert f"gate sweep r1 → RED (repo/{PROJECT} test (flaky))" \
+        assert f"full test run r1 → RED (repo/{PROJECT} test (flaky))" \
             in out.getvalue()
         # the fixer has both runs; whoever goes on over it, that it is noted
         fixer = fixer_prompt(r)
-        assert f"- the sweep's run: {row['log']}\n" in fixer
+        assert f"- the full test run: {row['log']}\n" in fixer
         assert (f"- its re-run (flaky: passed on re-run): {rerun['log']}\n"
                 ) in fixer
         for role in ("code-reviewer", "test-agent"):
@@ -13056,7 +13056,7 @@ def test_a_red_sweep_test_row_that_fails_its_rerun_is_reproduced():
         sweep, out = run_sweep(r, repo)
         row = sweep_row(sweep, PROJECT)
         assert row["outcome"] == "red" and row["rerun"]["outcome"] == "red"
-        assert f"gate sweep r1 → RED (repo/{PROJECT} test (reproduced))" in out
+        assert f"full test run r1 → RED (repo/{PROJECT} test (reproduced))" in out
         assert red_facts_of(r, sweep)[0][1] == (
             f"- its re-run (reproduced): {row['rerun']['log']}")
 
@@ -13675,7 +13675,7 @@ def test_lint_and_build_rows_never_rerun_or_keep_files():
         assert not list((slice_dir / "sweeps" / "r1").glob("*test-results*"))
         assert f"RED (repo/{PROJECT} lint, repo/{PROJECT} build)" in out
         lint = sweep_row(sweep, PROJECT, "lint")
-        assert r._red_facts(lint) == ([f"- the sweep's run: {lint['log']}"],
+        assert r._red_facts(lint) == ([f"- the full test run: {lint['log']}"],
                                       "")
 
 
@@ -13712,7 +13712,7 @@ def test_sweep_rows_recorded_before_reruns_still_read():
                            for verb in ("build", "test")]}
         assert r._sweep_reds(old) == old["results"]
         for row in old["results"]:
-            assert r._red_facts(row) == ([f"- the sweep's run: {row['log']}"],
+            assert r._red_facts(row) == ([f"- the full test run: {row['log']}"],
                                          "")
         block = r._sweep_block(old, "GREEN-STANCE")
         assert f"  - {PROJECT} build → RED — build.log\n" in block
@@ -13725,7 +13725,7 @@ def test_sweep_rows_recorded_before_reruns_still_read():
                          "duration_s": 3, "artifacts": []},
                "artifacts": ["kept.md"]}
         assert r._red_facts(new) == ([
-            "- the sweep's run: new.log",
+            "- the full test run: new.log",
             "- its re-run (reproduced): rerun.log", "- copied: kept.md"], "")
 
 
@@ -14012,7 +14012,7 @@ def test_a_sweep_over_a_docstring_runs_the_suite_that_holds_it_alone():
         assert len([c for c, verb in ran if verb != "test"]) == 8
         assert sweep["outcome"] == "green"
         assert sweep_row(sweep, "frontend")["reused"] == "sweep r1"
-        assert ("[sweep] repo/frontend test → not run: GREEN in sweep r1, only "
+        assert ("[full test run] repo/frontend test → not run: GREEN in sweep r1, only "
                 "Markdown, Python comments and formatting, and docstrings "
                 "outside frontend, changed since") \
             in (r.slice_dir / "log.txt").read_text()
@@ -14602,7 +14602,7 @@ def test_a_suite_with_no_full_green_since_the_sweep_runs_whole():
     of failing tests alone, saying why; and that green, one of the suite, is
     what its next selection is taken from, while a suite the sweep had green
     is held against the sweep still."""
-    why = "no full green of it since the last sweep"
+    why = "no full green of it since the full test run"
     for swept in ({("frontend", "sweep"): [(1, None)],
                    ("frontend", "sweep again"): [(1, None)]},
                   {("frontend", "sweep"): [(3, None)]}):
@@ -17096,7 +17096,7 @@ def test_a_clean_test_round_is_nudged_once_for_its_missing_verdicts_before_the_p
         assert run_to_exit(r) == 0
         assert len(nudges) == 2
         prompt, session_id, label, role, kw = nudges[0]
-        assert (session_id, label, role) == ("sess-test", "[test-phase]",
+        assert (session_id, label, role) == ("sess-test", "[acceptance]",
                                              "test-agent")
         assert kw == {"timeout": run_loop.TIMEOUTS["test-agent"]}
         assert prompt == run_loop.VERDICTS_NUDGE_PROMPT.format(
@@ -17106,9 +17106,9 @@ def test_a_clean_test_round_is_nudged_once_for_its_missing_verdicts_before_the_p
                 "after it stops the run.") in flat(prompt)
         assert "is not on origin" in nudges[1][0], "the push check after it"
         log = (slice_dir / "log.txt").read_text()
-        assert ("[test-phase] criteria without a verdict the driver accepts: "
+        assert ("[acceptance] criteria without a verdict the driver accepts: "
                 "V03: no verdict; V04: no verdict") in log
-        assert ("[test-phase] every criterion in verification.json has its "
+        assert ("[acceptance] every criterion in verification.json has its "
                 "verdict (3 pass, 1 owed)") in log
 
 
@@ -17127,16 +17127,16 @@ def test_criteria_still_without_a_verdict_stop_the_run_before_the_push_check():
         bail = json.loads((slice_dir / "bailout.json").read_text())
         assert bail["reason"] == "unverified" and bail["question"] is False
         assert bail["details"] == (
-            "the test phase left criteria in verification.json without a "
+            "acceptance left criteria in verification.json without a "
             "verdict the driver accepts after a nudge — V02: no verdict; V03: "
             "`pass` with no evidence. A criterion takes `pass` or `fail` with "
             "a rationale and evidence, or `owed` with `owed_after` and a "
-            "rationale. The resume runs the test phase again.")
+            "rationale. The resume runs acceptance again.")
         log = (slice_dir / "log.txt").read_text()
         assert "unpushed work" not in log, "the push check never ran"
         assert load_state(slice_dir)["run_phase"] == "acceptance"
 
-        # The resume runs the test phase again, and its round goes on.
+        # The resume runs acceptance again, and its round goes on.
         r = ScriptedLoop(slice_dir, [(*V["test_clean"], records_verdicts)],
                          resume=True, repo_root=repo)
         assert run_to_exit(r) == 0
@@ -17168,7 +17168,7 @@ def test_a_test_round_that_appends_a_phase_is_not_checked_and_one_that_appends_n
         assert len(nudges) == 1 and "- V01: no verdict" in nudges[0]
         log = (slice_dir / "log.txt").read_text()
         assert log.index("appended no phase") < log.index(
-            "[test-phase] criteria without a verdict")
+            "[acceptance] criteria without a verdict")
 
 
 # A clean pass over a criterion ruled `fail` is a contradiction
@@ -17236,7 +17236,7 @@ def test_a_clean_test_round_over_a_failed_criterion_comes_back_as_findings():
             assert run_to_exit(r) == 0 and not r.script
             [(prompt, session_id, label, role, kw)] = nudges
             assert (session_id, label, role) == (
-                "sess-test", "[test-phase]", "test-agent")
+                "sess-test", "[acceptance]", "test-agent")
             assert kw == {"timeout": run_loop.TIMEOUTS["test-agent"]}
             assert prompt == run_loop.FAILED_CRITERIA_NUDGE_PROMPT.format(
                 verification_path=slice_dir / "verification.json",
@@ -17246,7 +17246,7 @@ def test_a_clean_test_round_over_a_failed_criterion_comes_back_as_findings():
             state = load_state(slice_dir)
             assert state["generation"] == 1 and state["test_rounds"] == 2
             assert state["phases"]["2"]["status"] == "merged"
-            assert whys(state)["test-2"] == "V02 fails on a message sent again"
+            assert whys(state)["acceptance-2"] == "V02 fails on a message sent again"
             row = next(h for h in state["history"]
                        if h["role"] == "test-agent")
             assert (row["outcome"], row["summary"],
@@ -17254,9 +17254,9 @@ def test_a_clean_test_round_over_a_failed_criterion_comes_back_as_findings():
                 "findings", "V02 is short", ["V02"])
             assert state["base_dispatches"][0]["commits"] == [commit]
             log = (slice_dir / "log.txt").read_text()
-            assert ("[test-phase] a clean pass over failed criteria is "
+            assert ("[acceptance] a clean pass over failed criteria is "
                     "refused: V02") in log
-            assert ("[test-phase] the failed criteria come back as P2") in log
+            assert ("[acceptance] the failed criteria come back as P2") in log
 
 
 def test_a_failed_criterion_whose_verdict_was_wrong_goes_on_as_clean():
@@ -17268,7 +17268,7 @@ def test_a_failed_criterion_whose_verdict_was_wrong_goes_on_as_clean():
         assert len(nudges) == 1
         state = load_state(slice_dir)
         assert state["test_rounds"] == 1 and state["generation"] == 0
-        assert ("[test-phase] no criterion is ruled `fail` after the nudge "
+        assert ("[acceptance] no criterion is ruled `fail` after the nudge "
                 "(3 pass)") in (slice_dir / "log.txt").read_text()
 
 
@@ -17282,12 +17282,12 @@ def test_a_criterion_still_failed_after_the_nudge_stops_the_run_before_the_push_
         bail = json.loads((slice_dir / "bailout.json").read_text())
         assert bail["reason"] == "unverified" and bail["question"] is False
         assert bail["details"] == (
-            "the test phase handed back a clean pass over criteria without a "
+            "acceptance handed back a clean pass over criteria without a "
             "passing verdict after a nudge — V02: `fail`, A first message "
             "sent again is not counted. A failed criterion is a finding, "
             "which becomes a phase, or its verdict is wrong; a ruling in the "
             "plan that accepts what it fails on rewords the criterion. The "
-            "resume runs the test phase again.")
+            "resume runs acceptance again.")
         assert load_state(slice_dir)["run_phase"] == "acceptance"
         assert "unpushed work" not in (
             slice_dir / "log.txt").read_text(), "the push check never ran"
@@ -18119,7 +18119,7 @@ def test_a_merged_phase_without_a_landed_range_is_named_in_the_rows():
             tmp, phases=[("1", "First", PROJECT, True)])
         state = {
             "slice": "074_test_slice", "created_at": "t",
-            "orchestrator": None, "run_phase": "docs",
+            "orchestrator": None, "run_phase": "docs", "tail": 2,
             "bases": {str(repo): "main"}, "known_phases": ["1"],
             "phases": {"1": {"status": "merged", "stage": None,
                              "branch": None, "target": PROJECT,
@@ -18164,7 +18164,7 @@ def doc_phase_resume(slice_dir, repo, phases):
               "reviewed_head": "abc123"}
     state = {
         "slice": "074_test_slice", "created_at": "t", "orchestrator": None,
-        "run_phase": "docs", "bases": {str(repo): "main"},
+        "run_phase": "docs", "tail": 2, "bases": {str(repo): "main"},
         "known_phases": list(phases),
         "phases": {pid: {**record, **extra} for pid, extra in phases.items()},
         "generation": 0, "test_rounds": 0,
@@ -18442,8 +18442,8 @@ def test_only_the_commits_each_round_reported_are_credited_on_a_shared_base():
             ("test-agent", 1, tested), ("test-agent", 2, None)]
         first, second = slice_dir / "doc_phase", slice_dir / "doc_phase/r2"
         for out_dir, own in (
-                (first, (SHA_A, "the test-fixer on a sweep's red (r1)")),
-                (second, (SHA_B, "the test agent (test phase r1)"))):
+                (first, (SHA_A, "the test-fixer on a full test run's red (r1)")),
+                (second, (SHA_B, "the test agent (acceptance r1)"))):
             text = (out_dir / "repo.diff").read_text()
             assert [line for line in text.splitlines()
                     if line.startswith(f"{repo} — ")][1:] == [
@@ -18452,7 +18452,7 @@ def test_only_the_commits_each_round_reported_are_credited_on_a_shared_base():
             assert text.count(", made by ") == 1
         assert not (first / "specs.diff").exists()
         assert (second / "specs.diff").read_text() == own_commits(
-            specs, (SHA_B2, "the test agent (test phase r1)", g.stat, g.diff))
+            specs, (SHA_B2, "the test agent (acceptance r1)", g.stat, g.diff))
         # the other session's commits are in no file, and no range over the
         # base was listed
         for path in first.rglob("*.diff"):
@@ -18465,8 +18465,8 @@ def test_only_the_commits_each_round_reported_are_credited_on_a_shared_base():
                 f"test-fixer r1 {SHA_A[:12]}: {LEDGER_SUMMARY})\n"
                 "- The plan is") in prompts[0]
         assert (f"- {repo}: {second / 'repo.diff'} (P2: {LEDGER_SUMMARY}; "
-                f"test phase r1 {SHA_B[:12]}: {LEDGER_SUMMARY})\n"
-                f"- {specs}: {second / 'specs.diff'} (test phase r1 "
+                f"acceptance r1 {SHA_B[:12]}: {LEDGER_SUMMARY})\n"
+                f"- {specs}: {second / 'specs.diff'} (acceptance r1 "
                 f"{SHA_B2[:12]}: {LEDGER_SUMMARY})\n- The plan is") \
             in prompts[1]
         assert ("this run is for P2, merged since. The files below carry that "
@@ -18505,10 +18505,10 @@ def test_a_rebase_and_its_fixes_the_test_round_reported_close_the_file():
         assert [line for line in text.splitlines()
                 if line.startswith(f"{repo} — ")] == [
             f"{repo} — P1: git diff base123..abc123", f"{repo} — {OWN}"]
-        tested = "the test agent (test phase r1)"
+        tested = "the test agent (acceptance r1)"
         assert text.endswith(own_commits(
             repo,
-            (SHA_A, "the test-fixer on a sweep's red (r1)", g.stat,
+            (SHA_A, "the test-fixer on a full test run's red (r1)", g.stat,
              one_line_diff("fixer.py")),
             (SHA_B, tested, g.stat, one_line_diff("renumber.py")),
             (SHA_C, tested, g.stat, one_line_diff("fix1.py")),
@@ -18554,20 +18554,20 @@ def test_the_slices_own_commits_are_one_section_closing_the_file():
             f"{SHA_D[:12]}\n\n{stat}\n\n" + one_line_diff("ledger.py") + "\n",
             own_commits(
                 repo,
-                (SHA_A, "the test-fixer on a sweep's red (r1)", stat,
+                (SHA_A, "the test-fixer on a full test run's red (r1)", stat,
                  one_line_diff("fixer.py")),
-                (SHA_B, "the test agent (test phase r1)", stat,
+                (SHA_B, "the test agent (acceptance r1)", stat,
                  one_line_diff("tested.py")),
-                (SHA_B2, "the test-fixer on a sweep's red (r3)", stat,
+                (SHA_B2, "the test-fixer on a full test run's red (r3)", stat,
                  one_line_diff("again.py")),
-                (SHA_C, "the test agent (test phase r2)", stat,
+                (SHA_C, "the test agent (acceptance r2)", stat,
                  one_line_diff("late.py")))])
         prompt = next(p for role, p in r.prompts if role == "doc-writer")
         assert (f"- {repo}: {path} (P1: {LEDGER_SUMMARY}; P1 ledger "
                 f"{SHA_D[:12]}: {LEDGER_SUMMARY}; test-fixer r1 {SHA_A[:12]}: "
-                f"{LEDGER_SUMMARY}; test phase r1 {SHA_B[:12]}: "
+                f"{LEDGER_SUMMARY}; acceptance r1 {SHA_B[:12]}: "
                 f"{LEDGER_SUMMARY}; test-fixer r3 {SHA_B2[:12]}: "
-                f"{LEDGER_SUMMARY}; test phase r2 {SHA_C[:12]}: "
+                f"{LEDGER_SUMMARY}; acceptance r2 {SHA_C[:12]}: "
                 f"{LEDGER_SUMMARY})\n- The plan is") in prompt
         assert ("and, closing the file, a section for the slice's own commits "
                 "after its phases: each commit the full test run's test-fixer, "
@@ -18605,9 +18605,9 @@ def test_a_reported_commit_a_phase_or_the_ledger_carries_is_not_repeated():
         text = (slice_dir / "doc_phase" / "repo.diff").read_text()
         assert [line for line in text.splitlines()
                 if line.startswith("commit ")] == [
-            f"commit {SHA_A[:12]}, made by the test-fixer on a sweep's red "
-            f"(r1): git diff {'96' * 6}..{SHA_A[:12]}",
-            f"commit {SHA_B[:12]}, made by the test agent (test phase r1): "
+            f"commit {SHA_A[:12]}, made by the test-fixer on a full test run's "
+            f"red (r1): git diff {'96' * 6}..{SHA_A[:12]}",
+            f"commit {SHA_B[:12]}, made by the test agent (acceptance r1): "
             f"git diff {'4e' * 6}..{SHA_B[:12]}"]
         diffs = [c for _, c in g.calls if c[0] == "diff"]
         assert not [c for c in diffs if any(SHA_C in a for a in c)]
@@ -18657,34 +18657,34 @@ def test_reported_commits_the_driver_cannot_credit_are_rows_and_no_section():
         tail = "so its changes are not in the files above"
         lost = "any commit it made is not in the files above"
         prompt = next(p for role, p in r.prompts if role == "doc-writer")
-        assert (f"- {repo}: {path} (P1: {LEDGER_SUMMARY}; test phase r1 "
+        assert (f"- {repo}: {path} (P1: {LEDGER_SUMMARY}; acceptance r1 "
                 f"{SHA_A[:12]}: {LEDGER_SUMMARY})\n"
-                f"- test phase r1: {repo} {SHA_B2} — a merge commit, whose diff "
+                f"- acceptance r1: {repo} {SHA_B2} — a merge commit, whose diff "
                 f"would carry the branch it brought in, {tail}\n"
-                f"- test phase r1: {repo} {SHA_B} — no such commit there, {tail}\n"
-                f"- test phase r1: {repo} {SHA_C} — a root commit, with no parent "
+                f"- acceptance r1: {repo} {SHA_B} — no such commit there, {tail}\n"
+                f"- acceptance r1: {repo} {SHA_C} — a root commit, with no parent "
                 f"to diff against, {tail}\n"
-                f"- test phase r1: {gone} {SHA_A} — not a git checkout, {tail}\n"
-                + "".join(f"- test phase r1: {json.dumps(entry)} — unreadable: not "
+                f"- acceptance r1: {gone} {SHA_A} — not a git checkout, {tail}\n"
+                + "".join(f"- acceptance r1: {json.dumps(entry)} — unreadable: not "
                           f"a repo's path and a commit's sha, {tail}\n"
                           for entry in unreadable)
                 + f"- test-fixer r1: its verdict reported no `commits` list — "
                 f"{lost}\n"
-                "- test phase r2: no commits on record (the round handed back "
+                "- acceptance r2: no commits on record (the round handed back "
                 "no verdict, or an earlier plugin version recorded it) — "
                 f"{lost}\n- The plan is") in prompt
         text = path.read_text()
         assert text.endswith(own_commits(
-            repo, (SHA_A, "the test agent (test phase r1)", g.stat,
+            repo, (SHA_A, "the test agent (acceptance r1)", g.stat,
                    g.diff)))
         assert text.count("commit ") == 1
         assert not [c for _, c in g.calls if c[0] == "diff" and any(
             sha in a for a in c for sha in (SHA_B, SHA_B2, SHA_C))]
         log = (slice_dir / "log.txt").read_text()
-        assert (f"doc phase: test phase r1: {repo} {SHA_B2} — a merge commit, "
+        assert (f"doc phase: acceptance r1: {repo} {SHA_B2} — a merge commit, "
                 "whose diff would carry the branch it brought in; its changes "
                 "are not in the diff files\n") in log
-        assert ("doc phase: test phase r2 has no commits on record — any "
+        assert ("doc phase: acceptance r2 has no commits on record — any "
                 "commit it made is not in the diff files\n") in log
         assert ("doc phase: test-fixer r1's verdict reported no `commits` "
                 "list — any commit it made is not in the diff files\n") in log
@@ -18897,7 +18897,7 @@ def test_the_first_review_reads_what_the_sweeps_fixer_committed():
         repo, g = r.repo_root, r.fake_git
         text = review_diff(slice_dir, 1)
         closing = own_commits(repo, (
-            SHA_A, "the test-fixer on a sweep's red (r1)", g.stat, g.diff))
+            SHA_A, "the test-fixer on a full test run's red (r1)", g.stat, g.diff))
         assert text == (f"{repo} — P1: git diff base123..abc123\n\n{g.stat}"
                         f"\n\n{g.diff}\n\n{closing}")
         assert (slice_dir / "doc_phase" / "repo.diff").read_text() == text
@@ -18941,8 +18941,8 @@ def test_a_later_review_is_handed_only_the_commits_no_earlier_one_was():
         assert handed(slice_dir) == [(1, str(repo), SHA_A),
                                      (3, str(repo), SHA_B)]
         assert unread_lines(slice_dir) == [
-            f"{UNREAD} the run made after the phases it reviewed: test phase "
-            f"r2: {repo} {SHA_C}; test phase r2: {repo} {SHA_D}"]
+            f"{UNREAD} the run made after the phases it reviewed: acceptance "
+            f"r2: {repo} {SHA_C}; acceptance r2: {repo} {SHA_D}"]
         docs = slice_dir / "doc_phase"
         assert [[sha for sha in (SHA_A, SHA_B, SHA_C, SHA_D)
                  if f"commit {sha[:12]}, made by" in path.read_text()]
@@ -19010,17 +19010,17 @@ def test_a_repo_with_the_rounds_commits_alone_gets_a_file_and_a_lost_one_a_row()
         assert sorted(f.name for f in out.glob("*.diff")) == [
             "repo.diff", "specs.diff"]
         assert review_diff(slice_dir, 2, "specs") == own_commits(specs, (
-            SHA_A, "the test agent (test phase r1)", g.stat, g.diff))
+            SHA_A, "the test agent (acceptance r1)", g.stat, g.diff))
         assert ("diff", f"{'96' * 20}..{SHA_A}", "--", ".",
                 ":(exclude)slices") in [c for _, c in g.calls]
         first, second, third = reviews_of(r)
         tail = "so its changes are not in the files above\n"
         assert (f"- {repo}: {out / 'repo.diff'} (P2: {LEDGER_SUMMARY})\n"
-                f"- {specs}: {out / 'specs.diff'} (test phase r1 {SHA_A[:12]}: "
+                f"- {specs}: {out / 'specs.diff'} (acceptance r1 {SHA_A[:12]}: "
                 f"{LEDGER_SUMMARY})\n"
-                f"- test phase r1: {repo} {SHA_B} — no such commit there, {tail}"
-                f"- test phase r1: {gone} {SHA_C} — not a git checkout, {tail}"
-                "- test phase r1: \"abc\" — unreadable: not a repo's path and a "
+                f"- acceptance r1: {repo} {SHA_B} — no such commit there, {tail}"
+                f"- acceptance r1: {gone} {SHA_C} — not a git checkout, {tail}"
+                "- acceptance r1: \"abc\" — unreadable: not a repo's path and a "
                 f"commit's sha, {tail}{run_loop.REVIEW_OWN_COMMITS}") in second
         for sha in (SHA_A, SHA_B, SHA_C):
             assert sha[:12] not in first and sha[:12] not in third
@@ -19028,7 +19028,7 @@ def test_a_repo_with_the_rounds_commits_alone_gets_a_file_and_a_lost_one_a_row()
             (2, str(repo), SHA_B), (2, str(gone), SHA_C),
             (2, str(specs), SHA_A)]
         log = (slice_dir / "log.txt").read_text()
-        assert (f"slice review 2: test phase r1: {gone} {SHA_C} — not a git "
+        assert (f"slice review 2: acceptance r1: {gone} {SHA_C} — not a git "
                 "checkout; its changes are not in the diff files\n") in log
         assert unread_lines(slice_dir) == []
 
@@ -19200,8 +19200,8 @@ def test_the_unread_commits_are_named_once_with_or_without_a_doc_phase():
             rounds_commit(r, SHA_A, SHA_B)
             assert run_to_exit(r) == 0
             assert unread_lines(slice_dir) == [
-                f"{UNREAD} the run made after the phases it reviewed: test "
-                f"phase r1: {repo} {SHA_A}; test phase r2: {repo} {SHA_B}"]
+                f"{UNREAD} the run made after the phases it reviewed: "
+                f"acceptance r1: {repo} {SHA_A}; acceptance r2: {repo} {SHA_B}"]
 
 
 def test_doc_phase_runs_on_branch_and_driver_lands_it():
@@ -19728,7 +19728,7 @@ def test_a_green_wrap_up_lands_in_the_bases_before_the_docs():
         assert "### ~~B1 — a page reads wrong~~" in report
         assert "slice 074: close-out report after the wrap-up" \
             in g.specs_commits
-        assert "doc phase done · wrap-up landed" in " ".join(report.split())
+        assert "wrap-up landed · doc phase done · 1 delivery · " in " ".join(report.split())
         assert state["doc_phase"]["stage"] == "done"
 
 
@@ -20718,7 +20718,7 @@ def test_a_red_a_fix_phase_made_goes_to_the_full_run_before_the_docs():
                     f"{red['head'][:12]}, with repo not as the full test run "
                     "had it — the run is made again before the docs") in log
             assert (f"The wrap-up's gate met repo/{PROJECT} build red without "
-                    "the wrap-up's commits, on bases gate sweep 1 never ran "
+                    "the wrap-up's commits, on bases full test run 1 never ran "
                     "on") in json.dumps(state["progress"])
 
 
@@ -22804,7 +22804,7 @@ def test_a_project_that_runs_no_test_phase_is_pushed_and_its_criteria_ruled():
         state = load_state(slice_dir)
         assert (state["run_phase"], state["test_rounds"]) == ("done", 1)
         assert [(s["code"], s["state"]) for s in state["progress"]][-1] == (
-            "test", "done")
+            "acceptance", "done")
 
 
 def test_with_no_test_phase_a_criterion_holds_the_run_as_in_any_project():
@@ -22942,7 +22942,8 @@ def test_with_no_test_phase_and_no_push_the_session_takes_no_lease():
         seeded = []
         r.on_start = lambda: seeded.extend(load_state(slice_dir)["progress"])
         assert run_to_exit(r) == 0 and not r.script
-        assert seeded[-1]["code"] == "test", "its step is known from the start"
+        assert seeded[-1]["code"] == "acceptance", \
+            "its step is known from the start"
         assert "devlock ACQUIRED" not in (slice_dir / "log.txt").read_text()
         prompt = agent_prompt(r)
         assert "Pushing is this phase's" not in prompt
@@ -23852,7 +23853,7 @@ def test_announce_lines_mark_job_starts():
         assert "P1 code-writer r1" in joined
         assert "slice review r1" in joined
         assert "P1 merged" in joined
-        assert "test-phase" in joined
+        assert "acceptance" in joined
         assert "doc-phase" in joined
         assert "complete:" in joined
 
@@ -23969,7 +23970,7 @@ def merged_state(repo, run_phase, **extra):
     past the docs, with them and the wrap-up behind it."""
     state = {
         "slice": "074_test_slice", "created_at": "t", "orchestrator": None,
-        "run_phase": run_phase, "bases": {str(repo): "main"},
+        "run_phase": run_phase, "tail": 2, "bases": {str(repo): "main"},
         "known_phases": ["1"],
         "phases": {"1": {"status": "merged", "stage": None, "branch": None,
                          "target": PROJECT, "executor_rounds": 1,
@@ -25803,7 +25804,7 @@ def test_a_test_agents_action_bails_run_action_and_its_resume_reruns_it():
                 "done outside the run.") in doc.replace("\n", " ")
         state = load_state(slice_dir)
         assert state["run_phase"] == "acceptance"
-        assert state["why_next"] == {"test": run_loop.ACTION_WHY}
+        assert state["why_next"] == {"acceptance": run_loop.ACTION_WHY}
 
         # The paste-back is in plan.md's rulings; the resume re-runs the
         # test phase, its round opening on the action it follows.
@@ -25813,7 +25814,7 @@ def test_a_test_agents_action_bails_run_action_and_its_resume_reruns_it():
         assert [s[0] for s in r2.spawned] == ["test-agent"]
         state = load_state(slice_dir)
         assert state["test_rounds"] == 2
-        assert whys(state)["test-2"] == run_loop.ACTION_WHY
+        assert whys(state)["acceptance-2"] == run_loop.ACTION_WHY
         assert not state["why_next"]
 
 
@@ -26749,7 +26750,7 @@ def test_prd_is_authorized_only_by_a_prd_ruling():
         assert run_to_exit(r2) == 0
         events = entries_in_full(slice_dir)
         assert events.count("prd authorized by ruling: app") == 1
-        assert "the driver's test-phase dispatch" in events
+        assert "the driver's acceptance dispatch" in events
 
 
 def test_dry_run_prints_the_push_order_and_refuses_one_that_leaves_a_repo_out():
@@ -26758,7 +26759,7 @@ def test_dry_run_prints_the_push_order_and_refuses_one_that_leaves_a_repo_out():
             ("- ../Deploy — its key first\n- app", 0,
              ("push 1  root=", "push 2  root="), ""),
             ("- by hand — the first deploy", 0,
-             ("by the test phase's session: the first deploy",), ""),
+             ("by the acceptance session: the first deploy",), ""),
             ("- app", 2, ("push 1  root=",),
              "the push order leaves out"),
             ("- ../Deploy soon", 2, (), "is no row of the push order")):
@@ -28527,9 +28528,9 @@ def test_a_sweep_row_a_service_kill_cut_short_names_it_and_is_not_rerun():
         assert row["killed"] == [{"name": "postgres", "kind": "service",
                                   "memoryLimit": "512Mi"}]
         assert "rerun" not in row and row["artifacts"] == []
-        assert (f"gate sweep r1 → RED (repo/{PROJECT} test (postgres OOMKilled "
+        assert (f"full test run r1 → RED (repo/{PROJECT} test (postgres OOMKilled "
                 "at 512Mi))") in out
-        assert (f"[sweep] repo/{PROJECT} test → RED: postgres OOMKilled at "
+        assert (f"[full test run] repo/{PROJECT} test → RED: postgres OOMKilled at "
                 "512Mi (") in (slice_dir / "log.txt").read_text()
         assert r._row_label(row, "red", None) \
             == "RED: postgres OOMKilled at 512Mi"
@@ -28561,7 +28562,7 @@ def test_a_sweep_row_whose_tool_container_was_lost_names_it_everywhere():
                        if h["role"] == "sweep")["summary"]
         assert summary == f"repo/{PROJECT} test (modern-app tool container " \
                           "lost mid-run)"
-        assert (f"gate sweep r1 → RED (repo/{PROJECT} test (modern-app tool "
+        assert (f"full test run r1 → RED (repo/{PROJECT} test (modern-app tool "
                 "container lost mid-run))") in out.getvalue()
         bail = json.loads((slice_dir / "bailout.json").read_text())
         assert (bail["reason"], bail["question"]) == ("service_oom_killed",
@@ -28612,7 +28613,7 @@ def test_a_sweep_red_with_no_kill_since_it_began_still_reruns():
         assert asked == ["services"]
         row = sweep_row(sweep, PROJECT)
         assert "killed" not in row and row["rerun"]["outcome"] == "red"
-        assert f"gate sweep r1 → RED (repo/{PROJECT} test (reproduced))" in out
+        assert f"full test run r1 → RED (repo/{PROJECT} test (reproduced))" in out
         assert r._row_label(row, "red", None) == "RED (reproduced)"
     # kc not answering: a warning, and the row as before
     with tempfile.TemporaryDirectory() as tmp:
@@ -28623,7 +28624,7 @@ def test_a_sweep_red_with_no_kill_since_it_began_still_reruns():
             sweep, _ = run_sweep(r, repo)
         row = sweep_row(sweep, PROJECT)
         assert "killed" not in row and row["rerun"]["outcome"] == "green"
-        assert (f"warning: [sweep] repo/{PROJECT} test's red not checked for a "
+        assert (f"warning: [full test run] repo/{PROJECT} test's red not checked for a "
                 "service killed for memory — `kc env describe --output=json` "
                 "failed (rc=1): no pod") in (slice_dir / "log.txt").read_text()
 
@@ -29939,7 +29940,7 @@ def test_a_run_seeds_its_steps_and_takes_them_in_order():
              "kind": "code-writer"},
             {"code": "P2.code", "label": "P2 · Second", "state": "pending",
              "kind": "code-writer"},
-            {"code": "sweep", "label": "Gate sweep", "state": "pending",
+            {"code": "sweep", "label": "Full test run", "state": "pending",
              "kind": "sweep"},
             {"code": "review", "label": "Slice review", "state": "pending",
              "kind": "review"},
@@ -29947,8 +29948,10 @@ def test_a_run_seeds_its_steps_and_takes_them_in_order():
              "kind": "wrap-up"},
             {"code": "docs", "label": "Doc phase", "state": "pending",
              "kind": "docs"},
-            {"code": "test", "label": "Test phase", "state": "pending",
-             "kind": "test"}]]
+            {"code": "delivery", "label": "Delivery", "state": "pending",
+             "kind": "delivery"},
+            {"code": "acceptance", "label": "Acceptance", "state": "pending",
+             "kind": "acceptance"}]]
         # one step at a time: the gate is its code round's, the sweep its
         # own
         assert seen == [
@@ -29956,14 +29959,14 @@ def test_a_run_seeds_its_steps_and_takes_them_in_order():
             ("_spawn", ["P2.code"]), ("_run_gate", ["P2.code"]),
             ("_run_sweep_cmd", ["sweep"]), ("_run_sweep_cmd", ["sweep"]),
             ("_run_sweep_cmd", ["sweep"]), ("_spawn", ["review"]),
-            ("_spawn", ["docs"]), ("_spawn", ["test"])]
+            ("_spawn", ["docs"]), ("_spawn", ["acceptance"])]
         state = load_state(slice_dir)
         assert progress_of(state) == [
             ("P1.code", "done"), ("P2.code", "done"), ("sweep", "done"),
             ("review", "done"), ("wrap-up", "done"), ("docs", "done"),
-            ("test", "done")]
+            ("delivery", "done"), ("acceptance", "done")]
         assert [s["label"] for s in state["progress"]][2:4] == [
-            "Gate sweep", "Slice review"]
+            "Full test run", "Slice review"]
 
 
 def test_each_step_carries_the_time_the_driver_started_it():
@@ -29985,13 +29988,14 @@ def test_each_step_carries_the_time_the_driver_started_it():
         assert run_to_exit(r) == 0
         after = datetime.now().astimezone()
         assert said == ["P1 code, <1m", "review, <1m", "docs, <1m",
-                        "test, <1m"]
+                        "acceptance, <1m"]
         progress = load_state(slice_dir)["progress"]
         # the wrap-up, with nothing to do, never started
         times = [datetime.fromisoformat(s["started"]) for s in progress
                  if s["code"] != "wrap-up"]
         assert [s["code"] for s in progress] == [
-            "P1.code", "sweep", "review", "wrap-up", "docs", "test"]
+            "P1.code", "sweep", "review", "wrap-up", "docs", "delivery",
+            "acceptance"]
         assert times == sorted(times) and before <= times[0] \
             and times[-1] <= after
 
@@ -30015,7 +30019,7 @@ def test_a_red_gate_and_a_review_with_issues_take_rounds_of_their_own():
         state = load_state(slice_dir)
         assert [(s["code"], s["label"]) for s in state["progress"]][:6] == [
             ("P1.code", "P1 · First"), ("P1.code-2", "P1 · code 2"),
-            ("sweep", "Gate sweep"), ("review", "Slice review"),
+            ("sweep", "Full test run"), ("review", "Slice review"),
             ("P2.code", "P2 · Resolve slice review 1's findings in app"),
             ("review-2", "Slice review 2")]
         assert all(s["state"] == "done" for s in state["progress"])
@@ -30082,7 +30086,7 @@ def test_a_why_is_one_line_cut_at_pilots_limit_before_it_is_kept():
         assert why == " ".join(long.split())[:119] + "…"
 
 
-def test_the_full_run_and_the_test_phase_open_their_repeat_rounds_with_why():
+def test_the_full_run_delivery_and_acceptance_open_repeat_rounds_with_why():
     """The full run's round past the first opens at its sweep, with the red
     phase it follows; the test phase's at its next round, with the test
     agent's line, else the loop's words naming what it appended. The run that
@@ -30106,13 +30110,15 @@ def test_the_full_run_and_the_test_phase_open_their_repeat_rounds_with_why():
             state = load_state(slice_dir)
             assert [c for c, _ in progress_of(state)] == [
                 "P1.code", "sweep", "P2.code", "sweep-2", "review", "wrap-up",
-                "docs", "test", "P3.code", "review-2", "docs-2", "test-2"]
+                "docs", "delivery", "acceptance", "P3.code", "review-2",
+                "docs-2", "delivery-2", "acceptance-2"]
             assert whys(state) == {
-                "sweep-2": "Follows P2, for gate sweep 1's red: "
+                "sweep-2": "Follows P2, for full test run 1's red: "
                            f"repo/{PROJECT} test",
-                "docs-2": "Follows P3",
-                "test-2": ("The push check fails on the held repo" if given
-                           else "The test phase appended P3")}
+                "docs-2": "Follows P3", "delivery-2": "Follows P3",
+                "acceptance-2": (
+                    "The push check fails on the held repo" if given
+                    else "Acceptance appended P3")}
             assert not state.get("why_next")
 
 
@@ -30124,10 +30130,10 @@ def test_a_sweep_nothing_ruled_on_says_what_moved_since_the_last():
         assert r._resweep_why(heads) is None
         r.state["gate_sweep"] = {"run": 2, "commits": {str(repo): "abc123"}}
         assert r._resweep_why(heads) == \
-            "The tree moved in repo since gate sweep 2"
+            "The tree moved in repo since full test run 2"
         r.state["gate_sweep"]["commits"] = dict(heads)
         assert r._resweep_why(heads) == \
-            "A gate ruling gate sweep 2 waived was withdrawn"
+            "A gate ruling full test run 2 waived was withdrawn"
 
 
 def test_a_resume_over_a_moved_tree_opens_its_sweep_with_what_moved():
@@ -30150,7 +30156,7 @@ def test_a_resume_over_a_moved_tree_opens_its_sweep_with_what_moved():
         r.fake_git.head = "def456"
         assert run_to_exit(r) == 0
         assert whys(load_state(slice_dir)) == {
-            "sweep-2": "The tree moved in repo since gate sweep 1"}
+            "sweep-2": "The tree moved in repo since full test run 1"}
 
 
 def test_a_first_rounds_step_carries_no_why_left_waiting_for_it():
@@ -30163,8 +30169,8 @@ def test_a_first_rounds_step_carries_no_why_left_waiting_for_it():
         r._why_next("P1", "Resumed after the run stopped: blocked")
         r._why_next("check", "Resumed after the run stopped: timeout")
         r._progress_start("code", 1, "P1 · First", "1", track="P1")
-        r._progress_start("sweep", 1, "Gate sweep", track="check",
-                          why="The tree moved in repo since gate sweep 1")
+        r._progress_start("sweep", 1, "Full test run", track="check",
+                          why="The tree moved in repo since full test run 1")
         assert [s["code"] for s in r.state["progress"]] == ["P1.code",
                                                             "sweep"]
         assert whys(r.state) == {}
@@ -30263,7 +30269,8 @@ def test_a_stopped_runs_active_step_says_where_it_stopped():
         assert run_to_exit(r) == 3
         assert progress_of(load_state(slice_dir)) == [
             ("P1.code", "done"), ("sweep", "active"), ("review", "pending"),
-            ("wrap-up", "pending"), ("docs", "pending"), ("test", "pending")]
+            ("wrap-up", "pending"), ("docs", "pending"),
+            ("delivery", "pending"), ("acceptance", "pending")]
         # the resume's sweep is the next one: the first is over
         r = ScriptedLoop(slice_dir, [V["review_signoff"], *TAIL], resume=True,
                          repo_root=repo)
@@ -30287,7 +30294,7 @@ def test_a_red_phase_goes_in_before_the_seeded_slice_review():
         state = load_state(slice_dir)
         assert [c for c, _ in progress_of(state)] == [
             "P1.code", "sweep", "P2.code", "sweep-2", "review", "wrap-up",
-            "docs", "test"]
+            "docs", "delivery", "acceptance"]
         assert state["progress"][2]["label"] == \
             f"P2 · Resolve the full test run's red in {PROJECT}"
 
@@ -30304,7 +30311,7 @@ def test_a_phase_appended_before_the_full_run_goes_in_ahead_of_it():
         assert run_to_exit(r) == 0
         assert [c for c, _ in progress_of(load_state(slice_dir))] == [
             "P1.code", "P2.code", "sweep", "review", "wrap-up", "docs",
-            "test"]
+            "delivery", "acceptance"]
 
 
 def test_the_wrap_ups_step_covers_its_session_and_its_gate():
@@ -30319,9 +30326,10 @@ def test_the_wrap_ups_step_covers_its_session_and_its_gate():
         assert seen == [("_wrap_up_session", ["wrap-up"]),
                         ("_run_doc_gate", ["wrap-up"]),
                         ("_land_doc_branch", ["docs"]),
-                        ("_run_doc_gate", [])]      # Delivery's
-        assert progress_of(load_state(slice_dir))[-3:] == [
-            ("wrap-up", "done"), ("docs", "done"), ("test", "done")]
+                        ("_run_doc_gate", ["delivery"])]
+        assert progress_of(load_state(slice_dir))[-4:] == [
+            ("wrap-up", "done"), ("docs", "done"), ("delivery", "done"),
+            ("acceptance", "done")]
     # no doc phase, and nothing in the report for the wrap-up: reached, done
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp, config=rc(doc=False))
@@ -30332,10 +30340,10 @@ def test_the_wrap_ups_step_covers_its_session_and_its_gate():
         progress = load_state(slice_dir)["progress"]
         assert progress_of(load_state(slice_dir)) == [
             ("P1.code", "done"), ("sweep", "done"), ("review", "done"),
-            ("wrap-up", "done"), ("test", "done")]
+            ("wrap-up", "done"), ("delivery", "done"), ("acceptance", "done")]
         # reached unrun, it has no time of its own; the steps that ran have
         assert ["duration" in s for s in progress] == [
-            True, True, True, False, True]
+            True, True, True, False, True, True]
 
 
 def test_a_resume_keeps_the_list_it_finds():
@@ -30354,13 +30362,13 @@ def test_a_resume_keeps_the_list_it_finds():
         assert run_to_exit(r) == 0
         progress = load_state(slice_dir)["progress"]
         # a list from before 0.10.145 keeps its phase's review step, done
-        # with the merge, and gains the slice review as it starts
+        # with the merge, and has the steps after it as this driver takes them
         assert [(s["code"], s["label"]) for s in progress] == [
             ("P1.code", "P1 · as the run began"),
             ("P1.code-2", "P1 · code 2"), ("P1.review", "P1 · review"),
-            ("sweep", "Gate sweep"), ("review", "Slice review"),
+            ("sweep", "Full test run"), ("review", "Slice review"),
             ("wrap-up", "Wrap-up"), ("docs", "Doc phase"),
-            ("test", "Test phase")]
+            ("delivery", "Delivery"), ("acceptance", "Acceptance")]
         assert all(s["state"] == "done" for s in progress)
 
 
@@ -30393,7 +30401,7 @@ def test_a_resume_times_the_step_it_stopped_in_from_its_own_start():
             assert datetime.fromisoformat(first["started"]) >= before
 
 
-def test_a_resume_of_a_run_with_no_list_seeds_one_from_where_it_stands():
+def test_a_resume_of_a_run_with_no_list_seeds_one():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(
             tmp, phases=[("1", "First", PROJECT, True), ("2", "Second")])
@@ -30408,37 +30416,12 @@ def test_a_resume_of_a_run_with_no_list_seeds_one_from_where_it_stands():
         assert [(s["code"], s["label"], s["state"]) for s in seeded[0]] == [
             ("P1.code", "P1 · First", "done"),
             ("P2.code", "P2 · Second", "pending"),
-            ("sweep", "Gate sweep", "pending"),
+            ("sweep", "Full test run", "pending"),
             ("review", "Slice review", "pending"),
             ("wrap-up", "Wrap-up", "pending"),
             ("docs", "Doc phase", "pending"),
-            ("test", "Test phase", "pending")]
-    # stopped past the review: the sweep and the review are behind it, and
-    # the wrap-up and the docs where their records say so
-    for run_phase, extra, behind in (
-            ("wrap-up", {}, []), ("docs", {"wrap_up": NO_WRAP_UP}, ["wrap-up"]),
-            ("acceptance", {}, ["wrap-up", "docs"])):
-        with tempfile.TemporaryDirectory() as tmp:
-            slice_dir, repo = make_slice(
-                tmp, phases=[("1", "First", PROJECT, True)])
-            (slice_dir / "state.json").write_text(json.dumps(
-                merged_state(repo, run_phase, **extra)))
-            r = ScriptedLoop(
-                slice_dir, TAIL if len(behind) < 2 else TAIL[1:],
-                resume=True, repo_root=repo)
-            seeded = []
-            r.on_start = lambda: seeded.append(  # noqa: B023
-                load_state(slice_dir)["progress"])  # noqa: B023
-            assert run_to_exit(r) == 0
-            assert [(s["code"], s["state"]) for s in seeded[0]] == [
-                (code, "done" if code in ("P1.code", "sweep", "review",
-                                          *behind) else "pending")
-                for code in ("P1.code", "sweep", "review", "wrap-up", "docs",
-                             "test")]
-            # seeded done, never run here: no time is theirs
-            assert all("duration" not in s for s in seeded[0])
-            assert all(s["state"] == "done"
-                       for s in load_state(slice_dir)["progress"])
+            ("delivery", "Delivery", "pending"),
+            ("acceptance", "Acceptance", "pending")]
 
 
 # -- a step's conversations, its whole duration and its gate mark --------------
@@ -30507,7 +30490,7 @@ def test_each_rounds_session_is_on_its_step_while_the_round_runs():
             fixed | {"P1.code-2": ["sess-3"], "review": ["sess-4"],
                      "docs": ["sess-5"]},
             fixed | {"P1.code-2": ["sess-3"], "review": ["sess-4"],
-                     "docs": ["sess-5"], "test": ["sess-6"]}]
+                     "docs": ["sess-5"], "acceptance": ["sess-6"]}]
         # the sweep spawns no session of its own
         assert "sweep" not in conversations_on_disk(slice_dir)
 
@@ -30573,14 +30556,14 @@ def test_a_stop_banks_its_step_and_the_wait_on_the_operator_is_not_its_time():
             ("test-agent", {"outcome": "blocked", "summary": "stop"},
              advancing(clock, 100))], repo_root=repo)
         assert run_to_exit(r) == 3
-        test = step_on_disk(slice_dir, "test")
+        test = step_on_disk(slice_dir, "acceptance")
         assert test["state"] == "active" and test["spent"] == 100
         assert "started" not in test
         clock[0] += timedelta(days=2)    # the operator answers
         r = ScriptedLoop(slice_dir, [V["test_clean"]], resume=True,
                          repo_root=repo)
         assert run_to_exit(r) == 0
-        assert step_on_disk(slice_dir, "test")["duration"] == 100
+        assert step_on_disk(slice_dir, "acceptance")["duration"] == 100
 
 
 def test_a_killed_drivers_round_counts_whole_up_to_its_last_sign_of_life():
@@ -30635,7 +30618,8 @@ def test_a_sweep_and_a_review_the_run_goes_past_are_done_unrun():
             {"code": "P1.code", "label": "P1 · First", "state": "done"},
             {"code": "P1.review", "label": "P1 · review", "state": "done"},
             *[{"code": c, "label": c, "state": "pending"}
-              for c in ("sweep", "review", "wrap-up", "docs", "test")]])
+              for c in ("sweep", "review", "wrap-up", "docs", "delivery",
+                        "acceptance")]])
         (slice_dir / "state.json").write_text(json.dumps(state))
         r = ScriptedLoop(slice_dir, TAIL,
                          resume=True, repo_root=repo)
@@ -30645,11 +30629,13 @@ def test_a_sweep_and_a_review_the_run_goes_past_are_done_unrun():
         progress = load_state(slice_dir)["progress"]
         assert progress_of(load_state(slice_dir)) == [
             (c, "done") for c in ("P1.code", "P1.review", "sweep", "review",
-                                  "wrap-up", "docs", "test")]
+                                  "wrap-up", "docs", "delivery",
+                                  "acceptance")]
         durations = {s["code"]: s.get("duration") for s in progress}
         assert [c for c, spent in durations.items() if spent is None] == [
             "P1.code", "P1.review", "sweep", "review", "wrap-up"]
-        assert all(isinstance(durations[c], int) for c in ("docs", "test"))
+        assert all(isinstance(durations[c], int)
+                   for c in ("docs", "delivery", "acceptance"))
 
 
 def test_a_code_round_long_in_its_gate_is_marked_from_the_gate_on_and_into_done():
@@ -30776,7 +30762,7 @@ def test_a_fresh_detached_run_lists_every_step_pending_before_its_first_wait():
          "conversations": ["sess-1"]},
         {"code": "P1.review", "label": "P1 · review", "state": "pending",
          "kind": "review"},
-        {"code": "sweep", "label": "Gate sweep", "state": "pending",
+        {"code": "sweep", "label": "Full test run", "state": "pending",
          "kind": "sweep"}]
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir = run_record(tmp)
@@ -30788,7 +30774,7 @@ def test_a_fresh_detached_run_lists_every_step_pending_before_its_first_wait():
              "conversations": ["sess-1"]},
             {"code": "P1.review", "label": "P1 · review", "state": "pending",
              "kind": "review", "marked": False, "conversations": []},
-            {"code": "sweep", "label": "Gate sweep", "state": "pending",
+            {"code": "sweep", "label": "Full test run", "state": "pending",
              "kind": "sweep", "marked": False, "conversations": []}]]
         with pilot() as fake, holding(slice_dir):
             assert wait(slice_dir)[0] == run_loop.WAIT_RUNNING
@@ -30815,7 +30801,7 @@ def test_a_resumed_detached_run_lists_its_steps_as_they_stood_before_it():
          "conversations": ["sess-1"]},
         {"code": "P1.review", "label": "P1 · review", "state": "active",
          "kind": "review", "spent": 90, "conversations": ["sess-2"]},
-        {"code": "sweep", "label": "Gate sweep", "state": "pending",
+        {"code": "sweep", "label": "Full test run", "state": "pending",
          "kind": "sweep"}]
     moved = [dict(stood[0]), dict(stood[1], state="done", duration=95),
              dict(stood[2], state="active")]
@@ -30829,7 +30815,7 @@ def test_a_resumed_detached_run_lists_its_steps_as_they_stood_before_it():
              "conversations": ["sess-1"]},
             {"code": "P1.review", "label": "P1 · review", "state": "active",
              "kind": "review", "marked": False, "conversations": ["sess-2"]},
-            {"code": "sweep", "label": "Gate sweep", "state": "pending",
+            {"code": "sweep", "label": "Full test run", "state": "pending",
              "kind": "sweep", "marked": False, "conversations": []}]]
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir = run_record(tmp, state=dict(RUNNING_STATE))
@@ -32256,7 +32242,7 @@ def test_each_dispatch_is_an_entry_of_its_own_in_the_order_dispatched():
         fix = "P{} · Resolve slice review {}'s findings in app"
         assert debrief_rows(slice_dir) == [
             (phase, 1, "Code writer", "Went well.\n\nMostly.", None, None),
-            ("Completion check", 1, "Gate sweep", None, True, None),
+            ("Full test run", 1, "Full test run", None, True, None),
             ("Slice review", 1, "Code reviewer", "One gap.", None, None),
             (fix.format(2, 1), 1, "Code writer", "Fair catch.", None, None),
             ("Slice review", 2, "Code reviewer", None, None,
@@ -32266,7 +32252,7 @@ def test_each_dispatch_is_an_entry_of_its_own_in_the_order_dispatched():
              "wrong branch on empty input"),
             ("Wrap-up", 1, "Wrap-up", "Quiet one.", None, None),
             ("Doc phase", 1, "Doc writer", "Small docs.", None, None),
-            ("Test phase", 1, "Test agent", "All green.", None, None)]
+            ("Acceptance", 1, "Test agent", "All green.", None, None)]
         entries = run_loop.debrief.read(slice_dir / run_loop.debrief.RUN_FILE)
         assert all(isinstance(e["duration"], int) for e in entries)
         assert [e["step"] for e in entries][:7] == [
@@ -32383,14 +32369,14 @@ def test_a_sweeps_entry_is_its_result_and_a_test_fixer_is_the_checks():
         with patched(run_loop, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
         check = [row for row in debrief_rows(slice_dir)
-                 if row[0] == "Completion check"]
+                 if row[0] == "Full test run"]
         why = next(s["why"] for s in load_state(slice_dir)["progress"]
                    if s["code"] == "sweep-2")
         assert check == [
-            ("Completion check", 1, "Gate sweep", None, False, None),
-            ("Completion check", 1, "Test fixer", "Felt like a patch.", None,
+            ("Full test run", 1, "Full test run", None, False, None),
+            ("Full test run", 1, "Test fixer", "Felt like a patch.", None,
              None),
-            ("Completion check", 2, "Gate sweep", None, True, why)]
+            ("Full test run", 2, "Full test run", None, True, why)]
         fixer = next(p for role, p in r.session_prompts
                      if role == "test-fixer")
         assert DEBRIEF_ASK in flat(fixer)
@@ -32406,7 +32392,7 @@ def test_a_sweeps_entry_is_its_result_and_a_test_fixer_is_the_checks():
         run_sweep(r, repo)
         [entry] = run_loop.debrief.read(slice_dir / run_loop.debrief.RUN_FILE)
         assert (entry["section"], entry["role"], "passed" in entry,
-                "words" in entry) == ("Completion check", "Gate sweep",
+                "words" in entry) == ("Full test run", "Full test run",
                                       False, False)
 
 
@@ -34413,8 +34399,8 @@ def test_an_old_state_resumes_and_its_salvaged_round_takes_todays_facts():
         verdict_path = outputs / "executor_result_r1.json"
         verdict_path.write_text('{"outcome": "done", "summary": "built"}')
         state = resume_state(PROJECT, stage="executor")
-        old_row = {"ts": "t0", "phase": None, "role": "consult", "round": 1,
-                   "outcome": "complete", "summary": "", "session": None,
+        old_row = {"ts": "t0", "phase": "1", "role": "code-writer", "round": 1,
+                   "outcome": "done", "summary": "", "session": None,
                    "transcript": None, "duration_s": 1}
         state.update(plugin_version="0.0.1", history=[dict(old_row)])
         state["in_flight"] = {
@@ -34430,7 +34416,7 @@ def test_an_old_state_resumes_and_its_salvaged_round_takes_todays_facts():
         state = load_state(slice_dir)
         assert state["plugin_version"] == "0.0.1"
         assert state["history"][0] == old_row
-        [row] = rows_of(slice_dir, "code-writer")
+        _, row = rows_of(slice_dir, "code-writer")
         assert (row["session"], row["started_at"], row["kind"], row["model"],
                 row["effort"], row["plugin_version"]) == (
             "sess-hung", "2026-11-01T09:00:00+01:00", "first",
@@ -35132,34 +35118,6 @@ def test_a_count_that_cannot_count_bails_and_the_resume_counts_again():
                                                      "left": None}
 
 
-def test_a_run_whose_tail_began_before_the_step_counts_nothing():
-    """A run begun on a plugin without the split step, resumed past its
-    sweep, has no `refactor` record: a split now would land after its
-    review, so the step does not count."""
-    check = counting([over("src/big.py")])
-    with tempfile.TemporaryDirectory() as tmp, \
-            patched(run_loop.refactor_check, check=check):
-        slice_dir, repo = make_slice(tmp)
-        r = ScriptedLoop(slice_dir, [
-            V["exec_done"], V["review_signoff"], V["doc_done"],
-            ("test-agent", {"outcome": "blocked", "summary": "stop"})],
-            repo_root=repo)
-        # the old plugin's run, which had no split step
-        with patched(r, _split_step=lambda: False):
-            assert run_to_exit(r) == 3
-        state = load_state(slice_dir)
-        assert "refactor" not in state and state["sweep_runs"] >= 1
-
-        r2 = ScriptedLoop(slice_dir, [V["test_clean"]], resume=True,
-                          repo_root=repo)
-        assert run_to_exit(r2) == 0 and not r2.script
-        assert check.calls == []
-        assert load_state(slice_dir)["refactor"] == {"phases": {},
-                                                     "left": None}
-        assert "[refactor] the loop tail began before this run counted" \
-            in (slice_dir / "log.txt").read_text()
-
-
 def test_the_code_writer_is_told_the_line_limit_read_at_its_dispatch():
     """Wherever the stage repo's table is on, as it reads at the dispatch:
     P1's writer adds the table, so P2's writer is told the limit and P1's
@@ -35251,7 +35209,7 @@ def test_a_plan_with_no_phases_starts_at_the_split_step():
         assert steps.index("P1.code") < steps.index("sweep")
         log = (slice_dir / "log.txt").read_text()
         assert ("[refactor] the plan has no phases: the refactor check finds "
-                "1 finding(s), which the split step plans") in log
+                "1 finding(s), which the refactoring plans") in log
         assert "appended split phase(s) P1 to the plan" in log
         assert "counted again after the split phases: nothing left" in log
 
@@ -35267,8 +35225,8 @@ def test_a_plan_with_no_phases_and_nothing_to_split_is_refused():
             assert code == 2
             plan = (slice_dir / "plan.md").resolve()
             assert (f"Error: {plan} has no `### P<id> — <title>` phases, and "
-                    "the refactor check finds nothing for the run's split "
-                    "step to plan.") in err
+                    "the refactor check finds nothing for the run's "
+                    "refactoring to plan.") in err
 
 
 def test_a_plan_with_no_phases_whose_check_cannot_count_is_refused():
@@ -35291,7 +35249,7 @@ def test_a_plan_with_no_phases_whose_check_cannot_count_is_refused():
             code, err = refused_at_preflight(slice_dir, repo)
             assert code == 2 and len(check.calls) == 1
             assert ("phases, and the refactor check, whose findings the run's "
-                    f"split step would plan, could not count: {said}") in err
+                    f"refactoring would plan, could not count: {said}") in err
             # what git said rides under the message, indented
             assert ("Fix the glob it names.\n  fatal: bad pathspec" in err) \
                 == (answer is refused)
@@ -35352,7 +35310,7 @@ def test_a_dry_run_of_a_plan_with_no_phases_and_nothing_to_split_fails():
         "fatal: bad pathspec\n")
     for answer, problem in (
             ([], "  - no phases, and the refactor check finds nothing for "
-                 "the split step to plan"),
+                 "the refactoring to plan"),
             (refused, "  - no phases, and the refactor check could not "
                       "count: `git ls-files` in /repo refused the globs of "
                       "`paths`.\n    fatal: bad pathspec")):

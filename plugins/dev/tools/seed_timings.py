@@ -6,8 +6,11 @@ Timings it keeps per repo: one per step a work item's session published done
 with its kind and its duration (pilot_progress.py). A slice run before the
 loops published either has its record only in its spec repo's committed
 state files. This command reads them and hands Pilot one timing per finished
-step, as a run on this release would have published it, through Pilot's
-`seed_step_timings` tool (pilot_progress.seed_step_timings).
+step, as the first release that timed its steps would have published it,
+through Pilot's `seed_step_timings` tool (pilot_progress.seed_step_timings).
+Every such run took the tail in its old order, with a completion consult and a
+test phase, and its steps are seeded under those names: their history is no
+estimate of the steps that took their place.
 
     seed_timings.py [<repo-root>] [--dry-run] [--json]
 
@@ -25,8 +28,8 @@ replaces its timing, so a second run changes nothing but what changed.
 What it reads: `slices/completed/*/state.json` (the run, `run`) and
 `plan_state.json` (the plan, `plan`) in the spec repo, each file on its own.
 A file whose `progress` steps already carry a `kind` was published live and
-is skipped; a file that does not read is named on stderr and skipped, and the
-rest go on.
+is skipped, as is every run that took the tail as it is now (`tail`); a file
+that does not read is named on stderr and skipped, and the rest go on.
 
 What a timing is, by the rulings it follows (t24, AIWF-196):
 
@@ -53,7 +56,7 @@ What a timing is, by the rulings it follows (t24, AIWF-196):
   operator. A step whose rows hold no positive duration gives no timing.
 - `ended_at` its last row's `ts`, ISO text with its offset; a `ts` with none
   is UTC.
-- `listed_ahead` as this release lists it (AIWF-196, AIWF-199): true for a
+- `listed_ahead` as that release listed it (AIWF-196, AIWF-199): true for a
   step on the run's seeded list, round 1 of a phase the run began with, the
   first sweep and the first consult, the test, doc and wrap-up steps, the
   fixes step (its launcher lists it pending, D2), the first slice review,
@@ -121,10 +124,11 @@ def read_state(path: Path) -> dict:
 
 
 def published_live(state: dict) -> bool:
-    """Whether the state's steps carry a kind: a run on a release that
-    published them, whose timings Pilot recorded as they went."""
+    """Whether the state's steps carry a kind, or its tail its mark
+    (run_tail.py): a run on a release that published them, whose timings Pilot
+    recorded as they went."""
     steps = state.get("progress")
-    return isinstance(steps, list) and any(
+    return state.get("tail") is not None or isinstance(steps, list) and any(
         isinstance(s, dict) and "kind" in s for s in steps)
 
 

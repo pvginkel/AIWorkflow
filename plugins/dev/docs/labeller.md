@@ -478,8 +478,8 @@ rows below, and each `description` is the line given here. Declared lists:
 | `stage` | Stage | One stage of a slice: its planning, its run, or for an old slice its triage or close-out. |
 | `phase` | Phase | One phase of a slice's plan, from its first round to its merge. |
 | `dispatch` | Dispatch | One dispatch of one role in one round, as the driver recorded it. |
-| `sweep` | Sweep | A loop-tail gate sweep the driver ran. |
-| `gate` | Gate | A gate the driver ran: a phase's gate, or the doc, wrap-up or fixes gate. |
+| `sweep` | Sweep | A full test run the driver made after a slice's phases, in an older run a gate sweep. |
+| `gate` | Gate | A gate the driver ran: a phase's gate, the wrap-up's or Delivery's, or an older run's doc or fixes gate. |
 
 A driver's gate is a kind of its own: the record's Work Unit covers "a driver's gate or sweep".
 
@@ -507,12 +507,12 @@ A driver's gate is a kind of its own: the record's Work Unit covers "a driver's 
 | `timeout` | Timed out | A session that ran past its time limit. |
 | `invalid` | No verdict | A session that wrote no verdict, or one that does not read. |
 | `nothing_ran` | Nothing ran | A gate or sweep in which no command ran a check: neither green nor red. |
-| `complete` | Complete | A completion consult: the plan describes no outstanding work. |
-| `appended` | Appended | A completion consult that appended phases for outstanding work. |
-| `flake` | Flake | A completion consult that took every red as a flake, for the test-fixer. |
-| `fix_round` | Fix round | A review consult that funded another fix round. |
-| `merge` | Merge | A review consult that merged the phase, its findings recorded. |
-| `bail` | Bail | A consult that stopped the slice. |
+| `complete` | Complete | An older completion consult: the plan describes no outstanding work. |
+| `appended` | Appended | An older completion consult that appended phases for outstanding work. |
+| `flake` | Flake | An older completion consult that took every red as a flake, for the test-fixer. |
+| `fix_round` | Fix round | An older review consult that funded another fix round. |
+| `merge` | Merge | An older review consult that merged the phase, its findings recorded. |
+| `bail` | Bail | An older consult that stopped the slice. |
 | `proceed` | Proceed | An older checkpoint consult: the rest of the plan holds. |
 | `amend` | Amend | An older checkpoint consult that changed the rest of the plan. |
 | `another_round` | Another round | An older review consult that granted one more review round. |
@@ -529,7 +529,7 @@ D5, "fold where alike"); § Work Units, `outcome`, folds the others.
 | Code | Name | Description |
 |---|---|---|
 | `rework` | Rework | Work done again: a second round, an appended phase, a consult other than the completion consult. |
-| `consult` | Completion consult | The completion consult, counted apart from rework. |
+| `consult` | Completion consult | An older run's completion consult, counted apart from rework. |
 
 **`unit_measure`** (extra fact: `unit`):
 
@@ -855,9 +855,9 @@ since its conversation is the orchestrator's.
 | phase | `<slice>\|run\|P<id>` | `…\|run\|P1` |
 | dispatch in a phase | `<phase>\|<role>\|<round>` | `…\|run\|P1\|code-writer\|1` |
 | dispatch in a stage | `<stage>\|<role>\|<round>` | `…\|plan\|plan-reviewer\|2`, `…\|run\|test-agent\|1` |
-| sweep | `<slice>\|run\|sweep\|<n>`, `n` the sweep's place among its stage's `sweep` rows, which is `sweeps/r<n>.json`'s `run` | `…\|run\|sweep\|1` |
+| sweep | `<slice>\|run\|sweep\|<n>`, `n` the sweep's place among its stage's `sweep` rows, which is its row's `round` and `sweeps/r<n>.json`'s `run` where no sweep before it stopped the run, since such a one takes a number and leaves no row | `…\|run\|sweep\|1` |
 | a phase's gate | `<phase>\|gate\|<round>` | `…\|run\|P1\|gate\|2` |
-| a stage's gate | `<stage>\|<role>\|<round>`, the role being `doc-gate`, `wrap-up-gate`, `fixes-gate` or `fixes-doc-gate` | `…\|run\|doc-gate\|1` |
+| a stage's gate | `<stage>\|<role>\|<round>`, the role being `wrap-up-gate` or `delivery-gate`, or in an older run `doc-gate`, `fixes-gate` or `fixes-doc-gate` | `…\|run\|delivery-gate\|1` |
 
 - `<role>` and `<round>` are the history row's own. The triple (phase, role, round) repeats in the
   history, as with a question and the round after its ruling, a reattached session, or old rows
@@ -866,6 +866,9 @@ since its conversation is the orchestrator's.
   so a row's key never changes.
 - A row with no round takes its place among its role's rows in that phase or stage.
 - A history row of the role `orchestrator` is no dispatch.
+- *An older run*, here and below, is one whose `state.json` has no `tail` of 2
+  ([runner-state.md](runner-state.md) § Resume and crash recovery). The steps after its phases
+  came in another order, with a completion consult among them.
 - A state file of the older task runner, with a `tasks` key, is read the same way: its `task` and
   `tasks` stand for the phases, and its run stage is done when its top-level `phase` is `done`.
 
@@ -876,16 +879,17 @@ since its conversation is the orchestrator's.
   - a stage: `Plan`, `Run`, `Triage` or `Close out`;
   - a phase: the label of its `P<id>.code` step in `progress`, else `P<id>`;
   - a dispatch: `<role> <round>`;
-  - a sweep: `Gate sweep <n>`;
-  - a gate: `Gate <round>`, `Doc gate <round>`, `Wrap-up gate <round>`, `Fixes gate <round>` or
-    `Fixes doc gate <round>`.
+  - a sweep: `Full test run`, from the second on `Full test run <round>`; in an older run
+    `Gate sweep <n>`;
+  - a gate: `Gate <round>`, `Wrap-up gate <round>` or `Delivery gate <round>`, and in an older run
+    `Doc gate <round>`, `Fixes gate <round>` or `Fixes doc gate <round>`.
 - **`variant`:**
   - a stage: its stage;
-  - a dispatch: the row's `kind` (`first`, `gate-fix`, `review-fix`, `ruling`, `fixes`), or a
-    consult's `site`, where the row has one;
+  - a dispatch: the row's `kind` (`first`, `gate-fix`, `red-fix`, `review-fix`, `ruling`, `fixes`),
+    or a consult's `site`, where the row has one;
   - a gate: its row's role.
 - **`role`:** a dispatch's, from its row. A gate has none.
-- **`round`:** a dispatch's or a gate's, from its row; a sweep's `n`.
+- **`round`:** a dispatch's, a gate's or a sweep's, from its row; an older run's sweep's `n`.
 - **`card`:** a slice's, `slice.json`'s `card`, as given (AIWF-157).
 - **`started_at` and `ended_at`:**
   - a dispatch, a gate or a sweep: its row's start and `ts`, or `in_flight.started_at` and none
@@ -914,22 +918,31 @@ since its conversation is the orchestrator's.
   a value of its own (t17-labeller-2.md D5; § The vocabularies).
 
 - **`rework_kind`**, on dispatches:
-  - The run's completion consults take `consult`. These are the consult rows whose `site` is
+  - An older run's completion consults take `consult`. These are the consult rows whose `site` is
     `completion`, and on a row with no `site`, the first consult row of the run with no phase.
   - Every other consult, every dispatch of an appended phase, and every dispatch of round 2 or
     later that is not the continuation of a `question` or `blocked` row of its role and phase take
-    `rework`.
+    `rework`. The continuation is the next row of that phase, or of the stage where there is no
+    phase. Before a test agent's round, in a run that is no older one, what Delivery did since the
+    last of them is passed over: its gate, the full test run it makes for origin's commits, and
+    the test-fixers on either.
   - The plan stage's dispatches take none.
 - **`occasioned_by`**, on a dispatch, points at the unit whose outcome made it necessary:
   - a code-writer round of kind `review-fix`, or on a row with no `kind` one that follows an
     `issues` review in its phase: that review — or, for a fix phase the slice review appended
     (0.10.145), the last slice review, a code-reviewer row with no phase;
-  - kind `ruling`, or a writer's row that follows its own `question` row, whatever its kind: that
-    question's dispatch;
+  - kind `ruling`, or a writer's or the test agent's row that is the continuation of its own
+    `question` row, whatever its kind: that question's dispatch;
   - a code-writer round of kind `gate-fix`, or on a row with no `kind` one that follows a red gate
     or a test-fixer in its phase: the red gate before it;
-  - a test-fixer in a phase: the red gate before it; one with no phase, on a sweep flake: the
-    sweep before it;
+  - a code-writer round of kind `red-fix`: the run that `state.json`'s `red_phases` names for its
+    phase. That is the sweep whose row has that number as its `round`; for Delivery's gate, the
+    last red run of it before the round; and for a build none, since a build has no unit;
+  - a test-fixer in a phase: the red gate before it; one with no phase: the sweep before it, but
+    where its record in `base_dispatches` has a `delivery`, the last red run of Delivery's gate
+    before it, and for a build none;
+  - a doc-writer round of a later run of the doc phase: the last phase that `doc_phase` says the
+    run was handed;
   - a consult with a phase: the review before it;
   - a plan-writer round after the first: the plan-reviewer round before it.
 - **Measures** (`unit_measure`):
@@ -1021,8 +1034,8 @@ kc's own per-component lines) with fixtures, one for each runner.
 tests from its own gate log as the gate ends, with the reader above
 (`labeller_tools.kc_test_counts`), and keeps it as `test_counts` (t17-labeller-2.md D7;
 [runner-state.md](runner-state.md)). A Test Run is one per count kept: on a `verb: test` result of a
-sweep (`sweeps/r<n>.json`'s `results`), run by the sweep's unit; on a `projects` entry of a phase
-gate's record (`gates/P<id>_gate_<n>.json`), and on a doc, wrap-up or fixes gate's record
+sweep (`sweeps/r<round>.json`'s `results`), run by the sweep's unit; on a `projects` entry of a phase
+gate's record (`gates/P<id>_gate_<n>.json`), and on a stage's gate's record
 (`gates/<role>_<n>.json`), run by the gate's unit. It takes these fields:
 
 - `suite` is `<repo>/<component>/test`, the count's own. The repo is the count's `repo`, else the
@@ -1033,10 +1046,12 @@ gate's record (`gates/P<id>_gate_<n>.json`), and on a doc, wrap-up or fixes gate
   summaries' count.
 - `started_at` and `ended_at` come from the record. A sweep's result ended at the sweep's
   `ran_at` and started its `duration_s` before.
-- No Test Run comes of `nothing_ran`, of a sweep result marked `reused`, of a gate's
-  `spec_check`, `migration_check`, `waived` or `covered` entries, or of a record with no count:
-  the gates and sweeps kept from 0.10.80 to 0.10.83, before the driver counted them. Old slices have
-  no gate or sweep records at all (runner-state.md, "not the gate and sweep records").
+- No Test Run comes of `nothing_ran`, of a sweep result marked `reused`, of one that a sweep made
+  again in some repos alone (`since`) kept from an earlier sweep, whose folder its `log` lies in,
+  of a gate's `spec_check`, `migration_check`, `waived` or `covered` entries, or of a record
+  with no count: the gates and sweeps kept from 0.10.80 to 0.10.83, before the driver counted
+  them. Old slices have no gate or sweep records at all (runner-state.md, "not the gate and sweep
+  records").
 
 **CI Builds** come from the wait (F152.10; AIWF-195). A Tool Call of the class `ci_wait` is read
 like this:

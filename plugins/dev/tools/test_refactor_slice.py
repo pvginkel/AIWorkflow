@@ -132,7 +132,7 @@ SLICE_MD = """# Refactor: files over 20 lines
 
 Fix what the refactor check finds over the bars of `.aiworkflowrc`'s `[refactor]` table, which preflight refuses planning on while it finds anything. Behaviour does not change.
 
-This is an ad hoc refactoring run, `/dev:refactor`, with no plan loop: its plan has no phases, and the run's split step appends one per Target from its own count when the run starts.
+This is an ad hoc refactoring run, `/dev:refactor`, with no plan loop: its plan has no phases, and the run's refactoring appends one per Target from its own count when the run starts.
 
 ## Requirements
 
@@ -166,7 +166,7 @@ The run counts again when it starts, and its phases fix what that count finds.
 
 PLAN_MD = """# Slice 005 — Refactor: files over 20 lines
 
-The plan of an ad hoc refactoring run, `/dev:refactor`. It has no phases of its own: the run's split step counts when the run starts, appends one phase per Target with its kind's brief, and counts again once they have merged.
+The plan of an ad hoc refactoring run, `/dev:refactor`. It has no phases of its own: the run's refactoring counts when the run starts, appends one phase per Target with its kind's brief, and counts again once they have merged.
 
 ## Requirements / rulings
 

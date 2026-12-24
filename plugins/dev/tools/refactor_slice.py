@@ -5,7 +5,7 @@
 the refactor check finds more over the bars of `.aiworkflowrc`'s
 `[refactor]` table than a plain commit fixes. Its slice has no plan loop: this
 tool writes it in the project's spec repo, from the check's findings, and the
-run loop runs it. Its `plan.md` has no phases, because the run's split step
+run loop runs it. Its `plan.md` has no phases, because the run's refactoring
 counts when the run starts and appends one split phase per Target. The words
 are the same for every such run; nothing here counts lines or knows a kind of
 finding, and every kind-specific word comes from `refactor_check`
@@ -156,7 +156,7 @@ def slice_text(findings: list[refactor_check.Finding],
 
 Fix what the refactor check finds over the bars of `.aiworkflowrc`'s `[refactor]` table, which preflight refuses planning on while it finds anything. Behaviour does not change.
 
-This is an ad hoc refactoring run, `/dev:refactor`, with no plan loop: its plan has no phases, and the run's split step appends one per Target from its own count when the run starts.
+This is an ad hoc refactoring run, `/dev:refactor`, with no plan loop: its plan has no phases, and the run's refactoring appends one per Target from its own count when the run starts.
 
 ## Requirements
 
@@ -180,7 +180,7 @@ The run counts again when it starts, and its phases fix what that count finds.
 def plan_text(number: str, findings: list[refactor_check.Finding]) -> str:
     return f"""# Slice {number} — {title(findings)}
 
-The plan of an ad hoc refactoring run, `/dev:refactor`. It has no phases of its own: the run's split step counts when the run starts, appends one phase per Target with its kind's brief, and counts again once they have merged.
+The plan of an ad hoc refactoring run, `/dev:refactor`. It has no phases of its own: the run's refactoring counts when the run starts, appends one phase per Target with its kind's brief, and counts again once they have merged.
 
 ## Requirements / rulings
 

@@ -36,7 +36,7 @@ RUN = [
     step("P3.review", "P3 · review"),
     step("P3.code-2", "P3 · code 2", why="The gate went red: app test"),
     step("P3.review-2", "P3 · review 2", state="active"),
-    step("sweep", "Gate sweep", state="pending"),
+    step("sweep", "Full test run", state="pending"),
 ]
 
 
@@ -53,9 +53,9 @@ def test_an_entry_is_placed_by_the_step_it_ran_under():
         assert placed(debrief.make_entry([], RUN, code, "Code writer",
                                          60)) == want
     # a step of no phase is its kind's section, its round off its code
-    for code, section in (("sweep-2", "Completion check"),
-                          ("consult-3", "Completion check"),
-                          ("test", "Test phase"), ("docs", "Doc phase"),
+    for code, section in (("sweep-2", "Full test run"),
+                          ("delivery-2", "Delivery"),
+                          ("acceptance", "Acceptance"), ("docs", "Doc phase"),
                           ("wrap-up", "Wrap-up"), ("write-2", "The plan"),
                           ("review", "The plan")):
         entry = debrief.make_entry([], [], code, "Someone", 1)
@@ -84,13 +84,13 @@ def test_the_why_goes_on_the_first_entry_of_the_step_that_carries_it():
 
 
 def test_an_entry_carries_words_or_a_result_or_neither():
-    words = debrief.make_entry([], [], "test", "Test agent", 5, words="Ok.")
+    words = debrief.make_entry([], [], "acceptance", "Test agent", 5, words="Ok.")
     assert words["words"] == "Ok." and "passed" not in words
     for passed in (True, False):
-        swept = debrief.make_entry([], [], "sweep", "Gate sweep", 5,
+        swept = debrief.make_entry([], [], "sweep", "Full test run", 5,
                                    passed=passed)
         assert swept["passed"] is passed and "words" not in swept
-    none = debrief.make_entry([], [], "sweep", "Gate sweep", 5)
+    none = debrief.make_entry([], [], "sweep", "Full test run", 5)
     assert "words" not in none and "passed" not in none
     assert none["duration"] == 5 and isinstance(none["duration"], int)
 
@@ -108,11 +108,9 @@ def test_the_step_is_the_active_one_or_the_roles_own_where_none_is():
     for role, round_, phase, code in (
             ("code-writer", 2, "4", "P4.code-2"),
             ("code-reviewer", 1, "4", "P4.review"),
-            ("consult", 3, "4", "P4.review-3"),
-            ("consult", 2, None, "consult-2"),
-            ("test-fixer", 1, None, "consult"),
+            ("test-fixer", 1, None, "sweep"),
             ("sweep", 2, None, "sweep-2"),
-            ("test-agent", 1, None, "test"),
+            ("test-agent", 1, None, "acceptance"),
             ("doc-writer", 1, None, "docs"),
             ("wrap-up", 1, None, "wrap-up"),
             ("plan-writer", 2, None, "write-2"),
@@ -123,9 +121,7 @@ def test_the_step_is_the_active_one_or_the_roles_own_where_none_is():
 
 def test_a_role_is_named_as_the_full_debrief_shows_it():
     assert debrief.role_name("code-writer") == "Code writer"
-    assert debrief.role_name("consult", "3") == "Review consult"
-    assert debrief.role_name("consult") == "Completion consult"
-    assert debrief.role_name("sweep") == "Gate sweep"
+    assert debrief.role_name("sweep") == "Full test run"
     assert debrief.role_name("plan-reviewer") == "Plan reviewer"
 
 
@@ -139,16 +135,19 @@ def test_record_appends_each_dispatch_in_order_and_keeps_the_rest():
         data["debrief"] = "The stage session's own."
         path.write_text(json.dumps(data))
         steps = [dict(s, state="done") for s in RUN[:4]] + [
-            step("sweep", "Gate sweep", state="active")]
+            step("sweep", "Full test run", state="active")]
         debrief.record(path, steps, "sweep", 1, 9, passed=False)
-        debrief.record(path, steps, "consult", 1, 40, verdict=None)
+        debrief.record(path, steps, "test-fixer", 1, 40, verdict=None)
         data = json.loads(path.read_text())
         assert data["debrief"] == "The stage session's own."
         assert [(e["role"], e.get("words"), e.get("passed"))
                 for e in data["entries"]] == [
             ("Code reviewer", "Clean.", None),
-            ("Gate sweep", None, False),
-            ("Completion consult", None, None)]
+            ("Full test run", None, False),
+            ("Test fixer", None, None)]
+        # under the step it ran in, the full run's
+        assert [e["section"] for e in data["entries"]][1:] == [
+            "Full test run"] * 2
         assert debrief.read(path) == data["entries"]
         assert not (Path(tmp) / (debrief.RUN_FILE + ".tmp")).exists()
 
@@ -219,7 +218,7 @@ def test_a_preparer_that_gave_no_words_has_an_entry_without_them():
 
 STAGE_ASK = ("The loop has ended. Below are the debriefs of every agent it "
              "dispatched, in order, and the loop's own figures: phases, "
-             "rounds, consults, durations. Read them against the run as "
+             "rounds, durations. Read them against the run as "
              "you watched it, then give, in your own words, how you feel the "
              "loop went. What to dwell on is yours, and so is saying that "
              "nothing is worth saying.")
@@ -262,16 +261,17 @@ def test_the_stage_session_is_asked_in_the_operators_words():
     assert debrief.STAGE_PROMPT == STAGE_ASK
 
 
-def test_the_runs_figures_are_its_phases_rounds_consults_and_durations():
+def test_a_runs_figures_are_its_phases_its_steps_and_their_durations():
+    """An older plugin's run, whose consults and doc gate are told too."""
     assert debrief.run_figures(RUN_STATE) == [
         "Phases: 2, 1 appended during the run: P1a",
         "P1 · First: 2 code rounds, 2 review rounds, 41m",
         "P1a · Fix: 1 code round, 1 review round, 6m",
         "Consults: 2, 1 at a review and 1 at the completion check",
-        "Completion check: 2 gate sweeps (red, green), 1 test-fixer round, 38m",
-        "Test phase: 1 round, 25m",
-        "Doc phase: 40m, its gate 10m",
+        "Full test run: 2 runs (red, green), 1 test-fixer round, 35m",
         "Wrap-up: 15m, its gates 0s",
+        "Doc phase: 1 run, 40m, its gate 10m",
+        "Acceptance: 1 round, 25m",
         "The run: 2h55m in its agents and gates, 4h30m from its start to its "
         "end",
         "Stops: 1 stop for the operator or a fix, 0 halts at Pilot's halt file"]
@@ -298,14 +298,59 @@ def test_a_runs_slice_review_is_a_figure_of_its_own():
             row("sweep", outcome="green", duration_s=60),
             row("code-reviewer", outcome="issues", duration_s=600),
             row("code-writer", "2", duration_s=300),
-            row("code-reviewer", None, 2, outcome="signoff", duration_s=240),
-            row("consult", duration_s=120)]}
+            row("code-reviewer", None, 2, outcome="signoff", duration_s=240)]}
     assert debrief.run_figures(state)[:5] == [
         "Phases: 2, 1 appended during the run: P2",
         "P1 · First: 1 code round, 20m",
         "P2 · Resolve slice review 1's findings in app: 1 code round, 5m",
         "Slice review: 2 reviews (issues, signoff), 1 fix phase, 14m",
-        "Consults: 1 at the completion check"]
+        "Full test run: 1 run (green), 0 test-fixer rounds, 1m"]
+
+
+def test_a_runs_deliveries_are_told_by_their_ends_their_pushes_and_their_time():
+    """A push whose rollout failed has a row again in each later round, so
+    pushes go by the commit; the fixes pass's rounds are no part of the run;
+    and a test-fixer is Delivery's or the full run's, by its record."""
+    def push(repo, commit, outcome="delivered", pushed=True):
+        return {"repo": repo, "commit": commit, "outcome": outcome,
+                "pushed": pushed}
+    state = {
+        "known_phases": ["1"], "test_rounds": 2,
+        "base_dispatches": [
+            {"role": "test-fixer", "round": 1},
+            {"role": "test-fixer", "round": 2, "delivery": "r1 gate"},
+            {"role": "test-agent", "round": 2}],
+        "delivery": {"rounds": [
+            {"round": 1, "outcome": "back", "pushes": []},
+            {"round": 2, "outcome": "rollout_failed",
+             "pushes": [push("App", "a1", "rollout_failed"),
+                        push("Dep", "d0", "not_pushed", False)]},
+            {"round": 3, "outcome": "delivered",
+             "pushes": [push("Dep", "d1"), push("App", "a1")]},
+            {"round": 4, "outcome": "delivered", "pass": "fixes",
+             "pushes": [push("App", "a2")]}]},
+        "progress": [step("sweep", "Full test run"),
+                     {**step("delivery", "Delivery"), "duration": 600},
+                     {**step("delivery-2", "Delivery 2"), "duration": 1800},
+                     {**step("delivery-3", "Delivery 3"), "duration": 1200}],
+        "history": [row("sweep", outcome="red", duration_s=600),
+                    row("test-fixer", duration_s=300),
+                    row("test-fixer", round_=2, duration_s=240),
+                    row("delivery-gate", outcome="green", duration_s=60),
+                    row("test-agent", duration_s=600),
+                    row("test-agent", round_=2, duration_s=300)]}
+    lines = debrief.run_figures(state)
+    assert lines[1:6] == [
+        "P1: 0 code rounds, 0s",
+        "Full test run: 1 run (red), 1 test-fixer round, 15m",
+        "Wrap-up: 0s, its gates 0s", "Doc phase: 0 runs, 0s",
+        "Delivery: 3 rounds (back to the code, a rollout failed, delivered), "
+        "2 pushes followed, 1 test-fixer round, 1h00m"]
+    assert lines[6] == "Acceptance: 2 rounds, 15m"
+    # a stop inside a round leaves it open, and only an older run has a consult
+    state["delivery"]["rounds"][2]["outcome"] = None
+    assert "a rollout failed, not over" in debrief.run_figures(state)[5]
+    assert not any("onsult" in line for line in lines)
 
 
 def test_a_runs_split_phases_are_a_figure_of_their_own():
@@ -325,13 +370,13 @@ def test_a_runs_split_phases_are_a_figure_of_their_own():
         "Phases: 2",
         "P1 · First: 1 code round, 20m",
         "P2 · Split the files over 1,000 lines in app: 1 code round, 5m",
-        "Split step: P2 appended by the driver, 1 finding left for the operator "
+        "Refactoring: P2 appended by the driver, 1 finding left for the operator "
         "to rule on"]
     counting = dict(state, refactor={"phases": {"2": {}}, "left": None})
     assert debrief.run_figures(counting)[3] == \
-        "Split step: P2 appended by the driver"
+        "Refactoring: P2 appended by the driver"
     for none in ({"phases": {}, "left": None}, None):
-        assert not any(line.startswith("Split step")
+        assert not any(line.startswith("Refactoring")
                        for line in debrief.run_figures(dict(state,
                                                             refactor=none)))
 
@@ -358,9 +403,9 @@ def entries_file(tmp, name=debrief.RUN_FILE, **extra):
         {"section": "P1 · First", "round": 2, "role": "Code writer",
          "duration": 600, "why": "The reviewer found a gap",
          "step": "P1.code-2"},
-        {"section": "Completion check", "round": 1, "role": "Gate sweep",
+        {"section": "Full test run", "round": 1, "role": "Full test run",
          "duration": 600, "passed": False, "step": "sweep"},
-        {"section": "Completion check", "round": 2, "role": "Gate sweep",
+        {"section": "Full test run", "round": 2, "role": "Full test run",
          "duration": 30, "step": "sweep-2"}], **extra}))
     return path
 
@@ -377,8 +422,8 @@ def test_the_input_is_the_ask_every_debrief_in_order_and_the_figures():
             "   Smooth.", "", "   One snag.",
             "2. P1 · First · round 2 · Code writer · 10m · no debrief",
             "   Why: The reviewer found a gap",
-            "3. Completion check · round 1 · Gate sweep · 10m · failed",
-            "4. Completion check · round 2 · Gate sweep · 30s · nothing ran",
+            "3. Full test run · round 1 · Full test run · 10m · failed",
+            "4. Full test run · round 2 · Full test run · 30s · nothing ran",
             ""]
         assert figures.splitlines() == [
             f"- {line}" for line in debrief.run_figures(RUN_STATE)]
@@ -389,9 +434,9 @@ def test_the_file_goes_to_pilot_held_to_its_limits_and_without_its_steps():
     data = {"debrief": "  " + "y" * 17000 + "\n", "entries": [
         {"section": "s" * 130, "round": 2, "role": "r" * 70,
          "duration": 540, "words": long, "why": "w " * 100, "step": "P1.code-2"},
-        {"section": "Completion check", "round": 1, "role": "Gate sweep",
+        {"section": "Full test run", "round": 1, "role": "Full test run",
          "duration": 600, "passed": True, "step": "sweep"},
-        {"section": "Completion check", "round": 2, "role": "Gate sweep",
+        {"section": "Full test run", "round": 2, "role": "Full test run",
          "duration": 30, "step": "sweep-2"},
         *({"section": "Wrap-up", "round": 1, "role": "Wrap-up",
            "duration": i, "step": "wrap-up"} for i in range(600))]}
@@ -404,8 +449,8 @@ def test_the_file_goes_to_pilot_held_to_its_limits_and_without_its_steps():
                           "why"}
     assert (len(first["section"]), len(first["role"]), len(first["words"]),
             len(first["why"])) == (120, 64, 4000, 120)
-    assert entries[1] == {"section": "Completion check", "round": 1,
-                          "role": "Gate sweep", "duration": 600,
+    assert entries[1] == {"section": "Full test run", "round": 1,
+                          "role": "Full test run", "duration": 600,
                           "passed": True}
     assert "passed" not in entries[2] and "words" not in entries[2]
     assert all(type(e["round"]) is int and type(e["duration"]) is int

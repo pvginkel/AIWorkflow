@@ -26,7 +26,9 @@ if str(TOOLS) not in sys.path:
 
 import close_out  # noqa: E402
 import delivery  # noqa: E402
+import pilot_progress  # noqa: E402
 import red_run  # noqa: E402
+import run_tail  # noqa: E402
 import test_run_loop as t  # noqa: E402
 from loop_errors import Bailout, Halted  # noqa: E402
 from test_run_loop import V, patched, sh  # noqa: E402
@@ -141,7 +143,7 @@ class Door:
         self.r = self.loop(script, loop=loop, **kw)
         self.r.state = {
             "slice": slice_dir.name, "history": [], "sweep_runs": 1,
-            "run_phase": "docs", "generation": 0, "test_rounds": 0,
+            "run_phase": "docs", "tail": 2, "generation": 0, "test_rounds": 0,
             "in_flight": None, "bailouts": [], "known_phases": ["1"],
             "rulings_reported": [], "appended_phases": [],
             "bases": {str(self.app): "main", str(self.deploy): "main"},
@@ -3359,7 +3361,7 @@ def test_a_run_stopped_with_one_repo_out_goes_on_at_the_next():
     for how, exits in (("killed", 130), ("halted", 7)):
         with door() as d, t.halt_file(d.app.parent) as halt:
             d.r.state.update(
-                run_phase="delivery", wrap_up=t.NO_WRAP_UP, review={
+                run_phase="delivery", tail=2, wrap_up=t.NO_WRAP_UP, review={
                     "runs": 1, "cycle": 1, "round": 0, "reviewed": ["1"],
                     "fix_phases": {}, "unfunded": [], "question": None})
             d.r.state["phases"]["1"]["executor_rounds"] = 1
@@ -3815,6 +3817,131 @@ def test_a_red_build_after_the_phase_that_fixes_it_is_not_swept_again():
         [writer] = [p for role, p in r.prompts if role == "code-writer"][1:]
         assert "for a red of Delivery r1's build of repo at" in t.flat(writer)
         assert "gates, pushes and builds the slice again" in t.flat(writer)
+
+
+# -- its step in Pilot's list ---------------------------------------------------
+
+def listed(d):
+    """The run's list for Pilot as it stands before Delivery."""
+    d.r.state["progress"] = pilot_progress.phase_steps(
+        "1", "First phase", True) + [
+        pilot_progress.finish_step([s], s["code"])[0]
+        if s["code"] not in ("delivery", "acceptance") else s
+        for s in run_tail.closing_steps(True)]
+    d.r._save_state()
+    return d
+
+
+def shown(d, *names):
+    """The steps of Delivery's list from `delivery` on: code, state, why, and
+    whether its clock stands still."""
+    steps = t.load_state(d.slice_dir)["progress"]
+    return [(s["code"], s["state"], s.get("why"), "paused" in s)
+            for s in steps if pilot_progress.split_code(s["code"])[1]
+            in (names or ("delivery", "acceptance"))]
+
+
+def test_a_round_is_a_step_and_says_what_it_follows():
+    with door() as d:
+        listed(d)
+        d.r.commands[FOLLOW] = [lambda *_: d.steps.append(shown(d)) or 0,
+                                2, 0, 0, 0]
+        d.steps = []
+        assert d.deliver() is False
+        assert d.steps == [[("delivery", "active", None, False),
+                            ("acceptance", "pending", None, False)]]
+        # Deploy's rollout failed: a round after it is one more step
+        assert d.rounds[-1]["outcome"] == "rollout_failed"
+        delivery.tested(d.r)
+        t.local_commit(d.app, "src/late.py")
+        assert d.deliver() is False
+        # and one behind a phase, which it names
+        delivery.tested(d.r)
+        d.r.state["phases"]["2"] = {"status": "merged", "target": t.PROJECT}
+        t.local_commit(d.app, "src/fix.py")
+        assert d.deliver() is False
+        delivery.tested(d.r)
+        t.local_commit(d.app, "src/behind.py")
+        assert delivery.owes(d.r) and d.deliver() is False
+        # over a stop at acceptance nothing was left to push
+        assert d.deliver() is False
+        assert shown(d, "delivery") == [
+            ("delivery", "done", None, False),
+            ("delivery-2", "done",
+             "Goes over it again: the last rollout failed", False),
+            ("delivery-3", "done", "Follows P2", False),
+            ("delivery-4", "done", "Commits came in behind the last one",
+             False),
+            ("delivery-5", "done",
+             "Goes over it again: the run stopped after the last one", False)]
+        steps = t.load_state(d.slice_dir)["progress"]
+        assert [s["label"] for s in steps][-6:] == [
+            "Delivery", "Delivery 2", "Delivery 3", "Delivery 4",
+            "Delivery 5", "Acceptance"]
+        assert {s["kind"] for s in steps[-6:-1]} == {"delivery"}
+
+
+def test_a_round_behind_a_red_build_says_so():
+    with door(ahead=("App",)) as d:
+        listed(d)
+        d.r.commands[FOLLOW] = [lists_red()]
+        d.r.script = [fixer("issues", "in_slice", target="app")]
+        assert d.deliver() is True
+        assert shown(d, "delivery") == [("delivery", "done", None, False)]
+        d.merges("2", d.app)
+        assert d.deliver() is False
+        assert shown(d, "delivery")[-1] == (
+            "delivery-2", "done",
+            "Follows P2: the build's red has a phase", False)
+
+
+def test_the_full_run_for_origins_commits_has_the_clock_while_it_runs():
+    """Its own step inside Delivery's, whose clock stands still meanwhile and
+    goes on after it."""
+    with door(ahead=("App",)) as d:
+        listed(d)
+        t.pushed(d.app_far, "src/theirs.py", "x = 1\n")
+        seen, run = [], d.r._run_sweep_cmd
+
+        def sweeps(*args, **kw):
+            seen.append(shown(d, "sweep", "delivery"))
+            return run(*args, **kw)
+        d.r._run_sweep_cmd = sweeps
+        after = []
+        d.r.commands[FOLLOW] = [lambda *_: after.append(shown(d)[0]) or 0]
+        assert d.deliver() is False and d.out(d.app)
+        assert seen[0] == [("sweep", "done", None, False),
+                           ("delivery", "active", None, True),
+                           ("sweep-2", "active", seen[0][2][2], False)]
+        assert "Origin was taken in App" in seen[0][2][2]
+        assert after == [("delivery", "active", None, False)]
+        assert shown(d, "sweep", "delivery")[1:] == [
+            ("delivery", "done", None, False),
+            ("sweep-2", "done", seen[0][2][2], False)]
+
+
+def test_a_stop_leaves_the_rounds_step_and_the_resume_takes_it_up():
+    """At Pilot's halt in a follow, and in the full run made for origin's
+    commits, with the round's clock standing still."""
+    for inside in ("follow", "full run"):
+        with door(ahead=("App",)) as d:
+            listed(d)
+
+            def halts(*_, **kw):
+                raise Halted("the test stops it")
+            if inside == "follow":
+                d.r.commands[FOLLOW] = [halts]
+            else:
+                t.pushed(d.app_far, "src/theirs.py", "x = 1\n")
+                d.r._run_sweep_cmd = halts
+            with contextlib.suppress(Halted):
+                d.deliver()
+            assert shown(d, "delivery") == [
+                ("delivery", "active", None, inside == "full run")], inside
+            d.again()
+            assert d.deliver() is False and d.out(d.app)
+            assert shown(d, "delivery") == [
+                ("delivery", "done", None, False)], inside
 
 
 def test_no_text_of_a_run_is_read_as_a_full_test_run():

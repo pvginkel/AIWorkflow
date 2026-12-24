@@ -207,7 +207,7 @@ def met(loop) -> str:
                 how=_met(entry) + f": {how.rstrip('.')}.",
                 check=f" Its check: {shown}." if shown else ""))
     except Exception as e:
-        loop.log("the preconditions of the test phase were not read again "
+        loop.log("the preconditions of acceptance were not read again "
                  f"({getattr(e, 'details', None) or e})")
         return ""
     return TEST_MET_BLOCK.format(rows="\n".join(rows)) if rows else ""
@@ -242,7 +242,7 @@ def strike_met(loop) -> None:
             loop.log(f"[hold] {entry['id']} struck: it was met, and "
                      "acceptance ran on it")
     except Exception as e:
-        loop.log(f"the preconditions the test phase ran on were not struck ({e})")
+        loop.log(f"the preconditions acceptance ran on were not struck ({e})")
 
 
 # -- the hold ------------------------------------------------------------------
@@ -335,10 +335,9 @@ def _first(why: dict) -> str:
 def _marked(entry: dict, reasons: list[str]) -> str:
     """The reasons an entry is owed as a clause: what it is marked, its area,
     or the criteria it says are worded wrong. An action names one only as
-    what waits for it. The test phase goes by its name for the operator, which
-    fits a project that runs none too."""
+    what waits for it."""
     said = [r if r.startswith("its ") else
-            f"it is marked {r.replace('the test phase', 'acceptance')}"
+            f"it is marked {r}"
             for r in reasons if r.startswith(("its ", "due "))]
     if said:
         return _join(said)

@@ -832,9 +832,9 @@ def load(root: Path) -> ProjectConfig:
                 and not any(e.follow for e in delivery):
             raise ConfigError(
                 f"`[delivery]` in {path} names a `push` and no `follow`, in a "
-                f"project that runs a test phase. With no `follow` that "
-                f"phase's session makes the pushes, by its procedure doc, and "
-                f"the `push` command never runs. Add a `follow`, or delete "
+                f"project that runs a test phase. With no `follow` the "
+                f"acceptance session makes the pushes, by its procedure doc, "
+                f"and the `push` command never runs. Add a `follow`, or delete "
                 f"`push`.")
 
     return ProjectConfig(

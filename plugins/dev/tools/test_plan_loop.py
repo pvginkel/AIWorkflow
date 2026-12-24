@@ -1307,7 +1307,7 @@ def test_a_criterion_that_words_no_act_is_headed_by_what_it_is_owed_after():
             "    Consequence: until you push it, nothing CodeRepo deploys "
             "carries the slice.\n"
             "A2 — Settle V05 after the operator's DNS cutover\n"
-            "    Consequence: V05 stays unproven until then; the test phase "
+            "    Consequence: V05 stays unproven until then; acceptance "
             "does not settle it.\n"
             f"A3 — Settle V07 after {long_wait}\n"), view
         close_out.render_report(slice_dir)   # the run's render, which shows it
@@ -1361,8 +1361,8 @@ def test_criteria_that_share_an_act_get_one_action_in_the_writers_words():
         assert loop.nudges == []
         assert outstanding(slice_dir) == (
             f"## action\nA1 — {PHONE_ACT}\n"
-            "    Consequence: V01, V03, V04 stay unproven until then; the test "
-            "phase does not settle them.\n")
+            "    Consequence: V01, V03, V04 stay unproven until then; "
+            "acceptance does not settle them.\n")
         (entry,) = json.loads((slice_dir / "close-out.json").read_text())["entries"]
         assert entry["settles"] == ["V01", "V03", "V04"]
         assert "\n".join(entry["body"]) == (
@@ -1519,7 +1519,7 @@ def test_actions_seeded_before_the_field_are_joined_not_doubled():
         for vid in ("V05", "V06", "V07"):
             close_out.append_entry(
                 slice_dir, "action", f"Settle {vid} after the DNS cutover", f"{vid} — d",
-                consequence=f"{vid} stays unproven until then; the test phase does not "
+                consequence=f"{vid} stays unproven until then; acceptance does not "
                             "settle it.",
                 provenance="read — `verification.json`'s `owed_after`, seeded by the "
                            "plan loop",

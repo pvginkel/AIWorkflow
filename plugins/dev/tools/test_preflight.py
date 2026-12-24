@@ -1688,7 +1688,7 @@ def test_under_plan_anything_more_than_two_functions_is_the_refactoring_runs():
 
 
 def test_under_run_files_over_the_limit_are_one_warning_line_with_the_count():
-    """A planned slice runs as planned, and the run's own split step splits
+    """A planned slice runs as planned, and the run's own refactoring splits
     what is over the limit: one line, the count and the limit, and a pass."""
     with counting([*FINDINGS, a_finding("frontend/page.tsx", 1001)]):
         failure, said = refactor(planning=False)
@@ -1696,7 +1696,7 @@ def test_under_run_files_over_the_limit_are_one_warning_line_with_the_count():
     assert said.count("\n") == 1 and said.startswith("warning: ")
     assert "files over 1,000 lines: 3" in said
     assert "the run goes on as planned" in said
-    assert said.rstrip().endswith("its split step fixes them before it ends")
+    assert said.rstrip().endswith("its refactoring fixes them before it ends")
 
 
 def test_a_refactor_check_that_cannot_count_fails_plan_and_run():

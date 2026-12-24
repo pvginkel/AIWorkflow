@@ -252,6 +252,7 @@ import project_config  # noqa: E402
 import put_aside  # noqa: E402
 import red_run  # noqa: E402
 import refactor_check  # noqa: E402
+import run_tail  # noqa: E402
 import take_back  # noqa: E402
 from close_out import (  # noqa: E402
     ReportError,
@@ -3894,12 +3895,12 @@ def sweep_measurement(cmd: str, row: dict) -> str:
     if tests or runs:
         n = len(tests or [t for t in runs if t["runs"] != "new"])
         said = (f"`{cmd}` went red in the "
-                + ("build " if "build" in row else "sweep ")) + (
+                + ("build " if "build" in row else "full test run ")) + (
             f"on {n} {'test' if n == 1 else 'tests'}" if n
             else "and listed none")
     else:
-        said = (f"`{cmd}` went red in the sweep, and again when the driver ran "
-                "it whole on the same tree")
+        said = (f"`{cmd}` went red in the full test run, and again when the "
+                "driver ran it whole on the same tree")
     if tests:
         said += (", which the driver ran again alone on the same tree"
                  + (f" and on {base['sha'][:12]}, the commit before the slice"
@@ -5348,6 +5349,8 @@ FIXES_STEP = pilot_progress.step_code("fixes")
 # Why a step's clock stands paused through the session-limit sleep
 # (`_wait_out_session_limit`), which a resume lifts as well.
 USAGE_HALT = "usage halt"
+# And while a step that runs inside it has the clock (`_step_aside`).
+STEP_ASIDE = "step aside"
 FIXES_LABEL = "Fixes"
 # The value of a stage session's `progress` call (this loop's `--close-out`,
 # plan_loop's `--ground`) that lists its step and starts it in one call: two
@@ -6040,7 +6043,8 @@ ACTION_WHY = "Follows what was pasted back on the action the run stopped on"
 
 # The track a stop with no phase leaves its why for, by the stage it stopped
 # in: the slice review, the full test run or the test phase.
-BAIL_TRACKS = {"review": "review", "sweep": "check", "acceptance": "test"}
+BAIL_TRACKS = {"review": "review", "sweep": "check",
+               "acceptance": "acceptance"}
 
 
 def review_why(verdict: dict, funded: Sequence[str] = ()) -> str:
@@ -7535,7 +7539,7 @@ class RunLoop:
                 "the ruling.")
         else:
             headline = f"prd authorized by ruling: {ruling.target}"
-            consequence = ("the test phase was told that running "
+            consequence = ("the acceptance session was told that running "
                            f"{ruling.target}'s promotion pipeline is its own; "
                            "what it did there is in its verdict and "
                            "verification.json.")
@@ -7998,9 +8002,31 @@ class RunLoop:
         """The plan's unfinished phases, as a why names them: `P9, P10`."""
         return ", ".join(f"P{p.id}" for p in self._load_plan() if not p.done)
 
-    def _progress_done(self) -> None:
+    def _progress_done(self, code: str | None = None) -> None:
+        """The active step done, or step `code` alone, where another stands
+        paused meanwhile (`_step_aside`)."""
         at = _now_iso()
-        self._progress(lambda steps: pilot_progress.finish_active(steps, at))
+        self._progress(lambda steps: (
+            pilot_progress.finish_active(steps, at) if code is None
+            else pilot_progress.finish_step(steps, code, at)))
+
+    @contextlib.contextmanager
+    def _step_aside(self):
+        """The active step's clock stopped while a step of its own runs inside
+        it, and running again after: the full test run that Delivery makes for
+        origin's commits. A stop in between leaves it paused, for the start of
+        its next round to take up (`pilot_progress.start`)."""
+        step = pilot_progress.active_step(self.state.get(self._steps_key))
+        code = step.get("code") if step else None
+        if code is not None:
+            at = _now_iso()
+            self._progress(lambda steps: pilot_progress.pause(
+                steps, at, code, STEP_ASIDE))
+        yield
+        if code is not None:
+            back = _now_iso()
+            self._progress(lambda steps: pilot_progress.resume(
+                steps, back, code, STEP_ASIDE))
 
     def _add_conversation(self, sid: str) -> bool:
         """Session `sid` among the active step's conversations — the
@@ -8116,40 +8142,20 @@ class RunLoop:
         return (phase.title[:stamp.start()] if stamp else phase.title).strip()
 
     def _seed_progress(self, phases: list[Phase]) -> None:
-        """The whole list as far as it is known, where the state has none —
-        a fresh run, or a resume of a run started on an older plugin: each
-        phase's code step in document order, done where the phase is
-        stamped, then the full test run's first gate sweep, the first
-        slice review, which every run takes (AIWF-199), the wrap-up, which
-        every run reaches, the doc phase where the project runs one, and the
-        test phase, whose session rules the criteria in every project. A resume's closing
-        steps follow the stage it stopped in: the sweep and the review are
-        behind a run that took one already or is past them, the wrap-up and
-        the doc phase behind one whose record says so. A list the state holds
-        is kept as it is."""
+        """The whole list as far as it is known, where the state has none:
+        each phase's code step in document order, done where the phase is
+        stamped, then the steps after them, which every run takes
+        (`run_tail.closing_steps`). A list the state holds is kept as it is,
+        but for those steps in a run still in its coding phases, which are the
+        ones this driver takes, whatever listed them (`run_tail.ahead`)."""
         if "progress" in self.state:
             return
         steps = []
         for phase in phases:
             steps += pilot_progress.phase_steps(
                 phase.id, self._plain_title(phase), phase.done)
-        past_check = self.state.get("run_phase") in PAST_REVIEW
-        written = (self.state.get("doc_phase") or {}).get("stage") == "done"
-        for code, label, done in (
-                ("sweep", "Gate sweep",
-                 past_check or bool(self.state.get("sweep_runs"))),
-                ("review", "Slice review",
-                 past_check
-                 or bool((self.state.get("review") or {}).get("runs"))),
-                ("wrap-up", "Wrap-up",
-                 bool((self.state.get("wrap_up") or {}).get("outcome"))),
-                *([("docs", "Doc phase", written)] if self.cfg.doc_phase
-                  else []),
-                ("test", "Test phase", False)):
-            steps.append(pilot_progress.make_step(
-                code, label,
-                pilot_progress.DONE if done else pilot_progress.PENDING))
-        self.state["progress"] = steps
+        self.state["progress"] = steps + run_tail.closing_steps(
+            self.cfg.doc_phase)
         self._save_state()
 
     def _seed_progress_from_plan(self) -> None:
@@ -8158,6 +8164,10 @@ class RunLoop:
         seeds nothing: the first load that parses it (`_sync_progress`)
         does."""
         if "progress" in self.state:
+            steps = run_tail.ahead(self.state, self.cfg.doc_phase)
+            if steps not in (None, self.state["progress"]):
+                self.state["progress"] = steps
+                self._save_state()
             return
         try:
             phases, errors = parse_plan(self.plan_path.read_text())
@@ -12393,7 +12403,7 @@ class RunLoop:
             return "[delivery]", "the commit alone"
         if phase_id == WITHOUT:
             return "[fixes]", "the commit the fixes stand on"
-        return (f"[P{phase_id}]" if phase_id else "[sweep]",
+        return (f"[P{phase_id}]" if phase_id else "[full test run]",
                 "the merge base" if phase_id
                 and red_run.phase(self.state, phase_id) is None
                 else "the commit before the slice")
@@ -12665,7 +12675,7 @@ class RunLoop:
             self._report(
                 "defect", headline, body,
                 consequence="the suite can go red at random — in a phase "
-                            "gate, a sweep or CI — until those tests are "
+                            "gate, a full test run or CI — until those tests are "
                             "deterministic; this phase went on past it, its "
                             "re-gate green.",
                 provenance=f"witnessed — P{phase_id}'s gate, gate-fix round "
@@ -12786,7 +12796,7 @@ class RunLoop:
         label = (f"[P{phase_id}] [test-fixer]" if phase_id
                  else "[test-fixer]")
         whose = ("the phase's branch" if phase_id
-                 else "the branch the sweep ran on")
+                 else "the branch the full test run was on")
         answered = verdict.get("outcome") or "blocked"
         outcome, why = answered, None
         on = self.git("rev-parse", "--abbrev-ref", "HEAD", root=work,
@@ -12991,7 +13001,7 @@ class RunLoop:
         return set(phases) if isinstance(phases, dict) else set()
 
     def _split_step(self) -> bool:
-        """The split step, at the loop's turn after `_run_phases`: True →
+        """Refactoring, the split step, at the loop's turn after `_run_phases`: True →
         loop again, split phases appended and not run yet.
 
         The first time — the plan's last phase merged, no sweep run — the
@@ -13003,19 +13013,12 @@ class RunLoop:
         check counts again, once, and every file it finds is entered in the
         close-out report (`_report_left_over`) — never a second split phase.
         With no `[refactor]` table the count finds nothing, and the record
-        says it ran, so the run never counts at its tail. A run whose loop
-        tail began before it counted — begun on a plugin without the step —
-        is not counted: its split would land after its review."""
+        says it ran, so the run never counts at its tail."""
         rf = self.state.get("refactor")
         if not isinstance(rf, dict):
             rf = {"phases": {}, "left": None}
-            if self.state.get("sweep_runs"):
-                self.log("[refactor] the loop tail began before this run "
-                         "counted, on a plugin without the split step — no "
-                         "count in this run")
-            else:
-                self._plan_split(rf, self._refactor_count(
-                    "after the plan's last phase"))
+            self._plan_split(rf, self._refactor_count(
+                "after the plan's last phase"))
             self.state["refactor"] = rf
             self._save_state()
         if any(not ph.get("appended") for ph in rf["phases"].values()):
@@ -13415,8 +13418,7 @@ class RunLoop:
                 context += (" The reviews before this one: "
                             + ", ".join(str(e) for e in earlier) + ".")
             prompt = REVIEWER_PROMPT.format(context=context, **common)
-        self._progress_start("review", n,
-                             "Slice review" + (f" {n}" if n >= 2 else ""),
+        self._progress_start("review", n, run_tail.label("review", n),
                              track="review")
         self.log(f"slice review {n} (round {k} of cycle "
                  f"{rv['cycle'] + (k == 1)}) reads "
@@ -14541,22 +14543,22 @@ class RunLoop:
             names = [f"{name} {verb}" for name, verb in
                      map(self._base_red_name, reds)]
             return (f"The wrap-up's gate met {_join(names)} red without the "
-                    "wrap-up's commits, on bases gate sweep "
+                    "wrap-up's commits, on bases full test run "
                     f"{prev.get('run')} never ran on")
         if took := prev.get("origin_since"):
             return ("Origin was taken in "
                     f"{', '.join(Path(repo).name for repo in took)} since "
-                    f"gate sweep {prev.get('run')}")
+                    f"full test run {prev.get('run')}")
         moved = [Path(repo).name for repo in self._moved_since_sweep(heads)]
         if moved:
-            return (f"The tree moved in {', '.join(moved)} since gate sweep "
+            return (f"The tree moved in {', '.join(moved)} since full test run "
                     f"{prev.get('run')}")
-        return f"A gate ruling gate sweep {prev.get('run')} waived was withdrawn"
+        return f"A gate ruling full test run {prev.get('run')} waived was withdrawn"
 
     @staticmethod
     def _sweep_label(n: int) -> str:
         """Sweep `n`'s step as Pilot shows it."""
-        return "Gate sweep" + (f" {n}" if n >= 2 else "")
+        return run_tail.label("sweep", n)
 
     def _sweep_heads(self, targets: list[Path]) -> dict[str, str]:
         """Each sweep target's HEAD, keyed as a sweep record's `commits`
@@ -14619,7 +14621,7 @@ class RunLoop:
                              track="check", why=self._resweep_why(heads))
         out_dir = self.slice_dir / "sweeps" / f"r{n}"
         out_dir.mkdir(parents=True, exist_ok=True)
-        self.announce(f"gate sweep r{n} (lint+build+test, "
+        self.announce(f"full test run r{n} (lint+build+test, "
                       f"{len(targets)} repo(s))")
         t0 = time.monotonic()
         results = []
@@ -14747,8 +14749,8 @@ class RunLoop:
                      started_at=started)
         self._debrief("sweep", None, n, duration_s,
                       passed={"green": True, "red": False}.get(outcome))
-        self._progress_done()
-        self.announce(f"gate sweep r{n} → "
+        self._progress_done(pilot_progress.step_code("sweep", n))
+        self.announce(f"full test run r{n} → "
                       + ("RED (" + ", ".join(reds) + ")" if reds
                          else GATE_OUTCOME_LABELS[outcome].lower())
                       + f" ({duration_s}s)")
@@ -14782,7 +14784,7 @@ class RunLoop:
             "sweep": n, "repo": row["repo"], "cmd": " ".join(argv),
             "tests": tests, "gates": gates,
             "rerun": (row.get("rerun") or {}).get("outcome")})
-        self.log(f"[sweep] {root.name}/{row['component']} test went red "
+        self.log(f"[full test run] {root.name}/{row['component']} test went red "
                  + ("after phase gates over a selection of it "
                     f"({', '.join(gates)})" if gates
                     else "and no phase gate ran a selection of it")
@@ -14793,7 +14795,7 @@ class RunLoop:
         """A sweep row an earlier green of this run stands for
         (`_earlier_green`, AIWF-142): not run — its outcome and log those of
         the run it names in `reused`."""
-        self.log(f"[sweep] {Path(root).name}/{component} {verb} → not run: "
+        self.log(f"[full test run] {Path(root).name}/{component} {verb} → not run: "
                  f"{self._earlier_said(found)}")
         return {"repo": str(root), "component": component, "verb": verb,
                 "outcome": found["outcome"],
@@ -14804,7 +14806,7 @@ class RunLoop:
                     ruling: Ruling) -> dict:
         """A sweep `test` row a gate ruling covers: not run, recorded with
         the substitute the ruling names — neither green nor red."""
-        self.log(f"[sweep] {root.name}/{component} test → WAIVED by plan.md's "
+        self.log(f"[full test run] {root.name}/{component} test → WAIVED by plan.md's "
                  f"`## Driver rulings` (substitute: {ruling.substitute_text})")
         self._report_ruling(ruling, "sweep")
         return {"repo": str(root), "component": component, "verb": "test",
@@ -14854,14 +14856,14 @@ class RunLoop:
         except subprocess.TimeoutExpired:
             raise Bailout(
                 "timeout",
-                details=f"sweep `{' '.join(argv)}` in {root} exceeded "
+                details=f"`{' '.join(argv)}` in {root} exceeded "
                         f"{GATE_TIMEOUT}s (output in {log_path})",
             ) from None
         duration_s = int(time.monotonic() - t0)
         name = f"{root.name}/{component} {verb}"
         killed = (self._sweep_killed(name, began, log_path)
                   if outcome == "red" else [])
-        self.log(f"[sweep] {name} → "
+        self.log(f"[full test run] {name} → "
                  + (f"{killed_label(killed)} ({duration_s}s) — no re-run: the "
                     "same tree meets the same memory limit" if killed else
                     f"{GATE_OUTCOME_LABELS[outcome]} ({duration_s}s)")
@@ -14900,7 +14902,7 @@ class RunLoop:
         kills = killed_containers(
             since, log_path,
             warn=lambda why: self.log(
-                f"warning: [sweep] {name}'s red not checked for a service "
+                f"warning: [full test run] {name}'s red not checked for a service "
                 f"killed for memory — {why}"))
         return [{"name": k["name"], "kind": k["kind"],
                  "memoryLimit": k.get("memoryLimit")} for k in kills]
@@ -14919,7 +14921,7 @@ class RunLoop:
         if returncode == 2:
             raise Bailout(
                 "protocol_failure",
-                details=f"sweep `{' '.join(argv)}` in {root} rejected its "
+                details=f"`{' '.join(argv)}` in {root} rejected its "
                         f"arguments (output in {log_path})")
         outcome = kc_outcome(returncode)
         tool = unavailable_tool(log_path) if outcome == "red" else None
@@ -14973,7 +14975,7 @@ class RunLoop:
                                 "duration_s": listed["duration_s"]})
         elif first is not None and reds is not None:
             rerun["first"] = first
-        self.log(f"[sweep] {root.name}/{component} test → RED "
+        self.log(f"[full test run] {root.name}/{component} test → RED "
                  f"({rerun_mark({'rerun': rerun})}) after its re-run "
                  f"({duration_s}s)"
                  + (f" — cexec tool `{tool}` is not in this environment"
@@ -15007,10 +15009,10 @@ class RunLoop:
         red."""
         cmd = " ".join(argv)
         name = f"{root.name}/{component} test"
-        path, names, why = red_tests(cmd, red_log, "the sweep's run")
+        path, names, why = red_tests(cmd, red_log, "the full test run")
         if why:
             if path is not None and path.is_file():
-                self.log(f"[sweep] {name}: its whole suite runs again: {why}")
+                self.log(f"[full test run] {name}: its whole suite runs again: {why}")
             return None
         log_path = out_dir / f"{root.name}_{component}_test_rerun_tree.log"
         snapshot = self._results_snapshot(root, component_dir)
@@ -15025,7 +15027,7 @@ class RunLoop:
             outcome = "oom_killed"
         reds, why = rerun_reds(cmd, outcome, log_path, names)
         if reds is None:
-            self.log(f"[sweep] {name}: its whole suite runs again: its "
+            self.log(f"[full test run] {name}: its whole suite runs again: its "
                      f"failing tests alone {why} ({duration_s}s, {log_path})")
             return None
         rerun = {"outcome": "red" if reds else "green", "log": str(log_path),
@@ -15036,7 +15038,7 @@ class RunLoop:
         if not reds:
             for test in rerun["tests"]:
                 test["placed"] = placed_test(False, False)
-            self.log(f"[sweep] {name}: its whole suite runs again: none of "
+            self.log(f"[full test run] {name}: its whole suite runs again: none of "
                      f"its {len(names)} failing tests red again alone "
                      f"({duration_s}s, {log_path})")
             return rerun
@@ -15044,7 +15046,7 @@ class RunLoop:
             snapshot, root, component, component_dir, out_dir, red=True,
             suffix="_rerun_tree")
         self._place_sweep_red(argv, root, component, out_dir, rerun)
-        self.log(f"[sweep] {name} → RED ({rerun_mark({'rerun': rerun})}) "
+        self.log(f"[full test run] {name} → RED ({rerun_mark({'rerun': rerun})}) "
                  f"after its re-run ({duration_s}s)")
         return rerun
 
@@ -15073,7 +15075,7 @@ class RunLoop:
         reds, why = rerun_reds(cmd, outcomes.get(cmd), log_path,
                                [t["test"] for t in rerun["tests"]])
         if reds is None:
-            self.log(f"[sweep] {root.name}/{component} test: its red not "
+            self.log(f"[full test run] {root.name}/{component} test: its red not "
                      "placed: its failing tests alone on the commit before "
                      f"the slice {why} ({log_path})")
             return
@@ -15108,7 +15110,7 @@ class RunLoop:
         full = isinstance(n, int)
         if full:
             self._progress_start("sweep", n, self._sweep_label(n))
-        self.log(f"[sweep] {root.name}/{component} test: nobody placed its "
+        self.log(f"[full test run] {root.name}/{component} test: nobody placed its "
                  "red, so the whole suite runs on the commit before the slice")
         t0 = time.monotonic()
         outcomes = self._base_run(
@@ -15376,15 +15378,15 @@ class RunLoop:
                 shutil.copy2(src, dest)
                 kept.append(str(dest))
             except OSError as e:
-                self.log(f"[sweep] {name}: {src} not copied ({e})")
+                self.log(f"[full test run] {name}: {src} not copied ({e})")
         if red and component_dir is not None:
             dest = out_dir / f"{base}_{TEST_RESULTS_DIR}{suffix}"
             if self._copy_test_results(
-                    f"[sweep] {name}", Path(component_dir) / TEST_RESULTS_DIR,
+                    f"[full test run] {name}", Path(component_dir) / TEST_RESULTS_DIR,
                     dest, snapshot["tree_before"], since_ns):
                 kept.append(str(dest))
         if kept:
-            self.log(f"[sweep] {name}: copied "
+            self.log(f"[full test run] {name}: copied "
                      + ", ".join(Path(p).name for p in kept))
         return kept
 
@@ -15909,8 +15911,8 @@ class RunLoop:
             return failed_tests_path(Path(log), row["component"])
 
         build = row.get("build")
-        lines = [f"- the {'gate' if row.get('delivery') else 'sweep'}'s run: "
-                 f"{row.get('log')}"]
+        ran = "gate's run" if row.get("delivery") else "full test run"
+        lines = [f"- the {ran}: {row.get('log')}"]
         if build:
             lines = [f"- the build of `{build['commit']}`, as the project's "
                      f"command followed it: {row.get('log')}, and what it "
@@ -16119,15 +16121,14 @@ class RunLoop:
             self._fetch_origin(root)
         verdict_path = self.slice_dir / f"test_phase_result_r{r}.json"
         # Its push check's nudges are the round's step too.
-        self._progress_start("test", r,
-                             "Test phase" + (f" {r}" if r >= 2 else ""),
-                             track="test")
+        self._progress_start("acceptance", r, run_tail.label("acceptance", r),
+                             track="acceptance")
         # The round's commits, for the diff files: those its verdict reports.
         record = self._base_dispatch("test-agent", r)
         verdict, session = self._spawn(
             "test-agent", self._test_prompt(r, verdict_path),
             self.repo_root, verdict_path, None, r, agent="test-agent",
-            display="test-phase",
+            display="acceptance",
         )
         self._record_commits(record, verdict)
         self._stop_on_test_verdict(verdict)
@@ -16141,11 +16142,11 @@ class RunLoop:
         found = verdict["outcome"] != "clean"
         if not self._has_unfinished_phase():
             if found:
-                self.log("test phase reported `findings` but appended no "
+                self.log("acceptance reported `findings` but appended no "
                          "phase — its findings are in the close-out report; "
                          "treating as clean")
-            self._assert_verdicts(session, "test-agent", "[test-phase]",
-                                  "the test phase")
+            self._assert_verdicts(session, "test-agent", "[acceptance]",
+                                  "acceptance")
             verdict, found = self._settle_failed(session, verdict_path, r,
                                                  record, verdict)
             if not found:
@@ -16154,13 +16155,14 @@ class RunLoop:
                 self._progress_done()
                 return False
         if found:
-            self._why_next("test", pilot_progress.clip_why(verdict.get("why"))
-                           or "The test phase appended "
-                           + self._unfinished_ids())
-            self._spend_generation("the test phase")
+            self._why_next(
+                "acceptance", pilot_progress.clip_why(verdict.get("why"))
+                or f"Acceptance appended {self._unfinished_ids()}")
+            self._spend_generation("acceptance")
         else:
-            self._why_next("test", f"The plan gained {self._unfinished_ids()} "
-                                   "while the test phase ran")
+            self._why_next(
+                "acceptance", f"The plan gained {self._unfinished_ids()} "
+                              "while acceptance ran")
         self._progress_done()
         return True
 
@@ -16180,7 +16182,7 @@ class RunLoop:
         if strategy:
             prd_line, prd_rulings = self._prd_line()
             for ruling in prd_rulings:
-                self._report_ruling(ruling, "test-phase dispatch")
+                self._report_ruling(ruling, "acceptance dispatch")
             stage = (TEST_STAGE_PUSHES if pushes
                      else TEST_STAGE_DELIVERED).format(
                 lease=TEST_LEASE if self.devlock.configured else "",
@@ -16238,7 +16240,7 @@ class RunLoop:
         failed = failed_criteria(self.verification_path)
         if not failed:
             return verdict, False
-        self.log("[test-phase] a clean pass over failed criteria is refused: "
+        self.log("[acceptance] a clean pass over failed criteria is refused: "
                  + ", ".join(vid for vid, _ in failed))
         row = next((h for h in reversed(self.state.get("history", []))
                     if h.get("role") == "test-agent" and h.get("round") == r),
@@ -16253,21 +16255,21 @@ class RunLoop:
                     plan_path=self.plan_path, verdict_path=verdict_path,
                     failed="\n".join(f"- {vid}: {why}"
                                      for vid, why in failed)),
-                self.repo_root, session, "[test-phase]", "test-agent",
+                self.repo_root, session, "[acceptance]", "test-agent",
                 timeout=TIMEOUTS["test-agent"])
             fresh = _read_json(verdict_path)
             if _verdict_valid("test-agent", fresh):
                 verdict = fresh
                 row.update(outcome=verdict["outcome"],
                            summary=verdict.get("summary", ""))
-                self.log(f"[test-phase] → {verdict['outcome']}: "
+                self.log(f"[acceptance] → {verdict['outcome']}: "
                          f"{str(verdict.get('summary', ''))[:160]}")
                 self._record_commits(record, verdict)
             self._save_state()
             self._stop_on_test_verdict(verdict)
             self._after_session_plan_check()
             if self._has_unfinished_phase():
-                self.log("[test-phase] the failed criteria come back as "
+                self.log("[acceptance] the failed criteria come back as "
                          + self._unfinished_ids())
                 return verdict, True
             failed = failed_criteria(self.verification_path)
@@ -16275,7 +16277,7 @@ class RunLoop:
         if failed or gaps:
             raise Bailout(
                 "unverified",
-                details="the test phase handed back a clean pass over "
+                details="acceptance handed back a clean pass over "
                         "criteria without a passing verdict"
                         + (" after a nudge" if session
                            else "; no session to nudge")
@@ -16285,9 +16287,9 @@ class RunLoop:
                         + ". A failed criterion is a finding, which becomes "
                         "a phase, or its verdict is wrong; a ruling in the "
                         "plan that accepts what it fails on rewords the "
-                        "criterion. The resume runs the test phase again.")
+                        "criterion. The resume runs acceptance again.")
         self._keep_owed()
-        self.log("[test-phase] no criterion is ruled `fail` after the nudge "
+        self.log("[acceptance] no criterion is ruled `fail` after the nudge "
                  f"({verdict_counts(self.verification_path)})")
         return verdict, False
 
@@ -16609,11 +16611,11 @@ class RunLoop:
                 for root, why in held:
                     self._report_hold(root, why)
                 return
-            self.log("[test-phase] unpushed work: " + "; ".join(unpushed))
+            self.log("[acceptance] unpushed work: " + "; ".join(unpushed))
             if nudges >= PUSH_NUDGE_CAP or not session:
                 raise Bailout(
                     "unpushed",
-                    details="the test phase left this slice's work unpushed"
+                    details="acceptance left this slice's work unpushed"
                             + (f" after {nudges} nudge(s)" if nudges
                                else "; no session to nudge")
                             + " — " + "; ".join(unpushed)
@@ -16625,7 +16627,7 @@ class RunLoop:
                     repos="\n".join(f"- {u}" for u in unpushed),
                     nudge=nudges, cap=PUSH_NUDGE_CAP,
                     verdict_path=verdict_path),
-                self.repo_root, session, "[test-phase]", "test-agent")
+                self.repo_root, session, "[acceptance]", "test-agent")
 
     def _doc_phase(self) -> None:
         """The doc phase, after the wrap-up and before the push: one writer,
@@ -16712,7 +16714,7 @@ class RunLoop:
             # doc phase leaves a report that can be read.
             self._render_report()
             self._progress_start(
-                "docs", n, "Doc phase" + (f" {n}" if n > 1 else ""),
+                "docs", n, run_tail.label("docs", n),
                 why="Follows " + ", ".join(f"P{pid}" for pid in ds["phases"]))
             since = self.git("rev-parse", branch, root=root)
             before = (ds.get("own") or {}).get("commits") or []
@@ -17506,10 +17508,10 @@ class RunLoop:
                 continue
             n = rec.get("round")
             if rec.get("role") == "test-agent":
-                out.append((f"the test agent (test phase r{n})",
-                            f"test phase r{n}", rec))
+                out.append((f"the test agent (acceptance r{n})",
+                            f"acceptance r{n}", rec))
             elif rec.get("role") == "test-fixer":
-                out.append((f"the test-fixer on a sweep's red (r{n})",
+                out.append((f"the test-fixer on a full test run's red (r{n})",
                             f"test-fixer r{n}", rec))
             elif rec.get("role") == "wrap-up":
                 out.append(("the wrap-up", "wrap-up", rec))
@@ -17740,7 +17742,7 @@ class RunLoop:
                               self._green_rows(repo, component, "test")),
             (None, {}))
         if old is None or green.get("outcome") != "green":
-            return None, "no full green of it since the last sweep"
+            return None, "no full green of it since the full test run"
         try:
             paths = {name for name, _ in
                      every_changed_file(Path(repo), old, tree)}
@@ -17824,7 +17826,7 @@ class RunLoop:
                 log_file.write(f"$ {' '.join(argv)} → waived by plan.md's "
                                "`## Driver rulings` (substitute: "
                                f"{waiver.substitute_text})\n")
-                self._report_ruling(waiver, "doc gate")
+                self._report_ruling(waiver, "gate")
                 return "waived"
         cmd = " ".join(argv)
         found = self._earlier_green(root, argv, tree, tail=True)
@@ -17866,7 +17868,7 @@ class RunLoop:
         except subprocess.TimeoutExpired:
             raise Bailout(
                 "timeout",
-                details=f"doc gate `{' '.join(argv)}` exceeded "
+                details=f"gate `{' '.join(argv)}` exceeded "
                         f"{GATE_TIMEOUT}s (output in {log_path})",
             ) from None
         if verb == "test" and counts is not None:
@@ -17877,7 +17879,7 @@ class RunLoop:
         if outcome == "red" and over is not None:
             dest = log_path.absolute().with_name(
                 f"{log_path.stem}_{component}_{TEST_RESULTS_DIR}")
-            if self._copy_test_results(f"[doc gate] `{cmd}`", results, dest,
+            if self._copy_test_results(f"[gate] `{cmd}`", results, dest,
                                        before, since_ns):
                 over.copied.append(str(dest))
         if outcome == "red":
@@ -17886,7 +17888,7 @@ class RunLoop:
             if tool is not None:
                 log_file.write(f"→ UNRUNNABLE: cexec tool `{tool}` is not in "
                                "this environment — unverified, not red\n")
-                self.log(f"[doc gate] `{' '.join(argv)}` unrunnable — cexec "
+                self.log(f"[gate] `{' '.join(argv)}` unrunnable — cexec "
                          f"tool `{tool}` is not in this environment")
                 return "unrunnable"
         if outcome == "nothing_ran":
@@ -17899,7 +17901,7 @@ class RunLoop:
             if accept is not None:
                 log_file.write("→ RED, accepted by plan.md's `## Driver "
                                f"rulings` ({accept.why})\n")
-                self._report_ruling(accept, "doc gate")
+                self._report_ruling(accept, "gate")
                 return "accepted"
         if outcome == "red":
             self._doc_gate_kill_check(argv, began, log_file, log_path, start,
@@ -18110,7 +18112,7 @@ class RunLoop:
             "- the run on the last green tree: "
             f"{logs.get('rerun_base') or logs.get('base')}",
             consequence="the suite can go red at random — in a phase gate, a "
-                        "sweep or CI — until those tests are deterministic"
+                        "full test run or CI — until those tests are deterministic"
                         + ("." if asked else
                            "; this slice went on past it, the gate green on "
                            "its second run."),
@@ -18282,7 +18284,7 @@ class RunLoop:
         the branch each tree must stand on after the session (`watch`), and
         every ref no commit of the wrap-up may reach before it lands
         (`guard`)."""
-        self._progress_start("wrap-up", 1, "Wrap-up")
+        self._progress_start("wrap-up", 1, run_tail.label("wrap-up"))
         try:
             if not wu.get("green"):
                 self._wrap_up_run(wu, ctx)
@@ -20795,16 +20797,16 @@ class RunLoop:
             none = (f"Error: {self.plan_path} has no `### P<id> — <title>` "
                     "phases, and the refactor check")
             if failed is not None:
-                print(f"{none}, whose findings the run's split step would "
+                print(f"{none}, whose findings the run's refactoring would "
                       "plan, could not count: "
                       + failed.replace("\n", "\n  "), file=sys.stderr)
                 sys.exit(2)
             if not findings:
-                print(f"{none} finds nothing for the run's split step to "
+                print(f"{none} finds nothing for the run's refactoring to "
                       "plan.", file=sys.stderr)
                 sys.exit(2)
             self.log(f"[refactor] the plan has no phases: the refactor check "
-                     f"finds {len(findings)} finding(s), which the split step "
+                     f"finds {len(findings)} finding(s), which the refactoring "
                      "plans")
         if self._worktree_dirty(self.repo_root):
             print("Error: the working tree has uncommitted changes; commit "
@@ -20953,6 +20955,13 @@ class RunLoop:
         resume_at = self.state.get("run_phase") if self.resume else None
 
         try:
+            began = run_tail.begun_before(self.state)
+            if began:
+                # Reported as started first, so that a `wait` tells the
+                # session of the stop as of any other.
+                if self.on_start is not None:
+                    self.on_start()
+                run_tail.refuse(self, began)
             # Forced here, inside the try: everything downstream reads it, and
             # a bail handler must never be the first thing to touch it.
             self.log(f"project config: {self.cfg.path}")
@@ -21020,6 +21029,7 @@ class RunLoop:
             over = self._finish_interrupted()
             while not over:
                 self._run_phases()
+                run_tail.mark(self)
                 # What the run grew is split before the loop tail reads it,
                 # once: its split phases loop like any phase.
                 if self._split_step():
@@ -21086,6 +21096,9 @@ class RunLoop:
         self.state["in_flight"] = None      # one no round was left to take up
         self._save_state()
         self._progress_done()
+        # One the run had no use for, as the docs of a project that switched
+        # them off on the way.
+        self._finish_unrun(*run_tail.STEPS)
         # A stop whose entry could not be written before is entered here, with
         # the tree on its base and the run over.
         self._report_bailouts()
@@ -21374,7 +21387,8 @@ class RunLoop:
         if came:
             at = self.state.get("run_phase")
             self.state["run_phase"] = "sweep"
-            sweep = self._run_gate_sweep(targets, heads, only=came)
+            with self._step_aside():
+                sweep = self._run_gate_sweep(targets, heads, only=came)
             if not self._sweep_reds(sweep):
                 self.state["run_phase"] = at
                 self._save_state()
@@ -21530,7 +21544,7 @@ class RunLoop:
             report = "close-out report missing"
         lines = [f"slice {self.slice_name} complete: "
                  f"{len(phases)} phase(s) merged, "
-                 f"{self.state.get('test_rounds', 0)} test round(s), "
+                 f"{self.state.get('test_rounds', 0)} acceptance round(s), "
                  + report]
         for pid, ps in phases.items():
             lines.append(
@@ -21704,7 +21718,7 @@ def cmd_run(args) -> None:
         # published begun (AIWF-200); a resume's as they stood before the
         # driver went on, read now, before it is spawned.
         before = _read_json(loop.state_path) if args.resume else None
-        held = before.get("progress") if isinstance(before, dict) else None
+        held = steps_as_they_stood(loop, before)
 
         def first() -> None:
             if args.resume:
@@ -21755,6 +21769,22 @@ def publish_pending_first(state_path: Path, log_path: Path,
         pilot_progress.pending_first(steps),
         lambda text: _append_wait_line(log_path, text, tag="launch"),
         gate_mark_minutes=gate_mark_minutes(root))
+
+
+def steps_as_they_stood(loop: RunLoop, state) -> list | None:
+    """A resume's `progress` before its driver is spawned, as the launcher
+    publishes it: of a run still in its coding phases with the steps after
+    them that the driver is about to list (`run_tail.ahead`), so that those
+    stand on the work item's first list too. A configuration that does not
+    read is the driver's to refuse."""
+    if not isinstance(state, dict):
+        return None
+    with contextlib.suppress(project_config.ConfigError):
+        steps = run_tail.ahead(
+            state, project_config.load(loop.repo_root).doc_phase)
+        if steps is not None:
+            return steps
+    return state.get("progress")
 
 
 def publish_as_it_stood(steps, log_path: Path,
@@ -22395,11 +22425,11 @@ def _dry_run_split(loop: RunLoop, errors: list[str]) -> None:
             return
         if not findings:
             errors.append("no phases, and the refactor check finds nothing "
-                          "for the split step to plan")
+                          "for the refactoring to plan")
             return
         groups = loop._split_targets(findings)
     except Bailout as bail:
-        errors.append("no phases, and the split step cannot plan: "
+        errors.append("no phases, and the refactoring cannot plan: "
                       + bail.details.replace("\n", "\n    "))
         return
     for name, mine in groups.items():
@@ -22502,7 +22532,7 @@ def cmd_dry_run(loop: RunLoop) -> None:
     for n, root in enumerate(order.roots, 1):
         print(f"  push {n}  root={root}")
     if order.by_hand:
-        print(f"  delivered by hand, by the test phase's session: "
+        print(f"  delivered by hand, by the acceptance session: "
               f"{order.by_hand}")
     targeted = [root for root in roots.values() if root is not None]
     # Said, and no plan problem: what checks a repo is the project's to name.

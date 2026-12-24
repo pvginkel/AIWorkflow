@@ -322,6 +322,19 @@ def test_a_file_published_live_is_skipped_and_a_broken_one_reported():
     assert not any("009_later" in k for k in timings)
 
 
+def test_a_run_that_took_the_tail_as_it_is_now_is_never_seeded():
+    """Its rows would come out under the older order's steps, a consult it
+    never had among them, and its timings went to Pilot as it ran."""
+    state = {"tail": 2, "progress": [{"code": "sweep", "state": "done"}],
+             "history": [{"role": "test-fixer", "phase": None, "round": 1,
+                          "ts": "2026-12-24T09:00:00+01:00",
+                          "duration_s": 60}]}
+    assert st.published_live(state)
+    del state["tail"]
+    assert not st.published_live(state)
+    assert list(st.run_steps(state)) == ["consult"]
+
+
 def test_a_long_key_is_cut_to_the_limit_and_stays_unique():
     long_name = "005_" + "x" * 220
     a = st.make_key(SPEC, long_name, "run", "P1.code")

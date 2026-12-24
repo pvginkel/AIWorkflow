@@ -21,14 +21,13 @@ which groups consecutive entries of one section and counts their rounds:
 both are read off `step`, the code of the step in Progress the dispatch ran
 under (`pilot_progress`), so the sections and their rounds read as Progress
 has them — a phase, named as its first step is labelled, holds its code
-rounds (and, in a run before 0.10.145, its review rounds and a consult at
-its review); the slice review its reviews; the completion check its sweeps,
-its consults and a sweep's test-fixer; the test phase, the doc phase, the
-wrap-up and the plan each one of their own. `role` is the role's name as
-the full debrief shows it, `duration` the dispatch's whole seconds.
+rounds; the slice review its reviews; the full test run its runs and their
+test-fixers; the wrap-up, the doc phase, Delivery, with the test-fixers of its
+gate and of a red build, acceptance and the plan each one of their own. `role`
+is the role's name as the full debrief shows it, `duration` the dispatch's whole seconds.
 `words` is the role's debrief as it gave it, and an entry without it is a
 dispatch that handed back no debrief, or no verdict: a timeout, a verdict
-missing or invalid. A gate sweep, the driver's own, has an entry with
+missing or invalid. A full test run, the driver's own, has an entry with
 `passed`, its result, in place of words, and with neither where nothing in
 it ran. `why` is on the first entry of a step that carries one — the step
 that opens a round past the first. `step` is the plugin's own: what Pilot
@@ -76,6 +75,7 @@ from datetime import datetime
 from pathlib import Path
 
 import pilot_progress
+import run_tail
 
 RUN_FILE = "debrief.json"
 PLAN_FILE = "plan_debrief.json"
@@ -96,23 +96,21 @@ SLICE_NUM_RE = re.compile(r"^(\d+)(?:_|$)")
 GROUND = "ground"
 PREPARER = "plan-preparer"
 
-CHECK_SECTION = "Completion check"
 PLAN_SECTION = "The plan"
 # The run's slice review (0.10.145), a step of no phase whose name the
 # plan's review shares: told apart by the role, never by the name.
 REVIEW_SECTION = "Slice review"
 # The section of a step of no phase, by its kind; a phase's is its first
 # step's label.
-SECTIONS = {
-    "sweep": CHECK_SECTION, "consult": CHECK_SECTION,
-    "test": "Test phase", "docs": "Doc phase", "wrap-up": "Wrap-up",
+SECTIONS = run_tail.STEPS | {
     "write": PLAN_SECTION, "review": PLAN_SECTION, GROUND: "The grounding",
 }
 
 ROLE_NAMES = {
     "code-writer": "Code writer", "code-reviewer": "Code reviewer",
     "test-fixer": "Test fixer", "test-agent": "Test agent",
-    "doc-writer": "Doc writer", "wrap-up": "Wrap-up", "sweep": "Gate sweep",
+    "doc-writer": "Doc writer", "wrap-up": "Wrap-up",
+    "sweep": run_tail.label("sweep"),
     "plan-writer": "Plan writer", "plan-reviewer": "Plan reviewer",
     PREPARER: "Plan preparer",
 }
@@ -120,8 +118,8 @@ ROLE_NAMES = {
 # The kind of the step a role runs under, where the list has no active
 # step to read it off.
 ROLE_KINDS = {
-    "code-writer": "code", "code-reviewer": "review", "test-fixer": "consult",
-    "test-agent": "test", "doc-writer": "docs", "wrap-up": "wrap-up",
+    "code-writer": "code", "code-reviewer": "review", "test-fixer": "sweep",
+    "test-agent": "acceptance", "doc-writer": "docs", "wrap-up": "wrap-up",
     "sweep": "sweep", "plan-writer": "write", "plan-reviewer": "review",
     PREPARER: GROUND,
 }
@@ -129,10 +127,10 @@ ROLE_KINDS = {
 # The operator's words to the stage session at the loop's end, as ruled.
 STAGE_PROMPT = (
     "The loop has ended. Below are the debriefs of every agent it dispatched, "
-    "in order, and the loop's own figures: phases, rounds, consults, "
-    "durations. Read them against the run as you watched it, then give, "
-    "in your own words, how you feel the loop went. What to dwell on is "
-    "yours, and so is saying that nothing is worth saying."
+    "in order, and the loop's own figures: phases, rounds, durations. Read "
+    "them against the run as you watched it, then give, in your own words, "
+    "how you feel the loop went. What to dwell on is yours, and so is saying "
+    "that nothing is worth saying."
 )
 
 # Pilot refuses the whole call over any one of these (its register_debrief),
@@ -147,12 +145,8 @@ SUBJECT_MAX = 120
 FIGURES_MAX = 8_000
 
 
-def role_name(role: str, phase: str | None = None) -> str:
-    """The name the full debrief shows for a dispatch of `role`: a consult
-    at a phase's review is the review's, one of no phase the completion
-    check's."""
-    if role == "consult":
-        return "Review consult" if phase is not None else "Completion consult"
+def role_name(role: str) -> str:
+    """The name the full debrief shows for a dispatch of `role`."""
     return ROLE_NAMES.get(role, role)
 
 
@@ -163,9 +157,8 @@ def step_of(steps, role: str, round_: int, phase: str | None = None) -> str:
     step = pilot_progress.active_step(steps)
     if step is not None and isinstance(step.get("code"), str) and step["code"]:
         return step["code"]
-    kind = ("review" if role == "consult" and phase is not None
-            else ROLE_KINDS.get(role, "consult"))
-    return pilot_progress.step_code(kind, round_, phase)
+    return pilot_progress.step_code(ROLE_KINDS.get(role, "code"), round_,
+                                    phase)
 
 
 def words_of(verdict) -> str | None:
@@ -260,10 +253,10 @@ def record(path: Path, steps, role: str, round_: int, duration: int,
            passed: bool | None = None) -> dict:
     """A dispatch's entry appended to the file at `path`: of `role` (in
     `phase`, round `round_`), which took `duration` seconds and handed back
-    `verdict` — None where it handed back none — or, for a gate sweep, came
+    `verdict` — None where it handed back none — or, for a full test run, came
     to `passed`. Returns the entry."""
     code = step_of(steps, role, round_, phase)
-    entry = make_entry(read(path), steps, code, role_name(role, phase),
+    entry = make_entry(read(path), steps, code, role_name(role),
                        duration, words=words_of(verdict), passed=passed,
                        section=(REVIEW_SECTION if role == "code-reviewer"
                                 and phase is None else None))
@@ -447,10 +440,37 @@ def _between(state: dict) -> str | None:
     return span(seconds)
 
 
+# How a round of Delivery ended (delivery.py), as the figures say it.
+DELIVERY_ENDS = {"delivered": "delivered", "rollout_failed": "a rollout failed",
+                 "agent": "left to the session to push",
+                 "kept": "nothing to push", "back": "back to the code"}
+
+
+def _delivery_figures(state: dict, fixers: int) -> str | None:
+    """Delivery's line: its rounds and how each ended, what it pushed, a
+    commit a repo each, since a rollout that is looked at again has a row of
+    its own, its test-fixers (`fixers`) and its time, off its steps in
+    `progress`. None for a run with none, an older plugin's."""
+    held = state.get("delivery")
+    rounds = [r for r in (held or {}).get("rounds") or [] if not r.get("pass")]
+    if not rounds:
+        return None
+    pushed = {(p["repo"], p["commit"]) for r in rounds
+              for p in r["pushes"] if p["pushed"]}
+    took = [s for s in state.get("progress") or [] if isinstance(s, dict)
+            and s.get("code")
+            and pilot_progress.split_code(s["code"])[1] == "delivery"]
+    return (f"Delivery: {_n(len(rounds), 'round')} (" + ", ".join(
+                DELIVERY_ENDS.get(r["outcome"], "not over") for r in rounds)
+            + f"), {_n(len(pushed), 'push', 'pushes')} followed, "
+            f"{_n(fixers, 'test-fixer round')}, "
+            f"{span(sum(int(s.get('duration') or 0) for s in took))}")
+
+
 def run_figures(state: dict) -> list[str]:
     """The run's figures off its state.json: its phases, each with its
-    rounds and its time, its consults, the completion check, the test and
-    doc phases and the wrap-up with theirs, the run's time and its stops."""
+    rounds and its time, the steps after them with theirs, the run's time and
+    its stops. Of an older plugin's run the consults and the doc gate too."""
     history = [h for h in state.get("history") or [] if isinstance(h, dict)]
     labels = {s.get("code"): s.get("label") for s in state.get("progress") or []
               if isinstance(s, dict)}
@@ -481,7 +501,7 @@ def run_figures(state: dict) -> list[str]:
                                                 dict) else {}
     if split.get("phases"):
         left = split.get("left")
-        lines.append("Split step: "
+        lines.append("Refactoring: "
                      + ", ".join(f"P{p}" for p in split["phases"])
                      + " appended by the driver"
                      + (f", {_n(len(left), 'finding')} left for the operator "
@@ -498,25 +518,31 @@ def run_figures(state: dict) -> list[str]:
                         if reviews else "")
                      + f", {_n(len(fixes), 'fix phase')}, {_took(reviews)}")
     consults = [h for h in history if h.get("role") == "consult"]
-    at_review = sum(1 for h in consults if h.get("phase") is not None)
-    lines.append(f"Consults: {len(consults)}, {at_review} at a review and "
-                 f"{len(consults) - at_review} at the completion check"
-                 if at_review else
-                 f"Consults: {len(consults)} at the completion check")
-    sweeps = rows("sweep")
-    check = rows("sweep", "consult", "test-fixer")
+    if consults:
+        at_review = sum(1 for h in consults if h.get("phase") is not None)
+        lines.append(f"Consults: {len(consults)}, {at_review} at a review and "
+                     f"{len(consults) - at_review} at the completion check")
+    sweeps, fixed = rows("sweep"), rows("test-fixer")
+    out = {r.get("round") for r in state.get("base_dispatches") or []
+           if isinstance(r, dict) and r.get("role") == "test-fixer"
+           and r.get("delivery")}
+    of_run = [h for h in fixed if h.get("round") not in out]
     lines.append(
-        f"Completion check: {_n(len(sweeps), 'gate sweep')}"
+        f"Full test run: {_n(len(sweeps), 'run')}"
         + (" (" + ", ".join(str(h.get("outcome")) for h in sweeps) + ")"
            if sweeps else "")
-        + f", {_n(len(rows('test-fixer')), 'test-fixer round')}, "
-        f"{_took(check)}")
-    lines.append(f"Test phase: {_n(state.get('test_rounds'), 'round')}, "
-                 f"{_took(rows('test-agent'))}")
-    lines.append(f"Doc phase: {_took(rows('doc-writer'))}, its gate "
-                 f"{_took(rows('doc-gate'))}")
+        + f", {_n(len(of_run), 'test-fixer round')}, "
+        f"{_took([*sweeps, *of_run])}")
     lines.append(f"Wrap-up: {_took(rows('wrap-up'))}, its gates "
                  f"{_took(rows('wrap-up-gate'))}")
+    docs, gate = rows("doc-writer"), rows("doc-gate")
+    lines.append(f"Doc phase: {_n(len(docs), 'run')}, {_took(docs)}"
+                 + (f", its gate {_took(gate)}" if gate else ""))
+    delivered = _delivery_figures(state, len(fixed) - len(of_run))
+    if delivered:
+        lines.append(delivered)
+    lines.append(f"Acceptance: {_n(state.get('test_rounds'), 'round')}, "
+                 f"{_took(rows('test-agent'))}")
     between = _between(state)
     lines.append(f"The run: {_took(history)} in its agents and gates"
                  + (f", {between} from its start to its end" if between

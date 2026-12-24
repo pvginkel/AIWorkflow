@@ -38,9 +38,11 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
+import pilot_progress
 import project_command
 import project_config
 import red_run
+import run_tail
 from close_out import (
     ReportError,
     _read_store,
@@ -353,8 +355,8 @@ def owes(loop) -> bool:
             "blocked",
             details=f"commits came in behind {BEHIND_CAP + 1} deliveries in a "
                     f"row, now in {', '.join(map(str, left))}, and each has "
-                    "its own push, build and test round. Where it is the test "
-                    "phase's session that makes them, see why it goes on "
+                    "its own push, build and test round. Where it is the "
+                    "acceptance session that makes them, see why it goes on "
                     "committing, then resume: they are gated and pushed as "
                     "they stand.")
     return True
@@ -701,7 +703,41 @@ class Road(NamedTuple):
     ask_build: Callable     # the stop on a red build (`_ask_build`)
 
 
+def _round_why(loop, rnd: dict) -> str | None:
+    """What the round `rnd` follows, as Pilot shows it with the round's step:
+    what sent the one before back to the code, the phases that merged since,
+    a rollout that failed, a commit that came in behind, or a stop. None for
+    the first."""
+    earlier = _rounds(loop)[:rnd["round"] - 1]
+    if not earlier:
+        return None
+    last = earlier[-1]
+    merged = [pid for pid, ps in loop.state["phases"].items()
+              if ps.get("status") == "merged"][last["merged"]:]
+    after = f"Follows {', '.join(f'P{pid}' for pid in merged)}" if merged \
+        else "Goes over it again"
+    if last["outcome"] == BACK and last["why"]:
+        return f"{after}: {last['why']}"
+    if last["outcome"] == FAILED:
+        return f"{after}: the last rollout failed"
+    if merged:
+        return after
+    if left_over(loop):
+        return "Commits came in behind the last one"
+    return f"{after}: the run stopped after the last one"
+
+
 def deliver(loop) -> bool:
+    """One round of Delivery (`_deliver`), under a step of its own for Pilot
+    where it opens or takes up a round."""
+    again = _deliver(loop)
+    step = pilot_progress.active_step(loop.state.get(loop._steps_key))
+    if step and pilot_progress.split_code(step["code"])[1] == "delivery":
+        loop._progress_done()
+    return again
+
+
+def _deliver(loop) -> bool:
     """One round of Delivery. True where the loop goes round again, with the
     lease let go: a red phase was appended, the full test run is red on what
     origin brought, or the plan gained a phase. False once the slice is
@@ -724,10 +760,13 @@ def deliver(loop) -> bool:
     only = _answers(loop, failed) if failed else []
     if failed and not only and _rounds(loop)[-1] is failed:
         loop.log("[delivery] the last rollout failed and no test round has "
-                 "ruled on it: the test phase comes before the other pushes")
+                 "ruled on it: acceptance comes before the other pushes")
         return False
     loop.state["run_phase"] = "delivery"
     rnd = _open_round(loop)
+    loop._progress_start("delivery", rnd["round"],
+                         run_tail.label("delivery", rnd["round"]),
+                         why=_round_why(loop, rnd))
     if failed:
         rnd["only"] = sorted({*rnd.get("only", ()), *only})
         loop.log("[delivery] nobody has looked at the failed rollout yet: "

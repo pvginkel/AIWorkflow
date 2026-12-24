@@ -165,6 +165,10 @@ plan wins and the operator decides. Then the root cause:
   files, and commit, the message naming the plan line that resolved each hunk. Then resume and
   wait, as above. A hunk the plan does not resolve aborts the merge
   (`git merge --abort`), and the bail is the next case's.
+- **A run that another plugin has to finish** — the `protocol_failure` whose details say that the run
+  was past its coding phases on an older plugin: an `action` document, the operator's to install the
+  version it names again, with the details as its body. No resume, no fresh run and no edit of
+  `state.json` takes such a run on here.
 - **Anything else** — a `decision` store: the diagnosis, and of retry (the resume, once what the
   diagnosis names is done), change the plan and stop here the options that are live, with a
   recommendation. Render and register it, attach `bailout.json` and the files it names, commit

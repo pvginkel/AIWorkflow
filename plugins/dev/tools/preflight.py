@@ -901,7 +901,7 @@ def check_refactor(root: Path, planning: bool) -> None:
     Under plan a finding fails the check (exit 1). A run fixes what it
     grows; this is the catch-all for what grew outside one, and its fix is
     `refactor_fix`'s. Under run (`planning` false) it is one `warning:` line:
-    a planned slice runs as planned, and the run's own split step fixes what
+    a planned slice runs as planned, and the run's own refactoring fixes what
     is over the bars before it ends.
     A check that cannot count — a glob git refuses, a spec repo that is not
     there, a config the sync broke, a qlty not on the PATH or that cannot run —
@@ -935,7 +935,7 @@ def check_refactor(root: Path, planning: bool) -> None:
                       for noun, count in counts.items())
     note("refactor",
          f"the `[refactor]` table's check finds {found} — the run goes on as "
-         f"planned, and its split step fixes them before it ends")
+         f"planned, and its refactoring fixes them before it ends")
 
 
 # A dirty tree may be another process's pull caught mid-checkout — a sibling
@@ -1295,7 +1295,7 @@ def main() -> None:
             # they run them all.
             if cfg.gate_selection:
                 report["phase_gate"] = {"selection": True}
-            # The same of its doc gate.
+            # The same of its gates after the full test run.
             if cfg.doc_gate_selection:
                 report["doc_gate"] = {"selection": True}
             # That the run takes a moved origin before it pushes; no key

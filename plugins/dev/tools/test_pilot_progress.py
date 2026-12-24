@@ -458,8 +458,9 @@ def test_discover_says_why_where_no_list_came():
 # The kinds as Pilot's estimate takes them (D1), written out here so that a
 # change to the module's map shows as a failure.
 RUN_KINDS = {"code": "code-writer", "review": "review", "sweep": "sweep",
-             "consult": "consult", "test": "test", "docs": "docs",
-             "wrap-up": "wrap-up", "fixes": "fixes", "close-out": "close-out"}
+             "wrap-up": "wrap-up", "docs": "docs", "delivery": "delivery",
+             "acceptance": "acceptance", "fixes": "fixes",
+             "close-out": "close-out", "consult": "consult", "test": "test"}
 PLAN_KINDS = {"ground": "plan-grounding", "write": "plan-writer",
               "review": "plan-review"}
 
@@ -1233,10 +1234,13 @@ def test_one_map_gives_each_loops_step_its_kind_the_plans_review_apart():
     assert pp.KIND_MAP == {"run": RUN_KINDS, "plan": PLAN_KINDS}
     assert [pp.kind_of(c) for c in (
         "P3.code", "P3a.code-2", "P3.review", "P3a.review-2", "sweep",
-        "sweep-2", "consult", "test", "docs", "wrap-up", "fixes",
+        "sweep-2", "wrap-up", "docs-2", "delivery-2", "acceptance", "fixes",
         "close-out")] == [
         "code-writer", "code-writer", "review", "review", "sweep", "sweep",
-        "consult", "test", "docs", "wrap-up", "fixes", "close-out"]
+        "wrap-up", "docs", "delivery", "acceptance", "fixes", "close-out"]
+    # an older run's steps keep their kinds, and with them their history
+    assert [pp.kind_of(c) for c in ("consult-2", "test-2")] == [
+        "consult", "test"]
     assert [pp.kind_of(c, "plan") for c in (
         "ground", "write", "write-2", "review", "review-3")] == [
         "plan-grounding", "plan-writer", "plan-writer", "plan-review",

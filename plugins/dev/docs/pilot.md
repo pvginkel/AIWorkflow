@@ -96,10 +96,11 @@ publication, and a step that spans a halt includes the halt.
 - **The kind** is named to be read, since the work item's line shows it, and two steps have one
   kind when their lengths are comparable, so the plan's review and the run's are apart. One map
   in `pilot_progress.py` gives it from the step's code, for the live publications and the seed
-  alike (the operator, 2026-11-20): the run's `code-writer`, `review`, `sweep`,
-  `test`, `docs`, `wrap-up`, `fixes` and `close-out`, and the `consult` of the runs that had one;
-  the plan's `plan-grounding`,
-  `plan-writer` and `plan-review`. A kind once published is history, so it is never renamed.
+  alike (the operator, 2026-11-20): the run's `code-writer`, `sweep`, `review`, `wrap-up`, `docs`,
+  `delivery`, `acceptance`, `fixes` and `close-out`; the plan's `plan-grounding`,
+  `plan-writer` and `plan-review`. A kind once published is history, so it is never renamed: a run
+  before the tail redesign had a `consult`, and a `test` where a run now has an `acceptance`, which
+  as a kind of its own starts its history empty, as `delivery` does.
 - **The conversations** are the sessions the loops spawn for the step's rounds, each added the
   moment the loop notes it, so a round's session is on its step from the round's start. A
   sub-agent's work is its session's. The first 100 are kept, a repeated one once, and an id past
@@ -118,7 +119,8 @@ publication, and a step that spans a halt includes the halt.
 work item's first list brings already begun has an unknown listing, and the estimate leaves its
 timing out. So a step is published `pending` before it is published begun: a fresh run's launcher
 publishes the seeded list with every step `pending` before it hands back, a resume's launcher the
-list as it stood before the driver went on, and a step the run adds is added `pending` where it
+list as it stood before the driver went on ([run-loop.md](run-loop.md) § The steps Pilot shows, the
+launch's list), and a step the run adds is added `pending` where it
 can be. A resumed round still going, a continuation's running step, is the one left unknown.
 
 Planning's grounding is the one stretch with no loop to wait on: the preparer runs in the stage's
@@ -171,6 +173,7 @@ repository finished before its steps were published with a kind, through Pilot's
 repository runs it once (PilotApp's P-323); Pilot files the timings under the work item's
 repository. It reads the completed slices of the repository's spec repo, the run's and the plan's
 state files, and passes over a slice whose steps carry a kind, since that run's timings went live.
+Every run it reads took the older order of the tail, so its rounds go under the older kinds.
 Each round of a step gives one timing, keyed by the spec repo, the slice, the loop and the step's
 code, so that a second run replaces rather than doubles. Its duration is the sum of the round's
 recorded parts, the session, the gate runs and the fixer's rounds (the operator, 2026-11-20); it

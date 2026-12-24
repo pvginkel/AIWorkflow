@@ -107,6 +107,82 @@ RUN_HISTORY = [
     row(46, "doc-gate", 1, "green", None),
 ]
 
+# The same for a run whose steps after the phases are today's: P3 to P5 are red phases, of full
+# test run 2 (run 1 timed out and left no row), of Delivery's gate and of a build, P6 another
+# that merged with P5; the last four rows are the fixes pass's.
+TAIL_HISTORY = [
+    row(1, "code-writer", 1, "done", "1", "cw-1", kind="first"),
+    row(2, "gate", 1, "green", "1"),
+    row(4, "sweep", 2, "red"),
+    row(5, "test-fixer", 1, "issues", None, "tf-1"),
+    row(6, "code-writer", 1, "done", "3", "cw-3", kind="red-fix"),
+    row(7, "gate", 1, "green", "3"),
+    row(8, "sweep", 3, "green"),
+    row(9, "code-reviewer", 1, "signoff", None, "cr-1", findings=[]),
+    row(10, "wrap-up", 1, "done", None, "wu-1", kind="first"),
+    row(11, "doc-writer", 1, "done", None, "dw-1"),
+    row(12, "delivery-gate", 1, "red"),
+    row(13, "delivery-gate", 2, "green"),
+    row(14, "test-fixer", 2, "issues", None, "tf-2"),
+    row(15, "code-writer", 1, "done", "4", "cw-4", kind="red-fix"),
+    row(16, "gate", 1, "green", "4"),
+    row(17, "code-reviewer", 2, "signoff", None, "cr-2", findings=[]),
+    row(18, "doc-writer", 2, "done", None, "dw-2"),
+    row(19, "delivery-gate", 3, "green"),
+    row(20, "test-fixer", 3, "issues", None, "tf-3"),
+    row(21, "code-writer", 1, "done", "5", "cw-5", kind="red-fix"),
+    row(22, "gate", 1, "green", "5"),
+    row(23, "code-writer", 1, "done", "6", "cw-6", kind="first"),
+    row(24, "gate", 1, "green", "6"),
+    row(25, "code-reviewer", 3, "signoff", None, "cr-3", findings=[]),
+    row(26, "doc-writer", 3, "question", None, "dw-3"),
+    row(27, "doc-writer", 3, "done", None, "dw-4"),
+    row(28, "delivery-gate", 4, "green"),
+    row(29, "test-agent", 1, "action", None, "ta-1"),
+    row(30, "delivery-gate", 5, "green"),
+    row(31, "sweep", 4, "red"),
+    row(32, "test-fixer", 4, "clean", None, "tf-4"),
+    row(33, "sweep", 5, "green"),
+    row(34, "delivery-gate", 6, "green"),
+    row(35, "test-agent", 2, "blocked", None, "ta-2"),
+    row(36, "delivery-gate", 7, "green"),
+    row(37, "test-agent", 3, "clean", None, "ta-3"),
+    row(50, "wrap-up", 2, "done", None, "wu-2", kind="fixes"),
+    row(51, "delivery-gate", 8, "red"),
+    row(52, "test-fixer", 5, "clean", None, "tf-5"),
+    row(53, "delivery-gate", 9, "green"),
+]
+
+
+def tail_state(history=None, **kw) -> dict:
+    red = {"rows": [], "appended": True}
+    fixer = {"role": "test-fixer", "repo": "/work/Foo", "component": "backend"}
+    out = run_state(
+        copy.deepcopy(TAIL_HISTORY if history is None else history), tail=2,
+        known_phases=list("123456"), appended_phases=list("3456"),
+        phases={p: {"status": "merged", "target": "backend"} for p in "123456"},
+        red_phases={"3": {"target": "backend", "sweep": 2, **red},
+                    "4": {"target": "backend", "sweep": "Delivery r1's gate", **red},
+                    "5": {"target": "backend", "sweep": "Delivery r2's build of Foo at ab12",
+                          **red}},
+        base_dispatches=[
+            {**fixer, "round": 1, "sweep": 2, "as": "issues"},
+            {**fixer, "round": 2, "sweep": "Delivery r1's gate", "delivery": "r1 gate"},
+            {**fixer, "round": 3, "sweep": "Delivery r2's build of Foo at ab12",
+             "delivery": "r2 build"},
+            {"role": "test-agent", "round": 1}, {**fixer, "round": 4, "sweep": 4},
+            {"role": "test-agent", "round": 2}, {"role": "test-agent", "round": 3},
+            {**fixer, "round": 5, "sweep": "the fixes pass's gate, round 4",
+             "delivery": "r4 gate"}],
+        doc_phase={"run": 3, "stage": "done", "phases": ["6", "5"], "rounds": 0, "commits": [],
+                   "earlier": [
+                       {"run": 1, "phases": ["1", "2", "3"], "rounds": 0, "commits": []},
+                       {"run": 2, "phases": ["4"], "rounds": 0, "commits": []}]},
+        fixes={"started_at": ts(49)})
+    out.update(kw)
+    return out
+
+
 SLICE_JSON = {"slice": "001_one", "card": "FOO-7", "title": "001 — The one",
               "plan": {"phases": 2, "acceptance_criteria": 5},
               "close_out": {"entries": 4, "fixed": 1, "carded": 1, "closed": 2},
@@ -603,6 +679,193 @@ def test_plan_review_findings_from_slice_json():
         assert ms == [{"measure": "review_findings", "amount": 1}]
 
 
+# ---------------------------------------------------------------- the steps after the phases
+
+def tail_rows(data, state) -> dict:
+    build(data, run=state)
+    return run_rows(load(data)[0])
+
+
+def run_rows(records) -> dict:
+    return {r["key"].split("|", 1)[1]: r for r in records.stage_rows(f"{K}|run") if r["key"] != K}
+
+
+def before_the_tail(**kw) -> dict:
+    """The new run's record as an older run's: with no `tail`."""
+    out = tail_state(**kw)
+    del out["tail"]
+    return out
+
+
+def test_the_tail_the_driver_marks_is_the_one_read_here():
+    import run_tail
+    assert lr.TAIL == run_tail.TAIL
+
+
+def test_deliverys_gate_is_a_gate_of_the_run_and_the_fixes_passes_too():
+    with data_folder() as data:
+        rows = tail_rows(data, tail_state())
+        gates = {k: r for k, r in rows.items() if k.startswith("run|delivery-gate|")}
+        assert list(gates) == [f"run|delivery-gate|{n}" for n in range(1, 10)]
+        for n, r in enumerate(gates.values(), 1):
+            assert (r["kind"], r["part_of"], r["title"], r["variant"], r["round"]) == (
+                "gate", f"{K}|run", f"Delivery gate {n}", "delivery-gate", n)
+            assert (r["role"], r["rework_kind"], r["occasioned_by"]) == (None, None, None)
+        assert [r["outcome"] for r in gates.values()] == [
+            "red", "green", "green", "green", "green", "green", "green", "red", "green"]
+
+
+def test_deliverys_gate_gives_its_test_runs():
+    with data_folder() as data:
+        build(data, run=tail_state())
+        for minute, n, outcome in ((12, 1, "red"), (51, 8, "red")):
+            write(slice_dir(data) / "gates" / f"delivery-gate_{n}.json",
+                  dict(row(minute, "delivery-gate", n, outcome), repo="/work/Bar",
+                       test_counts=[counted("Bar", "app", 40 + n, False)]))
+        records, _ = load(data)
+        assert [(r["work_unit"].split("|", 1)[1], r["suite"], r["passed"], r["tests"])
+                for r in records.test_runs(f"{K}|run")] == [
+            ("run|delivery-gate|1", "Bar/app/test", False, 41),
+            ("run|delivery-gate|8", "Bar/app/test", False, 48)]
+
+
+def test_a_test_fixer_is_occasioned_by_the_red_it_was_given():
+    """The sweep before it, the last red run of Delivery's gate, the fixes pass's too, or for a
+    red build nothing: `base_dispatches` says which."""
+    with data_folder() as data:
+        rows = tail_rows(data, tail_state())
+        assert {k: r["occasioned_by"] and r["occasioned_by"].split("|", 1)[1]
+                for k, r in rows.items() if k.startswith("run|test-fixer|")} == {
+            "run|test-fixer|1": "run|sweep|1", "run|test-fixer|2": "run|delivery-gate|1",
+            "run|test-fixer|3": None, "run|test-fixer|4": "run|sweep|3",
+            "run|test-fixer|5": "run|delivery-gate|8"}
+
+
+def test_a_red_phase_is_occasioned_by_the_run_that_was_red():
+    """`red_phases` names it: a full test run by the number its row has as `round`, since the one
+    that timed out left none, Delivery's gate by its last red run, a build by nothing."""
+    with data_folder() as data:
+        rows = tail_rows(data, tail_state())
+        assert rows["run|sweep|1"]["round"] == 2 and rows["run|sweep|1"]["outcome"] == "red"
+        assert {p: rows[f"run|P{p}|code-writer|1"]["occasioned_by"] for p in "3456"} == {
+            "3": f"{K}|run|sweep|1", "4": f"{K}|run|delivery-gate|1", "5": None, "6": None}
+        state = tail_state()
+        state["red_phases"]["3"]["sweep"] = 1       # the run no row has
+        assert tail_rows(data, state)["run|P3|code-writer|1"]["occasioned_by"] is None
+
+
+def test_the_test_agents_round_continues_the_one_before_delivery():
+    """What Delivery did between two of its rounds parts them in an older run alone."""
+    with data_folder() as data:
+        rows = tail_rows(data, tail_state())
+        second, third = rows["run|test-agent|2"], rows["run|test-agent|3"]
+        assert (second["occasioned_by"], second["rework_kind"]) == (
+            f"{K}|run|test-agent|1", None)
+        # `blocked` is no question: the round after it is a continuation, with no occasion
+        assert (third["occasioned_by"], third["rework_kind"]) == (None, None)
+        old = tail_rows(data, before_the_tail())
+        for n in (2, 3):
+            assert (old[f"run|test-agent|{n}"]["occasioned_by"],
+                    old[f"run|test-agent|{n}"]["rework_kind"]) == (None, "rework")
+
+
+def test_only_deliverys_rows_are_passed_over_and_for_the_test_agent_alone():
+    with data_folder() as data:
+        history = copy.deepcopy(TAIL_HISTORY[27:36])
+        history.insert(3, row(31, "code-reviewer", 4, "signoff", None, "cr-4", findings=[]))
+        history += [row(38, "test-fixer", 6, "blocked", None, "tf-6"),
+                    row(39, "delivery-gate", 8, "red"),
+                    row(40, "test-fixer", 7, "clean", None, "tf-7")]
+        rows = tail_rows(data, tail_state(history))
+        assert (rows["run|test-agent|2"]["occasioned_by"],
+                rows["run|test-agent|2"]["rework_kind"]) == (None, "rework")
+        assert rows["run|test-fixer|7"]["rework_kind"] == "rework"
+        history = [row(1, "doc-writer", 1, "question", None, "dw-1"),
+                   row(2, "delivery-gate", 1, "green"),
+                   row(3, "doc-writer", 1, "done", None, "dw-2")]
+        rows = tail_rows(data, tail_state(history))
+        assert rows["run|doc-writer|1.2"]["occasioned_by"] is None
+
+
+def test_an_older_runs_orchestrator_row_parts_two_rounds_as_it_did():
+    """It is no unit, so the second round has the first as its occasion, and is rework."""
+    with data_folder() as data:
+        rows = tail_rows(data, before_the_tail(history=[
+            row(1, "test-agent", 1, "action", None, "ta-1"),
+            row(2, "orchestrator", 1, "done", None, "orch-run"),
+            row(3, "test-agent", 2, "clean", None, "ta-2")]))
+        assert (rows["run|test-agent|2"]["occasioned_by"],
+                rows["run|test-agent|2"]["rework_kind"]) == (f"{K}|run|test-agent|1", "rework")
+
+
+def test_a_later_run_of_the_docs_is_occasioned_by_the_last_phase_it_was_handed():
+    with data_folder() as data:
+        rows = tail_rows(data, tail_state())
+        assert {k: r["occasioned_by"] for k, r in rows.items() if "doc-writer" in k} == {
+            "run|doc-writer|1": None, "run|doc-writer|2": f"{K}|run|P4",
+            "run|doc-writer|3": f"{K}|run|P5",
+            "run|doc-writer|3.2": f"{K}|run|doc-writer|3"}      # its own question first
+        state = tail_state(copy.deepcopy(TAIL_HISTORY[:16]), run_phase="docs", exit=None,
+                           in_flight={"phase": None, "role": "doc-writer", "round": 2,
+                                      "session": "dw-2", "started_at": ts(17)})
+        assert tail_rows(data, state)["run|doc-writer|2"]["occasioned_by"] == f"{K}|run|P4"
+        state = tail_state()
+        state["doc_phase"]["earlier"][1]["phases"] = ["9"]      # a phase no unit has
+        assert tail_rows(data, state)["run|doc-writer|2"]["occasioned_by"] is None
+        state["doc_phase"] = {"stage": "done", "session": "dw-1"}       # an older run's
+        assert tail_rows(data, state)["run|doc-writer|2"]["occasioned_by"] is None
+
+
+def test_a_sweeps_title_follows_the_tail():
+    with data_folder() as data:
+        # by their own numbers: the first stopped the run and left no row
+        titles = ["Full test run 2", "Full test run 3", "Full test run 4", "Full test run 5"]
+        for state, want in ((tail_state(), titles), (before_the_tail(), [
+                f"Gate sweep {n}" for n in range(1, 5)])):
+            rows = tail_rows(data, state)
+            assert [r["title"] for r in rows.values() if r["kind"] == "sweep"] == want
+            assert rows["run|test-agent|1"]["title"] == "test-agent 1"      # the role's name
+
+
+def test_a_sweep_that_stopped_the_run_takes_a_number_and_no_other_sweeps_test_runs():
+    """It left no row, so the next one's place is behind its number: a new run goes by the number,
+    in its title and to its record, and an older one by the place, as it was labelled."""
+    with data_folder() as data:
+        rows = [{"phase": None, "role": "sweep", "round": n, "outcome": "green", "ts": ts(n)}
+                for n in (1, 3)]
+        build(data)
+        for n, tests in ((1, 10), (3, 30)):
+            write(slice_dir(data) / "sweeps" / f"r{n}.json", {
+                "run": n, "ran_at": ts(n), "results": [
+                    {"repo": "/work/App", "component": "app", "verb": "test", "outcome": "green",
+                     "duration_s": 5, "test_counts": [counted("App", "app", tests)]}]})
+        for extra, title, round_, ran in (({"tail": 2}, "Full test run 3", 3, [10, 30]),
+                                          ({}, "Gate sweep 2", 2, [10])):
+            write(slice_dir(data) / "state.json", run_state(copy.deepcopy(rows), **extra))
+            records = load(data)[0]
+            second = next(r for r in records.stage_rows(f"{K}|run")
+                          if r["key"] == f"{K}|run|sweep|2")
+            assert (second["title"], second["round"]) == (title, round_)
+            assert [t["tests"] for t in records.test_runs(f"{K}|run")] == ran
+
+
+def test_the_new_runs_units_are_in_order_and_read_alike_from_the_blob():
+    with data_folder() as data:
+        build(data, run=tail_state())
+        fresh, blob = load(data)
+        rows, seen = fresh.stage_rows(f"{K}|run"), set()
+        for r in rows:
+            assert all(k is None or k in seen for k in (r["part_of"], r["occasioned_by"])), r
+            seen.add(r["key"])
+        assert load(data, blob)[0].stage_rows(f"{K}|run") == rows
+        # the state's reduced contents read from the old chunk, not the file
+        path = slice_dir(data) / "slice.json"
+        write(path, dict(SLICE_JSON, card="FOO-8"))
+        os.utime(path, ns=(1, 1))
+        again = load(data, blob)[0].stage_rows(f"{K}|run")
+        assert again[1:] == rows[1:] and again[0]["card"] == "FOO-8"
+
+
 # ---------------------------------------------------------------- the driver's Test Runs
 
 def counted(repo, component, tests, passed=True):
@@ -657,6 +920,33 @@ def test_the_driver_test_runs_come_of_the_counts_it_kept():
         assert by[("run|sweep|1", "Foo/backend/test")]["started_at"] == \
             "2026-11-01T09:26:30.000000Z"
         assert all(r["retries_allowed"] is None for r in runs)
+
+
+def test_a_row_a_sweep_kept_of_an_earlier_one_is_no_test_run():
+    """A run made again for some repos (`since`) keeps the others' rows, unmarked but for the
+    folder their log lies in. Bar's `far` and Baz's `far` are both suites over Qux's files: the
+    first is kept, the second ran, and Qux is in no `since`."""
+    def result(repo, component, run, held=None, **kw):
+        return {"repo": f"/work/{repo}", "component": component, "verb": "test",
+                "outcome": "green", "duration_s": 5,
+                "log": f"/work/FooSpecs/slices/001_one/sweeps/r{run}/{repo}_{component}_test.log",
+                "test_counts": [counted(repo, component, 7)],
+                **({"held": f"/work/{held}"} if held else {}), **kw}
+
+    results = [result("Foo", "backend", 1), result("Foo", "client", 2, held="Baz"),
+               result("Bar", "far", 1, held="Qux"), result("Baz", "own", 2),
+               result("Baz", "far", 2, held="Qux"), result("Baz", "lib", 1, reused="sweep r1")]
+    partial = {"run": 2, "ran_at": ts(31), "outcome": "green", "results": results,
+               "since": {"/work/Foo": 1, "/work/Bar": 1}, "heads": {}}
+    with data_folder() as data:
+        def suites(doc):
+            write(slice_dir(data) / "sweeps" / "r2.json", doc)
+            return [r["suite"] for r in load(data)[0].test_runs(f"{K}|run")]
+        assert suites(partial) == ["Foo/client/test", "Baz/own/test", "Baz/far/test"]
+        # one with no `since` ran every row that names no other run, whatever its log says
+        whole = {k: v for k, v in partial.items() if k not in ("since", "heads")}
+        assert suites(whole) == ["Foo/backend/test", "Foo/client/test", "Bar/far/test",
+                                 "Baz/own/test", "Baz/far/test"]
 
 
 # ---------------------------------------------------------------- ties

@@ -29,10 +29,11 @@ _WORK_UNIT_KIND = (
     ("phase", "Phase", "One phase of a slice's plan, from its first round to its merge."),
     ("dispatch", "Dispatch", "One dispatch of one role in one round, as the driver "
                              "recorded it."),
-    ("sweep", "Sweep", "A loop-tail gate sweep the driver ran."),
+    ("sweep", "Sweep", "A full test run the driver made after a slice's phases, in an "
+                       "older run a gate sweep."),
     # O2, ruled: a driver's gate is a kind of its own, carried by the anchor.
-    ("gate", "Gate", "A gate the driver ran: a phase's gate, or the doc, wrap-up or "
-                     "fixes gate."),
+    ("gate", "Gate", "A gate the driver ran: a phase's gate, the wrap-up's or Delivery's, "
+                     "or an older run's doc or fixes gate."),
 )
 
 # Each allowed pairing, inner ⊂ outer.
@@ -66,14 +67,16 @@ _UNIT_OUTCOME = (
     ("invalid", "No verdict", "A session that wrote no verdict, or one that does not read."),
     ("nothing_ran", "Nothing ran", "A gate or sweep in which no command ran a check: neither "
                                    "green nor red."),
-    ("complete", "Complete", "A completion consult: the plan describes no outstanding work."),
-    ("appended", "Appended", "A completion consult that appended phases for outstanding "
+    ("complete", "Complete", "An older completion consult: the plan describes no outstanding "
                              "work."),
-    ("flake", "Flake", "A completion consult that took every red as a flake, for the "
+    ("appended", "Appended", "An older completion consult that appended phases for "
+                             "outstanding work."),
+    ("flake", "Flake", "An older completion consult that took every red as a flake, for the "
                        "test-fixer."),
-    ("fix_round", "Fix round", "A review consult that funded another fix round."),
-    ("merge", "Merge", "A review consult that merged the phase, its findings recorded."),
-    ("bail", "Bail", "A consult that stopped the slice."),
+    ("fix_round", "Fix round", "An older review consult that funded another fix round."),
+    ("merge", "Merge", "An older review consult that merged the phase, its findings "
+                       "recorded."),
+    ("bail", "Bail", "An older consult that stopped the slice."),
     ("proceed", "Proceed", "An older checkpoint consult: the rest of the plan holds."),
     ("amend", "Amend", "An older checkpoint consult that changed the rest of the plan."),
     ("another_round", "Another round", "An older review consult that granted one more review "
@@ -90,7 +93,8 @@ UNIT_OUTCOMES = frozenset(row[0] for row in _UNIT_OUTCOME)
 _REWORK_KIND = (
     ("rework", "Rework", "Work done again: a second round, an appended phase, a consult "
                          "other than the completion consult."),
-    ("consult", "Completion consult", "The completion consult, counted apart from rework."),
+    ("consult", "Completion consult", "An older run's completion consult, counted apart from "
+                                      "rework."),
 )
 
 _UNIT_MEASURE = (

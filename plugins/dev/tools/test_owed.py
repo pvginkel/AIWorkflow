@@ -916,7 +916,7 @@ def test_a_stamp_that_cannot_be_taken_stops_nothing():
         log = (slice_dir / "log.txt").read_text()
         assert "the clearing notes in the close-out report were not read (" \
             in log
-        assert "the preconditions the test phase ran on were not struck (" \
+        assert "the preconditions acceptance ran on were not struck (" \
             in log
 
 

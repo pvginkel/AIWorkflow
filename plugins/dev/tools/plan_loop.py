@@ -2125,7 +2125,7 @@ class PlanLoop:
             "headline": act or f"Settle {ids} after {after}",
             "body": "\n\n".join(words),
             "consequence": f"{ids} {'stays' if one else 'stay'} unproven until "
-                           "then; the test phase does not settle "
+                           "then; acceptance does not settle "
                            f"{'it' if one else 'them'}.",
             "provenance": f"read — `verification.json`'s `owed_after`, {SEEDED}",
             "proposal": _owed_proposal(

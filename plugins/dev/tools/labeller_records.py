@@ -55,16 +55,24 @@ COMMIT_RE = re.compile(r"\bgit\b[^\n]*?\bcommit\b")
 
 # ---------------------------------------------------------------- the records' vocabulary
 
-INDEX_FORMAT = 3            # bump when the blob's content changes shape
+INDEX_FORMAT = 4            # bump when the blob's content changes shape
 MAX_BLOB = 16 * 1024 * 1024
 STAMP_FORMAT = "1"
 STATE_FILES = {"plan_state.json": "plan", "state.json": "run"}
 STAGE_ORDER = ("triage", "plan", "run", "close-out")
 STAGE_TITLES = {"triage": "Triage", "plan": "Plan", "run": "Run", "close-out": "Close out"}
-GATE_ROLES = ("gate", "doc-gate", "wrap-up-gate", "fixes-gate", "fixes-doc-gate")
+GATE_ROLES = ("gate", "doc-gate", "wrap-up-gate", "delivery-gate", "fixes-gate",
+              "fixes-doc-gate")
 GATE_TITLES = {"gate": "Gate", "doc-gate": "Doc gate", "wrap-up-gate": "Wrap-up gate",
-               "fixes-gate": "Fixes gate", "fixes-doc-gate": "Fixes doc gate"}
+               "delivery-gate": "Delivery gate", "fixes-gate": "Fixes gate",
+               "fixes-doc-gate": "Fixes doc gate"}
 NOT_UNITS = ("orchestrator",)
+# A run state's `tail` where its steps after the phases are today's (`run_tail.TAIL`, not
+# imported: it brings the driver's modules along). A run without it keeps what it was labelled.
+TAIL = 2
+# What Delivery can leave between a test agent's round and the next: its gate, the full test run
+# it makes for origin's commits, and the test-fixers of either.
+DELIVERY_ROLES = ("delivery-gate", "sweep", "test-fixer")
 # § Work Units, `outcome` (t17-labeller-2.md D5, ruled 2026-11-16): a history word that means one
 # of the record's six takes it; every other word the driver writes is a Unit Outcome of its own,
 # declared in labeller_vocab (`UNIT_OUTCOMES`); a word in neither has none.
@@ -210,6 +218,26 @@ def _reduce_row(h: dict, stage: str) -> dict:
             "findings": len(f) if isinstance(f, list) else None}
 
 
+def _reduce_tail(doc: dict) -> dict:
+    """What a run's record holds of its steps after the phases that no history row says: the
+    order they are in (`tail`), the red a test-fixer's round was given where it is one of
+    Delivery's (`fixers`, by the round), the run whose red a phase was appended for (`reds`, by
+    the phase), and the last phase each run of the docs was handed (`docs`, by the run)."""
+    fixers = {str(_int(d.get("round"))): str(d["delivery"])
+              for d in doc.get("base_dispatches") or [] if isinstance(d, dict)
+              and d.get("role") == "test-fixer" and _str(d.get("delivery"))}
+    held = doc.get("red_phases")
+    reds = {str(pid): rec["sweep"] for pid, rec in
+            (held if isinstance(held, dict) else {}).items()
+            if isinstance(rec, dict) and isinstance(rec.get("sweep"), (int, str))}
+    ds = doc.get("doc_phase")
+    ds = ds if isinstance(ds, dict) else {}
+    docs = {str(_int(d.get("run"))): str(d["phases"][-1])
+            for d in [*(ds.get("earlier") or []), ds]
+            if isinstance(d, dict) and _int(d.get("run")) and d.get("phases")}
+    return {"tail": _int(doc.get("tail")), "fixers": fixers, "reds": reds, "docs": docs}
+
+
 def _reduce_state(doc: dict, stage: str) -> dict:
     """The facts of a state file the labeller reads, and nothing else: what a rewrite that
     changes none of them leaves the same."""
@@ -255,6 +283,7 @@ def _reduce_state(doc: dict, stage: str) -> dict:
             "role": _str(inf.get("role")) or "unknown", "round": _int(inf.get("round")),
             "session": _str(inf.get("session")), "start": _str(inf.get("started_at")),
             "kind": _str(inf.get("kind")), "site": _str(inf.get("site"))},
+        **(_reduce_tail(doc) if stage == "run" else {}),
     }
 
 
@@ -310,12 +339,19 @@ def _reduce_gate(doc: dict) -> dict:
 def _reduce_sweep(doc: dict) -> dict:
     if not isinstance(doc, dict):
         return {}
+    # A run made again in some repos alone (it has `since`) keeps the others' rows of the run
+    # before it. What tells such a row is its log, which lies in that run's folder: `since` and
+    # the row's `held` do not, where two repos have a suite over the files of a third and one of
+    # the two ran.
+    folder = f"r{_int(doc.get('run'))}" if "since" in doc else None
     results = []
     for r in doc.get("results") or []:
         if isinstance(r, dict):
+            kept = folder is not None and Path(str(r.get("log"))).parent.name != folder
             results.append({"repo": _base(r.get("repo")), "component": _str(r.get("component")),
                             "verb": _str(r.get("verb")), "outcome": _str(r.get("outcome")),
-                            "dur": _num(r.get("duration_s")), "reused": bool(r.get("reused")),
+                            "dur": _num(r.get("duration_s")),
+                            "reused": bool(r.get("reused")) or kept,
                             "counts": _reduce_counts(r.get("test_counts"))})
     return {"run": _int(doc.get("run")), "ran_at": _str(doc.get("ran_at")), "results": results}
 
@@ -886,6 +922,7 @@ class _Units:
                                 ended_at=_iso(_epoch(mine[-1]["ts"])) if merged and mine else None,
                                 outcome="done" if merged else None), st_key)
         appended = set(st.get("appended") or [])
+        tail = st.get("tail") == TAIL
         completion_first = None
         if stage == "run" and not any(r["site"] for r in rows if r["role"] == "consult"):
             completion_first = next((i for i, r in enumerate(rows)
@@ -921,9 +958,28 @@ class _Units:
                     return k
             return None
 
+        def before(role: str, phase) -> dict | None:
+            """The row before a round of `role` in its phase; before a test agent's round, what
+            Delivery did since the last one is passed over."""
+            over = DELIVERY_ROLES if tail and role == "test-agent" else ()
+            return next((r for _, r in reversed(seen.get(phase) or [])
+                         if r["role"] not in over), None)
+
+        def red_unit(run: int | str | None) -> str | None:
+            """The unit of a red run as a red phase's or a test-fixer's record names it
+            (`red_run.plan`, `delivery._gate_row`): a full test run by its number, which its
+            row has as `round` whatever its place, or one of Delivery's by its name. That is
+            its gate, the last red run of it, or a build, which has no unit."""
+            if isinstance(run, int):
+                return back(None, lambda x: x["role"] == "sweep" and x["round"] == run)
+            if run is not None and run.endswith(" gate"):
+                return back(None, lambda x: x["role"] == "delivery-gate"
+                            and x["outcome"] == "red")
+            return None
+
         def occasion(r: dict, kind: str | None) -> str | None:
             role, phase = r["role"], r["phase"]
-            prev = (seen.get(phase) or [(None, None)])[-1][1]
+            prev = before(role, phase)
             stops = role.endswith("-writer") or role == "test-agent"
             if stops and (kind == "ruling" or (prev is not None and prev["role"] == role
                                                and prev["outcome"] in STOP_OUTCOMES)):
@@ -942,11 +998,18 @@ class _Units:
                         (prev["role"] in GATE_ROLES and prev["outcome"] == "red")
                         or prev["role"] == "test-fixer")):
                     return back(phase, lambda x: x["role"] in GATE_ROLES and x["outcome"] == "red")
+                if kind == "red-fix":
+                    return red_unit((st.get("reds") or {}).get(phase))
                 return None
             if role == "test-fixer":
                 if phase is not None:
                     return back(phase, lambda x: x["role"] in GATE_ROLES and x["outcome"] == "red")
-                return back(None, lambda x: x["role"] == "sweep")
+                red = (st.get("fixers") or {}).get(str(r["round"]))
+                return red_unit(red) if red else back(None, lambda x: x["role"] == "sweep")
+            if role == "doc-writer" and (r["round"] or 1) > 1:
+                # a later run of the docs, for what merged since the one before it
+                pid = (st.get("docs") or {}).get(str(r["round"]))
+                return f"{st_key}|P{pid}" if self.has(f"{st_key}|P{pid}") else None
             if role == "consult" and phase is not None:
                 return back(phase, lambda x: x["role"] == "code-reviewer")
             if role == "plan-writer" and (r["round"] or 1) > 1:
@@ -964,6 +1027,8 @@ class _Units:
             if phase is not None and phase in appended:
                 return "rework"
             prev = last.get(phase)
+            if tail and role == "test-agent" and (was := before(role, phase)):
+                prev = (was["role"], was["outcome"])
             cont = prev is not None and prev[0] == role and prev[1] in (*STOP_OUTCOMES, "blocked")
             return "rework" if (r["round"] or 0) >= 2 and not cont else None
 
@@ -989,10 +1054,15 @@ class _Units:
             if role == "sweep" and stage == "run":
                 sweep_n += 1
                 key = f"{st_key}|sweep|{sweep_n}"
-                row = _unit(key, "sweep", st_key, f"Gate sweep {sweep_n}", round=sweep_n,
+                # The run's own number, which one that stopped the run took without a row. An
+                # older run keeps the place it was labelled by.
+                n = (r["round"] or sweep_n) if tail else sweep_n
+                title = f"Gate sweep {n}" if not tail else \
+                    "Full test run" + (f" {n}" if n > 1 else "")
+                row = _unit(key, "sweep", st_key, title, round=n,
                             outcome=self._outcome(r), started_at=_iso(start), ended_at=_iso(end))
                 self._add(row, st_key)
-                rec = sweeps_by_run.get(sweep_n)
+                rec = sweeps_by_run.get(n)
                 if rec is not None:
                     self.test_runs.setdefault(st_key, []).extend(
                         _sweep_runs(rec, key, start, end))

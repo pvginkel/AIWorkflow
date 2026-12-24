@@ -242,7 +242,7 @@ def test_a_red_nobody_measured_is_measured_before_it_buys_a_phase():
                 assert "noted_reds" not in state
                 body = (slice_dir / "plan.md").read_text()
                 body = body[body.index("### P2"):]
-            assert "`kc project test --project app` went red in the sweep, " \
+            assert "`kc project test --project app` went red in the full test run, " \
                 "and again when the driver ran it whole on the same tree. " \
                 "The whole suite on base123, the commit before the slice, " \
                 f"came to: {said}" in " ".join(body.split())
@@ -387,7 +387,7 @@ def test_a_red_lint_and_build_are_one_phase_with_no_fixer():
             in plan
         for verb in ("lint", "build"):
             assert f"`kc project {verb} --project app`, run in {repo}, is " \
-                f"red:\n- the sweep's run: {slice_dir}/sweeps/r1/" \
+                f"red:\n- the full test run: {slice_dir}/sweeps/r1/" \
                 f"repo_app_{verb}.log" in plan
         writer = prompts(r, "code-writer")[1]
         assert "for a\nred of its full test run, to resolve in app" in writer
@@ -422,7 +422,7 @@ def test_a_red_the_fixer_places_in_the_slice_is_a_phase_with_its_brief():
         assert "- the same tests on the commit before the slice, base123" \
             in section
         assert "- The driver's measurement: `kc project test --project app` " \
-            "went red in the sweep on 1 test" in section
+            "went red in the full test run on 1 test" in section
         assert "take it, and do not repeat it" not in section, \
             "that is the test-fixer's instruction"
         assert "- The test-fixer's round (r1) answered `issues`: red 5 of 5 " \

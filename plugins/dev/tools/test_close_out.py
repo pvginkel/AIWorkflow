@@ -975,7 +975,7 @@ def test_an_unsettling_note_leaves_the_entry_on_the_list_it_names():
         slice_dir = _owing_report(tmp)
         for eid, step, offer in (
                 ("B1", "push", "to stop the slice, and offered no phase that fixes it"),
-                ("B3", "test", "to go on, for the test phase to fail the criterion")):
+                ("B3", "test", "to go on, for acceptance to fail the criterion")):
             code, out, err = run_cli("note", slice_dir, eid, "--by", WU, "--unsettled", step,
                                      "--text", "a commit holds it", "--date", "2026-12-23")
             assert (code, out) == (0, f"{eid} noted, unsettled for the {step}: the operator "
@@ -1253,7 +1253,7 @@ def test_the_work_list_ends_on_what_is_owed_before_the_push_and_the_test():
                                "operator's to set up — for each, read whether it holds, "
                                "changing nothing")
         assert "`note --clears test`" in head
-        assert rows == ["A1 — Set the stage's token (due before the test phase; check: env "
+        assert rows == ["A1 — Set the stage's token (due before acceptance; check: env "
                         "STAGE_TOKEN)"]
         # a mark takes an entry off the list and not out of its block, a clearing
         # note the other way round
@@ -3725,7 +3725,7 @@ def test_settle_finds_its_action_by_the_field_whatever_its_headline_says():
         slice_dir = _owed_slice(tmp, [
             _criterion("V01", DEPLOY, "owed"), _criterion("V06b", DEPLOY, "owed"),
             _criterion("V09", DEPLOY, "owed")])
-        seeded = {"consequence": "V01, V06b stay unproven until then; the test phase does "
+        seeded = {"consequence": "V01, V06b stay unproven until then; acceptance does "
                                  "not settle them.",
                   "provenance": f"read — verification.json, {close_out.SEEDED}",
                   "proposal": "When that has happened, say so: the session settles V01, "
@@ -4094,8 +4094,8 @@ def test_render_header_with_and_without_state_and_stamp():
         (slice_dir / "state.json").write_text(json.dumps(STATE))
         header = close_out.stamp_header(slice_dir)
         assert header == ("Run: 2026-08-14 19:49 → 23:53 · 11 phases (8 planned, "
-                          "P9, P10, P11 appended) · 2 bail-outs · 1 test round · "
-                          "doc phase done")
+                          "P9, P10, P11 appended) · 2 bail-outs · doc phase "
+                          "done · 1 acceptance round")
         text = (slice_dir / "close-out-record.md").read_text()
         assert "<not yet stamped>" not in text
         block = text[text.index("Run:"):]
@@ -4124,36 +4124,50 @@ def test_run_header_pieces():
              "updated_at": "2026-08-15T01:02:03+02:00",
              "run_phase": "bailed", "known_phases": ["1"], "test_rounds": 0}
     assert close_out.run_header(state) == (
-        "Run: 2026-08-14 19:49 → 2026-08-15 01:02 · 1 phase · 0 test rounds · run bailed")
+        "Run: 2026-08-14 19:49 → 2026-08-15 01:02 · 1 phase · 0 acceptance rounds · run bailed")
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir = make_slice(tmp)
         (slice_dir / "bailout.json").write_text("{}")
         assert close_out.run_header({"run_phase": "docs"}, slice_dir) == \
-            "Run: run bailed in docs"
+            "Run: run bailed in the doc phase"
     state = dict(STATE, bailouts=[{"question": True}, {"question": False}])
     assert "2 bail-outs (1 operator question)" in close_out.run_header(state)
     assert "· 0 bail-outs ·" in close_out.run_header(dict(STATE, bailouts=[]))
 
 
 def test_run_header_says_what_the_wrap_up_did():
-    """After the doc phase's piece: `wrap-up landed` or `wrap-up left out`,
-    nothing for a wrap-up nothing waited for. A project with no doc phase
-    runs the ladder for the wrap-up alone (`writer: false`), and that is no
-    doc phase done."""
+    """`wrap-up landed` or `wrap-up left out`, before the doc phase's piece,
+    nothing for a wrap-up nothing waited for. An older plugin ran the doc
+    phase's ladder for the wrap-up alone in a project with none (`writer:
+    false`), and that is no doc phase done."""
     def header(**wrap_up):
         return close_out.run_header(dict(STATE, wrap_up=wrap_up))
-    assert header(outcome="landed").endswith("· doc phase done · wrap-up landed")
+    said = " · doc phase done · 1 acceptance round"
+    assert header(outcome="landed").endswith("· wrap-up landed" + said)
     assert header(outcome="left_out", reason="the session timed out after 7200s"
-                  ).endswith("· doc phase done · wrap-up left out")
+                  ).endswith("· wrap-up left out" + said)
     for quiet in (header(outcome="skipped"), header(outcome=None),
                   close_out.run_header(STATE)):
         assert "wrap-up" not in quiet
-        assert quiet.endswith("· doc phase done")
+        assert quiet.endswith(said)
     no_writer = dict(STATE, doc_phase={"stage": "done", "writer": False},
                      wrap_up={"outcome": "landed"})
     text = close_out.run_header(no_writer)
     assert "doc phase" not in text
-    assert text.endswith("· 1 test round · wrap-up landed")
+    assert text.endswith("· wrap-up landed · 1 acceptance round")
+
+
+def test_run_header_counts_the_runs_own_deliveries():
+    """In the order the steps are taken, the fixes pass's rounds apart."""
+    rounds = [{"round": 1}, {"round": 2}, {"round": 3, "pass": "fixes"}]
+    text = close_out.run_header(dict(STATE, delivery={"rounds": rounds}))
+    assert text.endswith("· doc phase done · 2 deliveries · 1 acceptance round")
+    for none in (None, {}, {"rounds": rounds[2:]}):
+        assert "deliver" not in close_out.run_header(dict(STATE, delivery=none))
+    for stage, said in (("delivery", "run in delivery"), ("phases", "run in its phases"),
+                        ("sweep", "run in the full test run"),
+                        ("consult", "run consult")):    # an older plugin's
+        assert close_out.run_header({"run_phase": stage}) == f"Run: {said}"
 
 
 def test_run_header_counts_the_split_phases_among_the_appended():
@@ -5384,7 +5398,7 @@ def test_owed_before_push_and_before_the_test_phase_read_the_due_an_author_set()
         assert push == [("B1", [due]), ("B3", [due, "its area is sensitive"]),
                         ("I1", [due])]
         test = [(e["id"], r) for e, r in close_out.owed_before_test(slice_dir)]
-        assert test == [("B2", ["due before the test phase"]), ("P1", ["V01", "V15"])]
+        assert test == [("B2", ["due before acceptance"]), ("P1", ["V01", "V15"])]
         close_out.strike_entry(slice_dir, "B1", "fixed")
         assert [e["id"] for e, _ in close_out.owed_before_push(slice_dir)] == ["B3", "I1"]
 

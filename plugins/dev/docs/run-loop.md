@@ -648,17 +648,15 @@ review, not a cost. Then:
     no `qlty` on the PATH, a qlty that cannot run, or a tracked `.qlty/`. It bails
     `protocol_failure` with the check's fix, and the resume counts again.
   - **Once is once across resumes.** A resume appends no split phase the record holds twice,
-    counts again only where the second count has not run, and enters no finding twice. A run whose
-    loop tail began before it counted, begun on a plugin without the step, is not counted, since
-    its split would land after its review. With no table the count finds nothing and nothing
-    changes; the record says only that the step ran.
+    counts again only where the second count has not run, and enters no finding twice. With no
+    table the count finds nothing and nothing changes; the record says only that the step ran.
   - **A plan with no phases is the split step's.** `/dev:refactor`, the ad hoc refactoring run,
     writes such a plan, so the count is its plan. The driver starts on a plan with no phases only
     where the check finds something, and refuses it, as a plan with no work, where the check finds
     nothing or cannot count. The step then runs at once and plans the whole run. `--dry-run`
     prints the split phases it would append, each with its `target=` line, so the start's push
     ask names their repos.
-- **The full test run** — the gate sweep, in the log and in `state.json`. Once the plan's phases
+- **The full test run**, `gate_sweep` in `state.json`. Once the plan's phases
   and the split phases have merged, the driver itself runs
   `kc project lint` + `build` + `test`, per component so every red is visible (component sets
   re-read at sweep time), across every repo
@@ -1821,32 +1819,34 @@ the list and calls nothing. A step is a `code`, a `label` short enough for a pho
 `[<phase>.]<name>[-<round>]`, its name from a fixed set, and a round past the first is a step of
 its own, never a reused one, so the tile shows the work growing. Each step also carries its
 `kind`, the name Pilot estimates its length by, from the one map in `pilot_progress.py` (the
-operator, 2026-11-20); codes never change, since the debrief and the labeller read them:
+operator, 2026-11-20). A code once used is never given another meaning, since the debrief, the
+labeller and Pilot's history read it:
 
 | Name | Kind | Codes and labels | Active from, until the next step starts |
 |---|---|---|---|
 | `code` | `code-writer` | `P3.code` "P3 · \<title\>", `P3.code-2` "P3 · code 2" | a code-writer round's dispatch (the first, a fix phase's, a gate fix), through the gate and the merge after it |
-| `sweep` | `sweep` | `sweep` "Gate sweep", `sweep-2` "Gate sweep 2" | a full test run that is made, to its record, and again through the test-fixer's rounds on its reds; the first is listed from the start, and one the run passes over, its record reused, is finished unrun |
+| `sweep` | `sweep` | `sweep` "Full test run", `sweep-2` "Full test run 2" | a full test run that is made, to its record, and again through the test-fixer's rounds on its reds; the first is listed from the start, and one the run passes over, its record reused, is finished unrun. One that Delivery makes for origin's commits runs inside Delivery's step, whose clock stands still meanwhile |
 | `review` | `review` | `review` "Slice review", `review-2` "Slice review 2" | a slice review's dispatch, through the driver's funding rule and the fix phases it appends; the first is listed from the start, and finished unrun where the run passes over it. A run before 0.10.145 reviewed each phase: `P3.review` "P3 · review" |
-| `consult` | `consult` | `consult` "Completion consult" | nothing any more: the session that ruled on outstanding work after the phases, retired with the tail redesign. The name and the kind stay for the runs that had one |
-| `test` | `test` | `test` "Test phase", `test-2` "Test phase 2" | a test round's dispatch, to its verdict and the verdict and push checks after it |
-| `docs` | `docs` | `docs` "Doc phase", `docs-2` "Doc phase 2" | a doc-writer's dispatch, to the merge of its branch |
 | `wrap-up` | `wrap-up` | `wrap-up` "Wrap-up" | the wrap-up, through its gate and its merge, or its leave-out |
+| `docs` | `docs` | `docs` "Doc phase", `docs-2` "Doc phase 2" | a doc-writer's dispatch, to the merge of its branch |
+| `delivery` | `delivery` | `delivery` "Delivery", `delivery-2` "Delivery 2" | a round of Delivery, from the hold on what the report owes to its last build and rollout: its gate, the checks, the wait for the lease, the pushes, and the test-fixers on a red of its gate or of a build |
+| `acceptance` | `acceptance` | `acceptance` "Acceptance", `acceptance-2` "Acceptance 2" | a test round's dispatch, to its verdict and the verdict and push checks after it |
+| `consult`, `test` | `consult`, `test` | as an older run listed them | nothing: the completion consult, which is retired, and the test phase before it was acceptance. Pilot's history has both kinds, and no new run adds to it |
 | `close-out` | `close-out` | `close-out` "Close-out" | the close-out's continuation, published by its session, its clock paused while `fixes` runs; on the continuation's list, never the run's (below) |
 | `fixes` | `fixes` | `fixes` "Fixes", "Fixes · 2 landed, 1 carded" once done | the fixes pass, after the close-out is answered: its dispatch, delivery and record; on the continuation's list (§ The fixes pass) |
 
 The round is the one the run counts: the phase's code-writer rounds, the sweep runs, the slice
-reviews, the doc phase's runs, the test rounds. A reattached round keeps its number and
-so its step.
+reviews, the doc phase's runs, the rounds of Delivery, the test rounds. A reattached round keeps
+its number and so its step, and so does a round of Delivery that a resume takes up again.
 
 At the start, on disk before the start is reported, so that the first `wait` finds it, the whole
 known list goes in `pending`: each phase's `code` in the plan's order, then the first `sweep` and
 the first slice `review`, which every run takes, then `wrap-up`, then `docs` where the project runs
-that phase, then `test`. A resume keeps the list it finds, and
-one whose state has none, a run started before 0.10.29, seeds it from where the run stands: each
-phase already `✅ DONE` as `done`, the sweep and the review `done` behind a run that
-took one or is past them, and the wrap-up and the docs `done` where their records say so. A list from before 0.10.91, with no sweep in it, is kept as it is, and gains
-one as a step that starts. A phase the plan gains, a split phase, a red phase, a fix phase, the
+that phase, then `delivery` and `acceptance` (`run_tail.py`). A resume keeps the list it finds, but
+for the steps after the phases of a run that is still in its coding phases. Those are listed afresh,
+before the start is reported, so that a run begun on an older plugin, which listed a consult and had
+the test phase before the docs, shows the steps it will take. A state with no list, from a run
+started before 0.10.29, gets the whole one, each phase already `✅ DONE` as `done`. A phase the plan gains, a split phase, a red phase, a fix phase, the
 test phase's or the operator's, has its step added `pending` at the next parse, before the first pending step
 of a later phase or of the run's tail, the first sweep's now among them. A step that starts goes
 in before the first pending step, or is the pending one of its code, so the list reads in the
@@ -1855,13 +1855,15 @@ all `done`, and so is a run's every step at exit 0.
 
 **A step the run passes over** is finished unrun, `done` with no duration, never left `pending`
 on a run that went past it: the sweep and the review once the run is past both, over a sweep on
-record that stands or on a resume past the review; and the wrap-up, where the report holds no live
-entry. A step of a run that stops before it stays `pending`.
+record that stands or on a resume past the review; the wrap-up, where the report holds no live
+entry; and at the run's end any that is left, as the docs of a project that switched them off on
+the way. A step of a run that stops before it stays `pending`.
 
 **The launch's list.** A fresh `run --detach` publishes the seeded list, every step `pending`,
 before it hands back, whatever the driver has started meanwhile; a `--resume --detach` publishes
 the list as it stood before the driver went on, read before it is spawned: done steps done, a
-round the stop left active still active, the rest pending. So every step the driver starts after
+round the stop left active still active, the rest pending, those of a run still in its coding
+phases as the driver is about to list them. So every step the driver starts after
 the launch stood on the work item's first list, and only a round running across a stop comes onto
 a continuation's list begun (pilot.md § The progress, listed before it starts). A publication
 that fails is a line in `log.txt` and never fails the launch.
@@ -1874,6 +1876,8 @@ that fails is a line in `log.txt` and never fails the launch.
 
 - **A usage halt is not in it.** The session-limit sleep pauses the active step's clock
   (`paused`), and it runs again however the sleep ends.
+- **A step inside it is not.** The full test run that Delivery makes for origin's commits pauses
+  Delivery's clock the same way, and a stop in between leaves it paused until the round goes on.
 - **A stop is not in it.** Every exit banks the active step's open stretch, so the time the run
   then stands stopped, a hand-back's wait on the operator above all, is not the step's. A driver
   killed with no exit on record is banked up to its last sign of life, `log.txt`'s last write as
@@ -1887,15 +1891,15 @@ that fails is a line in `log.txt` and never fails the launch.
 What fits no name is folded into the step it happens in, never given a step of its own: the gate,
 the merge and a rebase onto a moved base into the code round before it; the test-fixer that takes a
 sweep's red into that sweep; the review's funding
-rule and its fix phases' append into the review; the wrap-up's gate and merge into the wrap-up.
-The run's start
-(preflight, the tool and service checks, the setup) and Delivery are in no step.
+rule and its fix phases' append into the review; the wrap-up's gate and merge into the wrap-up. In
+no step are the run's start (preflight, the tool and service checks, the setup) and refactoring's
+counts.
 
 **The conversations.** A step carries the sessions that did its work, each added to the active
 step the moment the loop notes the session, from the round's start: the writer's, the
 reviewer's, a gate-fix's, the test agent's, the doc writer's, the wrap-up's and the
-test-fixer's, a sub-agent's work being its session's. A sweep spawns no session, so its step names
-only those of the test-fixers on its reds.
+test-fixer's, a sub-agent's work being its session's. A sweep and a round of Delivery spawn no
+session of their own, so their steps name only those of the test-fixers on their reds.
 They are kept as noted and sent clipped as pilot.md § The progress says.
 
 **The gate mark.** The driver's own gate runs inside a phase's code round, its gate, the re-gate
@@ -1924,7 +1928,8 @@ in `log.txt`.
 **A repeat round's why.** The step that opens a round past the first carries `why`, one line of
 at most 120 characters saying what the round before left unsettled, cut with an ellipsis past
 that. A round opens at its first step: a phase's at its `code` step, the slice review's at its
-`review`, the full test run's at its `sweep`, the test phase's at `test`. A round dispatched again
+`review`, the full test run's at its `sweep`, Delivery's at `delivery`, a test round's at
+`acceptance`. A round dispatched again
 under its number carries none. The run keeps the why in `state.json`'s `why_next` from the moment the round before ends
 unsettled until the step takes it off as it starts ([runner-state.md](runner-state.md) §
 state.json), so that a halt or a resume in between loses none; a stop in between puts its own line
@@ -1935,9 +1940,10 @@ in its place (the table's last row), the last line set standing. Whose words the
 | A slice review's blocking findings, its round 1 fix phases automatic (on the next review) | the findings' own one-line summaries, in the review's order, joined by `;`; with none listed, "The reviewer found blocking issues" (or "critical problems") |
 | Fix phases funded for some of a review's findings, from round 2 on (on the next review) | the funded findings' summaries, as above |
 | A red phase gate | "The gate went red: " and the commands that went red |
-| The test-fixer's `clean` on a sweep's red | "The test-fixer committed in " and the repos, then " on gate sweep 1's red, so the sweep runs again" |
-| Red phases appended for a sweep's red (on the next sweep) | "Follows P9, for gate sweep 1's red: " and the red rows |
-| The test phase's `findings` | the test agent's `why`, on the next test round; without one, "The test phase appended P9" |
+| The test-fixer's `clean` on a sweep's red | "The test-fixer committed in " and the repos, then " on full test run 1's red, so the sweep runs again" |
+| Red phases appended for a sweep's red (on the next sweep) | "Follows P9, for full test run 1's red: " and the red rows |
+| Acceptance's `findings` | the test agent's `why`, on the next test round; without one, "Acceptance appended P9" |
+| A round of Delivery (on the next one) | the phases merged since, "Follows P9", or "Goes over it again", then what sent the last one back to the code, as "the build's red has a phase", or that its last rollout failed or the run stopped after it; or "Commits came in behind the last one". Read off Delivery's record as the round starts, so no `why_next` holds it |
 | A sweep run again with nothing above | what the wrap-up's gate met red of the base's on a tree the recorded sweep never ran on, the repos origin was taken in since it, those that moved, or the gate ruling withdrawn |
 | A stop the resume follows | an operator question: "Follows the operator's answer to the question the run stopped on"; a run's action: "Follows what was pasted back on the action the run stopped on"; a timeout: "The round before ran out of time: " and what ran out; any other: "Resumed after the run stopped: " and its reason |
 

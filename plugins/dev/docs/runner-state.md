@@ -27,7 +27,9 @@ the stage the run is in, `sweep` the full test run and the routing of its reds, 
 review's from 0.10.145, `delivery` the hold on what the report owes, the push and what follows it, `acceptance`
 the test phase; a full test run made for origin's commits in the delivery is `sweep` while it runs, and
 where it holds a red until that is routed; a bail leaves it at the stage it stopped in, which is what `--resume`
-re-enters, and records the stop in `bailouts` and `bailout.json`), `bases` (base branch per
+re-enters, and records the stop in `bailouts` and `bailout.json`), `tail` (`2` from right before the
+run's first step after its phases: which order those steps are in, `run_tail.py`. A run without it has
+not come that far, or took them on a plugin that had another order, § Resume and crash recovery), `bases` (base branch per
 target repo — the branch the run found there, never a
 `phase/…` one; a bail checks each back out from the run's own branch), `shared_repos` (the repos
 kc marks shared — one clone mounted into every environment — whose phases work in a worktree, as
@@ -169,9 +171,8 @@ function's name and lines, the other copies of identical code) and absent from a
 before 0.10.156 — and whether its section is `appended` to the plan yet; and
 `left`, null until the count after the split phases, then the findings it found, each a finding
 with `reported`, whether its close-out decision is written. Where the first count found
-nothing, no `[refactor]` table among the reasons, or the run's loop tail began before the step,
-it is `{"phases": {}, "left": null}`; absent on a run started before the step and not yet at
-its tail),
+nothing, no `[refactor]` table among the reasons,
+it is `{"phases": {}, "left": null}`; absent on a run not yet at its tail),
 `red_phases` (per red phase the driver appended, [run-loop.md](run-loop.md) § After the last phase,
 by its id: its `target`, the number of the `sweep` whose red it is for, or for one of Delivery's the
 name of its run, as `Delivery r2's gate`, its `rows`, to which that
@@ -243,7 +244,8 @@ state, kind}`, a step that opens a round past the first its `why` too; a step th
 its clock, `started`, the time it last started, and `spent`, the seconds it banked before,
 `paused` while a usage halt's sleep or, for the close-out, the fixes pass stops it, which
 `wait`'s `running` line counts and Pilot is never sent; a step done that ran its `duration`, its
-whole seconds; `conversations`, the sessions that did its work, each added as the loop notes it;
+whole seconds, and `paused` too while the full test run it makes has the clock, on Delivery's;
+`conversations`, the sessions that did its work, each added as the loop notes it;
 and on a code round `gate_s`, the seconds its finished gate runs took, `gate_started` while one
 runs, and `marked` once they passed the repo's threshold: seeded before the start is reported,
 edited as each round starts and ends, and read by the launcher and `wait`, which publish it,
@@ -256,7 +258,7 @@ resume, and a step from before 0.10.91 has no kind, clock or conversations), `cl
 before 0.10.91 kept in `progress`; what a `wait` on the fixes pass and `progress --close-out`
 publish, never the run's `progress`, which stays the run's record; [run-loop.md](run-loop.md)
 § The steps Pilot shows), `why_next` (the why waiting for the next round of each track, by its key — `P<id>`
-for a phase, `check` for the full test run, `test` for the test phase — set where a round ends
+for a phase, `check` for the full test run, `review`, `acceptance` — set where a round ends
 unsettled or the run stops, and taken off by the step that opens that track's next round; a merged
 phase's goes with it; [run-loop.md](run-loop.md) § The steps Pilot shows),
 `appended_phases`
@@ -652,7 +654,7 @@ own sub-agents give none.
 The driver keeps each dispatch's debrief in `debrief.json` beside `state.json`, as an entry of its
 own, in the order it dispatched them: `{"entries": [...]}`, an entry appended after the round's
 history row, and never a field of the row; a verdict the commit nudge salvages gives the round's
-entry its debrief, as it gives the row its outcome. A gate sweep that ran has an entry
+entry its debrief, as it gives the row its outcome. A full test run that was made has an entry
 too, its result in place of words; no other gate row has one. A dispatch that timed out, wrote no
 verdict or gave no debrief in it has an entry with neither words nor a result, and a verdict the
 driver cannot take keeps its debrief as the entry's words, as a valid one does; a round a session
@@ -662,9 +664,9 @@ writes the file; the plan loop keeps `plan_debrief.json` by the same rules
 
 | Field | What it holds |
 |---|---|
-| `section` | where the full debrief Pilot shows puts it: a phase's entries, its code rounds and its gate's test-fixer (before 0.10.145 also its review rounds and a consult at its review), under its first step's label, `P3 · <title>`; the slice review's reviews under `Slice review`; the sweeps and a sweep's test-fixer, with a run's completion consults while it had them, under `Completion check`; then `Test phase`, `Doc phase`, `Wrap-up` and the fixes pass's wrap-up under `Fixes` |
+| `section` | where the full debrief Pilot shows puts it: a phase's entries, its code rounds and its gate's test-fixer, under its first step's label, `P3 · <title>`; and every other dispatch under the label of the step it ran in, less its round (`run_tail.STEPS`): `Full test run` with its test-fixers, `Slice review`, `Wrap-up`, `Doc phase`, `Delivery` with the test-fixers of its gate and of a red build, `Acceptance`, and the fixes pass's under `Fixes` |
 | `round` | the round of the step it ran under, as Progress numbers it |
-| `role` | `Code writer`, `Code reviewer`, `Review consult`, `Gate sweep`, `Completion consult`, `Test fixer`, `Test agent`, `Doc writer` or `Wrap-up` |
+| `role` | `Code writer`, `Code reviewer`, `Full test run`, `Test fixer`, `Test agent`, `Doc writer` or `Wrap-up` |
 | `duration` | the dispatch's whole seconds, as its history row has them; a timeout's, the role's timeout |
 | `words` | the debrief as the role gave it, the whitespace around it left off |
 | `passed` | a sweep's result: `true` green, `false` red, left out where nothing in it ran |
@@ -718,7 +720,7 @@ document; `wait` prints each as an `attach:` line.
 | `unpushed` | – | a repo the slice touched was still behind `origin/<base>` after the test phase and its push nudges |
 | `redaction` | – | a diff the driver hands an agent — a doc-phase or a slice-review diff file, or a gate test-fixer's range — could not be redacted (`tools/redact_secrets.py`): a manifest's Secret it cannot bound (JSON, flow style, a line that reads as `kind: Secret` but is not a block-style key, a comment included), a diff that does not match its blobs, or a blob it could not read; the details name the file, side and line, never a line of it. No agent is handed that diff |
 | `plugin_version` | – | the installed plugin's version differs from the loop's own, at startup or before a dispatch, and the loop runs from an installed copy, not a `--plugin-dir` checkout; the details name the installed `tools/` path to relaunch from ([run-loop.md](run-loop.md) § Protocol invariants) |
-| `protocol_failure` | – | a git command failed, an agent left uncommitted changes, the worktree was dirty at merge, a shared target's merge failed five times over, the primary repo is shared or `kc env describe` does not answer, a `CLAUDE.md` procedure-doc pointer is missing, `.aiworkflowrc` no longer loads where the driver re-reads `push.enabled`, the refactor check cannot count at the split step (the file does not load, git refuses a glob of its `[refactor]` table, or the spec repo its `spec_paths` name is missing), or a `verification.json` item carries a key outside the schema |
+| `protocol_failure` | – | a git command failed, an agent left uncommitted changes, the worktree was dirty at merge, a shared target's merge failed five times over, the primary repo is shared or `kc env describe` does not answer, a `CLAUDE.md` procedure-doc pointer is missing, `.aiworkflowrc` no longer loads where the driver re-reads `push.enabled`, a resume finds the steps after the phases begun on an older plugin (§ Resume and crash recovery), the refactor check cannot count at the split step (the file does not load, git refuses a glob of its `[refactor]` table, or the spec repo its `spec_paths` name is missing), or a `verification.json` item carries a key outside the schema |
 | `rollout_failed` | ✓ | in the fixes pass, the rollout of a push failed or did not come: its document a decision between looking again, going on over it (`fixes --go-on`) and, with a repo still to be pushed, leaving the rest out ([run-loop.md](run-loop.md) § The fixes pass). In a run it is no stop: the test phase looks, and one that stays broken is the operator's in the close-out |
 | `fixes_setup` | – | the fixes pass could not set up a repo it works in: one gone that is no clone of a `github:` target the plan names, a clone of one that failed, or a checkout of its base that failed; nothing was dispatched or carded, and the details give a line per repo with what fixes it ([run-loop.md](run-loop.md) § The fixes pass) |
 | `lost_work` | – | a commit the driver recorded on a phase branch is not on it any more, and the branch is no rewrite of the phase's work onto its base (it does not carry the base's tip, or has no commit of its own over it), or a `pending` phase's branch carries commits the run has no record of |
@@ -813,6 +815,22 @@ the lease first, as any does. A round with neither a session nor a verdict is di
 the run gets to it, behind such a phase. Of a doc-writer's, nothing on the doc branch is kept: it is
 cut anew then, and the resume first puts the primary repo back on its base and clears what the round
 left uncommitted, there and in the siblings, which that phase would else commit.
+
+**A run that an older plugin took past its coding phases is not resumed here** (`tools/run_tail.py`).
+Before the tail redesign the docs and the wrap-up came after the push and a completion consult before the test
+phase, so the same records mean something else: `run_phase: docs` was a slice that is out, and is one
+of which nothing was pushed. A state translated from the one to the other would be a guess. So a run
+marks its state with `tail: 2` before its first step after the phases, and a resume that finds such a
+step on record and no mark bails `protocol_failure`: a full test run, a slice review, a consult, a test
+round, a run of the docs, a wrap-up, or the list for Pilot with one of them begun, each alone, since a
+run stops between two writes.
+- It stops before it looks at anything. No repo is touched and what the state had on record stands, the
+  interrupted session among it, so the older plugin takes the run up as if this stop had not been.
+- The bail names the plugin that ran the last round, which has to be installed again to finish the run.
+- A run whose old tail appended a phase and codes it now is past its coding all the same, by what it has
+  on record. One in the phases that refactoring appended is not: that step is what it was.
+- A run still in its coding phases is resumed as any, and takes the steps after them here. So is the
+  fixes pass over a run that an older plugin finished.
 
 **What a resume cannot tell for the run's own it puts aside** (`tools/put_aside.py`). A run stands
 stopped for hours, each repo on the branch it had, and people work there. The doc phase and the wrap-up

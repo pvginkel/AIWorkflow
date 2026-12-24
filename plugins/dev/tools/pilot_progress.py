@@ -22,9 +22,11 @@ phase id is the plan's (`P3.code`, `P3a.code-2`, `review-2`, `sweep`,
 `write-2`). The names are a fixed set (RUN_KINDS, PLAN_KINDS), which
 `debrief.py` and `labeller_records.py` read back out of the codes: the run
 loop's `code`, `review` (the slice review, of no phase since 0.10.145; a
-run before it reviewed each phase, `P3.review`), `sweep`, `consult`,
-`test`, `docs`, `wrap-up`, `fixes` (the fixes pass, after the close-out is
-answered) and `close-out` (the close-out's own continuation), the plan
+run before it reviewed each phase, `P3.review`), `sweep` (the full test
+run), `wrap-up`, `docs`, `delivery` (the driver's own push and wait),
+`acceptance`, `fixes` (the fixes pass, after the close-out is
+answered) and `close-out` (the close-out's own continuation), an older run's
+`consult` and `test` (OLD_KINDS), the plan
 loop's `ground` (the grounding ahead of its passes), `write` and
 `review`. A step's `kind`, what Pilot's estimate keys on, is
 not its name but what the one map KIND_MAP gives the name in its loop
@@ -113,20 +115,23 @@ STATES = (PENDING, ACTIVE, DONE)
 
 # The names a step's code is made of, which debrief.py and
 # labeller_records.py read back: unchanged, whatever the kinds become.
-RUN_KINDS = ("code", "review", "sweep", "consult", "test", "docs", "wrap-up",
-             "fixes", "close-out")
+RUN_KINDS = ("code", "review", "sweep", "wrap-up", "docs", "delivery",
+             "acceptance", "fixes", "close-out")
+# Those only a run on an older plugin took, which its list still carries: the
+# completion consult, and the test phase before it was acceptance.
+OLD_KINDS = ("consult", "test")
 PLAN_KINDS = ("ground", "write", "review")
-KINDS = frozenset(RUN_KINDS + PLAN_KINDS)
+KINDS = frozenset(RUN_KINDS + OLD_KINDS + PLAN_KINDS)
 
 RUN = "run"
 PLAN = "plan"
 # The one map from a loop's step name to the step's kind (D1): what Pilot's
 # estimate keys on, for the live publishing and the seed alike. The plan's
-# review and the run's stay apart.
+# review and the run's stay apart. A kind once published is history: the two
+# of OLD_KINDS keep theirs, and what took their place has a history of its own.
 KIND_MAP = {
-    RUN: {"code": "code-writer", "review": "review", "sweep": "sweep",
-          "consult": "consult", "test": "test", "docs": "docs",
-          "wrap-up": "wrap-up", "fixes": "fixes", "close-out": "close-out"},
+    RUN: {"code": "code-writer"} | {
+        name: name for name in RUN_KINDS[1:] + OLD_KINDS},
     PLAN: {"ground": "plan-grounding", "write": "plan-writer",
            "review": "plan-review"},
 }

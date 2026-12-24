@@ -332,7 +332,7 @@ def route(loop, sweep: dict, reds: list[dict]) -> bool:
     loop._save_state()
     if fixed and isinstance(n, int) and not spent(state, n):
         loop._why_next("check", "The test-fixer committed in "
-                       f"{', '.join(dict.fromkeys(fixed))} on gate sweep {n}'s "
+                       f"{', '.join(dict.fromkeys(fixed))} on full test run {n}'s "
                        "red, so the sweep runs again")
     return append(loop)
 
@@ -558,7 +558,7 @@ def plan(loop, n: int, rows: list[dict]) -> None:
         return
     ids = ", ".join(f"P{pid}" for pid, rec in held.items()
                     if not rec["appended"])
-    loop._why_next("check", f"Follows {ids}, for gate sweep {n}'s red: "
+    loop._why_next("check", f"Follows {ids}, for full test run {n}'s red: "
                    + ", ".join(f"{suite(row)} {row['verb']}"
                                for rec in owed.values() for row in rec["rows"]))
 

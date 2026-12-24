@@ -60,6 +60,23 @@ def test_the_work_unit_kinds_hold_the_gate_and_the_nestings_pair_only_declared_k
     assert all(inner in kinds and outer in kinds for inner, outer in pairs)
 
 
+def test_the_page_gives_the_run_records_values_word_for_word():
+    page = (_HERE.parent / "docs" / "labeller.md").read_text()
+    for name in ("work_unit_kind", "unit_outcome", "rework_kind"):
+        for v in vocab.lists()[name]:
+            assert f"| `{v['code']}` | {v['name']} | {v['description']} |" in page, (name, v)
+
+
+def test_the_values_a_run_gives_no_more_say_so():
+    said = {v["code"]: v["description"] for name in ("unit_outcome", "rework_kind")
+            for v in vocab.lists()[name]}
+    for code in ("complete", "appended", "flake", "fix_round", "merge", "bail", "consult"):
+        assert said[code].startswith("An older "), code
+    (gate,) = [v for v in vocab.lists()["work_unit_kind"] if v["code"] == "gate"]
+    assert "Delivery's" in gate["description"]
+    assert "an older run's doc or fixes gate" in gate["description"]
+
+
 def test_call_class_is_turn_profiles_classes_in_its_order():
     assert tuple(codes("call_class")) == turn_profile.TURN_CLASSES
     assert set(vocab._CALL_CLASS) == set(turn_profile.TURN_CLASSES)

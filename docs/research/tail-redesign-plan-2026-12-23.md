@@ -484,12 +484,13 @@ names each such entry that is the operator's at its end, and the continuation pu
 
 - **`state.json` records which tail a run began.** A run whose tail begins on this plugin
   records `tail: 2` before its first tail step. A state with tail steps on record and no such
-  mark was begun on the old order.
+  mark was begun on the old order. Refactoring, which is what it was, is no such step.
 - **A run begun on the old order is not resumed past its coding.** The resume bails
   `protocol_failure` and says what to do: finish the run on the plugin that began it. The meaning
   of `run_phase` changes, `docs` above all, which is after the push today and before it here, and
   a translated state would be a guess. So the release is installed while no run is past its last
-  coding phase (§8, item G). A run still in its coding phases resumes as ever.
+  coding phase (§8, item G). A run still in its coding phases resumes as ever, with the steps after
+  them listed for Pilot as it will take them.
 - **New records**, each documented in `runner-state.md` by the item that adds it:
   `gate_sweep.green` (the commits of the green full run), `red_phases`, `delivery` (its gate per
   repo, and per round the checks, the reds and a row per push; what the hold stopped on is in
@@ -598,7 +599,7 @@ for the push, the wrapper, the follow command and the `before` checks. A test th
 consult either goes with it or is re-aimed at the rule that took its job, and the item's report
 says how many of each.
 
-**The rehearsal**, on the dev cluster through pilot-dev, with the standing test project Pebble
+**The rehearsal**, on the dev stage, `kubecoder-dev` and `pilot-dev`, with the standing test project Pebble
 (§8, items E1 and E2). Pebble deploys nothing, so its contract names stub commands that a
 scenario file steers. Each scenario is a slice run end to end:
 
@@ -2983,12 +2984,98 @@ parallel to other work? I think that would gain more."
     hand while the gate runs; and a phase that commits in the spec repo beside its Target, read in the
     review's file. Pebble has no component over another repo's files, its one component running at its root.
     One put in its manifest for a slice shows preflight's warning and the refusal at planning.
-- [ ] **W7. The tail's mark, the names and the tools.** §3, §6. `tail: 2` and the refusal of an
+- [x] **W7. The tail's mark, the names and the tools.** §3, §6. `tail: 2` and the refusal of an
   old state; the seeded steps and the kinds; `pilot_progress.py`, `debrief.py`, `seed_timings.py`,
   the labeller with its version, the close-out's owed readers and run header, preflight's report.
   Two cards of the Fieldnotes round reach these readers through the merge of `main` and are
   carried, not rebuilt: AIWF-326, which changes how `settle` finds its action, and AIWF-340, which
   changes the merge-base measurement Delivery's gate reuses.
+
+  **What became of the lines left to it.**
+  - *Left by W2*: the labeller gives a `red-fix` round the run it is for, and a test-fixer the red it was
+    handed. `debrief.py` says "Consults" of an older plugin's run alone, and files a test-fixer with no
+    active step under the full test run. `seed_timings.py` still makes up a consult step, and rightly: it
+    reads only runs that had one, and passes over any with the mark.
+  - *For the later items* of the review of W2, the seeded `consult` that nothing finishes: a run in its
+    coding phases has the steps after them listed afresh as it resumes, and in the launcher's first
+    publication already.
+  - *Left by W3*: the steps have their new names. The doc gate is a figure of an older run alone.
+  - *For the later items* of the review of W3: the `KeyError` in the docs is refused before it. `writer`
+    stays read by the run header, and its test says why: the released plugin writes it, and this one
+    renders the report of a run that ended there.
+  - *For the later items* of the review of W3's fixes: of those keys, `since` alone was a fault in a reader.
+    A full run made again in some repos keeps the others' rows, whose Test Runs the labeller counted twice.
+    The rest are read by none of them, and need not be.
+  - *Left by W4*: Delivery has a step, a round each. `delivery-gate` is a gate's unit to the labeller, whose
+    Test Runs were lost, and the names that stand where a number was, in a red phase's `sweep` and in a
+    test-fixer's `delivery`, say which run it was. A push is counted by its commit.
+  - *Left by W5*: the step and its kind are `acceptance`, an older `run_phase: test` is refused, and what the
+    operator reads says acceptance: the log, the stops, "due before acceptance".
+  - *For the later items* of the review of W5, a round of the old test phase in flight: refused, its session
+    left on record for the plugin that began it.
+  - *Left by W6*, both lines: the run header and the debrief's figures leave the pass's rounds out, by their
+    `pass`. Its stops are counted nowhere, as before.
+  - *Left by W6b*: nothing to do. The labeller reads none of it, and a gate run more is a gate row.
+  - **AIWF-326 and AIWF-340**: nothing is owed to these readers. `settle` takes the `settles` of an action
+    whatever names the step has, and what the plan loop writes of one says acceptance now, with the older
+    words still read. Delivery's measurement gives its run on the base the tree's runs, so a red there on
+    other tests, or with none run, is not taken for the gate's.
+
+  **The refusal, played.** On 519 real states, each `state.json` of PilotAppSpecs' history and
+  each run in the plugin's records on the home: four are taken, the four that stood in their coding phases, and
+  515 refused, those of July 2026 among them, whose rows name no phase. Each finished run cut back row by row:
+  the 11,511 cuts before its first tail row are taken, the 3,626 behind it refused. Over real git, a run of the
+  released driver stopped at each save, git command, suite and session step of its whole length, killed,
+  interrupted or halted, in one world with no red and one whose sweep sends it back to a phase: 1,080 stops.
+  Each with no tail step on record was finished here in one resume, every step done once, and nothing of the old
+  order was in Pilot's list from the resume's start to the run's end. Each past it was refused, and the released
+  driver then ended it as it does with no such try between, but for the stop's event in the report. A fixes pass
+  over a run that ended there lands and pushes. Not played: a stop on a question, a moved origin, a shared repo.
+  The scripts are in `/home/ubuntu/.pilot-xfer/tail-redesign/t7/w7/`.
+
+  **The sweeps for the rehearsal** (`t5/w5-review/`) run on this as they are: a run they start marks itself. Of
+  the main one every eleventh stop was played, over its 43 scenarios. Each way in which a stop differs from the
+  unstopped run is there on `110621b` too, at the same step. One of those may want
+  a look: in `repair_3`, a stop at 19 of the 52 saves of acceptance keeps the stop on the third commit behind a
+  delivery from coming, and the review of W4's fixes has it that no stop but that one starts the count over.
+
+  **The tests.** 34 are new. One went with its rule, that a run whose tail began before the split step
+  is not counted: the refusal comes before it. Of the rest, those that change have a name, the order of the
+  steps or the mark in an invented state of the tail. 31 rules of the driver, the debrief, the header and the
+  seed were broken one at a time, and 29 of the labeller's, and each turned a test red. The labeller gives every
+  one of 375 real slices, all of them older runs, the labels it gave before.
+
+  **Calls this page does not rule.**
+  - **The refusal goes by any one record of a tail step**: a count, a record, a history row of no phase, the
+    stage, or the list for Pilot with such a step begun. So a run back in a phase that its old tail appended is
+    refused, though it is coding, and one in its refactoring phases is not. It comes before any repo or
+    process of the run is looked at, and names the plugin of the run's last round, not its first.
+  - **The fixes pass is not refused** over a run that ended on an older plugin: its report may be answered days
+    after the release. `status`, `wait`, the debrief and the close-out read such a run as before.
+  - **A round of Delivery has the wait for the lease on its clock**, as a code round has its gate's lock. The
+    full run it makes for origin's commits has a step of its own, and Delivery's clock stands still meanwhile.
+  - **A stop at acceptance is followed by "Delivery 2"** in the list, however little it did: that is what the
+    driver does over such a stop, and the step's line says why.
+  - **The log's `[sweep]` is `[full test run]`, `[test-phase]` is `[acceptance]`**, and a gate of the tail's no
+    longer calls itself the doc gate. A dispatch's text and a contract's keys keep their names (§6).
+  - **The operator's words that ask the stage session for its debrief** lose "consults", which no run has.
+  - **The labeller's bump is a minor, 1.2.0**: no label of a run without the mark changes.
+
+  **Left by W7**, each for the item that owns it.
+  - **W8**: `run-loop.md` § The steps Pilot shows is rewritten, and `runner-state.md` has the mark and the
+    refusal under § Resume and crash recovery. "Test phase", "split step" and "doc gate" still stand through the
+    rest of the contract docs, the agents, the skills and `run_prompts.py`, and in the driver's own comments. This
+    repo's `CLAUDE.md` does not list `run_tail.py` either.
+  - **E2**: a slice begun on the released plugin in `kubecoder-dev`, halted in its coding, and resumed on the
+    branch's; one halted past its coding, and refused; and origin moved in Delivery, with two steps begun in
+    Pilot's list at once.
+  - **G**: PilotApp needs no change. Until five steps each of `delivery` and `acceptance` are done across the
+    fleet, one of them at least listed ahead, Pilot shows no time left for a run that has them to come
+    (`backend/app/services/step_estimate.py`). On 2026-12-24 at 08:40 two runs of the fleet were past
+    their coding phases, PilotApp's slices 089 and 091, and two in them, 055 and 104. `begun_before.py` in
+    `/home/ubuntu/.pilot-xfer/tail-redesign/t7/w7/` lists every run on the home that is not over, and which of
+    them the new driver would refuse.
+
 - [ ] **W8. The prose, read whole.** `run-loop.md` § After the last phase, § The fixes pass and §
   The steps Pilot shows rewritten as one account of the new tail; `runner-state.md`,
   `project-contract.md`, `plan-template.md`, `close-out.md`, `agent-dispatch.md`, `pilot.md`,
@@ -3649,7 +3736,7 @@ parallel to other work? I think that would gain more."
   **The ride of a build is still owed.** #346 is the last build of `main` there is, at 07:50 on 2026-12-24.
   `live/ride-a-build.sh` was started on `14837bf7` at about 07:35 and waits for two hours; it stays in
   `.pilot-xfer/tail-redesign/t9/p1-review/` for the next session.
-- [ ] **E1. The rehearsal's setup.** The branch's plugin installed in the dev cluster's shared
+- [ ] **E1. The rehearsal's setup.** The branch's plugin installed in `kubecoder-dev`'s shared
   home, by a `ref` on the marketplace as the 2026-10 redesign did it; Pebble's contract and its
   stub commands; a pilot-dev project for the rehearsal.
 - [ ] **E2. The rehearsal.** The scenarios of §7, each a slice through pilot-dev. Its findings
@@ -3788,6 +3875,16 @@ Each item appends a line here for what it changed, in the changelog's own voice.
   print:` paths held out; one the driver cannot diff has a row that says so. **To change in a project** that has such
   a component, as RecipeImportServer has: take it out of the manifest, give the other repo one that has its
   commands where it has none, and target `../<Repo>`.
+- **W7.** A run marks its state with `tail: 2` before its first step after the coding phases, and a run
+  that an older plugin took past them is not resumed: it stops with `protocol_failure`, nothing of it
+  touched, and the stop names the plugin that finishes it (`run_tail.py`). One still in its coding phases
+  goes on, and Pilot's list shows it the steps it will take. The steps have the operator's names, in Pilot's
+  list, the log, the stops and the close-out report: Full test run, Slice review, Wrap-up, Doc phase, Delivery,
+  Acceptance. Delivery is a step for the first time, one a round, with a line saying what a later round
+  follows; it and acceptance are new kinds, whose estimates start empty. The debrief has their sections and
+  figures, and counts no consults for a run that had none. The labeller (1.2.0) reads the new order: Delivery's
+  gate and its Test Runs, what a red phase and a test-fixer were started for, and a full run made again in
+  some repos without counting the others' tests twice; an older run's labels stay as they are.
 - **The hole in the scan.** A slice cannot take a check off its own pushes any more. The driver runs the
   `before` and `others` checks that `.aiworkflowrc` named on the commit before the slice, beside those it
   names now, since an edit of the file in the working tree could have dropped one before the driver's next
