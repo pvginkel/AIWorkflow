@@ -1280,8 +1280,7 @@ parallel to other work? I think that would gain more."
   "Run" and "read" mean what they mean in the review of W2. Everything was played at `ad85f71`. The
   blocking cases, and advisory 1 to 28 where they have a script, were played again at `d255957`, with
   W4's fixes and W5 in: each still holds. Which rules have no test, advisory 29 to 32, was read off
-  `ad85f71` alone. The scripts, with a README, are in the shared home,
-  `.pilot-xfer/tail-redesign/t4/w3-fixes-review/`.
+  `ad85f71` alone. The scripts went with the fixes.
 
   Each of the eleven blocking findings is fixed for the case it names, and each has a test that goes red
   without the fix. The findings here are the cases beside those, and what the fixes opened:
@@ -2031,7 +2030,7 @@ parallel to other work? I think that would gain more."
     hold it for three.
 
   **Found by the review of P1**, in the driver, on `7805f3d` and again on `1bc8ff1`: two blocking findings
-  and three advisory. The replays are in the shared home, `.pilot-xfer/tail-redesign/t9/p1-review/driver/`.
+  and three advisory. The replays went with the fixes.
 
   - **Blocking 11. Acceptance is told of each repo's last push alone.** `told` keeps one row a repo.
     - Run: PilotApp's code goes out, the stage rolls and the wrapper exits 1, a read that failed outside the
