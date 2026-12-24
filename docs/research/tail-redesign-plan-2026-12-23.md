@@ -2193,37 +2193,45 @@ parallel to other work? I think that would gain more."
   It depends on W4 for the key names, and can start on the docs before.
 
   **What was built.** The docs are `4e7f3b2e`. The commands, their tests, the contract and the docs in line
-  with them are `ef36cfae`, with merges of `main` before it (`55ef4853`) and after it (`c3569a3a`). PilotApp's
+  with them are `ef36cfae`, with merges of `main` before it (`55ef4853`) and after it (`c3569a3a`). The fixes
+  of its review are `07461f41`, `cf2b7f96` and `40d3ff76`, and this text says what stands since. PilotApp's
   `docs/slice-delivery.md` is the page that describes them.
 
-  | `.aiworkflowrc`'s `[delivery]` | PilotApp | PilotDeploy | PilotProjects, AIWorkflow |
-  |---|---|---|---|
-  | `before`: `scripts/scan-credentials.py` | yes | yes | yes |
-  | `before`: `scripts/production-record.py` | yes | yes | |
-  | `push`: `scripts/push-delivery.py` | yes | yes | |
-  | `follow`: `scripts/follow-delivery.py` | yes | yes | |
+  | `.aiworkflowrc`'s `[delivery]` | PilotApp | PilotDeploy | PilotProjects, AIWorkflow | Any other repo (`others`) |
+  |---|---|---|---|---|
+  | `before`: `scripts/scan-credentials.py` | yes | yes | yes | yes |
+  | `before`: `scripts/production-record.py` | yes | yes | | |
+  | `push`: `scripts/push-delivery.py` | yes | yes | | |
+  | `follow`: `scripts/follow-delivery.py` | yes | yes | `true` | |
 
-  - **The follow** maps `track_build.py`'s exits: 0 and 8 are delivered, 1 is a red build, 5, 6 and 7 a
-    failed rollout, and all else, a crash of either script included, could not tell. It passes a red build
-    over for a later green one that carries the commit: a rebuild, a "Build Now" or a later push's.
-    Over PilotDeploy it goes through the range commit by commit.
+  - **The follow** asks Jenkins for every build a job still has, and goes by those that carry the commit: the
+    newest green one that did its work, then one that runs, which it waits for, then a green one that skipped
+    its work, then the red one. `track_build.py` does each wait and the roll. A failed rollout, or a green
+    build that rolled nothing, is 2, and all it did not foresee is 3. Over PilotDeploy it goes through the
+    range commit by commit.
   - **Build-Main's results needed no change**: `modernApp.testSuites` publishes both large suites' JUnit,
     red or green. The list is written only where it is all that is red. There is none for a red stage that is
-    no suite, for a suite that reported no failed test, and where `AaC/PilotApp` is red too.
-  - **The wrapper** pushes `DEV_PUSH_COMMIT` and no later commit. It renders PilotDeploy's chart at that commit
-    and at the one `pilot-dev` last synced, and a push that leaves the pod alone is a plain one. It waits up
-    to 11 minutes for a roll under way, and pushes plainly to a stage with no pod, or a mend could not go out.
-  - **The scan** reads messages, paths and added lines, those a later commit removed too, for 19 patterns and
-    for the values of the environment's own secrets. A hit that is no secret gets an entry in the script's
-    `ACCEPTED`: a hold is always a stop, and without one a false hit could never be cleared.
-  - **The caps**: each command stands under a `timeout`, 15 minutes for a check, 110 for the push, 120 for the
-    follow.
+    no suite, for a suite that reported no failed test, where Playwright met an error that belongs to no test,
+    and where `AaC/PilotApp` is red too.
+  - **The wrapper** pushes `DEV_PUSH_COMMIT` and no later commit. It waits up to 11 minutes for a roll under
+    way, then renders PilotDeploy's chart at that commit and at the one `pilot-dev` last synced: a push that
+    leaves the pod alone is a plain one, and so is one to a stage where nothing serves, or a mend could not go
+    out.
+  - **The scan** reads messages, paths and added lines, those a later commit removed too, for 23 patterns and
+    for the values of the environment's own secrets, percent-encoded, escaped and in base64 as well. A hit is
+    always a stop. The scan that runs is the one PilotApp's `origin/main` has, no list of exceptions stands
+    anywhere, and a change of the scan is a hit itself. The operator's `Accept it` at the stop clears one: the
+    scan reads it in the document, for that value in that file and for that slice.
+  - **`scripts/history-only.py`** lists the lines that a commit of a range adds and a later one takes out,
+    which the slice review's diff files leave out.
+  - **The caps**: a check stands under a `timeout` of 15 minutes. The push and the follow end by themselves,
+    within 2 h 45 min.
 
   **What the docs left open, settled.** `[delivery]` and `delivery/r<N>/` are as the docs guessed. `<recorded>`
   is the file `production` in the check's own folder, and Acceptance compares with
-  `production-record.py --compare`. Architecture has no entry, since preflight refuses one without its clone,
-  so a slice that reaches a repo with none is delivered by hand and its session runs the scan. The image first
-  is an order and no longer a delivery by hand.
+  `production-record.py --compare`. Architecture has no entry, since preflight refuses one without its clone.
+  The driver scans it by `others`, and a slice that reaches a repo with no entry is delivered by hand, since no
+  command of PilotApp's follows a push there. The image first is an order and no longer a delivery by hand.
 
   **Proven** on real builds and the live stage, which was only read:
 
@@ -2238,13 +2246,19 @@ parallel to other work? I think that would gain more."
   - the scan over the whole history of the four repos: what is left is a sample token in an article AIWorkflow
     keeps and the account's name in a file PilotDeploy no longer has it in;
   - every `before`, and PilotDeploy's `follow`, through `sh -c` with the driver's variables; the table in this
-    branch's `project_config.py`, and all three profiles of its `preflight.py`.
+    branch's `project_config.py`, and all three profiles of its `preflight.py`;
+  - since the fixes: the follow of `d38a8da1`, built green in #306, and of the commits of #334, #340, #342 and
+    #345, each 0 after #346, and each of those builds alone by `--build`; the wrapper, pushing to a local bare
+    origin, 8 on #334's commit, 6 on #342's, and 2 after its 15 minutes on #339's, whose roll was long over; and
+    this branch's driver through a whole delivery with PilotApp's own table and scripts, the outside a stub.
 
-  162 tests hold the four scripts. A `--build <n>` of the follow's reads one build of the past, for the review.
+  436 tests hold the six scripts, `scripts/roll-check.py` among them. A `--build <n>` of the follow's reads one
+  build of the past, for the review.
 
-  **Unproven until the release:** the wrapper round a PilotApp push and its build; a real roll seen by the
-  wrapper; the follow waiting on a build that still runs, and on a rollout that fails; a red sidecar, collector or
-  image stage, of which Jenkins holds none; the driver calling any of it.
+  **Unproven until the release:** a real roll watched by the wrapper to its end, and the follow waiting on a real
+  build that still runs, both owed to the ride of a build (below); a rollout that fails on the real stage; a real
+  superseded build, eviction or lost node; a red sidecar or image stage, of which Jenkins holds none; and a stop
+  answered through Pilot itself.
 
   **For the later items:**
 
@@ -2253,8 +2267,18 @@ parallel to other work? I think that would gain more."
   - **W4's fixes**, advisory 11, held here for sure: PilotApp's collector and sidecar read neither test
     variable, so a red build that did not come again here was always told as one whose tests could not run.
     Fixed there: a component that is green and leaves no list is passed over.
+  - **G**, too: PilotApp's `origin/main` has no scan before that push, so the table's command ends with 128
+    until then. The session that makes the release's push runs the branch's own scan over it. It names each
+    commit that changed the scan as a hit, and that is a stop like any: the operator accepts it in an
+    answered document, which `--answers` has the scan read.
+  - **The driver**, no item's yet: it reads `.aiworkflowrc` from the tree as it starts, so an edit there, merged
+    or not, can take the scan off an entry before the next start. Inside one run the scan names such a commit as
+    a hit, and PilotApp's tests hold that each entry scans by origin's copy. To close it, the driver reads the
+    `[delivery]` table as `origin` has it, or stops where the two differ.
   - **E2**: a `before` that cannot do its work holds the push as a hit does: `production-record.py` once the
-    cluster has not answered for 11 minutes, the scan where the test account's variables are not set.
+    cluster has not answered for 11 minutes, the scan where the test account's variables are not set. A hit
+    answered `Accept it` through Pilot on pilot-dev is worth a scenario: Pebble's stub check has to read the
+    answer as the scan does.
   - **The review**: calls of this item that no line here rules are PilotProjects' and AIWorkflow's entries, which
     Pilot decided; the values of every secret in the environment in the scan, beside the test account's two;
     the 11 minutes for a roll under way; and a later push's green build taken for a red one's.
@@ -2505,6 +2529,61 @@ parallel to other work? I think that would gain more."
   - **W5**: W4's blocking 11 is about the dispatch that W5 takes over.
   - **G**: the pointers of advisory 25 are corrected as PilotApp's branch lands, and what slice 091 changes in
     the two old pages is carried to the new ones by hand, if it landed first.
+
+  **What became of the findings** (`07461f41`, `cf2b7f96`, `40d3ff76` in PilotApp, 2026-12-24). Each one fixed
+  in a script has a test that was red before the fix.
+
+  - **Blocking 1**: fixed. The driver runs the scan of PilotApp's `origin/main`, `ACCEPTED` is gone, a change of
+    the scan is a hit, and the operator's answer at the stop is the one way out (*What was built*). Played with
+    this branch's driver and the real scan: no answer and Pilot's own hold the push again, the operator's
+    `Accept it` lets it go. `ACCEPTED` had spared the operator two stops in 2,121 commits, one in each repo it
+    covered.
+  - **Blocking 2**: fixed. Of OpenBao's `s.`, `b.` and `r.` tokens only one with a digit in it is found, or the
+    names of methods would be hits. One in about 70 has none.
+  - **Blocking 3, 4 and 5**: fixed, by one rule for which build says how a push ended.
+  - **Blocking 6**: fixed, in both scripts and in production's record.
+  - **Blocking 7**: fixed. `docs/change-discipline.md`, which every role of the planning is handed, has a
+    section *What a plan owes the delivery*, and `others` has the scan for every repo with no entry.
+  - **Blocking 8**: fixed. The slice review runs `scripts/history-only.py` over each range. Of 108 phases since
+    slice 070 five list anything, eight lines at the most.
+  - **Advisory 1**: fixed, each form, with no new false hit over the four histories.
+  - **Advisory 2, 3 and 4**: fixed. A path is masked for what its lines hold too.
+  - **Advisory 5**: in part. It stays 3, since Jenkins ties such a build to no push. The output names it, and its
+    console is kept.
+  - **Advisory 6**: the exit stays 1, and the last line says that the stage runs the slice and the model's job
+    alone is red.
+  - **Advisory 7**: fixed, as 2.
+  - **Advisory 8**: the second half is fixed. A later commit that takes the slice back out still gives 0: no
+    build tells it, and nobody but the operator makes one under the lease.
+  - **Advisory 9**: fixed.
+  - **Advisory 10**: left. A script Python cannot read turns the gate red before any push, and a wrapper for it
+    would be one more script to read.
+  - **Advisory 11 and 12**: fixed. A list that Playwright's output shows to be a part is not written.
+  - **Advisory 13**: fixed. A build that wrote its pins leaves the roll 15 minutes.
+  - **Advisory 14**: fixed. The push and the follow have no `timeout`, and each ends by itself.
+  - **Advisory 15**: whether a push rolls is settled after the wait now. The first half is left: the lease keeps
+    every other slice's push away, and the follow says which commit the stage runs.
+  - **Advisory 16**: fixed. The comparison goes by the images, and those that PilotDeploy's `prd` pins are a
+    promotion's and no finding.
+  - **Advisory 17**: fixed.
+  - **Advisory 18**: fixed. A doc edit in a repo the slice did not change is an entry in the close-out report.
+  - **Advisory 19**: the driver's, and fixed there. The page names `Take it out`.
+  - **Advisory 20 to 24**: fixed. 23 by a `follow` that is `true`.
+  - **Advisory 25**: the release's.
+  - **Advisory 26 to 28**: a test runs each script to its exit, the first thing done. Some 400 rules were broken one
+    at a time, and two went unseen, neither of which changes an exit. The stubs answer as the
+    real tools do.
+  - **The old lock rule** in four comments: corrected (`07461f41`).
+
+  With W5 (`d255957`) and the fixes of P1's review in the driver, PilotApp's pages say what `owed` is for a repo
+  not out yet, what stands of the deployed checks after a failed rollout, and that the driver pushes an empty
+  commit where a red build is to be built again. An empty commit does start a build of all the red one left
+  undone: `scripts/skip-build.py` judges everything since the last green one.
+
+  **The ride of a build is owed.** None of `main` started between 01:30 and 03:40 on 2026-12-24, and slices 089,
+  091 and 104 were stopped then, two of them at the quota limit. `live/ride-a-build.sh` was run with the fixed
+  scripts on #334's build, long over: the wrapper's 8 and the follow's 0. It waits in
+  `.pilot-xfer/tail-redesign/t9/p1-review/`, beside a README that says what the ride should show.
 - [ ] **E1. The rehearsal's setup.** The branch's plugin installed in the dev cluster's shared
   home, by a `ref` on the marketplace as the 2026-10 redesign did it; Pebble's contract and its
   stub commands; a pilot-dev project for the rehearsal.
