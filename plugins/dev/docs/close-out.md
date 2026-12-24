@@ -465,7 +465,7 @@ the driver. What each is about is [run-loop.md](run-loop.md)'s, in the section n
   - a held repo's push, as a note on the plan loop's action where that is there, whose text on the
     project's checks it brings up to date (§ Delivery);
   - a rollout of the slice's that failed (§ Delivery);
-  - a commit that a phase made outside its Target and that nothing can push (§ Delivery).
+  - a commit that a phase made outside its Target and that the run does not push (§ Delivery).
 - **To the operator, as a card request**, each with a `card:` proposal:
   - a defect of a suite, one entry each, for a red that is not the work's in hand: a phase gate's,
     older than the phase (§ The per-phase round); the full test run's or a build's, older than the

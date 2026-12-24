@@ -290,13 +290,38 @@ def watch(loop, roots: Iterable[Path]) -> None:
     for root in roots:
         if str(root) in seen or not _watched(loop, root):
             continue
-        base = loop.state.get("bases", {}).get(str(root)) \
-            or loop._current_branch(root)
-        if base.startswith("phase/"):
-            continue                    # another run's: `_base_branch` says so
+        base = loop.state.get("bases", {}).get(str(root))
+        if base is None and no_base(
+                loop, root, base := loop._current_branch(root)):
+            continue                    # `_base_branch` says so
         seen[str(root)] = [base, loop.git(
             "rev-parse", f"refs/heads/{base}", root=root)]
         loop._save_state()
+
+
+def seen_base(loop, root: Path) -> str | None:
+    """The branch that `root` stood on as the run first saw it (`watch`): its
+    base, whatever somebody has checked out there since."""
+    here = Path(root).resolve()
+    return next((base for key, (base, _) in (
+        loop.state.get("base_seen") or {}).items()
+        if Path(key).resolve() == here), None)
+
+
+def no_base(loop, root: Path, branch: str) -> str | None:
+    """Why `branch`, which `root` stands on, is no base for the run, None where
+    it is one. A branch with no upstream is somebody's own, and preflight refuses
+    it at the run's start by the same test. A repo with no remote has none for any
+    branch, and is no such case."""
+    if branch == "HEAD":
+        return "no branch is checked out there"
+    if branch.startswith("phase/"):
+        return f"{branch} is checked out there, a phase branch"
+    if not loop.git("remote", root=root) or loop.git_ok(
+            "rev-parse", "--abbrev-ref", "--symbolic-full-name",
+            f"{branch}@{{u}}", root=root):
+        return None
+    return f"{branch} is checked out there, which has no upstream"
 
 
 def came(loop, root: Path, base: str, was: str) -> list[str]:

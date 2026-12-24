@@ -19,6 +19,7 @@ if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
 import close_out  # noqa: E402
+import slice_commits  # noqa: E402
 import test_delivery as td  # noqa: E402
 import test_run_loop as t  # noqa: E402
 from loop_errors import Bailout  # noqa: E402
@@ -82,10 +83,11 @@ def gone(*does, killed=False):
     return effect
 
 
-def cut(name, **kw):
-    """A `prep`: the driver ends where it calls its method `name`."""
+def cut(name, does=(), **kw):
+    """A `prep`: the driver ends where it calls its method `name`, behind what
+    `does` did."""
     def prep(loop):
-        setattr(loop, name, lambda *args, **more: gone(**kw)(loop))
+        setattr(loop, name, lambda *args, **more: gone(*does, **kw)(loop))
     return prep
 
 
@@ -417,6 +419,328 @@ def test_a_driver_that_ends_before_it_looked_takes_nothing_down_of_its_own():
             assert (AS_LEFT in d.r.session_prompts[0][1]) is not killed
 
 
+def test_an_edit_there_as_the_driver_stopped_with_no_session_open_is_aside():
+    """It was in the tree that the driver took down, and passed for a session's:
+    the test-fixer, sent into it, committed it."""
+    with the_run() as d:
+        assert stopped_at(d, "sweep", prep=cut("_fix_sweep_red", does=[
+            lambda loop: (d.app / "src" / "slice.py").write_text("by hand\n")
+            ])) == 130
+        assert resumed(d, [fixer("clean", "in_slice", commits_all(d.app)),
+                           *rest("sweep")], sweep_reds={SUITE}) == 0
+        assert not d.r.script
+        is_aside_alone(d, d.app, "by hand")
+
+
+def test_what_a_session_that_is_over_left_is_still_the_drivers_to_settle():
+    """The doc-writer left a page of the sibling uncommitted, and the driver was
+    stopped before it asked for the commit: that page is no edit of somebody's."""
+    with the_run() as d:
+        assert d.runs([(*V["doc_done"], lambda loop: (
+            d.deploy / "page.md").write_text("the docs'\n"))],
+            at="docs", prep=cut("_land_docs")) == 130
+        assert resumed(d, [V["test_clean"]]) == 0 and not d.r.script
+        assert "session: src/fix.py" in t.real_log(d.deploy, "origin/main")
+        assert sh(d.deploy, "show", "origin/main:page.md") == "the docs'"
+        assert t.put_asides(d.slice_dir) == ([], [])
+    # and a test-fixer's, whose fix was clean but for the commit
+    with the_run() as d:
+        assert stopped_at(d, "sweep", [fixer("clean", "in_slice", lambda loop: (
+            d.app / "src" / "slice.py").write_text("mended\n"))],
+            prep=cut("_ensure_committed")) == 130
+        assert resumed(d, rest("sweep"), sweep_reds={SUITE}) == 0
+        assert sh(d.app, "show", "origin/main:src/slice.py") == "mended"
+        assert not d.r.script and t.put_asides(d.slice_dir) == ([], [])
+
+
+# -- on a phase's own branch, after a kill -------------------------------------
+
+def phase_two(d):
+    t.append_phase("2", "More")(d.r)
+
+
+def told_nothing(d, how):
+    """What a driver leaves that was killed, or that a plugin ran which took
+    nothing down: no `stood`."""
+    if how == "older":
+        state = t.load_state(d.slice_dir)
+        assert state.pop("stood")
+        (d.slice_dir / "state.json").write_text(json.dumps(state))
+
+
+def test_an_edit_on_a_phases_branch_after_a_kill_is_not_its_writers():
+    """The writer that was taken up again was told that the tree was as it had
+    left it, and committed the edit as the phase's."""
+    for how in ("killed", "older"):
+        with the_run() as d:
+            phase_two(d)
+            half = d.app / "half.py"
+            assert d.runs([at_work("code-writer", lambda loop, half=half:
+                                   half.write_text("half = 1\n"),
+                                   killed=how == "killed")], at="phases") == 130
+            told_nothing(d, how)
+            (d.app / "philosophy.md").write_text("by hand\n")
+            found = []
+
+            def finishes(loop, d=d, found=found):
+                found.append(sh(d.app, "status", "--porcelain"))
+                commits_all(d.app, "src/two.py")(loop)
+
+            assert resumed(d, [(*V["exec_done"], finishes), V["review_signoff"],
+                               V["doc_done"], V["test_clean"]]) == 0
+            assert found == [""]
+            is_aside_alone(d, d.app, "by hand")
+            [row], _ = t.put_asides(d.slice_dir)
+            prompt = d.r.session_prompts[0][1]
+            assert AS_LEFT not in prompt
+            assert row["patch"] in prompt and row["untracked"] in prompt
+
+
+def test_what_no_writer_of_a_phase_was_given_is_in_the_report():
+    """The driver was killed in the phase's gate, with nobody to go back to: the
+    edit went into the phase's folder and the phase merged, and nobody was told.
+    A red gate has a writer, who is, and the report has no event then. So it has
+    where the kill fell behind the merge."""
+    for gates in ([], [False], ["the stamp"]):
+        with the_run() as d:
+            phase_two(d)
+            assert d.runs([(*V["exec_done"], commits_all(d.app, "src/two.py"))],
+                          at="phases", prep=cut("_run_gate", killed=True)) == 130
+            (d.app / "philosophy.md").write_text("by hand\n")
+            red = gates == [False]
+            if gates == ["the stamp"]:
+                assert resumed(d, prep=cut("_stamp_done", killed=True)) == 130
+            fixes = [fixer("issues"), (*V["exec_done"], commits_all(
+                d.app, "src/three.py"))] if red else []
+            assert resumed(d, [*fixes, V["review_signoff"], V["doc_done"],
+                               V["test_clean"]],
+                           **({"gates": gates} if red else {})) == 0
+            assert not d.r.script
+            [patch] = (d.slice_dir / "phases" / "P2" / "set-aside").glob("*.patch")
+            assert "+by hand" in patch.read_text()
+            assert not sh(d.app, "log", "--all", "-Sby hand", "--format=%s")
+            assert "set_aside" not in t.load_state(d.slice_dir)["phases"]["2"]
+            if red:
+                assert t.put_asides(d.slice_dir) == ([], [])
+                assert str(patch) in t.flat(td.prompts(d.r, "code-writer")[0])
+            else:
+                [row], [event] = t.put_asides(d.slice_dir)
+                assert row["patch"] == str(patch)
+                assert f"`phases/P2/set-aside/{patch.name}`" in \
+                    "\n".join(event["body"])
+
+
+# -- as the run comes to work in a repo ----------------------------------------
+
+BY_HAND = "by hand\n"
+
+
+def edits(d):
+    (d.deploy / CHART).write_text(BY_HAND)
+
+
+def branches(d):
+    sh(d.deploy, "checkout", "-q", "-b", "mine")
+    edits(d)
+    sh(d.deploy, "commit", "-qam", "mine, and not ready")
+
+
+def detaches(d):
+    sh(d.deploy, "checkout", "-q", "--detach")
+    edits(d)
+    sh(d.deploy, "commit", "-qam", "mine, on no branch")
+
+
+def not_begun_on(d):
+    """Deploy is no repo of the run's yet."""
+    del d.r.state["bases"][str(d.deploy)]
+    del d.r.state["gate_sweep"]["commits"][str(d.deploy)]
+    d.r._save_state()
+
+
+def by_path(root, path):
+    """A session's file, committed with nothing else that is there."""
+    def effect(loop):
+        (root / path).parent.mkdir(exist_ok=True)
+        (root / path).write_text("the session's\n")
+        sh(root, "add", "--", path)
+        sh(root, "commit", "-qm", f"session: {path}", "--", path)
+    return effect
+
+
+def test_what_lies_in_a_repo_that_a_later_phase_takes_up_is_somebodys():
+    """An edit there was committed as the phase's, and a branch of somebody's own
+    became the run's base: it went out with their unfinished commits, and the
+    phase's own never reached main. Over a stop, with no stop, and where the
+    phase itself came over the stop."""
+    for act in (edits, branches, detaches):
+        for when in ("stopped", "working", "added"):
+            with the_run() as d:
+                not_begun_on(d)
+                phase_two(d)
+                if when != "added":
+                    t.append_phase("3", "The chart", "../Deploy")(d.r)
+                chart = (*V["exec_done"], commits_all(d.deploy, "new.yaml"))
+                tail = [V["review_signoff"], V["doc_done"], V["test_clean"]]
+
+                def two(loop, d=d, act=act, when=when):
+                    by_path(d.app, "two.py")(loop)
+                    if when == "working":
+                        act(d)
+
+                if when == "working":
+                    code = d.runs([(*V["exec_done"], two), chart, *tail],
+                                  at="phases")
+                else:
+                    if when == "added":     # the plan had it, and lost it again
+                        slice_commits.watch(d.r, [d.deploy])
+                    assert d.runs([("code-writer", {
+                        "outcome": "question", "summary": "?"})],
+                        at="phases") == 4
+                    if when == "added":
+                        t.append_phase("3", "The chart", "../Deploy")(d.r)
+                    act(d)
+                    code = resumed(d, [(*V["exec_done"], two), chart, *tail])
+                assert code == 0 and not d.r.script, (act, when)
+                assert t.real_log(d.deploy, "origin/main") == [
+                    "session: new.yaml", "init"]
+                assert not sh(d.deploy, "log", "origin/main", "-Sby hand",
+                              "--format=%s")
+                assert t.load_state(d.slice_dir)["bases"][str(d.deploy)] \
+                    == "main"
+                rows, _ = t.put_asides(d.slice_dir)
+                if act is edits:
+                    is_aside_alone(d, d.deploy, "by hand")
+                    assert rows[0]["step"] == "found"
+                    continue
+                assert td.logged(d, "main checked out again")
+                name = "mine"
+                if act is detaches:
+                    [name] = [row["branch"] for row in rows]
+                else:
+                    assert rows == []
+                assert t.real_log(d.deploy, name)[0].startswith("mine, ")
+                assert not sh(d.deploy, "ls-remote", "origin", name)
+
+
+def test_an_edit_in_the_primary_while_the_review_reads_is_not_the_docs():
+    """It went out with them, and no review reads the docs."""
+    with the_run() as d:
+        phase_two(d)
+
+        def reads(loop):
+            (d.app / "philosophy.md").write_text(BY_HAND)
+            edits(d)        # the docs' session works in the siblings too
+
+        assert d.runs([(*V["exec_done"], by_path(d.app, "two.py")),
+                       (*V["review_signoff"], reads),
+                       (*V["doc_done"], commits_all(d.app, "docs/app.md")),
+                       V["test_clean"]], at="phases") == 0 and not d.r.script
+        rows, [event] = t.put_asides(d.slice_dir)
+        assert sorted(Path(row["repo"]).name for row in rows) == [
+            "App", "Deploy"]
+        for row in rows:
+            assert "+by hand" in Path(row["patch"]).read_text()
+            assert "as the run came to work there" in "\n".join(event["body"])
+        for root in (d.app, d.deploy):
+            assert not sh(root, "log", "--all", "-Sby hand", "--format=%s")
+            assert not sh(root, "status", "--porcelain")
+
+
+def test_a_branch_that_is_no_base_stops_the_run_before_the_phase():
+    """A repo that the run sees for the first time on somebody's own branch, or on
+    none. Taken for the base, that went out. The resume looks again."""
+    for act, why in ((branches, "mine is checked out there, which has no "
+                                "upstream"),
+                     (detaches, "no branch is checked out there")):
+        with the_run() as d:
+            not_begun_on(d)
+            act(d)
+            t.append_phase("2", "The chart", "../Deploy")(d.r)
+            for _ in range(2):
+                assert (d.runs if _ else resumed)(
+                    *([] if _ else [d]), **({"at": "phases"} if _ else {})) == 3
+                bail = json.loads((d.slice_dir / "bailout.json").read_text())
+                assert bail["reason"] == "blocked" and why in bail["details"]
+                assert str(d.deploy) not in t.load_state(d.slice_dir)["bases"]
+            sh(d.deploy, "checkout", "-q", "main")
+            assert resumed(d, [(*V["exec_done"], commits_all(
+                d.deploy, "new.yaml")), V["review_signoff"], V["doc_done"],
+                V["test_clean"]]) == 0 and not d.r.script
+            assert t.real_log(d.deploy, "origin/main") == [
+                "session: new.yaml", "init"]
+
+
+class Reads(Loop):
+    """The full test run and Delivery's gate as a suite has them: red on what the
+    slice committed in App, and green on what somebody made of it."""
+
+    @staticmethod
+    def _red(root):
+        page = Path(root) / "src" / "slice.py"
+        return page.exists() and page.read_text() == "local\n"
+
+    def _run_doc_gate(self, ds, *args, root=None, **kw):
+        self.delivery_gates = [not self._red(root)]
+        return super()._run_doc_gate(ds, *args, root=root, **kw)
+
+    def _run_sweep_cmd(self, root, *args, **kw):
+        self.sweep_reds = {SUITE} if self._red(root) else set()
+        return super()._run_sweep_cmd(root, *args, **kw)
+
+
+def test_the_full_test_run_reads_the_commits_that_go_out():
+    """It was green on an edit that somebody had in the tree, and Delivery's gate
+    runs nothing again where nothing was committed since. Its test-fixer is sent
+    into a tree with the slice's work alone."""
+    with door(config=CONF, loop=Reads, ahead=("App",)) as d:
+        d.r.state["gate_sweep"] = None
+        t.append_phase("2", "The chart", "../Deploy")(d.r)
+
+        def works(loop):
+            by_path(d.deploy, "new.yaml")(loop)
+            (d.app / "src" / "slice.py").write_text(BY_HAND)
+
+        def repairs(loop):
+            (d.app / "src" / "slice.py").write_text("repaired\n")
+            sh(d.app, "commit", "-qam", "session: the red repaired")
+
+        assert d.runs([(*V["exec_done"], works),
+                       fixer("clean", "in_slice", repairs), V["review_signoff"],
+                       V["doc_done"], V["test_clean"]], at="phases") == 0
+        assert not d.r.script
+        assert t.real_log(d.app, "origin/main") == [
+            "session: the red repaired", "local: src/slice.py", "init"]
+        is_aside_alone(d, d.app, "by hand")
+
+
+def test_delivery_gates_the_commit_that_it_pushes():
+    """It ran on what was checked out, somebody's edit or their branch, and pushed
+    the base: a red commit went out. Theirs comes in as Delivery begins, or while
+    it follows a build."""
+    def edit(root):
+        (root / "src" / "slice.py").write_text(BY_HAND)
+
+    def branch(root, name="mine"):
+        sh(root, "checkout", "-q", "-b", name)
+        edit(root)
+        sh(root, "commit", "-qam", name)
+
+    for act, code in ((edit, 4), (branch, 4),
+                      (lambda root: branch(root, "phase/075-fixes"), 3)):
+        with door(config=CONF, loop=Reads, ahead=("App",)) as d:
+            def prep(loop, act=act, d=d):
+                deliver = loop._deliver
+                loop._deliver = lambda: (act(d.app), deliver())[1]
+
+            assert d.runs([V["doc_done"], fixer("issues", "unplaced")],
+                          at="docs", prep=prep) == code
+            assert t.real_log(d.app, "origin/main") == ["init"]
+            bail = json.loads((d.slice_dir / "bailout.json").read_text())
+            assert bail["reason"] == ("red_question" if code == 4
+                                      else "blocked")
+
+
 # -- a commit, and another branch ----------------------------------------------
 
 def test_a_commit_over_a_stop_in_a_test_fixers_round_is_no_part_of_it():
@@ -459,6 +783,81 @@ def test_a_commit_over_a_stop_in_a_test_fixers_round_is_no_part_of_it():
                    "local: src/slice.py"]), "init"]
             assert [c["sha"] for row in t.put_asides(d.slice_dir)[0]
                     for c in row["commits"]] == ([sha] if begun else [])
+
+
+def amended_below(root, *words, path="src/slice.py"):
+    """The slice's commit in `root`, the first over origin's, with another text
+    at `path`, and what stood on it on top again, as an interactive rebase leaves
+    it."""
+    first, *on_top = sh(root, "rev-list", "--reverse", "origin/main..HEAD").split()
+    on = sh(root, "rev-parse", "--abbrev-ref", "HEAD")
+    sh(root, "checkout", "-q", "--detach", first)
+    (root / path).write_text("taken out by hand\n")
+    sh(root, "commit", "-qa", "--amend", *(words or ["--no-edit"]))
+    for sha in on_top:
+        sh(root, "cherry-pick", sha)
+    sh(root, "checkout", "-q", "-B", on)
+
+
+def hands_back(d, outcome="issues"):
+    """The test-fixer, taken up again: its attempt is its own by the sha that the
+    rewrite gave it."""
+    def effect(loop):
+        mine = sh(d.app, "log", "--format=%H", "--grep=^session:")
+        [verdict] = d.slice_dir.glob("test_fixer_result_r*.json")
+        verdict.write_text(json.dumps({
+            "outcome": outcome, "placed": "unplaced", "summary": "measured",
+            "commits": t.reported(d.app, mine)}))
+        loop.sweep_reds.clear()
+    return fixer(outcome, "unplaced", effect)
+
+
+def test_a_test_fixers_round_puts_back_no_history_that_was_rewritten():
+    """It was taken back to where it had begun, and the text that somebody had
+    taken out of the slice's commit went out: behind a commit of the session's, or
+    after a kill, with one or without."""
+    for at, killed, tried in (
+            ("sweep", False, True), ("sweep", True, True),
+            ("sweep", True, False), ("delivery", False, True),
+            ("delivery", True, True)):
+        with the_run() as d:
+            assert stopped_at(d, at, [at_work("test-fixer", *(
+                [commits_all(d.app, "src/a_try.py")] if tried else []),
+                killed=killed)]) == 130
+            amended_below(d.app)
+            assert resumed(d, [hands_back(d), *rest(at)], **(
+                {"sweep_reds": {SUITE}} if at == "sweep" else {})) == 0, (
+                at, killed, tried)
+            assert t.real_log(d.app, "origin/main") == ["local: src/slice.py",
+                                                        "init"]
+            assert sh(d.app, "show", "origin/main:src/slice.py") \
+                == "taken out by hand"
+            assert t.put_asides(d.slice_dir) == ([], [])
+
+
+def test_a_round_whose_beginning_nobody_can_find_stops_the_run():
+    """Another author's date and other words: which commit it is by now is the
+    operator's to say. What the last driver took down stands until then."""
+    with the_run() as d:
+        assert stopped_at(d, "sweep", [at_work(
+            "test-fixer", commits_all(d.app, "src/a_try.py"),
+            lambda loop: sh(d.app, "commit", "-q", "--amend", "--no-edit",
+                            "--date", "2002-01-01T00:00:00Z"))]) == 130
+        stood = t.load_state(d.slice_dir)["stood"]
+        amended_below(d.app, "-m", "in other words", "--date",
+                      "2001-01-01T00:00:00Z")
+        for _ in range(2):
+            assert resumed(d, sweep_reds={SUITE}) == 3
+            bail = json.loads((d.slice_dir / "bailout.json").read_text())
+            assert bail["reason"] == "blocked"
+            assert "`head_before`" in bail["details"]
+            state = t.load_state(d.slice_dir)
+            assert state["stood"] == stood
+        state["base_dispatches"][-1]["head_before"] = d.head(d.app, "main~1")
+        (d.slice_dir / "state.json").write_text(json.dumps(state))
+        assert resumed(d, [hands_back(d), *rest("sweep")],
+                       sweep_reds={SUITE}) == 0 and not d.r.script
+        assert t.real_log(d.app, "origin/main") == ["in other words", "init"]
 
 
 def test_a_branch_somebody_checked_out_over_a_stop_stays_theirs():
@@ -580,11 +979,8 @@ def test_a_stop_in_the_fixes_pass_is_looked_over_in_its_test_fixers_round():
                 t.local_commit(root, "src/by_hand.py")
             else:
                 (root / "b.txt").write_text("by hand\n")
-            if killed:      # which takes nothing down
-                state = p.state
-                del state["exit"]
-                state.pop("stood", None)
-                (p.slice_dir / "state.json").write_text(json.dumps(state))
+            if killed:
+                forgets(p)
             if left == "an edit":
                 for _ in range(2):
                     assert str(root) in p.stops(3, "blocked")["details"]
@@ -603,6 +999,44 @@ def test_a_stop_in_the_fixes_pass_is_looked_over_in_its_test_fixers_round():
             for row in rows:
                 assert "+by hand" in Path(row["patch"]).read_text()
                 assert row["patch"] in prompt
+
+
+def forgets(p):
+    """The driver of the pass was killed: it took nothing down."""
+    state = p.state
+    del state["exit"]
+    state.pop("stood", None)
+    (p.slice_dir / "state.json").write_text(json.dumps(state))
+
+
+def test_the_fixes_passs_branch_gets_no_text_back_that_was_taken_out_of_it():
+    """Its test-fixer's round was taken back to the old commit of the fix."""
+    for killed in (False, True):
+        with fixing(delivery_gates=[False] * 2) as p:
+            p.ends_at(130, prep=cut_short(td.fixes()))
+            amended_below(p.repos[APP], path="a.txt")
+            if killed:
+                forgets(p)
+            # the gate is green on what they made of it
+            assert p.delivers(script=[fixer("issues", "in_slice")]) \
+                == {"B1": "landed"}
+            assert p.out(APP) == [fix("B1")]
+            assert sh(p.repos[APP], "show", "origin/main:a.txt") \
+                == "taken out by hand"
+
+
+def test_an_edit_there_as_the_pass_stopped_with_no_session_open_stops_it():
+    def edits_and_ends(loop):
+        def spawn(*_, **kw):
+            (loop.repo_root / "b.txt").write_text("by hand\n")
+            raise KeyboardInterrupt
+        loop._spawn = spawn
+
+    with fixing(delivery_gates=[False] * 2) as p:
+        p.ends_at(130, prep=edits_and_ends)
+        for _ in range(2):
+            assert "uncommitted changes" in p.stops(3, "blocked")["details"]
+            assert (p.repos[APP] / "b.txt").read_text() == "by hand\n"
 
 
 # -- what the driver had come to -----------------------------------------------

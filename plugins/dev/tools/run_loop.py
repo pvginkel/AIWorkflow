@@ -7668,18 +7668,31 @@ class RunLoop:
 
     def _base_branch(self, root: Path) -> str:
         """The base branch of a target repo, recorded the first time the loop
-        touches that repo (the invoking repo is recorded at init).
+        touches that repo (the invoking repo is recorded at init): the one it
+        stood on as the run first saw it (`slice_commits.watch`), since a branch
+        that somebody has checked out there meanwhile is their own.
 
         A `phase/` branch is never a base. It is another run's, left checked
         out where that run bailed, and recording it would have this run cut
         its branches from that work and fast-forward its own into it — the
-        two slices silently welded together."""
+        two slices silently welded together. Nor is a detached head, or a branch
+        with no upstream (`slice_commits.no_base`)."""
         key = str(root)
         if key not in self.state["bases"]:
-            cur = self._current_branch(root)
-            if cur.startswith("phase/"):
-                raise self._anothers(root, cur, "its base branch")
-            self.state["bases"][key] = cur
+            base = slice_commits.seen_base(self, root) \
+                or self._current_branch(root)
+            if base.startswith("phase/"):
+                raise self._anothers(root, base, "its base branch")
+            why = None if self._is_spec_root(root) \
+                else slice_commits.no_base(self, root, base)
+            if why:
+                raise Bailout(
+                    "blocked",
+                    details=f"the run has no base to work from in {root}: "
+                            f"{why}. Check out there the branch that the "
+                            "slice's commits are to go on, one with an "
+                            "upstream, then resume")
+            self.state["bases"][key] = base
             self._save_state()
         return self.state["bases"][key]
 
@@ -7716,26 +7729,53 @@ class RunLoop:
                     and not cur.startswith(f"phase/{self.slice_num}-"):
                 raise self._anothers(root, cur, base)
 
-    def _touch(self, root: Path, base: str, sha: str = "") -> str | None:
-        """A repo the slice committed in, one of the run's from here on where no
-        phase targets it: it has its place in the full test run, the gates and
-        the pushes as any other. None, or why it cannot be: `sha`, the commit
-        there, does not stand on `base`, its checked-out branch, or that branch
-        has no origin to go out to."""
+    def _touch(self, phase_id: str, root: Path, sha: str) -> str | None:
+        """A repo the phase committed `sha` in beside its Target, one of the
+        run's from here on: it has its place in the full test run, the gates and
+        the pushes as any other. None, or why it cannot be: its base, by the rule
+        of `_base_branch`, is none, has not got the commit or has no origin to go
+        out to; or, where no phase targets the repo, it holds what somebody made
+        before the phase and has not pushed, which the push would take along. A
+        repo that a phase targets may be ahead, as preflight lets it."""
         here = Path(root).resolve()
         if self._is_spec_root(root) or here in {
                 Path(key).resolve() for key in self.state["bases"]}:
             return None
-        if base == "HEAD" or base.startswith("phase/"):
-            return ("no branch is checked out there" if base == "HEAD" else
-                    f"{base} is checked out there, a phase branch")
-        if sha and not self._work_is_in(base, sha, root):
-            return f"it is not on {base}, which is checked out there"
+        base = slice_commits.seen_base(self, root) \
+            or self._current_branch(root)
         if "origin" not in self.git("remote", root=root).split():
             return "that repo has no `origin`"
-        self.state["bases"][str(root)] = base
-        self._save_state()
-        return None
+        why = slice_commits.no_base(self, root, base)
+        if why is None and not self._work_is_in(base, sha, root):
+            why = f"it is not on {base}, that repo's base"
+        if why is None and here not in {
+                Path(key).resolve()
+                for key in self.state.get("target_roots") or ()}:
+            why = self._waits_there(phase_id, root, base)
+        if why is None:
+            self.state["bases"][str(root)] = base
+            self._save_state()
+        return why
+
+    def _waits_there(self, phase_id: str, root: Path, base: str) -> str | None:
+        """Why a push of `base` would take out what is not the phase's: the
+        commits it has over origin that were made before the phase began. Any
+        branch of origin's counts, since `base` may have none there yet."""
+        try:
+            self._fetch_origin(root)
+        except Bailout as e:
+            self.log(f"[P{phase_id}] origin not fetched in {root.name}, so what "
+                     "waits there is told by the refs it has — "
+                     + " ".join(e.details.split())[:300])
+        older = [f"`{c.sha[:12]}` {c.subject}" for c in slice_commits.log(
+                     self, root, base, "--not", "--remotes=origin")
+                 if self._older_than_phase(phase_id, root, c.sha)]
+        if not older:
+            return None
+        return (f"{base} there has {len(older)} commit(s) that origin lacks and "
+                "that were made before the phase, which would go out with it: "
+                + "; ".join(older[:5])
+                + (f"; {len(older) - 5} more" if len(older) > 5 else ""))
 
     def _restore_bases(self) -> None:
         """Put every repo the run touched back on its base branch — run at a
@@ -11385,6 +11425,7 @@ class RunLoop:
             ps.update(status="merged", stage=None)
             slice_commits.find(self, phase_id, ps)
             delivery.note(self)
+        put_aside.unseen(self, root, ps)
         self._clear_merged_branch(phase_id, ps, root, base, branch)
         self.log(f"[P{phase_id}] already merged into {base} "
                  f"({recorded[0][:12]}) — stamping")
@@ -11475,7 +11516,9 @@ class RunLoop:
         outputs.mkdir(parents=True, exist_ok=True)
         branch = f"phase/{self.slice_num}-P{phase_id}"
         base = self._base_branch(root)
-        self._assert_own_checkouts([root])
+        if ps["status"] != "in_progress" \
+                or self._current_branch(root) != branch:
+            over_a_stop.clear(self, [root])
 
         self.log(f"[P{phase_id}] start (target={target.name}, "
                  f"branch={branch}, root={root})")
@@ -11674,6 +11717,7 @@ class RunLoop:
             ps.pop("rebase_requested", None)
             ps.update(status="merged", stage=None, landed=ps.pop("landing"))
             slice_commits.find(self, phase_id, ps)
+            put_aside.unseen(self, root, ps)
             delivery.note(self)
             merged_at = _now_iso()
             self._progress(lambda steps: pilot_progress.finish_phase(
@@ -13220,7 +13264,7 @@ class RunLoop:
                          "made before the phase began: another session's, and "
                          "left out")
                 return
-            left = self._touch(root, self._current_branch(root), sha)
+            left = self._touch(phase_id, root, sha)
         kept = ps.setdefault("outside_commits", [])
         if entry in kept:
             return
@@ -13236,8 +13280,8 @@ class RunLoop:
                 f"Take P{phase_id}'s commit {entry['sha'][:12]} in "
                 f"{Path(entry['repo']).name} out by hand",
                 f"The code-writer of P{phase_id} committed "
-                f"`{entry['sha'][:12]}` in {entry['repo']}, which the plan "
-                "does not target, and the run cannot push it: "
+                f"`{entry['sha'][:12]}` in {entry['repo']}, outside the "
+                "phase's Target, and the run does not push it: "
                 f"{left}.\n\n{by_hand.in_run(self, Path(entry['repo']))}",
                 consequence="what the slice needs of it is on no origin, and "
                             "on no stage.",
@@ -17027,6 +17071,7 @@ class RunLoop:
                 self.git("checkout", branch, root=root)
             else:
                 self._leave_doc_branch()
+                over_a_stop.clear(self)
                 self.git("checkout", "-b", branch, base, root=root)
                 ruled = None
             if ruled:
@@ -18730,12 +18775,12 @@ class RunLoop:
             also=(self.verification_path,))
         self._save_state()
 
-        # 3. The branches. Every base that is this run's alone is guarded
+        # 3. The branches, cut in trees that hold nothing of somebody else's,
+        # which the wrap-up would carry into its commits or the driver discard
+        # after it. Every base that is this run's alone is guarded
         # (`_unshared_roots`) — held repos too, since the wrap-up may not
-        # touch them either — and each tree's post-session branch noted; a
-        # repo the wrap-up would branch while it holds uncommitted work is not
-        # dispatched into at all, since the wrap-up would carry that work into
-        # its commits or the driver discard it after.
+        # touch them either — and each tree's post-session branch noted.
+        over_a_stop.clear(self)
         branch = self._wrap_up_branch()
         repos = self._wrap_up_repos(self._held_roots())
         for root, base in self._unshared_roots():
@@ -18748,11 +18793,6 @@ class RunLoop:
             ctx["watch"].setdefault(str(root), {
                 "root": root, "expected": self._current_branch(root),
                 "dirty": self._worktree_dirty(root)})
-        dirty = [root.name for root, _ in repos
-                 if ctx["watch"][str(root)]["dirty"]]
-        if dirty:
-            raise WrapUpLeftOut("uncommitted changes in " + ", ".join(dirty)
-                                + " before its dispatch")
         for root, base in repos:
             # one the clean slate could not undo
             put_aside.leave(self, "wrap-up", root, branch, base, None)

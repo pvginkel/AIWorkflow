@@ -1121,7 +1121,7 @@ def check_synced(root: Path, cfg: project_config.ProjectConfig | None,
 
     The *checked-out* branch is what gets synced, in the target repo and in
     every sibling: the run loop records whatever branch it finds the first time
-    it touches a repo (`_base_branch`), so the checked-out branch is the base
+    it sees a repo (`slice_commits.watch`), so the checked-out branch is the base
     the slice will build on — no fixed `main` is assumed. A repo with a detached
     HEAD has nothing to pull onto and is skipped; a repo on a run loop's phase
     branch is refused first (`refuse_phase_branch`), upstream or not; any other

@@ -54,8 +54,8 @@ run's record.
   killed and at exit 0, and a start that ended before it had looked leaves the one it found.
 - `taking`: the repo whose base the driver is taking origin into, for as long as that rebase or merge runs.
 - `put_aside`: what the driver found in a repo and could not tell for the run's own (§ What came in over a
-  stop), a row each: the `step`, `stop` for what a resume finds before anything runs, `docs`, `wrap-up`,
-  `test-fixer` or `fixes`; the `repo`; the close-out `entry` that tells of it, null until it is written; and
+  stop), a row each: the `step`, `stop` for what a resume finds before anything runs, `found` for what lies
+  there as the run comes to work in the repo, `docs`, `wrap-up`, `test-fixer` or `fixes`; the `repo`; the close-out `entry` that tells of it, null until it is written; and
   either the `branch` with its `commits`, `{sha, subject}`, or the `patch`, `empty` where nothing tracked
   was changed, the folder of `untracked` copies, null with none, how many `files` it holds, and `staged`, a
   second patch, where a version that was staged had been edited over.
@@ -66,7 +66,7 @@ run's record.
 - `appended_phases`: the ids the plan gained since the run started, Acceptance's findings, a red phase, a
   fix phase or the operator's. Refactoring's are in `refactor`, and read as appended beside these.
 - `generation`: the follow-up generations that Acceptance's findings spent.
-- `bases`: per repo of the run's the branch the run found there, never a `phase/…` one.
+- `bases`: per repo of the run's its base branch, the one that `base_seen` has where that has the repo.
 - `shared_repos`: the repos kc marks shared, read from kc once and read back on a resume, so that a phase
   begun in a worktree finishes in one.
 - `target_roots`: the repos the unfinished phases' `Target:` lines resolved to, replaced at every plan load.
@@ -74,8 +74,10 @@ run's record.
 - `slice_starts`: per repo the driver took origin into after the slice's first phase had landed there, and
   before any of the slice was on origin, the commit its work follows since. A red is measured against it in
   place of the first landing's base.
-- `base_seen`: per repo that a phase targets and no other session shares, its base branch and the commit it
-  stood at as the driver last looked, as each phase merges, for commits that no session reported.
+- `base_seen`: per repo that a phase targets and no other session shares, from the first plan load that names
+  it, the branch it stood on then and the commit that branch stood at as the driver last looked, as each
+  phase merges. Commits that no session reported are told by it, and after a kill whether the base was
+  rewritten. A repo that stands on no base (§ What came in over a stop) is not in it.
 - `spec_unpushed`: there while the spec repo's branch holds commits that the driver could not push, or was
   not permitted to: `tip`, `ahead`, null with no upstream, `environment`, `since` and `error`. `status`
   prints it.
@@ -423,7 +425,8 @@ run's record.
   verdict was read for them.
 - `set_aside`: what a resume set aside from a dead round's tree, each its `round`, `by` `test-fixer` where
   one left it, and the files as a `put_aside` row names them. The phase's next code-writer prompt names it,
-  and it goes once that session returns.
+  and it goes once that session returns. Where the phase merges with no writer after it, it becomes rows of
+  `put_aside`.
 - `rebase_requested`: a rebase at the merge was handed to the operator: `base`, `from`, the branch head it
   asked to rebase, and `ts`.
 - `landed`, set at the merge: the phase's `root`, for a worktree phase the shared repo; the `base`, its
@@ -746,7 +749,7 @@ the stop is on and what puts it right.
 | `rollout_failed` | ✓ | in the fixes pass alone, the rollout of a push failed or did not come (§ The fixes pass) |
 | `fixes_setup` | – | a repo the fixes pass works in is gone or cannot be set up, with nothing carded (§ The fixes pass) |
 | `target_not_cloned` | – | a pending phase's `Target:` is a repo path the environment's `.kubecoder/config.yaml` declares and the pod has not cloned (§ The plan is the queue) |
-| `blocked` | – | an agent reported `blocked`, or its protocol failed after the nudge; a merge or a rebase conflicts; a checkout stands on another run's branch, or off the one the run needs; a base was rewritten while a branch under way holds what was taken off it; a `rewrite` ruling stands over a history nobody rewrote, or names an id the review did not find. In Delivery: a push that did not reach origin in three tries, a `follow` command that could not tell twice how the push ended, either of them ended at the driver's three hours, commits that came in behind three deliveries in a row, commits, or a branch, that somebody took off origin and that the push would put back, an `aiworkflow-checks.json` that does not read, or with `test_phase` off an origin the driver could not take in |
+| `blocked` | – | an agent reported `blocked`, or its protocol failed after the nudge; a merge or a rebase conflicts; a checkout stands on another run's branch, or off the one the run needs; a repo stands on no branch that can be its base; a base was rewritten while a branch under way holds what was taken off it, or so that nobody can tell where a test-fixer's open round began; a `rewrite` ruling stands over a history nobody rewrote, or names an id the review did not find. In Delivery: a push that did not reach origin in three tries, a `follow` command that could not tell twice how the push ended, either of them ended at the driver's three hours, commits that came in behind three deliveries in a row, commits, or a branch, that somebody took off origin and that the push would put back, an `aiworkflow-checks.json` that does not read, or with `test_phase` off an origin the driver could not take in |
 | `gate_red` | – | the gate stayed red through the gate-fix cap (three rounds, each a measurement, the test-fixer and, on its `issues`, a writer's round), or is red at the merge |
 | `devlock_timeout` | – | the dev occupancy lease stayed held past the wait cap |
 | `timeout` | – | a command of a phase's gate, of a full test run or of the gate before the push exceeded its limit, or an agent session did with no usable verdict on disk |
@@ -913,22 +916,40 @@ one holds what it finds against that (`tools/over_a_stop.py`). After it each ses
 the repo as the run left it.
 
 - **An edit** is put aside. What the stopped session had left uncommitted stays for that session, and the
-  edit alone goes. No later writer is told of it.
+  edit alone goes. No later writer is told of it. Where no session was open as the driver ended, nor had
+  left something that the driver was still to settle, all that is uncommitted is an edit.
 - **A commit** stays where it was made, and goes out with the slice. It is no part of a test-fixer's round
   that was open: the round is counted from behind it, where its session had committed nothing yet.
-- **A commit on a detached head**, which no branch has, gets one, `aside/<slice>-stop`.
+- **A commit on a detached head**, which no branch has, gets one, `aside/<slice>-<step>` as below.
 - **Another branch that is checked out** is somebody's own: the one the driver left checked out is again,
   and theirs stays as it is.
 - **A base that somebody rewrote** has the driver's record of the slice's commits follow, with a ruling for
   it or without. Where the branch of a phase, a wrap-up or docs under way still holds a commit that they
   took off that base, the run stops (`blocked`) until the branch is taken along: its merge would bring it
-  back.
+  back. A test-fixer's open round is counted from the commit that took the place of the one it began behind,
+  known by its author, date and subject. Where none has them, the run stops (`blocked`), and the operator
+  names it as the round's `head_before` in `state.json`.
 - **After a driver that was killed nobody can tell** a session's half-done work from an edit. All of it is
-  put aside, and the session that is taken up again is told where, since it knows its own.
-- **A phase's own branch** is looked at for an edit alone, and not after a kill: what a dead round left
-  there goes into the phase's `set-aside/` and its next writer is told of it, and a commit there is the
-  phase's. The wrap-up's is not looked at: it starts over, and knows its own. **A shared repo** is passed
-  over, whose tree and base are every session's.
+  put aside, and the session that is taken up again is told where, since it knows its own. That a base was
+  rewritten is told by `base_seen`: it was where something of what the run last saw there is gone, and a
+  rebase of the driver's own takes nothing off it. A rewrite of what came into the base after the last phase
+  had merged is not seen. A record with no `stood`, as an older plugin leaves, is read as a killed driver's.
+- **A phase's own branch** is looked at for an edit alone, and a commit there is the phase's. With no writer's
+  session to go back to, what is uncommitted goes into the phase's `set-aside/`, and its next writer is told
+  of it. Where the phase merges with no writer after that, the operator is, by the event below. The wrap-up's
+  is not looked at: it starts over, and knows its own. **A shared repo** is passed over, whose tree and base
+  are every session's.
+
+**The run looks again as it comes to work in a repo** that no session shares: before it cuts a branch there,
+a phase's, the wrap-up's or the docs', before a full test run, and as each pass of Delivery begins. A repo that
+only a later phase takes up is first looked at then. No session of the run's is at work in it, so whatever is
+uncommitted there is put aside and any branch but the base gives way, as over a stop. The suites read what is
+checked out, and what goes out is the base.
+
+**A repo's base is the branch it stood on as the run first saw it**, whatever somebody has checked out there
+since. A `phase/…` branch, a detached head and a branch with no upstream are none. A phase that comes to a
+repo on one of these stops the run (`blocked`) until its base is checked out, as preflight refuses the first
+and the last at the start.
 
 **What a round is taken back for, and what it is not known to have made, is put aside too**
 (`tools/put_aside.py`). A step that starts over goes back to its base, the wrap-up, a doc-writer's round and

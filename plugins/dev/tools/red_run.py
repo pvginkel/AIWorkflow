@@ -24,6 +24,7 @@ is routed by, `run`, `commits` and `results`. Stdlib only.
 
 from pathlib import Path
 
+import over_a_stop
 import project_command
 from close_out import ReportError, find_by_headline
 from loop_errors import Bailout
@@ -238,8 +239,10 @@ def full_test_run(loop) -> bool:
     if loop._full_run_owed() and answer(loop):
         return True
     while True:
-        if loop._full_run_owed() and loop._takes_origin():
-            loop._take_test_origin()
+        if loop._full_run_owed():
+            over_a_stop.clear(loop)     # the suites read what is checked out
+            if loop._takes_origin():
+                loop._take_test_origin()
         sweep = loop._ensure_gate_sweep()
         reds = loop._sweep_reds(sweep)
         if not reds:

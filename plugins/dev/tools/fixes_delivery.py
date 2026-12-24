@@ -803,11 +803,14 @@ def _take_up(loop, fx: dict) -> None:
         # what came in beside the round's own work, or, after a kill, may have
         stood = was.get(str(root))
         if loop._worktree_dirty(root):
-            if stood and not over_a_stop.as_left(loop, root, stood):
+            if stood and not (over_a_stop.a_rounds(loop, root)
+                              and over_a_stop.as_left(loop, root, stood)):
                 raise _dirty(root)
             if not stood:
                 over_a_stop.aside(loop, root)
-        over_a_stop.fixer(loop, root, stood)
+        info = fx["repos"].get(str(root)) or {}
+        over_a_stop.fixer(loop, root, info.get("branch")
+                          or loop._base_branch(root), stood)
     _looked(loop)
     if _fixing(loop):       # a session goes back to its work there
         loop._fixes_setup()

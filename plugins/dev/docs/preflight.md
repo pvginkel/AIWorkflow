@@ -226,7 +226,7 @@ phase mandatory again. See [`project-contract.md`](project-contract.md) for the 
   names the `git config --unset aiworkflow.scratchClone` that unmarks it). Under `run` both stay
   the failed fetch they are.
 - **Which branch.** The checked-out one, against its upstream, because that *is* the base: the run
-  loop records as a repo's base whatever branch is checked out the first time it touches that repo
+  loop records as a repo's base whatever branch is checked out the first time it sees that repo
   ([`run-loop.md`](run-loop.md)). Detached HEAD → skipped. A run loop's `phase/<slice>-…` branch
   → refused (exit 1) first, upstream or not, in any repo of the set. It is usually a live run's,
   often another environment's: pushing it, tracking it or checking something else out would
