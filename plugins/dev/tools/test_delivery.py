@@ -843,7 +843,7 @@ def test_a_hit_that_is_nothing_is_accepted_by_the_operators_answer_alone():
         body = t.flat(ask["body"])
         assert "a later commit leaves it in the history" in body
         assert "Where it is nothing that has to stay back, accept it" in body
-        assert "the check reads this answer" in ask["options"][1]["line"]
+        assert "runs again and reads this answer" in ask["options"][1]["line"]
         # whatever was answered, the check has the last word
         r = d.again(commands={SCAN: [1]})
         d.stops("delivery_hold")

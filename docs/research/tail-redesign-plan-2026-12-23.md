@@ -2057,7 +2057,8 @@ parallel to other work? I think that would gain more."
     lets it go (C4). Run.
 
   **What became of them.** Each one fixed has tests that were red before the fix. The two replays were run
-  again with PilotApp's own table and scripts at `c3569a3a`.
+  again with PilotApp's own table and scripts, at `c3569a3a` and, with the stubs grown to what those ask by
+  now, at `40d3ff76`.
 
   - **Blocking 11**: fixed. The dispatch gives every push of a repo, the last one first, each with its
     build's end, the wrapper's findings and the checks before it. One that an ended test round was handed is
@@ -2070,21 +2071,12 @@ parallel to other work? I think that would gain more."
   - **Advisory 28**: fixed. The stop offers `Accept it` beside `Clear it`, and says what each is for. The
     driver passes no check over: the scan reads the answer in the document, as P1's fixes build it.
   - **Advisory 29**: fixed, for the gate's test-fixer behind a first push too.
-  - **Advisory 27**: fixed. `[delivery]` has `others` (§4). PilotApp's line, beside the table's own keys, is
-    the scan in the form its other entries have it, today `others = ['timeout 900
-    "$DEV_PROJECT_ROOT/scripts/scan-credentials.py"']`. Run with that line: a repo with no entry is held on a
-    token in an unpushed commit, and goes out without one. Nothing follows a push there, so Acceptance is
-    told that nobody waited.
+  - **Advisory 27**: fixed. `[delivery]` has `others` (§4). PilotApp's line is in its table since its
+    `40d3ff76`, the scan as origin has it. Run with the project's scan: a repo with no entry is held on a
+    token in an unpushed commit, and goes out without one. Held, and answered `Accept it` in the driver's own
+    document, it goes out where a person signed that, and is held again where Pilot's `agent` did.
   - **P1's advisory 19**: fixed. A `critical` stop offers `Take it out` (§2.3, `history_rewrite.py`). A ruling
     over a history nobody rewrote stops the run.
-
-  **What PilotApp's pages still say otherwise**, for P1's fixes or, where those are over, for G:
-
-  - `docs/slice-delivery.md`, § A red build: a run that stopped on a red build goes on once the operator has it
-    built again. The driver does that now, by an empty commit, and nobody starts a build by hand.
-  - The same page, § The order of the pushes: a slice that reaches a repo with no entry is delivered by hand.
-    With `others` in the table the driver scans such a push and makes it.
-  - `docs/change-discipline.md`: a breach the review finds is `critical`, and `Take it out` is the answer to it.
 - [x] **W5. Acceptance.** §2.7. The dispatch from Delivery's record; `test-agent.md` without the
   rebase, the push and the wait where the driver delivered; the lease released while the run
   writes; the session where `test_phase` is off; the generation bar reworded for Acceptance

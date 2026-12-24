@@ -920,8 +920,8 @@ def _hold(loop, root: Path, base: str, ran: dict, over: str) -> None:
                 # (project-contract.md § Delivery)
                 {"label": "Accept it",
                  "line": "Nothing it found has to stay back. The check runs "
-                         "again and the check reads this answer: one that "
-                         "takes none holds the push once more."},
+                         "again and reads this answer, and one that takes "
+                         "none holds the push once more."},
                 {"label": "Stop the slice",
                  "line": "The run stays stopped here, and nothing more of that "
                          "repo is pushed."}],
