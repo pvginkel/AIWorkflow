@@ -2200,6 +2200,9 @@ parallel to other work? I think that would gain more."
     prints them already.
   - **Advisory 31**: fixed. The comment names no project's caps.
 
+  The replays of 13 and 14 are gone with their fixes. The review's sweep, in `t5/w5-review/`, knows the lines that
+  these fixes brought, for the rehearsal.
+
   **Review of W4's fixes** (`1bc8ff1`, with the merge `6ad005d` under it; read 2026-12-24): 9 blocking
   findings, 21 advisory.
 
