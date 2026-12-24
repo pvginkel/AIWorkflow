@@ -1600,6 +1600,17 @@ def test_a_red_no_run_here_shows_is_the_fixers_with_the_builds_log():
             assert not d.r.ran_there
 
 
+def test_a_fixer_blocked_on_a_build_whose_tests_pass_here_is_the_operators():
+    """Nothing goes on over it: the build deployed nothing. The question holds
+    the fixer's words, so no event tells them a second time."""
+    with door(loop=BuildLoop, here=[[]], ahead=("App",),
+              script=[fixer("blocked", summary="the node is down")],
+              commands={FOLLOW: [lists_red(T1)]}) as d:
+        [ask] = d.stops("delivery_red").asks
+        assert "the node is down" in ask["body"]
+        assert entries(d, "was blocked on") == []
+
+
 class Suites(BuildLoop):
     """BuildLoop whose components each have a run of their own: `each` is
     {component: (outcome, the tests it lists as red, or None for one that
@@ -2352,6 +2363,19 @@ def test_what_is_held_back_over_a_stop_in_the_answers_round_stays_so():
         assert steps(d) == [f"{FOLLOW} App"]
 
 
+def test_a_commit_a_phase_made_outside_its_target_is_the_slices_to_push():
+    """P2 worked on App and made a commit in Deploy, which sessions share."""
+    with door(ahead=()) as d:
+        d.r._is_shared = lambda root: Path(root) == d.deploy
+        made = t.local_commit(d.deploy, "chart.yaml")
+        assert not delivery._slices(d.r, d.deploy, "main")
+        d.r.state["phases"]["2"] = {
+            "status": "merged", "target": t.PROJECT, "outside_commits": [
+                {"repo": str(d.deploy), "sha": made}, "no commit"]}
+        assert delivery.own(d.r, d.deploy) == {made}
+        assert delivery._slices(d.r, d.deploy, "main")
+
+
 def test_what_a_failed_rollout_holds_back_in_a_shared_repo_is_the_slices_alone():
     """Another session's commit there answers nothing: it would send the rest
     out before anybody has looked. A phase's does. And once a session has
@@ -2862,6 +2886,111 @@ def test_a_gates_red_goes_to_the_fixer_once_a_round_and_then_to_the_operator():
             assert r.did == [], "a green gate would drop the answer"
             [rec] = r.state["red_phases"].values()
             assert rec["sweep"] == "Delivery r1's gate" and rec["appended"]
+
+
+def test_a_fixer_blocked_on_a_gates_red_that_passes_again_holds_nothing_up():
+    """The gate runs once more on the same tree, where nothing had it do so,
+    and its green is the slice's: the push goes out, with the event."""
+    with door(script=[fixer("blocked", summary="port 5432 is taken")],
+              delivery_gates=[False, True], ahead=("App",)) as d:
+        assert d.deliver() is False and d.out(d.app)
+        assert d.r.did[:3] == ["gate App", "test-fixer", "gate App"]
+        [rec] = [rec for rec in d.r.state["base_dispatches"]
+                 if rec["role"] == "test-fixer"]
+        assert (rec["outcome"], rec["as"]) == ("blocked", "issues")
+        assert "red_question" not in d.r.state
+        [event] = entries(d, "was blocked on")
+        assert event["kind"] == "event"
+        assert event["headline"] == (
+            "The test-fixer was blocked on App/app's red in Delivery r1's gate, "
+            "which then passed, and the run went on")
+        assert "port 5432 is taken" in t.flat("\n".join(event["body"]))
+        # nobody works the report after the wrap-up: it is the operator's
+        assert close_out.route(event)[0] == "card:author"
+
+
+def test_a_fixer_blocked_on_a_gates_red_that_stands_stops_the_run():
+    """Red again on the second run, or in the measurement's already, which has
+    the gate run no third time."""
+    alone = {"older": False, "passed": False, "regate": None, "red": APP_TEST,
+             "text": "red alone too",
+             "tests": [{"test": T1, "tree": "red", "base": "green"}]}
+    whole = {**alone, "tests": None, "regate": "red"}
+    for measured, runs in ((None, 2), (alone, 1), (whole, 1)):
+        with door(script=[fixer("blocked")], delivery_gates=[False] * 2,
+                  ahead=("App",)) as d:
+            d.r._measure_doc_red = lambda ds, log, m=measured, **gate: m
+            bail = d.stops("blocked", question=False)
+            assert "App/app" in bail.details
+            assert d.r.did == ["gate App", "test-fixer", "gate App"][:runs + 1]
+            assert not d.rows and entries(d) == []
+            # what blocked it put right, the red has its round again
+            d.r._measure_doc_red = lambda ds, log, **gate: None
+            r = d.again([fixer("clean", effect=fixes())],
+                        delivery_gates=[False])
+            assert d.deliver() is False and not r.script and d.out(d.app)
+
+
+def test_a_second_run_that_stops_on_another_command_says_what_it_came_to():
+    """The gate is fail-fast: of a suite it never reached it says nothing."""
+    for reached in (True, False):
+        with door(delivery_gates=[False], ahead=("App",)) as d:
+            rnd = delivery._open_round(d.r)
+            row = delivery._gate_row(d.r, rnd, d.app, APP_TEST,
+                                     d.slice_dir / "gate.log")
+            d.r._save_state()
+            d.r.gate_cmd = "kc project test --project web"
+            if reached:
+                tree = d.r._tree_now(d.app)
+                d.r._note_greens(d.app, tree, [(APP_TEST.split(), "green",
+                                                "/logs/gate")], "gate r2")
+            assert quiet(lambda r=d.r, rnd=rnd, row=row:
+                         delivery._passes(r, rnd, row)) is reached
+
+
+def test_a_red_the_gate_measured_as_passing_is_not_run_a_third_time():
+    passed = {"older": False, "passed": True, "regate": "green", "tests": None,
+              "red": APP_TEST, "text": "green on the gate's second run"}
+    with door(script=[fixer("blocked")], delivery_gates=[False],
+              ahead=("App",)) as d:
+        d.r._measure_doc_red = lambda ds, log, **gate: passed
+        assert d.deliver() is False and d.out(d.app)
+        # the gate goes on from there, with nothing asked of it once more
+        assert "the gate runs once more" not in (
+            d.slice_dir / "log.txt").read_text()
+        assert len(entries(d, "was blocked on")) == 1
+
+
+def test_a_suite_that_had_its_phase_is_asked_about_though_its_fixer_was_blocked():
+    with door(script=[fixer("blocked")], delivery_gates=[False, True],
+              ahead=("App",)) as d:
+        d.r.state["red_phases"] = {"8": {
+            "target": "app", "sweep": 1, "appended": True,
+            "rows": [{"repo": str(d.app), "component": "app",
+                      "verb": "test"}]}}
+        [ask] = d.stops("red_question").asks
+        assert "P8 was appended for it" in ask["body"]
+        assert entries(d, "was blocked on") == []
+
+
+def test_a_kill_behind_a_blocked_fixer_loses_neither_its_second_run_nor_the_event():
+    """The driver dies between the fixer's verdict and what it makes of it."""
+    with door(script=[fixer("blocked")], delivery_gates=[False],
+              ahead=("App",)) as d:
+        def dies(*args, **kw):
+            raise KeyboardInterrupt
+        d.r._check_fixer = dies
+        with contextlib.suppress(KeyboardInterrupt):
+            d.deliver()
+        (d.slice_dir / "test_fixer_result_r1.json").write_text(json.dumps(
+            {"outcome": "blocked", "summary": "port 5432 is taken"}))
+        r = d.again(delivery_gates=[True])
+        quiet(r._finish_delivery_fixer)
+        assert r.did == ["gate App"], "its second run"
+        assert len(entries(d, "was blocked on")) == 1
+        assert d.deliver() is False and d.out(d.app)
+        assert "test-fixer" not in r.did
+        assert len(entries(d, "was blocked on")) == 1
 
 
 def test_an_answer_holds_for_the_tree_it_was_asked_on_and_a_ruling_is_one():

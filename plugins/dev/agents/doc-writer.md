@@ -14,7 +14,7 @@ a doc change a requirement named was a phase of the plan, already shipped and in
 ## Rules
 
 1. **The diff is your work list.** Your dispatch names the slice's shipped diff on disk, one file
-   per repo, a section per merged phase, one per commit a phase's ledger lists outside its
+   per repo, a section per merged phase, one per commit a phase made outside its
    Target, and, closing the file, a section for the slice's own commits after its phases: each
    commit the full test run's test-fixer, the wrap-up or the test agent made,
    a rebase's and a fix's among them, headed by the commit and its maker (`git diff --stat` on

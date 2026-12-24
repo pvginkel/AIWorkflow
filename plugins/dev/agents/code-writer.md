@@ -112,7 +112,11 @@ failure first, a finding you cannot make fail refuted in your verdict.
     `python3 ${CLAUDE_PLUGIN_ROOT}/tools/find_quote.py <file> '<quote>'` finds one that wraps in
     its source too. Let your own research be targeted.
 12. **Commit everything before handing back** — code on the phase branch; plan-doc edits in the
-    specs repo, staged by name (`${CLAUDE_PLUGIN_ROOT}/docs/spec-tree.md`).
+    specs repo, staged by name (`${CLAUDE_PLUGIN_ROOT}/docs/spec-tree.md`). A commit you make anywhere
+    but on the phase branch, in the specs repo or another, goes into your verdict's `commits`, with the
+    repo's path and the full sha it has as you hand back: no range of the driver's holds it, and the
+    reviewer and the doc-writer are handed it by your word alone. Leave out those of the slice's own
+    folder, the plan's and the report's.
 13. **An experiment is bounded and leaves nothing behind.** A mutation run, a probe, a server you
     start beside the project's own: on one process, a handful and not a sweep, each under
     `timeout(1)`. List the mutations you ran in your done-record, so that the review spends its
@@ -128,11 +132,12 @@ for you.
 Write the verdict file named in your dispatch, with your debrief as its `debrief`:
 
 ```json
-{"outcome": "done | question | action | blocked", "summary": "1-3 sentences", "handover": {"changed": [{"behaviour": "what you changed on purpose", "plan_line": "the plan line that asks for it, quoted"}], "breaks": [{"test": "an existing test you expect it to break", "behaviour": "the change that breaks it"}]}, "tests": ["where the gate runs a selection: a test it is to run, as the project names one"], "refuted": [{"id": "F2", "evidence": "a review's fix phase only: a finding you witnessed as unable to fail — one line, what you ran or wrote"}], "options": [{"label": "question only, optional", "line": "what it means or costs"}], "recommend": "the label you would pick", "renders": ["question only, optional: renders/P3/<name>.png"], "paste_back": "action only, optional: the output to paste back, one line", "debrief": "your debrief"}
+{"outcome": "done | question | action | blocked", "summary": "1-3 sentences", "handover": {"changed": [{"behaviour": "what you changed on purpose", "plan_line": "the plan line that asks for it, quoted"}], "breaks": [{"test": "an existing test you expect it to break", "behaviour": "the change that breaks it"}]}, "tests": ["where the gate runs a selection: a test it is to run, as the project names one"], "commits": [{"repo": "the path of the repo", "sha": "the full sha of a commit you made anywhere but on the phase branch (rule 12)"}], "refuted": [{"id": "F2", "evidence": "a review's fix phase only: a finding you witnessed as unable to fail — one line, what you ran or wrote"}], "options": [{"label": "question only, optional", "line": "what it means or costs"}], "recommend": "the label you would pick", "renders": ["question only, optional: renders/P3/<name>.png"], "paste_back": "action only, optional: the output to paste back, one line", "debrief": "your debrief"}
 ```
 
 - `done` — implemented, its tests run, committed, done-record appended, the handover written:
-  `changed` and `breaks` empty where the phase changes no behaviour a test pins.
+  `changed` and `breaks` empty where the phase changes no behaviour a test pins, and `commits` where
+  every commit is on the phase branch or in the slice's folder.
 - `question` — a decision only the operator can make; state it precisely in `summary` (the loop
   pauses on it, and the summary is the ask the operator reads). Where the answer is a pick
   between alternatives, give them as `options` — two or more, each a short label and a line —

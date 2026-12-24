@@ -161,7 +161,10 @@ The mechanical rules the parser holds every author to:
   from first, and there it shadows any sibling's same name (`root` is this repo's). A name this
   repo lacks is looked up in the sibling repos' own `kc project list`. A component of exactly one
   sibling lands in that repo and is gated there per component; one that several siblings have
-  is a structure error, and the phase names the repo path instead. The Target roots the
+  is a structure error, and the phase names the repo path instead. So is a component whose `cwd` lies
+  outside the repo that lists it: the phase would land in the wrong repo, and it targets the one that
+  holds the files, `../<Repo>`, whose manifest has the commands
+  ([run-loop.md](run-loop.md) § The plan is the queue). The Target roots the
   executor's cwd, the driver's git operations, and the gate. Markdown decoration is tolerated
   (`**Target:**` with a backticked value), but the line carries nothing else. A phase without a
   resolvable Target is a structure error.
@@ -203,18 +206,20 @@ The mechanical rules the parser holds every author to:
   to the reviewer to sort out. The slice review's diff carries the commits the phase added or
   changed in the file, and the review is told that the driver's sweep did not run in those
   clones ([run-loop.md](run-loop.md) § After the last phase, the slice review). The name is the
-  plan's; the driver knows no ledger file of its own.
-- **`Never print: <paths>` marks material that never reaches a transcript** — an optional line
-  under `Target:` for a phase whose diff carries what the slice or a ruling says is never printed:
-  a key file, an encrypted key, a Secret holding the password to one. The value is one or more
-  paths relative to the Target's root, comma- or space-separated. The driver holds them out of
-  the diffs it writes for the slice review, the gate's test-fixer and the doc phase (there, out
-  of every section of the Target's file), and their dispatches, and the wrap-up's, which is handed
-  no diff, give the command shape that
-  prints none of them: the diff with those paths held out, piped through
-  `tools/redact_secrets.py`. A fix phase or a red phase the run appends on that Target carries the
-  line too. A `kind: Secret`'s data needs no line: the driver stubs it in every diff it hands an agent
-  ([run-loop.md](run-loop.md) § After the last phase, the slice review).
+  plan's; the driver knows no ledger file of its own. A commit or two beside a phase's own work, an
+  edit in the spec repo say, needs no such file: the writer's verdict reports them, and the review
+  reads them the same way.
+- **`Never print: <paths>` marks material that never reaches a transcript** — an optional line under
+  `Target:` for a phase whose diff carries what the slice or a ruling says is never printed: a key
+  file, an encrypted key, a Secret holding the password to one. The value is one or more paths
+  relative to the Target's root, comma- or space-separated. The driver holds them out of the diffs
+  it writes for the slice review, the gate's test-fixer and the doc phase (there, out of every
+  section of the Target's file), the phase's commits outside its Target among them, and their
+  dispatches, and the wrap-up's, which is handed no diff, give the command shape that prints none of
+  them: the diff with those paths held out, piped through `tools/redact_secrets.py`. A fix phase or
+  a red phase the run appends on that Target carries the line too. A `kind: Secret`'s data needs no
+  line: the driver stubs it in every diff it hands an agent ([run-loop.md](run-loop.md) § After the
+  last phase, the slice review).
 - **A skill the work keeps is named, never restated.** Where a convention a phase must keep is
   a skill's — a host style guide such as `kubecoder:jenkins-pipelines` — the phase names it as
   `` `<plugin>:<skill>` ``, or the requirements/rulings do for every phase. The roles have no

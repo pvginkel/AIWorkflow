@@ -76,6 +76,28 @@ it there. Elsewhere it stops on the plan as it does for a Target that does not r
 phase lands in a sibling: one case is a creating phase that merged and never registered the
 component, whose name a sibling has.
 
+**A component whose files another repo holds is no Target** (AIWF-337): one whose `cwd` resolves
+outside the repo that lists it, as RecipeImportServer's `client` had `../RecipeImportClient`. The
+phase would be branched, reviewed and pushed in the repo that lists it. The dry run and the run's own
+plan check refuse it, in this repo's manifest or a sibling's, as a Target and as a repo of
+`## Push holds` or `## Push order`. The message gives the way out: a manifest in the repo that holds
+the files, `../<Repo>` as the Target, and the component out of the other manifest. A ruling may still
+name it, since the full test run has rows of it.
+
+Until a project has done that, **such a component runs with the commits of the repo that holds its
+files** (`held_elsewhere.py`), whichever repo lists it and whether or not the other has a manifest:
+
+- a green of it stands on that repo's tree, under the manifest its command is from, and not on the
+  tree of the repo that lists it. In a sweep of RecipeImportServer's the client's green was taken
+  though the client had moved a whole phase;
+- the full test run's record has that repo's commit beside the others', and each row of the component
+  says `held`. A run made for commits in that repo alone, origin's among them, runs the component by
+  itself;
+- so do Delivery's gate, in a round of some repos, and the fixes pass's;
+- its red is a phase on the repo that holds the files. No test-fixer takes it, whose tree would be the
+  other repo's, and no run on an earlier commit places it: a worktree of the repo that lists it has
+  none of the files.
+
 **A sibling path config.yaml declares but the pod has not cloned is not a plan problem.** A repo
 added to `.kubecoder/config.yaml` while the environment runs is cloned at the next pod start, and
 until then its Target does not resolve. When `kc env describe` lists the path among the declared
@@ -498,17 +520,27 @@ review, not a cost. Then:
   handover, the phase's diff and the merge base it measures against. Where the driver ran a red
   command's list on the phase's tree and it measured (`lists`), which proves the project takes
   `DEV_RERUN_TESTS` there, the dispatch says how to run one the same way and names the driver's
-  file. It runs the failing tests and never the gate: the driver gates after it. Its verdict is held against its commits. A `clean` that
-  committed nothing is `issues` — a re-run to green is no fix — and so is a `clean` that left the
-  tree dirty after the commit nudge, one that left the phase's branch (which is checked back out),
-  and a session with no valid verdict. Whatever is not `clean` leaves no commit and no edit: what it
-  committed is reset away (`taken_back` on its row) and what it left uncommitted is discarded,
-  ignored files kept. A `clean` is gated again, and spends no executor round; an `issues` is the
-  round's executor fix round, which reads the measurement and the fixer's summary; a `blocked` bails
-  `blocked` with its summary. The fixer belongs to the gate: it is no step of Pilot's of its own,
-  and only the executor round, at its own code step, gets a why. A crash in the measurement or the
-  fixer is resumed by gating again and measuring afresh (`gate_fix_open`): a fixer's session is
-  never reattached, and what it left uncommitted is set aside under its own name.
+  file. It runs the failing tests and never the gate: the driver gates after it. Its verdict is held
+  against its commits. A `clean` that committed nothing is `issues` — a re-run to green is no fix —
+  and so is a `clean` that left the tree dirty after the commit nudge, one that left the phase's
+  branch (which is checked back out), and a session with no valid verdict. Whatever is not `clean`
+  leaves no commit and no edit: what it committed is reset away (`taken_back` on its row) and what
+  it left uncommitted is discarded, ignored files kept. A `clean` is gated again, and spends no
+  executor round; an `issues` is the round's executor fix round, which reads the measurement and the
+  fixer's summary; a `blocked` bails `blocked` with its summary, but on a red its gate passes
+  (below). The fixer belongs to the gate: it is no step of Pilot's of its own, and only the executor
+  round, at its own code step, gets a why. A crash in the measurement or the fixer is resumed by
+  gating again and measuring afresh (`gate_fix_open`): a fixer's session is never reattached, and
+  what it left uncommitted is set aside under its own name.
+
+  **A `blocked` on a red the gate passes stops nothing** (the operator's ruling on AIWF-335). What
+  blocks a fixer there lies outside what the slice may change, a port of the test harness's or a defect
+  that has its card, and the suite runs here all the same: PilotApp slice 080's P10 stopped for an hour
+  on one. The measurement's re-gate is that pass, where it ran the red whole. Where the failing tests
+  ran alone and none was red on the tree again, the gate runs once more, its red commands alone, since a
+  pass of theirs is no green of the gate. Green, it is the phase's gate, and the phase goes on with an
+  event in the close-out report: the red, what the fixer said and the logs. Red again in any of these,
+  the run bails.
 
   **A green the driver ran is not run again on the same tree.** Every gate the driver runs — a
   phase gate, the sweep, the doc gate, a wrap-up gate in a sibling — records each `kc project`
@@ -644,13 +676,13 @@ review, not a cost. Then:
     has merged (below);
   - where the `gate` ruling that waived one of its rows was withdrawn;
   - before the push, where the driver took origin's commits into a repo of the run since, at a
-    phase's start or for the push: one the run never covered too, which a later phase was the
-    first to touch. The take goes on record before the base moves, so that no stop between the two
-    loses it. No review waits for that one. It runs in the repos origin came into. Any other keeps
-    its rows, the commit they are of and its greens (`since`), as a green on an unchanged tree
-    stands whatever a sibling repo holds: PilotDeploy's origin moves with every green build of
-    PilotApp's, and would have PilotApp's suites run whole again under the devlock for a line of
-    image tags;
+    phase's start or for the push: one the run never covered too, which a later phase was the first
+    to touch, and one with no manifest whose files another repo's component runs over. The take goes
+    on record before the base moves, so that no stop between the two loses it. No review waits for
+    that one. It runs in the repos origin came into. Any other keeps its rows, the commit they are
+    of and its greens (`since`), as a green on an unchanged tree stands whatever a sibling repo
+    holds: PilotDeploy's origin moves with every green build of PilotApp's, and would have
+    PilotApp's suites run whole again under the devlock for a line of image tags;
   - after the wrap-up, where its gate met a red of the base's and a repo has moved since the run
     (below, *Whose a red is*): in the red's repo and in each that moved, the others' rows kept in
     the same way.
@@ -731,6 +763,7 @@ review, not a cost. Then:
   | a `test` row, in a repo that is not shared | the test-fixer's round, whether the rerun reproduced the red or passed |
   | a `lint` or a `build` row | a red phase on the row's component |
   | a row in a shared repo | a red phase: a fixer's commit cannot be taken back out of a tree that holds other sessions' work. A suite the driver's own runs put before the slice is noted instead |
+  | a row of a component whose files another repo holds | a red phase on that repo (§ The plan is the queue) |
   | a row a container's death explains | the run bails `service_oom_killed`; the resume makes the run again |
   | a row that had its red phase | the operator's question, wherever its red is measured now |
 
@@ -765,8 +798,9 @@ review, not a cost. Then:
     rerun. A note covers the suite's tests and never a container's death.
   - `blocked`: the run bails with its summary. What blocked it is outside the tree, so the record is
     dropped and the resume makes the run again on the same commits; a suite still red there has its
-    round then. On a red that passed on its rerun a `blocked` stops nothing: the suite ran green
-    here, and its placement routes it.
+    round then. On a red that passed on its rerun a `blocked` stops nothing, as at a phase gate (§ The
+    per-phase round): its placement routes the red, and an event in the close-out report has the
+    fixer's words and the entry or the phase the red went to.
 
   **Where a red belongs** is measured, never argued. The fixer's measurement of that very red
   comes first: the slice's where one of the failing tests is. Where it placed nothing, the driver's
@@ -839,41 +873,49 @@ review, not a cost. Then:
     section per phase — `git diff --stat`, then the phase's own diff over the range it landed
     (`landed`, never the base branch since the slice began, which in parallel lanes carries the
     other lanes' merges), the spec repo's `slices/` tree held out. For a phase that merged origin's
-    commits (`landed.origin`) it is the phase's head against git's own merge of the two instead,
-    the tree `git merge-tree` writes: the conflict resolutions and the phase's own edits, each
-    conflict with both sides on the removed lines, and the section says so and lists the conflicts.
-    Of the 172 files in PilotApp slice 052's P19 that leaves 22. Then come the commits a phase's
-    `Review: <file>` ([plan-template.md](plan-template.md)) gained since the phase began, each a
-    section in its clone's file. A ledger line naming two distinct commits for one clone is no
-    pair: the dispatch shows it for the reviewer to find the phase's commit — slice 055's ledger
-    named each bump's parent after it. A phase that changed nothing the driver could diff, with
-    no ledger commit, is stated as such — one Ansible phase's work sat in 13 scratch clones while
-    its Target's range was empty. Every section is redacted: every line inside a Secret's
-    `data:`/`stringData:` stubbed as `[Secret <name>: N data lines]` by
-    `tools/redact_secrets.py` (slice 050's range printed five removed Secrets' CA keys and
-    passwords to a reviewer that ran `git diff`), and a phase's `Never print:` paths held out of
-    its sections, the dispatch giving the context command's shape over them. A section the
-    redactor cannot redact bails `redaction` before the reviewer is spawned
+    commits (`landed.origin`) it is the phase's head against git's own merge of the two instead, the
+    tree `git merge-tree` writes: the conflict resolutions and the phase's own edits, each conflict
+    with both sides on the removed lines, and the section says so and lists the conflicts. Of the
+    172 files in PilotApp slice 052's P19 that leaves 22. Then come **the commits a phase made
+    outside its Target**, each a section in the file of the repo it is in: those its writer's
+    verdict reports (`commits`), and those its `Review: <file>`
+    ([plan-template.md](plan-template.md)) gained since the phase began. RecipeImportServer slice
+    004's P3 targeted the backend and moved a golden card in the spec repo, which can turn a suite
+    green by itself, and the review's files had no word of it (AIWF-342). The writer's word is what
+    credits one, never a range over that repo, where other sessions commit (*The doc phase*, below);
+    a commit on the phase's own branch is in its range already. A ledger line naming two distinct
+    commits for one clone is no pair: the dispatch shows it for the reviewer to find the phase's
+    commit — slice 055's ledger named each bump's parent after it. A commit the driver cannot diff
+    is a row that says why: no checkout, no such commit, a root or a merge commit, a report that
+    names none. A phase that changed nothing the driver could diff, with no commit outside its
+    Target, is stated as such — one Ansible phase's work sat in 13 scratch clones while its Target's
+    range was empty. Every section is redacted: every line inside a Secret's `data:`/`stringData:`
+    stubbed as `[Secret <name>: N data lines]` by `tools/redact_secrets.py` (slice 050's range
+    printed five removed Secrets' CA keys and passwords to a reviewer that ran `git diff`), and a
+    phase's `Never print:` paths held out of its sections, those over its commits outside its Target
+    too, and out of these the paths of each phase that landed in that repo. A section that comes out
+    empty by that is a row that says so. The dispatch gives the context command's shape over the
+    paths. A section the redactor cannot redact bails `redaction` before the reviewer is spawned
     ([runner-state.md](runner-state.md));
   - **what the run's own rounds committed on the base branches**, closing each repo's file as it
-    closes the doc phase's (below, the same section and the same rule of credit): every commit
-    a test-agent round or the test-fixer on a red of the full test run
-    reported before the review is dispatched and no earlier review was handed. No phase's range
-    carries them, and the test-fixer's, which can change what an existing test
-    asserts, is there before the first review. A repo with such commits and no phase's section
-    gets its file for them. A commit a phase's range or its ledger carries is left to that
-    section. The `Never print:` paths of every phase that landed in the repo are held out of the
-    section. A reported commit the driver cannot diff is a row in the dispatch, as it is in the
-    doc phase's; a round that reported no list of commits is not. `review.own_commits` records
-    which commits a review was handed, before its session: a later review gets the new ones
-    alone, and a review dispatched again under its number, by a resume or after a `blocked`, the
-    same ones again. **Such commits start no review**: with no unread phase none runs. Once
-    the test phase is over the log names those no review was handed, and nothing else is done
-    for them. The wrap-up's commits are none of them: what it fixes has no reviewer
-    ([close-out.md](close-out.md#the-wrap-up));
+    closes the doc phase's (below, the same section and the same rule of credit): every commit a
+    test-agent round or the test-fixer on a red of the full test run reported before the review is
+    dispatched and no earlier review was handed. No phase's range carries them, and the
+    test-fixer's, which can change what an existing test asserts, is there before the first review.
+    A repo with such commits and no phase's section gets its file for them. A commit a phase's range
+    carries, or that it made outside its Target, is left to that section. The `Never print:` paths
+    of every phase that landed in the repo are held out of the section. A reported commit the driver
+    cannot diff is a row in the dispatch, as it is in the doc phase's; a round that reported no list
+    of commits is not. `review.own_commits` records which commits a review was handed, before its
+    session: a later review gets the new ones alone, and a review dispatched again under its number,
+    by a resume or after a `blocked`, the same ones again. **Such commits start no review**: with no
+    unread phase none runs. Once the test phase is over the log names those no review was handed,
+    and nothing else is done for them. The wrap-up's commits are none of them: what it fixes has no
+    reviewer ([close-out.md](close-out.md#the-wrap-up));
   - **the full test run's report as fact**, the gate paragraph the review used to get from each
     phase's gate: green rows are not re-run; a noted row is no finding; the repos whose base moved
-    since the run are named; a ledger clone the run did not cover is named unverified;
+    since the run are named; a repo of a commit outside a Target that the run did not cover is named
+    unverified;
   - the plan, `verification.json`, the repos' conventions, and every phase's skills.
 
   The reviewer may split its reading across sub-agents
@@ -1095,7 +1137,7 @@ review, not a cost. Then:
   the base — with the spec repo's `slices/` tree held out; never the base branch since the slice began,
   which in parallel lanes carried the other lanes' merges and the slice's own run record, and
   never HEAD, which is the doc branch, so a redispatched writer's own commits never read as
-  shipped work) and, after its repo's landings, one per commit a phase's `Review:` ledger gained
+  shipped work) and, after its repo's landings, one per commit a phase made
   outside its Target — the slice review's set, over the commit's parent to it, a commit a landed
   range already carries left to that range's section (AIWF-67: slice 057's two runbook
   corrections were on the doc branch and in no section), and, closing the file, one section
@@ -1114,11 +1156,12 @@ review, not a cost. Then:
   round with no `commits` on record are named in the dispatch as missing from the files; a
   repo no phase targets gets its file
   and a row saying nothing pushes a doc edit there, so a doc it needs goes in the close-out
-  report; a phase merged with no range on record, and a ledger line the driver cannot diff (no
-  checkout, no such commit, a root commit, more than one commit on the line), is named in the
+  report; a phase merged with no range on record, and a commit outside a Target the driver cannot
+  diff, or a ledger line that names more than one, is named in the
   dispatch as missing from the files; every
   `kind: Secret`'s data lines stubbed, a section the redactor cannot redact a `redaction` bail;
-  every `Never print:` path of a phase that landed in a repo held out of each section of that
+  every `Never print:` path of a phase that landed in a repo, or made a commit there outside its
+  Target, held out of each section of that
   repo's file, stat and hunks alike, and named on its row (until 0.10.147 the doc-writer alone
   got those files in full);
   the folder ignoring itself, so no `git add -A` in the spec repo commits it), read by
@@ -1159,8 +1202,8 @@ review, not a cost. Then:
   handed yet, and its dispatch lists what the earlier runs committed, which it may bring up to date in
   any of those repos. A run is credited
   as a role is above, with the commits its writer's verdict reports; the primary repo's come off the
-  doc branch as it lands. A phase that made no commit, neither in its Target nor in its `Review:`
-  ledger, is owed none.
+  doc branch as it lands. A phase that made no commit, neither in its Target nor outside it, is owed
+  none.
 - **The hold** (`tools/owed.py`) — nothing goes out while the report owes something first. As
   Delivery's first step, and again after a test-fixer's round there, the driver reads which live
   entries are owed before the push and before the test phase
@@ -1218,7 +1261,8 @@ review, not a cost. Then:
      operator about it. A shared repo's commits come and go with every session, and there the gate alone
      takes what changed.
   2. **The gate** (§ The doc gate), in every repo of the run that carries a kc manifest, on the base
-     as it would be pushed.
+     as it would be pushed. A round of some repos alone has the others' components too whose files one of
+     these holds (§ The plan is the queue).
   3. **The project's checks** (`before`, and `others` in a repo the table has no entry for), in each repo
      with a push to make, over the range that push would carry. One that exits other than 0 stops the run
      (`delivery_hold`, exit 4) with its output in the document: what it found may be in a commit, and the
@@ -1306,6 +1350,14 @@ review, not a cost. Then:
   before anything runs again**: a phase the operator asked for is appended though the red would not
   come back. It holds for the tree it was given on, so a commit made since has the gate decide, and the
   log says that the answer was dropped.
+
+  A test-fixer that answers `blocked` there stops the run, but on a red the gate passes on the same tree
+  (§ The per-phase round, *A `blocked` on a red the gate passes*). Where the measurement ran nothing
+  again but the failing tests, and none was red, or measured nothing, as for a suite that ran whole, the
+  gate runs once more for it. Green, the slice goes out past the red, and the event asks for a card, since
+  nobody works the report by then. A suite that has had its red phase is the operator's question all the
+  same. **Behind a red build a `blocked` never goes on**: the build deployed nothing. Where the tests it
+  listed pass here, what the fixer said is in the operator's question, and else the run bails with it.
 
   **A red build** goes the way of a red full test run (above), and lets the devlock go first: it left
   the stage as it was, and what follows can take an hour. The next push takes it again. The `follow` command lists the build's
@@ -1688,7 +1740,12 @@ pass's own command as `next:`.
     plan had the slice delivered by hand. There is no session behind the push to do it.
   - **A red is run once more on the same tree**, and one that comes back is held against the commit the
     fixes stand on, live: red there too, it is entered with a card request and holds nothing up. One that
-    is the fixes' goes to the test-fixer where it is a suite's, one round.
+    is the fixes' goes to the test-fixer where it is a suite's, one round. So a red that passes again
+    never reaches a fixer here, and one that answers `blocked` stops the pass.
+  - **A fix in a repo whose files another repo's component runs over** (§ The plan is the queue) has that
+    component gated, by itself. Its red has no run without the fixes, which a worktree of the repo that
+    lists it could not make: it is theirs where they changed the repo that holds the files, and else it
+    is entered with a card request.
   - **The hold asks about what the pass's own sessions entered**. Every other entry the operator was
     asked about before the slice went out, or has answered in the report.
   A fix in the spec repo has no gate and no part in this.

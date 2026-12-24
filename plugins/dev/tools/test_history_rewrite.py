@@ -135,6 +135,24 @@ def test_what_else_the_review_asked_for_still_gets_its_fix_phase():
         assert fix["ids"] == ["F2"]
 
 
+def test_a_commit_outside_a_target_follows_the_rewrite_too():
+    """What its phase reported is what the review and the docs are handed."""
+    with door(conf()) as d:
+        leaks(d)
+        phase = d.r.state["phases"]["1"]
+        old = sh(d.app, "rev-parse", "main~1")
+        phase["outside_commits"] = [{"repo": str(d.app), "sha": old}]
+        d.r.state["phases"]["2"] = {
+            "status": "merged", "target": "../Deploy",
+            "outside_commits": phase.pop("outside_commits")}
+        d.r._save_state()
+        asked_on = history_rewrite.heads(d.r)
+        take_out(d)
+        history_rewrite.follow(d.r, asked_on)
+        [made] = d.r.state["phases"]["2"]["outside_commits"]
+        assert made["sha"] == sh(d.app, "rev-parse", "main~1") != old
+
+
 def test_a_ruling_over_a_history_nobody_rewrote_stops_the_run():
     """The text would go out on the word that it is gone."""
     with door(conf()) as d:

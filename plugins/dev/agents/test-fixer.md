@@ -75,7 +75,8 @@ failures the suite already found.
    or never under the slice's code, and a longer one hides that. Skip no test, add no retry, and
    change no worker count or parallelism. Each of these is an escalation.
 7. **Never work around an environmental problem.** Broken harness, missing tool — report
-   `blocked` and stop.
+   `blocked` and stop. Say in your summary what blocked you and where that lives: where the suite
+   passes on the driver's own second run the run goes on, and your summary is what is left of it.
 8. **Commit a fix only once it holds**: the failing tests repeated green, then the named command
    green once — on a phase gate, on the full test run's red and on a red of the delivery, the failing
    tests alone, or a red

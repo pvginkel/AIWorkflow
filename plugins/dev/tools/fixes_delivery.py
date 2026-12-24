@@ -465,14 +465,19 @@ def _gate_red(loop, rnd: dict, root: Path, cmd: str, log: Path,
         loop.log(f"[fixes] `{cmd}` in {root.name} is red with the fixes — once "
                  "more on the same tree before anything is concluded")
         return None
-    row = delivery._gate_row(rnd, root, cmd, log)
+    row = delivery._gate_row(loop, rnd, root, cmd, log)
     if delivery._passed_over(loop, rnd, root, row, cmd, log, start, True):
         return None
     run = delivery._keep_run(loop, rnd, f"the fixes pass's gate, round "
                              f"{rnd['round']}", [row])
+    if "held" in row:
+        return _held_red(loop, rnd, root, row, cmd, log)
     outcome, bare = loop._red_without(root, cmd, log, start)
     if outcome == "red":
-        _report_older(loop, root, row, cmd, bare)
+        _report_older(loop, root, row, cmd,
+                      "and once more on the commit they stand on, so it is "
+                      "older than they are",
+                      f"\n- the run without them: {bare}")
         delivery._accept(loop, rnd, root, cmd, log,
                          f"red without the fixes too ({bare})")
         return None
@@ -490,19 +495,36 @@ def _gate_red(loop, rnd: dict, root: Path, cmd: str, log: Path,
            f", and nothing shows it red without them ({bare.name})") + said)
 
 
-def _report_older(loop, root: Path, row: dict, cmd: str, bare: Path) -> None:
-    """The entry of a red the fixes did not make, once a command."""
+def _held_red(loop, rnd: dict, root: Path, row: dict, cmd: str,
+              log: Path) -> None:
+    """A red of a component of `root` whose files another repo holds. No run
+    without the fixes can be made of one: a worktree of `root` has none of
+    those files. So it is the fixes' where they changed that repo, and else it
+    is not."""
+    held = Path(row["held"]).name if row["held"] else "no repo"
+    if row["held"] in loop._pass_repos:
+        raise FixesLeftOut(
+            f"the fixes were made, and `{cmd}` in {root.name}, whose files are "
+            f"in {held}, is red with them on two runs ({log.name})")
+    _report_older(loop, root, row, cmd,
+                  f"and its files are in {held}, which they did not change")
+    delivery._accept(loop, rnd, root, cmd, log,
+                     f"its files are in {held}, which the fixes did not change")
+
+
+def _report_older(loop, root: Path, row: dict, cmd: str, why: str,
+                  more: str = "") -> None:
+    """The entry of a red the fixes did not make, once a command: `why` that is
+    known, and `more` of what the runs left."""
     verb, name = row["verb"], red_run.suite(row)
     headline = f"{name}'s {verb} is red without the fixes pass's commits too"
     if find_by_headline(loop.slice_dir, "defect", headline):
         return
     loop._report(
         "defect", headline,
-        f"`{cmd}` went red twice in {root.name} with the fixes in, and once "
-        "more on the commit they stand on, so it is older than they are. The "
+        f"`{cmd}` went red twice in {root.name} with the fixes in, {why}. The "
         "slice's full test run did not leave it red.\n\n"
-        f"- the run with the fixes: {row['log']}\n- the run without them: "
-        f"{bare}",
+        f"- the run with the fixes: {row['log']}{more}",
         consequence=f"this {verb} goes red in any run, a phase's gate, a full "
                     "test run or CI, until it is fixed. The fixes went out "
                     "past it.",

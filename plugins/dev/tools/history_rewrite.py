@@ -61,8 +61,9 @@ def follow(loop, was: dict[str, str]) -> None:
                 loop.log(f"[rewrite] {rec['sha'][:12]} in {root.name} is "
                          + (now[:12] if now else "in no commit any more"))
                 rec["sha"] = now
-    for rec in [*_rounds(loop), loop.state.get("review") or {}]:
-        for key in ("commits", "own_commits"):
+    for rec in [*_rounds(loop), *loop.state["phases"].values(),
+                loop.state.get("review") or {}]:
+        for key in ("commits", "own_commits", "outside_commits"):
             if isinstance(rec.get(key), list):
                 rec[key] = [entry for entry in rec[key] if not (
                     isinstance(entry, dict) and "sha" in entry
@@ -80,10 +81,13 @@ def _rounds(loop) -> list[dict]:
 
 
 def _reported(loop) -> list[dict]:
-    """The commits the run's own rounds reported, and those of them a slice
+    """The commits the run's own rounds reported, those its phases made
+    outside their Targets, and those of the first a slice
     review was handed: each record with its `repo` and `sha`."""
     held = [entry for rec in _rounds(loop)
             for entry in rec.get("commits") or []]
+    held += [entry for ps in loop.state["phases"].values()
+             for entry in ps.get("outside_commits") or []]
     held += (loop.state.get("review") or {}).get("own_commits") or []
     return [entry for entry in held if isinstance(entry, dict)
             and entry.get("repo") and entry.get("sha")]

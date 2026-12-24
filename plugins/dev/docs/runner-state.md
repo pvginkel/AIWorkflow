@@ -51,7 +51,9 @@ which marks it reproduced or flaky and never changes its outcome; a
 red one a container's death explains has `killed` instead of a re-run (`name`, `kind` — `service`
 or `tool` — and `memoryLimit`, null for a tool, AIWF-259) — the
 sweep's own `outcome` (red on any red row, else green on any green row, else `nothing_ran`) and
-`green`, and the exact `commits` it ran on, which for one that holds no red the rulings and the
+`green`, and the exact `commits` it ran on, a repo's among them whose files another's component runs
+over, which each row of that component names as `held` ([run-loop.md](run-loop.md) § The plan is the
+queue; null where no checkout holds them), which for one that holds no red the rulings and the
 noted reds leave are the commits the rest of the run is measured from: such a record stands
 whatever moves after it, and one that holds a red is replaced once something was done about it
 ([run-loop.md](run-loop.md) § After the last phase) — with the content-hash tree of each repo as
@@ -66,7 +68,8 @@ run, which has it made again before the docs, in the red's repo and those that m
 first sweep, and again after a test-fixer stopped the run
 `blocked` or a container's kill did, so that the resume sweeps again), `gate_greens` (each `kc project` command a driver gate ran green or with nothing
 run: its `repo`, `component` — none for the whole repo's — `verb`, `outcome`, the content-hash
-`tree` it ran on, the `run` it came from, its `log`, and `sweep`, the number of the run's last
+`tree` it ran on, for a component whose files another repo holds that repo's, with the hash of the
+`manifest` its command is from beside it, the `run` it came from, its `log`, and `sweep`, the number of the run's last
 sweep when it ran; what a later gate takes in place of
 running the command, [run-loop.md](run-loop.md) § The per-phase round; `trees` and `sweep` are
 absent on a run begun on a plugin without them, whose tail gates take no green by what changed; a
@@ -96,7 +99,9 @@ its gate passes over, each its `repo`,
 `cmd`, the `tree` it holds on alone, its `log` and `why`; `checks` the project's checks before a push,
 each its `repo`, the `range` it read and how it ran, as below; `reds` the runs whose red the round
 routed, each with its name as `run`, the `commits` and the `results`, rows as `gate_sweep`'s with their
-`delivery` and, for a build's, `build`: its `commit`, the `dir` of what the project's command wrote,
+`delivery`, for a suite's of the gate `second`, `red` or `green` as a second look on the same tree had
+it, null where nothing looked, and `passed`, there where its test-fixer was `blocked`: whether the gate
+went on over it, and, for a build's, `build`: its `commit`, the `dir` of what the project's command wrote,
 the `tests` it listed and `why` they could not run here; `refused`, per repo how often in a row its
 push did not go out; and `pushes`, one per push made: its `repo` and `base`, `from`, where origin stood
 (null for a base it has no branch of), the `commit`, `pushed`, whether origin has it, `push`, how the
@@ -373,12 +378,16 @@ phase's next code-writer prompt, and cleared once that session returns; one a te
 `full_runs`, which of them each measured (below), `lists`, the file of failing tests of each
 command whose run of it on the tree measured (absent where none did, and before 0.10.165), each
 one's outcome on the `regate` and on the `base` where it ran whole again there, `base_sha`, the `logs` of the `gate`, the `regate` and the
-`base` (null for one that did not run) and, where failing tests ran alone, `rerun_tree` and
-`rerun_base`, whether the red is `older` than the phase, the `text` the fixer and the executor round
-read, the `test-results/` copies of the red gate and of the measurement's runs on the tree as
+`base` (null for one that did not run), where failing tests ran alone `rerun_tree` and `rerun_base`,
+and where the gate ran once more behind a `blocked` test-fixer `passes`; `passed`, whether the `regate`
+was the whole gate, green, whether the red is `older` than the phase, the `text` the fixer and the
+executor round read, the `test-results/` copies of the red gate and of the measurement's runs on the tree as
 `copied` (from 0.10.93), and the round's `fixer`, if one ran — its
 `verdict` file, its `outcome` as answered and `as` the driver took it, `summary`, `head_before` and
-how many commits it had `taken_back`), `named_tests` (the tests the phase's code-writer rounds
+how many commits it had `taken_back`), `outside_commits` (the commits the phase's code-writer rounds
+reported making anywhere but on its branch, `{repo, sha}`, or as the verdict had it where the driver
+cannot read one: what the slice review and the doc phase are handed beside the phase's range; absent
+where they reported none), `named_tests` (the tests the phase's code-writer rounds
 named, each once in the order first named; absent where they named none) and `gate_selection` (the
 last gate's two files as `changed` and `named`, and as `origin` the origin commit `changed` is
 counted from where the phase's branch merged it), both only in a repo whose phase gates select,
@@ -505,8 +514,8 @@ Session outputs live under `<slice>/phases/P<id>/` (gate logs, verdict files; a 
 0.10.145 also has its phase's review docs there), under `<slice>/review/` for the slice review
 (`code_review_r<N>.md`, `review_result_r<N>.json`, and `diff_r<N>/<repo>.diff`, `N` the review's
 number: a section per reviewed phase over its `landed` range, less any commits of origin's that it
-merged, and one per commit its `Review:`
-ledger gained past `review_set_start`, every `kind: Secret`'s data lines stubbed and every `Never
+merged, and one per commit it made
+outside its Target, every `kind: Secret`'s data lines stubbed and every `Never
 print:` path held out, in a folder that ignores itself), and at
 the slice root for the full test run's test-fixer and the test and doc stages, the wrap-up (`wrap_up_result.json`,
 `wrap_up_files.txt`, the slice's files where its dispatch has too many to name, and
@@ -520,7 +529,7 @@ runs of its failing tests alone as `…_test_rerun_tree.log` and, on the commit 
 `…_test_rerun_base.log`, and the whole suite's there as `…_test_base.log`, each beside its list of
 failing tests as a gate's is; the doc phase's diff
 files under `<slice>/doc_phase/` (one `<repo>.diff` per repo a phase merged or committed into, a section per merged phase over its `landed` range and
-one per commit its `Review:` ledger gained past `review_set_start`, rewritten at
+one per commit it made outside its Target, rewritten at
 every doc-writer dispatch, a later run's under `r<N>/` there and its verdict
 `doc_phase_result_r<N>.json` — git's answer written down, not an agent's copy, with every `kind:
 Secret`'s data lines stubbed; the folder's own `.gitignore`, `*`, keeps it out of any `git add -A`

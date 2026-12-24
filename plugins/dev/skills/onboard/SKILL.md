@@ -216,6 +216,10 @@ the operator, per component:
   slice. Confirm it is green now.
 - **`lint:`** — the run loop's phase gate runs it beside the component's test, and a red lint
   is a red gate.
+- **`cwd:`** — inside this repo. Never list another repo's code as a component here
+  (`cwd: ../<Repo>`): no phase can target it. That repo gets a manifest of its own, with its own
+  `test:`, `lint:` and `build:`, and a phase targets it as `../<Repo>`. Where preflight warns of such
+  a component, move it there now.
 
 Verify rather than assume — a manifest that parses but does not run is worse than none:
 

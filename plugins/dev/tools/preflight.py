@@ -104,6 +104,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import github_target  # noqa: E402
+import held_elsewhere  # noqa: E402
 import project_config  # noqa: E402
 import refactor_check  # noqa: E402
 import run_loop  # noqa: E402
@@ -507,6 +508,10 @@ def check_manifest(root: Path) -> None:
     if not components:
         fail(1, "manifest", "`.kubecoder/project.yaml` declares no components.",
              f"Add at least one (the project contract: {CONTRACT_DOC}).")
+    away = held_elsewhere.outside(
+        {c["name"]: Path(c["cwd"]) for c in components if c.get("cwd")}, root)
+    for name, cwd in away.items():
+        note("manifest", held_elsewhere.warning(name, root, cwd))
 
 
 def current_branch(repo: Path) -> str | None:

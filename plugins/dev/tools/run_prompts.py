@@ -411,15 +411,17 @@ REVIEW_CONTEXT_LINE = (" The slice's other phases ({reviewed}) were reviewed "
 # The diff a slice review reads, as the driver wrote it (AIWF-51: a range
 # handed over as a bare `git diff` printed every removed CA key and password
 # into the reviewer's transcript before it knew what the diff held). `{rows}`
-# is one line per repo file, then a line per phase, ledger commit or commit of
-# the run's own rounds the driver could not diff, `{held_out}` the never-print
+# is one line per repo file, then a line per phase, commit outside a Target or
+# commit of the run's own rounds the driver could not diff, `{held_out}` the
+# never-print
 # clause where a phase of the subject, or one that landed in a repo whose file
 # has the closing section, has a `Never print:` line, and `{own_commits}`
 # REVIEW_OWN_COMMITS, empty where the review is handed no such commit.
 REVIEW_DIFF_BLOCK = """\
 The driver wrote the diff out, one file per repo and a section per phase —
 `git diff --stat`, then the phase's own diff over the range it landed, and
-the commits its `Review:` file names outside its Target — with every line
+one per commit it made outside its Target, in the file of the repo it is in —
+with every line
 inside a `kind: Secret`'s `data:` or `stringData:` replaced by a
 `[Secret <name>: N data lines]` stub{held_out}:
 
@@ -430,9 +432,10 @@ ranges, and do not open a Secret's block in the files themselves (`cat`,
 `sed -n`, `git show`): its values never reach a transcript. A hunk's wider
 context comes through the redactor:
 `git -C <repo> diff -U<n> <range> -- <path> | python3 {tool} --root <repo> <range>`.
-A row naming a `Review:` line the driver could not diff is yours to settle:
-find the phase's commit (`git -C <clone> log`), review it, and say in your
-review which you took.
+A row naming a commit of a phase's, or a `Review:` line, the driver could not
+diff is yours to settle: find the phase's commit (`git -C <repo> log`), review
+it, and say in your review which you took. A commit outside a phase's Target
+that a done-record names and no section holds is settled the same way.
 
 """
 
@@ -459,13 +462,19 @@ existing test asserts: hold each such change against the plan line it rests
 on.
 """
 
+# A row of the review's files and of the doc phase's for a section that comes
+# out empty because everything it changed is held out of it.
+HELD_WHOLE_ROW = ("- {repo} — {what}: git diff {base}..{head} changes nothing "
+                  "but paths that plan.md marks never to print, so no file "
+                  "above has it")
+
 # A row of REVIEW_DIFF_BLOCK for a phase that changed nothing, in its Target
-# or through a `Review:` file: either its work is elsewhere or it delivered
+# or outside it: either its work is elsewhere or it delivered
 # nothing (an Ansible phase's work once sat in 13 scratch clones while its
 # Target's range was empty). A fix phase that refuted every finding it was
 # funded for changes nothing by design and gets no such row.
 REVIEW_EMPTY_ROW = ("- P{phase_id}: changed nothing in {target} and has no "
-                    "commit in a `Review:` file — report it: either its work "
+                    "commit outside it on record — report it: either its work "
                     "is somewhere else (find it and name where) or it "
                     "delivered nothing toward its outcome")
 
@@ -1037,7 +1046,7 @@ prompt.
 
 Deterministic facts from the driver:
 {again}- The slice's shipped work is on disk, one file per repo, a section per
-  merged phase and one per commit a phase's `Review:` ledger lists outside
+  merged phase and one per commit a phase made outside
   its Target — `git diff --stat` at the top of each, then that phase's or
   that commit's own diff — and, closing the file, a section for the
   slice's own commits after its phases: each commit the full test run's

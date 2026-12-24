@@ -10,7 +10,9 @@ project setup` the run baseline runs before its build (§ Notes on the run basel
 
 **Silent on success** — but for its notes: the line saying it removed the spec-tree guard, under
 `plan` a `warning:` line for each repo the sync passed over (§ Notes on the sync), and under
-`run` a `warning:` line with what the refactor check found (§ Notes on the refactor check), one
+`run` a `warning:` line with what the refactor check found (§ Notes on the refactor check), under
+`plan` and `run` one for each component of the target repo whose `cwd` lies outside it, which no phase
+can target ([run-loop.md](run-loop.md) § The plan is the queue), one
 for each repo kc marks shared whose manifest declares a setup, which no phase worktree gets
 ([run-loop.md](run-loop.md) § The plan is the queue), one where the run loop takes a moved origin
 ([run-loop.md](run-loop.md) § After the last phase, *Origin before the push*) and no
@@ -70,7 +72,7 @@ documents). The exit code is the same either way.
 | `kc` on PATH | `kc` | ✓ | ✓ | ✓ |
 | Control plane healthy: `kc status` (worker daemon + controller) | `kc_status` | – | ✓ | ✓ |
 | In a git repository: the target repo resolves | `git_repo` | ✓ | ✓ | ✓ |
-| Manifest valid: `kc project list --output=json` returns ≥1 component | `manifest` | – | ✓ | ✓ |
+| Manifest valid: `kc project list --output=json` returns ≥1 component; one whose `cwd` lies outside the repo is a `warning:` line | `manifest` | – | ✓ | ✓ |
 | `.aiworkflowrc` present, parses, names no unknown key | `config` | ✓ | ✓ | ✓ |
 | `spec_repo` set, path exists (directory) | `spec_repo` | ✓ | ✓ | ✓ |
 | The spec-tree guard removed: a pre-commit hook an older plugin installed in the spec repo | `spec_tree_guard` | ✓ | ✓ | ✓ |

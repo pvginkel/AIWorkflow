@@ -20,6 +20,7 @@ TOOLS = Path(__file__).resolve().parent
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
+import close_out  # noqa: E402
 import red_run  # noqa: E402
 import test_run_loop as t  # noqa: E402
 
@@ -1275,7 +1276,43 @@ def test_a_fixer_blocked_on_a_red_that_passed_again_stops_nothing():
         [rec] = [d for d in state["base_dispatches"]
                  if d["role"] == "test-fixer"]
         assert (rec["outcome"], rec["as"]) == ("blocked", "issues")
-        assert len(state["noted_reds"]) == 1
+        [noted] = state["noted_reds"]
+        # and it is told, once, beside the red's own entry
+        event, card = sorted(json.loads((slice_dir / "close-out.json"
+                                         ).read_text())["entries"],
+                             key=lambda e: e["kind"] != "event")
+        assert card["id"] == noted["entry"]
+        assert event["headline"] == (
+            "The test-fixer was blocked on repo/app's red in full test run r1, "
+            "which then passed, and the run went on")
+        assert "no browser here" in t.flat("\n".join(event["body"]))
+        assert close_out.route(event)[0] == "record"
+
+
+def test_a_blocked_fixers_event_is_entered_once_and_never_for_a_red_again():
+    """A red it was blocked on that did not pass stops the run, whose stop is
+    told by the resume; and one a phase is appended for is told as that."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = t.make_slice(tmp)
+        r = RedLoop(slice_dir, [
+            V["exec_done"],
+            fixer("blocked", "in_slice", summary="no browser here"),
+            V["exec_done"], V["review_signoff"], *t.TAIL], repo_root=repo,
+            sweep_reds={RED}, row_facts={RED: {"rerun": rerun("green")}})
+        real = r._append_phases
+
+        def cured(*args):
+            made = real(*args)
+            if made:
+                r.sweep_reds.clear()
+            return made
+        r._append_phases = cured
+        assert ran(r) == 0 and not r.script
+        [event] = [e for e in json.loads((slice_dir / "close-out.json"
+                                          ).read_text())["entries"]
+                   if "was blocked on" in e["headline"]]
+        [pid] = t.load_state(slice_dir)["red_phases"]
+        assert f"P{pid}" in t.flat(event["consequence"])
 
 
 def test_a_noted_red_with_nothing_green_beside_it_is_not_said_to_have_run_nothing():

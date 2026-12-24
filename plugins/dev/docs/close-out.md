@@ -448,28 +448,29 @@ invariants).
   describes no problem, unless its `Consequence:` says otherwise — then its trigger and impact are
   `unknown`. A finding a fix phase refuted, the findings a slice review leaves unresolved when the
   slice goes on — past its cycle's cap on the operator's `proceed` ruling, or unfunded beside the
-  ones it funded — and every stop of the run (entered by the
-  resume that follows it) each become an event, as does each `## Driver rulings` bullet, once, the
-  first time it takes effect ([run-loop.md](run-loop.md)), and a scratch clone the driver left for a
-  `github:` Target. Two more events have labels the driver fixes, which bring them to the operator as a
-  risk: work found in a repo that the run could not tell for its own and put aside
-  ([runner-state.md](runner-state.md) § Resume and crash recovery), and a hit of a check before a push
-  that an answer let out. A rollout of the slice's that failed is an action, whose text the test phase
-  brings up to what it found, and which the driver strikes once the rollout came through; in the fixes
-  pass, which asks about it at once, an event. Three are defects, each a suite's, with labels the driver fixes and a `card:`
-  proposal: a red of the full test run the driver noted, older than the slice or placed nowhere, a
-  red the wrap-up's gate met that is neither its commits' nor another phase's
-  ([run-loop.md](run-loop.md) § After the last phase), and a phase gate's red older than the
-  phase (§ The per-phase round there). One is a decision, with labels the
-  driver fixes, its two options and the one it recommends: a file the run's split phases left
-  over the project's line limit, excluded from the table or split ([run-loop.md](run-loop.md)
-  § After the last phase). **Each loop renders when it stops, for
-  whatever reason, and when it
-  completes**, and the driver once after the wrap-up and once more before it dispatches the doc
-  phase, so that a run that stalls there leaves a report that can be read. The run header is
-  written by `render` from `state.json` (run window, phases planned/appended, bail-outs, test
-  rounds, doc phase outcome); `/dev:run-slice` renders again once the slice is closed, with the
-  brief's `step` (`render --step`).
+  ones it funded — and every stop of the run (entered by the resume that follows it) each become an
+  event, as does each `## Driver rulings` bullet, once, the first time it takes effect
+  ([run-loop.md](run-loop.md)), a scratch clone the driver left for a `github:` Target, and a
+  test-fixer that was `blocked` on a red which then passed. That one describes no problem where the
+  red has its own entry or its phase; at a phase's gate the wrap-up looks whether what blocked it
+  has its card; before the push, with nobody left to look, its labels are the driver's and its
+  `card:` proposal asks for one. Two more events have labels the driver fixes, which bring them to
+  the operator as a risk: work found in a repo that the run could not tell for its own and put aside
+  ([runner-state.md](runner-state.md) § Resume and crash recovery), and a hit of a check before a
+  push that an answer let out. A rollout of the slice's that failed is an action, whose text the
+  test phase brings up to what it found, and which the driver strikes once the rollout came through;
+  in the fixes pass, which asks about it at once, an event. Three are defects, each a suite's, with
+  labels the driver fixes and a `card:` proposal: a red of the full test run the driver noted, older
+  than the slice or placed nowhere, a red the wrap-up's gate met that is neither its commits' nor
+  another phase's ([run-loop.md](run-loop.md) § After the last phase), and a phase gate's red older
+  than the phase (§ The per-phase round there). One is a decision, with labels the driver fixes, its
+  two options and the one it recommends: a file the run's split phases left over the project's line
+  limit, excluded from the table or split ([run-loop.md](run-loop.md) § After the last phase).
+  **Each loop renders when it stops, for whatever reason, and when it completes**, and the driver
+  once after the wrap-up and once more before it dispatches the doc phase, so that a run that stalls
+  there leaves a report that can be read. The run header is written by `render` from `state.json`
+  (run window, phases planned/appended, bail-outs, test rounds, doc phase outcome); `/dev:run-slice`
+  renders again once the slice is closed, with the brief's `step` (`render --step`).
 - **the wrap-up** — strikes for what it fixed, for what the run resolved already and for
   duplicates, a clearing note, or one that says why not, on what is owed before the push and the
   test phase, corrected

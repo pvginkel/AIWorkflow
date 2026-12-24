@@ -486,7 +486,8 @@ def _going(loop) -> list[tuple[Path, str]]:
 
 def own(loop, root: Path) -> set[str]:
     """The commits of the slice's in `root` by the run's own record: those its
-    phases landed, without what one merged of origin's, those its other
+    phases landed, without what one merged of origin's, and those they made
+    there outside their Targets, those its other
     sessions reported, and the empty ones the driver has a red commit built
     again by. A rebase gives them other shas, and in a repo sessions share the
     driver makes none."""
@@ -501,6 +502,10 @@ def own(loop, root: Path) -> set[str]:
     docs = loop.state.get("doc_phase") or {}
     made = [(c.repo, c.sha) for _, _, by in loop._own_commits(landed)
             for c in by] + [
+        (c["repo"], c["sha"]) for ps in loop.state["phases"].values()
+        if ps.get("status") == "merged"
+        for c in ps.get("outside_commits") or ()
+        if isinstance(c, dict) and c.get("repo") and c.get("sha")] + [
         (c["repo"], c["sha"]) for ran in (docs, *docs.get("earlier", ()))
         for c in ran.get("commits") or ()] + [
         (row["repo"], row["again"]) for rnd in _rounds(loop)
@@ -1006,15 +1011,33 @@ def _gate(loop, rnd: dict, road: Road) -> str | None:
     """The gate over every repo of the run with a kc manifest, on the base as
     it would be pushed: lint, build, and the tests over what changed since
     the full test run (`RunLoop._run_doc_gate`). None once each is green. In a
-    round of `only` some of them the others have it before their own push."""
-    for root in loop._sweep_targets():
-        if str(root) not in rnd.get("only", (str(root),)):
-            continue
-        while red := _gate_run(loop, rnd, root):
+    round of `only` some of them the others have it before their own push, but
+    for the components whose files one of these holds (`_gated`)."""
+    for root, within in _gated(loop, rnd):
+        while red := _gate_run(loop, rnd, root, within):
             way = road.gate_red(loop, rnd, root, *red)
             if way is not None:
                 return way
     return None
+
+
+def _gated(loop, rnd: dict) -> list[tuple[Path, set[str] | None]]:
+    """What the gate of this round runs (`RunLoop._run_in`): every repo of the
+    run with a manifest, or those of `only` in a round of some, or those the
+    fixes pass has commits in. Beside them, of each other repo the slice
+    touched, the components whose files one of these holds (AIWF-337): the
+    commits that go out are what those suites test, and no other gate has
+    them."""
+    targets = loop._sweep_targets()
+    if loop._pass_repos is None:
+        return [ran for ran in loop._run_in(targets, rnd.get("only"))
+                if ran[1] is None or ran[1]]
+    mine = {root.resolve() for root in targets}
+    others = [root for key in sorted(loop.state["bases"])
+              if (root := Path(key)).resolve() not in mine
+              and not loop._is_spec_root(root)]
+    return [(root, None) for root in targets] + [
+        ran for ran in loop._run_in(others, loop._pass_repos) if ran[1]]
 
 
 @contextlib.contextmanager
@@ -1031,17 +1054,21 @@ def _counted(loop, root: Path):
         record["gate_runs"] = ds["gate_runs"]
 
 
-def _gate_args(loop, rnd: dict, root: Path) -> dict:
-    """What each run of the gate in `root` is given: its names, and the reds
-    this round passes over on the tree as it is."""
+def _gate_args(loop, rnd: dict, root: Path,
+               within: set[str] | None = None) -> dict:
+    """What each run of the gate in `root` is given: its names, the components
+    it runs where that is not every one, and the reds this round passes over on
+    the tree as it is."""
     tree = loop._tree_now(root)
     return {"stem": "delivery_gate", "role": "delivery-gate",
             "label": "[delivery]", "root": root,
+            **({} if within is None else {"within": within}),
             "older": {rec["cmd"]: rec["log"] for rec in rnd["accepted"]
                       if (rec["repo"], rec["tree"]) == (str(root), tree)}}
 
 
-def _gate_run(loop, rnd: dict, root: Path) -> tuple[str, Path, int] | None:
+def _gate_run(loop, rnd: dict, root: Path, within: set[str] | None = None
+              ) -> tuple[str, Path, int] | None:
     """One run of the gate in `root`: None where it is green, else the command
     it stopped on, the log and the byte its output starts at. A run after a
     red one goes over the paths of both (`_red_doc_selection`): a fix can take
@@ -1049,7 +1076,7 @@ def _gate_run(loop, rnd: dict, root: Path) -> tuple[str, Path, int] | None:
     at: dict = {}
     with _counted(loop, root) as ds:
         green, log = loop._run_doc_gate(
-            ds, at=at, **_gate_args(loop, rnd, root),
+            ds, at=at, **_gate_args(loop, rnd, root, within),
             **loop._red_doc_selection(ds))
     return None if green else (at["cmd"], Path(log), at.get("start", 0))
 
@@ -1063,15 +1090,23 @@ def _gate_red(loop, rnd: dict, root: Path, cmd: str, log: Path,
     Any other is taken as the slice's. A suite goes to the test-fixer, one
     round a round of Delivery's, and what it does not settle is the operator's
     question. A `lint`, a `build` and a suite in a shared repo no fixer may
-    take: each gets a red phase, and after that the question."""
-    row = _gate_row(rnd, root, cmd, log)
+    take: each gets a red phase, and after that the question.
+
+    A fixer that answers `blocked` stops the run, but on a red that the gate
+    passes on the same tree (`_passes`): the gate goes on over that one, with
+    an event (AIWF-335)."""
+    row = _gate_row(loop, rnd, root, cmd, log)
     had = red_run.phases_for(loop.state, row)
     if _passed_over(loop, rnd, root, row, cmd, log, start, not had):
         return None
     run = _keep_run(loop, rnd, f"Delivery r{rnd['round']}'s gate", [row])
     fixable = _fixable(loop, row)
-    if fixable and _fixer_settles(loop, run, row):
+    if fixable and _fixer_settles(loop, run, row,
+                                  lambda: _passes(loop, rnd, row)):
         return FIXED
+    if row.get("passed") and not had:
+        _tell_blocked(loop, run, row)
+        return None
     if (fixable or had) and not red_run.answered(loop, run, row):
         red_run.ask(loop, run, [row])
     red_run.plan(loop, run["run"], [row])
@@ -1079,12 +1114,14 @@ def _gate_red(loop, rnd: dict, root: Path, cmd: str, log: Path,
     return PHASES
 
 
-def _gate_row(rnd: dict, root: Path, cmd: str, log: Path) -> dict:
+def _gate_row(loop, rnd: dict, root: Path, cmd: str, log: Path) -> dict:
     """A red command of the gate as red_run.py routes a red."""
     _, _, verb, _, component = cmd.split()
+    away = loop._held_elsewhere(root)
     return {"repo": str(root), "component": component, "verb": verb,
             "outcome": "red", "green": False, "log": str(log), "duration_s": 0,
-            "delivery": f"r{rnd['round']} gate", "measured": ""}
+            "delivery": f"r{rnd['round']} gate", "measured": "",
+            **({"held": away[component]} if component in away else {})}
 
 
 def _passed_over(loop, rnd: dict, root: Path, row: dict, cmd: str, log: Path,
@@ -1102,6 +1139,7 @@ def _passed_over(loop, rnd: dict, root: Path, row: dict, cmd: str, log: Path,
         with _counted(loop, root) as ds:
             measured = loop._measure_doc_red(
                 ds, log, **_gate_args(loop, rnd, root))
+        row["second"] = _second_look(measured)
         if measured and measured["older"]:
             if older:
                 loop._report_older_doc_red(measured, root)
@@ -1118,19 +1156,87 @@ def _passed_over(loop, rnd: dict, root: Path, row: dict, cmd: str, log: Path,
     return False
 
 
+def _second_look(measured: dict | None) -> str | None:
+    """What the measurement of a red of the gate saw of it on the same tree:
+    `red` again, the failing tests alone or the gate's second run; `green`, that
+    second run; None where nothing ran the gate again."""
+    if measured is None:
+        return None
+    if measured.get("regate") == "red" or any(
+            test["tree"] == "red" for test in measured.get("tests") or ()):
+        return "red"
+    return "green" if measured.get("passed") else None
+
+
+def _passes(loop, rnd: dict, row: dict) -> bool:
+    """Whether the red suite `row` of the gate is green on the same tree, asked
+    where its test-fixer answered `blocked`: by the measurement, or, where
+    nothing ran the gate again, by one more run of it here. A red of another
+    command there is met again as the gate goes on. It is on the row as
+    `passed`."""
+    if row.get("second") is None:
+        root, cmd = Path(row["repo"]), red_run.command(row)
+        loop.log("[delivery] the test-fixer is blocked on a red that nothing "
+                 f"ran again: the gate runs once more in {root.name}, on the "
+                 "same tree")
+        red = _gate_run(loop, rnd, root)
+        row["second"] = "green" if red is None or (
+            red[0] != cmd and _green_now(loop, root, cmd)) else "red"
+    row["passed"] = row["second"] == "green"
+    loop._save_state()
+    return row["passed"]
+
+
+def _green_now(loop, root: Path, cmd: str) -> bool:
+    """Whether a gate had the test command `cmd` green on `root` as it is: a
+    gate that stopped on another command need not have come to this one."""
+    tree = loop._tree_now(root)
+    own = (_record(loop)["gates"][str(root)].get("selected_greens")
+           or {}).get(cmd) or {}
+    return tree is not None and (
+        own.get("tree") == tree
+        or loop._earlier_green(root, cmd.split(), tree) is not None)
+
+
+def _tell_blocked(loop, run: dict, row: dict) -> None:
+    """The event of a red of the gate its test-fixer was blocked on and the gate
+    passed. Nobody works the report by now, so it asks for the card that the
+    table alone would not."""
+    rec, name = loop._suite_fixer(row), red_run.suite(row)
+    red_run.report_blocked(
+        loop, name, run["run"], [
+            f"`{red_run.command(row)}` went red in {run['run']}, and passed "
+            "when the gate ran again on the same tree.",
+            red_run.fixer_said(rec, run["run"]),
+            "\n".join(loop._red_facts(row)[0])],
+        consequence="the same red can come back at any gate, a full test "
+                    "run's or CI's, until what blocked the test-fixer is put "
+                    "right. The slice goes out past it, its gate green.",
+        provenance=f"witnessed — {run['run']}, test-fixer r{rec['round']}",
+        proposal=f"card: put right what blocked the test-fixer on {name}'s "
+                 "tests, unless it has its card already",
+        labels=loop._noted_labels(row))
+
+
 def _fixable(loop, row: dict) -> bool:
-    return row["verb"] == "test" and not loop._is_shared(Path(row["repo"]))
+    """Whether a test-fixer may take the red: a suite's, in a repo that no
+    other session shares and that holds the suite's files."""
+    return (row["verb"] == "test" and "held" not in row
+            and not loop._is_shared(Path(row["repo"])))
 
 
-def _fixer_settles(loop, run: dict, row: dict) -> bool:
+def _fixer_settles(loop, run: dict, row: dict,
+                   passes: Callable[[], bool] | None = None) -> bool:
     """The test-fixer's round on a red suite of the gate, one a round of
     Delivery's: whether it left a fix now. The lease is let go first, since the
-    round can take an hour."""
+    round can take an hour. `passes` is what a `blocked` one is asked
+    (`RunLoop._fix_sweep_red`); the fixes pass gives none, whose gate has run
+    twice on the same tree before a fixer sees its red."""
     rec = loop._suite_fixer(row)
     if rec is not None and "as" in rec:
         return False
     loop.devlock.release(loop.log)
-    return loop._fix_sweep_red(run["run"], row, rec)["as"] == "clean"
+    return loop._fix_sweep_red(run["run"], row, rec, passes)["as"] == "clean"
 
 
 def _accept(loop, rnd: dict, root: Path, cmd: str, log: Path,
@@ -1180,8 +1286,8 @@ def finish_open_round(loop) -> None:
     may have made moves the head under the next step. Of a build's red that it
     leaves the slice's the phase goes on record here, since what it measured is
     known to nobody once another suite's phase, on record already, has closed
-    the round. A gate's is the operator's question, and the fixes pass has no
-    phases."""
+    the round. A gate's is the operator's question, or has its event where the
+    fixer was blocked and the gate passes, and the fixes pass has no phases."""
     end_left(loop)
     for rnd in _rounds(loop)[-1:]:
         for run in rnd["reds"] if rnd["outcome"] is None else ():
@@ -1189,9 +1295,16 @@ def finish_open_round(loop) -> None:
                 rec, push = loop._suite_fixer(row), _push_of(rnd, run)
                 if rec is None:
                     continue
+                gate = push is None and loop._pass_repos is None
                 if "as" not in rec:
                     with _looked_at_again(loop, push):
-                        loop._fix_sweep_red(run["run"], row, rec)
+                        loop._fix_sweep_red(
+                            run["run"], row, rec,
+                            (lambda rnd=rnd, row=row: _passes(loop, rnd, row))
+                            if gate else None)
+                if gate and row.get("passed") \
+                        and not red_run.phases_for(loop.state, row):
+                    _tell_blocked(loop, run, row)
                 if push is not None and push["outcome"] is None \
                         and loop._pass_repos is None \
                         and not red_run.phases_for(loop.state, row) \

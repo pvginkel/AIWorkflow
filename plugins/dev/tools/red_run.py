@@ -80,6 +80,13 @@ def command(row: dict) -> str:
         f" --project {row['component']}" if row["component"] else "")
 
 
+def home(row: dict) -> str:
+    """The repo whose commits a row's suite stands and falls with: the row's
+    own, but for a component whose files another repo holds (`held`,
+    `RunLoop._held_elsewhere`)."""
+    return row.get("held") or row["repo"]
+
+
 def key(row: dict) -> tuple[str, str, str]:
     """What makes two red rows of two runs the same row."""
     return row["repo"], row["component"], row["verb"]
@@ -168,7 +175,7 @@ def noted(state: dict, row: dict, commits: dict | None) -> dict | None:
     later commit in that repo, another suite's fix included, is a tree nobody
     judged it on, so a red there is routed again. So is one a container's kill
     cut short: the note is about the suite's tests."""
-    head = (commits or {}).get(row["repo"])
+    head = (commits or {}).get(home(row))
     return next((rec for rec in full_run_notes(state)
                  if head is not None and rec.get("head") == head
                  and not row.get("killed")
@@ -283,6 +290,7 @@ def finish_open_round(loop) -> None:
         if row in loop._sweep_reds(sweep) and not phases_for(loop.state, row) \
                 and course(loop, sweep, row) == PHASE:
             plan(loop, sweep["run"], [row])
+            tell_blocked(loop, sweep["run"], row)
     append(loop)
 
 
@@ -319,6 +327,7 @@ def route(loop, sweep: dict, reds: list[dict]) -> bool:
             note(loop, sweep, row)
         else:
             fixed.append(Path(row["repo"]).name)
+        tell_blocked(loop, n, row)
     state.pop("red_question", None)
     loop._save_state()
     if fixed and isinstance(n, int) and not spent(state, n):
@@ -335,7 +344,9 @@ def course(loop, sweep: dict, row: dict) -> str:
     A `lint` and a `build` are a phase's. So is a suite in a shared repo, whose
     tree holds other sessions' commits and edits, which taking a fixer's back
     would take too; but one the driver measured as older than the slice is
-    noted there, since no phase of the slice caused it. Every other suite goes
+    noted there, since no phase of the slice caused it. So is a component's
+    whose files another repo holds: a fixer works in the repo of the row, and
+    its fix would be in the other. Every other suite goes
     to the test-fixer, one round per suite per run, and where the round leaves
     it red, what it is (`placing`) decides. A fix counts while it is in the
     tree: with the repo's HEAD where the red was found, the commit was taken
@@ -348,7 +359,8 @@ def course(loop, sweep: dict, row: dict) -> str:
         return PHASE
     n, root = sweep["run"], Path(row["repo"])
     rec = loop._suite_fixer(row)
-    if (rec is None or "as" not in rec) and not loop._is_shared(root):
+    if (rec is None or "as" not in rec) and not loop._is_shared(root) \
+            and "held" not in row:
         rec = loop._fix_sweep_red(n, row, rec)
     if fixed(loop, sweep, row, rec):
         return FIXED
@@ -392,7 +404,7 @@ def note(loop, sweep: dict, row: dict) -> None:
                              None)}
         records.append(rec)
     where = placing(row, loop._suite_fixer(row), n)
-    rec.update(sweep=n, placed=where, head=sweep["commits"][row["repo"]],
+    rec.update(sweep=n, placed=where, head=sweep["commits"].get(home(row)),
                logs=[log for log in (row.get("log"), rerun.get("log")) if log])
     if not rec.get("entry"):
         rec["entry"] = report_noted(loop, n, row, where)
@@ -447,6 +459,48 @@ def report_noted(loop, n: int, row: dict, where: str) -> str | None:
                   f"card: make {suite(row)}'s tests pass every time, starting "
                   "from the runs and the measurement above"),
         labels=loop._noted_labels(row))
+
+
+def tell_blocked(loop, n: int | str, row: dict) -> None:
+    """The event of a red of full run `n` that its test-fixer was blocked on
+    and the suite's second run passed, once the red has its road: the entry it
+    was noted in, or its phase, says what is still to be done about it."""
+    rec = loop._suite_fixer(row) if row["verb"] == "test" else None
+    if not isinstance(n, int) or rec is None or rec["sweep"] != n \
+            or (rec["outcome"], rec["as"]) != ("blocked", "issues") \
+            or not passed_again(row):
+        return
+    ids = phases_for(loop.state, row)
+    entry = next((r.get("entry") for r in full_run_notes(loop.state)
+                  if (r["repo"], r["component"], r["sweep"])
+                  == (row["repo"], row["component"], n)), None)
+    report_blocked(
+        loop, suite(row), run_said(n), [
+            f"`{command(row)}` went red in {run_said(n)}, and passed when the "
+            "driver ran it again on the same tree.",
+            fixer_said(rec, n), "\n".join(loop._red_facts(row)[0])],
+        consequence="none of its own: " + (
+            phases_said(ids) if ids else f"{entry} asks for the suite's card"
+            if entry else "the red is noted, and the run went on over it")
+        + ".",
+        provenance=f"witnessed — {run_said(n)}, test-fixer r{rec['round']}")
+
+
+def report_blocked(loop, name: str, run: str, body: list[str],
+                   consequence: str, provenance: str, **more) -> None:
+    """The event of a test-fixer that answered `blocked` on suite `name`'s red
+    in `run`, which the suite then passed (AIWF-335): what blocked it lies
+    outside what the slice may change, so the run goes on. Entered once."""
+    headline = (f"The test-fixer was blocked on {name}'s red in {run}, which "
+                "then passed, and the run went on")
+    try:
+        # A stop can fall between the entry and what the run does next.
+        if find_by_headline(loop.slice_dir, "event", headline):
+            return
+    except ReportError:
+        pass                # `_report` says that it cannot be written
+    loop._report("event", headline, "\n\n".join(body),
+                 consequence=consequence, provenance=provenance, **more)
 
 
 def fixer_said(rec: dict, n: int) -> str:

@@ -210,6 +210,7 @@ import copy
 import dataclasses
 import fcntl
 import functools
+import hashlib
 import json
 import os
 import re
@@ -227,7 +228,7 @@ import threading
 import time
 import traceback
 import warnings
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
@@ -241,6 +242,7 @@ import debrief  # noqa: E402
 import delivery  # noqa: E402
 import fixes_delivery  # noqa: E402
 import github_target  # noqa: E402
+import held_elsewhere  # noqa: E402
 import history_rewrite  # noqa: E402
 import labeller_tools  # noqa: E402
 import long_run  # noqa: E402
@@ -336,6 +338,7 @@ from run_prompts import (  # noqa: E402
     GENERATION_BARS,
     GENERATION_RIDER,
     GENERATION_RIDER_DELIVERED,
+    HELD_WHOLE_ROW,
     HOLD_BLOCK,
     LIMIT_LINE,
     LOST_WAIT_PROMPT,
@@ -2085,6 +2088,34 @@ class OwnCommit(NamedTuple):
     name: str
     parent: str = ""
     lost: str = ""
+
+
+class OutsideCommit(NamedTuple):
+    """A commit a phase made outside its Target (`_outside_commits`): `key` is
+    its repo's git root, resolved, `repo` that root, `phase` the phase's id,
+    `parent` what the commit `sha` is diffed over, and `held` the phase's
+    `Never print:` paths. `named` is where the phase named it: `ledger
+    <file>`, its `Review:` file, or empty for its writer's verdict."""
+    key: Path
+    repo: str
+    phase: str
+    named: str
+    parent: str
+    sha: str
+    held: tuple[str, ...]
+
+    @property
+    def label(self) -> str:
+        """Its section's, in a diff file."""
+        return f"P{self.phase}, " + (self.named or
+                                     "a commit outside its Target")
+
+    @property
+    def tag(self) -> str:
+        """What a row names it by."""
+        return (f"P{self.phase} "
+                f"{'ledger' if self.named else 'outside its Target'} "
+                f"{self.sha[:12]}")
 
 
 def session_limit_notice(result) -> str | None:
@@ -6443,6 +6474,15 @@ class RunLoop:
         self._sibling_owners: dict[str, list[Path]] | None = None
         self._siblings_listed: list[str] = []
         self._siblings_unlisted: list[str] = []
+        # (sibling repo, component) → its cwd, beside `_sibling_owners`.
+        self._sibling_dirs: dict[tuple[str, str], Path] = {}
+        # repo → its manifest as last read, and the components of it whose
+        # files lie outside the repo (`_held_elsewhere`); and (repo,
+        # component, verb) → what the repo that holds them stood on when a
+        # gate last asked for a green of it (`_green_elsewhere`).
+        self._elsewhere: dict[str, tuple[bytes, dict[str, Path]]] = {}
+        self._looked_on: dict[tuple[str, str, str],
+                              tuple[str, str] | None] = {}
         # phase id → the merge base `_merge_base` last answered for it, so a
         # move between two reads is logged; this run's alone, never state.
         self._merge_bases: dict[str, str] = {}
@@ -7369,7 +7409,7 @@ class RunLoop:
         ruled on only with every suite of its repo (`_row_ruled`)."""
         path, _, component = target.rpartition(":")
         if not path or not is_repo_path(path):
-            return self._resolve_target(target)
+            return self._resolve_target(target, ruled=True)
         root = self._resolve_target(path).git_root
         try:
             listed = load_project_dirs(root)
@@ -7694,6 +7734,8 @@ class RunLoop:
         try:
             return self._resolve_target(
                 phase.target or "", creates=phase.creates).git_root
+        except held_elsewhere.FilesElsewhere:
+            raise
         except ValueError:
             creator, false_claim = creation_claim(phases, index)
             if creator is not None:
@@ -8194,8 +8236,9 @@ class RunLoop:
                              f"{e.details}")
                     continue
                 self._siblings_listed.append(sibling.name)
-                for name in components:
+                for name, cwd in components.items():
                     owners.setdefault(name, []).append(sibling)
+                    self._sibling_dirs[str(sibling), name] = cwd
             self._sibling_owners = owners
         return self._sibling_owners
 
@@ -8287,8 +8330,23 @@ class RunLoop:
                         "register it in that manifest if a phase needs it")
         return problem
 
+    def _component_target(self, name: str, root: Path, cwd: Path | None,
+                          ruled: bool) -> ResolvedTarget:
+        """Component `name` of the repo at `root` as a Target. One whose `cwd`
+        lies outside that repo is none (AIWF-337): the phase would be branched,
+        reviewed and pushed in the repo that lists it. Its suite is still a row
+        of the full test run there, so a ruling may name it (`ruled`)."""
+        away = (held_elsewhere.outside({name: cwd}, root)
+                if cwd is not None and not ruled else {})
+        if away:
+            raise held_elsewhere.FilesElsewhere(held_elsewhere.refusal(
+                name, Path(root), away[name], self.repo_root))
+        return ResolvedTarget(name, "project", root,
+                              component_gate_argv(name), root)
+
     def _resolve_target(self, target: str, creates: Sequence[str] = (),
-                        held: bool = False) -> ResolvedTarget:
+                        held: bool = False, ruled: bool = False
+                        ) -> ResolvedTarget:
         """A `kc project list` component, a sibling repo path, or a GitHub
         repo (`github:<owner>/<repo>`, cloned into the scratch root by
         `github_target.ensure_clone` and a sibling path from then on).
@@ -8301,6 +8359,9 @@ class RunLoop:
         branched, merged and pushed there like a sibling path, gated per
         component from that repo's root; found in several, the plan has to
         say which repo.
+
+        A component whose files another repo holds is refused, wherever it is
+        listed, but for a ruling's target (`ruled`, `_component_target`).
 
         `creates` is the caller's phase's own `Creates:` declarations: a phase
         that registers its own target resolves optimistically, because the
@@ -8322,10 +8383,8 @@ class RunLoop:
         that does not exist yet is cloned, as for a Target."""
         self_created = target in creates and not is_repo_path(target)
         if target in self.project_dirs or self_created:
-            return ResolvedTarget(
-                target, "project", self.repo_root,
-                ["kc", "project", "test", "--project", target],
-                self.repo_root)
+            return self._component_target(
+                target, self.repo_root, self.project_dirs.get(target), ruled)
         if github_target.is_github(target):
             # Cloned (or synced) once; from here it is a sibling path.
             owned = self._owns_clone(target) or (
@@ -8338,15 +8397,17 @@ class RunLoop:
             return self._repo_path_target(target, path)
         owners = self._sibling_component_owners().get(target, [])
         if len(owners) == 1:
-            root = owners[0]
-            return ResolvedTarget(
-                target, "project", root,
-                ["kc", "project", "test", "--project", target], root)
+            return self._component_target(
+                target, owners[0],
+                self._sibling_dirs.get((str(owners[0]), target)), ruled)
         if owners:
+            # one that lists it over another repo's files is not the one to name
+            own = [r for r in owners if not held_elsewhere.outside(
+                {target: self._sibling_dirs[str(r), target]}, r)]
             raise ValueError(
                 f"Target `{target}` is a component of several sibling repos "
                 f"({', '.join(r.name for r in owners)}) — write the repo "
-                f"path instead (`../{owners[0].name}`)")
+                f"path instead (`../{(own or owners)[0].name}`)")
         searched = ", ".join(self._siblings_listed) or "none"
         if self._siblings_unlisted:
             searched += ("; `kc project list` failed in "
@@ -10318,20 +10379,30 @@ class RunLoop:
         `log` (None for each component's own) and `why` it stands. `root` is
         the repo's own checkout, which names it whatever tree the gate runs
         in; `work_root`, where that tree is when it is elsewhere (a shared
-        repo's worktree), lists its components."""
+        repo's worktree), lists its components. A component whose files
+        another repo holds goes by that repo's tree and not by `tree`
+        (`_green_elsewhere`)."""
         key = gate_cmd_key(argv)
         if key is None or not tree:
             return None
         component, verb = key
-        found = self._green_of(root, component, verb, tree, work_root, tail)
+        away = self._held_elsewhere(work_root or root)
+
+        def own(component: str | None) -> dict | None:
+            if component in away:
+                return self._green_elsewhere(root, component, verb,
+                                             away[component], work_root)
+            return self._green_of(root, component, verb, tree, work_root,
+                                  tail)
+        # the bare command ran the suites of another repo's files too
+        found = own(component) if component is not None or not away else None
         if found is not None or component is not None:
             return found
         try:
             components = list(load_project_dirs(Path(work_root or root)))
         except Exception:   # kc cannot list them: nothing stands
             return None
-        parts = [self._green_of(root, c, verb, tree, work_root, tail)
-                 for c in components]
+        parts = [own(c) for c in components]
         if not parts or None in parts:
             return None
         whys = list(dict.fromkeys(p["why"] for p in parts))
@@ -10342,6 +10413,77 @@ class RunLoop:
                 "run": ", ".join(dict.fromkeys(p["run"] for p in parts)),
                 "log": None,
                 "why": "each component's own, " + "; ".join(whys)}
+
+    def _held_elsewhere(self, root: Path) -> dict[str, str | None]:
+        """The components of the repo at `root` whose files another repo holds
+        (held_elsewhere.py): each → that repo as the run's record names it,
+        None where no checkout holds them. kc is asked once for a manifest as
+        it stands: empty without one, or where kc cannot list it."""
+        root = Path(root)
+        try:
+            manifest = (root / MANIFEST_REL).read_bytes()
+        except OSError:
+            return {}
+        known = self._elsewhere.get(str(root))
+        if known is None or known[0] != manifest:
+            try:
+                known = (manifest, held_elsewhere.outside(
+                    load_project_dirs(root), root))
+            except Bailout:
+                return {}
+            self._elsewhere[str(root)] = known
+        if not known[1]:
+            return {}
+        keys = {Path(key).resolve(): key
+                for key in self.state.get("bases") or ()}
+        return {name: (keys.get(repo, str(repo)) if (
+                           repo := held_elsewhere.repo_of(cwd)) else None)
+                for name, cwd in known[1].items()}
+
+    def _stands_elsewhere(self, root: Path, repo: str | None,
+                          work_root: Path | None = None
+                          ) -> tuple[str, str] | None:
+        """What a green of a component of `root` that `repo` holds the files of
+        stands on: that repo's tree, and the manifest of `root`, which has the
+        command. None where either cannot be read."""
+        tree = self._tree_now(Path(repo)) if repo is not None else None
+        try:
+            manifest = (Path(work_root or root) / MANIFEST_REL).read_bytes()
+        except OSError:
+            return None
+        return ((tree, hashlib.sha256(manifest).hexdigest()[:16]) if tree
+                else None)
+
+    def _green_elsewhere(self, root: Path, component: str, verb: str,
+                         repo: str | None, work_root: Path | None = None
+                         ) -> dict | None:
+        """`_green_of` for a component whose files `repo` holds (AIWF-337): its
+        green stands on that repo's tree, whatever moved in `root`, which only
+        lists it. RecipeImportServer's `client` stood on a green of its own
+        while RecipeImportClient had moved a whole phase. It stands across a
+        change of Markdown, or of Python comments and formatting, alone too,
+        and across nothing else: which files are the component's is that repo's
+        to say. What it was held against is kept for `_note_greens`, which
+        records the run that comes of this where that still stands."""
+        here = str(Path(root).resolve())
+        at = self._stands_elsewhere(root, repo, work_root)
+        self._looked_on[here, component, verb] = at
+        if at is None:
+            return None
+        tree, manifest = at
+        rows = [g for g in self._green_rows(here, component, verb)
+                if g.get("manifest") == manifest]
+        name = Path(repo).name
+        for g in rows:
+            if g["tree"] == tree:
+                return {**g, "why": f"on the same tree of {name}, which holds "
+                                    "its files"}
+        for g in rows if verb == "test" else ():
+            if behaviour_unchanged(repo, g["tree"], tree):
+                return {**g, "why": "only Markdown, or Python comments and "
+                                    f"formatting, changed in {name}, which "
+                                    "holds its files, since"}
+        return None
 
     @staticmethod
     def _earlier_said(found: dict) -> str:
@@ -10364,7 +10506,12 @@ class RunLoop:
         tree is still `tree` — `ended`, where the caller has just hashed
         it: a suite that changed it ran on a tree that is not there any
         more. A command an earlier run stood for is not in `ran`; a red is
-        never recorded."""
+        never recorded.
+
+        One of a component whose files another repo holds is recorded on that
+        repo's tree, with the `manifest` its command is from
+        (`_green_elsewhere`), and a bare command that ran one beside others is
+        not recorded at all."""
         kept = [(gate_cmd_key(argv), outcome, log) for argv, outcome, log in ran
                 if gate_cmd_key(argv) is not None
                 and outcome in ("green", "nothing_ran")]
@@ -10376,12 +10523,22 @@ class RunLoop:
             return
         repo = str(Path(root).resolve())
         greens = self.state.setdefault("gate_greens", [])
+        away = self._held_elsewhere(work_root or root)
         for (component, verb), outcome, log in kept:
+            on, by = tree, {}
+            if component in away:
+                at = self._stands_elsewhere(root, away[component], work_root)
+                if at is None or at != self._looked_on.get(
+                        (repo, component, verb)):
+                    continue
+                on, by = at[0], {"manifest": at[1]}
+            elif component is None and away:
+                continue
             greens[:] = [g for g in greens
                          if (g.get("repo"), g.get("component"), g.get("verb"),
-                             g.get("tree")) != (repo, component, verb, tree)]
+                             g.get("tree")) != (repo, component, verb, on)]
             greens.append({"repo": repo, "component": component, "verb": verb,
-                           "tree": tree, "outcome": outcome, "run": run,
+                           "tree": on, **by, "outcome": outcome, "run": run,
                            "log": str(log),
                            "sweep": self.state.get("sweep_runs", 0)})
         self._save_state()
@@ -11192,6 +11349,7 @@ class RunLoop:
                 phase_id, "code-writer", session, work,
                 verdict, executor_verdict_path(r))
             self._assert_record_still_on(phase_id, ps, root, branch)
+            self._keep_outside(phase_id, ps, r, verdict, target, branch)
             self._save_state()
             self._handle_executor_terminals(verdict, phase_id)
             self._keep_handover(phase_id, ps, r, verdict)
@@ -11776,7 +11934,9 @@ class RunLoop:
         (`_gate_fixer`), told what was measured and what the code-writer
         changed on purpose. Its `clean` is gated again; its `issues` is the
         round's executor fix round, which reads what it handed back; its
-        `blocked` bails. The fixer is no step of Pilot's of its own — it
+        `blocked` bails, but on a red its gate passes on the same tree
+        (`_passes_again`), which the phase goes on over with an event
+        (`red_run.report_blocked`). The fixer is no step of Pilot's of its own — it
         belongs to the gate, in the code step before it — so only the
         executor round, its own code step, gets a why.
 
@@ -11832,13 +11992,24 @@ class RunLoop:
                     return
                 fixer = self._gate_fixer(phase, ps, outputs, target,
                                          merge_base, branch, where, r, m)
+                passes = (fixer["as"] == "blocked" and self._passes_again(
+                    phase.id, ps, outputs, target, merge_base, m))
+                if passes:
+                    self._report_blocked_gate(phase.id, target, m)
                 ps.pop("gate_fix_open", None)
                 self._save_state()
+                if passes:
+                    return
                 if fixer["as"] == "clean":
                     continue
                 if fixer["as"] == "blocked":
-                    raise Bailout("blocked", phase=phase.id,
-                                  details=fixer["summary"])
+                    again = m["logs"].get("passes")
+                    raise Bailout(
+                        "blocked", phase=phase.id,
+                        details=fixer["summary"] + (
+                            "\n\nThe gate ran once more on the same tree and "
+                            f"is red again (output: {again})." if again
+                            else ""))
                 self._why_next(f"P{phase.id}", "The gate went red: "
                                + ", ".join(m["red"]))
             red_cmds = (_ticked(m["red"]) if m
@@ -11864,6 +12035,75 @@ class RunLoop:
                                pointers=self._pointers(target, phase.id)),
                            "gate-fix")
             self._after_session_plan_check()
+
+    def _passes_again(self, phase_id: str, ps: dict, outputs: Path,
+                      target: ResolvedTarget, merge_base: str,
+                      m: dict) -> bool:
+        """Whether the red gate that `m` measured is green on the same tree,
+        asked where its test-fixer answered `blocked` (AIWF-335): what blocked
+        it then lies outside what the slice may change, a port of the test
+        harness's or a defect with a card, and the suite runs here all the
+        same. PilotApp slice 080's P10 stopped for an hour on one.
+
+        The measurement's re-gate is the answer where the whole gate was in
+        it. Failing tests that passed alone are no green of the gate, so it
+        runs once more, its red commands alone; one of them red again alone,
+        or in the re-gate, reproduced, and nothing runs. The log of that run
+        is the measurement's `passes`."""
+        if "red" in m["regate"].values() or any(
+                test["tree"] == "red" for run in m["reruns"].values()
+                for test in run["tests"]):
+            return False
+        if m["passed"]:
+            return True
+        self.log(f"[P{phase_id}] the test-fixer is blocked and none of the "
+                 "gate's failing tests is red again alone: the gate runs once "
+                 "more on the same tree")
+        passed, log = self._phase_gate(
+            phase_id, ps, outputs, target, merge_base,
+            rerun=self._rerun_of(phase_id, ps))
+        m["logs"]["passes"] = str(log) if log else None
+        self._save_state()
+        return passed
+
+    def _rerun_of(self, phase_id: str, ps: dict,
+                  log: Path | None = None) -> dict:
+        """The phase's last gate as one that runs its red commands again on the
+        same tree takes it (`_run_gate`'s `rerun`)."""
+        return {"tree": ps.get("gate_tree"),
+                "projects": copy.deepcopy(self._gate_projects(ps)),
+                "selection": ps.get("gate_selection"),
+                "run": f"P{phase_id} gate r{ps['gate_runs']}",
+                "log": str(log) if log else None}
+
+    def _report_blocked_gate(self, phase_id: str, target: ResolvedTarget,
+                             m: dict) -> None:
+        """The event of a phase gate's test-fixer that was blocked on a red
+        the gate then passed. The wrap-up looks at it: whoever reads it last
+        can tell whether what blocked it has its card."""
+        logs, repo = m["logs"], Path(target.git_root).name
+        suites = dict.fromkeys(
+            f"{repo}/{component}" if (component := (
+                gate_cmd_key(cmd.split()) or (None, ""))[0]) else repo
+            for cmd in m["red"])
+        tests = list(dict.fromkeys(
+            t["test"] for run in m["reruns"].values() for t in run["tests"]))
+        red_run.report_blocked(
+            self, _join(list(suites)), f"P{phase_id}'s gate", [
+                f"P{phase_id}'s gate went red on {_ticked(m['red'])} in "
+                f"{repo}, in gate-fix round {m['round']}"
+                + (f", on {_ticked(tests)}" if tests else "")
+                + ", and the same gate went green on the same tree.",
+                f"The test-fixer answered `blocked`: {m['fixer']['summary']}",
+                f"- the gate's run: {logs.get('gate') or '(no log)'}\n"
+                "- its green run: "
+                f"{logs.get('passes') or logs.get('regate') or '(no log)'}"],
+            consequence="the same red can come back at any gate, the full "
+                        "test run's or CI's, until what blocked the "
+                        "test-fixer is put right. The phase went on past it, "
+                        "its gate green.",
+            provenance=f"witnessed — P{phase_id}'s gate, gate-fix round "
+                       f"{m['round']}")
 
     # -- a red phase gate: the measurement, then the test-fixer ---------------
     #
@@ -11938,7 +12178,8 @@ class RunLoop:
         measured, the ones the base then failed among them; absent where
         there is none), `full_runs` (why each command not in `reruns` was
         not), `regate` and `base` (the outcomes of the commands that ran
-        whole again there), `base_sha`, `logs`, `copied` (the folders the red
+        whole again there), `passed`, whether that re-gate was green whole,
+        `base_sha`, `logs`, `copied` (the folders the red
         gate's red tests, then those of its re-runs on the tree, had their
         `test-results/` copied into, `_keep_gate_results`; a run on the base
         copies none), whether the red is `older` than the phase, and its
@@ -11949,11 +12190,7 @@ class RunLoop:
         (`_keep_measured`)."""
         red = self._red_cmd_list(ps, target)
         named = self._gate_named
-        rerun = {"tree": ps.get("gate_tree"),
-                 "projects": copy.deepcopy(self._gate_projects(ps)),
-                 "selection": ps.get("gate_selection"),
-                 "run": f"P{phase_id} gate r{ps['gate_runs']}",
-                 "log": str(gate_log) if gate_log else None}
+        rerun = self._rerun_of(phase_id, ps, gate_log)
         _, base_name = self._base_names(phase_id)
         self.log(f"[P{phase_id}] gate-fix round {r}: the red measured first "
                  f"— {_ticked(red)} again on the tree, then on {base_name} "
@@ -11997,7 +12234,7 @@ class RunLoop:
                 "base": str(base_log) if base else None, **rerun_logs}
         m = {"round": r, "red": red, "reruns": reruns,
              **({"lists": lists} if lists else {}), "full_runs": full,
-             "regate": regate, "base": base,
+             "regate": regate, "base": base, "passed": passed,
              "base_sha": merge_base, "logs": logs, "copied": copied,
              "older": passed and (older or all(base.get(c) in MAYBE_OLDER
                                                for c in red)),
@@ -12679,6 +12916,41 @@ class RunLoop:
                            for b in given.get("breaks") or ()]}
         self._save_state()
 
+    def _keep_outside(self, phase_id: str, ps: dict, r: int, verdict: dict,
+                      target: ResolvedTarget, branch: str) -> None:
+        """The commits code-writer round `r`'s verdict says it made anywhere but
+        on the phase's branch (`commits`, AIWF-342), added to the phase's
+        `outside_commits`, each once: `{repo, sha}`, the repo by its own
+        checkout and the sha in full. No range of the driver's holds one: slice
+        004 of RecipeImportServer's P3 targeted the backend and moved a golden
+        card in the spec repo too, and the reviewer had it from the done-record
+        alone. The other sessions that commit there are why no range over that
+        repo is asked (`_own_commits`). One that is on the branch after all is
+        in the phase's range. One the driver cannot diff is kept as the verdict
+        has it, for a row that says why (`_outside_commits`)."""
+        given = verdict.get("commits")
+        if given is None:
+            return
+        kept = ps.setdefault("outside_commits", [])
+        for entry in given if isinstance(given, list) else [given]:
+            resolved = self._reported_commit(entry)
+            if not isinstance(resolved, str):
+                top, _, sha = resolved
+                if Path(top).resolve() in (Path(target.work_root).resolve(),
+                                           Path(target.git_root).resolve()):
+                    if self._work_is_in(branch, sha, target.work_root):
+                        continue
+                    top = str(target.git_root)
+                entry = {"repo": top, "sha": sha}
+            if entry in kept:
+                continue
+            kept.append(entry)
+            self.log(f"[P{phase_id}] code-writer round {r} made a commit "
+                     "outside the phase's Target: " + (
+                         f"{entry['repo']} {entry['sha']}"
+                         if _commit_entry(entry) else json.dumps(entry)[:120])
+                     + (f" — {resolved}" if isinstance(resolved, str) else ""))
+
     def _keep_named_tests(self, phase_id: str, ps: dict, r: int,
                           verdict: dict, work: Path) -> None:
         """The tests code-writer round `r`'s verdict names (`tests`), added to
@@ -13195,10 +13467,12 @@ class RunLoop:
         `git diff --stat`, then the phase's own diff over the range it
         landed — never the base branch since the slice began, which in
         parallel lanes carries the other lanes' merges, and of a phase that
-        merged origin what it did itself (`_own_side`) — and the commits its
-        `Review:` file gained outside its Target (`_doc_ledger_commits`).
+        merged origin what it did itself (`_own_side`) — and the commits it
+        made outside its Target (`_outside_commits`).
         Every section is redacted (`_redact`, AIWF-51), a phase's `Never
-        print:` paths held out of its sections, and the spec repo's
+        print:` paths held out of its sections, and out of one over a commit
+        outside its Target those of the phases that landed in that repo too,
+        and the spec repo's
         `slices/` tree held out (`_bookkeeping_pathspec`); a section the
         redactor cannot redact stops the run before the reviewer is
         spawned. The folder ignores itself, so no `git add -A` commits it.
@@ -13212,9 +13486,11 @@ class RunLoop:
         Returns the prompt's rows — a file per repo with each section's
         stat line; a phase that changed nothing the driver could diff, a
         merged phase with no range on record, a ledger line or a reported
-        commit it cannot diff — the never-print clause, the line on the
+        commit it cannot diff, or whose every change is held out — the
+        never-print clause, the line on the
         closing sections, empty where the review is handed no such commit,
-        and the ledger clones the sweep did not run in."""
+        and the repos of the commits outside a Target that the sweep did not
+        run in."""
         out_dir = self.review_dir / f"diff_r{n}"
         out_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / ".gitignore").write_text("*\n")
@@ -13227,7 +13503,8 @@ class RunLoop:
         never: dict[str, list[str]] = {
             pid: list(phases[pid].never_print or [])
             for pid in subject if pid in phases}
-        by_repo: dict[str, list[tuple[str, str, str, str, list[str]]]] = {}
+        by_repo: dict[str, list[tuple[str, str, str, str, Sequence[str]]]]
+        by_repo = {}
         named: dict[Path, str] = {}
         notes: dict[str, str] = {}
         for pid, landed in ranged:
@@ -13238,23 +13515,30 @@ class RunLoop:
             by_repo.setdefault(landed["root"], []).append(
                 (label, pid, base, landed["head"], never.get(pid, [])))
             named.setdefault(Path(landed["root"]).resolve(), landed["root"])
-        ledgered, ledger_rows = self._doc_ledger_commits(
+        outside, outside_rows = self._outside_commits(
             ranged, only=set(subject), who="slice review")
-        for key, top, pid, review, parent, sha in ledgered:
-            by_repo.setdefault(named.setdefault(key, top), []).append(
-                (f"P{pid}, ledger {review}", pid, parent, sha, []))
-        swept = {Path(root).resolve() for root in self._sweep_targets()}
-        clones = list(dict.fromkeys(top for key, top, *_ in ledgered
-                                    if key not in swept))
-        # after the ledger's: a commit both name stays in the ledger's section
+        held_there = self._doc_never_print(merged)
+        held_paths = [p for pid in subject for p in never.get(pid, [])]
+        for made in outside:
+            held = [*made.held, *held_there.get(made.key, [])]
+            by_repo.setdefault(named.setdefault(made.key, made.repo),
+                               []).append(
+                (made.label, made.phase, made.parent, made.sha, held))
+            held_paths += held
+        targets = self._sweep_targets()
+        swept = {Path(root).resolve() for root in targets} | {
+            Path(repo).resolve() for root in targets
+            for repo in self._held_elsewhere(root).values() if repo}
+        clones = list(dict.fromkeys(made.repo for made in outside
+                                    if made.key not in swept))
+        # after the phases': a commit both name stays in the phase's section
         reported, handed, own_rows = self._review_own_commits(
-            n, merged, ledgered)
+            n, merged, outside)
         own = self._under_repos(reported, named)
         for repo in own:
             by_repo.setdefault(repo, [])
-        held_there = self._doc_never_print(merged) if own else {}
-        held_paths = [p for pid in subject for p in never.get(pid, [])]
         rows: list[str] = []
+        held_rows: list[str] = []
         shown: set[str] = set()
         used: set[str] = set()
         closed = False
@@ -13268,6 +13552,11 @@ class RunLoop:
                 if note:
                     stat = stat or "The phase made no edit of its own."
                 if not stat:
+                    if held and self._section_stat(repo, base, head):
+                        shown.add(pid)
+                        held_rows.append(HELD_WHOLE_ROW.format(
+                            what=label, repo=repo, base=base[:12],
+                            head=head[:12]))
                     continue
                 shown.add(pid)
                 if stubbed:
@@ -13300,7 +13589,7 @@ class RunLoop:
             path = out_dir / f"{name}.diff"
             path.write_text("\n".join(sections))
             rows.append(f"- {repo}: {path} ({'; '.join(summaries)})")
-        rows += ledger_rows + own_rows
+        rows += held_rows + outside_rows + own_rows
         for pid in subject:
             if pid in unranged:
                 rows.append(
@@ -13383,13 +13672,13 @@ class RunLoop:
 
     def _review_own_commits(
             self, n: int, merged: list[tuple[str, dict]],
-            ledgered: list[tuple[Path, str, str, str, str, str]],
+            outside: list[OutsideCommit],
     ) -> tuple[list[OwnCommit], list[OwnCommit], list[str]]:
         """The run's own commits (`_own_commits`) slice review `n` is handed:
         those on record as it is dispatched that no other review was
         (`_handed_commits`), so a review dispatched again under its number
         gets the same ones again. (Those for its files' closing sections;
-        those it is handed otherwise, by the section of a `ledgered` commit
+        those it is handed otherwise, by the section of one `outside` a Target
         or a row; the rows, one per commit the driver cannot diff, logged.)
 
         A round that reported no list of commits is no row here, as it is
@@ -13397,7 +13686,7 @@ class RunLoop:
         once. The wrap-up's commits are none of them: what it fixes has no
         reviewer (wrap-up.md)."""
         before = self._handed_commits(but=n)
-        listed = {(key, sha) for key, *_, sha in ledgered}
+        listed = {(made.key, made.sha) for made in outside}
         commits: list[OwnCommit] = []
         otherwise: list[OwnCommit] = []
         rows: list[str] = []
@@ -13818,10 +14107,13 @@ class RunLoop:
 
     def _landed_empty(self, pid: str) -> bool:
         """Whether phase `pid` landed nothing: a range on record whose
-        trees are the same, the bookkeeping held out. No range on record
+        trees are the same, the bookkeeping held out, and no commit outside
+        its Target beside it. No range on record
         is not empty — the flag is raised only on evidence."""
-        landed = self.state["phases"].get(pid, {}).get("landed")
-        if not isinstance(landed, dict) or not landed.get("head"):
+        ps = self.state["phases"].get(pid, {})
+        landed = ps.get("landed")
+        if not isinstance(landed, dict) or not landed.get("head") \
+                or ps.get("outside_commits"):
             return False
         pathspec = self._bookkeeping_pathspec(Path(landed["root"]))
         return not self.git("diff", "--stat",
@@ -14132,7 +14424,7 @@ class RunLoop:
         else:
             return None
         return (again | set(sweep.get("origin_since") or ())
-                | {row["repo"] for row in self._sweep_reds(sweep)})
+                | {red_run.home(row) for row in self._sweep_reds(sweep)})
 
     def _moved_since_sweep(self, heads: dict[str, str]) -> list[str]:
         """The repos of `heads` that stood elsewhere as the full test run on
@@ -14158,7 +14450,8 @@ class RunLoop:
         if not sweep or self._unruled_waivers(sweep) \
                 or sweep.get("red_since"):
             return True
-        reds = {row["repo"] for row in self._sweep_reds(sweep)}
+        reds = {repo for row in self._sweep_reds(sweep)
+                for repo in (row["repo"], red_run.home(row))}
         if not reds and sweep.get("outcome") != "nothing_ran":
             return False
         moved = self._moved_since_sweep(self._sweep_heads(
@@ -14267,9 +14560,31 @@ class RunLoop:
 
     def _sweep_heads(self, targets: list[Path]) -> dict[str, str]:
         """Each sweep target's HEAD, keyed as a sweep record's `commits`
-        keys it."""
-        return {str(root): self.git("rev-parse", "HEAD", root=root)
-                for root in targets}
+        keys it, and that of each repo that holds the files of a component one
+        of them lists (`_held_elsewhere`): its commits move that component's
+        suites, manifest of its own or not."""
+        repos = [str(root) for root in targets]
+        repos += [repo for root in targets
+                  for repo in self._held_elsewhere(root).values() if repo]
+        return {repo: self.git("rev-parse", "HEAD", root=Path(repo))
+                for repo in dict.fromkeys(repos)}
+
+    def _run_in(self, targets: Sequence[Path], only: Collection[str] | None
+                ) -> list[tuple[Path, set[str] | None]]:
+        """What a full test run, or a gate, runs of `targets` where it is made
+        for the repos in `only` alone (None: for every one): each repo with
+        those of its components that run, None for all of them. A component
+        runs with the repo that holds its files (`_held_elsewhere`), so one of
+        a repo that is not in `only` may run by itself."""
+        out: list[tuple[Path, set[str] | None]] = []
+        for root in targets:
+            if only is None or str(root) in only:
+                out.append((root, None))
+            else:
+                out.append((root, {
+                    name for name, repo in self._held_elsewhere(root).items()
+                    if repo in only}))
+        return out
 
     def _unruled_waivers(self, sweep: dict) -> bool:
         """Whether the record holds a WAIVED row no gate ruling covers any
@@ -14291,7 +14606,10 @@ class RunLoop:
         and the run they are of (`since`), `heads` then saying where every
         repo stood as it was made. That is a run made again for
         origin's commits, which came into those repos, or for a red of the
-        wrap-up's gate (`_owed_again_in`). What another repo's
+        wrap-up's gate (`_owed_again_in`). A component whose files one of those
+        repos holds runs too, whichever repo lists it, and by itself where that
+        one is not among them (`_run_in`). Its rows say so as `held`, the repo
+        that holds them, which `commits` has as well. What another repo's
         commits do to a suite is not told apart by any green here: one on the
         same tree stands whatever its siblings hold (`_earlier_green`)."""
         n = self.state["sweep_runs"] = self.state.get("sweep_runs", 0) + 1
@@ -14306,26 +14624,36 @@ class RunLoop:
         t0 = time.monotonic()
         results = []
         trees: dict[str, str] = {}
+        fresh: set[str | None] = set()
         gates = [(r, t) for r, t in self._current_rulings()
                  if r.kind == "gate"]
         prev = self.state.get("gate_sweep") or {}
         since: dict[str, int] = {}
         commits: dict[str, str] = {}
-        for root in targets:
+
+        def stands(key: str) -> None:
+            """The repo `key` as the record before this one has it."""
+            commits[key] = prev["commits"][key]
+            resolved = str(Path(key).resolve())
+            if tree := (prev.get("trees") or {}).get(resolved):
+                trees[resolved] = tree
+            since[resolved] = (prev.get("since") or {}).get(
+                resolved, prev["run"])
+
+        for root, within in self._run_in(targets, only):
             key = str(root)
-            if only is not None and key not in only:
+            away = self._held_elsewhere(root)
+            if within is None:
+                commits[key] = heads[key]
+            else:
                 if key not in (prev.get("commits") or {}):
                     continue    # its first gate is Delivery's
-                kept = [row for row in prev["results"] if row["repo"] == key]
-                results += kept
-                commits[key] = prev["commits"][key]
-                resolved = str(Path(root).resolve())
-                if tree := (prev.get("trees") or {}).get(resolved):
-                    trees[resolved] = tree
-                since[resolved] = (prev.get("since") or {}).get(
-                    resolved, prev["run"])
-                continue
-            commits[key] = heads[key]
+                results += [row for row in prev["results"]
+                            if row["repo"] == key
+                            and row["component"] not in within]
+                stands(key)
+                if not within:
+                    continue
             # Read every root's manifest here, the invoking repo included:
             # a phase may have registered a component since the run started,
             # and a sweep that skipped it would leave it untested (#746).
@@ -14333,10 +14661,12 @@ class RunLoop:
             # A command a green of this run stands for is not run again
             # (AIWF-142): in the sweep after a red's fix, above all.
             tree = self._tree_now(root)
-            if tree:
+            if tree and within is None:
                 trees[str(Path(root).resolve())] = tree
             ran: list[tuple[list[str], str, str]] = []
             for component, component_dir in components.items():
+                if within is not None and component not in within:
+                    continue
                 for verb in SWEEP_VERBS:
                     ruling = (self._covering(gates, root, component)
                               if verb == "test" else None)
@@ -14353,8 +14683,19 @@ class RunLoop:
                                                   out_dir, component_dir)
                         ran.append((argv, sweep_row_outcome(row),
                                     row.get("log")))
+                    if component in away:
+                        row["held"] = away[component]
+                        fresh.add(away[component])
                     results.append(row)
             self._note_greens(root, tree, ran, f"sweep r{n}")
+        # A repo that is swept through another's component alone has the
+        # commit those rows ran on, now or in the run they are kept from.
+        for repo in dict.fromkeys(row["held"] for row in results
+                                  if row.get("held")):
+            if repo in fresh:
+                commits.setdefault(repo, heads[repo])
+            elif repo not in commits and repo in (prev.get("commits") or {}):
+                stands(repo)
         duration_s = int(time.monotonic() - t0)
         # Red only on a red row: a row that ran nothing is not a failure,
         # and a sweep in which nothing ran at all proved nothing — it is not
@@ -14718,9 +15059,10 @@ class RunLoop:
         work), and `rerun` a `base`: that commit's `sha`, the run's `log` and
         its `duration_s`, the worktree's setup in it. None of them where no
         landing in the repo is on record, or that run measured nothing: what
-        the tree said stands."""
+        the tree said stands. Nor for a component whose files another repo
+        holds: a worktree of this one has none of them."""
         start = self._slice_start(root)
-        if start is None:
+        if start is None or component in self._held_elsewhere(root):
             return
         cmd = " ".join(argv)
         log_path = out_dir / f"{root.name}_{component}_test_rerun_base.log"
@@ -14751,10 +15093,10 @@ class RunLoop:
         `rerun` gets a `whole_base`: that commit's `sha`, the run's `outcome`,
         `log` and `duration_s`, kept where the run measured nothing too, so
         that a resume does not make it again. Nothing where no landing in the
-        repo is on record."""
+        repo is on record, or for a row whose files another repo holds."""
         root, component = Path(row["repo"]), row["component"]
         start = self._slice_start(root)
-        if start is None:
+        if start is None or "held" in row:
             return
         argv = component_gate_argv(component)
         cmd = " ".join(argv)
@@ -14817,8 +15159,10 @@ class RunLoop:
                     "duration_s": 0, "delivery": of,
                     "build": {"commit": commit[:12], "dir": str(out_dir),
                               "tests": names, "why": why},
+                    **({"held": away[component]} if component in away else {}),
                     **({"rerun": rerun} if rerun else {})}
 
+        away = self._held_elsewhere(root)
         if why:
             return [made(None, why)]
         rows, passed, ran, whys = [], None, 0, []
@@ -15162,7 +15506,11 @@ class RunLoop:
             commits = sweep["commits"]
             ruled = self._ruled_rows(sweep["results"], commits)
             lines = []
+            through = {r["held"] for r in sweep["results"] if r.get("held")} \
+                - {r["repo"] for r in sweep["results"]}
             for repo, sha in commits.items():
+                if repo in through:     # by another repo's rows, which say so
+                    continue
                 lines.append(f"- {Path(repo).name} @ {sha[:12]}:")
                 for r, (outcome, ruling) in zip(sweep["results"], ruled,
                                                 strict=True):
@@ -15172,6 +15520,9 @@ class RunLoop:
                             if outcome == "noted" else None)
                     lines.append(f"  - {r['component']} {r['verb']} → "
                                  f"{self._row_label(r, outcome, ruling, note)}"
+                                 + (f", its files in {Path(r['held']).name} @ "
+                                    f"{commits.get(r['held'], '?')[:12]}"
+                                    if r.get("held") else "")
                                  + (f" — {r['log']}" if r.get("log") else ""))
             rows = "\n".join(lines)
             outcomes = [outcome for outcome, _ in ruled]
@@ -15285,8 +15636,8 @@ class RunLoop:
                      and rec.get("delivery") == row.get("delivery")
                      and rec.get("as") != "blocked"), None)
 
-    def _fix_sweep_red(self, n: int | str, row: dict,
-                       rec: dict | None) -> dict:
+    def _fix_sweep_red(self, n: int | str, row: dict, rec: dict | None,
+                       passes: Callable[[], bool] | None = None) -> dict:
         """The test-fixer's round on one red `test` row of sweep `n`, or of
         the gate or the build of Delivery's that `n` names, in the
         row's repo on the base branch the sweep ran on: its record, whose `as`
@@ -15295,9 +15646,12 @@ class RunLoop:
         record dropped with it: that names something outside the tree, whose
         repair moves no head, so the resume sweeps again as it gates a phase
         again, and a suite still red there has its round then
-        (`_suite_fixer`). On a red that passed on its re-run a `blocked` is no
+        (`_suite_fixer`). On a red that passed again a `blocked` is no
         stop but an `issues`: the suite ran green in this environment, and the
-        red is routed as any the fixer could not settle.
+        red is routed as any the fixer could not settle. A full run's row, and
+        a build's, says so by its re-run. `passes` says it of any other,
+        Delivery's gate, which it may run once more for that, and is asked for
+        no other answer (AIWF-335).
 
         The record is one of `base_dispatches`, on disk before the round:
         `sweep`, `repo`, `component`, the `tests` the sweep's run listed,
@@ -15371,7 +15725,8 @@ class RunLoop:
                                     }, None
         fixer = self._check_fixer(None, root, base, rec["head_before"],
                                   verdict, session, verdict_path)
-        if fixer["as"] == "blocked" and red_run.passed_again(row):
+        if fixer["as"] == "blocked" and (
+                red_run.passed_again(row) or (passes and passes())):
             fixer["as"] = "issues"
         # the file has the last word: the commit nudge may have added to it
         given = _read_json(verdict_path)
@@ -15634,18 +15989,25 @@ class RunLoop:
         """A sweep row's component as a plan's `Target:` names it: by its name
         where that resolves to it, else the path of its repo, whose own gate
         holds it. A build's red that no component showed is the whole
+        repo's, and one of a component whose files another repo holds is that
         repo's."""
+        if row.get("held"):
+            return self._path_target(Path(row["held"]).resolve())
+        return self._row_name(row)
+
+    def _row_name(self, row: dict, ruled: bool = False) -> str:
+        """A sweep row's component by its name, or its repo by its path."""
         root = Path(row["repo"]).resolve()
-        named = self._known_target(row["component"] or ROOT_COMPONENT)
-        if named and Path(self._resolve_target(named).git_root).resolve() \
-                == root:
+        named = self._known_target(row["component"] or ROOT_COMPONENT, ruled)
+        if named and Path(self._resolve_target(
+                named, ruled=ruled).git_root).resolve() == root:
             return named
         return self._path_target(root)
 
     def _row_ruled(self, row: dict) -> str:
         """A sweep row's component as a ruling names it, that component alone
         (`_ruled_target`)."""
-        target = self._row_target(row)
+        target = self._row_name(row, ruled=True)
         return (f"{target}:{row['component']}"
                 if is_repo_path(target) and row["component"] else target)
 
@@ -15676,14 +16038,15 @@ class RunLoop:
         return (named.strip().strip("`").strip() if isinstance(named, str)
                 else "")
 
-    def _known_target(self, named) -> str | None:
-        """`named` as a plan's `Target:` line would carry it, where it is one
-        the driver resolves; None where it is not."""
+    def _known_target(self, named, ruled: bool = False) -> str | None:
+        """`named` as a plan's `Target:` line would carry it, or a ruling
+        (`ruled`), where it is one the driver resolves; None where it is
+        not."""
         text = self._target_text(named)
         if not text:
             return None
         try:
-            self._resolve_target(text)
+            self._resolve_target(text, ruled=ruled)
         except (ValueError, Bailout):
             return None
         return text
@@ -16549,10 +16912,13 @@ class RunLoop:
                          and not self._ledger_gained(pid, ps))]
 
     def _ledger_gained(self, phase_id: str, ps: dict) -> bool:
-        """Whether merged phase `phase_id`'s `Review:` file names a commit
-        now that it did not when the phase began, a line that names more than
-        one among them. Read off the file alone, no commit looked up
-        (`_doc_ledger_commits`): the loop asks at every pass."""
+        """Whether merged phase `phase_id` made a commit outside its Target:
+        one its writer reported, or one its `Review:` file names now and did
+        not when the phase began, a line that names more than
+        one among them. Read off the record and the file alone, no commit
+        looked up (`_outside_commits`): the loop asks at every pass."""
+        if ps.get("outside_commits"):
+            return True
         try:
             phases, _ = parse_plan(self.plan_path.read_text())
         except OSError:
@@ -16684,9 +17050,10 @@ class RunLoop:
         merges sit between this slice's commits, its phases' ranges are not
         contiguous.
 
-        A phase's commits outside its Target are in too — the pairs its
+        A phase's commits outside its Target are in too — those its writer
+        reported and the pairs its
         `Review:` file gained since it began, the reviewer's set
-        (`_doc_ledger_commits`), each a section after its repo's landings:
+        (`_outside_commits`), each a section after its repo's landings:
         Ansible slice 057's two runbook corrections were on the doc branch
         and in no section (AIWF-67). A repo no phase targets gets a file and
         a row saying nothing pushes a doc edit there, so a doc it needs goes
@@ -16721,8 +17088,9 @@ class RunLoop:
         carried five removed Secrets' CA keys and passwords to the writer.
         A section the redactor cannot redact stops the run before that
         repo's file is written. Every `Never print:` path a landed phase
-        names is held out of each section of its repo's file, the ledger's
-        and the reported commits' too (`_doc_never_print`): until 0.10.147
+        names is held out of each section of its repo's file, the commits'
+        outside a Target and the reported ones' too (`_doc_never_print`), and
+        out of a commit outside its Target the phase's own: until 0.10.147
         the doc-writer alone got those files in full. The folder ignores
         itself (`.gitignore`), so no `git add -A` in the spec repo commits
         a diff."""
@@ -16732,45 +17100,53 @@ class RunLoop:
         (folder / ".gitignore").write_text("*\n")
         only = set(ds["phases"])
         ranged, unranged = self._landed()
-        # Per repo, each section's (header label, row label, base, head):
-        # the landings in merge order, then the ledger commits.
-        by_repo: dict[str, list[tuple[str, str, str, str]]] = {}
+        # Per repo, each section's (header label, row label, base, head, what
+        # is held out of it beside what is out of the whole file): the
+        # landings in merge order, then the commits outside a Target.
+        by_repo: dict[str, list[tuple[str, str, str, str, tuple]]] = {}
         for pid, landed in ranged:
             if pid in only:
                 by_repo.setdefault(landed["root"], []).append(
-                    (f"P{pid}", f"P{pid}", landed["base"], landed["head"]))
-        ledgered, unhandled = self._doc_ledger_commits(ranged, only)
-        # A ledger or reported commit joins the file of the repo a phase
+                    (f"P{pid}", f"P{pid}", landed["base"], landed["head"],
+                     ()))
+        outside, unhandled = self._outside_commits(ranged, only)
+        # Such a commit, or a reported one, joins the file of the repo a phase
         # landed in, matched resolved; a repo none landed in gets a file
         # after theirs.
         named: dict[Path, str] = {}
         for repo in by_repo:
             named.setdefault(Path(repo).resolve(), repo)
-        for key, top, pid, review, parent, sha in ledgered:
-            by_repo.setdefault(named.setdefault(key, top), []).append(
-                (f"P{pid}, ledger {review}", f"P{pid} ledger {sha[:12]}",
-                 parent, sha))
+        for made in outside:
+            by_repo.setdefault(named.setdefault(made.key, made.repo),
+                               []).append(
+                (made.label, made.tag, made.parent, made.sha, made.held))
         # Then the reported commits, whose blocks make the one section that
         # closes the file. One that comes out empty touched `slices/` alone:
         # no block, and no row says so.
-        reported, unreported = self._doc_dispatch_commits(ranged, ledgered,
-                                                          ds)
+        reported, unreported = self._doc_dispatch_commits(ranged, outside, ds)
         own = self._under_repos(reported, named)
         for repo in own:
             by_repo.setdefault(repo, [])
         targets = {Path(key).resolve() for key in self.state.get("bases", {})}
         held = self._doc_never_print(ranged)
         rows: list[str] = []
+        held_rows: list[str] = []
         used: set[str] = set()
         for repo, items in by_repo.items():
-            held_here = held.get(Path(repo).resolve(), [])
+            held_here = list(held.get(Path(repo).resolve(), []))
             sections: list[str] = []
             summaries: list[str] = []
             stubbed = 0
-            for label, tag, base, head in items:
+            for *_, held_too in items:
+                held_here += [p for p in held_too if p not in held_here]
+            for label, tag, base, head, _ in items:
                 stat, diff, count = self._section_diff(repo, base, head,
                                                        held_here)
                 if not stat:
+                    if held_here and self._section_stat(repo, base, head):
+                        held_rows.append(HELD_WHOLE_ROW.format(
+                            what=label, repo=repo, base=base[:12],
+                            head=head[:12]))
                     continue
                 stubbed += count
                 sections.append(
@@ -16816,7 +17192,7 @@ class RunLoop:
                 "files above")
             self.log(f"doc phase: P{pid} merged with no range on record — "
                      "its changes are not in the diff files")
-        return rows + unhandled + unreported
+        return rows + held_rows + unhandled + unreported
 
     # What the doc phase's diff files and a slice review's are made of alike.
 
@@ -16894,20 +17270,21 @@ class RunLoop:
                    if blocks else "")
         return section, summaries, stubbed
 
-    def _doc_ledger_commits(self, ranged: list[tuple[str, dict]],
-                            only: set[str] | None = None,
-                            who: str = "doc phase") -> tuple[
-            list[tuple[Path, str, str, str, str, str]], list[str]]:
+    def _outside_commits(self, ranged: list[tuple[str, dict]],
+                         only: set[str] | None = None,
+                         who: str = "doc phase"
+                         ) -> tuple[list[OutsideCommit], list[str]]:
         """The commits merged phases made outside their Targets, for the doc
         and slice review diff files: per phase in state order — of `only`,
         where given — the pairs its `Review:` file gained since the phase
-        began, as (resolved root, root, phase id, ledger, parent, sha), in
-        ledger order. A commit one of `ranged`'s ranges in that repo
-        carries is left to that range's section, and one an earlier line
-        named is not repeated. Apart, the dispatch rows of the gained lines
-        the driver cannot diff — no checkout, no such commit, a root commit,
-        or more than one commit on the line — each logged under `who`. A
-        plan that cannot be read holds no ledger."""
+        began, in ledger order, then those its writers' verdicts reported
+        (`_keep_outside`, AIWF-342). A commit one of `ranged`'s ranges in that
+        repo carries is left to that range's section, and one an earlier line
+        named is not repeated. Apart, the dispatch rows of what the driver
+        cannot diff — no checkout, no such commit, a root commit, a merge
+        commit a writer reported, a report that names none, or more than one
+        commit on a gained line — each logged under `who`. A plan that cannot
+        be read holds no ledger."""
         try:
             phases, _ = parse_plan(self.plan_path.read_text())
         except OSError:
@@ -16915,9 +17292,21 @@ class RunLoop:
         by_id: dict[str, Phase] = {}
         for phase in phases:
             by_id.setdefault(phase.id, phase)
-        commits: list[tuple[Path, str, str, str, str, str]] = []
+        commits: list[OutsideCommit] = []
         rows: list[str] = []
         seen: set[tuple[Path, str]] = set()
+
+        def take(phase: Phase, named: str, resolved: tuple[str, str, str]
+                 ) -> None:
+            top, parent, sha = resolved
+            key = Path(top).resolve()
+            if (key, sha) in seen:
+                return
+            seen.add((key, sha))
+            if not self._in_landed(ranged, top, sha):
+                commits.append(OutsideCommit(
+                    key, top, phase.id, named, parent, sha,
+                    tuple(phase.never_print or ())))
         for pid, ps in self.state["phases"].items():
             phase = by_id.get(pid)
             if ps.get("status") != "merged" or phase is None \
@@ -16937,14 +17326,7 @@ class RunLoop:
                              f"{clone} {sha} — {resolved}; its changes are "
                              "not in the diff files")
                     continue
-                top, parent, full = resolved
-                key = Path(top).resolve()
-                if (key, full) in seen:
-                    continue
-                seen.add((key, full))
-                if self._in_landed(ranged, top, full):
-                    continue
-                commits.append((key, top, pid, phase.review, parent, full))
+                take(phase, f"ledger {phase.review}", resolved)
             start_unclear = self._review_set_ambiguous_start(ps)
             for clone, shas in ambiguous:
                 if (clone, shas) in start_unclear:
@@ -16958,6 +17340,17 @@ class RunLoop:
                          f"than one commit for {clone} on one line "
                          f"({', '.join(shas)}); none of them is in the diff "
                          "files")
+            for entry in ps.get("outside_commits") or ():
+                resolved = self._reported_commit(entry)
+                if isinstance(resolved, str):
+                    what = (f"{entry['repo']} {entry['sha']}"
+                            if _commit_entry(entry)
+                            else json.dumps(entry)[:120])
+                    rows.append(self._lost_commit(OwnCommit(
+                        "", f"P{pid}, a commit its writer reported outside "
+                            "its Target", "", "", what, lost=resolved), who))
+                else:
+                    take(phase, "", resolved)
         return commits, rows
 
     def _ledger_commit(self, clone: str,
@@ -16984,18 +17377,18 @@ class RunLoop:
 
     def _doc_dispatch_commits(
             self, ranged: list[tuple[str, dict]],
-            ledgered: list[tuple[Path, str, str, str, str, str]], ds: dict,
+            outside: list[OutsideCommit], ds: dict,
     ) -> tuple[list[OwnCommit], list[str]]:
         """The slice's own commits after its phases (`_own_commits`) for the
-        closing section of the doc diff files of `ds`, a `ledgered` commit
-        left to its own section: those of the rounds on record that the run
+        closing section of the doc diff files of `ds`, one a phase made
+        `outside` its Target left to its own section: those of the rounds on record that the run
         of the doc phase before it was not handed, their count kept in its
         `rounds`. Apart, the dispatch rows of what the driver cannot
         credit, each logged: an entry it cannot diff (`_lost_commit`), and a
         round with no `commits` on record — it handed back no verdict, or an
         earlier plugin version recorded it — or whose verdict carried no
         list."""
-        listed = {(key, sha) for key, *_, sha in ledgered}
+        listed = {(made.key, made.sha) for made in outside}
         commits: list[OwnCommit] = []
         rows: list[str] = []
         lost = "any commit it made is not in the files above"
@@ -17128,7 +17521,9 @@ class RunLoop:
                       also: dict | None = None,
                       older: dict[str, str] | None = None,
                       at: dict | None = None,
-                      root: Path | None = None) -> tuple[bool, Path]:
+                      root: Path | None = None,
+                      within: Collection[str] | None = None
+                      ) -> tuple[bool, Path]:
         """The gate of the repo at `root`, the primary where that is None, on
         what the run writes after its full test
         run, run by the driver: `kc project lint` + `build` + `test`, a
@@ -17179,7 +17574,8 @@ class RunLoop:
         of the run, or of the fixes pass, on its base before the push
         (delivery.py): `stem`, `role` and `label` name its log files, its
         history rows and its log lines, and `ds` is the caller's record, with
-        its count of runs. The caller says what else it is to do: `older`
+        its count of runs. The caller says what else it is to do: `within` is
+        the components it runs, every one where that is None; `older`
         is the commands whose red is not those commits', each with the log
         that shows it, passed over here; and `at`, filled as the gate goes,
         holds the command it is on (`cmd`), the red one once it is over, and
@@ -17219,7 +17615,8 @@ class RunLoop:
         try:
             with open(log_path, "w") as log_file:
                 for verb, component in ((v, c) for v in SWEEP_VERBS
-                                        for c in components):
+                                        for c in components
+                                        if within is None or c in within):
                     argv = ["kc", "project", verb, "--project", component]
                     cmd = " ".join(argv)
                     if cmd in (older or {}):
@@ -17334,6 +17731,8 @@ class RunLoop:
         selection a red run made of the same command, whose paths join
         these."""
         repo = str(Path(root or self.repo_root).resolve())
+        if component in self._held_elsewhere(Path(repo)):
+            return None, "its files lie in another repo"
         if not tree:
             return None, "git could not read the tree"
         old, green = next(
@@ -20960,7 +21359,8 @@ class RunLoop:
     def _full_run_for_push(self) -> bool:
         """The full test run as the push needs it: made again in each repo
         origin's commits came into since (`_note_origin`), by the driver's
-        take or at the start of a phase. Every other repo's rows stand: what
+        take or at the start of a phase, and for a repo with no manifest that
+        holds another's component, that component's suites. Every other repo's rows stand: what
         the slice wrote there since has the gates it was merged through and
         Delivery's, and PilotDeploy's origin moves with every green build of
         PilotApp's, whose suites have nothing to say of it. True where the run
@@ -20969,12 +21369,12 @@ class RunLoop:
         `sweep` until then."""
         sweep = self._ensure_gate_sweep()
         targets = self._sweep_targets()
-        came = set(sweep.get("origin_since") or ()) & set(map(str, targets))
+        heads = self._sweep_heads(targets) if sweep.get("origin_since") else {}
+        came = set(sweep.get("origin_since") or ()) & heads.keys()
         if came:
             at = self.state.get("run_phase")
             self.state["run_phase"] = "sweep"
-            sweep = self._run_gate_sweep(targets, self._sweep_heads(targets),
-                                         only=came)
+            sweep = self._run_gate_sweep(targets, heads, only=came)
             if not self._sweep_reds(sweep):
                 self.state["run_phase"] = at
                 self._save_state()
@@ -22075,7 +22475,9 @@ def cmd_dry_run(loop: RunLoop) -> None:
             # Target — the dry run reads the plan before anything has run, so
             # `kc project list` cannot know it yet. Resolution stays strict
             # (no root, no gate to print); the note says who creates it.
-            creator, false_claim = creation_claim(phases, index)
+            creator, false_claim = (
+                (None, None) if isinstance(e, held_elsewhere.FilesElsewhere)
+                else creation_claim(phases, index))
             if creator is not None:
                 print(f"{line}\n        target={phase.target} [project]  "
                       f"(created by P{creator.id})")

@@ -18,6 +18,10 @@ parses the YAML itself; only `kc` reads it. The manifest also declares the **cur
 - **Absent or malformed** → preflight (plan/run) bails.
 - A phase's `Target:` in `plan.md` must name one of these component names (or a sibling repo
   path, or `github:<owner>/<repo>` — see [run-loop.md](run-loop.md)).
+- **A component's `cwd` stays inside the repo.** One in a sibling (`cwd: ../<Repo>`) is no `Target:`,
+  since the run loop branches, reviews and pushes the repo that lists it, and preflight warns of it.
+  The sibling gets a manifest of its own, with those commands, and a phase targets `../<Repo>`
+  ([run-loop.md](run-loop.md) § The plan is the queue).
 
 See `kc`'s own `project-manifest.md` for the manifest schema.
 

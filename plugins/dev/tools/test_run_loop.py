@@ -1820,11 +1820,214 @@ def test_a_ledger_line_the_slice_review_cannot_diff_is_a_row_and_in_no_file():
         assert (f"- P1: ledger.md names more than one commit for "
                 f"/work/scratch/B on one line ({SHA_B}, {SHA_B2}) — the "
                 "driver cannot tell which is the phase's") in prompt
-        assert "A row naming a `Review:` line the driver could not diff is " \
-            "yours to settle" in prompt
+        assert "A row naming a commit of a phase's, or a `Review:` line, the " \
+            "driver could not diff is yours to settle" in prompt
         log = (slice_dir / "log.txt").read_text()
         assert ("slice review: P1 ledger ledger.md names more than one commit "
                 "for /work/scratch/B on one line") in log
+
+
+# -- a phase's commits outside its Target, by its writer's word (AIWF-342) -----
+
+def commits_there(repo, *files, on=None):
+    """A commit in `repo` that changes `files`, each to a line of its own, on
+    the branch `on` or the one checked out; its sha."""
+    if on:
+        sh(repo, "checkout", "-q", "-B", on)
+    for name in files:
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"{name} now\n")
+        sh(repo, "add", name)
+    sh(repo, "commit", "-qm", f"changes {', '.join(files)}")
+    return sh(repo, "rev-parse", "HEAD")
+
+
+def outside_run(tmp, made, body="", tail=TAIL, outcome="done"):
+    """A phase on the code repo whose writer commits there and, by `made`, given
+    the specs repo and the code repo, elsewhere: what `made` answers is its
+    verdict's `commits`. The review and the docs run after it, over real git."""
+    slice_dir, repo = make_slice(
+        tmp, phases=[("1", "Backend", PROJECT, False, body)],
+        config=rc(push=False))
+    specs = (Path(tmp) / "specs").resolve()
+    shutil.rmtree(specs / ".git")
+    (specs / "golden").mkdir()
+    for name in ("card.md", "private.md"):
+        (specs / "golden" / name).write_text(f"{name} before\n")
+    for where in (specs, repo):
+        sh(where, "init", "-q", "-b", "main")
+        sh(where, "add", "-A")
+        sh(where, "commit", "-qm", "init")
+    verdict = {"outcome": outcome, "summary": "built"}
+
+    def works(loop):
+        commits_there(repo, "src/work.py")
+        verdict["commits"] = made(specs, repo)
+    r = RealGitLoop(slice_dir, [
+        ("code-writer", verdict, works),
+        *([V["review_signoff"], *tail] if outcome == "done" else [])],
+        repo_root=repo)
+    return slice_dir, specs, r, run_to_exit(r)
+
+
+def named(repo, sha):
+    return {"repo": str(repo), "sha": sha}
+
+
+def test_a_phases_commit_outside_its_target_is_in_the_reviews_and_the_docs_files():
+    """RecipeImportServer slice 004's P3 targeted the backend and moved a golden
+    card in the spec repo, which can turn the suite green by itself: no file
+    held it and no row said so. A commit on the phase's own branch is in its
+    range, and one of the slice's folder alone in no file, as before."""
+    seen = {}
+
+    def made(specs, repo):
+        seen["card"] = commits_there(specs, "golden/card.md")
+        note = commits_there(specs, "slices/074_test_slice/notes.md")
+        return [named(specs, seen["card"][:12]), named(specs, note),
+                named(repo, sh(repo, "rev-parse", "HEAD"))]
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        slice_dir, specs, r, code = outside_run(tmp, made)
+        assert code == 0 and not r.script
+        kept = load_state(slice_dir)["phases"]["1"]["outside_commits"]
+        assert kept[0] == named(specs, seen["card"]) and len(kept) == 2
+        for role, folder in (("code-reviewer", "review/diff_r1"),
+                             ("doc-writer", "doc_phase")):
+            files = sorted(f.name for f in (slice_dir / folder).glob("*.diff"))
+            assert files == ["repo.diff", "specs.diff"], role
+            text = (slice_dir / folder / "specs.diff").read_text()
+            assert text.startswith(
+                f"{specs} — P1, a commit outside its Target: git diff "), role
+            assert f"..{seen['card'][:12]}\n" in text
+            assert "+golden/card.md now" in text and "notes.md" not in text
+            assert text.count("git diff ") == 1
+            [prompt] = [p for who, p in r.prompts if who == role]
+            assert f"- {specs}: {slice_dir / folder / 'specs.diff'} (P1" \
+                in prompt
+            assert "changes nothing but paths" not in prompt
+        [review] = reviews_of(r)
+        assert f"the driver ran no suite in {specs}" in flat(review)
+
+
+def test_a_phases_commit_the_driver_cannot_diff_has_a_row_that_says_so():
+    def made(specs, _):
+        commits_there(specs, "golden/card.md", on="side")
+        sh(specs, "checkout", "-q", "main")
+        commits_there(specs, "api.md")
+        sh(specs, "merge", "-q", "--no-edit", "side")
+        return [named(specs, "f" * 40),
+                named(specs, sh(specs, "rev-list", "--max-parents=0", "HEAD")),
+                named(specs, sh(specs, "rev-parse", "HEAD")),
+                named(specs.parent / "gone", "a" * 40), "the golden card"]
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        slice_dir, specs, r, code = outside_run(tmp, made)
+        assert code == 0 and not r.script
+        for role in ("code-reviewer", "doc-writer"):
+            [prompt] = [flat(p) for who, p in r.prompts if who == role]
+            for what in (f"{specs} {'f' * 40} — no such commit there",
+                         "— a root commit, with no parent",
+                         "— a merge commit, whose diff",
+                         f"{'a' * 40} — not a git checkout",
+                         '"the golden card" — unreadable'):
+                assert what in prompt, (role, what)
+            assert prompt.count(
+                "- P1, a commit its writer reported outside its Target: ") == 5
+            assert "changed nothing in" not in prompt
+        assert not (slice_dir / "review" / "diff_r1" / "specs.diff").exists()
+    # and a report that is no list at all
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        _, _, r, code = outside_run(tmp, lambda *_: "one in the specs")
+        assert code == 0
+        assert '"one in the specs" — unreadable' in flat(reviews_of(r)[0])
+
+
+def test_a_commit_outside_a_target_holds_back_what_is_never_to_be_printed():
+    """By a `Review:` line or the writer's word, in the review as in the docs;
+    where nothing else is in it, a row says so."""
+    for ledgered in (False, True):
+        def made(specs, _, ledgered=ledgered):
+            both = [commits_there(specs, "golden/card.md", "golden/private.md"),
+                    ""]
+            (specs / "golden" / "private.md").write_text("once more\n")
+            sh(specs, "commit", "-qam", "private")
+            both[1] = sh(specs, "rev-parse", "HEAD")
+            if not ledgered:
+                return [named(specs, sha) for sha in both]
+            path = specs / "slices" / "074_test_slice" / "ledger.md"
+            path.write_text(ledger(*(("it", str(specs), sha)
+                                     for sha in both)))
+            sh(specs, "add", "-A")
+            sh(specs, "commit", "-qm", "the ledger")
+            return []
+        with tempfile.TemporaryDirectory() as tmp, plain_git():
+            slice_dir, specs, r, code = outside_run(
+                tmp, made, "Never print: golden/private.md\n"
+                + ("Review: ledger.md\n" if ledgered else ""))
+            assert code == 0 and not r.script
+            for role, folder in (("code-reviewer", "review/diff_r1"),
+                                 ("doc-writer", "doc_phase")):
+                text = (slice_dir / folder / "specs.diff").read_text()
+                assert "+golden/card.md now" in text, (role, ledgered)
+                assert "private" not in text, (role, ledgered)
+                [prompt] = [flat(p) for who, p in r.prompts if who == role]
+                assert "`golden/private.md`" in prompt
+                assert "changes nothing but paths that plan.md marks never to " \
+                    "print, so no file above has it" in prompt
+
+
+def test_the_paths_a_repos_own_phase_never_prints_are_out_of_anothers_commit():
+    """P1 landed in Deploy and names a path of it; P2, on the code repo, made a
+    commit there too."""
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        slice_dir, repo = make_slice(tmp, phases=[
+            ("1", "Chart", "../Deploy", True, "Never print: keys.txt\n"),
+            ("2", "Backend", PROJECT, True)])
+        deploy = make_sibling(tmp, name="Deploy")
+        specs = (Path(tmp) / "specs").resolve()
+        for where in (specs, deploy):
+            shutil.rmtree(where / ".git", ignore_errors=True)
+        for where in (specs, deploy, repo):
+            sh(where, "init", "-q", "-b", "main")
+            sh(where, "add", "-A")
+            sh(where, "commit", "-qm", "init", "--allow-empty")
+        start = sh(deploy, "rev-parse", "HEAD")
+        landed = commits_there(deploy, "chart.yaml", "keys.txt")
+        (deploy / "keys.txt").write_text("another\n")
+        (deploy / "chart.yaml").write_text("the backend's\n")
+        sh(deploy, "commit", "-qam", "for the backend")
+        r = RealGitLoop(slice_dir, [], repo_root=repo)
+        r.state = {"bases": {str(repo): "main", str(deploy): "main"},
+                   "phases": {
+            "1": {"status": "merged", "target": "../Deploy", "landed": {
+                "root": str(deploy), "base": start, "head": landed}},
+            "2": {"status": "merged", "target": PROJECT, "outside_commits": [
+                named(deploy, sh(deploy, "rev-parse", "HEAD"))]}}}
+        _, held_out, _, clones = r._write_review_diffs(1, ["2"])
+        text = (slice_dir / "review" / "diff_r1" / "Deploy.diff").read_text()
+        assert "+the backend's" in text and "another" not in text
+        assert "`keys.txt`" in held_out
+        assert clones == [], "Deploy has a manifest, so it is swept"
+
+
+def test_a_commit_outside_the_target_outlives_the_round_that_made_it():
+    """A writer that asks, or whose round comes to nothing more, has made it all
+    the same; and a phase that made one landed something."""
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        slice_dir, specs, r, code = outside_run(
+            tmp, lambda specs, _: [named(specs, commits_there(
+                specs, "golden/card.md"))], outcome="question")
+        assert code == 4
+        ps = load_state(slice_dir)["phases"]["1"]
+        assert ps["outside_commits"] == [
+            named(specs, sh(specs, "log", "-1", "--format=%H", "--",
+                            "golden/card.md"))]
+        ps["landed"] = {"root": str(r.repo_root), "base": "HEAD",
+                        "head": "HEAD"}
+        r.state["phases"]["1"] = ps
+        assert not r._landed_empty("1") and r._ledger_gained("1", ps)
+        del ps["outside_commits"]
+        assert r._landed_empty("1") and not r._ledger_gained("1", ps)
 
 
 def test_a_snapshot_less_phase_state_counts_every_pair():
@@ -4507,6 +4710,80 @@ def test_a_fixers_blocked_bails_blocked_with_its_summary():
         assert "gate_fix_open" not in load_state(slice_dir)["phases"]["1"]
 
 
+PORT_CLASH = ("test-fixer", {"outcome": "blocked",
+                             "summary": "port 5432 is taken by the harness"})
+
+
+def blocked_event(slice_dir):
+    """The one event of a test-fixer blocked on a red that passed, and where
+    the table sends it."""
+    entry, route = the_one_entry(slice_dir)
+    assert entry["kind"] == "event"
+    assert "port 5432 is taken by the harness" in flat("\n".join(entry["body"]))
+    return entry, route
+
+
+def test_a_fixer_blocked_on_a_gates_red_that_passed_its_re_gate_stops_nothing():
+    """PilotApp slice 080's P10 stopped for an hour on a port clash in the test
+    harness, its re-gate green (AIWF-335)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r = ScriptedLoop(slice_dir, [V["exec_done"], PORT_CLASH,
+                                     V["review_signoff"], *TAIL],
+                         repo_root=repo, gates=[False], regates=[True],
+                         base_gates=[True])
+        assert run_to_exit(r) == 0 and not r.script
+        # the measurement's re-gate is the phase's green: none runs after it
+        assert r.gate_calls == [("1", False), ("1", True)]
+        ps = load_state(slice_dir)["phases"]["1"]
+        assert ps["status"] == "merged" and ps["executor_rounds"] == 1
+        assert ps["gate_green_commit"] == r.fake_git.head
+        assert "gate_fix_open" not in ps
+        [m] = ps["measurements"]
+        assert (m["older"], m["passed"], m["fixer"]["as"]) \
+            == (False, True, "blocked")
+        entry, route = blocked_event(slice_dir)
+        assert entry["headline"] == (
+            f"The test-fixer was blocked on {repo.name}/{PROJECT}'s red in "
+            "P1's gate, which then passed, and the run went on")
+        # the wrap-up looks whether what blocked it has its card
+        assert route == "wrap-up:look"
+        shown = entries_in_full(slice_dir)
+        for log in ("gate_r1.log", "gate_r2.log"):
+            assert str(slice_dir / "phases" / "P1" / log) in shown
+
+
+def test_a_gates_red_that_passed_alone_has_its_gate_once_more_for_a_blocked_fixer():
+    """The failing tests alone are no green of the gate. Red again there, or
+    on the tree alone, the fixer's `blocked` stops the run."""
+    whole = ["gate", "tree", "base", "gate"]
+    for gate, tree, ran, code in (
+            ([(1, [T_RACE])], (), whole, 0),
+            ([(1, [T_RACE]), (1, [T_RACE])], (), whole, 3),
+            ([(1, [T_RACE])], [(1, [T_RACE])], whole[:3], 3)):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, r, ended = listing_run(
+                tmp, [V["exec_done"], PORT_CLASH,
+                      *([V["review_signoff"], *TAIL] if code == 0 else [])],
+                suites=one_suite(gate, tree=tree))
+            assert (ended, r.script) == (code, []), ran
+            assert [run[1] for run in r.test_runs] == ran
+            ps = load_state(slice_dir)["phases"]["1"]
+            assert "gate_fix_open" not in ps
+            if code == 0:
+                assert ps["gate_green_commit"] == r.fake_git.head
+                assert ps["gate_green_log"].endswith("gate_r2.log")
+                assert T_RACE in blocked_event(slice_dir)[0]["headline"] \
+                    + "\n".join(blocked_event(slice_dir)[0]["body"])
+                continue
+            bail = json.loads((slice_dir / "bailout.json").read_text())
+            assert (bail["reason"], bail["phase"]) == ("blocked", "1")
+            assert bail["details"].startswith(PORT_CLASH[1]["summary"])
+            assert ("gate_r2.log" in bail["details"]) == (ran == whole)
+            assert not json.loads((slice_dir / "close-out.json").read_text())[
+                "entries"]
+
+
 def test_a_red_older_than_the_phase_skips_the_fixer_and_asks_for_a_card():
     """Green on the re-gate and red on the merge base: the red was there
     before the phase. No fixer, no writer round; the re-gate's green is the
@@ -5540,7 +5817,8 @@ def test_a_project_that_reads_neither_variable_is_measured_as_before():
             "round": 1, "red": [cmd], "reruns": {},
             "full_runs": {cmd: "the gate's run left no DEV_FAILED_TESTS list"},
             "regate": {cmd: "red"}, "base": {cmd: "green"},
-            "base_sha": "base123", "copied": [], "older": False,
+            "passed": False, "base_sha": "base123", "copied": [],
+            "older": False,
             "logs": {"gate": str(outputs / "gate_r1.log"),
                      "regate": str(outputs / "gate_r2.log"),
                      "base": str(outputs / "measure_r1_base.log")},

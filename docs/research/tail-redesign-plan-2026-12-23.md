@@ -109,6 +109,8 @@ The loop-tail gate sweep, with these changes.
 - **Until green, it runs again after each fix of a red**, as today.
 - **The review waits for green** (§9, R4). A red goes the way of §2.2.1 first. A run in which
   nothing ran is unverified, and the review is told so, as today.
+- **A component whose files another repo holds goes by that repo's commits** (AIWF-337): its greens, the
+  run made for origin's commits there, and its red's phase. Such a component is no Target.
 
 #### 2.2.1 A red full run, without the consult
 
@@ -120,6 +122,7 @@ The completion consult is retired (§9, R8). Each kind of red row has a rule of 
 | A `test` row that passed on the rerun | The test-fixer's flake round, directly. Today the consult's `flake` answer starts it |
 | A `lint` or a `build` row | A **red phase** on that row's component |
 | A red in a shared repo | A red phase: a fixer's commit cannot be taken back there |
+| A red of a component whose files another repo holds | A red phase on that repo: the row's repo has none of its files |
 | A timeout, a container's death, a service out of memory | The bail it is today |
 
 - **The fixer's verdict names where the fault is.** It gains a `target`, the Target the fix
@@ -132,7 +135,18 @@ The completion consult is retired (§9, R8). Each kind of red row has a rule of 
   row accepted on that commit, as the flake round does today.
 - **`blocked`:** the bail it is today, with the one exception the operator ruled on AIWF-335: a
   fixer that answers `blocked` on a red its re-gate passed, because the cause lies outside what
-  the slice may change, is an event in the report and the run goes on (W6b).
+  the slice may change, is an event in the report and the run goes on. It holds wherever the driver
+  sends a red to a fixer, by whether the suite passed on the same tree:
+
+  | Where | What is the pass | What goes on |
+  |---|---|---|
+  | a phase's gate | the measurement's second run of the gate. Where the failing tests ran alone and none was red again, the gate runs once more for it | the phase, on that green |
+  | the full test run | the row's rerun | the red, by its placement: noted, or a red phase |
+  | Delivery's gate | the measurement's second run, or one more run of the gate where nothing has run it again, a suite that ran whole among them | the gate, on that green. A suite that had its red phase is the operator's question still |
+  | the fixes pass's gate | its second run of every red, before any fixer. So no red that passed reaches one | nothing: a `blocked` there stops the pass |
+  | a red build, a run's or the pass's | none: the build deployed nothing | nothing. Where its tests pass here the question has the fixer's words (`delivery_red`), and else the run bails |
+
+  A red that came back in any second look stops the run as before.
 
 **A red phase** is a phase the driver appends by its own rule, as it appends a split phase:
 its own record in `state.json` first (`red_phases`), then the section at the end of the plan,
@@ -153,7 +167,7 @@ A red build in Delivery (§2.6) goes by the same table, with a round count of it
 
 ### 2.3 Slice review
 
-Unchanged, but for four things.
+Unchanged, but for five things.
 
 - **It starts on a green full run**, never on a `complete` over a red.
 - **Round 2 and later start on the fix phases' own gates.** `_slice_review` no longer sweeps
@@ -161,6 +175,9 @@ Unchanged, but for four things.
 - **It takes two of the consult's checks**, in `code-reviewer.md`, since it already reads the
   plan and every done-record: a done-record that admits a leftover, and a phase that depends on
   something no phase produced. Each is a finding like any other.
+- **It is handed every commit a phase made**, whatever the phase's Target (AIWF-342): those its writer's
+  verdict reports beside those its `Review:` file names. One the driver cannot diff, or whose every change
+  is never to be printed, has a row that says so. The doc phase's files hold the same.
 - **A `critical` can be taken out of the history.** What a commit must not carry, a secret or what
   the rule for a public repository forbids, no fix phase settles. The stop offers `Take it out`: the
   run-slice session takes it out of the commit that has it, none of them on origin, and the plan's
@@ -266,10 +283,11 @@ The driver's own step, with no session, in a module of its own. One round:
 
 1. **The hold** of §2.4.
 2. **The gate.** Lint, build and test in every repo of the run that carries a kc manifest, on the
-   base as it will be pushed. The test runs as today's doc gate runs it: a selection over what
-   changed since the suite's last full green where the repo turns that on (`[doc_gate] selection`,
-   0.10.168), else the components changed since their last green, whole. A green an earlier gate
-   recorded on the same tree is taken.
+   base as it will be pushed, and of another repo the components whose files one of the round's
+   holds. The test runs as today's doc gate runs it: a selection over what changed since the suite's
+   last full green where the repo turns that on (`[doc_gate] selection`, 0.10.168), else the
+   components changed since their last green, whole. A green an earlier gate recorded on the same
+   tree is taken.
    - A red the full run noted, on no test that was green then, has its entry and holds nothing up.
    - A red `test` that ran over a selection is measured, as `_measure_doc_red` does, against the tree
      the selection was taken from: the suite's last full green, which is the full run's or a later
@@ -424,7 +442,8 @@ cured is not among them. The driver looks at a failed one again behind whatever 
 the entry where it came through, and tells the next session so.
 
 The fixes pass keeps its writer and its branches. Its own gate and push are replaced by a
-Delivery round with no Acceptance after it, over the repos the pass has commits in and no other.
+Delivery round with no Acceptance after it, over the repos the pass has commits in and no other, but for
+the components another repo lists over the files of one of these, which its gate runs.
 
 **The run is over, so two things are missing**: a phase for a red to go to, and a session that looks at
 the stage. Two rules take their place.
@@ -2903,7 +2922,7 @@ parallel to other work? I think that would gain more."
     hand. No way past a check is new. Such a push is followed, in the run as in the fixes pass, since the fix
     of blocking 2 of the review of W4's fixes.
   - A commit before the slice whose table does not read stops the run (`protocol_failure`).
-- [ ] **W6b. The Fieldnotes round's run-loop cards, on the new tail.** Cards the operator ruled
+- [x] **W6b. The Fieldnotes round's run-loop cards, on the new tail.** Cards the operator ruled
   on 2026-12-22, asked out of the Fieldnotes round of that day because they change code this
   project rewrites. The move is the operator's to rule, in that round's item 10; a card the
   ruling leaves with the round is not built here. Each card is read in full, comments included,
@@ -2919,6 +2938,52 @@ parallel to other work? I think that would gain more."
     `Creates:` and that already resolves to another repository, and a phase may declare more than
     one `Creates:`. Nothing in this project rewrites that code, and Pilot recommends it stays
     with the round.
+
+  `main` had nothing the branch lacked. AIWF-332 is there since the merge before; the refusal of AIWF-337
+  stands behind its check in `_resolve_target`, in the one place that makes a component a Target
+  (`_component_target`).
+
+  **What became of the lines left to it.** Each rule has a test that was red before it.
+  - *For the later items* of the review of W2, `blocked` on a red that passed: the event is entered, by
+    `red_run.report_blocked`, once a red. The phase gate goes on too, which was the case the card was ruled
+    on, and Delivery's gate. §2.2.1 has the table of what holds where.
+  - *For the later items* of the review of W4, a run for origin's commits in the sibling alone: it runs
+    the component by itself (`RunLoop._run_in`). The same held in four places more, and is closed in each.
+    A sibling with no manifest was on no record at all, so origin's commits there, and a fix made there by
+    hand, had nothing run again. A round of Delivery of some repos alone, and the fixes pass, left the
+    component out where the repo that lists it was not among theirs. A selection by the paths of the
+    listing repo was made for it, which says nothing of the other's. And a red of it went to a test-fixer
+    in the wrong repo, or to a phase the refusal would now stop.
+  - *Left by W3*, an amended entry (AIWF-323): not here. W3 built it.
+
+  **What of AIWF-342 was met.** One reader served both writers, so a ledger's commit was in both,
+  and one of its lines the driver could not diff had its row. Missing were every commit that no
+  ledger names, which is the card's case, and the `Never print:` paths of the review's ledger
+  sections. The commits come from the writer's verdict (`commits`), as every other role's do since
+  AIWF-285: other sessions commit in the spec repo, so no range there is the phase's. What a writer
+  leaves out is still seen in its done-record alone, and the reviewer is told to look.
+
+  **What a project has to change.** Of the operator's 134 repositories one has such a component,
+  RecipeImportServer's `client`. The refusal and the warning reach it with the release. Before its next
+  slice the component goes out of its `.kubecoder/project.yaml`, and a phase on the app targets
+  `../RecipeImportClient`. That repo has a manifest of its own, with the same `build` and `test`, so nothing
+  is added there, and a slice that touches the app has them in its full test run. Naming the component still
+  are its `docs/slice-test-plan.md` and `docs/change-discipline.md`, twice each, a comment in its
+  `.aiworkflowrc` and in `.kubecoder/config.yaml`, and the README of its spec repo. What it gives up is
+  `kc project test` at its root covering the app too. No open slice of it names the component as a Target.
+
+  **Left by W6b**, each for the item that owns it.
+  - **W7**: new in the state are a phase's `outside_commits`, a measurement's `passed` and its log
+    `passes`, a row's `held`, a green's `manifest`, and on a row of Delivery's gate `second` and `passed`. A
+    phase gate behind a `blocked` fixer can have one more run, a `gate` row like any other.
+    `gate_sweep.commits` can name a repo that has no row of its own. The labeller reads none of them.
+  - **W8**: `held_elsewhere.py` is not in this repo's `CLAUDE.md` either. `run-loop.md` has a paragraph on
+    it under § The plan is the queue, one on a `blocked` fixer under § The per-phase round, and what differs
+    in Delivery and in the fixes pass there.
+  - **E2**: a phase gate's test-fixer that answers `blocked` on a red that passes again, a port taken by
+    hand while the gate runs; and a phase that commits in the spec repo beside its Target, read in the
+    review's file. Pebble has no component over another repo's files, its one component running at its root.
+    One put in its manifest for a slice shows preflight's warning and the refusal at planning.
 - [ ] **W7. The tail's mark, the names and the tools.** §3, §6. `tail: 2` and the refusal of an
   old state; the seeded steps and the kinds; `pilot_progress.py`, `debrief.py`, `seed_timings.py`,
   the labeller with its version, the close-out's owed readers and run header, preflight's report.
@@ -3647,6 +3712,19 @@ Each item appends a line here for what it changed, in the changelog's own voice.
   out with the others, a fix committed in the spec repo before a stop is counted, its session is told of the
   redactor and the paths never to print, and what a person did on a fixes branch over a stop is put aside. An
   entry that the pass itself writes for the operator is named at its end, for the continuation to put.
+- **W6b.** A test-fixer that answers `blocked` on a red which passes on the same tree no longer
+  stops the run (AIWF-335): at a phase's gate and at the gate before the push the driver goes on
+  over it, with an event in the close-out report, and has the gate run once more where only the
+  failing tests had passed. A component whose `cwd` lies outside the repo that lists it is no
+  `Target:` any more (AIWF-337): the dry run says to give the sibling a manifest and target it as
+  `../<Repo>`, preflight warns, and `/dev:onboard` puts none there. Until a project has moved it,
+  its suites run and its greens stand with the commits of the repo that holds its files
+  (`held_elsewhere.py`), in the full test run, before the push and in the fixes pass, and its red is
+  a phase there. The slice review and the doc phase are handed every commit a phase made outside its
+  Target (AIWF-342), by the writer's verdict (`commits`) beside a `Review:` file, with the `Never
+  print:` paths held out; one the driver cannot diff has a row that says so. **To change in a project** that has such
+  a component, as RecipeImportServer has: take it out of the manifest, give the other repo one that has its
+  commands where it has none, and target `../<Repo>`.
 - **The hole in the scan.** A slice cannot take a check off its own pushes any more. The driver runs the
   `before` and `others` checks that `.aiworkflowrc` named on the commit before the slice, beside those it
   names now, since an edit of the file in the working tree could have dropped one before the driver's next
