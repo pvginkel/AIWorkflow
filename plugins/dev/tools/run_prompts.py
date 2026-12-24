@@ -756,11 +756,38 @@ request, and the operator is asked about the build, which deployed nothing."""
 FIXER_BUILD_AFTER = ("The driver gates\nyour commit, pushes it and follows "
                      "its build, so do not run a suite whole yourself")
 
+# In a red of the fixes pass's gate, and of the build of what it pushed
+# (fixes_delivery.py): the run is over, so no phase takes what the round leaves.
+FIXER_FIXES_OPENING = """\
+The close-out of slice {slice_name} is answered, and its fixes pass has made
+what the operator ruled `fix now`. The driver's gate on those fixes, right
+before their push, is red on one suite, and you take it first."""
+FIXER_FIXES_UNSETTLED = """\
+A red you leave unsettled leaves the fixes out, every one that is not pushed
+yet: each comes back to the operator as a card, with your summary."""
+FIXER_MINE_LEFT_OUT = ("The fixes are left out over it, and the\n  operator "
+                       "reads your summary on the card.")
+FIXER_FIXES_BUILD_OPENING = """\
+The driver pushed the fixes pass of slice {slice_name}, what the operator ruled
+`fix now` once its close-out was answered, and the build of {repo} that push
+started, of `{commit}`, is red. You take it first."""
+FIXER_FIXES_BUILD_UNSETTLED = """\
+A red you leave unsettled, wherever you place it, is the operator's: they are
+asked how the fixes go on, with your summary and your rates in front of them."""
+
+# `{work}`'s line for the pass's own commits, beside the slice's phases'.
+FIXES_WORK_LINE = """\
+- the fixes pass, each commit with the id of the entry it was ruled for in its
+  subject: git diff {base}..{head}. What each asks for is in
+  `python3 {tool} show {slice_dir} <id>`, and a behaviour one changes is
+  changed on purpose."""
+
 # SWEEP_FIXER_PROMPT's `{before}`: the commit the base branch stood at before
 # the slice's first phase landed in the row's repo (`_slice_starts`), or,
 # with no landing on record there, how to find it.
 BEFORE_KNOWN = ("`{sha}`, where {base_branch} stood before this "
                 "slice's first phase merged there")
+BEFORE_FIXES = "`{sha}`, the commit of {base_branch} that the fixes stand on"
 BEFORE_UNKNOWN = ("the commit {base_branch} stood at before this "
                   "slice's first phase merged there, which no landing "
                   "on record names: find it in `git log`")
@@ -1329,18 +1356,33 @@ Deterministic facts from the driver:
   each, and what you check a fix with there. A repository that is not in
   this list is not yours to change:
 {repo_rows}
-- The spec repo is {spec_root}. A fix there — a decision record, a page —
+{diff_block}- The spec repo is {spec_root}. A fix there — a decision record, a page —
   and the report's store go on the branch that is checked out, staged by
   name: other sessions share that tree.
-{hold_block}- The plan is {plan_path}; the slice folder is {slice_dir}.
+{made_block}{hold_block}- The plan is {plan_path}; the slice folder is {slice_dir}.
 - Strike nothing, and never push — any repo, any branch. After your
-  hand-back the driver gates what you committed once over the stack, then
-  lands it and records each fix with its commit as the upstream holds it,
-  or lands none of it and asks a card for every entry.
+  hand-back the driver gates what you committed once over the stack,
+  pushes it, follows its build and records each fix with its commit as the
+  upstream holds it, or leaves it out and asks a card for every entry.
 
 Write your verdict to {verdict_path}: `fixed`, the entries you committed a
 fix for, and `cards`, those you took back.
 """
+
+# FIXES_PROMPT's `{made_block}`: what a session of the pass that a stop ended
+# had committed in a repo other sessions share, where nothing takes it back.
+# `{rows}` is a commit each.
+FIXES_MADE_BLOCK = """\
+- A session of this pass that a stop ended had committed these already, in a
+  tree other sessions share, so they stand. Read each: where its fix is whole,
+  its entry is done, and you list it as `fixed`; what it lacks you add.
+{rows}
+"""
+
+# A shared code repo's row in FIXES_PROMPT's `{repo_rows}`.
+FIXES_SHARED_ROW = ("  - {root} — {base}, the branch that is checked out there, "
+                    "staged by name: other sessions share that tree — check: "
+                    "{check}")
 
 # The test-phase dispatch's prd line: fixed, unless plan.md's `## Driver
 # rulings` authorize prd for named targets.

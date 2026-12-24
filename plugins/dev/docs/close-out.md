@@ -608,8 +608,9 @@ there is one), which closes the entry, and closes the report.
   to them in a new document (below), and their answer there is marked (`--word
   asks/<n>-<slug>.md#<block>`, refused unless the block's `by` is a person's handle). Then
   `run_loop.py fixes` ([run-loop.md](run-loop.md) § The fixes
-  pass): the wrap-up makes every marked entry on branches of its own, the driver gates them
-  once over the stack, lands and pushes them, and records each. A fix that landed is ruled
+  pass): the wrap-up makes every marked entry on branches of its own, and the driver delivers them as
+  it delivered the slice, and records each. It can stop on a question of its own
+  (`/dev:run-slice` § A stop of the fixes pass). A fix that landed is ruled
   carried out, with its commit as the upstream holds it. One that did not is a card request,
   its section restated as the card and its proposal the line Agree files it on; file it as a
   `card` ruling is, with no second document, and record it. The pass runs before any card is

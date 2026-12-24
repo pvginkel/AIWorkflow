@@ -540,7 +540,7 @@ review, not a cost. Then:
   docs test, is not run again after a change to them alone.
 
   **At the tail, a gate runs only the components that changed** (AIWF-313): the gate on a
-  wrap-up's commits, on the fixes pass's and Delivery's, in the primary repo or a sibling. There
+  wrap-up's commits and Delivery's, in the primary repo or a sibling. There
   every verb, `lint` and `build` too, takes a component's green across any change that touches
   none of its files, mapped as a phase gate maps its diff. A change of text alone (Markdown,
   Python comments and formatting) still counts for no `test`. A component's own green says
@@ -1531,9 +1531,9 @@ registers the report with Pilot
 ## The doc gate
 
 The doc gate is the gate on what the run writes after its full test run: the wrap-up's commits in the
-primary repo, on their branch; the fixes pass's there, on theirs; and before the push, each repo of
-the run on its base, with everything committed since that run, the docs among it (*Delivery*,
-above). It is `kc project lint` +
+primary repo, on their branch; and before the push, each repo of the run on its base, with everything
+committed since that run, the docs among it (*Delivery*, above), or each repo of the fixes pass
+(§ The fixes pass). It is `kc project lint` +
 `build` + `test`, a command per component, over the components changed since their last green (§ The
 per-phase round, *At the tail, a gate runs only the components that changed*), fail-fast. A command
 that ran nothing is not red, and what a ruling covers is left out for its component alone. A repo the
@@ -1543,8 +1543,8 @@ are counted over every repo, `delivery_gate_r<N>.log`.
 A project can have it run a selection of its tests (`[doc_gate] selection` in
 `.aiworkflowrc`, off by default, AIWF-345, [project-contract.md](project-contract.md) § A selection
 at the doc gate). The switch is read from the gated repo's own tree as the gate starts, and is apart
-from the phase gates'. The sweep and a wrap-up's or the fixes pass's gate in
-another repo than the primary keep the full suites.
+from the phase gates'. The sweep and a wrap-up's gate in another repo than the primary keep the full
+suites.
 
 - **What runs over a selection** is each `kc project test` the gate would have run whole. Which
   components it runs, its `lint` and its `build` do not change. A component none of whose files
@@ -1553,7 +1553,7 @@ another repo than the primary keep the full suites.
   the tree of that suite's last full green, and an empty `DEV_NAMED_TESTS`. That green counts from
   the run's last sweep on, as every green does at the tail. The files are
   `doc_gate_r<N>_<component>_changed-files.txt` and `doc_gate_r<N>_named-tests.txt`
-  (`fixes_doc_gate_…` in the fixes pass, `delivery_gate_…` before the push).
+  (`delivery_gate_…` before the push, the fixes pass's too).
 - **A suite with no such green runs whole**, one the last sweep left red above all. Its green is a
   full one, recorded as ever, and the next selection starts from it. In a run with no sweep every
   suite runs whole.
@@ -1586,19 +1586,20 @@ project's CI shows it.
 
 ## The fixes pass
 
-`run_loop.py fixes <slice> [--detach] [--spec-push]` is the run's continuation's: it runs once
-the close-out is answered and the continuation has marked the rulings that are a `fix now`
-([close-out.md](close-out.md) § The continuation). It works on a slice folder wherever it
-stands, `slices/completed/` included. It refuses with exit 2 a run that is not over, a slice
-another driver holds and a slice with no state or no store, and with exit 3 a spec repo off its
-base, a stale plugin or a `kc project list` that fails. It takes `run.lock` as `run` does and
-records its exit as the pass's (`exit.pass`), so `wait`, `status` and `stop` work on it, and the
-same command takes up a pass a halt or an interrupt stopped. It exits 0 whatever became of the
-fixes, and 3 where it cannot set up a repo it works in, with every fix untried. What became of
-them is `state.json`'s `fixes` ([runner-state.md](runner-state.md)), and `wait`'s end lines say
-it an entry a line: `landed: B3 <sha>`, `carded: T4 — <reason>`, or `fixes: nothing was ruled
-fix now`. At the exit 3 they give the bail's `reason:` and `bailout:`, and the pass's own
-command as `next:`.
+`run_loop.py fixes <slice> [--detach] [--spec-push] [--go-on|--leave-out "<words>"]` is the run's
+continuation's: it runs once the close-out is answered and the continuation has marked the rulings that
+are a `fix now` ([close-out.md](close-out.md) § The continuation). It works on a slice folder wherever it
+stands, `slices/completed/` included. It refuses with exit 2 a run that is not over, a slice another
+driver holds, a slice with no state or no store and an answer to a stop it does not stand at, and with
+exit 3 a spec repo off its base, a stale plugin or a `kc project list` that fails. It takes `run.lock` as
+`run` does and records its exit as the pass's (`exit.pass`), so `wait`, `status` and `stop` work on it,
+and the same command takes up a pass that stopped. It exits 0 whatever became of the fixes, 3 where it cannot set up a repo it works in, with every fix untried, or at an error in its
+delivery, and 4 on a question of its delivery's (*Where it stops*, below). What became of the fixes is
+`state.json`'s `fixes` ([runner-state.md](runner-state.md)), and `wait`'s end lines say it an entry a
+line: `landed: B3 <sha>`, `carded: T4 — <reason>`, or `fixes: nothing was ruled fix now`; and
+`asks: E9 — <headline>` for an entry the pass wrote that is the operator's, since the document they
+answered cannot bring it to them. At the exits 3 and 4 they are a run's lines for a stop, with the
+pass's own command as `next:`.
 
 - **Nothing marked, nothing done.** Where `close_out.py worklist --fixes` names nothing, the pass
   ends at once, with no dispatch: the `fixes` step its launcher listed `pending` is done unrun,
@@ -1620,34 +1621,70 @@ command as `next:`.
   `phase/<NNN>-fixes`, cut from its base; where the project pushes, the base is fast-forwarded to
   its origin first, since the continuation may come days after the run. A repo that holds
   uncommitted work, or stands on a branch other than its base (another run's), is a soft failure
-  before anything is dispatched.
+  before anything is dispatched. A shared repo is never branched: the session commits a fix there on
+  the branch that is checked out, as every session does, and the driver knows it by the entry's id.
 - **The landing a left-out wrap-up asked for** is the driver's: the commits its event's
   `left_out` names are cherry-picked onto the fixes branch, in order. A commit that is gone or
   does not pick cleanly takes that entry's picks back, and the entry is carded.
 - **The dispatch.** One `dev:wrap-up` session takes every other entry
   ([wrap-up.md](../agents/wrap-up.md) § The fixes pass). Its commits go on the fixes branches,
   and in the spec repo on the branch checked out there. It strikes nothing, and a fix it takes
-  back it restates as a card request. When the session has ended, the trees are settled as after
-  the first wrap-up's, a shared repo left alone as there.
-- **The gate, once over the stack**, on the branches as the first wrap-up's: each other repo with a commit on its
-  branch gets its lint, its build and its tests run, and the primary repo the doc gate, both over
-  the components that changed, the doc gate over a selection where the project has it select. Each is run once
-  more on the same tree on a red or a timeout, and never on the base without the fixes. A fix in
-  the spec repo has no gate.
-- **The landing.** Each branch is fast-forwarded into its base and pushed under the run's
-  grants, holds and devlock; a moved origin is taken by a rebase onto it. A landing that fails
-  stops there, and what landed before it stays landed.
+  back it restates as a card request. It is told of the redactor and of the paths never to print, as
+  the first wrap-up is. When the session has ended, the trees are settled as after the first
+  wrap-up's.
+- **Its delivery** (`tools/fixes_delivery.py`). Each branch is fast-forwarded into its base, locally,
+  and the driver makes a round of *Delivery* (§ After the last phase) over the repos the pass has
+  commits in, and no other repo of the run: the gate, the project's checks, origin, the devlock, then a
+  repo at a time its push and what that started. It differs from a run's in this:
+  - **There is no full test run.** An origin that moved is taken in whatever `take_origin` says, since
+    nobody else would, and the gate runs again over what it brought.
+  - **The driver delivers in every project**, by the commands it names or a plain push, also where the
+    plan had the slice delivered by hand. There is no session behind the push to do it.
+  - **A red is run once more on the same tree**, and one that comes back is held against the commit the
+    fixes stand on, live: red there too, it is entered with a card request and holds nothing up. One that
+    is the fixes' goes to the test-fixer where it is a suite's, one round.
+  - **The hold asks about what the pass's own sessions entered**. Every other entry the operator was
+    asked about before the slice went out, or has answered in the report.
+  A fix in the spec repo has no gate and no part in this.
+- **What is left out.** What is not on origin yet can still be taken back, so nobody is asked: a red
+  that is the fixes' and that the test-fixer did not settle, a gate past its time twice, an origin the
+  driver cannot take in, a base that held commits origin lacks when the branch was cut. Each base goes
+  back to the commit the fixes stand on, the branch keeps them, and every entry with a fix that is not on
+  origin is carded with the reason. What is on origin stays, and is recorded. What other work stands on
+  is not taken out from under it, in a shared repo or where somebody committed on a base over a stop: it
+  goes out with the next push there, and the card says so.
+- **Where it stops.** The pass stops where only the operator can rule, or where something outside the
+  code is in the way. The bases keep the fixes meanwhile, the devlock is let go, and **the same command
+  takes the pass up where it stood**. With nothing it tries again. `--go-on "<words>"` goes on over a red
+  build or a failed rollout. `--leave-out "<words>"` ends any of these stops, with what is not on origin
+  left out and carded with those words.
+
+  | The stop | What the same command does |
+  |---|---|
+  | `delivery_hold` (4): a check of the project's exited other than 0 | runs the check again. As in a run nothing passes it but the check itself, which reads the operator's `Accept it`; `--go-on` is refused |
+  | `owed_hold` (4): an entry the pass's sessions entered is due before the push | reads the report again: a strike or a clearing note lets it go |
+  | `delivery_red` (4): a red build, after the test-fixer's round. No phase is appended | follows the same commit, and has it built again by an empty commit where it is still red |
+  | `rollout_failed` (4): nobody looks at the stage behind the pass, so a failed rollout is the operator's. The repos behind it wait | follows the same push once more, which starts no build |
+  | `service_oom_killed` (4) | runs the gate again |
+  | `blocked`, `devlock_timeout` and the other errors (3): a push refused three times, a command that cannot tell, a test-fixer that answers `blocked`, edits in a repo that are not the pass's | goes on from there |
+
+  A stop of the pass is in `fixes`' `stops`, not in the run's `bailouts`, and `run_phase` stays `done`.
 - **The record is the driver's.** A fix that landed is ruled carried out (`rule --did
-  --commit`), with its commit as the upstream holds it, after any strike the session wrote in
-  the pass is taken back. The landing of a left-out wrap-up also brings back what that wrap-up
+  --commit`), with its commit as the upstream holds it and how its build and rollout ended, after any
+  strike the session wrote in the pass is taken back. The landing of a left-out wrap-up also brings back what that wrap-up
   wrote to the store, over no ruling the operator has made since. An entry that did not land is
   carded: with the session's card request where it wrote one, else with the driver's, its
   section restated as the card with the reason it did not land, whole: an agreed section of a
   workflow document is filed verbatim, at the length it has.
   Then the report is rendered and committed.
-- **A soft failure lands nothing.** It is any of a first wrap-up's soft failures, a gate red
-  twice among them. The fixes branches stay, unmerged, for whoever wants to read them, and every
-  entry is carded with the reason. The pass never stops the continuation.
+- **A soft failure before its delivery lands nothing.** It is any of a first wrap-up's soft failures:
+  its session timed out, or left a tree dirty. The fixes branches stay, unmerged, for whoever wants to
+  read them, and every entry is carded with the reason.
+- **A pass stopped before its delivery starts over.** Its branches are cut anew and what its session
+  wrote in the store is taken back. What a person did on a fixes branch meanwhile is put aside
+  ([runner-state.md](runner-state.md) § Resume and crash recovery), and never goes out with the fixes.
+  What the session had committed in the spec repo or a shared repo stands: the next session is told of
+  it, and it counts as made.
 
 The pass's wrap-up gives its debrief as every dispatch does, kept in `debrief.json` under
 `Fixes`; Pilot was handed the run's debrief once, when the run completed, so this one stays in
@@ -1693,7 +1730,7 @@ operator, 2026-11-20); codes never change, since the debrief and the labeller re
 | `docs` | `docs` | `docs` "Doc phase", `docs-2` "Doc phase 2" | a doc-writer's dispatch, to the merge of its branch |
 | `wrap-up` | `wrap-up` | `wrap-up` "Wrap-up" | the wrap-up, through its gate and its merge, or its leave-out |
 | `close-out` | `close-out` | `close-out` "Close-out" | the close-out's continuation, published by its session, its clock paused while `fixes` runs; on the continuation's list, never the run's (below) |
-| `fixes` | `fixes` | `fixes` "Fixes", "Fixes · 2 landed, 1 carded" once done | the fixes pass, after the close-out is answered: its dispatch, gate, landing and record; on the continuation's list (§ The fixes pass) |
+| `fixes` | `fixes` | `fixes` "Fixes", "Fixes · 2 landed, 1 carded" once done | the fixes pass, after the close-out is answered: its dispatch, delivery and record; on the continuation's list (§ The fixes pass) |
 
 The round is the one the run counts: the phase's code-writer rounds, the sweep runs, the slice
 reviews, the doc phase's runs, the test rounds. A reattached round keeps its number and
@@ -2014,8 +2051,7 @@ command began, and reads the command's own output for cexec's line.
   give the fix, which is the operator's because of the restart: `resources: {limits: {memory:
   …}}` on the container's `- use: <name>` entry, under `services:` or `tools:`, in the host's
   `.kubecoder/config.yaml`, then `kc env restart`. The wrap-up lets the bail past as it does an
-  interrupt (§ After the last phase). The fixes pass has no question to ask: it leaves its fixes
-  out, with the kill as the reason.
+  interrupt (§ After the last phase), and the fixes pass stops on it too.
 - **In the loop-tail sweep** the row stays red, is not re-run — the same tree meets the same
   limit — and reads `RED: <name> OOMKilled at <limit>` or `RED: <tool> tool container lost
   mid-run`. The run bails `service_oom_killed` on it as a gate does, with no fixer and no red phase,

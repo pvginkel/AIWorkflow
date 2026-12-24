@@ -32,6 +32,7 @@ STEPS = {
     "docs": "as the doc phase started over after a stop",
     "wrap-up": "as the wrap-up was undone or started over",
     "test-fixer": "as the test-fixer's round was started over or taken back",
+    "fixes": "as the fixes pass was started over or left out",
 }
 # An event of the driver's describes no problem and goes to the record, which
 # is opened when something is in doubt. This one comes to the operator: a
@@ -83,12 +84,13 @@ def over(loop, root: Path, since: str, tip: str,
 # -- putting it aside -----------------------------------------------------------
 
 def leave(loop, step: str, root: Path, branch: str, base: str,
-          mine: dict | None) -> None:
+          mine: dict | None, take: bool = True) -> None:
     """`root` off `branch`, which `step` cuts anew, and onto `base`, and the
     branch deleted. What the round left there goes, `mine` (`own`); what stands
     there beside it is put aside. With no commit of the round's on the branch,
     one made there by hand is one the slice goes out with: the base takes it,
-    a fast-forward, where it can."""
+    a fast-forward, where it can and where `take` lets it. The fixes pass does
+    not: it pushes its own commits alone."""
     if loop._current_branch(root) == branch:
         tree(loop, step, root, mine)
         loop.git("checkout", base, root=root)
@@ -97,7 +99,8 @@ def leave(loop, step: str, root: Path, branch: str, base: str,
     known = set(mine["commits"]) if mine else set()
     theirs = [sha for sha in over(loop, root, base, branch)
               if sha not in known]
-    if theirs and mine and not known and _taken(loop, root, branch, base):
+    if theirs and mine and not known and take \
+            and _taken(loop, root, branch, base):
         loop.log(f"[aside] {len(theirs)} commit(s) made on {branch} in "
                  f"{root.name}, none by the run: taken into {base}, and they "
                  "go out with the slice")

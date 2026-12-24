@@ -123,7 +123,7 @@ same two variables at both gates, but a red a phase gate's selection misses
 shows at the full test run, and one the doc gate's misses shows in the
 project's CI, after the push. The table is no part of `[doc_phase]`: the doc
 gate is this repo's gate on what the run writes after its full test run, on the
-wrap-up's and the fixes pass's commits and before every push.
+wrap-up's commits and before every push.
 
 `[[file_classes]]` is the project's own file-class rules, which the loops
 copy into the run records for the labeller (`project-contract.md` § File

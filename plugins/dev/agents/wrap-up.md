@@ -274,7 +274,8 @@ what you meet making it.
   verified by its targeted test; then the checks your dispatch names, once over the stack of
   fixes in a component, as step 3 above allows.
 - **Strike nothing.** The driver records each fix once it has landed, with its commit as the
-  upstream holds it.
+  upstream holds it. In a repository your dispatch lists on the branch that is checked out, other
+  sessions commit too, and the entry's id in the subject is all it knows your commit by.
 - **A fix you cannot make as ruled, you take back**, so that the branch stands where it stood:
   one whose check goes red, as step 4 reads a red, or one that reaches past what the ruling saw,
   into a wire contract, stored data or a deploy to prove it. Restate the entry as a card request

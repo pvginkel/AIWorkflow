@@ -107,8 +107,8 @@ suite: how often such a red shows first at the sweep is what the choice to selec
 
 ### A selection at the doc gate (optional)
 
-The doc gate runs the suites of the components that the wrap-up's and the fixes pass's commits
-touched and, before the push, of those that changed since they were last green, each of them whole. `[doc_gate] selection = true` in `.aiworkflowrc`
+The doc gate runs the suites of the components that the wrap-up's commits touched and, before a push of
+the run's or the fixes pass's, of those that changed since they were last green, each of them whole. `[doc_gate] selection = true` in `.aiworkflowrc`
 ([§ 2](#the-switches)) has it run a selection of them instead, by the same two variables and the
 same statement as [a phase gate](#a-selection-at-the-phase-gate-optional). Two things differ:
 
@@ -241,8 +241,8 @@ every phase and nobody loses one by omission. Each switch is an opt-*out*:
   nothing. Preflight's `run` pass reports both keys ([preflight.md](preflight.md) § Output).
 - **`devlock.lease`** — the flock inode for the cooperative occupancy lease over a single dev
   instance, held from before the run's first push until the test phase is over, but while a phase its
-  findings became is written, and again for the
-  pushes of the fixes pass's landing ([run-loop.md](run-loop.md)). This one defaults
+  findings became is written, and again while the fixes pass pushes and follows what it pushed
+  ([run-loop.md](run-loop.md)). This one defaults
   **off**: one dev instance is a fact about a deployed project, not about every repo, and a lease
   that is not named cannot be taken. Run profile checks the directory it would live in exists — a
   typo'd path takes a lock nothing else contends for, which looks exactly like coordination and is
@@ -286,8 +286,7 @@ every phase and nobody loses one by omission. Each switch is an opt-*out*:
 - **`doc_gate.selection`** (default false) — the doc gate runs a selection too
   ([§ 1](#a-selection-at-the-doc-gate-optional)). It needs `phase_gate.selection` no more than that
   one needs it: each names one gate, and the statement they share reads the same two variables at
-  both. The table is no part of `doc_phase`: the gate is the wrap-up's, the fixes pass's and the one
-  before the push, and a project whose `doc_phase` is off has it too. Preflight
+  both. The table is no part of `doc_phase`: the gate is the wrap-up's and the one before a push, and a project whose `doc_phase` is off has it too. Preflight
   reports it as it does the other.
 
 A phase that is off is not checked for anything: preflight requires a procedure doc only for a

@@ -2324,6 +2324,23 @@ def set_left_out(slice_dir: Path | str, eid: str, record: dict) -> None:
         _find(store, eid)["left_out"] = copy.deepcopy(record)
 
 
+def unasked(slice_dir: Path | str, known: list | None) -> list[dict]:
+    """The live entries that came into the store after those of `known`, the
+    ids it held as the fixes pass began, that the table does not close and
+    nobody has ruled on: {id, headline} each. The document is answered by
+    then, and `close` would strike them unread. None where `known` is None."""
+    if known is None:
+        return []
+    touched, stages = touched_repos(slice_dir), slice_stages(slice_dir)
+    return [{"id": entry["id"], "headline":
+             (entry.get("restated") or {}).get("headline") or entry["headline"]}
+            for entry in _read_store(slice_dir)["entries"]
+            if entry["id"] not in known and not entry.get("strike")
+            and not _ruled(entry)
+            and report_section(route(entry, touched, stages)[0])
+            not in ("Closed", "Record")]
+
+
 # What the wrap-up may have written on an entry, besides its notes and its
 # strike, that a landing of its left-out work brings back — on an entry
 # nobody has ruled on since; on one ruled since, the restatement alone.

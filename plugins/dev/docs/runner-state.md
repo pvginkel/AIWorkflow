@@ -84,8 +84,9 @@ they ran by; `regate` and `base`, the command's own outcome on the two trees whe
 and `passed`, whether that second gate was green; `logs`, `copied`, `older` and the `text` the
 test-fixer reads; and `rounds`, one per round. A round has its number as `round`, `started_at`,
 `merged`, how many phases had merged as it began, and `outcome`: `delivered`, `rollout_failed`, `agent`
-where the test phase's session pushes, `kept` where the project pushes nothing, or `back` where the run
-had something to write first, with `why` for `agent` and `back`; null while it stands open, which a resume
+where the test phase's session pushes, `kept` where the project pushes nothing, `back` where the run
+had something to write first, or `left_out` where the fixes pass left out what was not on origin, with
+`why` for `agent`, `back` and `left_out`; null while it stands open, which a resume
 goes on in unless a phase merged since; and `tested`, the test round that ended behind it, absent
 until one has, which a failed rollout waits for before anything else is pushed. `accepted` is the reds
 its gate passes over, each its `repo`,
@@ -108,7 +109,9 @@ ran is its `cmd`, its `exit`, null for one ended at the driver's cap, its `log` 
 given. Beside the rounds, `unsettled` is per repo the two ends, `from` and `commit`, of the range a push
 would have carried when the driver last saw it ahead of its origin, there until a commit that carries it
 was followed to its end, and `behind` how many rounds in a row carried only what the test phase's session
-had committed),
+had committed. A round of the fixes pass's has `pass`, `fixes`; `again`, the reds it ran once more, each
+its repo, command and tree, and `late`, where the bases stood under a gate past its time; and a push the
+operator went on over has their words as `went_on`),
 `test_origin` (every origin that had
 moved when the driver looked before a full test run or a push, or in the wait for the devlock,
 [run-loop.md](run-loop.md) § After the last phase, a row each in the order met: the `round`, the
@@ -279,7 +282,7 @@ had made, and `ahead`, per repo with commits to push its base, origin's commit a
 `let_out` (per entry that a push of the slice's took out, how many notes it had: what came after
 them is what the next push can still be held on), `put_aside` (what a resume, or a round taken back,
 found in a repo and could not tell for the run's own (§ Resume and crash recovery), a row each: the
-`step`, `docs`, `wrap-up` or `test-fixer`, the
+`step`, `docs`, `wrap-up`, `test-fixer` or `fixes`, the
 `repo`, and either the `branch` and its `commits`, `{sha, subject}`, or the `patch`, the folder of
 `untracked` copies, null with none, and how many `files` it holds; and the close-out `entry` that tells
 of it, null until it is written; absent where there is none), `doc_phase` (the doc phase's run for the
@@ -296,18 +299,27 @@ that it left the primary repo on, null for none; the `commits` it is credited wi
 `spec_base`, the spec repo's HEAD at the writer's first dispatch, the base its spec check of its own
 edits there runs against; and `earlier`, the runs before it, each with its `run`, `phases`, `rounds`
 and `commits`), `fixes` (the fixes pass's record, [run-loop.md](run-loop.md) § The fixes
-pass: its `stage` — `cut` | `dispatch` | `gate` | `landing` | `record` | `done` — its `outcome`,
-`nothing` | `landed` | `partial` | `carded`, and the `reason` nothing landed where there is one;
-`started_at` and `ended_at`; `store`, the spec repo commit the store stood at as the pass found it;
-its `session`; per entry
+pass: its `stage` — `cut` | `dispatch` | `delivery` | `record` | `done` — its `outcome`,
+`nothing` | `landed` | `partial` | `carded`, and the `reason` what is not on origin was left out where
+there is one; `started_at` and `ended_at`; `store`, the spec repo commit the store stood at as the pass
+found it; its `session`; per entry
 its `state` — `pending` | `landed` | `carded` — whether it is a left-out wrap-up's `landing`, its
 `commit` and `repo`, the `reason` it was carded and whose card it is, `wrap-up` or `driver`; per
-repo the `branch`, the `base`, the `cut` sha, the `head`, its `commits`, the sha it `landed` at
-and whether it was `pushed`, and `rebased`, each commit's new sha after a rebase onto a moved
-origin; `spec_commits`, its fixes in the spec repo; `picked`, per landing entry and repo each
-wrap-up commit with its pick; `gate_runs` and `gates`, each run's `repo`, `outcome` and `log`;
-`gate_selection`, `selected_greens` and `gate_red`, as `wrap_up` has them;
-and `failed`, the landing that stopped short), `phases`, and `history`.
+repo the `branch`, null in a repo other sessions share, which is `shared`, the `base`, the `cut` sha,
+the `head`, its `commits` as the base has them, a test-fixer's among them, those `gone` from it and
+from origin when a stop was taken up from, and `theirs`, what somebody else had committed there by then;
+`own`, what its session left, as `wrap_up` has it, `without`, the commit the fixes stand on there, `tip`,
+where the pass last saw the base with them in it, the sha the base stood at at the end as `landed`, null where its fixes were left out,
+whether it was `pushed`, and for fixes left out `kept`, once the branch alone has them, or `stands`
+where they stay under `theirs`; `spec_commits`, its fixes in
+the spec repo; `picked`, per landing entry and repo each wrap-up commit with its pick; `since`, where
+each repo that sessions share stood as the pass first began, and `known`, the entries the report held
+then; `rounds_before` and `gates_before`, how many rounds and gate runs `delivery` held as its own
+delivery began, whose rounds and gates are `delivery`'s, each round with `pass: fixes`; `stops`, each
+its `reason`, `question`, `details`, `document` and `ts`; `asked_on`, the repo and the commit of the
+push a stop asked about, until the operator went on over it; and `asks`, the `id` and `headline` of each
+entry it leaves for the operator), `fixes_left` (per repo the commit a fixes branch was left at that did
+not go out, by which a later pass knows it), `phases`, and `history`.
 
 Per phase: `status` (`pending` | `in_progress` | `merged`), `stage` (`executor` | `gate` |
 `merging` | `null`), `branch`, `target`, `worktree` (a shared target's linked
@@ -420,8 +432,9 @@ it.
 loop-tail sweep (role `sweep`), one per doc gate (role `doc-gate`), one per run of Delivery's gate in a
 repo (role `delivery-gate`), one per gate on a wrap-up
 branch outside the primary repo and per run of a red command without the wrap-up's commits, in any
-repo (role `wrap-up-gate`, the latter's `without` that command), and in the fixes pass one per gate of a
-fixes branch outside it (role `fixes-gate`) and per doc gate on it (role `fixes-doc-gate`), one per
+repo (role `wrap-up-gate`, the latter's `without` that command; the fixes pass's gate is Delivery's, and
+before the tail redesign was a `fixes-gate` row per branch outside the primary repo and a
+`fixes-doc-gate` one in it), one per
 test-fixer round on a sweep's red
 (role `test-fixer`, no phase), one per test-fixer on a phase gate's red (role `test-fixer`, its
 `round` the gate-fix round) — that one's, and a sweep's red's, with `head_before`, and `as` and
@@ -487,8 +500,8 @@ ledger gained past `review_set_start`, every `kind: Secret`'s data lines stubbed
 print:` path held out, in a folder that ignores itself), and at
 the slice root for the full test run's test-fixer and the test and doc stages, the wrap-up (`wrap_up_result.json`,
 `wrap_up_files.txt`, the slice's files where its dispatch has too many to name, and
-`wrap_up_gate_r<N>.log`) and the fixes pass (`fixes_result.json`, `fixes_gate_r<N>.log`,
-`fixes_doc_gate_r<N>.log`), and where the doc gate selects, beside its log, the files its tests
+`wrap_up_gate_r<N>.log`) and the fixes pass (`fixes_result.json`, and
+`delivery_gate_r<N>_without.log`, a red of its gate on the commit the fixes stand on), and where the doc gate selects, beside its log, the files its tests
 selected by, their lists of failing tests and a red one's `test-results/`; the
 run-start `kc project setup` logs under `<slice>/setup/` (one
 `<repo>.log` per Target repo, rewritten at every start); the loop-tail sweep's logs live under
@@ -687,6 +700,7 @@ document; `wait` prints each as an `attach:` line.
 | `redaction` | – | a diff the driver hands an agent — a doc-phase or a slice-review diff file, or a gate test-fixer's range — could not be redacted (`tools/redact_secrets.py`): a manifest's Secret it cannot bound (JSON, flow style, a line that reads as `kind: Secret` but is not a block-style key, a comment included), a diff that does not match its blobs, or a blob it could not read; the details name the file, side and line, never a line of it. No agent is handed that diff |
 | `plugin_version` | – | the installed plugin's version differs from the loop's own, at startup or before a dispatch, and the loop runs from an installed copy, not a `--plugin-dir` checkout; the details name the installed `tools/` path to relaunch from ([run-loop.md](run-loop.md) § Protocol invariants) |
 | `protocol_failure` | – | a git command failed, an agent left uncommitted changes, the worktree was dirty at merge, a shared target's merge failed five times over, the primary repo is shared or `kc env describe` does not answer, a `CLAUDE.md` procedure-doc pointer is missing, `.aiworkflowrc` no longer loads where the driver re-reads `push.enabled`, the refactor check cannot count at the split step (the file does not load, git refuses a glob of its `[refactor]` table, or the spec repo its `spec_paths` name is missing), or a `verification.json` item carries a key outside the schema |
+| `rollout_failed` | ✓ | in the fixes pass, the rollout of a push failed or did not come: its document a decision between looking again, going on over it (`fixes --go-on`) and, with a repo still to be pushed, leaving the rest out ([run-loop.md](run-loop.md) § The fixes pass). In a run it is no stop: the test phase looks |
 | `fixes_setup` | – | the fixes pass could not set up a repo it works in: one gone that is no clone of a `github:` target the plan names, a clone of one that failed, or a checkout of its base that failed; nothing was dispatched or carded, and the details give a line per repo with what fixes it ([run-loop.md](run-loop.md) § The fixes pass) |
 | `lost_work` | – | a commit the driver recorded on a phase branch is not on it any more, and the branch is no rewrite of the phase's work onto its base (it does not carry the base's tip, or has no commit of its own over it), or a `pending` phase's branch carries commits the run has no record of |
 
@@ -699,6 +713,10 @@ driver is already running (`run.lock` held, or the driver `state.json` records s
 missing/unparseable `plan.md` or missing
 `verification.json`, a dirty tree at preflight, or a missing agent definition · **130**
 interrupted · **1** unexpected error.
+
+**The fixes pass stops with these too**, under the options it can carry out: `delivery_hold`,
+`delivery_red`, `owed_hold`, `service_oom_killed`, `blocked` and `devlock_timeout`
+([run-loop.md](run-loop.md) § The fixes pass, *Where it stops*).
 
 **Detached.** `run … --detach`, what `/dev:run-slice` launches, puts the driver in a session of
 its own, off any terminal, so no caller's cap on one command can kill it — the harness's
@@ -779,13 +797,14 @@ left uncommitted, there and in the siblings, which that phase would else commit.
 
 **What a resume cannot tell for the run's own it puts aside** (`tools/put_aside.py`). A run stands
 stopped for hours, each repo on the branch it had, and people work there. The doc phase and the wrap-up
-start over from their base, and a test-fixer's commits are taken back. Before a branch is deleted, a
+start over from their base, as the fixes pass does before its delivery, and a test-fixer's commits are
+taken back. Before a branch is deleted, a
 base reset or a tree cleaned for that, the driver holds what is there against what its own round is
 known to have left, which it reads as the round ends, at an interrupt, a halt or a timeout too. After a
 driver that was killed with the session nothing is known, and all of it counts as somebody else's.
 - **Commits** keep a branch, `aside/<slice>-<step>`, which nothing of the run's deletes. Where the
   round had committed nothing on the branch, one made there by hand is taken into the base instead, if
-  that fast-forwards, and goes out with the slice.
+  that fast-forwards, and goes out with the slice; but on the fixes pass's, which pushes its own alone.
 - **Uncommitted work** goes into the slice folder's `set-aside/`, as a dead round's of a phase goes
   into the phase's: a patch `git apply` takes, and copies of the new files. In a sibling that goes for a
   doc-writer's half page too. No later writer is told of it. A session that is taken up again keeps

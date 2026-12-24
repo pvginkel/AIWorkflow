@@ -312,12 +312,18 @@ which lists the step and starts it.
    `asks.py absorb <document>` instead, and a `fix now` the operator answered there is marked on
    each entry it rules (`fix-now --word`).
 2. With any marked, launch the fixes pass, `run_loop.py fixes <slice> --detach --spec-push`, and
-   wait on it as on the run, at the `timeout:` the wait prints. Exit 0's lines say what landed
-   and what was carded; any other exit is handled as the run's is, its `next:` line the
+   wait on it as on the run, at the `timeout:` the wait prints. Exit 0's lines say what landed,
+   what was carded and what `asks:` for the operator. Exit 4 is [a stop of the
+   pass](#a-stop-of-the-fixes-pass). Any other exit is handled as the run's is, its `next:` line the
    relaunch, save that a refusal at its start (exit 2 or 3) writes no `bailout.json`: its reason
-   is in the launch's output and `log.txt`.
+   is in the launch's output and `log.txt`; and that an error's decision offers `Leave the fixes
+   out` where a run's offers stop here.
 3. Carry out every other ruling and record it (`rule --did`), the pass's card requests among
-   them, each filed as a `card` ruling is, then run `close` and `render`. Commit the store,
+   them, each filed as a `card` ruling is, then run `close` and `render`. An entry that an `asks:`
+   line names is the pass's own and nobody has ruled on it. It goes to the operator with what could
+   not be carried out, an ask under its id as `close_out.py show` has it, and `close` waits for that
+   document's continuation, which carries the answer out and strikes the entry, their words the
+   reason. Commit the store,
    `close-out.md` as Pilot wrote it back, the record, and the `state.json`, `log.txt` and
    `debrief.json` the pass wrote, by name. A report with many rulings to carry out is a
    sub-agent's, briefed with this section.
@@ -327,6 +333,27 @@ name, so that the spec repo is left clean, move the slice card to done (pilot.md
 the turn. What could not be carried out as ruled becomes a store of asks: render and register
 it, run `--close-out done` and commit `state.json` all the same, since the step's time ends with
 this turn, and end the turn; the card waits for that document's continuation.
+
+### A stop of the fixes pass
+
+Nothing of step 3 is done while the pass is open: what it still cards comes with its end. Register its
+`document:`, attach what an `attach:` line names, run `--close-out done`, commit `asks/`, `state.json`,
+`log.txt` and the store by name, and end the turn.
+
+Its answer opens a turn of the close-out: `--close-out start`, `asks.py absorb <document>`, and then the
+pass's own command again, `run_loop.py fixes <slice> --detach --spec-push`, with what the answer adds.
+Go on from step 2's wait.
+
+- `Build it again`, `Look again`: nothing. The driver does it, and you start no build and no rollout.
+- `Clear it`, `Accept it`: as a run's check that holds the push ([the continuation](#the-continuation)).
+  What has to come out of a commit comes out of the base branch, where the fixes stand.
+- `Go on` over a red build or a failed rollout: `--go-on "<their words>"`. For a red build, file the red
+  as a card first, the document's section its body, as a `card` ruling is.
+- `Go on` with an entry that is owed: the note `--clears push`, as the continuation has it. An action,
+  done, is struck as a pre-run action is.
+- `Leave the fixes out`: `--leave-out "<their words>"`. What is not on origin comes back as a card.
+- An answer that asks for more than these: the pass takes no new work, so it is `Go on` or `Leave the
+  fixes out`, whichever their words fit, and the work they ask for a card.
 
 ## The clarification
 

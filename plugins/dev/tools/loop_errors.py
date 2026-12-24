@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""The run loop's bail, and Pilot's halt, which both loops raise.
+"""The run loop's bail, the fixes pass's leave-out, and Pilot's halt, which
+both loops raise.
 
 A leaf, so that a step in a module of its own raises the class the driver
 catches. run_loop.py runs as `__main__`, and its suite loads it by path, so
 a module that imports it loads a second copy; a class defined there would be
 another one in each copy, and one copy's `except Bailout` would miss the
-other's. run_loop.py re-exports both. The plan loop's bail is a class of its
+other's. run_loop.py re-exports them. The plan loop's bail is a class of its
 own (plan_loop.py). Stdlib only, and it imports nothing of the plugin's.
 """
 
@@ -29,6 +30,17 @@ class Bailout(Exception):
         # files the question's document carries, slice-relative
         # (`question_renders`)
         self.attach = list(attach or [])
+
+
+class FixesLeftOut(Exception):
+    """A soft failure of the fixes pass (`RunLoop._fixes_pass`): no stop, the
+    reason why what it has not pushed does not go out — every entry whose fix
+    that is, and that the wrap-up did not take back itself, is carded with
+    it."""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
 
 
 class Halted(BaseException):

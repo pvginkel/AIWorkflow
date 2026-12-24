@@ -13930,10 +13930,9 @@ def test_a_sibling_gate_runs_only_the_components_the_wrap_up_changed():
             assert ("$ kc project test --project frontend → not run: GREEN in "
                     "sweep r1, nothing of frontend changed since") \
                 in Path(where).read_text()
-            # its green stands for the fixes pass's gate on the same tree
+            # its green stands for the next gate on the same tree
             ran.clear()
-            assert r._wrap_up_sibling_gate(repo, WRAP, "main",
-                                           role="fixes-gate")[0]
+            assert r._wrap_up_sibling_gate(repo, WRAP, "main")[0]
             assert ran == []
         assert sh(repo, "rev-parse", "--abbrev-ref", "HEAD") == "main"
 
@@ -14395,25 +14394,20 @@ def test_no_gate_but_the_primary_repos_doc_gate_selects():
         sh(repo, "checkout", "-q", "-b", WRAP)
         edit(repo, "backend/api.py", API.replace("x * 2", "x + x"))
         sh(repo, "checkout", "-q", "main")
-        # the wrap-up's gate has the suite list its reds, which say whose they
-        # are; the fixes pass's gives it nothing
+        # it has the suite list its reds, which say whose they are
         listed = r.slice_dir / "wrap_up_gate_r1_backend_failed-tests.txt"
-        for role, given, env in (
-                ("wrap-up-gate", {"at": {}}, {"DEV_FAILED_TESTS": str(listed)}),
-                ("fixes-gate", {}, None)):
-            r.kc_envs.clear()
-            r.selections.clear()
-            r.state["gate_greens"] = [g for g in r.state["gate_greens"]
-                                      if g["run"] == "sweep r1"]
-            with in_the_split(r):
-                assert r._wrap_up_sibling_gate(repo, WRAP, "main", role=role,
-                                               **given)[0]
-            assert r.kc_envs == [
-                (["kc", "project", verb, "--project", "backend"],
-                 env if verb == "test" else None)
-                for verb in run_loop.SWEEP_VERBS]
-            assert r.selections == [("backend", "gate", None)]
-            assert ("backend", f"{role} r1") in suite_greens(r)
+        r.kc_envs.clear()
+        r.selections.clear()
+        r.state["gate_greens"] = [g for g in r.state["gate_greens"]
+                                  if g["run"] == "sweep r1"]
+        with in_the_split(r):
+            assert r._wrap_up_sibling_gate(repo, WRAP, "main", at={})[0]
+        assert r.kc_envs == [
+            (["kc", "project", verb, "--project", "backend"],
+             {"DEV_FAILED_TESTS": str(listed)} if verb == "test" else None)
+            for verb in run_loop.SWEEP_VERBS]
+        assert r.selections == [("backend", "gate", None)]
+        assert ("backend", "wrap-up-gate r1") in suite_greens(r)
         assert not list(r.slice_dir.rglob("*_changed-files.txt"))
 
 
@@ -14608,7 +14602,7 @@ def test_a_doc_gate_stopped_by_a_timeout_keeps_its_selected_greens():
         assert doc_gate(r, ds) == (True, ["backend test"])
 
 
-def test_the_fixes_passes_doc_gate_selects():
+def test_the_fixes_passes_gate_selects():
     if shutil.which("git") is None:
         return
     with tempfile.TemporaryDirectory() as tmp, plain_git():
@@ -14641,7 +14635,7 @@ def test_the_fixes_passes_doc_gate_selects():
         r = Loop(w.slice_dir, [], repo_root=w.repo,
                  wrap_ups=[(FIXES_DONE, fix_in(w.repo, "B1"))])
         assert fixes_to_exit(r) == 0
-        out = w.slice_dir / "fixes_doc_gate_r1"
+        out = w.slice_dir / "delivery_gate_r1"
         changed = Path(f"{out}_{PROJECT}_changed-files.txt")
         assert given == [("lint",), ("build",), ("test", {
             "DEV_FAILED_TESTS": f"{out}_{PROJECT}_failed-tests.txt",
@@ -14649,12 +14643,12 @@ def test_the_fixes_passes_doc_gate_selects():
             "DEV_NAMED_TESTS": f"{out}_named-tests.txt"})]
         assert changed.read_text() == "a.txt\n"
         state = load_state(w.slice_dir)
-        [row] = [h for h in state["history"] if h["role"] == "fixes-doc-gate"]
+        row = next(h for h in state["history"] if h["role"] == "delivery-gate")
         assert row["outcome"] == "green"
         assert row["selection"]["by"][APP_TEST]["since"] == "sweep r1"
-        assert state["fixes"]["selected_greens"][APP_TEST]["run"] \
-            == "fixes-doc-gate r1"
-        assert (f"[fixes] gate #1 → GREEN (0s) — {PROJECT} lint, {PROJECT} "
+        assert state["delivery"]["gates"][str(w.repo)]["selected_greens"][
+            APP_TEST]["run"] == "delivery-gate r1"
+        assert (f"[delivery] gate #1 → GREEN (0s) — {PROJECT} lint, {PROJECT} "
                 f"build, {PROJECT} test (a selection, by 1 path(s) changed "
                 "since sweep r1) → GREEN\n") in log_of(r)
         assert sh(w.repo, "log", "-1", "--format=%s", "main") \
@@ -28507,7 +28501,9 @@ def test_a_killed_wrap_up_doc_gate_bails_and_the_resume_starts_it_over():
             assert main_of(r2, repo) == ["d1", W1, "m0"]
 
 
-def test_a_killed_fixes_pass_gate_leaves_the_fixes_out_with_the_kill():
+def test_a_killed_fixes_pass_gate_stops_the_pass_as_it_stops_a_run():
+    """The memory is the operator's to give, and leaving the fixes out over it
+    would have them made twice: the same command goes on from the gate."""
     if shutil.which("git") is None:
         return
     with tempfile.TemporaryDirectory() as tmp, plain_git():
@@ -28517,22 +28513,27 @@ def test_a_killed_fixes_pass_gate_leaves_the_fixes_out_with_the_kill():
         class Loop(FixesLoop):
             _run_doc_gate = RunLoop._run_doc_gate
 
-            def _doc_gate_exec(self, argv, log_file):
+            def _doc_gate_exec(self, argv, log_file, *env):
                 return lost_on_test(argv, log_file)
 
         r = Loop(w.slice_dir, [], repo_root=w.repo,
                  wrap_ups=[(FIXES_DONE, fix_in(w.repo, "B1"))])
-        assert fixes_to_exit(r) == 0
-        assert sh(w.repo, "rev-parse", "main") == before
+        with contextlib.redirect_stderr(io.StringIO()):
+            assert fixes_to_exit(r) == 4
         assert sh(w.repo, "rev-parse", "origin/main") == before
-        fx = load_state(w.slice_dir)["fixes"]
-        reason = " ".join(fx["reason"].split())
-        assert reason.startswith("the gate went red while a tool container "
-                                 "this environment runs was lost mid-run, "
-                                 "during `kc project test --project "
-                                 f"{PROJECT}`"), reason
-        assert "Give modern-app more memory" in reason
-        assert not (w.slice_dir / "bailout.json").exists()
+        bail = json.loads((w.slice_dir / "bailout.json").read_text())
+        assert bail["reason"] == "service_oom_killed" and bail["question"]
+        document = Path(bail["document"]).read_text()
+        assert "Give modern-app more memory" in document
+        assert "The fixes pass of slice 074 stopped" in document
+        state = load_state(w.slice_dir)
+        assert state["fixes"]["entries"]["B1"]["state"] == "pending"
+        assert state["run_phase"] == "done"
+        r2 = FixesLoop(w.slice_dir, [], repo_root=w.repo)
+        assert fixes_to_exit(r2) == 0
+        assert not r2.wrap_up_sessions
+        assert sh(w.repo, "log", "-1", "--format=%s", "origin/main") \
+            == "B1: the ruled change"
 
 
 # -- the run-start setup -------------------------------------------------------
@@ -32333,8 +32334,7 @@ def test_two_fixes_gated_green_are_landed_pushed_and_ruled_with_upstream_hashes(
             ruled_fix(w.slice_dir, "the chart pins the old tag", repo="Sibling")
 
         w = fixes_world(tmp, plant=plant, sibling=True)
-        r = FixesLoop(w.slice_dir, [], repo_root=w.repo, doc_gates=[True],
-                      wrap_gates=[True],
+        r = FixesLoop(w.slice_dir, [], repo_root=w.repo,
                       wrap_ups=[(FIXES_DONE, doing(fix_in(w.repo, "B1"),
                                                    fix_in(w.sib, "B2",
                                                           "chart.yaml")))])
@@ -32377,8 +32377,8 @@ def test_two_fixes_gated_green_are_landed_pushed_and_ruled_with_upstream_hashes(
         assert b2["strike"]["commit"] == b2_sha
         assert b1["ruling"]["did"] == (
             f"fixed in the fixes pass: `{b1_sha[:12]}` in repo — the fixes "
-            "pass's gate green over it (fixes_gate_r1.log, "
-            "fixes_doc_gate_r1.log)")
+            "pass's gate green over it (delivery_gate_r6.log), pushed, with no "
+            "command that follows what it starts")
         assert close_out.fixes_worklist(w.slice_dir) == []
         state = load_state(w.slice_dir)
         fx = state["fixes"]
@@ -32388,15 +32388,11 @@ def test_two_fixes_gated_green_are_landed_pushed_and_ruled_with_upstream_hashes(
         assert fx["entries"]["B1"]["repo"] == str(w.repo)
         assert fx["repos"][str(w.repo)]["landed"] == b1_sha
         assert fx["repos"][str(w.sib)]["pushed"] is True
-        assert [(Path(g["repo"]).name, g["outcome"], Path(g["log"]).name)
-                for g in fx["gates"]] == [
-            ("Sibling", "green", "fixes_gate_r1.log"),
-            ("repo", "green", "fixes_doc_gate_r1.log")]
         assert fx["session"] == "sess-wrap-1"
-        assert [(h["role"], h["round"], h["outcome"]) for h in state["history"]
-                if h["role"] in ("wrap-up", "fixes-gate", "fixes-doc-gate")] == [
-            ("wrap-up", 1, "done"), ("fixes-gate", 1, "green"),
-            ("fixes-doc-gate", 1, "green")]
+        # gated before each push, and once more behind the last
+        assert r.delivery_gate_calls == [("Sibling", True), ("repo", True)] * 3
+        [rnd] = state["delivery"]["rounds"]
+        assert (rnd["pass"], rnd["outcome"]) == ("fixes", "delivered")
         # Pilot's tile: the close-out continuation's step, done, saying what
         # came of it, with its session and its time; the run's list is the
         # run's, as the run left it (D2)
@@ -32471,20 +32467,23 @@ def test_a_gate_red_twice_lands_nothing_and_every_entry_gets_the_drivers_card():
 
         w = fixes_world(tmp, plant=plant)
         before = sh(w.repo, "rev-parse", "main")
-        r = FixesLoop(w.slice_dir, [], repo_root=w.repo, doc_gates=[False, False],
+        r = FixesLoop(w.slice_dir, [("test-fixer", {
+                          "outcome": "issues", "summary": "the page is wrong"})],
+                      repo_root=w.repo, delivery_gates=[False, False],
                       wrap_ups=[(FIXES_DONE, doing(fix_in(w.repo, "B1"),
                                                    fix_in(w.repo, "B2", "b.txt")))])
         assert fixes_to_exit(r) == 0
-        assert r.doc_gate_calls == [False, False]
+        assert r.delivery_gate_calls == [("repo", False)] * 2
         # nothing landed, nothing pushed; the branch stays, unmerged
         assert sh(w.repo, "rev-parse", "main") == before
         assert sh(w.repo, "rev-parse", "origin/main") == before
         assert sh(w.repo, "log", "--format=%s", f"main..{FIXES}").splitlines() \
             == ["B2: the ruled change", "B1: the ruled change"]
         assert sh(w.repo, "rev-parse", "--abbrev-ref", "HEAD") == "main"
-        log = w.slice_dir / "fixes_doc_gate_r2.log"
-        reason = ("the fixes were made, and the doc gate went red on them twice "
-                  f"(output in {log})")
+        reason = ("the fixes were made, and `kc project test --project app` in "
+                  "repo is red with them on two runs (delivery_gate_r2.log) and "
+                  "green without them (delivery_gate_r2_without.log). The "
+                  "test-fixer's round (r1) answered `issues`: the page is wrong")
         fx = load_state(w.slice_dir)["fixes"]
         assert (fx["outcome"], fx["reason"]) == ("carded", reason)
         for eid, headline in (("B1", "the page reads wrong"),
@@ -32503,7 +32502,8 @@ def test_a_gate_red_twice_lands_nothing_and_every_entry_gets_the_drivers_card():
             card = close_out.card_view(w.slice_dir, [eid])
             assert card.startswith(f"{headline}\n\nThe fix this entry was ruled")
         code, out, _ = wait(w.slice_dir)
-        assert out.splitlines()[1] == f"carded: B1 — {reason}"
+        assert out.splitlines()[1] == \
+            f"carded: B1 — {run_loop._clip(reason, 240)}"
 
 
 def test_a_soft_failure_of_the_fixes_pass_lands_nothing():
@@ -32591,6 +32591,35 @@ def test_what_was_written_over_a_fixes_passs_stop_stays_when_it_starts_over():
         assert entry_in(w.slice_dir, "B2")["headline"] == "entered by hand"
 
 
+def test_what_an_interrupted_fixes_session_entered_as_owed_stays():
+    """What it committed where sessions share a tree stands, so what it found
+    there that no push may carry has to hold the next one all the same."""
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        w = fixes_world(tmp, plant=lambda w: ruled_fix(w.slice_dir, "a page"))
+
+        def interrupted(loop):
+            for due in ("push", None):
+                close_out.append_entry(
+                    w.slice_dir, "defect", f"found, due {due}", "b", due=due,
+                    by="wrap-up", consequence="c", labels=FIX_LABELS)
+            raise KeyboardInterrupt
+
+        with contextlib.redirect_stderr(io.StringIO()):
+            assert fixes_to_exit(FixesLoop(
+                w.slice_dir, [], repo_root=w.repo,
+                wrap_ups=[(FIXES_DONE, interrupted)])) == 130
+            assert fixes_to_exit(FixesLoop(
+                w.slice_dir, [], repo_root=w.repo,
+                wrap_ups=[(FIXES_DONE, fix_in(w.repo, "B1"))])) == 4
+        bail = json.loads((w.slice_dir / "bailout.json").read_text())
+        assert bail["reason"] == "owed_hold"
+        assert [e["headline"] for e in json.loads(
+            (w.slice_dir / "close-out.json").read_text())["entries"]] == [
+            "a page", "found, due push"]
+
+
 def test_a_fixes_pass_that_starts_over_takes_no_criterion_back():
     """Its session rewords none, so one worded otherwise is the operator's."""
     if shutil.which("git") is None:
@@ -32633,6 +32662,199 @@ def test_a_fixes_pass_is_not_taken_up_over_a_store_that_does_not_read():
         bail = json.loads((w.slice_dir / "bailout.json").read_text())
         assert f"{path} is not valid JSON: " in bail["details"]
         assert path.read_text() == broken
+
+
+def test_a_red_the_base_has_too_does_not_leave_the_fixes_out():
+    """The suite is as red on the commit the fixes stand on."""
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        w = fixes_world(tmp, plant=lambda w: ruled_fix(w.slice_dir, "a page"))
+        r = FixesLoop(w.slice_dir, [], repo_root=w.repo,
+                      doc_gates=[False, False], delivery_gates=[False, False],
+                      base_gates=[False],
+                      wrap_ups=[(FIXES_DONE, fix_in(w.repo, "B1"))])
+        assert fixes_to_exit(r) == 0
+        assert load_state(w.slice_dir)["fixes"]["entries"]["B1"]["state"] \
+            == "landed"
+        assert sh(w.repo, "log", "-1", "--format=%s", "origin/main") \
+            == "B1: the ruled change"
+        # an entry of its own asks for a card, and the operator hears of it
+        [red] = [e for e in json.loads((w.slice_dir / "close-out.json").read_text())["entries"]
+                 if "red without the fixes" in e["headline"]]
+        assert red["proposal"].startswith("card: ")
+        assert f"asks: {red['id']} — {red['headline']}" \
+            in wait(w.slice_dir)[1].splitlines()
+
+
+def test_a_fix_in_a_shared_repo_goes_out_with_the_others():
+    """It is committed on the branch checked out there, as every session
+    commits there, and the operator had read that it was not made."""
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        def plant(w):
+            ruled_fix(w.slice_dir, "a page")
+            ruled_fix(w.slice_dir, "the chart", repo="Sibling")
+
+        w = fixes_world(tmp, plant=plant, sibling=True)
+        with_state(w.slice_dir, shared_repos=[str(w.sib)])
+        r = FixesLoop(w.slice_dir, [], repo_root=w.repo, wrap_ups=[
+            (FIXES_DONE, doing(fix_in(w.repo, "B1"), lambda loop: commit_file(
+                w.sib, "chart.yaml", "the new tag\n", "B2: the ruled change")))])
+        assert fixes_to_exit(r) == 0
+        b2 = load_state(w.slice_dir)["fixes"]["entries"]["B2"]
+        sha = sh(w.sib, "rev-parse", "origin/main")
+        assert (b2["state"], b2["commit"], b2["repo"]) == (
+            "landed", sha, str(w.sib)), b2["reason"]
+        assert ("Sibling", True) in r.delivery_gate_calls
+        assert f"  - {w.sib} — main, the branch that is checked out there" \
+            in r.wrap_up_sessions[0]["prompt"]
+
+
+def test_a_shared_repos_fix_that_is_left_out_is_said_to_stand_there():
+    """Nothing takes a commit back where other sessions stand on it."""
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        w = fixes_world(tmp, sibling=True, plant=lambda w: ruled_fix(
+            w.slice_dir, "the chart", repo="Sibling"))
+        with_state(w.slice_dir, shared_repos=[str(w.sib)])
+        for outcome in (TIMED_OUT, FIXES_DONE):
+            r = FixesLoop(w.slice_dir, [], repo_root=w.repo,
+                          delivery_gates=[False, False], wrap_ups=[
+                (outcome, lambda loop: commit_file(
+                    w.sib, "chart.yaml", f"{loop}\n", "B1: the ruled change"))])
+            assert fixes_to_exit(r) == 0
+            sha = sh(w.sib, "rev-parse", "main")
+            [b1] = load_state(w.slice_dir)["fixes"]["entries"].values()
+            assert b1["state"] == "carded"
+            assert "goes out with the next push there: " \
+                   f"`{sha[:12]}` in Sibling" in b1["reason"]
+
+
+def test_the_fixes_session_is_told_what_never_to_print():
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        def plant(w):
+            ruled_fix(w.slice_dir, "a page")
+            plan = w.slice_dir / "plan.md"
+            plan.write_text(plan.read_text().replace(
+                f"Target: {PROJECT}\n",
+                f"Target: {PROJECT}\nNever print: keys/x.pem\n", 1))
+
+        w = fixes_world(tmp, plant=plant)
+        r = FixesLoop(w.slice_dir, [], repo_root=w.repo,
+                      wrap_ups=[(FIXES_DONE, fix_in(w.repo, "B1"))])
+        assert fixes_to_exit(r) == 0
+        prompt = r.wrap_up_sessions[0]["prompt"]
+        assert "redact_secrets.py --root <repo> <range>" in prompt
+        assert "`keys/x.pem`" in prompt and ":(exclude)keys/x.pem" in prompt
+
+
+def test_a_fix_committed_in_the_spec_repo_before_a_stop_is_recorded_as_made():
+    """Nothing takes it back there, so the pass that starts over counts it,
+    tells its session of it, and does not card its entry."""
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        w = fixes_world(tmp, plant=lambda w: ruled_fix(
+            w.slice_dir, "the design record", repo="specs"))
+
+        def interrupted(loop):
+            commit_file(w.specs, "design.md", "it syncs on start\n",
+                        "B1: the design record syncs on start")
+            raise KeyboardInterrupt
+
+        r = FixesLoop(w.slice_dir, [], repo_root=w.repo,
+                      wrap_ups=[(FIXES_DONE, interrupted)])
+        with contextlib.redirect_stderr(io.StringIO()):
+            assert fixes_to_exit(r) == 130
+        sha = sh(w.specs, "log", "-1", "--format=%H", "--", "design.md")
+        r2 = FixesLoop(w.slice_dir, [], repo_root=w.repo,
+                       wrap_ups=[(FIXES_DONE,)])
+        assert fixes_to_exit(r2) == 0
+        b1 = load_state(w.slice_dir)["fixes"]["entries"]["B1"]
+        assert (b1["state"], b1["commit"]) == ("landed", sha), b1["reason"]
+        assert f"  - `{sha[:12]}` in {w.specs}: B1: the design record" \
+            in r2.wrap_up_sessions[0]["prompt"]
+
+
+def test_what_a_person_did_on_a_fixes_branch_over_a_stop_is_kept():
+    """The pass starts over and cuts its branch anew: the session's commit
+    goes, and a hotfix and an edit made there meanwhile do not."""
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        w = fixes_world(tmp, plant=lambda w: ruled_fix(w.slice_dir, "a page"))
+
+        def interrupted(loop):
+            fix_in(w.repo, "B1")(loop)
+            raise KeyboardInterrupt
+
+        r = FixesLoop(w.slice_dir, [], repo_root=w.repo,
+                      wrap_ups=[(FIXES_DONE, interrupted)])
+        with contextlib.redirect_stderr(io.StringIO()):
+            assert fixes_to_exit(r) == 130
+        assert sh(w.repo, "rev-parse", "--abbrev-ref", "HEAD") == FIXES
+        hotfix = commit_file(w.repo, "b.txt", "b, by hand\n", "a hotfix")
+        (w.repo / "a.txt").write_text("an edit by hand\n")
+        r2 = FixesLoop(w.slice_dir, [], repo_root=w.repo,
+                       wrap_ups=[(FIXES_DONE, fix_in(w.repo, "B1"))])
+        assert fixes_to_exit(r2) == 0
+        assert sh(w.repo, "log", "--format=%s", "origin/main").splitlines() \
+            == ["B1: the ruled change", "init"]
+        assert sh(w.repo, "rev-parse", "aside/074-fixes") == hotfix
+        [patch] = (w.slice_dir / "set-aside").glob("*.patch")
+        assert "+an edit by hand" in patch.read_text()
+        # the document is answered, so the pass's own lines bring it up
+        [event] = [e for e in json.loads((w.slice_dir / "close-out.json").read_text())["entries"]
+                   if e["kind"] == "event"]
+        assert "`aside/074-fixes`" in "\n".join(event["body"])
+        assert f"asks: {event['id']} — {event['headline']}" \
+            in wait(w.slice_dir)[1].splitlines()
+
+
+def test_a_noted_red_is_read_where_the_closed_slices_folder_is_now():
+    """The run kept its logs' paths, and closing the slice moved the folder: a
+    log that is not found says nothing, and any red would pass for the noted
+    one."""
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        w = fixes_world(tmp, plant=lambda w: ruled_fix(w.slice_dir, "a page"))
+        log = w.slice_dir / "sweeps" / "r1" / "repo_app_test.log"
+        log.parent.mkdir(parents=True)
+        log.write_text("1 failed\n")
+        run_loop.failed_tests_path(log, PROJECT).write_text("test_old\n")
+        was = w.specs / "slices" / w.slice_dir.name     # before it was closed
+        r = FixesLoop(w.slice_dir, [], repo_root=w.repo)
+        r.state = {"noted_reds": [{
+            "repo": str(w.repo), "component": PROJECT, "sweep": 1,
+            "logs": [str(was / log.relative_to(w.slice_dir))]}]}
+        assert r._noted_red(w.repo, PROJECT)[0] == ["test_old"]
+
+
+def test_a_commit_the_fixes_session_makes_outside_its_branch_is_kept():
+    """Its base goes back to where it stood, and nothing of the pass lands."""
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        w = fixes_world(tmp, plant=lambda w: ruled_fix(w.slice_dir, "a page"))
+        before, made = sh(w.repo, "rev-parse", "main"), []
+
+        def astray(loop):
+            sh(w.repo, "checkout", "-q", "main")
+            made.append(commit_file(w.repo, "b.txt", "astray\n", "astray"))
+
+        r = FixesLoop(w.slice_dir, [], repo_root=w.repo,
+                      wrap_ups=[(FIXES_DONE, astray)])
+        assert fixes_to_exit(r) == 0
+        assert sh(w.repo, "rev-parse", "main") == before
+        assert sh(w.repo, "rev-parse", "aside/074-fixes") == made[0]
+        [b1] = load_state(w.slice_dir)["fixes"]["entries"].values()
+        assert "kept on `aside/074-fixes`" in b1["reason"]
 
 
 def test_a_repo_the_plan_holds_gets_no_fixes_branch():
@@ -32729,7 +32951,7 @@ def test_a_left_out_wrap_ups_branches_land_and_what_it_wrote_comes_back():
         assert fixes_to_exit(r) == 0
         # the landing is the driver's: no session
         assert not r.wrap_up_sessions
-        assert r.doc_gate_calls == [True]
+        assert set(r.delivery_gate_calls) == {("repo", True)}
         # the wrap-up's two commits picked onto the base, gated, pushed
         assert sh(w.repo, "log", "--format=%s", "origin/main").splitlines()[:3] \
             == ["B2: the status", "B1: the page", "docs: the doc phase"]
@@ -32746,8 +32968,9 @@ def test_a_left_out_wrap_ups_branches_land_and_what_it_wrote_comes_back():
         assert event["ruling"]["did"].startswith(
             f"landed the wrap-up's branches in the fixes pass: 2 commit(s) in "
             f"repo, `{p2[:12]}` the last — the fixes pass's gate green over it "
-            "(fixes_doc_gate_r1.log); what the wrap-up wrote to the store is "
-            "back on B1, B2 and T1")
+            "(delivery_gate_r2.log), pushed, with no command that follows what "
+            "it starts; what the wrap-up wrote to the store is back on B1, B2 "
+            "and T1")
         # B1, unruled: its strike back, remapped to the commit that landed
         b1 = entry_in(w.slice_dir, "B1")
         assert b1["strike"]["commit"] == p1 and b1["strike"]["by"] == "wrap-up"
@@ -32768,6 +32991,32 @@ def test_a_left_out_wrap_ups_branches_land_and_what_it_wrote_comes_back():
         assert close_out._ask_lead(t1, "Comes to you", "operator:x", "") is None
         code, out, _ = wait(w.slice_dir)
         assert out.splitlines() == ["ended: exit 0", f"landed: {w.event} {p2}"]
+
+
+def test_a_left_out_wrap_ups_picks_are_recorded_as_a_moved_origin_left_them():
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        w = left_out_world(tmp)
+        far = Path(tmp) / "far"
+        sh(tmp, "clone", "-q", sh(w.repo, "remote", "get-url", "origin"),
+           str(far))
+
+        class Loop(FixesLoop):
+            def _run_doc_gate(self, ds, *args, **kw):
+                if not self.delivery_gate_calls:
+                    pushed(far, "theirs.txt", "x\n")
+                return super()._run_doc_gate(ds, *args, **kw)
+
+        r = Loop(w.slice_dir, [], repo_root=w.repo)
+        assert fixes_to_exit(r) == 0
+        p1, p2 = sh(w.repo, "rev-list", "--reverse", "-2",
+                    "origin/main").split()
+        assert "theirs.txt" in sh(w.repo, "ls-tree", "--name-only", p1)
+        fx = load_state(w.slice_dir)["fixes"]
+        assert fx["picked"][w.event] == {str(w.repo): [[w.w1, p1], [w.w2, p2]]}
+        assert entry_in(w.slice_dir, w.event)["strike"]["commit"] == p2
+        assert entry_in(w.slice_dir, "B1")["strike"]["commit"] == p1
 
 
 def test_a_left_out_landing_that_does_not_pick_cleanly_is_carded():
@@ -33203,7 +33452,8 @@ def launch_fixes(slice_dir, driver_state):
 
     out = io.StringIO()
     args = type("Args", (), {"slice_dir": str(slice_dir), "verbose": False,
-                             "detach": True, "spec_push": False})()
+                             "detach": True, "spec_push": False,
+                             "go_on": None, "leave_out": None})()
     with pilot() as fake, patched(run_loop, detach=detach), \
             contextlib.redirect_stdout(out):
         run_loop.cmd_fixes(args)
@@ -33883,20 +34133,22 @@ def test_the_fixes_pass_rows_are_its_kind_and_its_gate_is_kept():
                       repo="Sibling")
 
         w = fixes_world(tmp, plant=plant, sibling=True)
-        r = FixesLoop(w.slice_dir, [], repo_root=w.repo, doc_gates=[True],
-                      wrap_gates=[True],
-                      wrap_ups=[(FIXES_DONE, doing(fix_in(w.repo, "B1"),
-                                                   fix_in(w.sib, "B2",
-                                                          "chart.yaml")))])
+        class Loop(FixesLoop):
+            _run_doc_gate = RunLoop._run_doc_gate
+
+        r = Loop(w.slice_dir, [], repo_root=w.repo,
+                 wrap_ups=[(FIXES_DONE, doing(fix_in(w.repo, "B1"),
+                                              fix_in(w.sib, "B2",
+                                                     "chart.yaml")))])
         assert fixes_to_exit(r) == 0
         [row] = rows_of(w.slice_dir, "wrap-up")
         assert (row["kind"], row["model"]) == (
             "fixes", run_loop.MODELS["wrap-up"][0])
-        [gate] = rows_of(w.slice_dir, "fixes-gate")
+        gate = rows_of(w.slice_dir, "delivery-gate")[0]
         kept = json.loads((rec.of(w.slice_dir) / "gates"
-                           / "fixes-gate_1.json").read_text())
+                           / "delivery-gate_1.json").read_text())
         assert kept == {**gate,
-                        "log": str(w.slice_dir / "fixes_gate_r1.log")}
+                        "log": str(w.slice_dir / "delivery_gate_r1.log")}
         # the pass's own saves are mirrored, its exit record last
         assert json.loads((rec.of(w.slice_dir) / "state.json").read_text()) \
             == load_state(w.slice_dir)
