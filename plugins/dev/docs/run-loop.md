@@ -1222,8 +1222,8 @@ slice.
   whoever brings them, up to the first of the slice's or of any that was pushed out of this checkout
   since the run began: one of the slice's that somebody made anew, to clear a hold, is on no record. A
   check another slice retired is retired here too, but one retired out of this checkout meanwhile, which
-  takes a `Retire it`. One it added holds here though a conflict in the file was settled without it. Where the file does not read there, the last commit before it where it did counts, and the log
-  says so.
+  takes a `Retire it`. One it added holds here though a conflict in the file was settled without it.
+  Where the file does not read there, the last commit before it where it did counts, and the log says so.
 - **What waits unpushed in a repo carries the checks it is to be read by.** A slice can stop with
   commits on a base, held by a check, and a push there by the next one takes them along by a table
   that need not name that check any more. So each run has a row in the git folder of every repo it works
