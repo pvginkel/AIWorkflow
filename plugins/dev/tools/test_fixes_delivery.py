@@ -652,6 +652,20 @@ def test_a_session_and_a_gate_find_their_repo_set_up_on_what_is_checked_out():
         assert setups(p) == {APP: 2, SIB: 1}    # for that session, for the gate
 
 
+def test_a_pass_cut_short_as_it_sets_a_repo_up_for_its_session_starts_over():
+    """Its branches are cut by then, and nothing is on them."""
+    for cut in (KeyboardInterrupt(), Killed()):
+        with fixing(fixes=TWO) as p:
+            given = {"wrap_ups": [], "setup_rcs": [0, cut]}
+            if isinstance(cut, Killed):
+                p.killed(**given)
+            else:
+                assert p.run(**given) == 130
+            assert p.fx["stage"] == "cut" and not p.r.wrap_up_sessions
+            assert p.delivers(wrap_ups=[p.session()]) == {
+                "B1": "landed", "B2": "landed"}
+
+
 def test_a_landings_commits_are_set_up_before_the_session():
     """They are picked onto the branch first, and may change what a repo
     installs."""
