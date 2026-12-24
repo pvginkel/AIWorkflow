@@ -837,6 +837,69 @@ def test_touched_repos_add_the_spec_repo_the_slice_folder_sits_in():
         assert close_out.touched_repos(bare) == {"PilotApp"}
 
 
+def test_what_the_slice_can_push_is_not_where_it_worked():
+    """Every phase targets Lib, one of them committed in Deploy beside it, which
+    the run cannot push, and App is the primary repo, which has the docs alone.
+    A sensitive entry on App is owed before the push and is no fix of the
+    wrap-up's; one on Deploy is the other way round."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = make_slice(tmp)
+        close_out.init_report(slice_dir)
+        for repo in ("App", "Deploy", "Lib", "Elsewhere"):                 # B1 to B4
+            close_out.append_entry(slice_dir, "defect", "h", "b", consequence="c",
+                                   labels=fix_labels(area="sensitive", repo=repo))
+        state = {"bases": {"/work/App": "main", "/work/Lib": "main",
+                           f"{tmp}/specs": "main"},
+                 "phases": {"1": {"landed": {"root": "/work/Lib"},
+                                  "outside_commits": [
+                                      {"repo": "/work/Deploy", "sha": "a1b2c3d"},
+                                      {"repo": "", "sha": "a1b2c3d"}, {}, "a1b2c3d", None]},
+                            "2": {"outside_commits": None}}}
+        (slice_dir / "state.json").write_text(json.dumps(state))
+        assert close_out.touched_repos(slice_dir) == {"Lib", "Deploy", "specs"}
+        assert close_out.pushed_repos(slice_dir) == {"App", "Lib", "specs"}
+        assert set(_owed(slice_dir)) == {"B1", "B3"}
+        assert [route_of(slice_dir, eid)[0] for eid in ("B1", "B2", "B3", "B4")] == [
+            "card:table", "wrap-up:fix-or-card", "wrap-up:fix-or-card", "card:table"]
+        # what is owed can be cleared, and what is not cannot
+        _clear(slice_dir, "B1", "push")
+        assert set(_owed(slice_dir)) == {"B3"}
+        try:
+            _clear(slice_dir, "B2", "push")
+            raise AssertionError("nothing to clear")
+        except ReportError as e:
+            assert "a repository the slice can push" in str(e)
+        # a run that has begun and landed nothing pushes what it has a base of
+        (slice_dir / "state.json").write_text(json.dumps({"bases": state["bases"]}))
+        assert close_out.pushed_repos(slice_dir) == {"App", "Lib", "specs"}
+        assert close_out.touched_repos(slice_dir) is None
+
+
+def test_a_repo_label_is_read_by_the_last_part_of_its_path_in_any_case():
+    """As a `Target:` line has it, or an absolute path: it was another repository,
+    and a sensitive entry on it held nothing."""
+    state = {"phases": {"1": {"landed": {"root": "/work/Lib"}}}}
+    for written, slices_own in (("../Lib", True), ("/work/Lib/", True), ("lib", True),
+                                ("github:acme/LIB", True), ("../MyLib", False),
+                                ("Lib/sub", False)):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir = make_slice(tmp)
+            close_out.init_report(slice_dir)
+            (slice_dir / "state.json").write_text(json.dumps(state))
+            code, _, err = run_cli("append", slice_dir, *with_flags(
+                DEFECT, area="sensitive", repo=written))
+            assert code == 0, err
+            assert bool(_owed(slice_dir)) is slices_own, written
+            assert (route_of(slice_dir, "B1")[0] != "card:table") is slices_own, written
+
+
+def test_a_repo_label_that_names_none_is_owed_as_an_unknown_one_is():
+    for label in (None, "none", "unknown", "Unknown", "."):
+        labels = {"area": "sensitive", **({} if label is None else {"repo": label})}
+        assert close_out._push_reasons({"kind": "defect", "labels": labels}, {"Lib"}) == [
+            "its area is sensitive"], label
+
+
 def test_a_fix_in_the_spec_repo_is_the_wrap_ups_not_a_card_request():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir = Path(tmp) / "PilotAppSpecs" / "slices" / "completed" / "030_x"

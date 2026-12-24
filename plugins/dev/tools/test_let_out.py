@@ -18,6 +18,7 @@ if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
 import close_out  # noqa: E402
+import let_out  # noqa: E402
 import owed  # noqa: E402
 import test_delivery as d  # noqa: E402
 import test_run_loop as t  # noqa: E402
@@ -68,6 +69,13 @@ def cleared(x, *eids):
     x.r.state["wrap_up"] = {"outcome": "landed", "store": "s",
                             "entries": list(eids)}
     d.quiet(lambda: owed.stamp(x.r))
+
+
+def to_come(x, eid):
+    """Whether the hold takes the entry for one about a push still to come."""
+    [entry] = [e for e in close_out._read_store(x.slice_dir)["entries"]
+               if e["id"] == eid]
+    return let_out.to_come(x.r)(entry)
 
 
 def finds(*effects):
@@ -143,13 +151,152 @@ def test_what_an_entry_can_be_about_is_what_its_label_and_its_files_say():
             d.quiet(x.r._owed_hold)
             t.sh(x.app, "push", "-q", "origin", "main")
             d.quiet(x.r._owed_hold)
-            assert (x.r.state.get("let_out") == {eid: 1}) is not waits, (
-                repo, body)
+            assert to_come(x, eid) is waits, (repo, body)
             t.sh(x.deploy, "push", "-q", "origin", "main")
             d.quiet(x.r._owed_hold)
             # one about a repo with nothing to go out stays what it was
-            assert ("let_out" in x.r.state) is not (
-                repo == "Elsewhere" and waits), (repo, body)
+            assert to_come(x, eid) is (repo == "Elsewhere" and waits), (
+                repo, body)
+
+
+def test_a_sensitive_entry_holds_a_repo_however_the_run_came_to_it():
+    """It has a base branch of every repo it pushes. One a phase committed in
+    beside its Target has no landed range of its own, and nor has the primary
+    repo where every phase has another Target."""
+    for landed, repo, holds in (("app", "Deploy", True), ("app", "../Deploy", True),
+                                ("app", "deploy", True), ("deploy", "App", True),
+                                ("app", "Elsewhere", False)):
+        with d.door() as x:
+            root = getattr(x, landed)
+            x.r.state["phases"]["1"]["landed"].update(
+                root=str(root), base=x.start[root], head=x.head(root))
+            x.r._save_state()
+            eid = enter(x, repo=repo)
+            assert asked(x) == ([eid] if holds else []), (landed, repo)
+            assert (x.out(x.app) or x.out(x.deploy)) is not holds
+
+
+HOLD = "## Push holds\n\n- ../Deploy — once the stage is up"
+KEYS = "chart/keys.yaml"
+
+
+def lifts(x):
+    """The operator takes the hold out of the plan."""
+    plan = x.slice_dir / "plan.md"
+    plan.write_text(plan.read_text().replace(HOLD, ""))
+
+
+def keys_in_deploy(x, *texts):
+    """A finding's phase: a commit of Deploy's file per text, None to take the
+    file away."""
+    was = x.head(x.deploy)
+    for text in texts:
+        if text is None:
+            t.sh(x.deploy, "rm", "-q", KEYS)
+            t.sh(x.deploy, "commit", "-qm", "take it away")
+        else:
+            changes(x.deploy, KEYS, text)
+    x.r.state["phases"]["3"] = {
+        "status": "merged", "target": "../Deploy",
+        "landed": {"root": str(x.deploy), "base": was,
+                   "head": x.head(x.deploy)}}
+    x.r._save_state()
+
+
+def test_one_repos_push_lets_out_nothing_of_a_repo_that_did_not_go_out():
+    """App goes out while Deploy, whose file the cleared entry names with no
+    `repo` on its label, is held by the plan or has nothing yet. A later phase
+    writes the key into that file, for good or in a commit under one that takes
+    it away, and it went out with no question."""
+    for held in (True, False):
+        for texts in (("key: it does now\n",), ("key: it did\n", None)):
+            with d.door(plan=HOLD if held else "", ahead=("App",)) as x:
+                if held:
+                    phase_in_deploy(x, KEYS, "key: none\n")
+                else:       # it stands on origin since long
+                    changes(x.deploy, KEYS, "key: none\n")
+                    t.sh(x.deploy, "push", "-q", "origin", "main")
+                eid = enter(x, body=f"`Deploy/{KEYS}` is where it would stand.",
+                            repo="unknown")
+                cleared(x, eid)
+                assert asked(x) == [] and x.out(x.app), (held, texts)
+                lifts(x)
+                keys_in_deploy(x, *texts)
+                x.again()
+                assert asked(x) == [eid], (held, texts)
+                assert not x.out(x.deploy)
+
+
+def test_an_entry_on_two_repos_goes_out_with_each_by_itself():
+    """What App's push took out is not asked about again for as long as Deploy
+    has nothing to go out, or nobody may push it. Deploy's own push is asked
+    about, and once that is out too nothing is."""
+    for held in (True, False):
+        with d.door(plan=HOLD if held else "", ahead=("App",)) as x:
+            changes(x.app)
+            if held:
+                phase_in_deploy(x, KEYS, "key: none\n")
+            else:
+                changes(x.deploy, KEYS, "key: none\n")
+                t.sh(x.deploy, "push", "-q", "origin", "main")
+            eid = enter(x, body=f"In `src/app.py`, and in `Deploy/{KEYS}`.")
+            cleared(x, eid)
+            assert asked(x) == [] and x.out(x.app), held
+            changes(x.app, text="changed = 'again'\n")
+            assert asked(x) == [] and x.out(x.app), held
+            lifts(x)
+            keys_in_deploy(x, "key: it does now\n")
+            x.again()
+            assert asked(x) == [eid] and not x.out(x.deploy), held
+            cleared(x, eid)
+            assert asked(x) == [] and x.out(x.deploy), held
+            keys_in_deploy(x, "key: another\n")
+            assert asked(x) == [] and x.out(x.deploy), held
+
+
+def test_what_a_hand_pushed_of_a_held_repo_went_out_with_its_entries():
+    with d.door(plan=HOLD, ahead=("App",)) as x:
+        phase_in_deploy(x, KEYS, "key: none\n")
+        eid = enter(x, body=f"In `Deploy/{KEYS}`.", repo="Deploy")
+        cleared(x, eid)
+        assert asked(x) == [] and x.out(x.app)
+        t.sh(x.deploy, "push", "-q", "origin", "main")
+        lifts(x)
+        keys_in_deploy(x, "key: another\n")
+        x.again()
+        assert asked(x) == [] and x.out(x.deploy)
+
+
+def test_an_amendment_that_went_out_with_one_repo_is_news_for_the_other():
+    with d.door(ahead=("App",)) as x:
+        phase_in_deploy(x, KEYS, "key: none\n")
+        eid = enter(x, body=f"In `src/slice.py`, and in `Deploy/{KEYS}`.")
+        cleared(x, eid)
+        assert asked(x) == [] and x.out(x.app) and x.out(x.deploy)
+        close_out.amend_entry(x.slice_dir, eid, amended_by="code-reviewer R2",
+                              note="the live key", body="The live key, in "
+                              f"`src/slice.py` and in `Deploy/{KEYS}`.")
+        cleared(x, eid)
+        t.local_commit(x.app, "src/other.py")
+        assert asked(x) == [] and x.out(x.app)
+        changes(x.app, "src/slice.py", "again = 1\n")
+        assert asked(x) == [] and x.out(x.app)
+        keys_in_deploy(x, "key: it does now\n")
+        assert asked(x) == [eid] and not x.out(x.deploy)
+
+
+def test_an_acceptance_entry_on_a_repo_the_plan_held_waits_for_its_push():
+    """The stage had none of that repo's commits when the session wrote it."""
+    with d.door(plan=HOLD, ahead=("App",)) as x:
+        phase_in_deploy(x, KEYS, "key: the live one\n")
+        assert asked(x) == [] and x.out(x.app)
+        eid = enter(x, by="test-agent test r1", repo="Deploy", due="push",
+                    body="The live key.")
+        t.local_commit(x.app, "src/other.py")
+        assert asked(x) == [] and x.out(x.app)
+        lifts(x)
+        x.again()
+        assert asked(x) == [eid] and not x.out(x.deploy)
 
 
 def test_a_repo_whose_push_the_plan_holds_keeps_no_entry_from_going_out():
@@ -161,7 +308,7 @@ def test_a_repo_whose_push_the_plan_holds_keeps_no_entry_from_going_out():
         cleared(x, eid)
         assert asked(x) == [] and x.out(x.app) and not x.out(x.deploy)
         d.quiet(x.r._owed_hold)
-        assert x.r.state["let_out"] == {eid: 1}
+        assert not to_come(x, eid)
 
 
 def test_a_repo_behind_its_origin_is_no_push_of_the_slices():
@@ -466,7 +613,8 @@ def test_the_module_reaches_the_driver_through_the_loop_alone():
                              if isinstance(n, ast.Import) else
                              [n.module] if isinstance(n, ast.ImportFrom)
                              else [])}
-    assert imported == {"close_out", "pathlib", "re", "slice_commits"}
+    assert imported == {"close_out", "collections.abc", "pathlib", "re",
+                        "slice_commits"}
 
 
 def test_commits_written_anew_with_nothing_pushed_let_nothing_out():

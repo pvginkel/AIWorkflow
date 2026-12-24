@@ -1142,17 +1142,18 @@ the answer is what was written there.
   of the slice's; and any note where the change is a test-fixer's commit alone, which is mechanical
   and gated green, and which the driver notes on the entry.
 - **What a push took out is not asked about before the next** (`tools/let_out.py`). An entry that
-  was live as the hold passed is let out once every repo it can be about is out: the one its label
-  names and those that hold a file it names, or, where it names neither, all that had something to
-  go out. One about no repo that had is not let out. A repo is out once origin has each of the
+  was live as the hold passed goes out with each repo it names, by its label or by a file, one repo
+  at a time, and it is asked about again before the first push of one it has not gone out with. One
+  that names neither is let out once all that had something to go out is out, but for a repo the
+  plan holds. One about no repo that had is not let out. A repo is out once origin has each of the
   slice's commits that were to go, whoever pushed them and whatever a rebase made of them. What was
   written on the entry since asks all the same where it is about the next push: an amendment, a note
   that an unpushed commit holds it, a corrected label that has it owed, a strike taken off again. So
   does an entry that a phase's role or a test-fixer enters after the push.
 - **An entry of the acceptance session's is written on what is deployed**, and reaches the operator
-  as written. It holds a push only where it is about a repo that was to go out and has not, or where
-  another role has since written on it what asks above. What is owed before Acceptance is asked
-  before each round.
+  as written. It holds a push only where it is about a repo that had something to go out and has it
+  still, or where another role has since written on it what asks above. What is owed before Acceptance
+  is asked before each round.
 - **A precondition an agent noted as met** is struck once the last acceptance round has run on it,
   so that it does not come to the operator as still to do. One they went on without stays open, and
   does.
@@ -1195,6 +1196,13 @@ it had and has no more, whatever sha a rebase gave it since, or would make a bra
 there, the run stops (`blocked`) and names what it is. It can have been taken off for what is in it, which
 no check has to know. So the commits come off the base, or somebody who wants them out again pushes them by
 hand.
+
+**A push that is the operator's to make is read by none of them** (`tools/by_hand.py`): that of a
+repo the plan holds, and that of a commit the run cannot push. Its action in the close-out report
+ends in a paragraph that says so, *Before you push*, with the checks as lines to paste, or that the
+project names none for that repo. The plan loop writes it into a hold's action by the table as it is
+then. Each time the driver reports the hold it brings the paragraph to what it would run itself, in
+the text the operator reads: the wrap-up's where that restated the entry.
 
 **A slice can add a check to its own pushes and take none off** (`tools/check_table.py`), since any
 session can edit the file. Beside the checks the table names now run those it named before the
@@ -1515,7 +1523,8 @@ leave the machine" then deadlocked against that same ruling.
 
 **A repo the plan holds** (`## Push holds`) is pushed by nobody. It is left out of the push check,
 named in Acceptance's dispatch, whose procedure doc says *push*, and has an outstanding action in
-the report where it holds commits origin lacks. Before the driver knew of a hold the run had two
+the report where it holds commits origin lacks, with the checks that have not read them (§ Delivery,
+*The checks before a push*). Before the driver knew of a hold the run had two
 exits, violate the ruling or bail: one slice held `../HelmCharts`, whose push deploys dev and prd
 together, the session honoured it, the driver bailed `unpushed`, and the run session pushed 38
 seconds later, crash-looping prd.

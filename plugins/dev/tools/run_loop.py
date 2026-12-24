@@ -236,6 +236,7 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import asks  # noqa: E402
+import by_hand  # noqa: E402
 import checks  # noqa: E402
 import debrief  # noqa: E402
 import delivery  # noqa: E402
@@ -13223,7 +13224,8 @@ class RunLoop:
                 f"{Path(entry['repo']).name} out by hand",
                 f"The code-writer of P{phase_id} committed "
                 f"`{entry['sha'][:12]}` in {entry['repo']}, which the plan "
-                f"does not target, and the run cannot push it: {left}.",
+                "does not target, and the run cannot push it: "
+                f"{left}.\n\n{by_hand.in_run(self, Path(entry['repo']))}",
                 consequence="what the slice needs of it is on no origin, and "
                             "on no stage.",
                 provenance=f"witnessed — P{phase_id}, code-writer round {r}")
@@ -16747,14 +16749,16 @@ class RunLoop:
         """A held repo, entered in the close-out report once per run: the
         slice's commits stay local, so the push is a keystroke only the
         operator can make. Marked in state.json once the write is over, so a
-        write an operator's edit stopped is the resume's to make."""
+        write an operator's edit stopped is the resume's to make. Which checks
+        have not read those commits is brought up to date each time (by_hand.py),
+        since a later phase can change the table."""
         key = str(root)
         reported = self.state.setdefault("holds_reported", [])
-        if key in reported:
-            return
-        self.log(f"[push-check] {root.name} is held by the plan ({why}) — "
-                 "reported, not nudged")
         headline = f"Push {root.name} by hand when its hold lifts"
+        unread = by_hand.in_run(self, root)
+        if key not in reported:
+            self.log(f"[push-check] {root.name} is held by the plan ({why}) — "
+                     "reported, not nudged")
         where = (f"The slice's commits sit on `{self._base_branch(root)}` in "
                  "that repo and nowhere else; every repo the plan does not "
                  "hold was pushed as usual.")
@@ -16764,18 +16768,22 @@ class RunLoop:
             eid = find_by_headline(self.slice_dir, "Outstanding actions",
                                    headline)
             if eid is not None:
-                add_note(self.slice_dir, eid, "driver, push check",
-                         f"held as planned. {where}")
-                self.log(f"close-out {eid} noted: {headline}")
-                reported.append(key)
-                self._save_state()
+                by_hand.bring(self, eid, unread)
+                if key not in reported:
+                    add_note(self.slice_dir, eid, "driver, push check",
+                             f"held as planned. {where}")
+                    self.log(f"close-out {eid} noted: {headline}")
+                    reported.append(key)
+                    self._save_state()
                 return
         except ReportError as e:
             self.log(f"close-out not searched for the seeded hold ({e})")
+        if key in reported:
+            return
         self._report(
             "Outstanding actions", headline,
             f"`plan.md`'s `## Push holds` section holds `{root}`: {why}\n\n"
-            + where,
+            f"{where}\n\n{unread}",
             consequence="none in this run — the driver took the hold as the "
                         "ruling it is; nothing this repo deploys carries the "
                         "slice until you push it.",

@@ -49,6 +49,7 @@ from close_out import (
     owed_before_test,
     preconditions,
     record_path,
+    repo_key,
     standing_clear,
     standing_unsettled,
     strike_entry,
@@ -184,13 +185,14 @@ def _still_owed(loop) -> list[tuple[dict, dict[str, list[str]]]]:
     """Every entry the slice still owes something on, those owed before the
     push first: (entry, {what it is owed before: the reasons})."""
     _mended(loop)
+    to_come = let_out.to_come(loop)
     held: dict[str, tuple[dict, dict[str, list[str]]]] = {}
     for before, picks in ((PUSH, owed_before_push), (TEST, owed_before_test)):
         for entry, reasons in picks(
                 loop.slice_dir,
                 lambda e, note, before=before: bool(
                     moved(loop, e, before, note))):
-            if before == TEST or let_out.holds(loop, entry):
+            if before == TEST or to_come(entry):
                 held.setdefault(entry["id"], (entry, {}))[1][before] = reasons
     loop._save_state()
     return list(held.values())
@@ -554,11 +556,11 @@ def _stays(loop, entry: dict) -> str:
     if not loop._push_on():
         return ("This project pushes nothing, so the slice's commits stay "
                 "local until somebody pushes them.")
-    repo = (effective_labels(entry) or {}).get("repo")
-    if repo in {Path(key).name for key in loop._held_roots()}:
-        return (f"The plan holds {repo}'s push, so the slice's commits there "
-                "stay local until somebody pushes them.")
-    return ""
+    label = repo_key((effective_labels(entry) or {}).get("repo"))
+    held = next((Path(key).name for key in loop._held_roots()
+                 if repo_key(key) == label), None)
+    return (f"The plan holds {held}'s push, so the slice's commits there stay "
+            "local until somebody pushes them.") if held else ""
 
 
 def _push_ask(headline: str, stays: str, unsettled: bool, clear: bool

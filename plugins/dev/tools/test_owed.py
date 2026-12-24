@@ -1149,7 +1149,7 @@ def test_an_ask_names_no_push_that_nobody_makes():
                  "stay local until somebody pushes them.")
     mark = unsettles("B1", "P1's commit holds it.")
 
-    def asked(tmp, wrap=None, hold=False, **kw):
+    def asked(tmp, wrap=None, hold=False, label="../sibling", **kw):
         slice_dir, repo = t.make_slice(
             tmp, config=None if hold else t.rc(push=False))
         if hold:
@@ -1161,7 +1161,7 @@ def test_an_ask_names_no_push_that_nobody_makes():
         enter(slice_dir, **kw)
         if hold:
             close_out.relabel_entry(slice_dir, "B1", "code-writer", "there",
-                                    labels={"repo": "Sibling"})
+                                    labels={"repo": label})
         return one(scripted(slice_dir, repo, wrap=wrap))[0]
 
     for hold, why in ((False, local), (True, held_back)):
@@ -1176,7 +1176,7 @@ def test_an_ask_names_no_push_that_nobody_makes():
                 "taken back.\n\nIt is owed before a push: it is marked due "
                 "before the push. ")
         with tempfile.TemporaryDirectory() as tmp:
-            ask = asked(tmp, None, hold, due="push")
+            ask = asked(tmp, None, hold, "Sibling", due="push")
             assert ask["headline"] == f"Fix it, or go on with it: {HEADLINE}"
             assert labels(ask) == OPTIONS
             assert ask["body"].startswith(f"I recommend fixing it now. {why} ")

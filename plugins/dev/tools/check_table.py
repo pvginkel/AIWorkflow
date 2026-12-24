@@ -302,6 +302,23 @@ def before(loop, root: Path) -> list[str]:
           if cmd not in gone), *_of_the_slice(loop, root)]))
 
 
+def by_hand(loop, root: Path) -> list[str]:
+    """The checks before a push of `root` that somebody makes by hand (by_hand.py):
+    those of `before`. In a repo that is none of the run's, whose base the run
+    has nowhere, those of what other slices left there count whether or not it
+    still waits, and none where that does not read, since the run pushes nothing
+    there that it would have to be held for."""
+    if str(root) in loop.state["bases"]:
+        return before(loop, root)
+    try:
+        left = _read_waiting(loop, root)
+    except Bailout:
+        left = {}
+    return list(dict.fromkeys([
+        *(cmd for name, row in left.items() if name != _run_name(loop)
+          for cmd in row["checks"]), *_of_the_slice(loop, root)]))
+
+
 # -- what waits in a repo -------------------------------------------------------
 
 def _beside(loop, root: Path) -> Path:

@@ -407,7 +407,8 @@ def enters(headline="Production addresses stand in the commit", **kw):
             headline=headline, labels={
                 "trigger": "ordinary-condition", "impact": "broken",
                 "signal": "silent", "fix": "design",
-                "area": given.pop("area", "plain"), "repo": "repo"}, **given)
+                "area": given.pop("area", "plain"),
+                "repo": given.pop("repo", "repo")}, **given)
     return effect
 
 
@@ -844,6 +845,24 @@ def test_an_entry_the_passs_session_owes_before_the_push_stops_it():
                                "The operator: they are public.", clears="push")
             assert p.delivers() == {"B1": "landed"}
             assert p.out(APP) == [fix("B1")]
+
+
+def test_a_sensitive_entry_on_a_repo_no_phase_landed_in_stops_the_pass_too():
+    """The run has the repo for a commit that a phase made beside its Target,
+    and the pass pushes its fix there."""
+    def plant(slice_dir):
+        state = t.load_state(slice_dir)
+        root = Path(state["phases"].pop("2")["landed"]["root"])
+        sha = t.commit_file(root, "chart.yaml", "P1's\n", "P1: the chart")
+        sh(root, "push", "-q")
+        state["phases"]["1"]["outside_commits"] = [
+            {"repo": str(root), "sha": sha}]
+        (slice_dir / "state.json").write_text(json.dumps(state))
+
+    for label in (SIB, f"../{SIB}"):
+        with fixing(fixes=(("B1", SIB),), plant=plant) as p:
+            p.stops(4, "owed_hold", also=[enters(area="sensitive", repo=label)])
+            assert p.out(SIB) == [], label
 
 
 def test_leaving_the_fixes_out_over_an_owed_entry_keeps_the_entry():

@@ -233,7 +233,8 @@ The loop is the first thing to run on a slice, so it creates the slice's **close
 (its store `close-out.json`) and commits it before its first dispatch, and every dispatch names
 the report and `close_out.py`, the only way to write to it; what the planning agents write there
 is [close-out.md](close-out.md)'s. At exit 0 the loop seeds the report's actions from the plan:
-one entry per push-hold repo, listing the criteria owed after that push, and one per other act a
+one entry per push-hold repo, listing the criteria owed after that push and the project's checks
+that will not have read it ([run-loop.md](run-loop.md) § Delivery), and one per other act a
 criterion is owed after, in the words the plan-writer gave it
 ([plan-template.md](plan-template.md) § verification.json). Each holds the ids of the criteria it
 settles, in its `settles` field. It commits them under the same branch check, and however often
