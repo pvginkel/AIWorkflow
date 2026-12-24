@@ -43,8 +43,9 @@ A work item of the project builds one item of §8, and its session works to thes
   reached through a one-line method on `RunLoop`, which a test's fake can override. Code that
   changes in place stays in place: the driver is not split in this project (§9, C1).
 - **Green before the commit:** `kc project test` and `kc project lint`, run from this repo's
-  root. The suites run on four workers there, in about 560 MiB; a session adds no `pytest -n` of
-  its own beside them, since the `python` tool container can have as little as 1 GiB. In
+  root. The suites run on four workers there; a session adds no `pytest -n` of its own beside them. A
+  `python` tool container of 1 GiB, the catalog's, does not hold them from a fresh clone, where all four
+  compile the test files at once. This repo's own has 4 GiB. In
   PilotApp: the checks that repo's `CLAUDE.md` names for what the item touched.
 - **Versions.** No item bumps `plugin.json` or writes a changelog entry. Each item appends what it
   changed to the list under § 8, *For the changelog*, and item G writes the release's one entry
@@ -401,7 +402,18 @@ by its sha or by what it changes. The slice's are those the run has on record: w
 they committed outside their Targets and what its other sessions reported. What came into a base beside those,
 and origin did not bring, was left out of a verdict or made by hand. A repo that a phase committed in and none
 targets is one of the run's from then on: tested, gated, checked, pushed and followed as any, and the commit
-before the slice is below that commit.
+before the slice is below that commit. Not where its base holds a commit from before the phase that origin
+lacks, which that push would take along, or where nothing can push it: then the phase's commit there is an action
+of the operator's.
+
+**Which repos are the slice's has two answers, each in one place** (`close_out.py`). *What it can push* is every
+repo of `bases`, with those a phase landed in or still targets and the spec repo: the hold goes by it, and the
+wrap-up's list of what is owed before the push. *Where it worked* is where it landed or targets and where a phase
+committed outside its Target: the routes of an entry go by it.
+
+**A base that somebody rewrote takes nothing of the slice's off the record** (`history_rewrite.py`). What the base has
+over the slice's start that origin did not bring and no record has goes on the record that lost its own, a phase's as
+commits that no verdict names, so the review, the docs and the hold read it.
 
 **The driver pushes a commit, never a branch**: the one it gated and the checks read, whatever the base has
 gained since. A project's `push` command does the same (§4).
@@ -578,6 +590,13 @@ whichever commit brought it. All of it comes back: the fix was taken out, droppe
 part does, or the lines have changed since: somebody worked on it, and it is in. Another slice's commit for its
 own entry of the same id never stands for one.
 
+**In a tree that sessions share, the spec repo's among them, a commit is the pass's only where the verdict of its
+session reports it**, and the session ended well. What an entry's id in a subject finds beside that is offered to the
+session that is taken up after a stop, and else is neither pushed nor taken for a fix: the entry is a card that names
+it. In the spec repo a commit that changes `slices/` alone is a slice's record and no fix.
+
+**A session and a gate of the pass work in a repo that was last set up on what is checked out there.**
+
 **The run's rulings are the run's.** An `accept` in the plan let the slice go on to its push with one red. The
 pass does not read it.
 
@@ -619,7 +638,16 @@ rule on, and the pass has none.
   goes out with the slice, and is no part of a round that was open. A commit on a detached head gets a
   branch, and somebody's own branch that is checked out gives way to the run's. A driver that was killed took
   nothing down: then all that is uncommitted is put aside, and the session that is taken up again is told
-  where, since it knows its own.
+  where, since it knows its own. That a base was rewritten over a kill is told by where the run last saw it, and
+  a test-fixer's open round is counted from the commit that took the place of the one it began behind.
+- **The same look is made as the run comes to work in a repo**: before a phase's, the wrap-up's or the docs'
+  branch is cut, before a full test run and in each pass of Delivery. So it reaches a repo that a later phase is the
+  first to take up, and what somebody did while the driver worked. A base is the branch the run first saw there.
+- **What the driver takes out of a repo goes through one place as well** (`put_aside.py`): nothing uncommitted
+  without a copy, and no commit that the round's verdict does not list without a branch. What reports the round
+  says where they are, or one event does.
+- **A run has a row beside each repo it works in** (`aiworkflow-checks.json` in the git folder), from its start until
+  it is over: what of it waits there for a push, and the checks before it (§2.6, steps 1 and 3).
 - **A test-fixer's round is over with the tree as its session ends**, on record before the gate or anything
   else runs again: a stop behind it takes nothing back.
 - **A question that nobody was asked is put by the next start that can**, however many end before it.
@@ -3710,9 +3738,9 @@ parallel to other work? I think that would gain more."
     has it ahead, before the hold and the checks, so a push somebody makes by hand over a stop is followed.
     The run does the same since, from when a step lands the commit.
   - *Review of W3's fixes, advisory 19*: all three. A fix in a shared repo is told to the session as its to
-    make, known by the entry's id, gated and pushed with the rest; left out, it stays, and the card says so.
+    make, known by the verdict's `commits` (L21), gated and pushed with the rest; left out, it stays, and the card says so.
     The dispatch names the redactor and the `Never print:` paths. A fix committed in the spec repo, or in a
-    shared one, before a stop counts for the pass that starts over, which tells its session of it.
+    shared one, before a stop is offered by name to the session of the pass that starts over, and counts where that one reports it (L21).
   - *Review of W3's fixes, blocking 3's half*: `put_aside.leave` where the branches are cut anew, with what
     `put_aside.own` read as the session ended. A person's commit there is never taken into the base, since the
     pass pushes its own alone. A commit the session made outside its branches is kept too. Once the delivery
@@ -3979,7 +4007,7 @@ parallel to other work? I think that would gain more."
     - a base that moved behind the gate is gated again before its push;
     - one of two fixes on origin does not count for both;
     - a person's commit on a fixes branch is not taken into the base (`take=False`), nor a branch of theirs deleted;
-    - a commit in the slice's own folder is no fix in the spec repo;
+    - a commit that changes `slices/` alone is no fix in the spec repo;
     - a pass killed at its start is not over, and a round of the test-fixer's that was cut short is taken up.
   - **22. The hole's**: 7 of 20 broken rules turn no test red. Five count: `_dropped` in the pass's document, the
     pass's own `table_at`, `_unread` by the old table, a start commit without the file, and a `delivery` that is no
@@ -4422,12 +4450,12 @@ parallel to other work? I think that would gain more."
     after it as if nothing had been.
   - **An edit made over a stop of a run is put aside before anything runs**, on a phase's own branch too, unless the
     driver was killed, in each repo that the run has begun on and no other session shares. One stops the fixes pass until
-    it is put away. A person's own branch that is checked out there gives way to the run's, and keeps its commits. *In a
-    repo that only a later phase takes up neither is so yet: L13 of the last review, under W8.*
+    it is put away. A person's own branch that is checked out there gives way to the run's, and keeps its commits. So
+    in a repo that only a later phase takes up, since L13.
   - **After a kill all uncommitted work is aside**, with an event, and the session that is taken up again is told where its
-    own is. It used to find it in the tree, somebody's edits with it. *On a phase's own branch that is so still: L15.*
+    own is. It used to find it in the tree, somebody's edits with it.
   - **A run stops where the open branch of a phase, the wrap-up or the docs still holds a commit that somebody took off
-    the base** (`blocked`, with the rebase to run): the merge would bring it back. *Not after a kill: L17.*
+    the base** (`blocked`, with the rebase to run): the merge would bring it back.
   - **`Retire it` holds for the repo it was given on.** The next repo is asked about by itself.
   - **What another slice left behind can hold this slice's push**: a check that the table names no more, over commits
     that wait on the base. The stop says whose they are.
@@ -4464,7 +4492,6 @@ parallel to other work? I think that would gain more."
   **Left as they are, each on its card or here:**
   - A base that somebody rebased onto a moved origin by hand, with a phase open, stops the run once at that phase's
     merge, as it did before (a comment on AIWF-363).
-  - A phase's own branch is not looked at after a kill: an edit there stops the phase's merge once, and is told of then.
   - Nor can a branch be told that the driver had cut for a phase as it was killed, before that was on record. With a
     commit of somebody's on it the run stops there (`lost_work`), and says so.
   - A driver killed between a gate's red and the test-fixer's dispatch loses a red that passes by the next run (AIWF-366).
@@ -4473,8 +4500,6 @@ parallel to other work? I think that would gain more."
     wrap-up out, on the branch that the report names (AIWF-372).
   - Origin merged into the base and pushed by hand while the wrap-up's session works gets no full test run (AIWF-367).
   - A page that a doc-writer committed before a kill, and handed back `blocked` on, goes out as a commit by hand (AIWF-370).
-  - In a repo that sessions share another slice's commit can still stand for a fix that was taken out (AIWF-373). No
-    project has a shared repo of code.
 
   **For the later items, from the third fixes:**
   - **W8**: `over_a_stop.py`, `check_table.py`, `slice_commits.py`, `take_back.py` and `put_aside.py` belong into

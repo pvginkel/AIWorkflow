@@ -139,7 +139,7 @@ def test_a_repo_that_the_plan_of_a_slice_that_is_over_holds_is_asked_about():
         d.r._stand()
         d.r.state["run_phase"] = "done"
         d.r._save_state()
-        d.r._stand_as_left()
+        d.r._stand()
         two = next_slice(d)
         path = two.slice_dir / "plan.md"
         path.write_text(path.read_text().replace(HOLD, ""))
@@ -256,6 +256,7 @@ def test_a_commit_of_a_session_that_the_run_stopped_behind_is_in_the_row():
 def test_a_halt_behind_a_session_has_its_commit_in_the_row_too():
     with door(PLAIN, ahead=()) as d:
         d.r._stand()
+        d.r._looked = True
         made = t.local_commit(d.app, "src/late.py")
         d.r.state["base_dispatches"] = [{
             "role": "test-agent", "round": 1, "outcome": "clean",

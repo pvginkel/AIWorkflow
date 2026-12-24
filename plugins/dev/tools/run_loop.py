@@ -22008,10 +22008,12 @@ class RunLoop:
     def _stand_as_left(self) -> None:
         """The run's rows beside its repos as it ends or stops
         (`delivery.stand`): what a session committed behind the last step is in
-        them, and a run that is over leaves none but for what still waits.
-        Never a failure: it may not mask the end."""
+        them, and a run that is over leaves none but for what still waits. One
+        that ended before it had looked at its repos, as a refused one, leaves
+        what is there. Never a failure: it may not mask the end."""
         try:
-            self._stand()
+            if self._looked:
+                self._stand()
         except Exception as e:
             self.log("what waits for a push was not noted beside the run's "
                      f"repos ({getattr(e, 'details', None) or e})")

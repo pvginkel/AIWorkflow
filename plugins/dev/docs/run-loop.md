@@ -1281,8 +1281,8 @@ the migration check and the hold read it, and no old commit is handed to anybody
 commit that no verdict names nobody can say, so every phase's `Never print:` paths are held out of it.
 
 **A repo that a phase committed in and none targets is one of the run's from then on**, with its
-place in the full test run, the gates and the pushes. The run does not take it, and the commit is an action of the operator's in the
-close-out report,
+place in the full test run, the gates and the pushes. In two cases the run does not take it, and the
+commit is an action of the operator's in the close-out report:
 
 - where nothing could push it: the repo has no `origin` or no base, or its base has not got the commit;
 - where its base holds a commit that origin lacks and that was made before the phase began: another

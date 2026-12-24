@@ -77,7 +77,8 @@ class PassLoop(d.BuildLoop):
         return super()._setup_exec(argv, cwd, log_file)
 
     def _is_set_up(self, root, what):
-        if self.installed.get(Path(root).resolve()) \
+        if (Path(root) / t.run_loop.MANIFEST_REL).is_file() \
+                and self.installed.get(Path(root).resolve()) \
                 != t.run_loop.content_tree(root):
             self.broken.append(f"{what} in {root}, set up on another tree")
 
