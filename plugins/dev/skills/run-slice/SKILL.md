@@ -219,8 +219,9 @@ ask is read back with `asks.py absorb <document>`, and its ruling lands by what 
   as the answer says. What has to come out of a commit is the operator's to take out, unless their
   words hand it to you: then exactly what they name, in commits origin does not have, and nothing
   printed of it. `Accept it`: nothing to write. The check reads the answer in the document itself, so
-  commit that as Pilot wrote it back, and change neither it nor the check. `Stop the slice`: as stop
-  here, below.
+  commit that as Pilot wrote it back, and change neither it nor the check. `Retire it`, offered on a check
+  that `.aiworkflowrc` no longer names: the same, and there the driver reads it, a person's answer alone.
+  `Stop the slice`: as stop here, below.
 - **A red build nobody settled** (`reason: delivery_red`) — `Build it again`: resume, and start no
   build yourself: the driver pushes an empty commit on top of the red one, with the devlock held and
   the project's check round the push, which a build started by hand has not. `Fix it in this slice`:
@@ -328,8 +329,8 @@ which lists the step and starts it.
    them, each filed as a `card` ruling is, then run `close` and `render`. An entry that an `asks:`
    line names is the pass's own and nobody has ruled on it. It goes to the operator with what could
    not be carried out, an ask under its id as `close_out.py show` has it, and `close` waits for that
-   document's continuation, which carries the answer out and strikes the entry, their words the
-   reason. Commit the store,
+   document's continuation. That marks a `fix now` for another pass, as step 1 has it, and carries
+   any other answer out and strikes the entry, their words the reason. Commit the store,
    `close-out.md` as Pilot wrote it back, the record, and the `state.json`, `log.txt` and
    `debrief.json` the pass wrote, by name. A report with many rulings to carry out is a
    sub-agent's, briefed with this section.
@@ -351,13 +352,19 @@ pass's own command again, `run_loop.py fixes <slice> --detach --spec-push`, with
 Go on from step 2's wait.
 
 - `Build it again`, `Look again`: nothing. The driver does it, and you start no build and no rollout.
-- `Clear it`, `Accept it`: as a run's check that holds the push ([the continuation](#the-continuation)).
-  What has to come out of a commit comes out of the base branch, where the fixes stand.
+- `Clear it`, `Accept it`, `Retire it`: as a run's check that holds the push ([the continuation](#the-continuation)).
+  What has to come out of a commit comes out on the branch the document names, where the fixes stand:
+  the base is without them. Leave the repo on its base again.
 - `Go on` over a red build or a failed rollout: `--go-on "<their words>"`. For a red build, file the red
-  as a card first, the document's section its body, as a `card` ruling is.
+  as a card first, as a `card` ruling is: its title says which repo's build is red and on what, and its
+  body is the facts of the document's section, the commit, the tests and the logs, with neither the
+  question nor its recommendation.
 - `Go on` with an entry that is owed: the note `--clears push`, as the continuation has it. An action,
   done, is struck as a pre-run action is.
-- `Leave the fixes out`: `--leave-out "<their words>"`. What is not on origin comes back as a card.
+- An action done where a container ran out of memory: nothing. The gate runs again.
+- `Leave the fixes out`: `--leave-out "<their words>"`. What is not on origin comes back as a card that
+  names the branch with it. What is on origin the pass still follows to its end, so it can stop once more,
+  on a red build or a failed rollout.
 - An answer that asks for more than these: the pass takes no new work, so it is `Go on` or `Leave the
   fixes out`, whichever their words fit, and the work they ask for a card.
 

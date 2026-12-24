@@ -388,9 +388,10 @@ named at the end of the command's log. So a command:
 
 The table is read once, as the driver starts, unlike `push.enabled`: a phase that changes a `push` or a
 `follow` changes it for the next start. A `before` or an `others` that a slice takes out or changes still
-runs as it was before each push of that slice's, beside what the table says now
+runs as it was before each push of that slice's and of its fixes pass's, beside what the table says now
 ([run-loop.md](run-loop.md) § After the last phase, *Delivery*). So a slice that retires a check on purpose
-keeps what the check runs until the slice after it. The run profile of preflight checks that each `path`
+leaves what the check runs in place, for the slice after it to remove. Where it is gone too, the push is
+held, and the operator can answer `Retire it`. The run profile of preflight checks that each `path`
 is a git checkout.
 
 The order of the pushes is the slice's, in its plan ([plan-template.md](plan-template.md), `## Push

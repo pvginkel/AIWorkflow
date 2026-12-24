@@ -25,6 +25,7 @@ import shutil
 from collections.abc import Collection, Iterable, Sequence
 from pathlib import Path
 
+from close_out import ReportError, _read_store
 from loop_errors import Bailout
 
 # What each step was doing when it met the work, as its event says it.
@@ -234,20 +235,22 @@ def _row(loop, step: str, root: Path, **what) -> None:
 
 def report(loop) -> None:
     """One event over what was put aside and has none yet. A kill between the
-    two leaves it to the resume, which asks here too."""
+    two leaves it to the resume, which asks here too, and which finds the event
+    where the kill fell behind it."""
     rows = [row for row in loop.state.get("put_aside") or ()
             if not row.get("entry")]
     if not rows:
         return
     names = list(dict.fromkeys(Path(row["repo"]).name for row in rows))
-    eid = loop._report(
+    told = list(map(_told, rows))
+    eid = _entered(loop, told) or loop._report(
         "Notable events",
         f"Work in {' and '.join(names)} that the run cannot tell for its own was "
         "put aside",
         "The run went back to where a step began, and found work there that it "
         "cannot tell for its own: made by hand while it stood stopped, or left "
         "by a session that was killed. The slice goes out without it, and the "
-        "run deletes none of it.\n\n" + "\n".join(map(_told, rows)),
+        "run deletes none of it.\n\n" + "\n".join(told),
         consequence="what was made there by hand is not in what this slice "
                     "delivers.",
         provenance="witnessed — the driver, before it reset each repo",
@@ -258,6 +261,16 @@ def report(loop) -> None:
         for row in rows:
             row["entry"] = eid
         loop._save_state()
+
+
+def _entered(loop, told: list[str]) -> str | None:
+    """The entry that has these lines already."""
+    try:
+        return next((entry["id"] for entry in
+                     _read_store(loop.slice_dir)["entries"]
+                     if set(told) <= set(entry.get("body") or ())), None)
+    except ReportError:
+        return None             # `_report` says that it cannot be written
 
 
 def _told(row: dict) -> str:

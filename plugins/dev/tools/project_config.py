@@ -181,7 +181,6 @@ from __future__ import annotations
 
 import json
 import tomllib
-from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -672,24 +671,34 @@ def _delivery(table: dict, root: Path, spec_repo: Path | None,
     return tuple(entries)
 
 
-def checks_in(text: str, root: Path, where: Path
-              ) -> Callable[[Path], tuple[str, ...]]:
-    """The checks before a push, by the repo that is pushed, that the
-    `[delivery]` table of `text` names: a `.aiworkflowrc` of the repo at `root`
-    as a commit has it, which `where` says in a ConfigError. Nothing else of the
-    file is read, since a key of another plugin's in it has no say in this."""
+@dataclass(frozen=True)
+class Checks:
+    """The checks before a push that one version of the file names: `entries`
+    the repos it has an entry for, `others` the checks of every other."""
+    entries: tuple[RepoDelivery, ...] = ()
+    others: tuple[str, ...] = ()
+
+    def of(self, root: Path) -> tuple[str, ...]:
+        """Those of a push of the repo at `root`."""
+        return _entry_for(self.entries, self.others, root).before
+
+
+def checks_in(text: str, root: Path, where: Path) -> Checks:
+    """The checks that the `[delivery]` table of `text` names: a
+    `.aiworkflowrc` of the repo at `root` as a commit has it, which `where` says
+    in a ConfigError. Nothing else of the file is read, since a key of another
+    plugin's in it has no say in this."""
     try:
         table = tomllib.loads(text).get("delivery")
     except tomllib.TOMLDecodeError as e:
         raise ConfigError(f"{where} is not valid TOML: {e}") from None
     if table is None:
-        return lambda repo: ()
+        return Checks()
     if not isinstance(table, dict):
         raise ConfigError(f"`delivery` in {where} is no table.")
-    entries = _delivery(table, root, None, where)
-    others = (_strings(table, "others", "delivery.others", where)
-              if "others" in table else ())
-    return lambda repo: _entry_for(entries, others, repo).before
+    return Checks(_delivery(table, root, None, where),
+                  _strings(table, "others", "delivery.others", where)
+                  if "others" in table else ())
 
 
 def load(root: Path) -> ProjectConfig:

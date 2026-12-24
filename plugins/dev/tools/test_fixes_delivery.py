@@ -12,6 +12,8 @@ Run: `python3 ${CLAUDE_PLUGIN_ROOT}/tools/test_fixes_delivery.py` or via pytest.
 
 import contextlib
 import json
+import os
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -177,6 +179,22 @@ class Pass:
             return 0
         return call
 
+    def waits_on_its_branch(self, repo, *subjects):
+        """Whether what is not on origin yet is off the base, which nothing of
+        the pass is on, and on the pass's own branch: so it is at every stop."""
+        assert self.kept_on_its_branch(repo, *subjects)
+        assert self.out(repo) == []
+        return True
+
+    @contextlib.contextmanager
+    def by_hand(self, repo):
+        """What a person does on the pass's branch over a stop: its checkout,
+        back on the base after."""
+        root = self.repos[repo]
+        sh(root, "checkout", "-q", t.FIXES)
+        yield root
+        sh(root, "checkout", "-q", "main")
+
     def kept_on_its_branch(self, repo, *subjects, at=None):
         """Whether what was left out is off the base, which stands at `at`, or
         where it stood before the pass, and on the pass's own branch."""
@@ -266,8 +284,14 @@ class Pass:
         assert not (self.slice_dir / "bailout.json").exists()
 
     def killed(self, **kw):
+        def unless(real):
+            return lambda *args: (None if isinstance(sys.exception(), Killed)
+                                  else real(*args))
         try:
-            self.run(**kw)
+            with patched(fixes_delivery, **{
+                    name: unless(getattr(fixes_delivery, name))
+                    for name in ("_give_back", "_stand_down")}):
+                self.run(**kw)
         except Killed:
             self.r.devlock.release(lambda *_: None)     # as its end does
             assert self.state.get("exit") is None
@@ -499,18 +523,21 @@ def test_the_projects_wrapper_makes_the_push_and_origin_says_that_it_did():
 def test_an_origin_that_moved_is_taken_in_and_the_fixes_gated_again_on_it():
     """In a project that has the driver take no origin too: its test phase's
     session does that, and the pass has none."""
-    for config in (conf(), conf(take=False, lease=False, table=False)):
+    for config, gates in ((conf(), 1), (conf(), 2), (
+            conf(take=False, lease=False, table=False), 2)):
         with fixing(config) as p:
             theirs, made = [], []
-            assert p.delivers(also=[
-                p.moves(APP, tips=theirs),
-                lambda _, p=p, made=made: made.append(p.head(APP, t.FIXES))
-            ]) == {"B1": "landed"}
+            comes = p.moves(APP, tips=theirs)
+            # before the first gate, or as it runs, which makes one more
+            given = ({"also": [comes]} if gates == 1 else {"prep":
+                     lambda r, comes=comes: r.gate_at.update({1: comes})})
+            given.setdefault("also", []).append(
+                lambda _, p=p, made=made: made.append(p.head(APP, t.FIXES)))
+            assert p.delivers(**given) == {"B1": "landed"}
             now = p.head(APP)
             assert p.head(APP, "main~1") == theirs[0] and now != made[0]
             assert p.out(APP) == ["elsewhere: theirs.txt", fix("B1")]
-            # one gate before origin came in, and at least one after it
-            assert p.r.did[:2] == [f"gate {APP}"] * 2
+            assert ((str(p.repos[APP]), made[0]) in p.r.gated) is (gates == 2)
             assert (str(p.repos[APP]), now) in p.r.gated
             assert p.fx["entries"]["B1"]["commit"] == now
             assert p.entry("B1")["strike"]["commit"] == now
@@ -593,8 +620,8 @@ def test_the_test_fixer_is_told_whose_the_red_is_and_what_becomes_of_it():
         [said] = map(t.flat, d.prompts(p.r, "test-fixer"))
         assert said.startswith("The close-out of slice 074_test_slice is "
                                "answered, and its fixes pass has made")
-        assert f"`{p.start[APP]}`, the commit of main that the fixes stand on" \
-            in said
+        assert f"`{p.start[APP]}`, the commit of {t.FIXES} that the fixes " \
+            "stand on" in said
         assert f"git diff {p.start[APP]}..{p.head(APP, t.FIXES)}" in said
         assert "leaves the fixes out" in said and "appends a phase" not in said
     with fixing(here=[[T1]], commands={FOLLOW: [lists_red(T1)]},
@@ -645,8 +672,7 @@ def test_a_gate_past_its_time_runs_once_more_and_then_leaves_them_out():
 
 
 def test_a_red_in_the_second_repo_leaves_out_its_fixes_alone():
-    """Red on what the first one's build committed there, which its base keeps:
-    it is on origin."""
+    """Red on what the first one's build committed there."""
     with fixing(fixes=TWO, script=[fixer("issues", "in_slice")]) as p:
         theirs = []
 
@@ -661,7 +687,7 @@ def test_a_red_in_the_second_repo_leaves_out_its_fixes_alone():
         assert p.out(SIB) == [fix("B1")] and p.head(SIB) != p.start[SIB]
         assert p.out(APP) == ["elsewhere: pins.yaml"]
         assert p.r.ran_without == [(APP, theirs[0])]
-        assert p.kept_on_its_branch(APP, fix("B2"), at=theirs[0])
+        assert p.kept_on_its_branch(APP, fix("B2"))
         assert p.fx["outcome"] == "partial"
 
 
@@ -685,10 +711,11 @@ def test_a_check_that_holds_the_push_stops_the_pass_until_it_passes():
 def test_a_commit_amended_over_the_hold_goes_out_and_is_the_one_recorded():
     with fixing(CHECKED, commands={SCAN: [1]}) as p:
         p.stops(4, "delivery_hold")
-        held = p.head(APP)
-        (p.repos[APP] / "a.txt").write_text("a\nwith nothing of production\n")
-        sh(p.repos[APP], "commit", "-qa", "--amend", "--no-edit")
-        cleared = p.head(APP)
+        held = p.head(APP, t.FIXES)
+        with p.by_hand(APP) as root:
+            (root / "a.txt").write_text("a\nwith nothing of production\n")
+            sh(root, "commit", "-qa", "--amend", "--no-edit")
+        cleared = p.head(APP, t.FIXES)
         assert p.delivers() == {"B1": "landed"}
         assert p.out(APP) == [fix("B1")] and p.head(APP) == cleared != held
         assert p.fx["entries"]["B1"]["commit"] == cleared
@@ -698,11 +725,12 @@ def test_a_commit_amended_over_the_hold_goes_out_and_is_the_one_recorded():
 def test_a_commit_taken_out_over_the_hold_is_recorded_as_none_that_landed():
     with fixing(CHECKED, commands={SCAN: [1]}) as p:
         p.stops(4, "delivery_hold")
-        sh(p.repos[APP], "reset", "-q", "--hard", "HEAD~1")
+        with p.by_hand(APP) as root:
+            sh(root, "reset", "-q", "--hard", "HEAD~1")
         assert p.delivers() == {"B1": "carded"}
         assert not p.pushes and p.out(APP) == []
         assert p.head(APP) == p.start[APP]
-        assert "taken out of the base" in p.card("B1")
+        assert "was taken out by hand in repo" in p.card("B1")
         assert p.lines()[1].startswith("carded: B1")
 
 
@@ -710,10 +738,11 @@ def test_one_of_two_commits_taken_out_over_the_hold_is_carded_alone():
     with fixing(CHECKED, fixes=(("B1", APP), ("B2", APP)),
                 commands={SCAN: [1]}) as p:
         p.stops(4, "delivery_hold")
-        sh(p.repos[APP], "reset", "-q", "--hard", "HEAD~1")
+        with p.by_hand(APP) as root:
+            sh(root, "reset", "-q", "--hard", "HEAD~1")
         assert p.delivers() == {"B1": "landed", "B2": "carded"}
         assert p.out(APP) == [fix("B1")]
-        assert "taken out of the base" in p.card("B2")
+        assert "was taken out by hand in repo" in p.card("B2")
 
 
 def test_a_fix_cannot_take_the_check_off_its_own_push():
@@ -944,7 +973,7 @@ def test_a_push_that_is_refused_stops_the_pass_and_the_next_command_makes_it():
     with fixing() as p:
         assert "did not reach origin in 3 tries" in p.stops(
             3, "blocked", prep=refuses)["details"]
-        assert p.out(APP) == [] and p.subjects(APP) == [fix("B1")]
+        assert p.waits_on_its_branch(APP, fix("B1"))
         assert p.delivers() == {"B1": "landed"}
         assert p.steps == [f"push {APP}", f"{FOLLOW} {APP}"]
 
@@ -964,7 +993,7 @@ def test_a_test_fixer_that_is_blocked_stops_the_pass():
     red = {"delivery_gates": [False] * 2, "script": [fixer("blocked")]}
     with fixing(**red) as p:
         p.stops(3, "blocked")
-        assert p.out(APP) == [] and p.subjects(APP) == [fix("B1")]
+        assert p.waits_on_its_branch(APP, fix("B1"))
         assert p.delivers() == {"B1": "landed"}
     with fixing(**red) as p:
         p.stops(3, "blocked")
@@ -1006,7 +1035,7 @@ def test_pilots_halt_before_the_push_keeps_everything_here():
         with patched(t.run_loop, HALT_FILE=halt):
             p.ends_at(7, prep=lambda r: r.gate_at.update(
                 {1: lambda _: halt.write_text("")}))
-            assert p.out(APP) == [] and p.subjects(APP) == [fix("B1")]
+            assert p.waits_on_its_branch(APP, fix("B1"))
             assert p.run() == 7 and not p.r.did, "the halt holds"
             halt.unlink()
             assert p.delivers() == {"B1": "landed"}
@@ -1111,82 +1140,87 @@ def test_going_on_after_a_look_that_was_cut_short_is_no_other_look():
 
 # -- what a person did over a stop ---------------------------------------------
 
-def test_a_commit_made_on_the_base_over_a_stop_goes_out_with_the_fixes():
+def test_a_commit_made_on_the_fixes_branch_over_a_stop_goes_out_with_them():
+    """The document says that what is put right is put right there."""
     with fixing(CHECKED, commands={SCAN: [1]}) as p:
         p.stops(4, "delivery_hold")
-        t.local_commit(p.repos[APP], "hotfix.txt")
+        assert t.FIXES in p.ask["body"]
+        with p.by_hand(APP) as root:
+            t.local_commit(root, "cleared.txt")
         assert p.delivers() == {"B1": "landed"}
-        assert p.out(APP) == [fix("B1"), "local: hotfix.txt"]
-        assert not p.entered() and not sh(p.repos[APP], "branch", "--list",
-                                          "aside/*")
-
-
-def test_fixes_that_another_commit_stands_on_stay_though_left_out():
-    """By the operator's word, and by a red the command taken up again met:
-    taking them out would rewrite what somebody else made."""
-    for kw in ({"answer": ("leave-out", "no")},
-               {"delivery_gates": [False] * 2,
-                "script": [fixer("issues", "in_slice")]}):
-        with fixing(CHECKED, commands={SCAN: [1]}) as p:
-            p.stops(4, "delivery_hold")
-            made, hotfix = p.head(APP), t.local_commit(p.repos[APP], "hot.txt")
-            assert p.delivers(**kw) == {"B1": "carded"}
-            assert p.head(APP) == hotfix and p.out(APP) == []
-            assert p.fx["repos"][str(p.repos[APP])]["stands"] is True
-            assert not p.entered() and not sh(p.repos[APP], "branch", "--list",
-                                              "aside/*")
-            assert "stays on the base branch" in p.card("B1")
-            assert f"goes out with the next push there: `{made[:12]}` in " \
-                f"{APP}" in p.card("B1")
-
-
-def test_a_commit_taken_off_again_over_a_later_stop_holds_no_fix_in_the_base():
+        assert p.out(APP) == [fix("B1"), "local: cleared.txt"]
+    # and stays on it with them where they are left out
     with fixing(CHECKED, commands={SCAN: [1]}) as p:
         p.stops(4, "delivery_hold")
-        t.local_commit(p.repos[APP], "hot.txt")
-        p.stops(4, "delivery_hold", commands={SCAN: [1]})
-        sh(p.repos[APP], "reset", "-q", "--hard", "HEAD~1")
+        with p.by_hand(APP) as root:
+            t.local_commit(root, "cleared.txt")
         assert p.delivers(answer=("leave-out", "no")) == {"B1": "carded"}
-        assert p.kept_on_its_branch(APP, fix("B1"))
+        assert p.kept_on_its_branch(APP, fix("B1"), "local: cleared.txt")
+        assert f"is on the branch `{t.FIXES}` in repo" in p.card("B1")
+
+
+def test_the_pass_pushes_nothing_that_somebody_committed_on_the_base():
+    """A run that stands stopped there, whose phase nobody has reviewed: the
+    pass waits for it, and can be ended."""
+    with fixing(CHECKED, commands={SCAN: [1]}) as p:
+        p.stops(4, "delivery_hold")
+        theirs = t.local_commit(p.repos[APP], "phase.txt")
+        said = p.stops(3, "blocked")["details"]
+        assert "local: phase.txt" in said and not p.r.did
+        assert p.out(APP) == [] and p.head(APP) == theirs
+        sh(p.repos[APP], "push", "-q", "origin", "main")
+        assert p.delivers() == {"B1": "landed"}
+        assert p.out(APP) == ["local: phase.txt", fix("B1")]
+    with fixing(CHECKED, commands={SCAN: [1]}) as p:
+        p.stops(4, "delivery_hold")
+        theirs = t.local_commit(p.repos[APP], "phase.txt")
+        assert p.delivers(answer=("leave-out", "no")) == {"B1": "carded"}
+        assert p.kept_on_its_branch(APP, fix("B1"), at=theirs)
+        assert "next push" not in p.card("B1")
 
 
 def amended_and_left_out(p, *how):
     """The fix amended by hand over the stop, and then left out: its subject."""
     p.stops(4, "delivery_hold")
-    (p.repos[APP] / "a.txt").write_text("a\nwith no address\n")
-    sh(p.repos[APP], "commit", "-qa", "--amend", *how)
-    [subject] = p.subjects(APP)
+    with p.by_hand(APP) as root:
+        (root / "a.txt").write_text("a\nwith no address\n")
+        sh(root, "commit", "-qa", "--amend", *how)
+    [subject] = p.subjects(APP, t.FIXES)
     assert p.delivers(answer=("leave-out", "no")) == {"B1": "carded"}
+    assert p.head(APP, t.FIXES)[:12] in p.card("B1")
     return subject
 
 
-def test_a_fix_amended_over_a_stop_comes_out_of_the_base():
-    """What the check found may be in it still, and would go out with the next
-    push of that repo."""
-    with fixing(CHECKED, commands={SCAN: [1]}) as p:
-        subject = amended_and_left_out(p, "--no-edit")
-        assert p.out(APP) == [] and p.kept_on_its_branch(APP, subject)
-
-
-def test_a_fix_reworded_over_a_stop_comes_out_of_the_base_too():
-    """Its subject names its entry still, which is how the record knows it."""
-    with fixing(CHECKED, commands={SCAN: [1]}) as p:
-        subject = amended_and_left_out(p, "-m", "B1: the change, no address")
-        assert p.out(APP) == [] and p.kept_on_its_branch(APP, subject)
+def test_a_fix_amended_or_reworded_over_a_stop_is_the_one_its_card_names():
+    """What the check found may be in it still."""
+    for how in (("--no-edit",), ("-m", "B1: the change, no address"),
+                ("-m", "the change, no address")):
+        with fixing(CHECKED, commands={SCAN: [1]}) as p:
+            subject = amended_and_left_out(p, *how)
+            assert p.out(APP) == [] and p.kept_on_its_branch(APP, subject)
 
 
 def test_a_test_fixers_commit_that_did_not_go_out_is_no_other_hands():
     """Made on a red build of what is on origin, and held by the check: it is
-    the pass's own, and goes with what is left out."""
+    the pass's own, and goes with what is left out. The build is asked about
+    all the same."""
     with fixing(conf(app=("before", "follow")),
                 commands={SCAN: [0, 1], FOLLOW: [lists_red()]},
                 script=[fixer("clean", "in_slice", fixes())]) as p:
         p.stops(4, "delivery_hold")
-        first = p.head(APP, "main~1")
-        assert p.subjects(APP) == [fix("B1"), "local: src/fix.py"]
-        assert p.delivers(answer=("leave-out", "no")) == {"B1": "landed"}
-        assert p.out(APP) == [fix("B1")]
-        assert p.kept_on_its_branch(APP, "local: src/fix.py", at=first)
+        first = p.head(APP)
+        assert p.subjects(APP) == [fix("B1")]
+        assert p.subjects(APP, t.FIXES) == [fix("B1"), "local: src/fix.py"]
+        assert "comes back to you" not in p.ask["options"][-1]["line"]
+        p.stops(4, "delivery_red", answer=("leave-out", "no"),
+                commands={FOLLOW: [lists_red()]})
+        assert "aside/074-fixes" in p.ask["body"]
+        assert p.delivers(answer=("go-on", "a card for it")) == {
+            "B1": "landed"}
+        assert p.out(APP) == [fix("B1")] and p.head(APP) == first
+        assert p.subjects(APP, "aside/074-fixes") == [
+            fix("B1"), "local: src/fix.py"]
+        assert "its build red, and gone on over" in p.did("B1")
 
 
 def shares(p):
@@ -1219,7 +1253,8 @@ def test_a_fix_in_a_repo_that_sessions_share_stays_there_though_left_out():
             "B1": "carded", "B2": "carded"}
         assert p.subjects(SIB) == [fix("B1"), "another session's"]
         assert p.out(SIB) == [] and p.kept_on_its_branch(APP, fix("B2"))
-        assert f"next push there: `{made[:12]}` in {SIB}" in p.card("B1")
+        assert f"`{made[:12]}` stays on main in {SIB}" in p.card("B1")
+        assert "next push there" in p.card("B1")
         assert "next push" not in p.card("B2")
 
 
@@ -1229,9 +1264,9 @@ def test_another_runs_checkout_is_not_moved():
         p.stops(4, "delivery_hold")
         sh(root, "checkout", "-q", "-b", "phase/080-p1", p.start[APP])
         p.stops(3, "blocked")
-        assert not p.r.did and p.subjects(APP) == [fix("B1")]
+        assert not p.r.did and p.subjects(APP) == []
         assert sh(root, "rev-parse", "--abbrev-ref", "HEAD") == "phase/080-p1"
-        # left out, the base goes back under it, and its edits stay
+        # left out, its edits stay
         (root / "b.txt").write_text("another run's edit\n")
         assert p.delivers(answer=("leave-out", "no")) == {"B1": "carded"}
         assert p.head(APP) == p.start[APP] == p.head(APP, "HEAD")
@@ -1241,32 +1276,33 @@ def test_another_runs_checkout_is_not_moved():
         assert not (p.slice_dir / "set-aside").exists()
 
 
-def another_run_pushes(p):
-    """Another run in the same checkout: it takes a moved origin under what
-    stands on the base, commits on top and pushes the whole. The fix's new
-    sha."""
-    root = p.repos[APP]
+def pushed_by_hand(p):
+    """The fixes branch brought onto a moved origin and pushed by a person,
+    from another clone: the fix's new sha."""
+    root, far = p.repos[APP], p.far(APP)
     p.moves(APP)()
-    t.local_commit(root, "their_work.txt")
-    sh(root, "pull", "-q", "--rebase", "origin", "main")
-    sh(root, "push", "-q", "origin", "main")
-    return p.head(APP, "main~1")
+    sh(far, "fetch", "-q", str(root), t.FIXES)
+    sh(far, "cherry-pick", "FETCH_HEAD")
+    sh(far, "push", "-q")
+    return sh(far, "rev-parse", "HEAD")
 
 
-def test_a_fix_another_run_rebased_and_pushed_is_recorded_as_origin_has_it():
-    """Behind a check that held it, and behind a push that was refused."""
+def test_a_fix_somebody_rebased_and_pushed_is_recorded_as_origin_has_it():
+    """Behind a check that held it, and behind a push that was refused. It is
+    followed as any push."""
     for config, kw, stop in (
             (CHECKED, {"commands": {SCAN: [1]}}, (4, "delivery_hold")),
             (conf(), {"prep": refuses}, (3, "blocked"))):
         with fixing(config) as p:
             p.stops(*stop, **kw)
-            made = p.head(APP)
-            now = another_run_pushes(p)
+            made = p.head(APP, t.FIXES)
+            now = pushed_by_hand(p)
             assert now != made
             assert p.delivers() == {"B1": "landed"}
-            assert f"push {APP}" not in p.steps
+            assert p.steps == [f"{FOLLOW} {APP}"]
             assert p.fx["entries"]["B1"]["commit"] == now
             assert "not on its upstream" not in p.did("B1")
+            assert p.head(APP) == now
 
 
 def test_a_push_somebody_makes_by_hand_over_a_stop_is_followed_too():
@@ -1274,7 +1310,7 @@ def test_a_push_somebody_makes_by_hand_over_a_stop_is_followed_too():
     here before the driver had come as far as a push of its own."""
     with fixing(CHECKED, commands={SCAN: [1]}) as p:
         p.stops(4, "delivery_hold")
-        sh(p.repos[APP], "push", "-q", "origin", "main")
+        sh(p.repos[APP], "push", "-q", "origin", f"{t.FIXES}:main")
         p.stops(4, "rollout_failed", commands={FOLLOW: [2]})
         assert p.steps == [f"{FOLLOW} {APP}"]
         assert p.delivers() == {"B1": "landed"}
@@ -1288,13 +1324,14 @@ def test_what_was_left_out_is_owed_no_follow_by_a_later_pass():
         assert not p.state["delivery"]["unsettled"]
 
 
-def test_a_fix_another_run_pushed_is_not_left_out_any_more():
+def test_a_fix_somebody_pushed_is_not_left_out_any_more():
     """What is on origin can not be: the answer came too late."""
     with fixing(CHECKED, commands={SCAN: [1]}) as p:
         p.stops(4, "delivery_hold")
-        now = another_run_pushes(p)
+        now = pushed_by_hand(p)
         assert p.delivers(answer=("leave-out", "no")) == {"B1": "landed"}
         assert p.fx["entries"]["B1"]["commit"] == now
+        assert p.steps == [f"{FOLLOW} {APP}"]
 
 
 def test_edits_left_in_the_tree_over_a_stop_are_never_lost():
@@ -1308,9 +1345,16 @@ def test_edits_left_in_the_tree_over_a_stop_are_never_lost():
         assert edited(p) and not p.r.did and p.out(APP) == []
         sh(p.repos[APP], "stash", "-q")
         assert p.delivers() == {"B1": "landed"}
-    # left out over them: out of the tree, and kept beside the slice
+    # left out, those on the base stay where they are
     with fixing(CHECKED, commands={SCAN: [1]}) as p:
         p.stops(4, "delivery_hold")
+        (p.repos[APP] / "b.txt").write_text("b, by hand\n")
+        assert p.delivers(answer=("leave-out", "no")) == {"B1": "carded"}
+        assert edited(p) and not p.entered()
+    # and those on the fixes branch are kept beside the slice
+    with fixing(CHECKED, commands={SCAN: [1]}) as p:
+        p.stops(4, "delivery_hold")
+        sh(p.repos[APP], "checkout", "-q", t.FIXES)
         (p.repos[APP] / "b.txt").write_text("b, by hand\n")
         assert p.delivers(answer=("leave-out", "no")) == {"B1": "carded"}
         assert p.kept_on_its_branch(APP, fix("B1"))
@@ -1320,13 +1364,625 @@ def test_edits_left_in_the_tree_over_a_stop_are_never_lost():
         assert "uncommitted edits" in " ".join(event["body"])
 
 
+# -- who made what ---------------------------------------------------------------
+
+def cut_short(*effects):
+    """The driver interrupted in a test-fixer's session, behind what that did:
+    the session is on record as in flight, and its round has no row."""
+    def prep(loop):
+        def spawn(role, prompt, cwd, verdict_path, phase, round_, **_):
+            loop.state["in_flight"] = {
+                "role": role, "phase": phase, "round": round_,
+                "session": "sess-cut", "verdict_path": str(verdict_path)}
+            loop._save_state()
+            for effect in effects:
+                effect(loop)
+            raise KeyboardInterrupt
+        loop._spawn = spawn
+    return prep
+
+
+def test_a_test_fixers_round_that_was_cut_short_is_taken_up():
+    """Behind its commit. The round is finished on the red it was given, and a
+    commit that settled nothing is taken back, off the branch and not only off
+    what goes out."""
+    for ends, came in ((fixer("issues", "in_slice"), "carded"),
+                       (fixer("clean", "in_slice"), "landed")):
+        with fixing(delivery_gates=[False] * 2) as p:
+            p.ends_at(130, prep=cut_short(fixes()))
+            # its session may be at work there still
+            assert sh(p.repos[APP], "rev-parse", "--abbrev-ref",
+                      "HEAD") == t.FIXES
+            assert p.subjects(APP) == [], "nothing of it is on the base"
+            assert p.subjects(APP, t.FIXES) == [fix("B1"), "local: src/fix.py"]
+            assert p.delivers(script=[ends], delivery_gates=[
+                came == "landed"]) == {"B1": came}
+            assert p.r.did.count("test-fixer") == 1
+            made = [fix("B1"), "local: src/fix.py"]
+            if came == "landed":
+                assert p.out(APP) == made
+            else:
+                assert p.kept_on_its_branch(APP, fix("B1"))
+                assert p.subjects(APP, t.FIXES) == made[:1]
+                assert not p.fx["repos"][str(p.repos[APP])]["gone"]
+    # left out in its stead, the branch keeps both
+    with fixing(delivery_gates=[False] * 2) as p:
+        p.ends_at(130, prep=cut_short(fixes()))
+        assert p.delivers(answer=("leave-out", "no")) == {"B1": "carded"}
+        assert p.kept_on_its_branch(APP, fix("B1"), "local: src/fix.py")
+
+
+def test_a_pass_is_told_from_the_run_before_it():
+    """The run pushed that repo too, and gated it. Nothing of that is the
+    pass's: its red leaves the fix out, with no push of the pass's."""
+    def ran(p):
+        state, root = p.state, str(p.repos[APP])
+        state["delivery"] = {
+            "gate_runs": 4, "gates": {}, "unsettled": {}, "rounds": [{
+                "round": 1, "merged": 2, "accepted": [], "checks": [],
+                "reds": [], "refused": {}, "outcome": "delivered",
+                "why": None, "pushes": [{
+                    "repo": root, "base": "main", "from": p.start[APP],
+                    "commit": p.start[APP], "pushed": True, "push": None,
+                    "follow": None, "outcome": "delivered"}]}]}
+        (p.slice_dir / "state.json").write_text(json.dumps(state))
+    with fixing(delivery_gates=[False] * 2,
+                script=[fixer("issues", "in_slice")]) as p:
+        ran(p)
+        assert p.delivers() == {"B1": "carded"}
+        assert p.out(APP) == [] and p.pushes == [(APP, True, "delivered")]
+        assert "on origin" not in p.card("B1")
+    with fixing() as p:
+        ran(p)
+        assert p.delivers() == {"B1": "landed"}
+        assert "gate green over it (delivery_gate_r" in p.did("B1")
+
+
+def test_a_branch_that_moved_behind_its_gate_is_gated_again():
+    """A commit made there while the other repo's gate ran."""
+    with fixing(fixes=TWO) as p:
+        # the fourth gate is the last one before the first push
+        assert p.delivers(prep=lambda r: r.gate_at.update(
+            {4: lambda _: t.local_commit(p.repos[SIB], "late.txt")})) == {
+                "B1": "landed", "B2": "landed"}
+        assert p.out(SIB) == [fix("B1"), "local: late.txt"]
+
+
+def test_one_of_two_fixes_that_somebody_pushed_does_not_count_for_both():
+    with fixing(CHECKED, fixes=(("B1", APP), ("B2", APP)),
+                commands={SCAN: [1]}) as p:
+        p.stops(4, "delivery_hold")
+        first = p.head(APP, f"{t.FIXES}~1")
+        sh(p.repos[APP], "push", "-q", "origin", f"{first}:main")
+        assert p.delivers(answer=("leave-out", "no")) == {
+            "B1": "landed", "B2": "carded"}
+        assert p.fx["entries"]["B1"]["commit"] == first
+        assert p.steps == [f"{FOLLOW} {APP}"] and p.head(APP) == first
+        assert "is on the branch `aside/074-fixes`" in p.card("B2")
+        assert p.subjects(APP, "aside/074-fixes")[-1] == fix("B2")
+    # and one that they dropped as they pushed the other is that
+    with fixing(CHECKED, fixes=(("B1", APP), ("B2", APP)),
+                commands={SCAN: [1]}) as p:
+        p.stops(4, "delivery_hold")
+        with p.by_hand(APP) as root:
+            sh(root, "reset", "-q", "--hard", "HEAD~1")
+            sh(root, "push", "-q", "origin", f"{t.FIXES}:main")
+        assert p.delivers() == {"B1": "landed", "B2": "carded"}
+        assert "was taken out by hand" in p.card("B2")
+
+
+def test_a_kill_behind_the_branch_that_was_taken_back_loses_no_word():
+    """What was left out is on record before its branch lets go of it: found
+    missing there, it would read as taken out by hand."""
+    def dies(loop):
+        real = loop.git
+
+        def git(*args, root=None, check=True):
+            said = real(*args, root=root, check=check)
+            if args[:2] == ("branch", "-f"):
+                raise Killed
+            return said
+        loop.git = git
+
+    with fixing(CHECKED, fixes=(("B1", APP), ("B2", APP)),
+                commands={SCAN: [1]}) as p:
+        p.stops(4, "delivery_hold")
+        sh(p.repos[APP], "push", "-q", "origin", f"{t.FIXES}~1:main")
+        p.killed(answer=("leave-out", "no"), prep=dies)
+        assert p.delivers() == {"B1": "landed", "B2": "carded"}
+        assert "is on the branch `aside/074-fixes`" in p.card("B2")
+        assert "by hand" not in p.card("B2")
+
+
+def rebase_under_way(root):
+    """What a rebase that was cut short leaves."""
+    done = subprocess.run(
+        ["git", "rebase", "-q", "-i", "origin/main"], cwd=root,
+        env={**os.environ, "GIT_SEQUENCE_EDITOR": "sed -i 1ibreak"},
+        capture_output=True, check=False)
+    assert done.returncode == 0
+    assert sh(root, "rev-parse", "--abbrev-ref", "HEAD") == "HEAD"
+
+
+def test_a_rebase_of_the_drivers_that_a_kill_cut_short_is_taken_back():
+    """And one that a person has under way there is theirs to end."""
+    def dies(loop):
+        real = loop._git_attempt
+
+        def attempt(*args, root):
+            if args[0] == "rebase":
+                rebase_under_way(root)
+                raise Killed
+            return real(*args, root=root)
+        loop._git_attempt = attempt
+
+    with fixing() as p:
+        p.killed(also=[p.moves(APP)], prep=dies)
+        assert p.delivers() == {"B1": "landed"}
+        assert p.out(APP) == ["elsewhere: theirs.txt", fix("B1")]
+    with fixing(CHECKED, commands={SCAN: [1]}) as p:
+        root = p.repos[APP]
+        p.stops(4, "delivery_hold")
+        sh(root, "checkout", "-q", t.FIXES)
+        rebase_under_way(root)
+        assert "is on HEAD" in p.stops(3, "blocked")["details"]
+        assert sh(root, "rev-parse", "--abbrev-ref", "HEAD") == "HEAD"
+        sh(root, "rebase", "--continue")
+        assert p.delivers() == {"B1": "landed"}
+
+
+def test_what_a_person_did_there_before_the_delivery_never_goes_out():
+    """On the fixes branch of a pass that starts over, and on one of that name
+    from before any."""
+    with fixing() as p:
+        p.r = None
+        assert p.run(also=[raises(KeyboardInterrupt())]) == 130
+        with p.by_hand(APP) as root:
+            t.local_commit(root, "mine.txt")
+        assert p.delivers(wrap_ups=[p.session()]) == {"B1": "landed"}
+        assert p.out(APP) == [fix("B1")]
+        assert p.subjects(APP, "aside/074-fixes")[-1] == "local: mine.txt"
+    # where the session had made nothing yet, too
+    with fixing() as p:
+        assert p.run(wrap_ups=[
+            (t.FIXES_DONE, raises(KeyboardInterrupt()))]) == 130
+        with p.by_hand(APP) as root:
+            t.local_commit(root, "mine.txt")
+        assert p.delivers(wrap_ups=[p.session()]) == {"B1": "landed"}
+        assert p.out(APP) == [fix("B1")]
+        assert p.subjects(APP, "aside/074-fixes") == ["local: mine.txt"]
+    with fixing() as p:
+        sh(p.repos[APP], "branch", t.FIXES)
+        with p.by_hand(APP) as root:
+            t.local_commit(root, "mine.txt")
+        assert p.delivers() == {"B1": "landed"} and p.out(APP) == [fix("B1")]
+        assert p.subjects(APP, "aside/074-fixes") == ["local: mine.txt"]
+
+
+def test_a_commit_in_the_slices_own_folder_is_no_fix():
+    def notes(loop):
+        (loop.slice_dir / "note.md").write_text("x\n")
+        sh(loop.spec_root, "add", "-A")
+        sh(loop.spec_root, "commit", "-qm", "B1: the store")
+    with fixing() as p:
+        assert p.run(wrap_ups=[(t.FIXES_DONE, notes)]) == 0
+        assert p.fx["entries"]["B1"]["state"] == "carded"
+        assert "no fix and no card request" in p.card("B1")
+
+
+def test_an_interrupt_behind_the_end_begins_no_other_pass():
+    """The window between the pass's last word and its exit. One killed as it
+    starts is not over, though the pass before it was."""
+    with fixing() as p:
+        p.stops(4, "owed_hold", also=[enters(due="push")])
+        real = t.run_loop.RunLoop._fixes_end
+
+        def end(loop, fx):
+            real(loop, fx)
+            raise KeyboardInterrupt
+        with patched(PassLoop, _fixes_end=end):
+            assert p.run(answer=("leave-out", "a password")) == 130
+        assert p.delivers(wrap_ups=[p.session()]) == {"B1": "carded"}
+        assert not p.r.wrap_up_sessions and p.out(APP) == []
+        close_out.fix_now_entry(p.slice_dir, "B1", "run-slice", change="do it")
+        with patched(t.run_loop, load_project_dirs=raises(Killed())):
+            p.killed(wrap_ups=[p.session()])
+        assert p.delivers(wrap_ups=[p.session()]) == {"B1": "landed"}
+
+
+# -- what the pass holds back, and what it says of it --------------------------
+
+def says(verb, eid, *args):
+    """The session's word on an entry, by the tool its dispatch names."""
+    def effect(loop):
+        assert close_out.main([verb, str(loop.slice_dir), eid, *args]) == 0
+    return effect
+
+
+SECRET = "the commit of this fix holds a password, which no later one takes out"
+
+
+def test_what_the_session_writes_on_an_entry_it_fixes_is_held_too():
+    """It is a note on that entry, never one of its own. A note that asks for
+    nothing holds nothing, nor does what stood there before the pass."""
+    def plant(slice_dir):
+        with close_out._writing(slice_dir) as store:
+            store["entries"][0]["labels"]["area"] = "sensitive"
+        close_out.add_note(slice_dir, "B1", "wrap-up", "It names a host.",
+                           unsettled="push")
+
+    for effect, held in (
+            (says("note", "B1", "--by", "wrap-up", "--unsettled", "push",
+                  "--text", SECRET), True),
+            (says("note", "B1", "--by", "wrap-up", "--text", "A word."), False)):
+        with fixing(plant=plant) as p:
+            if not held:
+                assert p.delivers(also=[effect]) == {"B1": "landed"}
+                continue
+            p.stops(4, "owed_hold", also=[effect])
+            assert p.ask["id"] == "B1" and SECRET in p.ask["body"]
+            assert "It names a host" not in p.ask["body"].split("since:")[1]
+            assert p.waits_on_its_branch(APP, fix("B1"))
+            close_out.add_note(p.slice_dir, "B1", "run-slice", "Public.",
+                               clears="push")
+            assert p.delivers() == {"B1": "landed"}
+    with fixing() as p:
+        p.stops(4, "owed_hold", also=[says(
+            "amend", "B1", "--amended-by", "wrap-up", "--note", SECRET,
+            "--due", "push")])
+        assert p.delivers(answer=("leave-out", "it is one")) == {
+            "B1": "carded"}
+
+
+def test_a_stop_over_an_action_alone_can_be_ended_too():
+    with fixing() as p:
+        p.stops(4, "owed_hold", also=[enters(
+            "Turn the key", section="action", due="push")])
+        assert p.ask["kind"] == "action"
+        assert labels(p.ask) == ["Done", LEAVE]
+        assert p.delivers(answer=("leave-out", "no key")) == {"B1": "carded"}
+
+
+def test_a_gate_whose_service_ran_out_of_memory_can_be_left_out():
+    kill = t.run_loop.oom_killed_bailout(
+        None, [{"name": "postgres"}], "`kc project test`", Path("x.log"),
+        Path("."))
+    with fixing() as p:
+        p.stops(4, "service_oom_killed",
+                prep=lambda r: r.gate_at.update({1: raises(kill)}))
+        assert LEAVE in labels(p.ask)
+        assert p.delivers(answer=("leave-out", "no")) == {"B1": "carded"}
+
+
+def in_both(p):
+    """The fix of `B1` has a half in each repo."""
+    return [t.fix_in(p.repos[APP], "B1", "a.txt")]
+
+
+def test_a_fix_with_one_half_on_origin_says_so_on_its_card():
+    """Left out by a red gate, and by the operator."""
+    def ends(p):
+        def call(loop, *_):
+            p.moves(APP, "pins.yaml")()
+            loop.delivery_gates[:] = [True] * 3 + [False] * 2
+            return 0
+        return call
+    for red in (True, False):
+        with fixing(fixes=(("B1", SIB),),
+                    script=[fixer("issues", "in_slice")] * red) as p:
+            if red:
+                assert p.run(also=in_both(p), commands={
+                    FOLLOW: [ends(p)]}) == 0
+            else:
+                p.stops(4, "rollout_failed", also=in_both(p),
+                        commands={FOLLOW: [2]})
+                assert p.run(answer=("leave-out", "leave it")) == 0
+            assert p.out(SIB) == [fix("B1")]
+            assert fix("B1") not in p.out(APP)
+            card = p.card("B1")
+            assert "only a part of it is on origin, " \
+                f"`{p.head(SIB)[:12]}` in {SIB}" in card
+            assert f"is on the branch `{t.FIXES}` in {APP}" in card
+            assert ("its rollout failed" in card) is not red
+            assert not p.did("B1")
+
+
+def test_a_squashed_fix_landed_and_a_dropped_one_did_not():
+    """Two commits made one to clear what the check held: nothing of either is
+    missing on origin."""
+    with fixing(CHECKED, fixes=(("B1", APP), ("B2", APP)),
+                commands={SCAN: [1]}) as p:
+        p.stops(4, "delivery_hold", wrap_ups=[(t.FIXES_DONE, t.doing(
+            t.fix_in(p.repos[APP], "B1", "a.txt"),
+            t.fix_in(p.repos[APP], "B2", "b.txt")))])
+        with p.by_hand(APP) as root:
+            sh(root, "reset", "-q", "--soft", "HEAD~2")
+            sh(root, "commit", "-qm", "both in one")
+        assert p.delivers() == {"B1": "landed", "B2": "landed"}
+        assert p.out(APP) == ["both in one"]
+
+
+def test_a_commit_on_origin_with_a_fixs_subject_is_not_that_fix():
+    with fixing(CHECKED, commands={SCAN: [1]}) as p:
+        p.stops(4, "delivery_hold")
+        far = p.far(APP)
+        (far / "theirs.txt").write_text("x\n")
+        sh(far, "add", "-A")
+        sh(far, "commit", "-qm", fix("B1"), "--author", "Else <else@where>")
+        sh(far, "push", "-q")
+        with p.by_hand(APP) as root:
+            sh(root, "pull", "-q", "--rebase", "origin", "main")
+        assert p.run(answer=("leave-out", "no")) == 0
+        assert p.fx["entries"]["B1"]["state"] == "carded"
+        assert not p.r.did
+
+
+def test_a_red_of_a_suite_the_full_run_noted_is_told_from_the_fixes():
+    """Nothing the runs left says which test it is, so the run without the
+    fixes does. Red there, it has its entry already."""
+    def noted(slice_dir):
+        state = t.load_state(slice_dir)
+        log = slice_dir / "noted.log"
+        log.write_text("red\n")
+        repo = next(iter(state["bases"]))
+        state["noted_reds"] = [{
+            "repo": next(k for k in state["bases"] if k.endswith("/repo")),
+            "component": "app", "entry": None, "sweep": 1, "head": repo,
+            "logs": [str(log)]}]
+        (slice_dir / "state.json").write_text(json.dumps(state))
+
+    for green, came in ((True, "carded"), (False, "landed")):
+        with fixing(delivery_gates=[False] * 2, without=[green],
+                    script=[fixer("issues", "in_slice")] * green) as p:
+            noted(p.slice_dir)
+            assert p.delivers() == {"B1": came}
+            assert p.r.ran_without == [(APP, p.start[APP])]
+            assert not p.entered()
+            if not green:
+                assert "but for `kc project test --project app`, whose red is " \
+                    "not the fixes'" in p.did("B1")
+
+
+def test_a_card_says_what_the_run_without_the_fixes_came_to():
+    for came, said in (("green", "and green without them"),
+                       ("other_red", "without them it is red on other tests"),
+                       ("not_run", "the run without them says nothing of it")):
+        with fixing(delivery_gates=[False] * 2) as p:
+            assert p.delivers(prep=lambda r, came=came: (
+                setattr(r, "gate_cmd", "kc project lint --project app"),
+                setattr(r, "_red_without",
+                        lambda *a: (came, Path("without.log"))))) == {
+                            "B1": "carded"}
+            assert said in p.card("B1")
+
+
+def test_a_red_the_operator_accepted_in_the_run_is_not_the_passs():
+    """They let the slice go on to its push with it. A red of that suite
+    behind it goes to the test-fixer, and then to them."""
+    accept = "## Driver rulings\n\n- accept app test — 'go on'"
+    with fixing(plan=accept, here=[[T1]],
+                commands={FOLLOW: [lists_red(T1)]},
+                script=[fixer("issues", "in_slice")]) as p:
+        p.stops(4, "delivery_red")
+        assert f"`{T1}`" in p.ask["body"]
+
+
+# -- a push that is out, whatever is left out behind it ------------------------
+
+def test_what_is_out_is_followed_and_asked_about_though_the_rest_is_left_out():
+    """A red build that was to be built again, and a rollout that was to be
+    looked at again: the second repo's origin moved in conflict meanwhile."""
+    for end, reason, script in (
+            (2, "rollout_failed", []),
+            (lists_red(), "delivery_red", [fixer("issues", "unplaced")])):
+        with fixing(fixes=TWO, commands={FOLLOW: [end]}, script=script) as p:
+            p.stops(4, reason)
+            p.moves(APP, "a.txt", "theirs\n")()
+            p.stops(4, reason, commands={FOLLOW: [end, end]})
+            assert "is left out by now" in p.ask["body"]
+            assert LEAVE not in labels(p.ask), "nothing waits any more"
+            assert p.delivers() == {"B1": "landed", "B2": "carded"}
+            assert "followed to their end" in p.did("B1"), reason
+            assert p.kept_on_its_branch(APP, fix("B2"))
+
+
+def test_a_build_nobody_fixed_is_asked_about_where_its_fix_was_left_out():
+    """The test-fixer's commit on it turned the lint red. It goes on a branch
+    beside, and the pass's own stands on what is out."""
+    def gates(loop, *_):
+        loop.delivery_gates[:] = [False] * 2
+        loop.gate_cmd = "kc project lint --project app"
+        return lists_red()(loop, *_)
+    with fixing(commands={FOLLOW: [gates, lists_red()]},
+                script=[fixer("clean", "in_slice", fixes())]) as p:
+        p.stops(4, "delivery_red")
+        assert "kc project lint" in p.ask["body"]
+        assert "aside/074-fixes" in p.ask["body"]
+        assert p.head(APP) == p.head(APP, t.FIXES) == p.head(APP, "origin/main")
+        # and is built again by an empty commit, if they say so
+        assert p.delivers(commands={FOLLOW: [lists_red(), 0]}) == {
+            "B1": "landed"}
+        assert p.out(APP)[0] == fix("B1") and len(p.out(APP)) == 2
+        assert p.out(APP)[1].startswith("Build ")
+
+
+def test_an_empty_commit_that_does_not_go_out_leaves_its_build_asked_about():
+    """The operator had the build made again, and the gate went red over the
+    commit that was to do it."""
+    red = {"script": [fixer("issues", "unplaced")]}
+    with fixing(commands={FOLLOW: [lists_red()]}, **red) as p:
+        p.stops(4, "delivery_red")
+        out = p.head(APP, "origin/main")
+
+        def ends(loop, *_):
+            loop.delivery_gates[:] = [False] * 2
+            loop.gate_cmd = "kc project lint --project app"
+            return lists_red()(loop, *_)
+        p.stops(4, "delivery_red", commands={FOLLOW: [ends, lists_red()]})
+        assert f"push {APP}" not in p.steps and p.head(APP) == out
+        # and is made again, if they say so once more
+        assert p.delivers(commands={FOLLOW: [lists_red(), 0]}) == {
+            "B1": "landed"}
+        assert p.steps.count(f"push {APP}") == 1
+
+
+def test_going_on_over_a_rollout_says_nothing_of_a_red_build_before_it():
+    """Somebody had it built again by hand, and the same commit was green."""
+    with fixing(commands={FOLLOW: [lists_red()]},
+                script=[fixer("issues", "unplaced")]) as p:
+        p.stops(4, "delivery_red")
+        p.stops(4, "rollout_failed", commands={FOLLOW: [2]})
+        assert p.delivers(answer=("go-on", "the node is down")) == {
+            "B1": "landed"}
+        assert "its build green and its rollout failed" in p.did("B1")
+
+
+def test_a_halt_as_the_build_is_followed_leaves_the_follow_owed():
+    with fixing(fixes=TWO, commands={FOLLOW: [raises(Halted("there"))]}) as p:
+        p.ends_at(7)
+        p.moves(APP, "a.txt", "theirs\n")()
+        assert p.delivers() == {"B1": "landed", "B2": "carded"}
+        assert p.steps == [f"{FOLLOW} {SIB}"]
+        assert "followed to their end" in p.did("B1")
+
+
+def test_a_push_nobody_saw_the_end_of_is_not_left_out_unasked():
+    """It went out, its connection dropped, and origin is out of reach still as
+    the answer comes: the pass says so, and ends once it can be asked."""
+    def dark(loop):
+        real = loop._git_attempt
+
+        def attempt(*args, root):
+            ended = real(*args, root=root)
+            if args[0] == "push":
+                sh(root, "update-ref", "refs/remotes/origin/main",
+                   p.start[APP])
+                loop._fetch_origin = raises(Bailout("git_failure"))
+                return 1, "connection reset"
+            return ended
+        loop._git_attempt = attempt
+
+    def out_of_reach(loop):
+        loop._fetch_origin = raises(Bailout("git_failure"))
+
+    with fixing(fixes=(("B1", APP),)) as p:
+        p.stops(3, "blocked", prep=dark)
+        assert p.head(APP) == p.start[APP]
+        said = p.stops(3, "blocked", prep=out_of_reach,
+                       answer=("leave-out", "no"))
+        assert "nobody can say whether the push" in said["details"]
+        assert p.delivers() == {"B1": "landed"}
+        assert p.steps == [f"{FOLLOW} {APP}"]
+        assert "pushed, its build" in p.did("B1")
+
+
+def test_a_follow_that_never_tells_is_not_asked_for_again_once_left_out():
+    with fixing(fixes=TWO, commands={FOLLOW: [3, 3]}) as p:
+        p.stops(3, "blocked")
+        assert p.delivers(answer=("leave-out", "leave it")) == {
+            "B1": "landed", "B2": "carded"}
+        assert not p.r.did
+        assert "not followed to the end of its build" in p.did("B1")
+
+
+def test_a_fix_another_session_pushed_before_the_delivery_looked_is_followed():
+    """Out of a repo that sessions share."""
+    with fixing(conf(app=("before", "follow")), fixes=TWO) as p:
+        [(done, session)] = shares(p)
+        assert p.delivers(wrap_ups=[(done, t.doing(session, lambda _: sh(
+            p.repos[SIB], "push", "-q", "origin", "main")))]) == {
+                "B1": "landed", "B2": "landed"}
+        assert f"{FOLLOW} {SIB}" in p.steps
+        assert "pushed by another hand, its build" in p.did("B1")
+        assert p.entry("B1")["strike"]["commit"]
+
+
+def test_a_shared_repo_ahead_by_other_sessions_alone_is_not_pushed():
+    with fixing(CHECKED, fixes=TWO, commands={SCAN: [1]}) as p:
+        p.stops(4, "delivery_hold", wrap_ups=shares(p))
+        sh(p.repos[SIB], "push", "-q", "origin", "main")
+        t.commit_file(p.repos[SIB], "third.yaml", "t\n", "a third session's")
+        assert p.delivers() == {"B1": "landed", "B2": "landed"}
+        assert p.out(SIB)[-1] == "another session's"
+
+
+# -- two slices in one environment ---------------------------------------------
+
+def test_another_slices_phase_never_stands_on_what_a_stop_holds():
+    """Its phase is cut from the base while the pass stands stopped, and lands
+    there once the fixes are left out, or while they still wait."""
+    for answered in (True, False):
+        with fixing(CHECKED, commands={SCAN: [1]}) as p:
+            root = p.repos[APP]
+            p.stops(4, "delivery_hold")
+            sh(root, "checkout", "-q", "-b", "phase/075-P1", "main")
+            t.local_commit(root, "next.txt")
+            if answered:
+                assert p.delivers(answer=("leave-out", "a password")) == {
+                    "B1": "carded"}
+                assert sh(root, "rev-parse", "--abbrev-ref",
+                          "HEAD") == "phase/075-P1"
+            sh(root, "checkout", "-q", "main")
+            sh(root, "merge", "-q", "--ff-only", "phase/075-P1")
+            sh(root, "push", "-q", "origin", "main")
+            assert p.out(APP) == ["local: next.txt"]
+            if not answered:
+                assert p.delivers() == {"B1": "landed"}
+                assert p.out(APP) == ["local: next.txt", fix("B1")]
+
+
+def test_a_later_pass_leaves_the_branch_that_a_card_names():
+    with fixing(CHECKED, commands={SCAN: [1]}) as p:
+        p.stops(4, "delivery_hold")
+        assert p.delivers(answer=("leave-out", "no")) == {"B1": "carded"}
+        kept = p.head(APP, t.FIXES)
+        close_out.fix_now_entry(p.slice_dir, "B1", "run-slice", change="do it")
+        assert p.delivers(wrap_ups=[p.session()]) == {"B1": "landed"}
+        assert p.head(APP, t.FIXES) == kept
+        assert f"`{kept[:12]}` is on the branch `{t.FIXES}`" in t.flat(
+            json.dumps(p.entry("B1")))
+        assert not sh(p.repos[APP], "branch", "--list", f"{t.FIXES}-2")
+
+
+def test_a_run_is_not_resumed_over_a_pass_that_stands_stopped():
+    with fixing(CHECKED, commands={SCAN: [1]}) as p:
+        p.stops(4, "delivery_hold")
+        before = (p.slice_dir / "state.json").read_text()
+        loop = PassLoop(p.slice_dir, (), resume=True, repo_root=p.w.repo)
+        assert d.quiet(lambda: t.run_to_exit(loop)) == 2
+        assert (p.slice_dir / "state.json").read_text() == before
+        assert p.delivers() == {"B1": "landed"}
+
+
 # -- a kill --------------------------------------------------------------------
 
-def test_a_kill_between_the_merge_and_the_first_round_loses_nothing():
+def test_a_landing_that_an_older_plugin_was_stopped_in_is_taken_up():
+    """That one took the fixes into the base and pushed it: here between the
+    two, and between the push and its record."""
+    for pushed in (False, True):
+        with fixing() as p:
+            with patched(fixes_delivery, _look=raises(KeyboardInterrupt())):
+                p.ends_at(130)
+            state, root = p.state, p.repos[APP]
+            state["fixes"]["stage"] = "landing"
+            for key in ("rounds_before", "gates_before", "branch", "noted"):
+                state["fixes"].pop(key, None)
+            (p.slice_dir / "state.json").write_text(json.dumps(state))
+            sh(root, "merge", "-q", "--ff-only", t.FIXES)
+            if pushed:
+                sh(root, "push", "-q", "origin", "main")
+            assert p.delivers() == {"B1": "landed"}
+            assert p.out(APP) == [fix("B1")]
+            assert p.steps == [f"push {APP}"] * (not pushed) + [
+                f"{FOLLOW} {APP}"]
+
+
+def test_a_kill_before_the_first_round_loses_nothing():
     with fixing(fixes=TWO) as p:
         with patched(fixes_delivery, _round=raises(Killed())):
             p.killed()
-        assert p.subjects(APP) == [fix("B2")] and p.out(APP) == []
+        assert p.subjects(APP) == [] == p.out(APP)
+        assert p.subjects(APP, t.FIXES) == [fix("B2")]
         assert p.delivers() == {"B1": "landed", "B2": "landed"}
         assert p.out(SIB) == [fix("B1")] and p.out(APP) == [fix("B2")]
 
@@ -1354,23 +2010,97 @@ def test_a_kill_between_a_push_and_its_record_makes_no_second_push():
         assert p.lines()[1:] == [f"landed: B1 {made}"]
 
 
-def test_a_kill_as_the_fixes_are_taken_out_is_finished_by_the_next_command():
-    """Between the branch that keeps them and the base going back."""
-    def dies(loop):
+def dies_at(*command, lent=False):
+    """The driver gone as it comes to a git command, `lent` while a base has
+    the fixes."""
+    def prep(loop):
         real = loop.git
 
         def git(*args, root=None, check=True):
-            if args[:2] == ("reset", "--hard"):
+            if args[:len(command)] == command and (not lent or any(
+                    "lent" in info
+                    for info in loop.state["fixes"]["repos"].values())):
                 raise Killed
             return real(*args, root=root, check=check)
         loop.git = git
+    return prep
 
-    with fixing(CHECKED, commands={SCAN: [1]}) as p:
+
+def test_a_kill_while_the_base_has_the_fixes_is_put_right_by_the_next_command():
+    """As the check runs, which finds them there, and as the base has them and
+    is not checked out yet."""
+    for how in ({"commands": {SCAN: [raises(Killed())]}},
+                {"prep": dies_at("checkout", "main", lent=True)}):
+        with fixing(CHECKED) as p:
+            p.killed(**how)
+            assert p.subjects(APP) == [fix("B1")]
+            p.stops(4, "delivery_hold", commands={SCAN: [1]})
+            assert p.waits_on_its_branch(APP, fix("B1"))
+            assert p.delivers() == {"B1": "landed"}
+
+
+def test_a_kill_before_a_question_on_a_red_build_has_it_asked():
+    red = {"script": [fixer("issues", "unplaced")]}
+    with fixing(commands={FOLLOW: [lists_red()]}, **red) as p:
+        assert p.run(prep=d.dies_unasked()) == 130
+        p.stops(4, "delivery_red", commands={FOLLOW: [lists_red()]})
+        assert p.out(APP) == [fix("B1")] and not p.r.spawned
+        assert p.ask["recommend"] == AGAIN
+
+
+def test_an_interrupt_between_a_questions_record_and_its_exit_has_it_put():
+    """The stop is on record and its document written, and nobody registered
+    it: the plain command is no answer to it, and starts no build."""
+    red = {"script": [fixer("issues", "unplaced")]}
+    for cut in (KeyboardInterrupt(), Killed()):
+        def dies(loop, cut=cut):
+            real = loop._save_state
+
+            def save():
+                real()
+                if (loop.state.get("fixes") or {}).get("stops"):
+                    raise cut
+            loop._save_state = save
+        with fixing(commands={FOLLOW: [lists_red()]}, **red) as p:
+            if isinstance(cut, Killed):
+                p.killed(prep=dies)
+            else:
+                with contextlib.suppress(KeyboardInterrupt):
+                    p.run(prep=dies)
+                assert p.state["exit"]["code"] == 130
+            p.stops(4, "delivery_red", commands={FOLLOW: [lists_red()]})
+            assert p.out(APP) == [fix("B1")] and not p.r.spawned
+            assert p.delivers(commands={FOLLOW: [lists_red(), 0]}) == {
+                "B1": "landed"}
+            assert len(p.out(APP)) == 2, "and now it is their answer"
+
+
+def test_a_kill_as_a_test_fixers_commit_is_left_out_is_finished_later():
+    """Between the branch that keeps it and the pass's own going back."""
+    with fixing(CHECKED, commands={SCAN: [0, 1], FOLLOW: [lists_red()]},
+                script=[fixer("clean", "in_slice", fixes())]) as p:
         p.stops(4, "delivery_hold")
-        p.killed(answer=("leave-out", "no"), prep=dies)
+        p.killed(answer=("leave-out", "no"), prep=dies_at("branch", "-f"))
+        p.stops(4, "delivery_red", commands={FOLLOW: [lists_red()]})
+        assert p.subjects(APP, "aside/074-fixes")[-1] == "local: src/fix.py"
+        assert not sh(p.repos[APP], "branch", "--list", "aside/074-fixes-2")
+
+
+def test_a_kill_behind_the_round_looks_at_nothing_again():
+    """As the events of a failed rollout are struck, with the branches gone or
+    kept by then: in a project that does not push, too."""
+    dies = {"_close_events": raises(Killed())}
+    with fixing(fixes=TWO, commands={FOLLOW: [2]}) as p:
+        p.stops(4, "rollout_failed")
+        with patched(fixes_delivery, **dies):
+            p.killed(answer=("leave-out", "the chart is wrong too"))
+        assert p.delivers() == {"B1": "landed", "B2": "carded"}
+        assert not p.r.did and len(p.state["delivery"]["rounds"]) == 1
+    with fixing(conf(push=False)) as p:
+        with patched(fixes_delivery, **dies):
+            p.killed()
+        assert p.delivers() == {"B1": "landed"} and not p.r.did
         assert p.subjects(APP) == [fix("B1")]
-        assert p.delivers() == {"B1": "carded"}
-        assert not p.r.did and p.kept_on_its_branch(APP, fix("B1"))
 
 
 def test_a_kill_behind_the_end_begins_no_other_pass():

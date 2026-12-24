@@ -89,7 +89,12 @@ def holds(loop, entry: dict) -> bool:
     if TESTER_RE.match(entry.get("by") or entry.get("author") or ""):
         return False
     notes = (loop.state.get("let_out") or {}).get(entry["id"])
-    return notes is None or any(
-        note.get("history") == "amend"
-        or (note.get("unsettled") == "push" and not note.get("history"))
-        for note in entry["notes"][notes:])
+    return notes is None or raised(entry, notes)
+
+
+def raised(entry: dict, notes: int) -> bool:
+    """Whether what was written on the entry since it had `notes` notes says
+    something new of what it holds up."""
+    return any(note.get("history") == "amend"
+               or (note.get("unsettled") == "push" and not note.get("history"))
+               for note in entry["notes"][notes:])

@@ -38,6 +38,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
+import check_table
 import pilot_progress
 import project_command
 import project_config
@@ -376,6 +377,7 @@ def tested(loop) -> None:
     for rnd in _rounds(loop)[-1:]:
         rnd["tested"] = loop.state["test_rounds"]
         loop._save_state()
+        check_table.tell(loop)      # of a push that its session made
 
 
 # -- a failed rollout ----------------------------------------------------------
@@ -472,12 +474,14 @@ def _repos(loop, out: bool = False) -> list[tuple[Path, str]]:
 
 
 def _ahead(loop, root: Path, base: str) -> bool:
-    """Whether `base` holds commits `origin` does not, by the refs the last
-    fetch left; a base origin has no branch of is ahead whole."""
+    """Whether what is to go out to `base` (`RunLoop._line`) holds commits
+    `origin` does not, by the refs the last fetch left; a base origin has no
+    branch of is ahead whole."""
     if not loop.git("rev-parse", "--verify", "--quiet", f"origin/{base}",
                     root=root, check=False):
         return True
-    return loop.git("rev-list", "--count", f"origin/{base}..{base}",
+    return loop.git("rev-list", "--count",
+                    f"origin/{base}..{loop._line(root, base)}",
                     root=root) not in ("", "0")
 
 
@@ -492,7 +496,9 @@ def own(loop, root: Path) -> set[str]:
     there outside their Targets, those its other
     sessions reported, and the empty ones the driver has a red commit built
     again by. A rebase gives them other shas, and in a repo sessions share the
-    driver makes none."""
+    driver makes none. While the fixes pass delivers, the pass's alone."""
+    if loop._pass_repos is not None:
+        return {sha for sha, _ in loop._pass_repos[str(root)]["commits"]}
     here, shas = root.resolve(), set()
     landed = loop._landed()[0]
     for _, at in landed:
@@ -521,8 +527,9 @@ def _out_there(loop, root: Path, base: str) -> str:
     """The last commit of `base` that origin has: `base` itself, or, in a shared
     repo where another session's commits stand on what is out, the one below
     them."""
-    return (loop.git("merge-base", f"refs/remotes/origin/{base}", base,
-                     root=root) if _ahead(loop, root, base)
+    return (loop.git("merge-base", f"refs/remotes/origin/{base}",
+                     loop._line(root, base), root=root)
+            if _ahead(loop, root, base)
             else _ends(loop, root, base)[1])
 
 
@@ -539,9 +546,9 @@ def seen(loop, root: Path) -> list[str]:
 def _unpushed(loop, root: Path, base: str, *only: str) -> list[str]:
     """The commits `base` holds that origin lacks, by the last fetch; `only`
     is what else `git rev-list` goes by."""
-    tip = _ends(loop, root, base)[0]
+    tip, line = _ends(loop, root, base)[0], loop._line(root, base)
     return loop.git("rev-list", *only,
-                    f"origin/{base}..{base}" if tip else base,
+                    f"origin/{base}..{line}" if tip else line,
                     root=root).split()
 
 
@@ -551,7 +558,7 @@ def _slices(loop, root: Path, base: str) -> bool:
     it is only where a commit of the slice's own (`own`) is among it."""
     if not _ahead(loop, root, base):
         return False
-    if loop._pass_repos is not None or not loop._is_shared(root):
+    if not loop._is_shared(root):
         return True
     return not own(loop, root).isdisjoint(_unpushed(loop, root, base))
 
@@ -614,12 +621,13 @@ def note(loop) -> None:
 
 
 def _ends(loop, root: Path, base: str) -> tuple[str | None, str]:
-    """(origin's commit or None, the base's): the two ends of the range a push
-    of `root` would carry."""
+    """(origin's commit or None, that of what goes out, `RunLoop._line`): the
+    two ends of the range a push of `root` would carry."""
     return (loop.git("rev-parse", "--verify", "--quiet",
                      f"refs/remotes/origin/{base}", root=root, check=False)
             or None,
-            loop.git("rev-parse", f"refs/heads/{base}", root=root))
+            loop.git("rev-parse", f"refs/heads/{loop._line(root, base)}",
+                     root=root))
 
 
 # -- the project's commands ----------------------------------------------------
@@ -701,6 +709,8 @@ class Road(NamedTuple):
     build_red: Callable     # a build's reds: whether phases were appended
     hold: Callable          # the stop on a check of the project's (`_hold`)
     ask_build: Callable     # the stop on a red build (`_ask_build`)
+    lent: Callable          # a base with what goes out on it, while one of the
+                            # project's commands or a push needs it (`_as_it_is`)
 
 
 def _round_why(loop, rnd: dict) -> str | None:
@@ -1021,8 +1031,8 @@ def _left(loop, only: list[str] | None = None) -> list[tuple[Path, str]]:
     for root, base in _going(loop):
         tip, _ = _ends(loop, root, base)
         if tip is None or (only is not None and str(root) not in only) \
-                or loop.git_ok("merge-base", "--is-ancestor", tip, base,
-                               root=root):
+                or loop.git_ok("merge-base", "--is-ancestor", tip,
+                               loop._line(root, base), root=root):
             continue
         why = next((row["why"] for row in
                     reversed(loop.state.get("test_origin") or [])
@@ -1376,83 +1386,25 @@ def _looked_at_again(loop, push: dict | None):
 
 # -- the project's checks before a push ----------------------------------------
 
-def _table_was(loop, root: Path) -> tuple[str, ...]:
-    """The checks the project's table had for a push of `root` before the slice,
-    or before the fixes pass's own commits. The driver reads the table off the
-    working tree as it starts, and an agent can have changed it there: a slice
-    can add a check to its own push, and take none off (`_before`). The commit
-    is the one the slice's work follows in the primary repo (`_slice_start`),
-    or, with no phase landed there, the last it shared with origin when the
-    driver first asked: once a push is out, origin has the slice's table."""
-    home, name = loop.repo_root, project_config.CONFIG_NAME
-    was = loop._slice_start(home)
-    if was is None:
-        held = (_record(loop) if loop._pass_repos is None
-                else loop.state["fixes"])
-        if "table_at" not in held:
-            base = loop._base_branch(home)
-            held["table_at"] = loop.git(
-                "merge-base", f"refs/remotes/origin/{base}", base, root=home,
-                check=False) or None
-            loop._save_state()
-        was = held["table_at"]
-    if was is None or not loop.git_ok("cat-file", "-e", f"{was}:{name}",
-                                      root=home):
-        return ()
-    try:
-        return project_config.checks_in(
-            loop.git_raw("show", f"{was}:{name}", root=home), home,
-            Path(f"{name} at {was[:12]}"))(root)
-    except project_config.ConfigError as e:
-        raise Bailout(
-            "protocol_failure",
-            details=f"the project's checks before a push cannot be read as "
-                    f"they were before the slice, and nothing is pushed "
-                    f"without them: {e}") from None
-
-
-def _before(loop, root: Path) -> list[str]:
-    """The checks before a push of `root`: those the table had before the slice
-    (`_table_was`), then what the table has beside them now."""
-    return list(dict.fromkeys(
-        [*_table_was(loop, root), *loop.cfg.delivery_for(root).before]))
-
-
-def _unread(loop, root: Path) -> bool:
-    """Whether a push of `root` goes out with no check of the project's."""
-    return loop.cfg.unchecked(root) and not _table_was(loop, root)
-
-
-def _dropped(loop, root: Path, cmd: str) -> str:
-    """What the stop on a check says of one that the slice took off the table,
-    empty for any other."""
-    if cmd in loop.cfg.delivery_for(root).before:
-        return ""
-    return (f"This check is no longer in `{project_config.CONFIG_NAME}`: it was "
-            "changed or taken out since the slice began. It still runs before "
-            "the slice's own pushes, and what the file says now counts from the "
-            "next slice on. Where that was meant and the check cannot run any "
-            "more, what it runs is put back until the next slice, or you push "
-            "the branch by hand.\n\n")
-
-
 def _checks(loop, rnd: dict, road: Road) -> None:
-    """The project's checks (`_before`), on every repo a push is owed in, over
-    the range it would carry; one that passed on that range in this round is
-    not run again. The first that exits other than 0 holds the push and stops
+    """The project's checks (check_table.py), on every repo a push is owed in,
+    over the range it would carry; one that passed on that range in this round
+    is not run again. The first that exits other than 0 holds the push and stops
     the run (`delivery_hold`): what it found may be in a commit, and the driver
     takes no commit out of merged history."""
+    check_table.taken_up(loop)
     for root, base in _going(loop):
         if str(root) not in rnd.get("only", (str(root),)):
             continue
         ends = _ends(loop, root, base)
         over = f"{ends[0] or ''}..{ends[1]}"
-        for n, cmd in enumerate(_before(loop, root), 1):
+        for n, cmd in enumerate(check_table.before(loop, root), 1):
             if any((c["repo"], c["cmd"], c["range"], c["exit"])
                    == (str(root), cmd, over, 0) for c in rnd["checks"]):
                 continue
             loop._halt_point(f"before the check of {root.name}'s push")
-            ran = _command(loop, rnd, root, base, ends, f"before-{n}", cmd)
+            with road.lent(loop, root, base):
+                ran = _command(loop, rnd, root, base, ends, f"before-{n}", cmd)
             rnd["checks"].append({"repo": str(root), "range": over, **ran})
             loop._save_state()
             if ran["exit"] != 0:
@@ -1526,13 +1478,14 @@ def unread(loop, roots: list[Path]) -> list[Path]:
 
 
 def _held_said(root: Path, base: str, ran: dict, over: str) -> str:
-    return (f"`{ran['cmd']}` in {root}, over {base}'s unpushed commits "
+    return (f"`{ran['cmd']}` in {root}, over what is to go out to {base} "
             f"({over}): {_exited(ran)}")
 
 
 # The two answers to a check that holds a push which the check goes by, in a
 # run and in the fixes pass alike. One that takes the second knows it by its
-# label (project-contract.md § Delivery).
+# label (project-contract.md § Delivery). On a check that the project's file no
+# longer names `check_table.RETIRE` stands in its place.
 CLEAR = {"label": "Clear it",
          "line": "It is put right by hand, and the check runs again before "
                  "anything goes out."}
@@ -1544,13 +1497,16 @@ ACCEPT = {"label": "Accept it",
 
 def _hold(loop, root: Path, base: str, ran: dict, over: str) -> None:
     said = _held_said(root, base, ran, over)
+    gone = check_table.dropped(loop, root, ran["cmd"])
     out = any(row["pushed"] and row["repo"] == str(root)
               for rnd in _rounds(loop) for row in rnd["pushes"])
     raise Bailout(
         "delivery_hold", question=True,
         details=f"the project's check before the push holds it. {said} "
                 f"(output: {ran['log']}). The resume runs the check again, and "
-                "nothing more of the slice is pushed before it passes.",
+                "nothing more of the slice is pushed before it passes."
+                + (check_table.READ_HERE if gone else ""),
+        about=check_table.about(root, ran["cmd"], gone),
         asks=[{
             "kind": "decision",
             "headline": f"Clear what holds {root.name}'s push, or stop the "
@@ -1559,10 +1515,10 @@ def _hold(loop, root: Path, base: str, ran: dict, over: str) -> None:
                     + ("What the slice pushed from that repo before is on "
                        "origin, and these commits are not.\n\n" if out else
                        "Nothing of the slice has gone out from that repo.\n\n")
-                    + _dropped(loop, root, ran["cmd"]) + HOLD_ADVICE
+                    + (gone or HOLD_ADVICE)
                     + f"The end of its output:\n\n{_tail(ran['log'])}",
             "options": [
-                CLEAR, ACCEPT,
+                CLEAR, check_table.RETIRE if gone else ACCEPT,
                 {"label": "Stop the slice",
                  "line": "The run stays stopped here, and nothing more of that "
                          "repo is pushed."}],
@@ -1811,8 +1767,32 @@ def _ask_order(loop, root: Path, red: dict, other: Path,
             "recommend": f"Push {other.name} first"}])
     # saved with the bail's own record: a run killed before that asked nobody
     red.setdefault("ahead_of_order", []).append(str(other))
-    red["asked"] = _merged(loop)
+    _asks(loop, red)
     raise stop
+
+
+def _stops(loop) -> list[dict]:
+    """The stops on record, the run's, or the fixes pass's while it
+    delivers."""
+    return (loop.state.get("bailouts") if loop._pass_repos is None
+            else loop.state["fixes"].get("stops")) or []
+
+
+def _asks(loop, row: dict) -> None:
+    """The red build of `row` is what the stop now on its way asks about:
+    `asked`, how many phases had merged, and `stop`, which one on record that
+    is."""
+    row.update(asked=_merged(loop), stop=len(_stops(loop)) + 1)
+
+
+def _asked(loop, row: dict) -> bool:
+    """Whether the operator was asked about the red build of `row`. A driver
+    that was stopped before the stop was on record, or before its exit put the
+    question (`RunLoop._note_untold`), asked nobody, and nobody's answer is
+    another build."""
+    stops, n = _stops(loop), row.get("stop", 0)
+    return "asked" in row and len(stops) >= n and not (
+        n and stops[n - 1].get("untold"))
 
 
 def _on_origin(loop, root: Path, row: dict) -> bool | None:
@@ -1838,9 +1818,11 @@ def _send(loop, rnd: dict, root: Path, base: str, row: dict | None,
     it started followed to its end. None where the round goes on, else FIXED,
     PHASES or FAILED."""
     if row is None:
-        row = _push(loop, rnd, root, base)
+        with road.lent(loop, root, base):
+            row = _push(loop, rnd, root, base)
         if row is None:
             return None         # it did not go out: origin first, then again
+    check_table.tell(loop)
     conf = loop.cfg.delivery_for(root)
     if not conf.follow:
         return _ended(loop, row, PUSHED)
@@ -1871,7 +1853,7 @@ def _push(loop, rnd: dict, root: Path, base: str) -> dict | None:
     (`_refused`)."""
     tip, head = ends = _ends(loop, root, base)
     loop._halt_point(f"before pushing {base} in {root}")
-    if _unread(loop, root):
+    if check_table.unread(loop, root):
         loop.log(f"[delivery] no check of the project's reads {root}'s push: "
                  "`[delivery]` has no entry for it and names none in `others`")
     row = {"repo": str(root), "base": base, "from": tip, "commit": head,
@@ -1930,7 +1912,7 @@ def _left_behind(loop, root: Path, base: str) -> bool:
     """Whether origin holds commits `base` lacks."""
     tip, _ = _ends(loop, root, base)
     return tip is not None and not loop.git_ok(
-        "merge-base", "--is-ancestor", tip, base, root=root)
+        "merge-base", "--is-ancestor", tip, loop._line(root, base), root=root)
 
 
 def _follow(loop, rnd: dict, root: Path, base: str, row: dict,
@@ -1996,13 +1978,15 @@ def _build_red(loop, rnd: dict, root: Path, row: dict,
               and other["outcome"] == RED and "again" not in other
               and _tree(loop, root, other) == _tree(loop, root, row)]
     asked = next((other for other in reversed(before)
-                  if other["commit"] == row["commit"]
-                  and other.get("asked") == _merged(loop)), None)
+                  if other["commit"] == row["commit"] and _asked(loop, other)
+                  and other["asked"] == _merged(loop)), None)
     if asked and not _waived(loop, asked) \
             and str(root) not in loop._held_roots():
         _build_again(loop, root, row)
         return FIXED
-    nth = 1 + sum(1 for other in before if other in rnd["pushes"])
+    # a question that a kill kept from being put is put on the same red
+    nth = 1 + sum(1 for other in before if other in rnd["pushes"]
+                  and ("asks" not in other or _asked(loop, other)))
     name = (f"Delivery r{rnd['round']}'s build {nth if nth > 1 else ''}".strip()
             + f" of {root.name} at {row['commit'][:12]}")
     run = next((kept for kept in rnd["reds"] if kept["run"] == name), None)
@@ -2026,10 +2010,14 @@ def _build_red(loop, rnd: dict, root: Path, row: dict,
                          for r in rows):
             _ended(loop, row, RED)
             return PHASES if phased else FIXED
-    row["asked"] = _merged(loop)
+    row["asks"] = True
     _ended(loop, row, RED)
-    road.ask_build(loop, name, root, row, rows,
-                   any("asked" in other for other in before))
+    try:
+        road.ask_build(loop, name, root, row, rows,
+                       any(_asked(loop, other) for other in before))
+    except Bailout:
+        _asks(loop, row)
+        raise
 
 
 def _tree(loop, root: Path, row: dict) -> str:
@@ -2057,7 +2045,8 @@ def _build_again(loop, root: Path, push: dict) -> None:
         "commit-tree", f"{was}^{{tree}}", "-p", was, "-m",
         f"Build {was[:12]} again, whose build was red (slice "
         f"{loop.slice_num})", root=root)
-    loop.git("update-ref", f"refs/heads/{base}", made, was, root=root)
+    loop.git("update-ref", f"refs/heads/{loop._line(root, base)}", made, was,
+             root=root)
     push["again"] = made        # a second look at that build, not another
     _ended(loop, push, RED)
     loop.log(f"[delivery] {was[:12]} of {root.name} is still red, and what the "
@@ -2173,7 +2162,13 @@ def _ask_build(loop, name: str, root: Path, row: dict, rows: list[dict],
             else build}])
 
 
-RUN = Road(_gate_red, red_run.route, _hold, _ask_build)
+@contextlib.contextmanager
+def _as_it_is(loop, root: Path, base: str):
+    """A run's base: every phase is merged on it."""
+    yield
+
+
+RUN = Road(_gate_red, red_run.route, _hold, _ask_build, _as_it_is)
 
 
 # -- what the test phase's session is told -------------------------------------
@@ -2328,8 +2323,10 @@ def _told_repos(loop, repos, had: set[tuple], handed: set[tuple]
 def _told_checks(rounds: list[dict], handed: set[tuple]) -> list[str]:
     """A row per check of the project's and per range that went out and no
     test round has ruled on, and the last run of each check whatever it was
-    over."""
-    ran = [check for rnd in rounds for check in rnd["checks"]]
+    over. One that held a push is told by neither: it has run again since, or an
+    answer retired it."""
+    ran = [check for rnd in rounds for check in rnd["checks"]
+           if check["exit"] == 0]
     last = {(c["repo"], c["cmd"]): c for c in ran}
     out = {(row["repo"], f"{row['from'] or ''}..{row['commit']}")
            for rnd in rounds for row in rnd["pushes"]
@@ -2395,7 +2392,7 @@ def _told_row(loop, row: dict, before: bool = False, had: bool = False,
                   f"{row['follow']['dir']}")
     if "by" in row:
         facts += "; it was not the driver that pushed it"
-    if not handed and _unread(loop, Path(row["repo"])):
+    if not handed and check_table.unread(loop, Path(row["repo"])):
         facts += "; NO CHECK of the project's read what it carried"
     facts = {"commit": row["commit"][:12], "facts": facts,
              "had": DELIVERED_HAD if had else ""}

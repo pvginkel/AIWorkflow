@@ -90,7 +90,8 @@ the agents and the skills:
                `--standing` quotes Pilot's note where it stands on the
                operator's standing word, or `--word asks/<n>-<slug>.md#<block>`
                names the operator's own answer in a later asks document,
-               a block whose `by` is a person's handle.
+               a block whose `by` is a person's handle. With `--word` an
+               entry that holds no ruling takes that answer as its ruling.
   show         one or more entries in full — what the document and the
                record cut short; `--card`, the card an agreed card request
                files: the section's heading, then its body.
@@ -183,7 +184,7 @@ import sys
 import tempfile
 import textwrap
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import datetime
 from pathlib import Path
 
@@ -1940,8 +1941,9 @@ def rule_entry(slice_dir: Path | str, eid: str, did: str,
                repo: Path | str | None = None) -> str:
     """Record what the continuation did on an entry's ruling — "carded as
     P-12", "folded into slice 031", "closed" — which strikes the entry. The
-    ruling is the answer lines `absorb` read back; an entry without one has
-    nothing to act on. Returns the ruling as the record shows it.
+    ruling is the answer lines `absorb` read back, or `fix-now --word` took
+    from a later document; an entry without one has nothing to act on.
+    Returns the ruling as the record shows it.
 
     A commit is recorded only once the upstream of the branch checked out in
     `repo` — the repository holding the slice folder when it is None — holds
@@ -2063,14 +2065,15 @@ def _fix_now_text(mark: dict) -> str:
 WORD_REF = "asks/<n>-<slug>.md#<block>"
 
 
-def _word_answer(slice_dir: Path | str, ref: str) -> dict:
+def _word_answer(slice_dir: Path | str, ref: str) -> tuple[dict, dict]:
     """The mark `fix-now --word` records — `{ask, answer, by, at}`, `ask`
-    the reference as `asks/<file>.md#<block>` — read from the block of a
-    later asks document under the slice folder that the reference names.
-    ReportError where the reference is no block of a document in the
-    slice's asks/, the document cannot be read or read back, the block is
-    not in it or holds no answer, or the answer is Pilot's: a `by` that is
-    `agent` or absent is no person's handle."""
+    the reference as `asks/<file>.md#<block>` — and all the answer lines it
+    is taken from, read from the block of a later asks document under the
+    slice folder that the reference names. ReportError where the reference
+    is no block of a document in the slice's asks/, the document cannot be
+    read or read back, the block is not in it or holds no answer, or the
+    answer is Pilot's: a `by` that is `agent` or absent is no person's
+    handle."""
     path, hashed, bid = ref.rpartition("#") if "#" in ref else (ref, "", "")
     bid = bid.strip()
     if not hashed or not bid or not path:
@@ -2106,7 +2109,7 @@ def _word_answer(slice_dir: Path | str, ref: str) -> dict:
     word = {"ask": ask, "answer": lines["answer"], "by": lines["by"]}
     if lines.get("at"):
         word["at"] = lines["at"]
-    return word
+    return word, lines
 
 
 def fix_now_entry(slice_dir: Path | str, eid: str, by: str, change: str | None = None,
@@ -2115,10 +2118,11 @@ def fix_now_entry(slice_dir: Path | str, eid: str, by: str, change: str | None =
     """Mark a ruled entry as one the fixes pass makes: `fix_now: {by, date,
     change}` on it, `change` the ruled change in the ruling's words where
     the proposal alone does not say it. Refused, nothing written, on an
-    entry with no ruling, one struck, one whose ruling is carried out
-    already (`did`), and on an entry the wrap-up brought for the operator's
-    word (`propose --word`) whose ruling Pilot chose: an edit a rule of the
-    project reserves for the operator is made on their own word alone.
+    entry with no ruling where no `word` gives it one, one struck, one whose
+    ruling is carried out already (`did`), and on an entry the wrap-up
+    brought for the operator's word (`propose --word`) whose ruling Pilot
+    chose: an edit a rule of the project reserves for the operator is made
+    on their own word alone.
 
     Two ways make that edit. `standing` takes Pilot's ruling of such a
     request where Pilot's note says it stands on the operator's standing
@@ -2126,9 +2130,15 @@ def fix_now_entry(slice_dir: Path | str, eid: str, by: str, change: str | None =
     `standing`; refused where the ruling has no note, the words are not in
     it, or the ruling is no Pilot ruling of a word request. `word` takes the
     operator's own answer from a later asks document under the slice
-    folder, WORD_REF, on any ruled entry: recorded as the mark's `word`
+    folder, WORD_REF, on any live entry: recorded as the mark's `word`
     (`_word_answer`), and a strike on the entry is then signed as the
     operator's ruling (`_striker`). The two are not given together.
+
+    An entry that holds no ruling — one the fixes pass entered, which only
+    its second document put to the operator — takes the answer `word` names
+    as its ruling, in the shape `_absorb` gives one. An answer `_absorb`
+    would close the entry on, `deferred` or a `done`, rules no fix and is
+    refused.
 
     A second mark replaces the first, kept as a history note. Returns the
     mark as `show` gives it."""
@@ -2150,18 +2160,21 @@ def fix_now_entry(slice_dir: Path | str, eid: str, by: str, change: str | None =
     with _writing(slice_dir) as store:
         entry = _find(store, eid)
         eid = entry["id"]
-        if not _ruled(entry):
-            raise ReportError(f"{eid} holds no ruling: only a ruling makes a fix now, and "
-                              "`absorb` reads the answers of close-out.md back first")
-        if entry["ruling"].get("did"):
-            raise ReportError(f"{eid}'s ruling is carried out already: "
-                              f"{entry['ruling']['did']}")
+        ruling = entry.get("ruling") or {}
+        if ruling.get("did"):
+            raise ReportError(f"{eid}'s ruling is carried out already: {ruling['did']}")
         if entry.get("strike"):
             raise ReportError(f"{eid} is struck — a struck entry is settled")
-        lines = entry["ruling"].get("answer_lines") or {}
+        if not _ruled(entry) and word is None:
+            raise ReportError(f"{eid} holds no ruling: only a ruling makes a fix now, and "
+                              "`absorb` reads the answers of close-out.md back first. An "
+                              "entry the operator answered in a later document is marked "
+                              f"with --word {WORD_REF}")
+        lines = ruling.get("answer_lines") or {}
         pilots_word = bool((entry.get("wrap_up") or {}).get("outcome") == "word" and lines
                            and _answered_by(lines) == PILOT)
-        answered = _word_answer(slice_dir, _collapse(word)) if word is not None else None
+        answered, said_there = (_word_answer(slice_dir, _collapse(word))
+                                if word is not None else (None, {}))
         if quoted is not None:
             if not pilots_word:
                 raise ReportError(
@@ -2187,6 +2200,12 @@ def fix_now_entry(slice_dir: Path | str, eid: str, by: str, change: str | None =
                 "operator's standing word, quote that part of the note with --standing; "
                 "else put the edit to the operator and mark their answer with --word "
                 f"{WORD_REF}")
+        if not _ruled(entry):
+            if "done" in said_there or said_there["answer"] == asks.DEFERRED:
+                raise ReportError(f"{answered['ask']} is "
+                                  f"{asks.state({'answer_lines': said_there})}, which "
+                                  "rules no fix")
+            entry["ruling"] = {"answer_lines": said_there, "did": None, "date": day}
         new = {"by": who, "date": day,
                **({"standing": quoted} if quoted else {}),
                **({"word": answered} if answered else {}),
@@ -2328,15 +2347,22 @@ def unasked(slice_dir: Path | str, known: list | None) -> list[dict]:
     """The live entries that came into the store after those of `known`, the
     ids it held as the fixes pass began, that the table does not close and
     nobody has ruled on: {id, headline} each. The document is answered by
-    then, and `close` would strike them unread. None where `known` is None."""
+    then, and `close` would strike them unread. One the operator's own word
+    clears for the push (`standing_clear`, `operators_word`) is left out: the
+    pass stopped on it, and they answered. None where `known` is None."""
     if known is None:
         return []
     touched, stages = touched_repos(slice_dir), slice_stages(slice_dir)
+
+    def went_on(entry: dict) -> bool:
+        note = standing_clear(entry, "push")
+        return note is not None and operators_word(note)
+
     return [{"id": entry["id"], "headline":
              (entry.get("restated") or {}).get("headline") or entry["headline"]}
             for entry in _read_store(slice_dir)["entries"]
             if entry["id"] not in known and not entry.get("strike")
-            and not _ruled(entry)
+            and not _ruled(entry) and not went_on(entry)
             and report_section(route(entry, touched, stages)[0])
             not in ("Closed", "Record")]
 
@@ -2360,9 +2386,16 @@ def _remapped(commit: str | None, remap: dict[str, str]) -> str | None:
     return commit
 
 
+def _of_any(strike: dict | None, commits: Collection[str]) -> bool:
+    """Whether a strike names one of `commits`, as `_remapped` reads it."""
+    commit = (strike or {}).get("commit") or ""
+    return len(commit) >= 7 and any(sha.startswith(commit) for sha in commits)
+
+
 def restore_wrap_up_writes(slice_dir: Path | str, before: dict, left: dict,
                            remap: dict[str, str], landed: str,
-                           date: str | None = None) -> list[str]:
+                           date: str | None = None,
+                           dropped: Collection[str] = ()) -> list[str]:
     """Bring back what a left-out wrap-up wrote to the store, once its
     branches landed in the fixes pass: every entry `left` (the
     store as it left it) holds otherwise than `before` (the store without
@@ -2376,8 +2409,10 @@ def restore_wrap_up_writes(slice_dir: Path | str, before: dict, left: dict,
     where the wrap-up had struck it, a note says so, with the commit. A
     field changed since the wrap-up is left as it stands. An entry the
     wrap-up appended comes back too, under a new id where its own is
-    taken. Each entry restored gets the history note LANDED, with
-    `landed`. Returns the ids restored."""
+    taken. A strike by one of its commits that did not land with the others
+    (`dropped`) does not come back: a note says so. Each entry restored gets
+    the history note LANDED, with `landed`, by which a second call for the same
+    landing leaves it as it is. Returns the ids restored."""
     day = _date(date)
     was = {e.get("id"): e for e in before.get("entries") or [] if isinstance(e, dict)}
     restored: list[str] = []
@@ -2388,17 +2423,27 @@ def restore_wrap_up_writes(slice_dir: Path | str, before: dict, left: dict,
                 continue
             eid = after["id"]
             old = was.get(eid)
+            back = (f"The wrap-up appended this entry ({eid}), and was left out of "
+                    f"the landing; it is back now that {landed}." if old is None else
+                    f"What the wrap-up wrote on this entry is back, now that {landed}.")
+            there = next((e for e in store["entries"]
+                          if (old is None or e["id"] == eid) and any(
+                              n.get("history") == LANDED and n["text"][0] == back
+                              for n in e.get("notes") or [])), None)
+            if there is not None:       # a stop fell between this and its record
+                restored.append(there["id"])
+                continue
             if old is None:
                 entry = copy.deepcopy(after)
                 if eid in by_id:
                     entry["id"] = _next_id(store, eid[0])
-                if entry.get("strike"):
+                if _of_any(entry.get("strike"), dropped):
+                    entry["strike"] = None
+                elif entry.get("strike"):
                     entry["strike"]["commit"] = _remapped(entry["strike"].get("commit"),
                                                           remap)
                 entry.setdefault("notes", []).append(
-                    {"by": RUN_LOOP, "date": day, "history": LANDED,
-                     "text": [f"The wrap-up appended this entry ({eid}), and was left out of "
-                              f"the landing; it is back now that {landed}."]})
+                    {"by": RUN_LOOP, "date": day, "history": LANDED, "text": [back]})
                 store["entries"].append(entry)
                 restored.append(entry["id"])
                 continue
@@ -2417,9 +2462,13 @@ def restore_wrap_up_writes(slice_dir: Path | str, before: dict, left: dict,
                     cur["notes"][i] = copy.deepcopy(then)
             cur["notes"] += [copy.deepcopy(note) for note in left_notes
                              if note not in prior and note not in cur["notes"]]
-            text = [f"What the wrap-up wrote on this entry is back, now that {landed}."]
+            text = [back]
             strike = after.get("strike")
-            if strike and strike != old.get("strike"):
+            if strike and strike != old.get("strike") and _of_any(strike, dropped):
+                text.append(f"It had struck the entry — {strike.get('reason')} "
+                            f"(`{strike['commit']}`) — and that commit was taken out "
+                            "by hand, so the entry stands.")
+            elif strike and strike != old.get("strike"):
                 commit = _remapped(strike.get("commit"), remap)
                 if ruled or cur.get("strike"):
                     text.append(f"It had struck the entry — {strike.get('reason')}"
@@ -5140,7 +5189,8 @@ def build_parser() -> tuple[argparse.ArgumentParser,
     basis.add_argument("--word", metavar="ASK",
                        help="the operator's own answer in a later asks document, taken "
                             f"from its block: {WORD_REF}, relative to the slice folder; "
-                            "refused unless the block's by is a person's handle")
+                            "the entry's ruling where it holds none; refused unless the "
+                            "block's by is a person's handle")
     p.add_argument("--date", help="YYYY-MM-DD; today when omitted")
 
     p = verb("show", "one or more entries in full — body, notes, labels, marks, the "

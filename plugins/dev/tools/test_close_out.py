@@ -5669,6 +5669,130 @@ def test_fix_now_word_is_refused_on_anything_but_a_persons_answer_in_an_asks_blo
         assert _files(slice_dir) == before
 
 
+def test_fix_now_word_rules_an_entry_answered_in_a_later_document():
+    """An entry the fixes pass entered is in no close-out.md: its second
+    document's answer is its ruling, and the fix goes the road of one ruled in
+    the close-out."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = _fix_slice(tmp)
+        said = {"answer": "Agree", "by": "pvginkel", "at": "2026-11-21T10:00:00Z",
+                "note": "the footer too", "via": "app"}
+        _word_document(slice_dir, D1=[f"{key}: {value}" for key, value in said.items()],
+                       D2=['answer: "Fix now: say it in the footer"', "by: pvginkel"])
+        doc = "asks/1-record-corrections.md"
+        for eid, block in (("B1", "D1"), ("B8", "D2"), ("B9", "D1")):
+            if eid != "B1":
+                assert run_cli("append", slice_dir, *with_flags(
+                    EASY, proposal="fix now: correct it"))[1].strip().startswith(eid)
+            code, out, err = run_cli("fix-now", slice_dir, eid, "--by", "run-slice",
+                                     "--word", f"{doc}#{block}", "--date", "2026-11-21")
+            assert code == 0, err
+            assert f"on the operator's answer to {doc}#{block}" in out
+        b1 = entry_of(slice_dir, "B1")
+        assert b1["ruling"] == {"answer_lines": said, "did": None, "date": "2026-11-21"}
+        assert b1["fix_now"]["word"] == {"ask": f"{doc}#D1", "answer": "Agree",
+                                         "by": "pvginkel", "at": "2026-11-21T10:00:00Z"}
+        assert entry_of(slice_dir, "B8")["ruling"]["answer_lines"] == {
+            "answer": "Fix now: say it in the footer", "by": "pvginkel"}
+        # the shape is the one `absorb` gives a ruling
+        answer(slice_dir, "B2", **said)
+        assert {**entry_of(slice_dir, "B2")["ruling"], "date": "2026-11-21"} == b1["ruling"]
+        code, out, _ = run_cli("worklist", slice_dir, "--fixes")
+        assert code == 0 and out.startswith("3 entries are ruled fix now\nB1 · fix now — as "
+                                            "the proposal the ruling agreed to says: fix "
+                                            "now: correct 1\n"), out
+        assert ("    Ruling: answer: Agree · note: the footer too · by pvginkel via app · at "
+                "2026-11-21T10:00:00Z") in out.splitlines()
+
+        # landed: ruled done, and struck on the operator's word
+        close_out.fixes_landed(slice_dir, "B1", "fixed in the fixes pass", date="2026-11-22")
+        b1 = entry_of(slice_dir, "B1")
+        assert b1["ruling"] == {"answer_lines": said, "did": "fixed in the fixes pass",
+                                "date": "2026-11-21"}
+        assert b1["strike"] == {"reason": "fixed in the fixes pass",
+                                "by": close_out.RULED_BY, "date": "2026-11-22",
+                                "commit": None}
+        # not landed: a card request, its ruling open until the card is recorded
+        close_out.fixes_card(slice_dir, "B8", "the gate went red")
+        b8 = entry_of(slice_dir, "B8")
+        assert close_out.route(b8)[0] == "card:wrap-up" and not b8["strike"]
+        assert b8["ruling"]["did"] is None
+        for eid in ("B2", "B3", "B5", "B6", "B9"):
+            close_out.rule_entry(slice_dir, eid, "done")
+        code, out, _ = run_cli("close", slice_dir)
+        assert code == 0 and "stays open over B8, ruled and not carried out" in out, out
+        code, _, err = run_cli("rule", slice_dir, "B8", "--did", "carded as X-1")
+        assert code == 0, err
+        b8 = entry_of(slice_dir, "B8")
+        assert b8["strike"]["reason"] == "carded as X-1"
+        assert b8["strike"]["by"] == close_out.RULED_BY
+        assert close_out.entry_fate(b8) == "carded"
+
+
+def test_fix_now_word_rules_no_entry_on_an_answer_that_is_not_the_operators_to_a_fix():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = _fix_slice(tmp)
+        _word_document(slice_dir, D1=["answer: Agree", "by: pvginkel"],
+                       D2=["answer: Agree", "by: agent"], D3=["answer: Agree"])
+        asks = close_out.asks
+        later = asks.create(slice_dir, "closed", "Closed in the document", summary="Two")
+        with asks.editing(later) as data:
+            for i in (1, 2):
+                asks.append(data, "decision", f"Decide {i}", "b", proposal="fix now: it")
+        closed = asks.render_file(later)
+        text = closed.read_text()
+        for bid, said in (("D1", "answer: deferred\nto: P-12\nby: pvginkel"),
+                          ("D2", "answer: Agree\nby: pvginkel\ndone: 2026-11-21T10:00:00Z")):
+            head, fence, rest = text.partition(f"```decision id={bid}\n")
+            text = head + fence + rest.replace("```", f"{said}\n```", 1)
+        closed.write_text(text)
+        run_cli("append", slice_dir, *EASY)                                      # B8
+        close_out.strike_entry(slice_dir, "B8", "fixed by hand", by="op")
+        doc = "asks/1-record-corrections.md"
+        for eid, ref, needle in (
+                ("B1", f"{doc}#D2", "#D2 is answered with by: agent, which is Pilot's answer"),
+                ("B1", f"{doc}#D3", "#D3 is answered with no `by`, which is Pilot's answer"),
+                ("B1", f"{doc}#D4", "#D4 holds no answer"),
+                ("B1", "asks/2-closed.md#D1", "asks/2-closed.md#D1 is deferred to P-12 by "
+                                              "pvginkel, which rules no fix"),
+                ("B1", "asks/2-closed.md#D2", "is done by pvginkel, which rules no fix"),
+                ("B8", f"{doc}#D1", "B8 is struck"),
+                ("B1", None, "B1 holds no ruling: only a ruling makes a fix now, and `absorb` "
+                             "reads the answers of close-out.md back first. An entry the "
+                             "operator answered in a later document is marked with --word "
+                             "asks/<n>-<slug>.md#<block>")):
+            before = _files(slice_dir)
+            code, out, err = run_cli("fix-now", slice_dir, eid, "--by", "run-slice",
+                                     *(("--word", ref) if ref else ()))
+            assert code == 2 and not out and needle in err, (eid, ref, err)
+            assert _files(slice_dir) == before
+
+
+def test_unasked_leaves_out_what_the_operator_cleared_for_the_push():
+    """The pass stopped on it and they answered `Go on`: it is read, and ruled
+    on. An agent's clearing is no word of theirs, and an amended entry says
+    what they have not read."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = _owing_report(tmp)
+        for _ in range(3):
+            run_cli("append", slice_dir, *DEFECT)                             # B5–B7
+        known = ["A1", "B1", "B2", "B3", "I1"]
+
+        def asked():
+            return [e["id"] for e in close_out.unasked(slice_dir, known)]
+        assert asked() == ["B4", "B5", "B6", "B7"]
+        for eid, by in (("B5", "run-slice"), ("B6", WU), ("B7", "run-slice")):
+            code, _, err = run_cli("note", slice_dir, eid, "--by", by, "--clears", "push",
+                                   "--text", "the operator: 'they are public'")
+            assert code == 0, err
+        assert asked() == ["B4", "B6"]
+        assert _amend(slice_dir, "B7", "--consequence", "a token is published")[0] == 0
+        assert asked() == ["B4", "B6", "B7"]
+        # the agent's word after theirs is the one that stands
+        close_out.add_note(slice_dir, "B5", WU, "it does", unsettled="push")
+        assert asked() == ["B4", "B5", "B6", "B7"]
+
+
 def test_worklist_fixes_names_what_the_pass_takes_and_the_plain_worklist_never():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir = _fix_slice(tmp)

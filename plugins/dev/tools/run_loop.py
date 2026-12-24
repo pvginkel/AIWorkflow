@@ -237,6 +237,7 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import asks  # noqa: E402
+import check_table  # noqa: E402
 import checks  # noqa: E402
 import debrief  # noqa: E402
 import delivery  # noqa: E402
@@ -1672,9 +1673,9 @@ QUESTION_DOCS = {
         "you accept. A slice you stop stays stopped."),
     "delivery_hold": (
         "push-check", "a check that holds its push",
-        "Nothing of the slice goes out from that repo until the check passes: "
-        "the run resumes where it stopped and runs it again. A slice you stop "
-        "stays stopped."),
+        "Nothing of the slice goes out from that repo until this is settled. "
+        "Then the run resumes where it stopped. A slice you stop stays "
+        "stopped."),
     "delivery_red": (
         "red-build", "a red build nobody settled",
         "The slice's push is on origin, and its build is red. Your answer is "
@@ -1717,13 +1718,13 @@ QUESTION_DOCS = {
 # The same for the fixes pass's own questions (fixes_delivery.py). Its slice is
 # delivered and its close-out answered, so nothing here waits on them but the
 # fixes themselves.
-_PASS_GOES_ON = ("The slice itself is out, and only these fixes wait. Your answer "
-                 "has the fixes pass go on from where it stopped")
+_PASS_GOES_ON = ("The slice itself is out, and only its fixes pass waits. Your "
+                 "answer has that go on from where it stopped")
 FIXES_DOCS = {
     "delivery_hold": (
         "push-check", "a check that holds the push of its fixes",
-        f"{_PASS_GOES_ON}: it runs the check again, or ends with the fixes "
-        "left out."),
+        f"{_PASS_GOES_ON}: with that push, or to its end with the fixes left "
+        "out."),
     "delivery_red": (
         "red-build", "a red build of its fixes",
         f"{_PASS_GOES_ON}: it looks at that build once more and has the same "
@@ -7058,8 +7059,8 @@ class RunLoop:
                        for entry in self._worktrees(root)
                        if entry.get("branch") == f"refs/heads/{base}"), None)
         noted = self._note_origin(root)
+        was = self.git("rev-parse", f"refs/heads/{base}", root=root)
         if holder is None:
-            was = self.git("rev-parse", f"refs/heads/{base}", root=root)
             rc, out = self._git_attempt("update-ref", f"refs/heads/{base}",
                                         tip, was, root=root)
         elif holder.resolve() == Path(root).resolve():
@@ -7078,6 +7079,7 @@ class RunLoop:
             self.log(f"[P{phase_id}] {base} left {behind} commit(s) behind "
                      f"origin/{base} in {root.name}: {reason}")
             return None
+        check_table.origin_taken(self, root, was, tip)
         self.log(f"[P{phase_id}] {base} fast-forwarded {behind} commit(s) to "
                  f"origin/{base} in {root.name}")
         return None
@@ -7124,6 +7126,9 @@ class RunLoop:
         push, with none. Returns the move's record, {how, base, own, behind}, or None
         and why the base is left.
 
+        What is moved is the branch that goes out to `origin/<base>`, which
+        in the fixes pass is its own (`_line`).
+
         A repo of this environment's own is rebased onto origin in place,
         the base checked out and its tree clean — a rewrite of commits
         nothing outside the run has read; the landed ranges of the phases
@@ -7155,11 +7160,12 @@ class RunLoop:
         held = self._held_roots().get(str(root))
         if held is not None:
             return left(f"the plan holds its push ({held})")
+        line = self._line(root, base)
         holder = next((Path(entry.get("worktree", ""))
                        for entry in self._worktrees(root)
-                       if entry.get("branch") == f"refs/heads/{base}"), None)
+                       if entry.get("branch") == f"refs/heads/{line}"), None)
         if holder is None or holder.resolve() != Path(root).resolve():
-            return left(f"{base} is checked out "
+            return left(f"{line} is checked out "
                         + (f"in {holder}" if holder is not None
                            else "nowhere"))
         shared = self._works_in_worktree(root)
@@ -7169,7 +7175,7 @@ class RunLoop:
         # below must only ever be this one's.
         if self._merge_under_way(root):
             return left(f"a rebase or merge is under way in {root}")
-        was = self.git("rev-parse", f"refs/heads/{base}", root=root)
+        was = self.git("rev-parse", f"refs/heads/{line}", root=root)
         noted = self._note_origin(root)
         if shared:
             verb, how = "merge", "merged"
@@ -7193,22 +7199,23 @@ class RunLoop:
             if phase_id is None and self._merge_under_way(root):
                 raise Bailout(
                     "blocked",
-                    details=f"the driver's {verb} of {base} with "
+                    details=f"the driver's {verb} of {line} with "
                             f"origin/{base} in {root} did not finish "
                             f"({reason}), and `git {verb} --abort` did not "
-                            f"put the tree back; put {base} back at "
+                            f"put the tree back; put {line} back at "
                             f"{was} there, checked out, and resume")
             if noted:
                 self._forget_origin(root)
             return left(f"git's {verb} did not finish, and the tree stands "
                         f"as it did ({reason})")
-        now = self.git("rev-parse", f"refs/heads/{base}", root=root)
+        now = self.git("rev-parse", f"refs/heads/{line}", root=root)
         self._move_start(root, was, tip, now, shared)
-        self.log(f"{self._origin_label(phase_id)} {base} and origin/{base} "
+        check_table.origin_taken(self, root, was, tip)
+        self.log(f"{self._origin_label(phase_id)} {line} and origin/{base} "
                  f"had diverged in {root.name} ({own} commit(s) local, "
                  f"{behind} on origin) — "
-                 + (f"origin/{base} merged into {base}" if shared
-                    else f"{base} rebased onto origin/{base}")
+                 + (f"origin/{base} merged into {line}" if shared
+                    else f"{line} rebased onto origin/{base}")
                  + f", {was[:12]} → {now[:12]}")
         return {"how": how, "base": base, "own": int(own),
                 "behind": int(behind)}, ""
@@ -7222,9 +7229,9 @@ class RunLoop:
     def _origin_left(self, phase_id: str | None, root: Path, base: str,
                      own: str, behind: str, why: str) -> tuple[None, str]:
         """`_onto_origin`'s answer for a base left as it stands, logged."""
-        self.log(f"{self._origin_label(phase_id)} {base} and origin/{base} "
-                 f"have diverged in {root.name} ({own} commit(s) local, "
-                 f"{behind} on origin) — not moved: {why}")
+        self.log(f"{self._origin_label(phase_id)} {self._line(root, base)} and "
+                 f"origin/{base} have diverged in {root.name} ({own} commit(s) "
+                 f"local, {behind} on origin) — not moved: {why}")
         return None, why
 
     def _added_migrations(self, root: Path, between: str) -> list[str]:
@@ -7341,6 +7348,14 @@ class RunLoop:
                 for key, base in sorted(self.state["bases"].items())
                 if not self._is_spec_root(Path(key))]
 
+    def _line(self, root: Path, base: str) -> str:
+        """The branch of `root` that holds what goes out to `origin/<base>`:
+        the base itself, or, while the fixes pass delivers, the pass's own
+        branch there, which the base is moved onto for as long as a push takes
+        (`fixes_delivery.lent`)."""
+        info = (self._pass_repos or {}).get(str(root)) or {}
+        return info.get("branch") or base
+
     def _push_holds(self, text: str) -> tuple[dict[str, str], list[str]]:
         """(repo root → why the plan holds its push, structure errors).
         Roots are keyed as `state["bases"]` keys them, so the push check and
@@ -7428,12 +7443,15 @@ class RunLoop:
     def _current_rulings(self) -> list[tuple[Ruling, ResolvedTarget]]:
         """The rulings as the plan stands right now. Unresolvable entries
         drop out here and come back as plan structure errors from
-        `_load_plan`."""
+        `_load_plan`. An accept ruling has no say in the fixes pass: the
+        operator let the slice go on to its push with that red, and a red of
+        that suite behind it is another."""
         try:
             text = self.plan_path.read_text()
         except OSError:
             return []
-        return self._rulings(text)[0]
+        return [(r, t) for r, t in self._rulings(text)[0]
+                if self._pass_repos is None or r.kind != "accept"]
 
     def _review_ruling(self, kind: str, review: int) -> Ruling | None:
         """The ruling of `kind` for slice review `review` as the plan stands
@@ -15285,12 +15303,16 @@ class RunLoop:
         byte `start` on, is the red the full test run noted for that suite
         (`_noted_red`), on another commit: no test red now that was not red
         then, or nothing that tells the two apart (`red_on_base`): asking
-        about that one each time would stop every such run."""
+        about that one each time would stop every such run. In the fixes pass
+        the first alone counts (`_red_without`)."""
         noted = self._noted_red(root, component)
         cmd = " ".join(component_gate_argv(component))
-        return noted is not None and red_on_base(tree_run(cmd, [log], [
+        same = noted and red_on_base(tree_run(cmd, [log], [
             _test_counts(log, start, None, component, Path(root).name) or []],
-            tests_named(log, start)), *noted) in MAYBE_OLDER
+            tests_named(log, start)), *noted)
+        # the pass has a live run without the fixes to go by, and asks nobody
+        return same == "red" if self._pass_repos is not None \
+            else same in MAYBE_OLDER
 
     def _noted_red(self, root: Path, component: str
                    ) -> tuple[list[str] | None, set[str], set[str]] | None:
@@ -15699,8 +15721,8 @@ class RunLoop:
                 put_aside.report(self)
                 rec["head_before"] = self.git("rev-parse", "HEAD", root=root)
         verdict_path = self._sweep_fixer_verdict(r)
-        base = (self.state.get("bases") or {}).get(row["repo"]) \
-            or self._current_branch(root)
+        base = (self.state.get("bases") or {}).get(row["repo"])
+        base = self._line(root, base) if base else self._current_branch(root)
         if full:
             self._progress_start("sweep", n, self._sweep_label(n))
         stopped = None
@@ -15919,6 +15941,7 @@ class RunLoop:
                      f"wrote in {build['dir']}"]
             if build["tests"]:
                 lines.append("- the tests it listed as red: "
+                             f"{_ticked_some(build['tests'])}, in "
                              f"{failed_tests_path(Path(row['log']), None)}")
         elif row.get("delivery") and listed(row["log"]).is_file():
             lines.append(f"- the tests it listed as red: {listed(row['log'])}")
@@ -16072,7 +16095,8 @@ class RunLoop:
                   "`git log`" for pid in unranged]
         for key, info in (self._pass_repos or {}).items():
             if Path(key).resolve() == Path(root).resolve():
-                head = self.git("rev-parse", info["base"], root=root)
+                head = self.git("rev-parse", self._line(root, info["base"]),
+                                root=root)
                 here.append((None, info["without"], head))
                 lines.append(FIXES_WORK_LINE.format(
                     base=info["without"], head=head, slice_dir=self.slice_dir,
@@ -19707,7 +19731,25 @@ class RunLoop:
     # or something outside the code is in the way.
 
     def _fixes_branch(self) -> str:
-        return f"phase/{self.slice_num}-fixes"
+        """The pass's branch: `phase/<slice>-fixes`, or, from a pass on whose
+        earlier one left fixes out, the first `…-2` that is free
+        (`_fixes_begin`)."""
+        fx = self.state.get("fixes")
+        return (fx.get("branch") if isinstance(fx, dict) else None) \
+            or f"phase/{self.slice_num}-fixes"
+
+    def _fixes_name(self) -> str:
+        """The name of a new pass's branch: one that no repo has fixes under
+        that an earlier pass left out, since their cards name it."""
+        first = name = f"phase/{self.slice_num}-fixes"
+        left, n = self.state.get("fixes_left") or {}, 1
+        while any(self.git("rev-parse", "--verify", "--quiet",
+                           f"refs/heads/{name}", root=Path(key), check=False)
+                  == tip for key, tip in left.items()
+                  if (Path(key) / ".git").exists()):
+            n += 1
+            name = f"{first}-{n}"
+        return name
 
     def fixes(self) -> None:
         """`run_loop.py fixes`: the fixes pass, on a slice folder wherever it
@@ -19798,7 +19840,8 @@ class RunLoop:
         # stale exit under a live pass would read as the pass's end.
         self._owns_state = True
         killed = self.state.get("exit") is None
-        over = killed and self._fixes_were_over()
+        over = self._fixes_were_over()
+        self._note_untold((self.state.get("fixes") or {}).get("stops"))
         self.state.pop("exit", None)
         # An earlier stop's bailout.json goes with its exit: one present
         # after this pass is this pass's.
@@ -19833,7 +19876,7 @@ class RunLoop:
             self._assert_agents()
             if over:
                 self.log("[fixes] the pass was over when its driver was "
-                         "killed: nothing is left to do")
+                         "stopped: nothing is left to do")
             else:
                 self._fixes_pass()
         except KeyboardInterrupt:
@@ -19867,11 +19910,13 @@ class RunLoop:
         sys.exit(0)
 
     def _fixes_were_over(self) -> bool:
-        """Whether the pass's driver before this one, which recorded no exit,
-        had brought it to its end: a pass begun again would take the entries it
-        carded for ruled `fix now` still."""
+        """Whether the pass's driver before this one had brought it to its end
+        and was killed or interrupted before it said so: a pass begun again
+        would take the entries it carded for ruled `fix now` still, and push
+        what was left out. One that ended by itself exits 0."""
         fx, driver = self.state.get("fixes"), self.state.get("driver")
-        if not isinstance(fx, dict) or fx.get("stage") != "done" \
+        if (self.state.get("exit") or {}).get("code") == 0 \
+                or not isinstance(fx, dict) or fx.get("stage") != "done" \
                 or not isinstance(driver, dict) \
                 or driver.get("pass") != "fixes":
             return False
@@ -19906,7 +19951,8 @@ class RunLoop:
             fx.setdefault("stops", []).append({
                 "reason": bail.reason, "question": bail.question,
                 "details": _clip(bail.details, BAIL_DETAILS_CAP),
-                "document": document, "ts": payload["ts"]})
+                "document": document, "ts": payload["ts"],
+                **({"about": bail.about} if bail.about else {})})
             self._save_state()
         kind = "OPERATOR QUESTION" if bail.question else "BAIL-OUT"
         self.log(f"[fixes] {kind} ({bail.reason}): {bail.details[:300]}")
@@ -19974,8 +20020,9 @@ class RunLoop:
         pass then ends at once, no dispatch, its step done unrun
         (`fixes_unrun`). Of `before`, the record of an attempt a stop ended, it
         keeps where the trees other sessions share stood as the pass first
-        began (`since`), since nothing took back what was committed there, and
-        the entries the report had then (`known`)."""
+        began (`since`), since nothing took back what was committed there, the
+        entries the report had then (`known`), each with how many notes it had
+        (`noted`), and the pass's branch."""
         now = _now_iso()
         try:
             items = fixes_worklist(self.slice_dir)
@@ -19994,8 +20041,11 @@ class RunLoop:
             self.log("[fixes] " + (reason or "nothing is ruled fix now")
                      + " — the pass ends, nothing done")
             return None
+        before = before or {}
+        had = (_read_json(store_path(self.slice_dir)) or {}).get("entries") or []
         fx = self.state["fixes"] = {
             "stage": "cut", "outcome": None, "reason": None,
+            "branch": before.get("branch") or self._fixes_name(),
             "started_at": now, "ended_at": None, "store": None,
             "session": None,
             "entries": {entry["id"]: {
@@ -20003,10 +20053,10 @@ class RunLoop:
                 "commit": None, "repo": None, "reason": None, "card": None}
                 for entry, _ in items},
             "repos": {}, "spec_commits": [], "picked": {},
-            "since": dict((before or {}).get("since") or {}),
-            "known": (before or {}).get("known") or [
-                entry["id"] for entry in (_read_json(
-                    store_path(self.slice_dir)) or {}).get("entries") or []]}
+            "since": dict(before.get("since") or {}),
+            "known": before.get("known") or [entry["id"] for entry in had],
+            "noted": before.get("noted") or {
+                entry["id"]: len(entry.get("notes") or ()) for entry in had}}
         self._save_state()
         self._fixes_step_start()
         self.log("[fixes] the pass takes " + ", ".join(fx["entries"]))
@@ -20090,15 +20140,14 @@ class RunLoop:
                 self._fixes_sync_base(root, base)
                 ctx["guard"][(str(root), base)] = self.git("rev-parse", base,
                                                            root=root)
-            # one an earlier pass left for whoever wants to read it, or that
-            # the clean slate could not undo
+            # one that the clean slate could not undo
             self._fixes_free_branch(root, branch, base)
             sha = self.git("rev-parse", base, root=root)
-            self.git("checkout", "-b", branch, sha, root=root)
             fx["repos"][str(root)] = {"branch": branch, "base": base,
                                       "cut": sha, "head": None, "commits": [],
                                       "landed": None, "pushed": False}
-            self._save_state()
+            self._save_state()      # first: a repo on it unsaid is nobody's
+            self.git("checkout", "-b", branch, sha, root=root)
             self.log(f"{label} {branch} cut in {root.name} from {base} "
                      f"({sha[:12]})")
         # 4. A left-out wrap-up's landing: its commits picked onto the branch.
@@ -20125,6 +20174,7 @@ class RunLoop:
                 for key, info in fx["repos"].items():
                     info["own"] = put_aside.own(self, Path(key), branch,
                                                 info["cut"])
+                self._save_state()
         # 6. After the session, whatever its outcome: the trees settled, and
         # what it took back read off the store.
         reasons += self._wrap_up_settle(fx, ctx, branch=branch, label=label)
@@ -20147,15 +20197,9 @@ class RunLoop:
         self._save_state()
 
     def _fixes_free_branch(self, root: Path, branch: str, base: str) -> None:
-        """No fixes branch in `root`, for the pass to cut its own. One an
-        earlier pass left with its fixes on it is that pass's, whose entries
-        are carded: it goes. Any other may hold a person's work, which is put
-        aside."""
+        """No branch of the pass's name in `root`, for it to cut its own. What
+        is on one that is there may be a person's work, and is put aside."""
         if not self.git("branch", "--list", branch, root=root):
-            return
-        tip = self.git("rev-parse", branch, root=root)
-        if tip == (self.state.get("fixes_left") or {}).get(str(root)):
-            self.git("branch", "-D", branch, root=root)
             return
         put_aside.leave(self, "fixes", root, branch, base, None, take=False)
         put_aside.report(self)
@@ -20529,7 +20573,6 @@ class RunLoop:
         without a `did` for the continuation to file the card. Then the
         report rendered and committed. Idempotent over a pick-up: an entry
         recorded already is passed over."""
-        landed = {key for key, info in fx["repos"].items() if info.get("landed")}
         ruled = {e.get("id"): e for e in (_read_json(store_path(
                      self.slice_dir)) or {}).get("entries") or []
                  if isinstance(e, dict) and (e.get("ruling") or {}).get("did")}
@@ -20543,9 +20586,9 @@ class RunLoop:
                     or ent.get("commit")))
             if ent["state"] == "pending":
                 if ent["landing"]:
-                    self._fixes_record_landing(fx, eid, ent, landed)
+                    self._fixes_record_landing(fx, eid, ent)
                 else:
-                    self._fixes_record_fix(fx, eid, ent, landed)
+                    self._fixes_record_fix(fx, eid, ent)
             if ent["state"] == "carded" and ent.get("card") == "driver":
                 try:
                     fixes_card(self.slice_dir, eid, ent["reason"] or "")
@@ -20572,28 +20615,14 @@ class RunLoop:
         fx["ended_at"] = _now_iso()
         self._save_state()
 
-    def _fixes_not_landed(self, fx: dict, commits: list[tuple[str, str]]
-                          ) -> str:
-        """Why an entry's `commits`, each (repo, sha), did not go out: the
-        pass's own reason, with those that stay on a base all the same."""
-        said = fx.get("reason") or "its repo's push did not happen"
-        stands = [f"`{sha[:12]}` in {Path(key).name}" for key, sha in commits
-                  if fixes_delivery.stands(fx["repos"].get(key, {}))]
-        return said + (". Its commit stays on the base branch, where other work "
-                       "stands on it, and goes out with the next push there: "
-                       f"{_join(stands)}" if stands else "")
-
     def _fixes_went(self, fx: dict, keys: Iterable[str]) -> str:
         """The gate over the fixes in the repos `keys` and how their pushes
         ended, as the record of a fix says it."""
-        said = []
-        for key in dict.fromkeys(keys):
-            log = fixes_delivery.gated(self, fx, key)
-            said.append((f"{Path(key).name}: " if len(set(keys)) > 1 else "")
-                        + (f"the fixes pass's gate green over it ({log})"
-                           if log else "no gate of the fixes pass ran on it")
-                        + f", {fixes_delivery.went(self, fx, key)}")
-        return "; ".join(said)
+        repos = list(dict.fromkeys(keys))
+        return "; ".join(
+            (f"{Path(key).name}: " if len(repos) > 1 else "")
+            + f"{fixes_delivery.gated(self, fx, key)}, "
+            + fixes_delivery.went(self, fx, key) for key in repos)
 
     def _fixes_rule(self, eid: str, did: str, key: str, sha: str,
                     pushed: bool) -> None:
@@ -20611,32 +20640,33 @@ class RunLoop:
                      f"{did} — `{sha[:12]}` is not on its upstream, so no commit "
                      "is recorded")
 
-    def _fixes_record_fix(self, fx: dict, eid: str, ent: dict,
-                          landed: set[str]) -> None:
-        mine = self._fixes_entry_commits(fx, eid)
-        spec = str(self.spec_root)
-        code = [(key, sha) for key, sha in mine if key != spec]
-        gone = [sha for info in fx["repos"].values()
-                for sha, subject in info.get("gone") or ()
+    def _fixes_record_fix(self, fx: dict, eid: str, ent: dict) -> None:
+        """An entry whose every commit is on origin, or on the base of a
+        project that does not push, ruled carried out; any other carded, with
+        what became of each (`fixes_delivery.fate`)."""
+        at = fixes_delivery.fate(fx, eid)
+        spec = [(str(self.spec_root), sha)
+                for sha, subject in fx.get("spec_commits") or []
                 if fixes_delivery.names_entry(subject, eid)]
-        if not mine and not gone:
+        if at.left or at.gone:
+            ent.update(state="carded", card="driver",
+                       reason=fixes_delivery.why_carded(self, fx, at))
+            return
+        mine = at.landed + spec
+        if not mine:
             ent.update(state="carded", card="driver",
                        reason=fx.get("reason") or "the wrap-up left it with no "
                                                   "fix and no card request")
             return
-        if gone or any(key not in landed for key, _ in code):
-            ent.update(state="carded", card="driver", reason=(
-                "its commit was taken out of the base branch" if gone else
-                self._fixes_not_landed(
-                    fx, [at for at in code if at[0] not in landed])))
-            return
         named = "; ".join(f"`{sha[:12]}` in {Path(key).name}" for key, sha in mine)
-        key, sha = mine[0] if code else mine[-1]
-        pushed = (bool(fx["repos"].get(key, {}).get("pushed")) if key != spec
+        key, sha = mine[0] if at.landed else mine[-1]
+        pushed = (sha in fx["repos"][key].get("out", ()) if at.landed
                   else not self.state.get("spec_unpushed"))
         did = f"fixed in the fixes pass: {named} — " + (
-            self._fixes_went(fx, [key for key, _ in code]) if code
+            self._fixes_went(fx, [key for key, _ in at.landed]) if at.landed
             else "no gate of the fixes pass covers the spec repo")
+        ent.update(commit=sha, repo=key)    # for a stop behind the ruling
+        self._save_state()
         try:
             self._fixes_rule(eid, did, key, sha, pushed)
         except ReportError as e:
@@ -20648,24 +20678,36 @@ class RunLoop:
         ent.update(state="landed", commit=sha, repo=key)
         self.log(f"[fixes] {eid} landed: {named}")
 
-    def _fixes_record_landing(self, fx: dict, eid: str, ent: dict,
-                              landed: set[str]) -> None:
+    def _fixes_record_landing(self, fx: dict, eid: str, ent: dict) -> None:
         """A left-out wrap-up's landing, recorded: its picks landed, what it
         wrote to the store comes back over the store as it stands — every
         commit its strikes name remapped to the one that landed, the
         operator's rulings standing (`restore_wrap_up_writes`) — and the
-        event is ruled done, naming what landed."""
-        picked = (fx.get("picked") or {}).get(eid) or {}
-        if not picked or any(k not in landed for k in picked):
+        event is ruled done, naming what landed. A pick that somebody took out
+        over a stop is named as that, and what its commit was to have fixed is
+        not struck."""
+        rows = [(key, old, new) for key, pairs in
+                ((fx.get("picked") or {}).get(eid) or {}).items()
+                for old, new in pairs]
+        at = fixes_delivery.picks(fx, eid)
+        if not at.landed or at.left:
             ent.update(state="carded", card="driver",
-                       reason=self._fixes_not_landed(fx, [])
-                       if picked else "its branches were not picked")
+                       reason=fixes_delivery.why_carded(self, fx, at)
+                       if rows else "its branches were not picked")
             return
-        # the picks as their base holds them now (`fixes_delivery._read`)
-        final = {old: new for rows in picked.values() for old, new in rows}
-        named = "; ".join(f"{len(rows)} commit(s) in {Path(key).name}, "
-                          f"`{final[rows[-1][0]][:12]}` the last"
-                          for key, rows in picked.items())
+        # the picks as their branch holds them now (`fixes_delivery._read`)
+        final = {old: new for key, old, new in rows if (key, new) in at.landed}
+        dropped = [old for _, old, _ in rows if old not in final]
+        picked = {key: [new for of, _, new in rows
+                        if of == key and (key, new) in at.landed]
+                  for key in dict.fromkeys(key for key, _ in at.landed)}
+        named = "; ".join(f"{len(shas)} commit(s) in {Path(key).name}, "
+                          f"`{shas[-1][:12]}` the last"
+                          for key, shas in picked.items())
+        if dropped:
+            named += (f"; {len(dropped)} more taken out by hand while the pass "
+                      "stood stopped: "
+                      + _join([f"`{sha[:12]}`" for sha in dropped]))
         restored: list[str] = []
         try:
             store = _read_json(store_path(self.slice_dir)) or {}
@@ -20677,7 +20719,8 @@ class RunLoop:
                 "show", f"{rec['store']}:{rec['path']}"))
             restored = restore_wrap_up_writes(
                 self.slice_dir, before, left, final,
-                f"the fixes pass landed its branches ({named})")
+                f"the fixes pass landed its branches ({named})",
+                dropped=dropped)
             back = (f"; what the wrap-up wrote to the store is back on "
                     f"{_join(restored)}" if restored else "")
         except Exception as e:
@@ -20686,12 +20729,12 @@ class RunLoop:
                      f"brought back ({why})")
             back = "; what the wrap-up wrote to the store could not be brought back"
         key = next(iter(picked))
-        sha = final[picked[key][-1][0]]
+        sha = picked[key][-1]
         did = (f"landed the wrap-up's branches in the fixes pass: {named} — "
                f"{self._fixes_went(fx, picked)}{back}")
         try:
             self._fixes_rule(eid, did, key, sha,
-                             bool(fx["repos"][key].get("pushed")))
+                             sha in fx["repos"][key].get("out", ()))
         except ReportError as e:
             self.log(f"[fixes] {eid} not recorded ({e})")
         ent.update(state="landed", commit=sha, repo=key)
@@ -20889,6 +20932,11 @@ class RunLoop:
                       "continue, or delete state.json to restart.",
                       file=sys.stderr)
                 sys.exit(2)
+            why = fixes_delivery.stands_open(_read_json(self.state_path))
+            if why is not None:
+                # before anything is written: the pass's stop stays on record
+                print(f"Error: {why}", file=sys.stderr)
+                sys.exit(2)
             self._owns_state = True
             # The old driver's last sign of life, before this one writes a
             # line: what a killed driver's step ran is counted up to it.
@@ -20908,6 +20956,8 @@ class RunLoop:
             # last sign of life. The time it stood stopped is not its own.
             killed = self.state.get("exit") is None
             unasked = self._unasked()
+            if not unasked:         # that one is put again as it stands
+                self._note_untold(self.state.get("bailouts"))
             self.state.pop("exit", None)
             self.state["driver"] = dict(self._slice_lock.driver)
             if isinstance(self.state.get("progress"), list):
@@ -21316,18 +21366,19 @@ class RunLoop:
             tip = self.git("rev-parse", "--verify", "--quiet",
                            f"refs/remotes/origin/{base}", root=root,
                            check=False)
+            line = self._line(root, base)
             if not tip or self.git_ok("merge-base", "--is-ancestor", tip,
-                                      base, root=root):
+                                      line, root=root):
                 continue
-            own = self.git("rev-list", "--count", f"{tip}..{base}", root=root)
-            head = self.git("rev-parse", f"refs/heads/{base}", root=root)
+            own = self.git("rev-list", "--count", f"{tip}..{line}", root=root)
+            head = self.git("rev-parse", f"refs/heads/{line}", root=root)
             if own in ("", "0") \
                     or self._origin_refused.get(str(root)) == (tip, head):
                 continue
             self._halt_point("before taking origin")
-            behind = self.git("rev-list", "--count", f"{base}..{tip}",
+            behind = self.git("rev-list", "--count", f"{line}..{tip}",
                               root=root)
-            both = self._migrations_on_both(root, base, tip)
+            both = self._migrations_on_both(root, line, tip)
             record, why = (
                 self._origin_left(None, root, base, own, behind, both)
                 if both else
@@ -21339,7 +21390,7 @@ class RunLoop:
                 self._origin_refused[str(root)] = (tip, head)
             else:
                 row.update(how=record["how"], sweep=None, head=self.git(
-                    "rev-parse", f"refs/heads/{base}", root=root))
+                    "rev-parse", f"refs/heads/{line}", root=root))
                 taken.append(root)
             rows = self.state.setdefault("test_origin", [])
             if row not in rows:     # a resume leaves the same base again
@@ -21480,7 +21531,8 @@ class RunLoop:
              "question": bail.question, "ts": payload["ts"],
              "run_phase": self.state.get("run_phase"),
              "details": _clip(bail.details, BAIL_DETAILS_CAP),
-             "document": document, "attach": bail.attach})
+             "document": document, "attach": bail.attach,
+             **({"about": bail.about} if bail.about else {})})
         self._save_state()
         # The round the resume starts follows this stop.
         track = (f"P{bail.phase}" if bail.phase
@@ -21502,6 +21554,18 @@ class RunLoop:
         print(f"{kind} ({bail.reason}) — see "
               f"{self.slice_dir / 'bailout.json'}", file=sys.stderr)
         sys.exit(4 if bail.question else 3)
+
+    def _note_untold(self, stops: list[dict] | None) -> None:
+        """The last of `stops`, a question, marked `untold` where the driver
+        that put it was interrupted, or killed, before its exit said so: only an
+        exit 4 has the session register it. Read before the exit is cleared."""
+        last, started = (stops or [{}])[-1], (
+            self.state.get("driver") or {}).get("started")
+        if last.get("question") and started and (
+                self.state.get("exit") or {}).get("code") != 4 \
+                and datetime.fromisoformat(last["ts"]) \
+                >= datetime.fromisoformat(started):
+            last["untold"] = True
 
     def _unasked(self) -> bool:
         """Whether the driver before this one died with a question on record,

@@ -153,6 +153,11 @@ def test_one_event_tells_the_operator_of_all_a_step_put_aside():
             in body
         assert "by hand 9; 2 more" in body and "by hand 10" not in body
         assert {row["entry"] for row in r.state["put_aside"]} == {event["id"]}
+        for row in r.state["put_aside"]:        # killed before that was saved
+            row["entry"] = None
+        put_aside.report(r)
+        assert events(r) == [event]
+        assert {row["entry"] for row in r.state["put_aside"]} == {event["id"]}
 
 
 def test_an_event_that_could_not_be_written_is_the_next_calls():
@@ -177,7 +182,8 @@ def test_the_module_reaches_the_driver_through_the_loop_alone():
                              if isinstance(n, ast.Import) else
                              [n.module] if isinstance(n, ast.ImportFrom)
                              else [])}
-    assert imported == {"shutil", "collections.abc", "pathlib", "loop_errors"}
+    assert imported == {"shutil", "collections.abc", "pathlib", "close_out",
+                        "loop_errors"}
 
 
 if __name__ == "__main__":

@@ -77,6 +77,8 @@ class DoorLoop(t.FetchingLoop):
         if self.gate_cmd in (older or {}):      # what it is told to pass over
             ds["gate_runs"] += 1
             self.delivery_gate_calls.append((Path(root).name, "older"))
+            self._record(None, "delivery-gate", ds["gate_runs"], "green", "",
+                         None, 0, extra={"older": older})
             return True, self.slice_dir / "gate.log"
         green, log = super()._run_doc_gate(ds, *args, root=root, at=at,
                                            older=older, **kw)
@@ -925,7 +927,8 @@ def test_the_stop_on_a_check_no_longer_in_the_file_says_so():
         r = rewrites_the_table(d, conf())
         r.commands[SCAN] = [1]
         [ask] = d.stops("delivery_hold").asks
-        assert said in ask["body"] and "put back" in ask["body"]
+        assert said in ask["body"]
+        assert "takes it from, this tree or origin" in t.flat(ask["body"])
 
 
 def test_with_no_phase_in_the_primary_repo_the_table_is_the_one_origin_had():
@@ -946,12 +949,17 @@ def test_with_no_phase_in_the_primary_repo_the_table_is_the_one_origin_had():
         d.stops("delivery_hold")
 
 
-def test_a_table_that_did_not_read_before_the_slice_stops_the_push():
+def test_a_table_that_never_read_before_the_slice_is_none_and_that_is_said():
+    """Nobody can mend a commit that is out, so a stop on one was for good."""
     with door("[delivery") as d:
         d.r.project_dirs = {t.PROJECT: d.app}
-        rewrites_the_table(d, conf())
-        stop = d.stops("protocol_failure", question=False)
-        assert "is not valid TOML" in stop.details and not d.out(d.app)
+        r = rewrites_the_table(d, conf(app=("before", "follow")))
+        assert d.deliver() is False and d.out(d.app)
+        assert r.did.count(f"{SCAN} App") == 1
+        [said] = [line for line in (d.slice_dir / "log.txt").read_text()
+                  .splitlines() if "is not valid TOML" in line
+                  and "[delivery]" in line]
+        assert "taken for none" in said
 
 
 def test_a_hit_that_is_nothing_is_accepted_by_the_operators_answer_alone():
@@ -1824,6 +1832,43 @@ def test_a_code_red_in_two_builds_is_asked_about_as_that():
         assert "a second build of the same code was red" in ask["body"]
         r = d.again(commands={FOLLOW: [lists_red(T1)]})
         assert d.deliver() is False and r.did.count("push App") == 1
+
+
+def dies_unasked(mark="asks"):
+    """The driver gone between a red build's record and the stop on it: as
+    `mark` is saved, `asks` with the build's, `asked` with whatever the driver
+    saves first on its way to the stop's."""
+    def prep(loop):
+        real = loop._save_state
+
+        def save():
+            real()
+            if not loop.state.get("bailouts") and any(
+                    mark in row for rnd in delivery._rounds(loop)
+                    for row in rnd["pushes"]):
+                raise KeyboardInterrupt
+        loop._save_state = save
+    return prep
+
+
+def test_a_question_on_a_red_build_that_nobody_was_asked_is_asked():
+    """And nothing is built again on it: that would be their answer. The red
+    is the one the test-fixer had."""
+    for mark in ("asks", "asked"):
+        with door(loop=BuildLoop, here=[[]], ahead=("App",),
+                  script=[fixer("issues", "unplaced")],
+                  commands={FOLLOW: [lists_red(T1)]}) as d:
+            dies_unasked(mark)(d.r)
+            with contextlib.suppress(KeyboardInterrupt, Bailout):
+                d.deliver()
+            with contextlib.suppress(KeyboardInterrupt):
+                d.r._save_state()
+            r = d.again(here=[[]], commands={FOLLOW: [lists_red(T1)]})
+            [ask] = d.stops("delivery_red").asks
+            assert "push App" not in r.did and not r.spawned
+            assert ask["recommend"] == "Build it again"
+            r = d.again(commands={FOLLOW: [lists_red(T1)]})
+            assert d.deliver() is False and r.did.count("push App") == 1
 
 
 def test_a_build_nobody_can_mend_here_is_built_again_once_it_was_put_right():

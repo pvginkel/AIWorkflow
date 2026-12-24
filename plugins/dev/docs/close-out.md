@@ -607,7 +607,8 @@ there is one), which closes the entry, and closes the report.
   or the operator's own words asking for the fix. Mark
   each, `close_out.py fix-now <id> --by run-slice`, with `--change "<their words>"` where their
   words say the change and the proposal does not. It refuses an entry with no ruling, and one
-  struck or carried out. A request for the operator's word whose ruling Pilot chose is made on
+  struck or carried out. An entry that a later document put to them, as one the fixes pass entered,
+  takes their answer there as its ruling with the mark (`--word`, below). A request for the operator's word whose ruling Pilot chose is made on
   their word alone: Pilot's ruling is marked only where its note says the operator's standing
   word lets it accept the edit, those words quoted (`--standing "<Pilot's words>"`); else it goes
   to them in a new document (below), and their answer there is marked (`--word
@@ -616,8 +617,9 @@ there is one), which closes the entry, and closes the report.
   pass): the wrap-up makes every marked entry on branches of its own, and the driver delivers them as
   it delivered the slice, and records each. It can stop on a question of its own
   (`/dev:run-slice` § A stop of the fixes pass). A fix that landed is ruled
-  carried out, with its commit as the upstream holds it. One that did not is a card request,
-  its section restated as the card and its proposal the line Agree files it on; file it as a
+  carried out, with its commit as the upstream holds it. One that did not, or of which a part did, is a
+  card request, its section restated as the card, with the branch that keeps the fix and what of it is on
+  origin, and its proposal the line Agree files it on; file it as a
   `card` ruling is, with no second document, and record it. The pass runs before any card is
   filed, so every card is filed from the section as it stands after it.
 - **`fold into <slice>`** — `close_out.py fold <id> --into <slice>` appends the entry verbatim as

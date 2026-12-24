@@ -112,7 +112,9 @@ and `outcome`: `delivered`, `pushed` where nothing follows it, `build_red`, `red
 plan's ruling accepts that red, `rollout_failed`,
 `overtaken` by a later push, or `not_pushed`; null until it is known. A commit followed afresh, after a
 red build, a failed rollout or because another hand pushed it, is a row of its own, `by` saying the
-latter; `asked` is on the row of a red build that stopped the run, how many phases had merged by then,
+latter; `asks` is on the row of a red build that is the operator's question, and `asked`, how many phases
+had merged by then, which counts once the stops on record are as many as `stop` says and that one is not
+`untold`: a driver killed before that asked nobody;
 `stood` on that of any, where each repo stood as it was found red, `ahead_of_order` the repos with its fix
 that the operator was asked to push ahead of the plan's order, `again` on that of one the driver had built
 again, the empty commit it made for that, and `event` on that of a failed rollout, the id of the close-out
@@ -122,10 +124,15 @@ given. Beside the rounds, `unsettled` is per repo the two ends, `from` and `comm
 would have carried when the driver last saw commits of the slice's there that origin lacked, looked at as
 each step lands something, and there until a commit that carries it was followed to its end; `behind` how
 many rounds in a row carried only what came in behind the one before; `let_through`, per repo the lines by
-which a check said that an answer let a hit out, each entered in the close-out report once; and `table_at`, in a run with no phase in the primary repo, the commit whose `[delivery]`
-table is taken for the one before the slice; `fixes` has one of its own. A round of the fixes pass's has
+which a check said that an answer let a hit out, each entered in the close-out report once; `table_at`,
+the commit whose `[delivery]` table is taken for the one before the slice, `fixes` having one of its own;
+`table_left`, where the primary repo's base stood as the run last asked, by which the fixes pass knows what
+the slice took off its pushes; `table_read`, per commit whose file does not read the one that was read in
+its place, null for none; `retired`, per check that an answer retired the `repo` it held, whose answer it
+was, `by` and `at`, the `document` and the id of its `event`; and `table_told`, the changes of the table
+that the close-out report has, each a repo, or `others`, and a command. A round of the fixes pass's has
 `pass`, `fixes`; `again`, the reds it ran once more, each
-its repo, command and tree, and `late`, where the bases stood under a gate past its time; and a push the
+its repo, command and tree, and `late`, where its branches stood under a gate past its time; and a push the
 operator went on over has their words as `went_on`),
 `test_origin` (every origin that had
 moved when the driver looked before a full test run or a push, or in the wait for the devlock,
@@ -318,25 +325,27 @@ edits there runs against; and `earlier`, the runs before it, each with its `run`
 and `commits`), `fixes` (the fixes pass's record, [run-loop.md](run-loop.md) § The fixes
 pass: its `stage` — `cut` | `dispatch` | `delivery` | `record` | `done` — its `outcome`,
 `nothing` | `landed` | `partial` | `carded`, and the `reason` what is not on origin was left out where
-there is one; `started_at` and `ended_at`; `store`, the spec repo commit the store stood at as the pass
+there is one; its `branch`; `started_at` and `ended_at`; `store`, the spec repo commit the store stood at as the pass
 found it; its `session`; per entry
 its `state` — `pending` | `landed` | `carded` — whether it is a left-out wrap-up's `landing`, its
 `commit` and `repo`, the `reason` it was carded and whose card it is, `wrap-up` or `driver`; per
 repo the `branch`, null in a repo other sessions share, which is `shared`, the `base`, the `cut` sha,
-the `head`, its `commits` as the base has them, a test-fixer's among them, those `gone` from it and
-from origin when a stop was taken up from, and `theirs`, what somebody else had committed there by then;
-`own`, what its session left, as `wrap_up` has it, `without`, the commit the fixes stand on there, `tip`,
-where the pass last saw the base with them in it, the sha the base stood at at the end as `landed`, null where its fixes were left out,
-whether it was `pushed`, and for fixes left out `kept`, once the branch alone has them, or `stands`
-where they stay under `theirs`; `spec_commits`, its fixes in
-the spec repo; `picked`, per landing entry and repo each wrap-up commit with its pick; `since`, where
-each repo that sessions share stood as the pass first began, and `known`, the entries the report held
-then; `rounds_before` and `gates_before`, how many rounds and gate runs `delivery` held as its own
+the `head`, its `commits` as the branch or origin has them by now, a test-fixer's and a person's among
+them, each its sha and the subject it is known by, of those `out`, the ones origin has, `pushed` where that
+is all of them, those `gone`, taken out by hand over a stop, and those `left`, left out; `own`, what its
+session left, as `wrap_up` has it, `without`, the commit the fixes stand on there, `tip`, where the pass
+last saw its branch, `lent`, while the base has the fixes for a check or a push, the two commits it is
+moved between, `taking`, while the driver takes origin in there, `landed`, the sha the base stood at at
+the end, null where nothing of it is out, `kept_on`, the branch beside the pass's own that has what was
+left behind a push, and `stands` where the base holds what was left out all the same; `spec_commits`, its
+fixes in the spec repo; `picked`, per landing entry and repo each wrap-up commit with its pick; `since`, where
+each repo that sessions share stood as the pass first began, `known`, the entries the report held then,
+and `noted`, how many notes each had; `rounds_before` and `gates_before`, how many rounds and gate runs `delivery` held as its own
 delivery began, whose rounds and gates are `delivery`'s, each round with `pass: fixes`; `stops`, each
 its `reason`, `question`, `details`, `document` and `ts`; `asked_on`, the repo and the commit of the
 push a stop asked about, until the operator went on over it; and `asks`, the `id` and `headline` of each
 entry it leaves for the operator), `fixes_left` (per repo the commit a fixes branch was left at that did
-not go out, by which a later pass knows it), `phases`, and `history`.
+not go out: a card names that branch, so a later pass takes another), `phases`, and `history`.
 
 Per phase: `status` (`pending` | `in_progress` | `merged`), `stage` (`executor` | `gate` |
 `merging` | `null`), `branch`, `target`, `worktree` (a shared target's linked
@@ -701,7 +710,7 @@ document; `wait` prints each as an `attach:` line.
 | `run_action` | ✓ | an executor or the test agent returned `action`: a stop on an act outside the run, its document an `action` ([run-loop.md](run-loop.md) § The per-phase round) |
 | `review_question` | ✓ | a slice review's verdict that the driver's rule sends to the operator: a finding that clears the bar at round 3 of its cycle or later, a `critical` at any round, from round 2 findings it cannot read, or funded findings it can append no fix phase for, naming no Target of the reviewed phases; its `phase` null, its document a decision between one further fix round, going on (`- proceed R<N> — <why>`) and the stop, and after a `critical` taking what it found out of the history (`- rewrite R<N> <ids> — <why>`), the review attached ([run-loop.md](run-loop.md) § After the last phase) |
 | `red_question` | ✓ | a row of the full test run, of the gate before the push (a `lint`, a `build` and a shared repo's suite among them) or of a red build, red again after the red phase appended for it, or a suite's red at that gate that the test-fixer did not settle: its `phase` null, its document a decision per row between one (further) red phase, going on (`- accept <target> <verb> — <why>`, the bullet the details give) and the stop ([run-loop.md](run-loop.md) § After the last phase) |
-| `delivery_hold` | ✓ | a check the project names before a push (`[delivery] before`) exited other than 0 on the range that push would carry: its `phase` null, its document a decision between clearing what holds it, accepting what it found, which the check itself reads, and the stop, with the end of the check's output; the resume runs the check again whatever was answered ([run-loop.md](run-loop.md) § After the last phase, *Delivery*) |
+| `delivery_hold` | ✓ | a check the project names before a push (`[delivery] before`) exited other than 0 on the range that push would carry: its `phase` null, its document a decision between clearing what holds it, accepting what it found, which the check itself reads, and the stop, with the end of the check's output; the resume runs the check again whatever was answered. On a check that the project's file no longer names, retiring it takes the place of accepting: the driver reads that answer, a person's alone, and does not run the check again ([run-loop.md](run-loop.md) § After the last phase, *Delivery*) |
 | `delivery_red` | ✓ | the build of a commit the driver followed is red, and nobody made it the slice's, or its red phase left nothing to push in that repo and the same commit is red again: its `phase` null, its document a decision between building it again, one more phase and the stop; the resume follows the same commit again and has it built once more where it is still red, or runs the phase the plan gained (the same place). Or that build's fix is in another repo, beside commits that the plan's `## Push order` has go out after the red one: its document a decision between pushing that repo first, which the resume does, and the operator pushing the fix alone |
 | `owed_hold` | ✓ | a live close-out entry owed before the push or the test phase was neither struck nor cleared when the slice was to go out: its `phase` null, its document an ask per entry under the entry's id, an `action` for one that is the operator's to do, else a decision between fixing it first (a criterion's: rewording it), going on and the stop, without the fix where an unpushed commit holds it, the close-out record attached ([run-loop.md](run-loop.md) § After the last phase, *The hold*) |
 | `plan_doc` | ✓ | the plan doc is broken and no session could fix it on a nudge |
@@ -841,7 +850,8 @@ known to have left, which it reads as the round ends, at an interrupt, a halt or
 driver that was killed with the session nothing is known, and all of it counts as somebody else's.
 - **Commits** keep a branch, `aside/<slice>-<step>`, which nothing of the run's deletes. Where the
   round had committed nothing on the branch, one made there by hand is taken into the base instead, if
-  that fast-forwards, and goes out with the slice; but on the fixes pass's, which pushes its own alone.
+  that fast-forwards, and goes out with the slice; but on the branch of a fixes pass that starts over,
+  which pushes its own alone. Once the pass is in its delivery, what is on that branch is the pass's.
 - **Uncommitted work** goes into the slice folder's `set-aside/`, as a dead round's of a phase goes
   into the phase's: a patch `git apply` takes, and copies of the new files. In a sibling that goes for a
   doc-writer's half page too. No later writer is told of it. A session that is taken up again keeps
@@ -853,7 +863,9 @@ driver that was killed with the session nothing is known, and all of it counts a
 
 **A question nobody was asked is asked by the resume.** A driver that died with one on record, in
 `bailouts` and in `bailout.json`, and with no `exit` after it, exits 4 with it at its next start: a
-resume would else take the plan as it stands for the answer.
+resume would else take the plan as it stands for the answer. One that was interrupted there, or that was the
+fixes pass's, marks the stop `untold` at its next start, so that a red build is asked about once more and
+not built again.
 
 Some sessions are deliberately never reattached: **timed-out sessions**, whose `in_flight` record is cleared as soon as
 the timeout fires — a stuck agent is a problem to surface, not to continue; **a phase gate's

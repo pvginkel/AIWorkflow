@@ -20,7 +20,8 @@ class Bailout(Exception):
     def __init__(self, reason: str, phase: str | None = None,
                  details: str = "", question: bool = False,
                  asks: list[dict] | None = None,
-                 attach: list[str] | None = None):
+                 attach: list[str] | None = None,
+                 about: dict | None = None):
         super().__init__(reason)
         self.reason = reason
         self.phase = phase
@@ -30,6 +31,9 @@ class Bailout(Exception):
         # files the question's document carries, slice-relative
         # (`question_renders`)
         self.attach = list(attach or [])
+        # what the question is about, kept with the stop's own record for the
+        # driver that reads the answer (`check_table.about`)
+        self.about = about
 
 
 class FixesLeftOut(Exception):

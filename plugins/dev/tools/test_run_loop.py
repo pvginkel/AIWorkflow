@@ -32562,7 +32562,8 @@ def fix_in(root, eid, rel="a.txt"):
     """The session's fix of `eid`: one commit on the fixes branch, its id
     in the subject."""
     def effect(loop):
-        assert sh(root, "rev-parse", "--abbrev-ref", "HEAD") == FIXES
+        on = sh(root, "rev-parse", "--abbrev-ref", "HEAD")
+        assert on.startswith(FIXES)
         path = Path(root) / rel
         commit_file(root, rel, path.read_text() + f"fixed for {eid}\n",
                     f"{eid}: the ruled change")
@@ -32602,7 +32603,7 @@ def test_the_fixes_pass_with_nothing_ruled_fix_now_ends_at_once():
             w.slice_dir, "event", "resumed", "b", consequence="none"))
         r = FixesLoop(w.slice_dir, [], repo_root=w.repo)
         assert fixes_to_exit(r) == 0
-        assert not r.wrap_up_sessions and not r.doc_gate_calls
+        assert not r.wrap_up_sessions and not r.delivery_gate_calls
         state = load_state(w.slice_dir)
         fx = state["fixes"]
         assert (fx["stage"], fx["outcome"], fx["entries"]) == ("done", "nothing", {})
@@ -32742,6 +32743,8 @@ def test_two_fixes_gated_green_are_landed_pushed_and_ruled_with_upstream_hashes(
         assert fx["session"] == "sess-wrap-1"
         # gated before each push, and once more behind the last
         assert r.delivery_gate_calls == [("Sibling", True), ("repo", True)] * 3
+        assert len(rows_of(w.slice_dir, "delivery-gate")) \
+            == len(r.delivery_gate_calls), "one row a gate"
         [rnd] = state["delivery"]["rounds"]
         assert (rnd["pass"], rnd["outcome"]) == ("fixes", "delivered")
         # Pilot's tile: the close-out continuation's step, done, saying what
@@ -32847,14 +32850,16 @@ def test_a_gate_red_twice_lands_nothing_and_every_entry_gets_the_drivers_card():
             assert entry["proposal"] == close_out.FIXES_CARD_PROPOSAL
             assert entry["restated"]["by"] == "the run loop"
             assert entry["restated"]["headline"] == headline
+            sha = sh(w.repo, "rev-parse", f"{FIXES}~1" if eid == "B1" else FIXES)
             assert entry["restated"]["body"] == [
                 "The fix this entry was ruled for did not land in the fixes "
-                f"pass: {reason}.", "", f"The body of {headline}."]
+                f"pass: {reason}. `{sha[:12]}` is on the branch `{FIXES}` in "
+                "repo.", "", f"The body of {headline}."]
             card = close_out.card_view(w.slice_dir, [eid])
             assert card.startswith(f"{headline}\n\nThe fix this entry was ruled")
         code, out, _ = wait(w.slice_dir)
         assert out.splitlines()[1] == \
-            f"carded: B1 — {run_loop._clip(reason, 240)}"
+            f"carded: B1 — {run_loop._clip(fx['entries']['B1']['reason'], 240)}"
 
 
 def test_a_soft_failure_of_the_fixes_pass_lands_nothing():
@@ -32867,13 +32872,15 @@ def test_a_soft_failure_of_the_fixes_pass_lands_nothing():
         r = FixesLoop(w.slice_dir, [], repo_root=w.repo,
                       wrap_ups=[(TIMED_OUT, fix_in(w.repo, "B1"))])
         assert fixes_to_exit(r) == 0
-        assert not r.doc_gate_calls
+        assert not r.delivery_gate_calls
         assert sh(w.repo, "rev-parse", "origin/main") == before
         assert sh(w.repo, "log", "-1", "--format=%s", FIXES) == "B1: the ruled change"
         fx = load_state(w.slice_dir)["fixes"]
         why = f"the session timed out after {run_loop.TIMEOUTS['wrap-up']}s"
         assert fx["reason"] == why
-        assert fx["entries"]["B1"]["reason"] == why
+        assert fx["entries"]["B1"]["reason"] == (
+            f"{why}. `{sh(w.repo, 'rev-parse', FIXES)[:12]}` is on the branch "
+            f"`{FIXES}` in repo")
         assert entry_in(w.slice_dir, "B1")["wrap_up"]["outcome"] == "card"
     # uncommitted work in a repo it would branch: no dispatch at all
     with tempfile.TemporaryDirectory() as tmp, plain_git():
@@ -33080,8 +33087,8 @@ def test_a_shared_repos_fix_that_is_left_out_is_said_to_stand_there():
             sha = sh(w.sib, "rev-parse", "main")
             [b1] = load_state(w.slice_dir)["fixes"]["entries"].values()
             assert b1["state"] == "carded"
-            assert "goes out with the next push there: " \
-                   f"`{sha[:12]}` in Sibling" in b1["reason"]
+            assert f"`{sha[:12]}` stays on main in Sibling" in b1["reason"]
+            assert "goes out with the next push there" in b1["reason"]
 
 
 def test_the_fixes_session_is_told_what_never_to_print():
@@ -33226,7 +33233,7 @@ def test_a_repo_the_plan_holds_gets_no_fixes_branch():
         fx = load_state(w.slice_dir)["fixes"]
         assert list(fx["repos"]) == [str(w.repo)]
         assert not sh(w.sib, "branch", "--list", FIXES)
-        assert not r.wrap_gate_calls
+        assert {repo for repo, _ in r.delivery_gate_calls} == {"repo"}
         assert fx["entries"]["B1"]["state"] == "landed"
 
 
@@ -33370,6 +33377,71 @@ def test_a_left_out_wrap_ups_picks_are_recorded_as_a_moved_origin_left_them():
         assert entry_in(w.slice_dir, "B1")["strike"]["commit"] == p1
 
 
+def test_a_landing_stopped_before_its_record_brings_nothing_back_twice():
+    """The store has what the wrap-up wrote by then, an entry of its own among
+    it, and the event is not ruled."""
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        w = left_out_world(tmp)
+
+        def stops(*_, **__):
+            raise KeyboardInterrupt
+        with patched(run_loop, fixes_landed=stops):
+            assert fixes_to_exit(FixesLoop(w.slice_dir, [], repo_root=w.repo)) == 130
+        once = entry_in(w.slice_dir, "B1")
+        assert once["strike"]
+        assert fixes_to_exit(FixesLoop(w.slice_dir, [], repo_root=w.repo)) == 0
+        assert entry_in(w.slice_dir, "B1") == once
+        assert "is back on B1, B2 and T1" in \
+            entry_in(w.slice_dir, w.event)["ruling"]["did"]
+
+
+def dropped_over_a_stop(w, keep):
+    """The pass of `left_out_world` stopped as its delivery begins, the picks
+    but for those of `keep` taken off its branch by hand, and taken up."""
+    def stops(*_):
+        raise KeyboardInterrupt
+    with patched(run_loop.fixes_delivery, _round=stops):
+        assert fixes_to_exit(FixesLoop(w.slice_dir, [], repo_root=w.repo)) == 130
+    picks = [new for _, new in load_state(w.slice_dir)["fixes"]["picked"][
+        w.event][str(w.repo)]]
+    sh(w.repo, "checkout", "-q", FIXES)
+    sh(w.repo, "reset", "-q", "--hard", "HEAD~2")
+    for sha in picks:
+        if sha in [picks[n] for n in keep]:
+            sh(w.repo, "cherry-pick", sha)
+    sh(w.repo, "checkout", "-q", "main")
+    assert fixes_to_exit(FixesLoop(w.slice_dir, [], repo_root=w.repo)) == 0
+    return picks, load_state(w.slice_dir)["fixes"]["entries"][w.event]
+
+
+def test_a_landing_whose_commit_was_taken_out_by_hand_says_so():
+    """And no strike by that commit comes back: its entry is not fixed."""
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        w = left_out_world(tmp)
+        picks, ent = dropped_over_a_stop(w, keep=[1])
+        assert sh(w.repo, "log", "--format=%s", "-2", "origin/main"
+                  ).splitlines() == ["B2: the status", "docs: the doc phase"]
+        assert ent["state"] == "landed"
+        did = entry_in(w.slice_dir, w.event)["ruling"]["did"]
+        assert "1 commit(s) in repo" in did
+        assert "1 more taken out by hand while the pass stood stopped: " \
+            f"`{w.w1[:12]}`" in did
+        b1 = entry_in(w.slice_dir, "B1")
+        assert not b1["strike"]
+        assert "that commit was taken out by hand, so the entry stands" in \
+            " ".join(b1["notes"][-1]["text"])
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        w = left_out_world(tmp)
+        picks, ent = dropped_over_a_stop(w, keep=[])
+        assert ent["state"] == "carded"
+        assert "were taken out by hand in repo" in ent["reason"]
+        assert not entry_in(w.slice_dir, "B1")["strike"]
+
+
 def test_a_left_out_landing_that_does_not_pick_cleanly_is_carded():
     if shutil.which("git") is None:
         return
@@ -33378,7 +33450,7 @@ def test_a_left_out_landing_that_does_not_pick_cleanly_is_carded():
         origin = sh(w.repo, "rev-parse", "origin/main")
         r = FixesLoop(w.slice_dir, [], repo_root=w.repo)
         assert fixes_to_exit(r) == 0
-        assert not r.doc_gate_calls and not r.wrap_up_sessions
+        assert not r.delivery_gate_calls and not r.wrap_up_sessions
         assert sh(w.repo, "rev-parse", "origin/main") == origin
         assert sh(w.repo, "status", "--porcelain") == ""
         assert not sh(w.repo, "branch", "--list", FIXES), "an empty branch goes"
@@ -33425,7 +33497,7 @@ def test_a_fix_in_the_spec_repo_lands_with_its_commit_on_the_upstream():
                       wrap_ups=[(FIXES_DONE, edit)])
         r.spec_push = True
         assert fixes_to_exit(r) == 0
-        assert not r.doc_gate_calls
+        assert not r.delivery_gate_calls
         sha = sh(w.specs, "log", "-1", "--format=%H", "--", "design.md")
         assert sh(w.specs, "merge-base", "--is-ancestor", sha, "origin/main") == ""
         p1 = entry_in(w.slice_dir, "P1")

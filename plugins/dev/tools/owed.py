@@ -60,8 +60,8 @@ PUSH, TEST = "push", "test"
 # -- a clearing note, and what moved under it ---------------------------------
 
 def _bases(loop) -> dict[str, str]:
-    """Where the base of each code repo the slice touched stands now."""
-    return {str(root): loop.git("rev-parse", base, root=root)
+    """Where what goes out of each code repo the slice touched stands now."""
+    return {str(root): loop.git("rev-parse", loop._line(root, base), root=root)
             for root, base in loop._touched_roots()}
 
 
