@@ -19569,7 +19569,8 @@ class RunLoop:
 
         A tree that held uncommitted work before the dispatch (a held repo:
         the wrap-up is not dispatched into a dirty repo it branches) is left
-        as it is — that work is not the wrap-up's to discard. The fixes pass
+        as it is, but where its base is put back: a reset would drop that work.
+        The fixes pass
         settles its own `branch` the same way, under its `label`."""
         problems: list[str] = []
         branch = branch or self._wrap_up_branch()
@@ -19601,6 +19602,8 @@ class RunLoop:
                 kept = ", kept on `" + put_aside.keep(
                     self, step, root, loose, now)["branch"] + "`"
             if self._current_branch(root) == ref:
+                # an edit from before the session too, which was to stay
+                put_aside.tree(self, step, root)
                 self.git("reset", "--hard", sha, root=root)
             else:
                 self.git("branch", "-f", ref, sha, root=root)

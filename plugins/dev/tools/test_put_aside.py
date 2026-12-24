@@ -499,6 +499,28 @@ def test_what_somebody_does_beside_the_fixes_passes_session_is_on_the_card():
             assert names(said, rows)
 
 
+def test_an_edit_from_before_the_pass_is_kept_where_its_base_goes_back():
+    """In a repo that the plan holds nobody minds it, and it stays there. A
+    commit that somebody made on that base beside the session is put aside by a
+    reset, which dropped the edit."""
+    hold = f"## Push holds\n\n- `../{tf.SIB}` — the operator rolls it by hand"
+    for moves in (True, False):
+        with tf.fixing(plan=hold, fixes=(("B1", tf.APP),)) as p:
+            root = p.repos[tf.SIB]
+            page = root / ".kubecoder" / "project.yaml"
+            was = page.read_text()
+            page.write_text(was + "# from before\n")
+            assert p.run(also=(lambda _, root=root: t.commit_file(
+                root, "byhand.txt", "by hand\n", "by hand"),) if moves else ()) == 0
+            if not moves:
+                assert "# from before" in page.read_text()
+                continue
+            rows = t.load_state(p.slice_dir)["put_aside"]
+            [patch] = [row["patch"] for row in rows if "patch" in row]
+            assert "+# from before" in Path(patch).read_text()
+            assert names("\n".join(p.entry("B1")["restated"]["body"]), rows)
+
+
 def test_what_somebody_does_beside_a_doc_writer_that_asks_is_kept():
     """Its branch is cut anew once it is answered, and went with all that was
     committed on it. The pages that its verdict lists still go."""
