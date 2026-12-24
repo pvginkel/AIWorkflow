@@ -20035,7 +20035,7 @@ def test_a_wrap_up_that_commits_outside_its_branches_is_left_out():
 
 def test_no_wrap_up_goes_into_a_repo_with_uncommitted_changes():
     """In any repo it would branch: it would carry them into its commits, or
-    the driver discard them behind it."""
+    the driver discard them behind it. They are put aside, and it goes in."""
     with tempfile.TemporaryDirectory() as tmp, plain_git():
         slice_dir, repo, sib, _ = tail_world(tmp)
         r = RealGitLoop(slice_dir, [
@@ -20045,11 +20045,14 @@ def test_no_wrap_up_goes_into_a_repo_with_uncommitted_changes():
             V["doc_done"], (*V["test_clean"], pushes_the_slice(repo, sib))],
             repo_root=repo)
         assert run_to_exit(r) == 0 and not r.script
-        assert not r.wrap_up_sessions
-        wu = load_state(slice_dir)["wrap_up"]
-        assert (wu["outcome"], wu["reason"]) == (
-            "left_out", "uncommitted changes in Sibling before its dispatch")
-        assert (sib / "notes.txt").exists()
+        assert len(r.wrap_up_sessions) == 1
+        assert load_state(slice_dir)["wrap_up"]["outcome"] == "landed"
+        [row], [event] = put_asides(slice_dir)
+        assert (row["repo"], row["step"]) == (str(sib), "found")
+        assert (Path(row["untracked"]) / "notes.txt").read_text() \
+            == "the operator's, uncommitted\n"
+        assert "as the run came to work there" in "\n".join(event["body"])
+        assert not (sib / "notes.txt").exists()
 
 
 def test_what_another_session_does_in_a_shared_repo_is_none_of_the_wrap_ups():

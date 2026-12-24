@@ -196,9 +196,8 @@ same check ([plan-loop.md](plan-loop.md)). Every session that commits into the s
 ([spec-tree.md](spec-tree.md)), and a commit that carries another writer's uncommitted hunk in a
 file it also commits is accepted, not a defect. A bail (either exit) checks every code repo the
 run touched back out onto its base branch when the tree is clean and the branch is this run's
-own — a branch it did not create is a parallel session's business — and the base a run records
-for a repo is the branch it finds there the first time it touches it, a `phase/…` branch refused
-at the record.
+own — a branch it did not create is a parallel session's business. Which branch is a repo's base is
+[runner-state.md](runner-state.md) § What came in over a stop.
 
 **The plan doc is writable by every agent in the loop — deliberately; this is load-bearing.**
 Executors append their done-record and edit later phases their work changes, and append the
@@ -280,7 +279,8 @@ review, not a cost. Then:
   untracked files in `r<N>-untracked/`, which the reset leaves in the tree. The folder ignores
   itself, as `doc_phase/` does: the patch is git's raw answer, Secret data and all. The phase's
   next code-writer, whatever stage the round died in, is given the paths and told that the dead
-  round's done-record in `plan.md` may describe the patch rather than the tree. A save that fails
+  round's done-record in `plan.md` may describe the patch rather than the tree. A phase that merges with
+  no writer after it has them in an event for the operator. A save that fails
   bails the resume rather than resetting. SecretRotator slice 051's P12 writer hit the session
   cap, the resume reset its test edits away, and the next writer rebuilt them from the dead
   session's transcript.
@@ -959,8 +959,8 @@ every entry it settled: the gate goes on to the commands behind it.
   a flake after all, and is entered as one.
 
 **The wrap-up is never a reason to stop a run.** A timeout, a missing verdict, a `blocked`, changes
-it left uncommitted, a commit outside its branches, a red of its own, a repo with uncommitted work
-as it would start, or an error of the driver's in the stage is a *soft failure*:
+it left uncommitted, a commit outside its branches, a red of its own, or an error of the driver's in
+the stage is a *soft failure*:
 
 - All of its commits are left out, in every code repo, green ones included. The branches stay,
   unmerged. What it left uncommitted is discarded.
@@ -1092,8 +1092,9 @@ what each has to do and to bear. A red is still a test-fixer's or a phase's (bel
 leave the push to the acceptance session (*Where the acceptance session delivers*, below).
 
 A **round** goes over the same steps until a pass changed nothing, so that what is pushed is what
-was gated and checked on origin as it stands. A step whose answer still stands costs nothing: a
-green counts on its tree, and within the round a check on its range.
+was gated and checked on origin as it stands. Each pass begins with the look for what somebody else has
+in a tree ([runner-state.md](runner-state.md) § What came in over a stop). A step whose answer still stands
+costs nothing: a green counts on its tree, and within the round a check on its range.
 
 1. **The hold**, below. Then the full test run again, in each repo that origin's commits came into
    since (§ Full test run).

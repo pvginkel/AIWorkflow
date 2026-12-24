@@ -43,10 +43,7 @@ def happened(loop, was: dict[str, str]) -> list[Path]:
         old = was.get(str(root))
         if old is None:
             continue
-        if not loop.git_ok("cat-file", "-e", f"{old}^{{commit}}", root=root):
-            out.append(root)    # cleared out of the clone with what it held
-            continue
-        if lost(loop, root, old, base):
+        if took_out(loop, root, old, base):
             out.append(root)
     return out
 
@@ -58,6 +55,20 @@ def lost(loop, root: Path, old: str, base: str) -> list[str]:
         "rev-list", "--no-merges", one, f"^{other}", root=root,
         check=False).split()} for one, other in ((old, base), (base, old)))
     return [sha for sha, said in gone.items() if said not in now.values()]
+
+
+def took_out(loop, root: Path, old: str, base: str) -> bool:
+    """Whether `base` lost something of the commits of `old`, one that was
+    cleared out of the clone with what it held among them."""
+    return not loop.git_ok("cat-file", "-e", f"{old}^{{commit}}", root=root) \
+        or bool(lost(loop, root, old, base))
+
+
+def became(loop, root: Path, line: str, sha: str) -> str | None:
+    """The commit on the branch `line` that `sha` is by now, None where no one
+    commit is it."""
+    now = _Commits(loop, root, line, sha).became(sha)
+    return now if now and loop._work_is_in(line, now, root) else None
 
 
 def _said(loop, root: Path, sha: str) -> str:

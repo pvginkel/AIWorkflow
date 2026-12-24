@@ -7644,18 +7644,31 @@ class RunLoop:
 
     def _base_branch(self, root: Path) -> str:
         """The base branch of a target repo, recorded the first time the loop
-        touches that repo (the invoking repo is recorded at init).
+        touches that repo (the invoking repo is recorded at init): the one it
+        stood on as the run first saw it (`slice_commits.watch`), since a branch
+        that somebody has checked out there meanwhile is their own.
 
         A `phase/` branch is never a base. It is another run's, left checked
         out where that run bailed, and recording it would have this run cut
         its branches from that work and fast-forward its own into it — the
-        two slices silently welded together."""
+        two slices silently welded together. Nor is a detached head, or a branch
+        with no upstream (`slice_commits.no_base`)."""
         key = str(root)
         if key not in self.state["bases"]:
-            cur = self._current_branch(root)
-            if cur.startswith("phase/"):
-                raise self._anothers(root, cur, "its base branch")
-            self.state["bases"][key] = cur
+            base = slice_commits.seen_base(self, root) \
+                or self._current_branch(root)
+            if base.startswith("phase/"):
+                raise self._anothers(root, base, "its base branch")
+            why = None if self._is_spec_root(root) \
+                else slice_commits.no_base(self, root, base)
+            if why:
+                raise Bailout(
+                    "blocked",
+                    details=f"the run has no base to work from in {root}: "
+                            f"{why}. Check out there the branch that the "
+                            "slice's commits are to go on, one with an "
+                            "upstream, then resume")
+            self.state["bases"][key] = base
             self._save_state()
         return self.state["bases"][key]
 
@@ -11354,6 +11367,7 @@ class RunLoop:
             ps.update(status="merged", stage=None)
             slice_commits.find(self, phase_id, ps)
             delivery.note(self)
+        put_aside.unseen(self, root, ps)
         self._clear_merged_branch(phase_id, ps, root, base, branch)
         self.log(f"[P{phase_id}] already merged into {base} "
                  f"({recorded[0][:12]}) — stamping")
@@ -11444,7 +11458,9 @@ class RunLoop:
         outputs.mkdir(parents=True, exist_ok=True)
         branch = f"phase/{self.slice_num}-P{phase_id}"
         base = self._base_branch(root)
-        self._assert_own_checkouts([root])
+        if ps["status"] != "in_progress" \
+                or self._current_branch(root) != branch:
+            over_a_stop.clear(self, [root])
 
         self.log(f"[P{phase_id}] start (target={target.name}, "
                  f"branch={branch}, root={root})")
@@ -11643,6 +11659,7 @@ class RunLoop:
             ps.pop("rebase_requested", None)
             ps.update(status="merged", stage=None, landed=ps.pop("landing"))
             slice_commits.find(self, phase_id, ps)
+            put_aside.unseen(self, root, ps)
             delivery.note(self)
             merged_at = _now_iso()
             self._progress(lambda steps: pilot_progress.finish_phase(
@@ -16986,6 +17003,7 @@ class RunLoop:
                 self.git("checkout", branch, root=root)
             else:
                 self._leave_doc_branch()
+                over_a_stop.clear(self)
                 self.git("checkout", "-b", branch, base, root=root)
                 ruled = None
             if ruled:
@@ -18689,12 +18707,12 @@ class RunLoop:
             also=(self.verification_path,))
         self._save_state()
 
-        # 3. The branches. Every base that is this run's alone is guarded
+        # 3. The branches, cut in trees that hold nothing of somebody else's,
+        # which the wrap-up would carry into its commits or the driver discard
+        # after it. Every base that is this run's alone is guarded
         # (`_unshared_roots`) — held repos too, since the wrap-up may not
-        # touch them either — and each tree's post-session branch noted; a
-        # repo the wrap-up would branch while it holds uncommitted work is not
-        # dispatched into at all, since the wrap-up would carry that work into
-        # its commits or the driver discard it after.
+        # touch them either — and each tree's post-session branch noted.
+        over_a_stop.clear(self)
         branch = self._wrap_up_branch()
         repos = self._wrap_up_repos(self._held_roots())
         for root, base in self._unshared_roots():
@@ -18707,11 +18725,6 @@ class RunLoop:
             ctx["watch"].setdefault(str(root), {
                 "root": root, "expected": self._current_branch(root),
                 "dirty": self._worktree_dirty(root)})
-        dirty = [root.name for root, _ in repos
-                 if ctx["watch"][str(root)]["dirty"]]
-        if dirty:
-            raise WrapUpLeftOut("uncommitted changes in " + ", ".join(dirty)
-                                + " before its dispatch")
         for root, base in repos:
             # one the clean slate could not undo
             put_aside.leave(self, "wrap-up", root, branch, base, None)

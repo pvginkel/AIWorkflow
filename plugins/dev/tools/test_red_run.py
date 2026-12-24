@@ -1869,7 +1869,7 @@ def test_it_never_imports_the_driver():
                              if isinstance(n, ast.Import) else
                              [n.module] if isinstance(n, ast.ImportFrom)
                              else [])}
-    assert imported == {"pathlib", "close_out", "loop_errors",
+    assert imported == {"pathlib", "close_out", "loop_errors", "over_a_stop",
                         "project_command", "run_prompts"}
 
 

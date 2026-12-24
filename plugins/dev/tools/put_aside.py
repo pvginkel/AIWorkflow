@@ -32,6 +32,7 @@ from loop_errors import Bailout
 # What each step was doing when it met the work, as its event says it.
 STEPS = {
     "stop": "as the run was taken up after a stop",
+    "found": "as the run came to work there",
     "docs": "as the doc phase started over after a stop",
     "wrap-up": "as the wrap-up was undone or started over",
     "test-fixer": "as the test-fixer's round was started over or taken back",
@@ -269,6 +270,21 @@ def _row(loop, step: str, root: Path, **what) -> None:
     loop._save_state()
 
 
+def unseen(loop, root: Path, ps: dict) -> None:
+    """What a resume set aside for the next writer of the phase `ps` in `root`
+    (`RunLoop._set_aside`), where it merged with none: in the event too, since
+    nobody was told of it."""
+    if not (kept := ps.pop("set_aside", None)):
+        return
+    loop.state.setdefault("put_aside", []).extend(
+        {"step": "stop", "repo": str(root), "entry": None,
+         **{key: rec[key] for key in ("patch", "untracked", "files", "staged",
+                                      "empty") if key in rec}}
+        for rec in kept)
+    loop._save_state()
+    report(loop)
+
+
 def report(loop) -> None:
     """One event over what was put aside and has none yet. A kill between the
     two leaves it to the resume, which asks here too, and which finds the event
@@ -278,14 +294,14 @@ def report(loop) -> None:
     if not rows:
         return
     names = list(dict.fromkeys(Path(row["repo"]).name for row in rows))
-    told = list(map(_told, rows))
+    told = [_told(row, loop.slice_dir) for row in rows]
     eid = _entered(loop, told) or loop._report(
         "Notable events",
         f"Work in {' and '.join(names)} that the run cannot tell for its own was "
         "put aside",
-        "The run went back to where a step began, and found work there that it "
-        "cannot tell for its own: made by hand while it stood stopped, or left "
-        "by a session that was killed. The slice goes out without it, and the "
+        "The run came to work there, or went back to where a step began, and "
+        "found work that it cannot tell for its own: made by hand, or left by a "
+        "session that was killed. The slice goes out without it, and the "
         "run deletes none of it.\n\n" + "\n".join(told),
         consequence="what was made there by hand is not in what this slice "
                     "delivers.",
@@ -309,7 +325,7 @@ def _entered(loop, told: list[str]) -> str | None:
         return None             # `_report` says that it cannot be written
 
 
-def _told(row: dict) -> str:
+def _told(row: dict, slice_dir: Path) -> str:
     """One row as the event lists it: the repo, when, what and where."""
     lead = f"- `{row['repo']}`, {STEPS.get(row['step'], row['step'])}: "
     if "branch" in row:
@@ -321,7 +337,9 @@ def _told(row: dict) -> str:
         return f"{lead}on the branch `{row['branch']}`, " + "; ".join(said)
     # by its place in the slice's folder, which moves when the slice closes
     held = Path(row["patch"])
-    folder = f"the slice folder's `{held.parent.name}/"
+    at = held.parent.relative_to(slice_dir) \
+        if held.is_relative_to(slice_dir) else held.parent.name
+    folder = f"the slice folder's `{at}/"
     return lead + "; ".join(
         [*([] if row.get("empty") else      # `git apply` refuses a patch of none
            [f"uncommitted edits, in {folder}{held.name}`, which `git apply` "

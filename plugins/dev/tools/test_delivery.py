@@ -271,6 +271,12 @@ def door(*args, **kw):
         yield Door(tmp, *args, **kw)
 
 
+def ignored(root, path):
+    """`path` in `root`, there and no edit of anybody's."""
+    with open(root / ".git" / "info" / "exclude", "a") as f:
+        f.write(f"{path}\n")
+
+
 def lists_red(*tests, commit=None):
     """A `follow` that finds the build red on `tests`."""
     def ends(loop, env, log_path):
@@ -3879,12 +3885,13 @@ def test_a_base_that_moved_during_the_last_look_is_built_by_its_own_push():
 
 
 def test_the_build_again_carries_nothing_that_stands_beside_it():
-    """Another session's staged work in a shared repo, and an edit."""
+    """Another session's staged work in a shared repo."""
     with red_app(ahead=("App",), placed="unplaced") as d:
         d.stops("delivery_red")
         (d.app / "src" / "staged.py").write_text("half\n")
         sh(d.app, "add", "src/staged.py")
         d.again(commands={FOLLOW: [lists_red(T1)]})
+        d.r._is_shared = lambda root: True
         assert d.deliver() is False and d.out(d.app)
         assert not sh(d.app, "show", "--name-only", "--format=", "HEAD")
         assert "src/staged.py" in sh(d.app, "diff", "--cached", "--name-only")
@@ -4676,6 +4683,7 @@ def test_pilots_halt_ends_a_follow_and_waits_for_a_check_and_a_push():
             t.halt_file(d.app.parent) as halt, patched(delivery, POLL_S=0.05):
         during, done = d.app.parent / "during", d.app.parent / "done"
         (d.app / "scripts").mkdir()
+        ignored(d.app, "scripts/")
         (d.app / "scripts" / "run.sh").write_text(
             f'[ "$(cat {during})" != "$1" ] || touch {halt}\n'
             f'if [ "$1" = follow ] && [ -e {halt} ]; then sleep 5; fi\n'
@@ -4873,6 +4881,7 @@ def test_a_projects_own_scripts_deliver_both_repos():
         "follow.sh": 'git fetch -q && test "$(git rev-parse '
                      '"origin/$DEV_PUSH_BRANCH")" = "$DEV_PUSH_COMMIT"\n'}
     with door(config, loop=RealCommandsLoop) as d:
+        ignored(d.app, "scripts/")
         for name, text in scripts.items():
             (d.app / "scripts").mkdir(exist_ok=True)
             (d.app / "scripts" / name).write_text(text)

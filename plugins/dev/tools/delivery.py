@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import check_table
+import over_a_stop
 import pilot_progress
 import project_command
 import project_config
@@ -958,6 +959,7 @@ def _deliver(loop) -> bool:
         return _back(loop, rnd, "the operator's answer is a phase")
     hold = True
     while True:
+        over_a_stop.clear(loop)     # the gate reads what is checked out
         _first_table(loop, rnd)
         note(loop)
         _take_in(loop, rnd)
