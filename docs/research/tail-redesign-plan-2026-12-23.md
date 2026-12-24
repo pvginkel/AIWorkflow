@@ -1243,6 +1243,280 @@ parallel to other work? I think that would gain more."
     the rule broken.
   - **Advisory 25**: fixed, wording alone. No other pointer to a heading `run-loop.md` lacks was found.
   - **Advisory 26**: fixed in the changelog line.
+
+  **Review of W3's fixes** (`f743f52`, which holds the fixes of the review of W2's fixes too; read
+  2026-12-24): 7 blocking findings, 32 advisory.
+
+  There is no merge under it. The suite is green, 2,243 passed at `ad85f71`, and so is the linter.
+  "Run" and "read" mean what they mean in the review of W2. Everything was played at `ad85f71`. The
+  blocking cases, and advisory 1 to 28 where they have a script, were played again at `d255957`, with
+  W4's fixes and W5 in: each still holds. Which rules have no test, advisory 29 to 32, was read off
+  `ad85f71` alone. The scripts, with a README, are in the shared home,
+  `.pilot-xfer/tail-redesign/t4/w3-fixes-review/`.
+
+  Each of the eleven blocking findings is fixed for the case it names, and each has a test that goes red
+  without the fix. The findings here are the cases beside those, and what the fixes opened:
+
+  - **Covered whole**: the one on W2's fixes, and W3's 1, 4, 7 and 10. Putting back the clause that had the
+    hold pass for a session turns no test red, since a resume takes that session first.
+  - **Covered but for a case**: W3's 2 (blocking 2), 3 (advisory 2), 5 (blocking 3, advisory 15 to 18), 6
+    (blocking 5, advisory 8), 8 (blocking 6) and 9 (blocking 7, advisory 10 and 14).
+  - **Of the advisory ones called fixed**, five leave or open a case that counts: on W2's fixes, 1 (advisory
+    4), 3 (blocking 1) and 4 (advisory 5); on W3, 12 (blocking 3) and 16 (blocking 4).
+
+  **Blocking, a red called older than the slice** (`red_on_base`):
+
+  - **Blocking 1. A red of the slice's own is noted as older, on a red of the base that the driver cannot
+    tell from any other.** `red_on_base` answers `red` for the same red and for one that nothing tells
+    apart. `placed_by_driver` takes both as `before_slice`. New with `_place_red_whole`.
+    - Run, each with exit 0, no red phase and no question, where `28b7369` gave the red its phase. The
+      suite prints nothing the driver reads, and is red on the commit before the slice for want of a
+      checkout beside the repo: once the red shows only after the fixer's `clean` on another, once the
+      fixer leaves no verdict. And blocking 2 of W2 again: `app` is older and noted, and a red lint's phase
+      breaks another of its tests.
+    - The entry says that the tests "fail, and did before this slice", and Delivery's gate passes the red as
+      the very one the full run noted.
+    - The driver reads nothing in a sample of `unittest`, `dotnet test`, `ctest`, `mvn` or `terraform test`:
+      Pebble, PilotDeploy, PilotProjects, IntercomServer and others run those. PilotApp's tests list their
+      names. Where it reads counts alone, "2 failed" here and "1 failed" there is one red to it.
+    - `run-loop.md`: a red nobody placed is the slice's "so that none goes out unlooked at". The last case
+      but one of `test_a_sweeps_red_nothing_placed_is_held_against_its_whole_suite_there` pins the wrong
+      outcome.
+  - **Blocking 2. The wrap-up's own breakage lands where the base's red names no test.** The same function
+    compares the names only where both runs have some, so a run on the base that counted its tests and
+    named no red is compared with nothing. Rare.
+    - Run: a project lists nothing and its runner names its reds; `app` is red on its coverage bar alone,
+      and noted; the wrap-up breaks `test_b` twice. The red is called the base's, Delivery passes it as
+      noted, and the slice is pushed with `test_b` in no line of the report.
+    - §2.4 leaves a wrap-up out over a test red in both runs with its commits. The rule is `main`'s
+      (AIWF-340), and a phase gate has it too (read).
+
+  **Blocking, a stop and its resume** (`run_loop.py`):
+
+  - **Blocking 3. A resume throws away what a person did in a code repo over the stop, with no word.** A
+    halt leaves each repo on the branch it had, for hours at a time. Rare, and all with exit 0.
+    - Run, new with `_leave_doc_branch`: the halt falls before the doc-writer has a session. A commit made
+      in the primary then stands on the doc branch, which is deleted. An edit is discarded as "what the
+      interrupted writer left", though none ran. On `28b7369` the commit landed and the edit stopped the run.
+    - Run, older: any stop from the wrap-up's branches to the end of its gate does the same in every repo it
+      branched (`_wrap_up_clean_slate`), and the fixes pass to a commit. No log line names what went.
+    - Run, older: a test-fixer that answers `issues` has a commit made by hand on `main` during its round
+      reset away with its own. The log has the sha.
+    - `run-loop.md`: "Taken back is what the wrap-up wrote, and nothing else", and for the docs "a commit
+      made by hand" is rebased onto. A phase's branch is safe: a resume sets that work aside.
+  - **Blocking 4. The check on the branch the doc-writer ended on stops runs that lack nothing, and lets
+    the docs go at the resume.** `_doc_phase` compares the branch's name, once.
+    - Run: the writer ends back on `main` with all of it on the doc branch, or detached at that branch's
+      tip, or with it merged into `main`. Exit 3. `28b7369` landed each and went on.
+    - Run: the writer ends on a branch of its own. Exit 3, and a plain resume lands the docs without what
+      it committed there, exit 0. With the doc branch renamed, none of the docs land. This is the loss that
+      W3's advisory 16 named.
+    - `run-loop.md`: "The resume looks again, then lands the docs". That holds for the siblings alone.
+
+  **Blocking, the hold** (`owed.py`, `take_back.py`):
+
+  - **Blocking 5. A secret the wrap-up left to the operator goes out once the wrap-up is left out.** The
+    mark `--unsettled push` outlives that, and what makes the entry owed does not. Rare: 3 of 81
+    wrap-ups were left out.
+    - Run: it relabels the entry `sensitive`, which the mark asks for first, and marks it. The leave-out puts
+      the label back, so nothing is owed. Exit 0, no question.
+    - Run: it finds the secret and enters it itself. The leave-out takes the entry away whole. The same.
+    - §2.4: the hold "holds over a wrap-up that was left out too".
+  - **Blocking 6. After a push, the hold asks what to do before the push about what is on origin.** Exit 4,
+    with `Fix it first` recommended, since "what a push has sent out cannot be taken back". W3's blocking 8
+    is fixed for the operator's own answer alone.
+    - Run: a finding's phase changes a file named by an entry that the wrap-up had cleared. The same where
+      a commit of another slice's, taken in with origin during the first round, changes it.
+    - Run: the test agent enters a sensitive entry, and a commit of its own starts another round. R2: what
+      that session enters "reaches the operator as written".
+    - 9 of 81 slices had a finding's phase, and in 1 of them it changed a file a sensitive entry names.
+  - **Blocking 7. A test-fixer's fix in Delivery stops the run over the entry it fixed.**
+    - Run: an entry names a race in a test, and the wrap-up cleared it for the push. Delivery's gate goes
+      red on that test, and the fixer mends and commits it. The commit ends the clearing, the hold is read
+      again, and the run stops with exit 4 and `Fix it first`.
+    - The fixer's dispatch names neither the report nor a strike, so nobody but the operator can settle it.
+      A race is `sensitive`, and a race is what reaches that fixer.
+    - §2.4 has a commit to a named file bring an entry back so that the wrap-up judges it again. Here none
+      runs any more.
+
+  **Advisory, the reds:**
+
+  - **1. The full run made for a red of the base's is wider than it has to be.** `_wrap_up_decide` compares
+    the commit alone. A suite noted since before the slice has everything run again to be noted again, in
+    every slice with a fix phase, and a red build in one component runs the untouched one too. Run.
+  - **2. A later phase's red is still entered as a flake where that phase merged in another repo**: a test of
+    `app` that reads `../Sibling`. Delivery then stops on `red_question`. W3's blocking 3, one repo further.
+    Run.
+  - **3. A flake the full run noted can leave the wrap-up out, and the hold then stops the run.**
+    `_wrap_up_red` does not read `noted_reds`. Run.
+  - **4. "Fix once more" is dropped where another session's commit in a shared repo has the full run made
+    again and it passes.** Exit 0 with no phase and no line. W4's blocking 5 was this in the gate. No
+    shared code repo is known today. Run.
+  - **5. A question that nobody saw counts as answered** after a hard kill between the bail's save and the
+    exit: a red phase or a review's fix phase follows. The fix of advisory 4 on W2's fixes leaves that
+    second. Run.
+  - **6. In a repo where the slice landed nothing, a red nobody placed still buys a phase**, since no run on
+    the commit before the slice is made there. Run.
+  - **7. Two lines are false.** A red on another test of a noted suite is logged as "the one the full test
+    run noted" and has no entry. "Full test run r2 … was green on it" is written where r2 passed over that
+    command on an earlier green. Run.
+
+  **Advisory, the hold:**
+
+  - **8. A secret that no wrap-up judged is put with `Fix it first` twice.** The first answer funds a phase,
+    whose writer notes, as its definition says, that an unpushed commit still holds it. The run stops
+    again with the same recommendation. The ask does say "for one, stop the slice". Run.
+  - **9. An agent's `--clears` passes for the operator's word**, and no later change ends it: `moved` knows
+    the wrap-up's name and takes any other for theirs. Every role's dispatch prints the flag. Run.
+  - **10. The strike of a phase after the wrap-up is checked by nobody.** One that names a commit that does
+    not exist, over a file as it was, lifts the hold. The reviewer adds a missing strike and questions
+    none. Run.
+  - **11. The recommended stop names a push that nobody makes**, with `push.enabled = false` or the entry's
+    repo under `## Push holds`. Run.
+  - **12. What an ask or an event says is off in four cases.** After a leave-out, an entry the wrap-up had
+    cleared is put with `Fix it first` above its own words that it is on origin. A second ask after a phase
+    nobody struck for does not name the phase. A precondition noted as met is asked again once a file its
+    text names changes. The left-out event says the run stops on an action that the hold then strikes. Run.
+  - **13. The skill's `note` command is refused where the operator's words hold `file.py:12`**, and it has no
+    strike for `Stop the slice` on an ask that offered the fix too. The first run, the second read.
+  - **14. The strike's exception is wider for the writer and the reviewer than for the wrap-up**: "unless an
+    unpushed commit still holds what it describes", with no word of a secret. Every defect of the slice
+    stands in an unpushed commit. Read.
+
+  **Advisory, what is taken back:**
+
+  - **15. After a hard kill the operator's own rewording of a criterion goes back, and only `log.txt` says
+    so.** See the calls. Run.
+  - **16. A hand edit over the stop that breaks a file's JSON costs all that was written there over the
+    stop.** The log says that the store is back, and no more. The commit before it has both. Run.
+  - **17. A criterion that the wrap-up takes out stays out, and one it adds stays in**, neither logged. Run.
+  - **18. Labels go back whole or not at all.** Where the wrap-up set `area` to plain and the operator set
+    another label over the stop, the entry no longer holds the push. Run.
+  - **19. The fixes pass** leaves a commit it made in a shared repo there, ungated, and cards its entry as not
+    fixed; is told of neither the redactor nor a `Never print:` path; and cards a fix it had committed in
+    the spec repo before a stop as not made. For W6. Run.
+  - **20. An entry's id is given out twice after a restart**, and a kill between the left-out event and its
+    outcome leaves that event behind a wrap-up that lands. Run, both older than W3's fixes.
+
+  **Advisory, the resume and the docs:**
+
+  - **21. A second stop before the resume gets back to the interrupted round forgets it.** `in_flight` leaves
+    the disk with the next save. A version bail or a wait for the lease in between buys a fresh session,
+    and a finished verdict is dropped with it, a reviewer's `issues` too. Older, but §3's last lines rest
+    on it, and six past runs had such a pair of stops. Run.
+  - **22. `watched` is taken at the first dispatch alone.** A repo that a phase added over the stop brings in
+    is not looked at, dirty or off its base. Run.
+  - **23. With the doc phase switched off over a stop**, the primary stays on the doc branch, Delivery gates
+    that tree and pushes `main`, and docs that waited to land are dropped with no line. Run.
+  - **24. A session taken up again is not told that the plan gained a phase.** A test agent that finds the
+    same gap appends it once more, and spends a generation. Run.
+  - **25. The later run of the docs may not touch a repo it is asked to bring up to date**, where the first
+    run committed there and no later phase did. Run.
+  - **26. A kill between a phase's merge and its record** leaves the review and the docs without its diff.
+    They are told so. Older. Run.
+
+  **Advisory, the tests.** By `ast`: 81 new, 3 gone, 34 changed under their own name. Each of the 81 can
+  fail. Of the three that are gone, one went with its rule, one had its rule turned round by W3's blocking
+  8, and one was re-aimed. Of 358 rules broken one at a time, 282 turned a test red, 16 changed nothing
+  and 60 left every suite green.
+
+  - **27. `test_a_test_red_only_with_the_wrap_ups_commits_leaves_it_out` lost half its rule.** It has a test
+    red in the first run alone and never in the second alone. With `if test in lists[0]` gone from
+    `_wrap_up_theirs`, the suite is green, and an old red beside a flake leaves the wrap-up out. Run.
+  - **28. `test_a_phase_added_while_the_wrap_up_or_the_docs_are_made_runs_first` is hollow since W4.** With
+    the look at the plan behind `_doc_phase` gone it is green, since Delivery has a look of its own, but
+    behind the hold: a phase that settles an owed entry then comes too late, exit 4. Run.
+  - **29. Four rules that keep a person's work have no test**: `_leave_doc_branch` acts on the doc branch
+    alone; the fixes pass takes no criterion back; a landing leaves another's note; the fixes pass keeps an
+    entry of its own that was ruled on. The first three run.
+  - **30. The wrap-up's gate in a sibling**: an `accept` of another verb, an `accept` for the primary's
+    component of that name, and a tool missing for `lint` can each let a red `test` land with every suite
+    green. So can a run that timed out and listed something. Run.
+  - **31. `_place_red_whole`** has no test for the names and the counts of a suite that lists none, nor for
+    its repo and its commit in a sibling. Blocking 1's fix changes those lines. Run.
+  - **32. Smaller rules with none**: an `accept` written over a stop spares its red the phase; of two rows red
+    again, the one not asked about gets none; the loop of advisory 5 on W2's fixes, in a sibling; a kill
+    between a red phase's section and its record; a check on an action due before the push. Run.
+
+  **What the plan says of the tests in §8 holds**: every finding called fixed has a test that was red
+  before, but where its line says otherwise. Seven more tests pass on `28b7369` than those lines name.
+  Each is a guard, and goes red with its rule broken.
+
+  **The calls the session reported.**
+
+  - *A red the wrap-up's gate finds in the base has the full run made again before the docs.* Right beside R5
+    and R6: they speak of what follows a green tree, and §2.2 has the run made "until green". Nothing buys
+    it but such a red, it is made once, and a red phase it funds is reviewed. Two things against its width:
+    advisory 1, and that Delivery's gate routes the same red by the same table since W4, so what it still
+    buys is that the docs are written once.
+  - *`--unsettled`, and then the stop or going on.* Right, but for blocking 5 and advisory 8 and 11.
+  - *A phase after the wrap-up strikes what it resolves.* Right, but for advisory 10 and 14. A test-fixer
+    needs a way too (blocking 7).
+  - *A resume first finishes the review, the docs or the test round.* Right, and it never wedges: a round
+    that cannot pass without the added phase stops once more, and the phase then runs. But for advisory 21
+    and 24.
+  - *A red nobody could place is run whole on the commit before the slice.* Right to measure before a phase
+    is bought, and wrong in what it takes for an answer (blocking 1). It costs `kc project setup` and a
+    suite, once a row in each full run. A suite that cannot start there leaves the red the slice's, where
+    the driver can read that it did not. The run is held against origin's side of the slice's commits
+    since W4.
+  - *After a hard kill every criterion worded differently goes back.* Right as the safe side, but the telling
+    is not: the slice is ruled on words the operator had changed, and nothing they read says so. It wants an
+    event in the report, and §2.4's "what anyone else wrote there since stays" wants the exception, which
+    `run-loop.md` has.
+  - *A doc-writer on a branch of its own stops the run.* Right where that branch holds a commit the doc branch
+    lacks, and in no other case (blocking 4).
+
+  **What was left open: a killed doc-writer's uncommitted edits in a sibling. The fix item takes it, with
+  blocking 3.**
+
+  - **Where they end.** With a phase added in that sibling, in the phase's commit, gated and reviewed. With
+    none, or one elsewhere, the next doc-writer is nudged to commit them, and they go out gated and not
+    reviewed. In a shared repo they stay in the tree and are not pushed.
+  - **What it costs**: at worst a half-written line of the docs on origin. No work of the slice's is lost and
+    no run stops, but where origin changed the same file of a shared repo.
+  - **The other way round is worse**: an edit a person makes in the sibling over the same stop is put to the
+    writer as its own, and is committed and pushed. Run.
+  - **A mark taken at the dispatch does not tell the two apart**: `watched` holds clean siblings alone
+    already, and what is dirty later is either's. Nor need it. What stands on a branch or in a tree at a
+    resume can be put aside under a name the log gives, before anything is reset, as a phase's is. That
+    covers the primary, the wrap-up's repos and the sibling in one. Some 40 to 60 lines, and four tests.
+
+  **Beside the review of W4**, whose findings are fixed since:
+
+  - **Blocking 1 and the half of its advisory 14 that was left.** A third answer of `red_on_base`, that
+    nothing tells the two apart, is what a row nobody placed needs: it is then the slice's, as on `28b7369`.
+    Delivery's `_noted_again` was left to take such a red for the noted one, since asking each time would
+    stop every such run. So the two callers want opposite things of that answer, and a phase gate its own
+    reading: it calls a red older only after a second gate that is green.
+  - **Blocking 7 and its advisory 22** ask that the hold is read again after a fixer's round. Both hold: what
+    has to change is what the fixer's commit does to the entry, not the reading.
+  - **Blocking 6 and its blocking 8.** Which commits of the slice's are on origin is on Delivery's record
+    since those fixes, and is what the hold does not read.
+  - **Blocking 3 and its blocking 2** want the same knowledge, which commits are the fixer's own. The build's
+    fixer has it now.
+  - **Advisory 21 and its blocking 7**: a failed rollout is held for in `delivery.py`. A test round that has no
+    session on record is not to be taken up by `_finish_interrupted`, or W3's blocking 10 is back.
+
+  **For the later items:**
+
+  - **W6**: advisory 19, and the fixes pass's half of blocking 3.
+  - **W8**: the line for W3 under *For the changelog* says that "only a test red in both runs" leaves the
+    wrap-up out. A `lint` or a `build` does too.
+  - **E2**: a halt at the doc-writer's dispatch with a commit made by hand over it, and a project whose tests
+    name nothing.
+  - **AIWF-360**, older than this project and on `main`: a `Never print:` path that a phase without that line
+    edits is printed in the slice review's diff.
+
+  **What holds.** The order of the tail, over 6,271 runs stopped once and 780 stopped two or three times, at
+  the saves, the git commands and the sessions of 18 scenarios, with real git: no commit of the run's was
+  lost or doubled, no phase, criterion or entry added by hand was lost, each added phase was coded, reviewed,
+  documented and tested, and no resume met the same error again but over a person's own change. The taking
+  back was held against 3,000 random mixes of the wrap-up's writes and the operator's. All 654 cells of the
+  wrap-up's three runs were judged by the real code: where a project lists its tests, no test red in both
+  runs lands unless the base shows it. Some 840 random red runs, and 1,946 kills over ten more, let nothing
+  out but by blocking 1. The redactor's command in the wrap-up's dispatch works as written. W2's blocking 1,
+  3, 4 and 5 hold.
 - [x] **W4. Delivery.** §2.6, §3, §4. The module, the round and its record; the gate; the
   `before` checks; origin and the lease; push and follow in the plan's order; the red build; the
   three cases where the agent delivers; the contract's table in `project_config.py` and
