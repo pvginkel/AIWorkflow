@@ -2076,6 +2076,48 @@ parallel to other work? I think that would gain more."
     document, it goes out where a person signed that, and is held again where Pilot's `agent` did.
   - **P1's advisory 19**: fixed. A `critical` stop offers `Take it out` (§2.3, `history_rewrite.py`). A ruling
     over a history nobody rewrote stops the run.
+
+  **Found by the review of P1's fixes**, in the driver, on `6624163`: two blocking findings and two advisory. The
+  next work item that changes the plugin's code gets them. The replays are in the shared home,
+  `.pilot-xfer/tail-redesign/t9/p1-fixes-review/`.
+
+  - **Blocking 13. A slice's own commit can take the scan off the slice's push.** The driver reads
+    `.aiworkflowrc` from the working tree as it starts, and every stop is followed by a new start.
+    - Run: a commit that removes an entry's `before`, or makes it `["true"]`. The driver that began before it
+      still holds the push. After a stop and a resume the push goes out, with a planted word in it that the
+      check looks for, and no line says that nothing read it. An edit nobody committed does the same, since a
+      resume does not look whether the tree is clean.
+    - The scan would name such a commit as a hit, but it is the scan that is gone. In a slice of both repos,
+      PilotDeploy's entry is out before PilotApp's scan names the change.
+    - C6: "A scan hit is always a stop." R9: the driver "holds the push on a hit". P1's blocking 1 was the same
+      hole through `ACCEPTED`. How often: only a slice that edits the table. In PilotApp a test in every gate's
+      set is red on an entry without the scan, so there the slice has to change that test too.
+    - **The way to take: the checks, `before` and `others`, as `origin` has them, read before each push; `push`
+      and `follow` from the tree, as today.** The checks are all that C6 and R9 protect.
+    - What that does to a slice that changes the table on purpose, played with a patched driver:
+      - a check it adds runs from the next slice on, and one it takes off still runs over its own push;
+      - a check it takes off *with its script* holds the push, exit 127, until the script is put back. So the
+        script goes one slice later, which `project-contract.md` has to say;
+      - a new `push` or `follow` holds at once, with its script;
+      - a project's first table has none on `origin` to go by, so the tree's holds.
+    - Stopping where the two tables differ would close it too. It asks the operator about every edit of the
+      table, a `follow`'s option as much as a check, and needs an answer kept by content. In PilotApp a change
+      of the scan's own line stops the run already.
+  - **Blocking 14. The last push of a repo is told to the next test round as new, though a round has ruled on
+    it.** `_told_repos` gives `had` to a repo's earlier pushes alone.
+    - Run, with PilotApp's own table and scripts: PilotDeploy goes first and its rollout fails for want of the
+      image. Round 1 rules the criterion `owed`, PilotApp goes out and rolls. Round 2's dispatch opens with
+      "the rollout of PilotDeploy did not come through… It is a finding already, unless a repo not pushed yet
+      cures it". No repo is left to push, and no line says that a round ruled on it.
+    - Run: round 1 rules on PilotDeploy's wrapper exit 1, then a second commit goes out in PilotApp alone. Round 2
+      is told the exit 1 as its own to rule on.
+    - §2.7: "Of a push that a test round which ended was handed, it says that and how it ended." The second form
+      comes in any second round that pushes one repo of two, and costs an entry twice. The first is rare, and
+      can buy a phase and a delivery on a stage that is well.
+  - **Advisory 30. Nobody but Acceptance is told of a hit that an answer let out.** The scan prints it as
+    `ACCEPTED`, with the document and the words. An answer that is not the operator's (P1's fixes, advisory 2)
+    would show to them if the driver entered each such line in the close-out report as an event.
+  - **Advisory 31. The comment at `delivery.py:77`** still gives PilotApp's caps as 80 and 85 minutes. Read.
 - [x] **W5. Acceptance.** §2.7. The dispatch from Delivery's record; `test-agent.md` without the
   rebase, the push and the wait where the driver delivered; the lease released while the run
   writes; the session where `test_phase` is off; the generation bar reworded for Acceptance
@@ -2246,10 +2288,16 @@ parallel to other work? I think that would gain more."
   436 tests hold the six scripts, `scripts/roll-check.py` among them. A `--build <n>` of the follow's reads one
   build of the past, for the review.
 
-  **Unproven until the release:** a real roll watched by the wrapper to its end, and the follow waiting on a real
-  build that still runs, both owed to the ride of a build (below); a rollout that fails on the real stage; a real
-  superseded build, eviction or lost node; a red sidecar or image stage, of which Jenkins holds none; and a stop
-  answered through Pilot itself.
+  **Unproven until the release** (brought up to date by the review of the fixes):
+
+  - a real roll watched by the wrapper to its end, and the follow waiting on a real build that still runs. Both are
+    owed to the ride of a build (below). If none comes first, the release's own push is the first;
+  - the scan run from `origin/main`'s own copy: `origin/main` has none before that push;
+  - a rollout that fails on the real stage, and a real eviction or lost node;
+  - a build superseded while the follow waits on it. Those that Jenkins holds, long over, are read right;
+  - a red sidecar or image stage, of which Jenkins holds none;
+  - a stop answered through Pilot itself. An answer that Pilot's own writer put into the driver's own document is
+    read right.
 
   **For the later items:**
 
@@ -2261,11 +2309,10 @@ parallel to other work? I think that would gain more."
   - **G**, too: PilotApp's `origin/main` has no scan before that push, so the table's command ends with 128
     until then. The session that makes the release's push runs the branch's own scan over it. It names each
     commit that changed the scan as a hit, and that is a stop like any: the operator accepts it in an
-    answered document, which `--answers` has the scan read.
-  - **The driver**, no item's yet: it reads `.aiworkflowrc` from the tree as it starts, so an edit there, merged
-    or not, can take the scan off an entry before the next start. Inside one run the scan names such a commit as
-    a hit, and PilotApp's tests hold that each entry scans by origin's copy. To close it, the driver reads the
-    `[delivery]` table as `origin` has it, or stops where the two differ.
+    answered document, which `--answers` has the scan read. They can answer before that day: *For the
+    release*, at the end of the review of P1's fixes, says how.
+  - **The driver** reads `.aiworkflowrc` from the tree as it starts, so an edit there, merged or not, can take the
+    scan off an entry before the next start. W4's blocking 13, since the review of the fixes.
   - **E2**: a `before` that cannot do its work holds the push as a hit does: `production-record.py` once the
     cluster has not answered for 11 minutes, the scan where the test account's variables are not set. A hit
     answered `Accept it` through Pilot on pilot-dev is worth a scenario: Pebble's stub check has to read the
@@ -2575,6 +2622,178 @@ parallel to other work? I think that would gain more."
   091 and 104 were stopped then, two of them at the quota limit. `live/ride-a-build.sh` was run with the fixed
   scripts on #334's build, long over: the wrapper's 8 and the follow's 0. It waits in
   `.pilot-xfer/tail-redesign/t9/p1-review/`, beside a README that says what the ride should show.
+
+  **Review of P1's fixes** (`07461f41`, `cf2b7f96`, `40d3ff76`, read 2026-12-24): 2 blocking findings, 21
+  advisory. Two more blocking ones and two advisory are the driver's and stand under W4, *Found by the review of
+  P1's fixes*. The scripts that replay the four, with a README, are in the shared home,
+  `.pilot-xfer/tail-redesign/t9/p1-fixes-review/`.
+
+  **The first review's eight are fixed in every case they name**, but for one kind of credential in blocking 1
+  (blocking 1 below). Each of those made in a script that was there has a test that is red without it.
+
+  **Blocking:**
+
+  - **Blocking 1. Another private key in the place of one that the file has is no hit** (`scan-credentials.py`).
+    Rare. A key is found by its header line alone, and where only its body changes git shows the header as
+    unchanged.
+    - Run: the operator accepts an invented key, and a later commit of the slice puts another there: exit 0,
+      "hits 0, accepted 1". The same over a key that `origin` has: exit 0, "nothing found".
+    - `docs/slice-delivery.md`: "Another value in the file … is a new hit". R9. It is blocking 1 of the first
+      review, "a second GitHub token in an accepted file passes", left for this kind. The old scan had it too, and
+      none of the four repos has ever held such a header.
+  - **Blocking 2. The page has a build that ended before its checkout built again by hand**
+    (`docs/slice-delivery.md`, the second row of exit `3`): "somebody builds it again".
+    - Run: the resume then finds the build green and goes on. The stage has rolled with the devlock free and no
+      roll check. An empty commit on the base and a resume goes out by the driver, under both.
+    - §2.6.1: "So the roll of that build is under the lease and watched by the wrapper, which one started by hand
+      is not." The page: "Every roll of a running pod is watched". It is W4's blocking 12 by another door. Of the
+      50 builds Jenkins holds, #317 and #322 failed so, after a second.
+
+  **Advisory, the scan:**
+
+  - **1. `Accept it` with a natural reason accepts nothing.** With more than one hit, a note that has `not`, `only`,
+    `but`, `except`, `without` or `unless` in it voids the answer: "These are not secrets." Run. The output says
+    so, and it costs the operator a second stop. The page: "That covers every hit the document lists."
+  - **2. Whoever can write into the slice's `asks/` can write an answer that counts** (*The calls*, below).
+  - **3. Hits quoted as a list, or as code in one, are not read as quoted**, and nothing says that the answer was
+    passed over. Run. The driver's document quotes them right. A session that writes its own, as the release's
+    does, has to give each `HIT` line as printed, alone on its line.
+  - **4. New: a quoted value with a backslash in it is missed**, `"…\/…"`, `"…\u002B…"` and `"…\n"`, which the old
+    scan found. Run. In 60,000 random literals it is the one kind lost.
+  - **5. Forms missed, as before:** `curl -u name:<value>`, YAML's `password: |` with the value below, an XML
+    element, `SecretStr("…")`, a Dockerfile's `ENV NAME <value>`. Run. The slice review is what is left there.
+  - **6. Rare ones**, run: two private keys on one line share an id; a value that the operator quotes in the note
+    is printed; `Stop the slice` or a deferral with the note `accept` accepts; over some 36 hits, `Accept it` takes
+    several stops, each clearing what its document shows.
+
+  **Advisory, the follow:**
+
+  - **7. New: a docs push that skipped its work gets another push's end**, where that one's build runs when the
+    follow looks: a wait for it, and a 2 where its roll fails. The old one gave 0 at once. Rare: the lease keeps
+    other slices away. Run.
+  - **8. New: a red build loses its list where `AaC/PilotApp` cannot be read**: exit 3 and not 1, since that job
+    is asked first. Rare. Run.
+  - **9. Its own end after 2 h 45 min is a 3, which the driver runs again**: 5.5 hours of the lease for a hang. The
+    comment in `.aiworkflowrc` gives that as the reason to have no `timeout`. Rare. Run.
+  - **10. One bad answer as the tracker starts ends it with 3**, and the last line says that no build tells how the
+    push ended, though one still runs. The driver's second run cures it. Nothing cures a build in Jenkins whose
+    commit `origin` no longer has: each follow is a 3 until that build is gone. Contrived. Run.
+
+  **Advisory, the push and the record:**
+
+  - **11. New: an eviction while the build runs is told as the push's roll**, exit 0 after seconds, and the real roll
+    goes unwatched. Rare. Run.
+  - **12. "A roll that has started is always watched to its end" is not so**: one that begins just before the time
+    is cut ends in 12, and the old check gave 0. Rare. Run.
+  - **13. The comparison calls every image that `prd` pins the operator's promotion**, though it cannot know who
+    moved `prd` (*The calls*, below).
+  - **14. After a sync that failed halfway, whether a push rolls is judged from the last sync that succeeded.** A
+    mend then waits 15 minutes for no roll, or a roll goes unwatched. Rare, as before. Read.
+
+  **Advisory, the docs:**
+
+  - **15. *After a rollout that failed* does not fit a slice of the chart alone**: the old pod runs the same images
+    and is ready, so every step is made against the old chart, and a criterion reads `fail`. Rare. Read.
+  - **16. Where the session delivers:** its own hit ends the run with 3 and no document, and the resume's scan is
+    the one to answer; the scan as printed ends with 2 where the slice has no `asks/`; `../PilotApp/scripts/…` is no
+    path from `/work/scratch/Architecture`; and a plan that forgets `by hand` has Architecture's build watched by
+    nobody. Rare. Run.
+  - **17. `history-only.py` over the range of a phase that merged `origin`**, which starts at a tree, reads the
+    whole history: no output in 110 s. It also prints a Secret's data, which the diff files withhold. Rare. Run.
+  - **18. Nobody reads what the wrap-up, a fixer and the doc phase commit for an excerpt.** The page says so, and
+    only the doc-writer is told it of its own commits. Read.
+  - **19. KubeCoderConfig has no entry**, so a slice with a phase there goes out by hand, PilotApp's roll and all.
+    An entry like AIWorkflow's would do: every environment of the project has the clone. One slice of 82. Read.
+  - **20. Imprecise places.** In `slice-delivery.md`: the `<N>` of `delivery_gate_r<N>.log` counts gates and not
+    rounds; "the last is the one that counts" is not so for a push; the plan-preparer is not handed
+    `change-discipline.md`; a dirty tree leaves `origin` to the session too; the lease is let go at every stop.
+    And `selected-tests.ts:3`, `playwright.config.ts:24` and `docs/ui.md:869` give the selection to a phase's gate
+    alone. Read.
+
+  **Advisory, the tests:**
+
+  - **21. More rules can be broken unseen than "two of some 400".** Of 301 broken one at a time, 82 turned no test
+    red: 50 of 138 in the scan, 14 of 92 in the follow, 18 of 71 in the push and the record. Those with the most to
+    lose, the first two run again by the review:
+    - **the follow taking any build with a description for one that skipped its work**: each real green build has
+      one, so each would be 0 with no roll looked at. The old test had that case;
+    - **`api_key` no longer found**, the numbers that say what a generated value is, and the word boundary back
+      before GitLab's, AWS's and npm's patterns;
+    - the 75 minutes of a build that is not followed cut to 15, the columns of the pods' listing, and what the
+      tracker is asked;
+    - a connection that drops, in place of a 503; and the gap's two minutes with the check's other limits.
+
+  **What it left as it was:**
+
+  - *Advisory 5, the 3 of a build that ended before its checkout*: the exit can stay for good, since nothing ties
+    such a build to a push. The way out on the page cannot (blocking 2).
+  - *Advisory 6, the 1 of a red model alone*: for good. The last line says that the stage runs the slice, and a fix
+    of the model goes out as docs, whose build skips its work.
+  - *Advisory 8, a later commit that takes the slice out*: for good. It takes a revert by hand while the run is
+    stopped, and Acceptance then finds the criteria failing.
+  - *Advisory 10, a script Python cannot read*: for good, as long as the gate's Python and the environment's are
+    one version, today 3.13.7 both. The gate runs each script to its exit.
+  - *Advisory 15, another push's roll told as this one's*: for good. The follow names the commit that the stage
+    runs.
+
+  **The calls:**
+
+  - *How a hit is cleared.* **No commit of a code repo and no edit of its tree can clear one**, but for W4's
+    blocking 13. An answer in the slice's `asks/` can be written by anything that writes there, and that is each
+    session of the run: a file Pilot never saw, with the `HIT` lines, `answer: Accept it` and any `by` but `agent`,
+    `run-slice` too, gives 0 (run). If it is there before the first scan, there is no stop at all. No role is told
+    to write one, and the skill forbids it, so it takes a forgery and no accident, and such a session could push by
+    itself. So C6 holds against a slice's work and not against a session that sets out to pass it. To close it for
+    good, the answer is asked of Pilot's record. W4's advisory 30 has it show to the operator.
+  - *Pilot* can record an answer in the operator's name, `via: chat`, and the scan takes it. Its rules allow that
+    on the operator's word in the chat alone.
+  - *What an answer lets through* is what was looked at: that value in that file, for that slice, in each commit
+    that has it. The exceptions are blocking 1 and two keys on one line.
+  - *A change of the scan is a hit*: right, and cheap. The release is played below.
+  - *A promotion is no finding*: right, since production was promoted 26 times in 14 days. What `--compare` no
+    longer sees, each a 1 before and a 0 now: a promotion or a rollback whoever made it, a session of the slice's
+    among them; a change of the chart or of a setting on `prd` that keeps the images; a pod started anew; an init
+    container's image alone. It still sees images that nobody pinned, and no pod. Step 8 no longer tells the
+    first either, since most promotions run under the account that sessions use. The driver never pushes `prd`, so
+    it takes a session that breaks a rule. The commit of `prd` in the record would show it, with who made it.
+
+  **What holds.**
+
+  - A whole delivery with PilotApp's own table and scripts, the outside a stub, for each repo, for one by `others`
+    and by hand, and over a hold and its `Accept it`. Both gaps that W5 named are closed, and the page, the dispatch
+    and the verdict check agree there.
+  - The follow gave the true exit in 95,806 small worlds and on all 50 builds that Jenkins holds, each as it stood
+    at its own end. `d38a8da1` is 0 in 3 s.
+  - The scan lost no line in 1,060 random diffs and 245 merges, and has nine false hits over the four histories,
+    which the old one had too or hid by `ACCEPTED`. 150 commits take 15 s.
+  - A push goes out to every state of the stage that was tried, and each script ends inside the driver's cap,
+    2 h 43 min at the worst.
+  - No comment, page or message states the old lock rule.
+
+  **For the release.**
+
+  - **The answer for the scan's own change can be given before the day**, and the release then goes in one go. Played
+    on the branch as it stands: `scripts/scan-credentials.py origin/main..main`, the branch merged, gives six hits
+    and nothing else, the scan and its line in `.aiworkflowrc`, each in `ef36cfae`, `cf2b7f96` and `40d3ff76`. One
+    `Accept it` over the six lets it go, by `--answers <document>`.
+  - **It is asked once the scan stands still**, so behind the fix of blocking 1, which adds a hit. The document has
+    the `HIT` lines as printed, each alone on its line, above a decision with the option `Accept it`, and tells the
+    operator to answer with no note (advisory 1). Pilot writes the answer back into the environment that
+    registered it, so that session commits the document to PilotAppSpecs, for the release's to name.
+  - **It lapses** by any further change of `scripts/scan-credentials.py`, a comment too, or of a line of
+    `.aiworkflowrc` that names the scan, for that change alone. A commit of anything else, `main` moving on, a
+    merge, a rebase or a squash leaves it. The scan is run in `/work/PilotApp`: from a folder of another name it
+    reports no change of its own.
+  - **A full run of PilotApp's suites before it is not called for.** Beside the scripts, their tests and the docs,
+    the branch changes comments alone and `.aiworkflowrc`, and `main` is still `7268fbdf`, green in #346. Run here on
+    `40d3ff76`: `tests/scripts`, 471 passed; the lock's and the selection's, 61; lint of the root, the backend and
+    the frontend, clean. The fixes of the two blocking findings need `tests/scripts` again and no more. The release's
+    build runs both suites whole.
+  - AIWorkflow's own push is public too, and the table is not in force for it. Its 27 commits up to `333868e` have no
+    hit.
+
+  **The ride of a build is still owed.** None of `main` started between 03:50 and 05:34 on 2026-12-24, and no slice
+  has moved since 02:04. `live/ride-a-build.sh` still waits in `.pilot-xfer/tail-redesign/t9/p1-review/`.
 - [ ] **E1. The rehearsal's setup.** The branch's plugin installed in the dev cluster's shared
   home, by a `ref` on the marketplace as the 2026-10 redesign did it; Pebble's contract and its
   stub commands; a pilot-dev project for the rehearsal.
