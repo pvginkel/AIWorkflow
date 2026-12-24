@@ -1,6 +1,6 @@
 # AIWorkflow ships no Python package — this file exists only to configure the
 # tools that gate the `dev` plugin's scripts. There is deliberately no
-# `[project]` table: `uv run --with pytest` supplies the one dependency, and the
+# `[project]` table: `uv run --with` supplies pytest and pytest-xdist, and the
 # plugin's scripts and suites are stdlib-only by design (they run inside a
 # KubeCoder pod's toolchain sidecar, not out of a venv this repo owns).
 
@@ -10,6 +10,9 @@
 # package.
 addopts = "--import-mode=importlib --tb=short"
 testpaths = ["plugins/dev/tools"]
+# An xdist worker has a thread that talks to the main process, so Python warns
+# at each fork of the detach tests. The child never uses that thread.
+filterwarnings = ["ignore:This process .* is multi-threaded:DeprecationWarning"]
 
 [tool.ruff]
 target-version = "py313"

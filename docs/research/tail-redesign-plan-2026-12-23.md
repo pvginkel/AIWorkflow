@@ -43,7 +43,8 @@ A work item of the project builds one item of §8, and its session works to thes
   reached through a one-line method on `RunLoop`, which a test's fake can override. Code that
   changes in place stays in place: the driver is not split in this project (§9, C1).
 - **Green before the commit:** `kc project test` and `kc project lint`, run from this repo's
-  root. Never a `pytest -n` of the session's own: the `python` tool container has 1 GiB. In
+  root. The suites run on four workers there, in about 560 MiB; a session adds no `pytest -n` of
+  its own beside them, since the `python` tool container can have as little as 1 GiB. In
   PilotApp: the checks that repo's `CLAUDE.md` names for what the item touched.
 - **Versions.** No item bumps `plugin.json` or writes a changelog entry. Each item appends what it
   changed to the list under § 8, *For the changelog*, and item G writes the release's one entry

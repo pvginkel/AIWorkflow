@@ -27,17 +27,22 @@ as part of the Claude plugin.
 ## Commands
 
 ```bash
-kc project test        # cexec python uv run --with pytest pytest   (the plugin's suites)
+# the plugin's suites, on four workers
+kc project test        # cexec python uv run --with pytest --with pytest-xdist pytest -n 4
 kc project lint        # cexec python uv run --with ruff ruff check .
 ```
 
+- **The suites run on four processes at once,** a file's tests spread over them in no fixed
+  order. A test writes only in a temporary directory of its own and rests on no other test
+  having run.
 - **One suite / one test:**
   `cexec python uv run --with pytest pytest plugins/dev/tools/test_run_loop.py -k <name>`
 - **No toolchain, no pytest:** every suite also runs standalone —
   `python3 plugins/dev/tools/test_run_loop.py` (a stdlib `__main__` runner prints ok/FAIL per test).
 - **No `build:` or `setup:` target, deliberately.** The plugin's scripts are **stdlib-only** so they
-  run inside a KubeCoder pod's toolchain sidecar; pytest and ruff come from `uv run --with`, and
-  `pyproject.toml` has no `[project]` table because this repo owns no venv and ships no package.
+  run inside a KubeCoder pod's toolchain sidecar; pytest, pytest-xdist and ruff come from
+  `uv run --with`, and `pyproject.toml` has no `[project]` table because this repo owns no venv
+  and ships no package.
 - **Research tools:** the readout scripts and the corpus fetchers under `docs/research/tools/`
   are catalogued in its `README.md`; read it before research work, not otherwise.
 - **Reading a run:** a slice's record is its folder in the project's spec repo
