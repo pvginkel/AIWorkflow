@@ -1027,7 +1027,7 @@ def load_report(slice_dir):
                    if (slice_dir / name).exists())
 
 
-class patched:
+class patched(contextlib.ContextDecorator):
     """Swap module attributes for the duration of a `with` block — the tests
     run under pytest and standalone, so no fixtures."""
 
@@ -1046,6 +1046,11 @@ class patched:
         for name, value in self.saved.items():
             setattr(self.module, name, value)
         return False
+
+
+# For a test that says a step took `0s`: on a busy node a faked one can take
+# a second.
+still_clock = patched(time, monotonic=lambda: 0.0)
 
 
 class promoted_home(patched):
@@ -2165,6 +2170,7 @@ ROOT_LINT_ARGV = ["kc", "project", "lint", "--project", "root"]
 BARE_LINT_ARGV = ["kc", "project", "lint"]
 
 
+@still_clock
 def test_a_root_gate_that_ran_nothing_runs_every_components_own():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo, r, code = root_gate_run(
@@ -2793,6 +2799,7 @@ def test_a_root_target_gates_the_components_its_diff_touches():
             root_entry(lint=BARE_LINT_ARGV, lint_outcome="nothing_ran")]
 
 
+@still_clock
 def test_a_root_with_no_tests_gates_every_component_touched_or_not():
     script = [V["exec_done"], V["review_signoff"], *TAIL]
     tests = [component_argv(c) for c in ("frontend", "backend", "worker")]
@@ -3354,6 +3361,7 @@ def linting(*rcs):
     return lambda loop: setattr(loop, "lint_rcs", list(rcs))
 
 
+@still_clock
 def test_the_gate_lints_every_project_it_tests():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo, r, code = touched_gate_run(
@@ -3425,6 +3433,7 @@ def test_a_red_lint_is_a_red_gate_and_its_fix_round_names_it():
                 in writers[1].replace("\n", " "))
 
 
+@still_clock
 def test_a_lint_that_ran_nothing_is_skipped_and_a_clean_one_proves_no_tests():
     # frontend has no lint to run: not red, not named, not uncovered
     with tempfile.TemporaryDirectory() as tmp:
@@ -6427,6 +6436,21 @@ def test_a_sweep_row_that_is_no_test_gone_red_is_not_on_record():
              "gates": [], "rerun": None}]
 
 
+def test_each_component_of_a_root_with_no_tests_runs_over_the_selection():
+    """They are its gate, and whole they are what the selection is there to
+    save (AIWF-358)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, r, code = selecting_run(
+            tmp, [V["exec_done"], V["review_signoff"], *TAIL],
+            touched=["frontend/a.ts"], target="root",
+            components=split_components,
+            suites={("root", "gate"): [(3, None)]})
+        assert code == 0 and not r.script
+        assert [s for s in r.selections if s[1] == "gate"] == [
+            (c, "gate", (["frontend/a.ts"], []))
+            for c in ("root", "frontend", "backend", "worker")]
+
+
 # -- a red suite of the full test run: the test-fixer first (AIWF-318) --------
 #
 # With the full suites run once, at the sweep, that is where a test the
@@ -8294,6 +8318,7 @@ def test_a_red_suite_of_the_sweep_runs_its_failing_tests_alone():
         assert run_loop.red_run.placed_by_driver(row) == "in_slice"
 
 
+@still_clock
 def test_a_red_no_test_shows_alone_has_the_whole_suites_re_run():
     """None of the listed tests red again: the whole suite runs again, listing
     its reds, and its outcome is the row's, flaky, reproduced or none. What
@@ -8412,6 +8437,7 @@ def test_a_red_of_the_whole_suite_alone_goes_to_the_test_fixer_first():
             in prompt
 
 
+@still_clock
 def test_a_list_the_sweep_cannot_run_alone_takes_the_whole_re_run():
     """No list, an empty one, one over the cap, and a run of the list that
     measured nothing, a container's kill and a missing tool among them: the
@@ -9294,8 +9320,16 @@ def test_a_run_action_stop_is_a_notable_event_in_its_own_words():
 def test_a_resume_that_dispatches_nothing_reports_the_stop_at_completion():
     """A test round whose verdict was written as the run died, with nothing
     left to run behind it: the resume takes the verdict and completes without
-    a single dispatch, and the stop is still entered — once the run is over."""
-    with tempfile.TemporaryDirectory() as tmp:
+    a session. It enters the stop as it takes it, and where that entry could
+    not be written, once more when the run is over."""
+    refused = iter([close_out.ReportError("the store is locked")])
+
+    def busy(*args, **kw):
+        for error in refused:
+            raise error
+        return close_out.append_entry(*args, **kw)
+    with tempfile.TemporaryDirectory() as tmp, patched(
+            run_loop, append_entry=busy):
         slice_dir, repo = make_slice(
             tmp, phases=[("1", "First", PROJECT, True)],
             config=rc(doc=False))
@@ -13713,6 +13747,27 @@ def test_a_sweep_over_a_docstring_runs_the_suite_that_holds_it_alone():
             "root", "frontend", "backend", "worker"]
 
 
+def test_a_file_of_a_root_with_no_tests_has_every_suite_run_at_the_tail():
+    """root took it, had nothing to run, and no other green fell: a fix in a
+    file that both suites read went out tested by nobody (review of W4's
+    fixes). What a suite cannot read, a page say, still costs none."""
+    for declares in (True, False):
+        with tempfile.TemporaryDirectory() as tmp, plain_git():
+            r, repo = tail_repo(tmp)
+            [green] = [g for g in r.state["gate_greens"]
+                       if (g["component"], g["verb"]) == ("root", "test")]
+            green["outcome"] = "green" if declares else "nothing_ran"
+            ds = {"gate_runs": 0}
+            edit(repo, "docs/page.md", "page, edited\n")
+            _, calls = tail_gate(r, ds)
+            assert calls == ["root lint", "root build"]
+            edit(repo, "lib.py", "LIMIT = 6\n")
+            _, calls = tail_gate(r, ds)
+            assert calls == ["root lint", "root build"] + [
+                f"{c} test" for c in (("root",) if declares else (
+                    "root", "frontend", "backend", "worker"))]
+
+
 def test_a_tail_gate_runs_only_the_components_changed_since_their_green():
     with tempfile.TemporaryDirectory() as tmp, plain_git():
         r, repo = tail_repo(tmp)
@@ -14605,6 +14660,7 @@ def test_a_doc_gate_stopped_by_a_timeout_keeps_its_selected_greens():
         assert doc_gate(r, ds) == (True, ["backend test"])
 
 
+@still_clock
 def test_the_fixes_passes_gate_selects():
     if shutil.which("git") is None:
         return
@@ -20412,8 +20468,8 @@ def test_a_red_the_full_run_made_again_does_not_have_was_a_flake():
                           for verb in run_loop.SWEEP_VERBS]
             assert r.sweep_calls == everywhere + [
                 call for call in everywhere if beside or call[0] == str(repo)]
-            assert state["gate_sweep"].get("since") == (
-                None if beside else {str(sib.resolve()): 1})
+            assert state["gate_sweep"]["since"] == (
+                {} if beside else {str(sib.resolve()): 1})
             assert state["gate_sweep"]["commits"] == {
                 str(root): sh(root, "rev-parse", "main")
                 for root in (repo, sib)}
@@ -28845,15 +28901,22 @@ def test_the_slice_lock_note_names_the_environment_the_driver_runs_in():
 
 
 def test_the_heartbeat_rewrites_the_note_while_the_lock_is_held():
-    count = itertools.count()
+    count, first_read = itertools.count(), threading.Event()
+
+    def stamp():
+        n = next(count)
+        if n:   # no beat before the note the lock was taken with is read
+            first_read.wait(30)
+        return f"beat-{n:04d}"
+
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "run.lock"
         lock = run_loop.SliceLock(path, heartbeat_s=0.01)
-        with patched(run_loop,
-                     _heartbeat_stamp=lambda: f"beat-{next(count):04d}"):
+        with patched(run_loop, _heartbeat_stamp=stamp):
             assert lock.acquire() is None
             try:
                 first = run_loop.note_fields(path.read_text())
+                first_read.set()
                 assert first["heartbeat"] == "beat-0000"
                 deadline = time.monotonic() + 5
                 while True:
@@ -30638,6 +30701,27 @@ def test_detach_relays_a_crash_and_a_death_before_the_start():
         assert (pid, code) == (None, 1) and "ValueError: boom" in text
         pid, code, text = run_loop.detach(die, log)
         assert (pid, code) == (None, 1) and "died before it started" in text
+
+
+def test_detach_refuses_beside_another_thread_of_its_process():
+    """The one word on it: pyproject.toml's filter hides Python's own warning
+    at such a fork. An xdist worker's thread is not counted, or every test
+    here that detaches would be refused."""
+    with tempfile.TemporaryDirectory() as tmp:
+        log = Path(tmp) / "log.txt"
+        lock = run_loop.SliceLock(Path(tmp) / "run.lock")
+        assert lock.acquire() is None    # its heartbeat is the driver's thread
+        try:
+            assert run_loop.detach(lambda started: started(), log) == (
+                None, 1, "Error: cannot detach the driver: another thread "
+                "runs in this process ('heartbeat run.lock'), and a lock it "
+                "holds at the fork would stay held in the driver for good. "
+                "Detach before that thread starts.\n")
+        finally:
+            lock.release()
+        assert not log.exists()
+        pid, code, text = run_loop.detach(lambda started: started(), log)
+        assert pid and (code, text) == (0, "")
 
 
 def test_detach_returns_the_started_drivers_pid_and_leaves_it_running():

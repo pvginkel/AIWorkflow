@@ -450,11 +450,13 @@ invariants).
   slice goes on — past its cycle's cap on the operator's `proceed` ruling, or unfunded beside the
   ones it funded — and every stop of the run (entered by the
   resume that follows it) each become an event, as does each `## Driver rulings` bullet, once, the
-  first time it takes effect ([run-loop.md](run-loop.md)), a rollout of the slice's that failed, on
-  which the test phase notes what it found, and a scratch clone the driver left for a
-  `github:` Target. One more event has labels the driver fixes, which bring it to the operator as a
+  first time it takes effect ([run-loop.md](run-loop.md)), and a scratch clone the driver left for a
+  `github:` Target. Two more events have labels the driver fixes, which bring them to the operator as a
   risk: work found in a repo that the run could not tell for its own and put aside
-  ([runner-state.md](runner-state.md) § Resume and crash recovery). Three are defects, each a suite's, with labels the driver fixes and a `card:`
+  ([runner-state.md](runner-state.md) § Resume and crash recovery), and a hit of a check before a push
+  that an answer let out. A rollout of the slice's that failed is an action, whose text the test phase
+  brings up to what it found, and which the driver strikes once the rollout came through; in the fixes
+  pass, which asks about it at once, an event. Three are defects, each a suite's, with labels the driver fixes and a `card:`
   proposal: a red of the full test run the driver noted, older than the slice or placed nowhere, a
   red the wrap-up's gate met that is neither its commits' nor another phase's
   ([run-loop.md](run-loop.md) § After the last phase), and a phase gate's red older than the
@@ -573,7 +575,9 @@ the CLI enforces). Four rules are the store's own:
   note holds), not answered by another. Everything about B1 is under B1, in the record; what the
   operator reads in B1's section is the wrap-up's to bring up to date (`restate`).
 - **In doubt, add it.** Nobody pre-dedups: every agent runs `list` before it writes, and the
-  operator merges what is left by reading.
+  operator merges what is left by reading. The one thing left out on purpose is mechanical residue that a
+  test round meets behind the driver's delivery, but where its words would mislead whoever reads them
+  ([run-loop.md](run-loop.md) § After the last phase, *The generation bar*).
 
 ## The continuation
 

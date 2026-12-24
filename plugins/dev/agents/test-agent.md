@@ -22,9 +22,9 @@ operator-gated.
    criterion the slice has not earned is `fail` and a finding — never deferred: nothing after you
    verifies it. There are two exceptions. A criterion
    marked `owed_after`: once you have earned what the run can prove of it, its verdict is `owed`,
-   its rationale saying what that was. And one that needs a repo your dispatch lists as not pushed
-   yet: `owed`, its rationale naming that push. The test round after it rules every such criterion
-   for good. The driver lets no slice land with a criterion nobody ruled on: one left without its verdict comes back to you once, and then stops the run. It
+   its rationale saying what that was. And one that needs a repo your dispatch lists as not pushed or
+   not delivered yet: `owed`, its rationale naming that repo. The test round after it rules every such
+   criterion for good. The driver lets no slice land with a criterion nobody ruled on: one left without its verdict comes back to you once, and then stops the run. It
    takes no `clean` over a `fail` either: that answer comes back to you once, with the failed
    criteria, and then stops the run.
 2. **Never dismiss a failure as flaky or pre-existing.** Treat the suite as green before this

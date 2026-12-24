@@ -309,7 +309,9 @@ for the sibling repo at its `path`, which has no table of its own:
   the operator's answer**: the stop's document offers `Accept it`, quotes the end of the output, and
   stands answered in the slice folder's `asks/`, three folders up from `DEV_DELIVERY_DIR`
   (`<slice>/delivery/r<N>/<name>`). A check that can be wrong reads it there, and takes nothing the
-  slice commits as an answer.
+  slice commits as an answer. Each hit that an answer lets out it prints on a line of its own that
+  begins `ACCEPTED`, with where the hit is and which answer it went by, and never what it is: the driver
+  enters those lines in the close-out report, by which the operator sees an answer that is not theirs.
   Where the test phase's session delivers, the checks run before it starts: what it rebases or commits
   after that, its procedure doc has it check itself.
 - **`push`**: a wrapper that makes the push itself, for a project that measures something across it.
@@ -348,8 +350,7 @@ session pushes and waits, by its procedure doc, and the `before` checks still ru
 has migrations declares `[migrations]` with it. The spec repo has no entry: the driver pushes it after
 each session.
 
-Each command runs through `sh -c` from the root of the repo that is pushed, with these variables, and
-the driver ends it with every process it started:
+Each command runs through `sh -c` from the root of the repo that is pushed, with these variables:
 
 | Variable | What it holds |
 |---|---|
@@ -362,8 +363,25 @@ the driver ends it with every process it started:
 | `DEV_FAILED_TESTS` | `follow` alone: the file for a red build's failing tests, one a line, by the names the project's test commands take in `DEV_RERUN_TESTS` ([§ 1](#the-tests-that-failed-optional)), every component's in the one file. Without it the red build goes to the test-fixer with the build's output |
 
 What a command prints is `<slice>/delivery/r<N>/<Repo>_<what>.log`. One still running after three
-hours is ended, and the run stops: a `before` holds the push, and a `push` or a `follow` that hung is not
-started again. That is for a command that hangs, so the project's command keeps the build's own deadline.
+hours is ended. A `before` then holds the push, as at any exit but 0. A `push` whose commit is on
+`origin` by then has the run go on to the `follow`. A `push` that did not get it there, or a `follow`,
+stops the run, and only the resume starts it again. The cap is for a command that hangs, so the project's
+command keeps the build's own deadline.
+
+**Whatever a command started is ended with it**, when it exits and when the driver stops waiting for it:
+SIGTERM to each process, and SIGKILL to what is left ten seconds later. One that the driver cannot end is
+named at the end of the command's log. So a command:
+
+- **waits for what it put in the background** before it exits. The `tee` of `exec > >(tee …)` is ended
+  with the last lines not written. The shell waits for a pipeline by itself, whose exit wants
+  `set -o pipefail`;
+- **exits in its `trap`**, as in `trap 'rm -f "$tmp"; exit 1' INT TERM`. After a trap that returns, the
+  shell goes on to its next line, which may be the push;
+- **leaves no slow clean-up to a `trap`**: what the trap starts is ended as well, in a fraction of a
+  second. What has to be put back is for the start of the command's next run;
+- **gives what it starts on another machine a deadline there**, by ssh or `kubectl exec`. The driver
+  reaches the processes of its own pod alone, those behind `cexec` among them.
+
 The table is read once, as the driver starts, unlike `push.enabled`: a phase that changes a `push` or a
 `follow` changes it for the next start. A `before` or an `others` that a slice takes out or changes still
 runs as it was before each push of that slice's, beside what the table says now

@@ -23,6 +23,7 @@ import os
 import select
 import signal
 import subprocess
+import threading
 import time
 from collections import defaultdict
 from collections.abc import Callable
@@ -59,29 +60,64 @@ def run(cmd: str, cwd: Path, env: dict[str, str], log_path: Path, cap: float,
     output into `log_path`: its exit code, None where it outlived `cap`
     seconds. `look` is called every `poll` seconds of the wait, and what it
     raises ends the wait. However the wait ends, everything the command
-    started is ended before this returns or raises."""
-    folder = env.get(DIR_ENV)
+    started is ended before this returns or raises, and what could not be is
+    named at the end of its log."""
+    folder, proc = env.get(DIR_ENV), None
 
     def started(p: Process) -> bool:
         return p.session == proc.pid or (bool(folder) and p.value == folder)
 
     with open(log_path, "wb") as log_file:
-        proc = subprocess.Popen(
-            ["sh", "-c", cmd], cwd=cwd, env={**os.environ, **env},
-            stdin=subprocess.DEVNULL, stdout=log_file,
-            stderr=subprocess.STDOUT, start_new_session=True)
-    try:
-        exited = _wait(proc.pid, cap, poll, look)
-    finally:
-        _end(DIR_ENV, started)
-        proc.poll()
+        try:
+            with _interrupt_held():
+                proc = subprocess.Popen(
+                    ["sh", "-c", cmd], cwd=cwd, env={**os.environ, **env},
+                    stdin=subprocess.DEVNULL, stdout=log_file,
+                    stderr=subprocess.STDOUT, start_new_session=True)
+            exited = _wait(proc.pid, cap, poll, look)
+        finally:
+            if proc is not None:
+                _, stuck = _end(DIR_ENV, started)
+                proc.poll()
+                for pid in stuck:
+                    _say(log_file.fileno(), f"could not end pid {pid}, which "
+                         "this command started: it may still run")
     return proc.returncode if exited else None
 
 
-def end_left(mark: str, under: Path) -> list[int]:
+def _say(log: int, line: str) -> None:
+    """A line of the driver's own in a command's log, by the file descriptor
+    the command was given: what still writes there goes on behind it."""
+    with contextlib.suppress(OSError):
+        os.write(log, f"\n[driver] {line}\n".encode())
+
+
+@contextlib.contextmanager
+def _interrupt_held():
+    """A SIGINT that comes in here is raised as this ends, and not in the
+    middle: in `Popen` the command can run already with its pid not returned.
+    Python raises one in the main thread alone, so no other has to hold it,
+    nor may it set a handler. One that is ignored stays so, for the command
+    as well."""
+    was, came = signal.getsignal(signal.SIGINT), []
+    if (threading.current_thread() is not threading.main_thread()
+            or not callable(was)):
+        yield
+        return
+    signal.signal(signal.SIGINT, lambda *args: came.append(args))
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, was)
+        if came:
+            was(*came[0])
+
+
+def end_left(mark: str, under: Path) -> tuple[list[int], list[int]]:
     """Ends every process whose environment names a path at or under `under`
     in `mark`, and what descends from one: the commands of a driver that was
-    killed before it could end them. Returns the pids it ended."""
+    killed before it could end them. Returns the pids it ended, and those that
+    nothing ended."""
     root = os.path.realpath(under)
 
     def left(p: Process) -> bool:
@@ -114,11 +150,12 @@ def _wait(pid: int, cap: float, poll: float,
 
 # -- the ending ----------------------------------------------------------------
 
-def _end(name: str, started: Callable[[Process], bool]) -> list[int]:
+def _end(name: str, started: Callable[[Process], bool]
+         ) -> tuple[list[int], list[int]]:
     """Ends each process `started` holds for, read with the value of the
     variable `name`, and what descends from it: asked to, then made to after
     GRACE_S, or at once where the grace is interrupted, by a second Ctrl-C.
-    The pids that are gone."""
+    The pids that are gone, and those that nothing ended."""
     held: dict[int, int] = {}
 
     def left() -> list[Process]:
@@ -136,8 +173,9 @@ def _end(name: str, started: Callable[[Process], bool]) -> list[int]:
     try:
         over = not _signal(left, signal.SIGTERM, GRACE_S)
     finally:
-        stuck = [] if over else _signal(left, signal.SIGKILL, KILL_S)
-    return [pid for pid in held if pid not in {p.pid for p in stuck}]
+        found = [] if over else _signal(left, signal.SIGKILL, KILL_S)
+    stuck = [p.pid for p in found]
+    return [pid for pid in held if pid not in stuck], stuck
 
 
 def _signal(left: Callable[[], list[Process]], sig: signal.Signals,

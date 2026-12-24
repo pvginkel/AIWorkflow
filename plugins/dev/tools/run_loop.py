@@ -1523,6 +1523,17 @@ def verdict_gaps(path: Path, to_come: bool = False) -> list[str]:
     return gaps
 
 
+def owed_verdicts(path: Path) -> dict[str, str]:
+    """The criteria the verification.json at `path` rules `owed`, each with its
+    rationale on one line."""
+    data = _read_json(path)
+    items = data.get("items") if isinstance(data, dict) else None
+    return {str(item["id"]): " ".join(str(item.get("rationale") or "").split())
+            for item in (items if isinstance(items, list) else [])
+            if isinstance(item, dict) and item.get("verdict") == "owed"
+            and item.get("id")}
+
+
 def failed_criteria(path: Path) -> list[tuple[str, str]]:
     """The criteria the verification.json at `path` rules `fail`, in order:
     each its id and its rationale on one line."""
@@ -5866,6 +5877,15 @@ def _test_counts(log_path: Path, start: int = 0, end: int | None = None,
         return [{"repo": repo, **c} for c in counts] or None
     except Exception:
         return None
+
+
+def tests_skipped(log_path: Path) -> int:
+    """The tests a `kc project test`'s output counts as skipped, by its
+    runners' own summaries: a count of tests has them in it (`_test_counts`).
+    A summary of files is none of tests."""
+    return sum(int(n) for line in (_log_from(log_path, 0) or "").splitlines()
+               if "Test Files" not in line
+               for n in re.findall(r"\b(\d+) skipped\b", line))
 
 
 def tests_named(log_path: Path, start: int = 0) -> set[str]:
@@ -10229,25 +10249,38 @@ class RunLoop:
         """Whether none of `component`'s files changed between the trees
         `old` and `new` of `repo` — for a `test`, none but for text
         (`changed_files`), which it takes a green across in any
-        component."""
+        component. Under a `root` that declares no tests, a file that is
+        root's alone is every component's for a `test`, as a phase gate there
+        has every component's for its own: nothing else would test it."""
         try:
             files = [name for name, kind
                      in every_changed_file(Path(repo), old, new)
                      if verb != "test" or kind != "text"]
         except ValueError:
             return False
-        return self._not_in(component, repo, files, old, new, work_root)
+        return self._not_in(component, repo, files, old, new, work_root,
+                            roots=verb == "test"
+                            and self._root_ran_no_test(repo))
+
+    def _root_ran_no_test(self, repo: str) -> bool:
+        """Whether `kc project test --project root` of `repo` found nothing to
+        run when it last came to an end in this run, which is how a gate knows
+        a root that declares no tests."""
+        last = next(iter(self._green_rows(repo, ROOT_COMPONENT, "test")), {})
+        return last.get("outcome") == "nothing_ran"
 
     def _not_in(self, component: str, repo: str, files: Sequence[str],
-                old: str, new: str, work_root: Path | None = None) -> bool:
+                old: str, new: str, work_root: Path | None = None,
+                roots: bool = False) -> bool:
         """Whether none of `files`, among those that differ between the trees
         `old` and `new` of `repo`, is `component`'s, as the phase gate maps
         a diff (`touched_components`, `[[component_paths]]` included). False
         wherever the driver cannot tell whose a file is, so that a gate runs
         what it cannot attribute: the repo's manifest, which holds every
         component's commands; a file no component takes; a component whose
-        directory is not in the repo; a list kc cannot give. `work_root` is
-        where the tree `new` is, when that is not the repo's own checkout."""
+        directory is not in the repo; a list kc cannot give. Given `roots`,
+        what is `root`'s is `component`'s too. `work_root` is where the tree
+        `new` is, when that is not the repo's own checkout."""
         work = Path(work_root or repo)
         if not files:
             return True
@@ -10265,7 +10298,8 @@ class RunLoop:
             components, work, "\n".join(files), "",
             owned=self._component_paths_owned("[gate]", work, components,
                                               old, new))
-        return not uncovered and component not in touched
+        return not uncovered and component not in touched and not (
+            roots and ROOT_COMPONENT in touched)
 
     def _earlier_green(self, root: Path, argv: list[str], tree: str | None,
                        work_root: Path | None = None,
@@ -10953,6 +10987,7 @@ class RunLoop:
                 ps["landed"] = landing
             ps.update(status="merged", stage=None)
             self._save_state()
+            delivery.note(self)
         self._clear_merged_branch(phase_id, ps, root, base, branch)
         self.log(f"[P{phase_id}] already merged into {base} "
                  f"({recorded[0][:12]}) — stamping")
@@ -11238,6 +11273,7 @@ class RunLoop:
             ps.pop("rebase_requested", None)
             ps.update(status="merged", stage=None, landed=ps.pop("landing"))
             self._save_state()
+            delivery.note(self)
             merged_at = _now_iso()
             self._progress(lambda steps: pilot_progress.finish_phase(
                 steps, phase_id, merged_at))
@@ -11254,6 +11290,8 @@ class RunLoop:
         phase's diff (`_reconcile_branch`)."""
         ps["landing"] = {"root": str(root), "base": base, "head": head,
                          **({"origin": origin} if origin else {})}
+        if origin:
+            self._note_origin(root)
         self._save_state()
 
     def _drop_fixer_reattach(self, phase_id: str) -> None:
@@ -14088,7 +14126,7 @@ class RunLoop:
             again = {red["repo"] for red in reds} | set(
                 self._moved_since_sweep(
                     self._sweep_heads(self._sweep_targets())))
-        elif sweep.get("since"):
+        elif "since" in sweep:
             again = {repo for repo in sweep["commits"]
                      if str(Path(repo).resolve()) not in sweep["since"]}
         else:
@@ -14107,7 +14145,8 @@ class RunLoop:
         """Whether the full test run has to be made: none is on record, or a
         waiver it took was withdrawn, or it holds a red (`_sweep_reds`) and
         something was done about it — a swept repo's HEAD moved since it was
-        made (`heads`: a repo it kept the rows of had moved before), or a red
+        made (`heads`: a repo it kept the rows of had moved before), but for
+        another session's commit in a shared repo that has no red of it, or a red
         phase it had appended merged, which may have changed nothing. A run
         that holds no red stands, whatever moved since (tail redesign §2.2):
         re-running it for every commit had the suites run whole some five
@@ -14119,12 +14158,14 @@ class RunLoop:
         if not sweep or self._unruled_waivers(sweep) \
                 or sweep.get("red_since"):
             return True
-        if not self._sweep_reds(sweep) and sweep.get("outcome") \
-                != "nothing_ran":
+        reds = {row["repo"] for row in self._sweep_reds(sweep)}
+        if not reds and sweep.get("outcome") != "nothing_ran":
             return False
-        return (red_run.spent(self.state, sweep["run"])
-                or (sweep.get("heads") or sweep.get("commits"))
-                != self._sweep_heads(self._sweep_targets()))
+        moved = self._moved_since_sweep(self._sweep_heads(
+            self._sweep_targets()))
+        return red_run.spent(self.state, sweep["run"]) or any(
+            repo in reds or not reds or not self._is_shared(Path(repo))
+            for repo in moved)
 
     def _sweep_reds(self, sweep: dict) -> list[dict]:
         """The rows of a full test run still red as the plan's rulings and the
@@ -14154,6 +14195,37 @@ class RunLoop:
         sweep.setdefault("origin_since", []).append(repo)
         self._save_state()
         return True
+
+    def _note_origin_come(self, root: Path, base: str) -> None:
+        """Origin's commits that the base of `root` holds, that the full test
+        run did not have and that nobody of this run put there, on that run's
+        record (`_note_origin`): somebody brought the base onto a moved origin
+        by hand, an operator over a stop or a session that delivers. What
+        origin has of the base is the slice's own by the driver's pushes, by
+        what the driver saw unpushed there (`delivery.note`) and by what its
+        phases and sessions reported, and anything else is origin's.
+
+        Not in a repo that sessions share, where other sessions' commits come
+        and go the whole time: the gate takes what changed there."""
+        ran_on = ((self.state.get("gate_sweep") or {}).get("commits")
+                  or {}).get(str(root))
+        if not ran_on or self._is_shared(root):
+            return
+        fork = self.git("merge-base", f"refs/remotes/origin/{base}", base,
+                        root=root, check=False)
+        if not fork or self.git_ok("merge-base", "--is-ancestor", fork, ran_on,
+                                   root=root):
+            return
+        seen = [sha for sha in (ran_on, *delivery.seen(self, root))
+                if self.git_ok("cat-file", "-e", f"{sha}^{{commit}}",
+                               root=root)]
+        came = set(self.git("rev-list", "--no-merges", fork, "--not", *seen,
+                            root=root).split()) - delivery.own(self, root)
+        if came and self._note_origin(root):
+            self.log(f"[origin] {base} in {root.name} holds {len(came)} "
+                     f"commit(s) of origin/{base}'s that the full test run did "
+                     "not have and the driver did not take in: it is made "
+                     "again there before the push")
 
     def _forget_origin(self, root: Path) -> None:
         """`root` off the record `_note_origin` just put it on."""
@@ -14302,7 +14374,7 @@ class RunLoop:
             "run": n, "commits": commits, "outcome": outcome,
             "green": outcome == "green", "ran_at": _now_iso(),
             "trees": trees, "results": results,
-            **({"since": since, "heads": heads} if since else {}),
+            **({"since": since, "heads": heads} if only is not None else {}),
         }
         for row in results:
             if str(Path(row["repo"]).resolve()) not in since:
@@ -14720,10 +14792,12 @@ class RunLoop:
         sweep's are (`_place_sweep_red`). One a gate ruling waives is not run.
 
         Where none goes red here there is one row, of no component: its
-        `rerun` is green where the runs counted as many tests as the build
-        listed, so that each ran and passed, and `build` says `why` it says
-        nothing where they did not: no list, one over RERUN_TESTS_CAP, no
-        component that has the tests, or a run that measured nothing. A
+        `rerun` is green where the runs counted as many passes as the build
+        listed tests, so that each ran and passed, and `build` says `why` it
+        says nothing where they did not: no list, one over RERUN_TESTS_CAP, no
+        component that has the tests, a run that skipped one or measured
+        nothing, or more passes than tests, as where a suite repeats one, by
+        which nobody can say that each had its turn. A
         component that is green and left no list ran its suite whole, as one
         that reads neither variable does, which is no reason either way."""
         log, out_dir = Path(follow["log"]), Path(follow["dir"])
@@ -14786,8 +14860,9 @@ class RunLoop:
                 whys.append(f"{component}'s run {unread}")
                 continue
             if not reds:
-                ran += sum(count["tests"] for count in _test_counts(
+                ran += max(0, sum(count["tests"] for count in _test_counts(
                     run_log, component=component, repo=root.name) or ())
+                    - tests_skipped(run_log))
                 passed = passed or {"outcome": "green", "log": str(run_log),
                                     "duration_s": duration_s}
                 continue
@@ -14804,10 +14879,13 @@ class RunLoop:
             rows.append(made(component, rerun=rerun))
         if rows:
             return rows
-        if passed and ran >= len(names):
+        if passed and ran == len(set(names)):
             return [made(None, rerun=passed)]
         return [made(None, "; ".join(
-            ([f"{ran} of the {len(names)} it listed ran here, and passed"]
+            ([f"the runs here counted {ran} passes for the {len(names)} it "
+              "listed, which does not say that each ran"]
+             if ran > len(set(names)) else
+             [f"{ran} of the {len(names)} it listed ran here, and passed"]
              if ran else []) + whys)
             or "no run here shows that a component has them")]
 
@@ -15726,12 +15804,14 @@ class RunLoop:
     def _test_prompt(self, r: int, verdict_path: Path) -> str:
         """Test round `r`'s dispatch, one of three. Where the session pushes
         the slice, it is told of its pushes: what of origin is in, what the
-        plan holds, the check behind them. Where the driver delivered, it is
-        told how that went and that no push and no rebase is its own. Where the
+        plan holds, the check behind them. Where the driver delivered, or the
+        project pushes nothing, it is told so, and that no push and no rebase is
+        its own. Where the
         project runs no test phase, it has no procedure doc and touches no
         stage either."""
         strategy = self.cfg.test_strategy if self.cfg.test_phase else None
-        pushes = bool(strategy) and not delivery.by_driver(self)
+        pushes = (bool(strategy) and not delivery.by_driver(self)
+                  and self._push_on())
         base = self._base_branch(self.repo_root)
         stage = ""
         if strategy:
@@ -15755,7 +15835,7 @@ class RunLoop:
             origin_line=self._test_origin_line(r) if pushes else "",
             hold_block=self._hold_block() if pushes else "",
             push_line=(PUSH_CHECK_LINE.format(cap=PUSH_NUDGE_CAP)
-                       if pushes and self._push_on() else ""),
+                       if pushes else ""),
             delivered_block=delivery.told(self),
             rulings_block=self._rulings_block(pushes),
             sweep_block=self._sweep_block(
@@ -15843,6 +15923,7 @@ class RunLoop:
                         "a phase, or its verdict is wrong; a ruling in the "
                         "plan that accepts what it fails on rewords the "
                         "criterion. The resume runs the test phase again.")
+        self._keep_owed()
         self.log("[test-phase] no criterion is ruled `fail` after the nudge "
                  f"({verdict_counts(self.verification_path)})")
         return verdict, False
@@ -15867,9 +15948,33 @@ class RunLoop:
     def _verdict_gaps(self) -> list[str]:
         """`verdict_gaps` of the slice's criteria as they stand: while a repo
         still waits for its push, behind a failed rollout, a criterion can be
-        `owed` to that push, which has a test round after it."""
-        return verdict_gaps(self.verification_path,
+        `owed` to that push, which has a test round after it. That round is
+        held to a verdict on it, one with an `owed_after` too, whose `owed` as
+        it stands is the round's before (`_keep_owed`)."""
+        gaps = verdict_gaps(self.verification_path,
                             to_come=delivery.waits(self))
+        if delivery.waits(self):
+            return gaps
+        was = self.state.get("owed_to_push") or {}
+        return gaps + [
+            f"{vid}: `owed` still to a push that is out by now"
+            for vid, why in owed_verdicts(self.verification_path).items()
+            if was.get(vid) == why
+            and not any(gap.startswith(f"{vid}:") for gap in gaps)]
+
+    def _keep_owed(self) -> None:
+        """The criteria a test round leaves `owed` to a push still to come, by
+        the repo their rationale names, for the round after it to rule
+        (`_verdict_gaps`)."""
+        waiting = [root.name for root in delivery.left_over(self)] \
+            if delivery.waits(self) else []
+        kept = {vid: why for vid, why
+                in owed_verdicts(self.verification_path).items()
+                if any(re.search(rf"\b{re.escape(name)}\b", why)
+                       for name in waiting)}
+        if kept or "owed_to_push" in self.state:
+            self.state["owed_to_push"] = kept
+            self._save_state()
 
     def _assert_verdicts(self, session: str | None, role: str, label: str,
                          who: str) -> None:
@@ -15909,6 +16014,7 @@ class RunLoop:
                         "`pass` or `fail` with a rationale and evidence, or "
                         "`owed` with `owed_after` and a rationale. The resume "
                         f"runs {who} again.")
+        self._keep_owed()
         self.log(f"{label} every criterion in verification.json has its "
                  f"verdict ({verdict_counts(self.verification_path)})")
 
@@ -17569,11 +17675,12 @@ class RunLoop:
         self.log(f"[delivery] measured: {m['text']}")
         return m
 
-    def _report_older_doc_red(self, m: dict, root: Path | None = None
-                              ) -> None:
+    def _report_older_doc_red(self, m: dict, root: Path | None = None,
+                              asked: bool = False) -> None:
         """The close-out entry of a red of Delivery's gate in `root` older
         than the commits it gates (`_measure_doc_red`), as a phase gate's is
-        (`_report_older_red`)."""
+        (`_report_older_red`). `asked` where the gate does not go on over it by
+        itself: the suite had its red phase, so the operator is asked."""
         repo = Path(root or self.repo_root).name
         suite = f"{repo}/{gate_cmd_key(m['red'].split())[0]}"
         sha, logs = m["base_sha"], m["logs"]
@@ -17594,16 +17701,20 @@ class RunLoop:
             f"{what}: red on "
             f"{sha}, the tree {m['since']} had the whole suite green on, so "
             "the red is older than the commits the gate was on. The gate then "
-            "went green on its second run, on the same tree. No fix round ran, "
-            "and the slice went on to its push.\n\n"
+            "went green on its second run, on the same tree. "
+            + ("The suite had its red phase by then, so whether the slice went "
+               "on over it was the operator's to say.\n\n" if asked else
+               "No fix round ran, and the slice went on to its push.\n\n")
+            +
             f"- the gate's run: {logs['gate']}\n"
             f"- its second run: {logs['regate']}\n"
             "- the run on the last green tree: "
             f"{logs.get('rerun_base') or logs.get('base')}",
             consequence="the suite can go red at random — in a phase gate, a "
-                        "sweep or CI — until those tests are deterministic; "
-                        "this slice went on past it, the gate green on its "
-                        "second run.",
+                        "sweep or CI — until those tests are deterministic"
+                        + ("." if asked else
+                           "; this slice went on past it, the gate green on "
+                           "its second run."),
             provenance="witnessed — the gate before the push, measurement "
                        f"{m['round']}",
             proposal=f"card: make the tests of {suite} deterministic — red on "
@@ -19412,6 +19523,7 @@ class RunLoop:
         the end follow whatever happened. A repo the pass cannot set up is no
         soft failure, nor is a stop of its delivery: both go through to
         `_fixes`, before the record and the end."""
+        delivery.end_left(self)     # before the installs, as at a run's start
         fx = self.state.get("fixes")
         stage = fx.get("stage") if isinstance(fx, dict) else None
         # `landing` is the delivery of a pass an older plugin stopped in
@@ -20404,6 +20516,10 @@ class RunLoop:
             # It stays on disk until its round is taken up again or dropped
             # on purpose, over any number of stops.
             self._reattach = self.state.get("in_flight") or None
+            # A wrapper that outlived a driver killed alone pushes on its own,
+            # with nobody holding the lease, for as long as the checks and the
+            # installs below take.
+            delivery.end_left(self)
         self._owns_state = True
         if not self.state:
             self.state = {
@@ -20531,11 +20647,13 @@ class RunLoop:
                 self._finish_unrun("sweep", "review")
                 # Everything that writes is over before anything goes out.
                 self._wrap_up()
+                delivery.note(self)
                 # `red_since`: its gate met a red no full test run has seen
                 if (self.state.get("gate_sweep") or {}).get("red_since") \
                         or self._has_unfinished_phase():
                     continue
                 self._doc_phase()
+                delivery.note(self)
                 if self._has_unfinished_phase():
                     continue
                 if self._deliver() or self._acceptance():
@@ -20569,8 +20687,8 @@ class RunLoop:
         self.state["in_flight"] = None      # one no round was left to take up
         self._save_state()
         self._progress_done()
-        # A resume that completed without dispatching anything enters its
-        # stops here, with the tree on its base and the run over.
+        # A stop whose entry could not be written before is entered here, with
+        # the tree on its base and the run over.
         self._report_bailouts()
         self._remove_scratch_clones()
         self._stamp_report()
@@ -20691,11 +20809,14 @@ class RunLoop:
 
         A project's procedure checks the stage, so its round holds the devlock,
         which Delivery took where it pushed. A project with none keeps what
-        Delivery took and takes none of its own. Where the round leaves a phase
+        Delivery took, and takes it itself only behind a rollout that failed,
+        whose dispatch sends the session to look at the stage: after a stop
+        another slice could have it by then. Where the round leaves a phase
         to run, the lock is let go: the phase, its review and the docs again
         can take an hour and more, and the next round of Delivery takes it
         before it pushes. Kept, where all that is left is a push."""
-        if self.cfg.test_phase:
+        if self.cfg.test_phase or (self.devlock.configured
+                                   and delivery.broken(self)):
             self._acquire_devlock("acceptance")
         again = self._test_phase()
         delivery.tested(self)
@@ -21042,7 +21163,18 @@ def detach(body, log_path: Path) -> tuple[int | None, int, str]:
     then: until `started()` its stderr is the handshake pipe, so a refusal
     reaches the caller as it does an attached run; after it, stderr is
     log.txt, appended to, so no traceback is lost. The grandchild never
-    returns into the caller's stack."""
+    returns into the caller's stack.
+
+    Beside another thread it refuses, with code 1: the child is a fork with
+    no exec, where a lock that thread held stays held for good, and a child
+    stuck before `started()` hangs this process with it."""
+    if threading.active_count() != 1:
+        others = ", ".join(repr(t.name) for t in threading.enumerate()
+                           if t is not threading.current_thread())
+        return None, 1, ("Error: cannot detach the driver: another thread "
+                         f"runs in this process ({others}), and a lock it "
+                         "holds at the fork would stay held in the driver "
+                         "for good. Detach before that thread starts.\n")
     sys.stdout.flush()
     sys.stderr.flush()
     read_fd, write_fd = os.pipe()

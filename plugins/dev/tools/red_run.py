@@ -606,12 +606,23 @@ def ask(loop, sweep: dict, rows: list[dict]) -> None:
         name, target = f"{suite(row)} {row['verb']}", phase_target(loop, row)
         ids = phases_for(loop.state, row)
         had = phases_said(ids) if ids else "The test-fixer took it"
+        ruled = loop._row_ruled(row)
+        # red before what the slice wrote last, and green on a second run
+        older = bool(ids and row.get("older"))
         evidence, measured = loop._red_facts(row)
         rec = loop._suite_fixer(row) if row["verb"] == "test" else None
         asks.append({
             "kind": "decision",
-            "headline": f"How the slice goes on with {name} still red",
+            "headline": f"How the slice goes on with {name} "
+                        + ("red now and then" if older else "still red"),
             "body": "\n\n".join(part for part in (
+                f"`{command(row)}` went red at the gate before the push and "
+                "passed when the gate ran again on the same tree, and it is "
+                "red on the tree of its last full green too: it is older than "
+                "what the slice wrote since. It comes to you because the suite "
+                f"had its phase: {had}. I recommend going on: a further phase "
+                "would look for a fault that no commit since made. The "
+                "close-out report asks for a card on those tests." if older else
                 f"`{command(row)}` fails on the slice's tree. {had}, and "
                 + (f"{'the run after it' if full else run_said(n)} is red on "
                    "it again" if ids else "it is not settled")
@@ -634,19 +645,23 @@ def ask(loop, sweep: dict, rows: list[dict]) -> None:
                  "line": "The red stands, accepted on your word, and the "
                          f"slice goes on to {goes_on(row, full)} with it."
                          + (" The build named no test that is red here, so "
-                            f"this accepts any red test of {suite(row)} for "
-                            "the rest of the run." if not row["component"]
-                            else "")},
+                            f"this accepts any red test of {suite(row)}"
+                            + ("'s `root`" if ruled == "root" else "")
+                            + " for the rest of the run."
+                            if not row["component"] else "")},
                 {"label": "Stop the slice",
                  "line": "The run stays stopped here."}],
-            "recommend": "Fix once more" if ids else "Fix it in a phase"})
+            "recommend": "Go on" if older else
+                         "Fix once more" if ids else "Fix it in a phase"})
         details.append(
             f"- {name}: {had}, and it is "
-            + (f"red again in {run_said(n)}" if ids
+            + (f"red in {run_said(n)}, on something older than what the slice "
+               "wrote since, and green on a second run" if older else
+               f"red again in {run_said(n)}" if ids
                else f"still red in {run_said(n)}")
             + (f". {measured}" if measured else "")
             + f" (output: {row.get('log')}). `Go on` is the ruling `- accept "
-              f"{loop._row_ruled(row)} {row['verb']} — <their words>`")
+              f"{ruled} {row['verb']} — <their words>`")
     again = any(phases_for(loop.state, row) for row in rows)
     loop.log(f"{'the full test run' if full else run_said(n)} goes to the "
              "operator: "

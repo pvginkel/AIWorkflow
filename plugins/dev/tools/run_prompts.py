@@ -588,8 +588,10 @@ Mechanical residue, at every generation —
 {MECHANICAL_RESIDUE} —
 is neither appended nor fixed here: the wrap-up, whose job it was, is over, and
 a commit behind the delivery costs more than it mends. Leave it as it is, and
-out of the report too, but for words that would mislead the user who reads
-them.\
+out of the report too, but for words that would mislead whoever reads them, an
+operator, a developer or an agent as well as a user: a comment that is wrong
+about what the code guards against, a stale line in a runbook. Those are entries
+of the report.\
 """
 
 # The full test run's report, as it rides the slice review's and the test
@@ -1148,8 +1150,9 @@ TEST_ORIGIN_LEFT = """\
 # The test phase's `{delivered_block}` where the driver delivered the slice
 # (delivery.py): `{first}` DELIVERED_FAILED where a rollout failed, else empty,
 # and `{rows}` a DELIVERED_ROW per repo pushed, a DELIVERED_BEFORE under it per
-# earlier push of that repo, a DELIVERED_WAITS per repo still
-# to be, a DELIVERED_HELD per one the plan holds back. It stands in the place of
+# earlier push of that repo, a DELIVERED_WAITS per repo still to be, a
+# DELIVERED_UNFOLLOWED per one that is out with its end not known or red, a
+# DELIVERED_HELD per one the plan holds back. It stands in the place of
 # the push check's line, of the held repos' and of origin's, which are about
 # pushes the session makes.
 DELIVERED_BLOCK = """\
@@ -1164,8 +1167,8 @@ DELIVERED_BARE_BLOCK = """\
 {rows}
 """
 # And where the session delivers: `{why}` it does, and `{order}` DELIVERY_ORDER
-# where the plan gives one. Not in a project that names no `follow` command
-# and a plan that gives no order, where nothing is out of the ordinary.
+# where the plan gives one. Not where a project names no `follow` command and
+# the plan says nothing of the pushes, where nothing is out of the ordinary.
 DELIVERY_YOURS = """\
 - This slice's pushes, and the waits for what they start, are yours: {why}.{order}
 """
@@ -1181,19 +1184,35 @@ DELIVERED_SO_FAR_BLOCK = """\
 - These went out of repos you push more of:
 {rows}
 """
+# `{finding}` is one of the three below: whether something still to go out can
+# cure it, whether it was looked at again once nothing was, or neither.
+# `{entry}` is DELIVERED_FAILED_ENTRY, empty where the entry could not be
+# written.
 DELIVERED_FAILED = """\
 - First: the rollout of {repos} did not come through, as told below. Find out
-  what the stage runs now, and why, before you check anything on it. It is a
-  finding already, unless a repo not pushed yet cures it, which the driver
-  pushes next. What the slice caused clears the bar below and becomes a phase.
-  Of any other cause, `note` what you found on the event the driver entered in
-  the close-out report, and answer `blocked` where it keeps you from ruling the
-  criteria.
+  what the stage runs now, and why, before you check anything on it.
+  {finding}
+  What the slice caused clears the bar below and becomes a phase. Where another
+  cause keeps you from ruling the criteria, answer `blocked`.
+{entry}"""
+DELIVERED_FAILED_TO_COME = """\
+It is a finding unless what the driver pushes or follows next, once you have
+  handed back, cures it: the driver looks at that rollout again behind it."""
+DELIVERED_FAILED_AGAIN = """\
+It is a finding: the driver looked at it again once everything else was out,
+  and it had still not come through."""
+DELIVERED_FAILED_ONCE = "It is a finding."
+DELIVERED_FAILED_ENTRY = """\
+  The operator reads of it in {entries} of the close-out report, as an action of
+  theirs, and no `note` on that reaches them. So where the cause is no phase's,
+  `amend` it to what you found: its body what the stage runs and why, its
+  proposal what puts it right. Where the stage runs what was pushed after all,
+  `strike` it with what shows that.
 """
-DELIVERED_ROW = "  - {root}: `{commit}` is on origin/{base}, {ended}{facts}"
+DELIVERED_ROW = "  - {root}: `{commit}`{had} is on origin/{base}, {ended}{facts}"
 # `{had}` is DELIVERED_HAD where a test round that ended was handed that push.
 DELIVERED_BEFORE = "    - before it, `{commit}`{had}: {ended}{facts}"
-DELIVERED_HAD = ", which an earlier test round ruled on"
+DELIVERED_HAD = " (an earlier test round ruled on it)"
 # Closes the rows where one of them is a DELIVERED_BEFORE.
 DELIVERED_EARLIER = """\
   What the stage runs came with all of a repo's pushes. A log that says its push
@@ -1202,14 +1221,32 @@ DELIVERED_WAITS = ("  - {root}: NOT PUSHED YET. Its commits go out once you have
                    "handed back, with a test round\n    after them. A criterion "
                    "that needs them is `owed` here, its rationale naming\n    "
                    "the push it waits for; that round rules it")
+DELIVERED_UNFOLLOWED = (
+    "  - {root}: NOT DELIVERED YET, though `{commit}` is on origin/{base}: "
+    "nobody has seen\n    its build come out green. The driver follows it once "
+    "you have handed back, with a\n    test round after it, and a criterion "
+    "that needs it is `owed` to that")
 DELIVERED_HELD = "  - {root}: held by the plan, not pushed — {why}"
 DELIVERED_NOTHING = "  - nothing was left to push"
+# And where the project pushes nothing (`push.enabled`), whoever delivers.
+DELIVERY_KEPT = """\
+- This project does not push (`push.enabled`), and no push is yours: what origin
+  does not have of the slice stays local, and no stage carries it.
+"""
 # What the project's checks before a push wrote (`[delivery] before`), a row
 # per check and push, under both kinds of delivery.
 DELIVERY_CHECKS_BLOCK = """\
 - What the project's checks before the push wrote:
 {rows}
 """
+# The gate before the push, a row per repo, for the session of a project that
+# runs no test phase: it rules from the suites.
+DELIVERY_GATES_BLOCK = """\
+- The driver's gate before the push ran `kc project lint` + `build` + `test` on
+  what went out, over what changed since the full test run below:
+{rows}
+"""
+DELIVERY_GATE_ROW = "  - {root}: {outcome}, its output in {log}"
 DELIVERY_CHECK_ROW = ("  - `{cmd}` in {root}, over what goes out up to "
                       "`{commit}`: {log}, and its files in {dir}")
 

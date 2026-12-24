@@ -12,8 +12,8 @@ halt, the cards, the fallback without Pilot — is `${CLAUDE_PLUGIN_ROOT}/docs/p
 restates none of it: it says what the run does in each turn, and where the turn ends.
 
 **The loop drives the slice, not you.** `run_loop.py` owns every phase's round, the full test
-run and the slice review, the wrap-up and the doc phase, and the test phase (it holds the devlock
-and pushes, on the brief's grants or the operator's word at the start's step 3)
+run and the slice review, the wrap-up and the doc phase, the delivery (it holds the devlock and
+pushes, on the brief's grants or the operator's word at the start's step 3) and the acceptance
 (`${CLAUDE_PLUGIN_ROOT}/docs/run-loop.md`). What it records is `${CLAUDE_PLUGIN_ROOT}/docs/runner-state.md`, and the close-out report is
 `${CLAUDE_PLUGIN_ROOT}/docs/close-out.md`. This session launches, waits, registers, carries out
 and commits, and keeps its context small over a run that may last days. Delegate a piece of work
@@ -222,7 +222,9 @@ ask is read back with `asks.py absorb <document>`, and its ruling lands by what 
   the project's check round the push, which a build started by hand has not. `Fix it in this slice`:
   a phase at the end of `plan.md`, under `plan-template.md`'s rules, its `Target:` where the
   document's evidence puts the fault, its section that evidence, the logs by path, and the
-  operator's words. `Stop the slice`: as stop here, below.
+  operator's words. `Stop the slice`: as stop here, below. Where the fix waits in another repo, the
+  same reason asks which goes first: `Push <repo> first`: resume, and the driver does it. `I push the
+  fix alone`: resume once that commit is on the repo's origin, and push nothing else of it.
 - **What the slice owes before it goes out** (`reason: owed_hold`), one ask per close-out entry,
   under the entry's id. The answer is written where the driver reads it, on the entry, and
   committed by name before the resume; an entry left as it was is asked again.

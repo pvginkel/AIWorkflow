@@ -59,8 +59,8 @@ whatever moves after it, and one that holds a red is replaced once something was
 run the driver took origin's commits into since, whether that run covered them or not, written before
 the base moves and taken off where git left it, which has the run made again before the push, in
 those repos alone; on a run made in some repos alone, `since`, per repo it left out the number of the
-run its rows, its `commits` and its `trees` are of, and `heads`, where every repo stood as it was
-made, by which a red it holds is known to have been seen to since; and
+run its rows, its `commits` and its `trees` are of, empty where it kept none, and `heads`, where every
+repo stood as it was made, by which a red it holds is known to have been seen to since; and
 `red_since`, the records of `wrap_up`'s `base_reds` that were met once a repo had moved since this
 run, which has it made again before the docs, in the red's repo and those that moved; null until the
 first sweep, and again after a test-fixer stopped the run
@@ -87,8 +87,11 @@ test-fixer reads; and `rounds`, one per round. A round has its number as `round`
 where the test phase's session pushes, `kept` where the project pushes nothing, `back` where the run
 had something to write first, or `left_out` where the fixes pass left out what was not on origin, with
 `why` for `agent`, `back` and `left_out`; null while it stands open, which a resume
-goes on in unless a phase merged since; and `tested`, the test round that ended behind it, absent
-until one has, which a failed rollout waits for before anything else is pushed. `accepted` is the reds
+goes on in unless a phase merged since; `tested`, the test round that ended behind it, absent
+until one has, which a failed rollout waits for before anything else is pushed; `only`, in a round before
+that, the repos that hold an answer to it, which alone go out; and `stood`, at an end by the driver, per
+repo the commit it stood at and what it was owed, `push`, `follow` or null, by which such an answer is
+known. `accepted` is the reds
 its gate passes over, each its `repo`,
 `cmd`, the `tree` it holds on alone, its `log` and `why`; `checks` the project's checks before a push,
 each its `repo`, the `range` it read and how it ran, as below; `reds` the runs whose red the round
@@ -101,15 +104,18 @@ project's wrapper ran, null for a plain `git push`, `follow`, how the command th
 and `outcome`: `delivered`, `pushed` where nothing follows it, `build_red`, `red_accepted` where the
 plan's ruling accepts that red, `rollout_failed`,
 `overtaken` by a later push, or `not_pushed`; null until it is known. A commit followed afresh, after a
-red build or because another hand pushed it, is a row of its own, `by` saying the latter; `asked` is on
-the row of a red build that stopped the run, how many phases had merged by then, `again` on that of one
-the driver had built again, the empty commit it made for that, and `event` on that of a failed rollout, the id of
-the close-out entry the driver made of it, null where it could not be written. How a command
+red build, a failed rollout or because another hand pushed it, is a row of its own, `by` saying the
+latter; `asked` is on the row of a red build that stopped the run, how many phases had merged by then,
+`stood` on that of any, where each repo stood as it was found red, `ahead_of_order` the repos with its fix
+that the operator was asked to push ahead of the plan's order, `again` on that of one the driver had built
+again, the empty commit it made for that, and `event` on that of a failed rollout, the id of the close-out
+entry the driver made of it, null where it could not be written. How a command
 ran is its `cmd`, its `exit`, null for one ended at the driver's cap, its `log` and the `dir` it was
 given. Beside the rounds, `unsettled` is per repo the two ends, `from` and `commit`, of the range a push
-would have carried when the driver last saw it ahead of its origin, there until a commit that carries it
-was followed to its end, and `behind` how many rounds in a row carried only what the test phase's session
-had committed, and `table_at`, in a run with no phase in the primary repo, the commit whose `[delivery]`
+would have carried when the driver last saw commits of the slice's there that origin lacked, looked at as
+each step lands something, and there until a commit that carries it was followed to its end; `behind` how
+many rounds in a row carried only what came in behind the one before; `let_through`, per repo the lines by
+which a check said that an answer let a hit out, each entered in the close-out report once; and `table_at`, in a run with no phase in the primary repo, the commit whose `[delivery]`
 table is taken for the one before the slice; `fixes` has one of its own. A round of the fixes pass's has
 `pass`, `fixes`; `again`, the reds it ran once more, each
 its repo, command and tree, and `late`, where the bases stood under a gate past its time; and a push the
@@ -122,6 +128,8 @@ test round to come, the `repo` and its `base`, `origin`, the commit origin's bas
 and `head`, the base's commit after it; for one taken, the number of the `sweep` that ran on that
 head, null where none did, and for one left, `why`. A repo's last row of the round is what the
 round's dispatch says; a resume keeps the rows and adds to them; absent where no origin had moved),
+`owed_to_push` (the criteria the last test round left `owed` to a push that a failed rollout kept back,
+each with its rationale: the round after that push is held to a verdict on them; absent until one did),
 `selection_reds` (every red `test` row of a sweep in a repo whose phase gates select,
 [run-loop.md](run-loop.md) § After the last phase, one a container's death explains left out: the
 `sweep`'s number, the `repo`, the `cmd`, the `tests` it listed — null where it left no list — the
@@ -683,7 +691,7 @@ document; `wait` prints each as an `attach:` line.
 | `review_question` | ✓ | a slice review's verdict that the driver's rule sends to the operator: a finding that clears the bar at round 3 of its cycle or later, a `critical` at any round, from round 2 findings it cannot read, or funded findings it can append no fix phase for, naming no Target of the reviewed phases; its `phase` null, its document a decision between one further fix round, going on (`- proceed R<N> — <why>`) and the stop, and after a `critical` taking what it found out of the history (`- rewrite R<N> <ids> — <why>`), the review attached ([run-loop.md](run-loop.md) § After the last phase) |
 | `red_question` | ✓ | a row of the full test run, of the gate before the push (a `lint`, a `build` and a shared repo's suite among them) or of a red build, red again after the red phase appended for it, or a suite's red at that gate that the test-fixer did not settle: its `phase` null, its document a decision per row between one (further) red phase, going on (`- accept <target> <verb> — <why>`, the bullet the details give) and the stop ([run-loop.md](run-loop.md) § After the last phase) |
 | `delivery_hold` | ✓ | a check the project names before a push (`[delivery] before`) exited other than 0 on the range that push would carry: its `phase` null, its document a decision between clearing what holds it, accepting what it found, which the check itself reads, and the stop, with the end of the check's output; the resume runs the check again whatever was answered ([run-loop.md](run-loop.md) § After the last phase, *Delivery*) |
-| `delivery_red` | ✓ | the build of a commit the driver followed is red, and nobody made it the slice's, or its red phase left nothing to push in that repo and the same commit is red again: its `phase` null, its document a decision between building it again, one more phase and the stop; the resume follows the same commit again and has it built once more where it is still red, or runs the phase the plan gained (the same place) |
+| `delivery_red` | ✓ | the build of a commit the driver followed is red, and nobody made it the slice's, or its red phase left nothing to push in that repo and the same commit is red again: its `phase` null, its document a decision between building it again, one more phase and the stop; the resume follows the same commit again and has it built once more where it is still red, or runs the phase the plan gained (the same place). Or that build's fix is in another repo, beside commits that the plan's `## Push order` has go out after the red one: its document a decision between pushing that repo first, which the resume does, and the operator pushing the fix alone |
 | `owed_hold` | ✓ | a live close-out entry owed before the push or the test phase was neither struck nor cleared when the slice was to go out: its `phase` null, its document an ask per entry under the entry's id, an `action` for one that is the operator's to do, else a decision between fixing it first (a criterion's: rewording it), going on and the stop, without the fix where an unpushed commit holds it, the close-out record attached ([run-loop.md](run-loop.md) § After the last phase, *The hold*) |
 | `plan_doc` | ✓ | the plan doc is broken and no session could fix it on a nudge |
 | `plan_unreadable` | – | `plan.md` cannot be read at all (the details give the OS error) |
@@ -693,7 +701,7 @@ document; `wait` prints each as an `attach:` line.
 | `missing_services` | ✓ | the host's own `.kubecoder/config.yaml` declares a service this environment does not run, at startup, fresh or `--resume` (another Target repo's are never read: a red gate there goes to its test-fixer and fix round, both told of them); the details name the services and the `services:` lines ([run-loop.md](run-loop.md) § Protocol invariants) |
 | `service_oom_killed` | ✓ | a phase-gate, full-test-run, doc-gate or wrap-up-gate command went red while `kc env describe` says a service the pod runs was `OOMKilled` after the command began, or while cexec lost its tool container; no fix round is spent, and the details name each container, a service's memory limit and the `resources:` line ([run-loop.md](run-loop.md) § Protocol invariants) |
 | `target_not_cloned` | – | a pending phase's `Target:` is a repo path the environment's `.kubecoder/config.yaml` declares and the pod has not cloned — the plan is fine, so no session is nudged; the details name each such phase and the fix: `kc env restart`, or a clone plus `kc project setup` ([run-loop.md](run-loop.md) § The plan is the queue) |
-| `blocked` | – | an agent reported `blocked`, or a protocol failure after the nudge; or in the delivery, a push that did not reach origin in three tries, a `follow` command that could not tell twice how the push ended, either of them ended at the driver's three hours, a test phase whose session left commits behind three deliveries in a row, or, in a project that runs no test phase, an origin the driver could not take in; or a `rewrite` ruling over a history nobody rewrote |
+| `blocked` | – | an agent reported `blocked`, or a protocol failure after the nudge; or in the delivery, a push that did not reach origin in three tries, a `follow` command that could not tell twice how the push ended, either of them ended at the driver's three hours, commits that came in behind three deliveries in a row, or, in a project that runs no test phase, an origin the driver could not take in; or a `rewrite` ruling over a history nobody rewrote |
 | `gate_red` | – | the gate stayed red through the gate-fix cap (three rounds, each a measurement, the test-fixer and, on its `issues`, an executor round), or at merge |
 | `devlock_timeout` | – | the dev occupancy lease stayed held past the wait cap |
 | `timeout` | – | a driver-run gate or sweep command exceeded its limit, or an agent session did with no usable verdict on disk |
@@ -702,7 +710,7 @@ document; `wait` prints each as an `attach:` line.
 | `redaction` | – | a diff the driver hands an agent — a doc-phase or a slice-review diff file, or a gate test-fixer's range — could not be redacted (`tools/redact_secrets.py`): a manifest's Secret it cannot bound (JSON, flow style, a line that reads as `kind: Secret` but is not a block-style key, a comment included), a diff that does not match its blobs, or a blob it could not read; the details name the file, side and line, never a line of it. No agent is handed that diff |
 | `plugin_version` | – | the installed plugin's version differs from the loop's own, at startup or before a dispatch, and the loop runs from an installed copy, not a `--plugin-dir` checkout; the details name the installed `tools/` path to relaunch from ([run-loop.md](run-loop.md) § Protocol invariants) |
 | `protocol_failure` | – | a git command failed, an agent left uncommitted changes, the worktree was dirty at merge, a shared target's merge failed five times over, the primary repo is shared or `kc env describe` does not answer, a `CLAUDE.md` procedure-doc pointer is missing, `.aiworkflowrc` no longer loads where the driver re-reads `push.enabled`, the refactor check cannot count at the split step (the file does not load, git refuses a glob of its `[refactor]` table, or the spec repo its `spec_paths` name is missing), or a `verification.json` item carries a key outside the schema |
-| `rollout_failed` | ✓ | in the fixes pass, the rollout of a push failed or did not come: its document a decision between looking again, going on over it (`fixes --go-on`) and, with a repo still to be pushed, leaving the rest out ([run-loop.md](run-loop.md) § The fixes pass). In a run it is no stop: the test phase looks |
+| `rollout_failed` | ✓ | in the fixes pass, the rollout of a push failed or did not come: its document a decision between looking again, going on over it (`fixes --go-on`) and, with a repo still to be pushed, leaving the rest out ([run-loop.md](run-loop.md) § The fixes pass). In a run it is no stop: the test phase looks, and one that stays broken is the operator's in the close-out |
 | `fixes_setup` | – | the fixes pass could not set up a repo it works in: one gone that is no clone of a `github:` target the plan names, a clone of one that failed, or a checkout of its base that failed; nothing was dispatched or carded, and the details give a line per repo with what fixes it ([run-loop.md](run-loop.md) § The fixes pass) |
 | `lost_work` | – | a commit the driver recorded on a phase branch is not on it any more, and the branch is no rewrite of the phase's work onto its base (it does not carry the base's tip, or has no commit of its own over it), or a `pending` phase's branch carries commits the run has no record of |
 

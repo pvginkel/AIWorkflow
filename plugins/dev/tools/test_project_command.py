@@ -51,17 +51,53 @@ def left(folder):
 
 
 @contextlib.contextmanager
+def fence(folder):
+    """Nothing outside `folder` is signalled, and a test in which the module
+    wants to fails. The containers of a pod share its /proc, so a module that
+    matches too much would end all of it, the test's own session first."""
+    strays, send = [], pc._send
+
+    def fenced(proc, sig):
+        # one that is gone has no working directory to read
+        with contextlib.suppress(OSError):
+            if Path(os.readlink(f"/proc/{proc.pid}/cwd")).is_relative_to(folder):
+                send(proc, sig)
+            else:
+                strays.append(proc.pid)
+
+    with mock.patch.object(pc, "_send", fenced):
+        yield
+    assert strays == [], "it would have ended what it did not start"
+
+
+@contextlib.contextmanager
 def a_folder():
     """A folder for one command, and nothing left of the command after the
     test, one that failed too."""
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp).resolve()
         try:
-            yield folder
+            with fence(folder):
+                yield folder
         finally:
             for pid in left(folder):
                 with contextlib.suppress(ProcessLookupError):
                     os.kill(pid, signal.SIGKILL)
+
+
+@contextlib.contextmanager
+def typed(text):
+    """`text` waiting at this process's own input, which pytest has emptied."""
+    with tempfile.TemporaryFile() as given:
+        given.write(text)
+        given.seek(0)
+        kept = os.dup(0)
+        os.dup2(given.fileno(), 0)
+        try:
+            yield
+        finally:
+            os.dup2(kept, 0)
+            os.close(kept)
 
 
 def once_ready(folder, error=Stop):
@@ -82,7 +118,7 @@ def run(cmd, folder, look=None, cap=60, marked=True):
 
 
 def test_the_exit_and_the_output_are_kept():
-    with a_folder() as folder:
+    with a_folder() as folder, typed(b"for the driver\n"):
         assert pc.run('echo "$DEV_PUSH_BRANCH in $(pwd)"; echo no >&2; '
                       "read x || echo nothing to read; exit 7", folder,
                       {"DEV_PUSH_BRANCH": "main"}, folder / "log", 60, 1) == 7
@@ -104,6 +140,51 @@ def test_what_look_raises_ends_the_command_and_comes_through():
             assert run(f"{PUSH}; sleep 50", folder,
                        once_ready(folder, error)) is error
             assert left(folder) == [], error
+
+
+def test_an_interrupt_as_the_command_starts_ends_it():
+    """It falls inside `Popen`: the command runs, and nobody has its pid."""
+    popen, was = subprocess.Popen, signal.getsignal(signal.SIGINT)
+
+    def interrupted(*args, **kwargs):
+        child = popen(*args, **kwargs)
+        signal.raise_signal(signal.SIGINT)
+        return child
+
+    with a_folder() as folder, mock.patch.object(
+            pc.subprocess, "Popen", interrupted):
+        assert run(PUSH, folder) is KeyboardInterrupt
+        assert left(folder) == []
+    assert signal.getsignal(signal.SIGINT) is was
+
+
+def test_a_command_that_cannot_start_says_so_and_leaves_ctrl_c_as_it_was():
+    was = signal.getsignal(signal.SIGINT)
+    with a_folder() as folder:
+        try:
+            pc.run("exit 0", folder / "gone", {}, folder / "log", 60, 1)
+        except FileNotFoundError:
+            pass
+        else:
+            raise AssertionError("it started in a folder that is not there")
+    assert signal.getsignal(signal.SIGINT) is was
+
+
+def test_a_command_starts_where_no_interrupt_can_be_held():
+    """A thread may set no handler, and an ignored SIGINT stays ignored, for
+    the command too."""
+    came = []
+    with a_folder() as folder:
+        thread = threading.Thread(
+            target=lambda: came.append(run("exit 5", folder)))
+        thread.start()
+        thread.join()
+        was = signal.signal(signal.SIGINT, signal.SIG_IGN)
+        try:
+            came.append(run("kill -INT $$; exit 6", folder))
+        finally:
+            signal.signal(signal.SIGINT, was)
+    assert came == [5, 6]
 
 
 def test_a_command_under_timeout_is_ended():
@@ -154,17 +235,12 @@ def test_a_second_interrupt_ends_the_grace():
 
 def test_a_parent_is_signalled_before_its_child():
     """A shell whose command is ended ahead of it starts the next one."""
-    sent, send = [], pc._send
-
-    def kept(proc, sig):
-        sent.append(proc)
-        send(proc, sig)
-
-    with a_folder() as folder, mock.patch.object(pc, "_send", kept):
+    with a_folder() as folder, mock.patch.object(
+            pc, "_send", wraps=pc._send) as send:
         assert run("timeout 60 sh -c ': > ready; exec sleep 50'; touch pushed",
                    folder, once_ready(folder)) is Stop
         assert not (folder / "pushed").exists()
-    shell, timeout, sleep = sent
+    shell, timeout, sleep = (call.args[0] for call in send.call_args_list)
     assert (timeout.parent, sleep.parent) == (shell.pid, timeout.pid)
 
 
@@ -178,6 +254,25 @@ def test_a_child_with_a_session_of_its_own_is_ended():
         assert run(f'setsid sh -c "{STUBBORN}"; true', folder,
                    once_ready(folder), marked=False) is Stop
         assert left(folder) == []
+
+
+def test_without_a_folder_no_other_process_is_the_commands():
+    """No process of the pod has the variable either. `_send` signals nothing
+    here, so that a module that gets this wrong can be run on it."""
+    sent = []
+    bare = {k: v for k, v in os.environ.items() if k != pc.DIR_ENV}
+    with a_folder() as folder, mock.patch.multiple(
+            pc, GRACE_S=0.1, KILL_S=0.1,
+            _send=lambda proc, sig: sent.append(proc.pid)):
+        for env in ({}, {pc.DIR_ENV: ""}):
+            other = subprocess.Popen(["sleep", "50"], cwd=folder,
+                                     env={**bare, **env})
+            try:
+                assert pc.run("exit 0", folder, env, folder / "log", 60, 1) == 0
+                assert sent == [], env
+            finally:
+                other.kill()
+                other.wait()
 
 
 def test_a_child_that_only_just_started_is_ended():
@@ -232,10 +327,14 @@ def test_a_process_nothing_can_end_does_not_hold_the_driver():
     with a_folder() as folder, mock.patch.multiple(
             pc, GRACE_S=0.1, KILL_S=0.1, _send=lambda proc, sig: None):
         t0 = time.monotonic()
-        assert run("exec sleep 50", folder, cap=0.2) is None
+        assert run("echo out; exec sleep 50", folder, cap=0.2) is None
         assert time.monotonic() - t0 < 10
-        # nor is it told as ended
-        assert left(folder) and pc.end_left(pc.DIR_ENV, folder) == []
+        # nor is it told as ended: the log of its command names it
+        [pid] = left(folder)
+        assert pc.end_left(pc.DIR_ENV, folder) == ([], [pid])
+        assert (folder / "log").read_text() == (
+            f"out\n\n[driver] could not end pid {pid}, which this command "
+            "started: it may still run\n")
 
 
 def test_a_later_process_of_the_same_pid_is_left_alone():
@@ -284,18 +383,20 @@ def test_what_a_killed_driver_left_is_ended_by_the_next():
         was, others = left(ours), left(other)
         # the shell, its `timeout` and the sleep
         assert len(was) == len(others) == 3
-        assert sorted(pc.end_left(pc.DIR_ENV, ours)) == was
+        gone, stuck = pc.end_left(pc.DIR_ENV, ours)
+        assert sorted(gone) == was and stuck == []
         assert left(ours) == [] and left(other) == others
-        assert pc.end_left(pc.DIR_ENV, ours) == []
+        assert pc.end_left(pc.DIR_ENV, ours) == ([], [])
 
 
 def test_the_caller_and_its_ancestors_are_never_ended():
     """A driver started from a command of the folder it looks under."""
     with a_folder() as folder:
-        code = ("import os, sys; sys.path.insert(0, sys.argv[1]); "
-                "import project_command as pc; "
-                "print(pc.end_left(pc.DIR_ENV, sys.argv[2]) "
-                "== [int(sys.argv[3])])")
+        code = ("import sys; sys.path.insert(0, sys.argv[1])\n"
+                "import test_project_command as t\n"
+                "with t.fence(sys.argv[2]):\n"
+                "    print(t.pc.end_left(t.pc.DIR_ENV, sys.argv[2]) "
+                "== ([int(sys.argv[3])], []))")
         done = subprocess.run(
             ["sh", "-c", 'sleep 50 & "$0" -c "$1" "$2" "$3" "$!"; echo alive',
              sys.executable, code, str(TOOLS), str(folder)],

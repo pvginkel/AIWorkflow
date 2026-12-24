@@ -204,13 +204,21 @@ def met(loop) -> str:
                     entry.get("check")))
             rows.append(TEST_MET_ROW.format(
                 id=entry["id"], headline=_told(entry)["headline"],
-                how=f"Met, by the report: {how.rstrip('.')}.",
+                how=_met(entry) + f": {how.rstrip('.')}.",
                 check=f" Its check: {shown}." if shown else ""))
     except Exception as e:
         loop.log("the preconditions of the test phase were not read again "
                  f"({getattr(e, 'details', None) or e})")
         return ""
     return TEST_MET_BLOCK.format(rows="\n".join(rows)) if rows else ""
+
+
+def _met(entry: dict) -> str:
+    """How a precondition came to stand as met. One that an agent struck may be
+    a duplicate or wanted no more, which its reason says."""
+    who = _WRAP_UP_BY_RE.match((entry.get("strike") or {}).get("by") or "")
+    return ("Struck from the report by the wrap-up" if who
+            else "Met, by the report")
 
 
 def strike_met(loop) -> None:

@@ -1521,6 +1521,10 @@ def test_a_later_test_round_reads_what_was_met_again():
         checked = enter(slice_dir, "action", "Set the player", due="test",
                         check="env PLAYER")
         enter(slice_dir, "action", "Skip this one", due="test")
+        double = enter(slice_dir, "action", "Put the player there",
+                       due="test")
+        close_out.strike_entry(slice_dir, double, "a duplicate of A1",
+                               by="wrap-up")
         later = enter(slice_dir, "action", "Promote it")
         close_out.strike_entry(slice_dir, later, "done", by="run-slice")
         clear(slice_dir, "A3", "the operator: 'go on without it'", "test",
@@ -1549,8 +1553,9 @@ def test_a_later_test_round_reads_what_was_met_again():
             "at its last track.",
             f"  - {checked} — Set the player. Met, by the report: its checks "
             "hold: env PLAYER. Its check: `env PLAYER` does NOT hold now: "
-            "PLAYER is not set in this pod."] and later not in "".join(
-                rows)
+            "PLAYER is not set in this pod.",
+            f"  - {double} — Put the player there. Struck from the report by "
+            "the wrap-up: a duplicate of A1."] and later not in "".join(rows)
 
 
 def test_the_module_reaches_the_driver_through_the_loop_alone():

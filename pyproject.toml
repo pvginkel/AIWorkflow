@@ -10,8 +10,11 @@
 # package.
 addopts = "--import-mode=importlib --tb=short"
 testpaths = ["plugins/dev/tools"]
-# An xdist worker has a thread that talks to the main process, so Python warns
-# at each fork of the detach tests. The child never uses that thread.
+# Python warns at a fork beside another thread, since a lock that one holds
+# stays held in the child. An xdist worker has such a thread at each fork of the
+# detach tests, and it holds none that a child needs: it waits in the read of a
+# pipe. The filter would hide the warning for a thread of the product's own too,
+# so `run_loop.detach` refuses to fork beside one that `threading` knows of.
 filterwarnings = ["ignore:This process .* is multi-threaded:DeprecationWarning"]
 
 [tool.ruff]

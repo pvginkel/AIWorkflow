@@ -117,11 +117,14 @@ The mechanical rules the parser holds every author to:
   phases target and no plan hold covers, and no other but the one the run starts from, whose docs the
   run writes: `--dry-run` refuses any other list. A repo a later phase is the first to touch goes
   last. With no order the driver goes by path. The driver follows each push to its end before the
-  next, and takes in what the build before it committed.
+  next, and takes in what the build before it committed. It leaves the order for one thing: where a build
+  goes red and its fix is in a later repo, that repo goes first, and the operator is asked where it holds
+  more of the slice than the fix.
   **`- by hand — <why>`** has the test phase's session deliver the slice, by the project's procedure
   doc, in place of the driver: a stage's first deploy, or pushes that interleave with something only a
   session can do. It needs the test phase on. It may stand beside an order, which the session then
-  follows. A bullet the parser cannot read is a structure error, as with holds.
+  follows. A bullet the parser cannot read is a structure error, as with holds, and so is a section of
+  prose alone.
 - **`## Driver rulings` bends a fixed rule of the driver.** Each bullet has a fixed kind, then a
   target written as in `Target:`, with em-dash-separated fields: `- gate <target> —
   <substitute> — <why>` waives the driver's test gate for that target (`none` for no

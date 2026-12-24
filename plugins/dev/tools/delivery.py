@@ -23,7 +23,9 @@ Everything is on record in state.json's `delivery` before it is acted on, so a
 resume goes on where the round stood: a push that reached origin is not made
 again, and a build is followed again on the commit it is of. What a repo is
 owed is read off that record and off origin (`_owed`), never off the push the
-driver made alone: a commit someone else pushed has a build too.
+driver made alone: a commit someone else pushed has a build too. So a repo is
+on record as owed one from when the run first has commits there (`note`), and
+until a push that carries them came to its end.
 
 Everything here takes the `RunLoop` it works for as `loop`, and reaches the
 driver through its methods alone (loop_errors.py says why). Stdlib only.
@@ -39,6 +41,13 @@ from typing import NamedTuple
 import project_command
 import project_config
 import red_run
+from close_out import (
+    ReportError,
+    _read_store,
+    add_note,
+    find_by_headline,
+    strike_entry,
+)
 from loop_errors import Bailout
 from project_command import DIR_ENV
 from run_prompts import (
@@ -47,15 +56,23 @@ from run_prompts import (
     DELIVERED_BLOCK,
     DELIVERED_EARLIER,
     DELIVERED_FAILED,
+    DELIVERED_FAILED_AGAIN,
+    DELIVERED_FAILED_ENTRY,
+    DELIVERED_FAILED_ONCE,
+    DELIVERED_FAILED_TO_COME,
     DELIVERED_HAD,
     DELIVERED_HELD,
     DELIVERED_NOTHING,
     DELIVERED_PART_BLOCK,
     DELIVERED_ROW,
     DELIVERED_SO_FAR_BLOCK,
+    DELIVERED_UNFOLLOWED,
     DELIVERED_WAITS,
     DELIVERY_CHECK_ROW,
     DELIVERY_CHECKS_BLOCK,
+    DELIVERY_GATE_ROW,
+    DELIVERY_GATES_BLOCK,
+    DELIVERY_KEPT,
     DELIVERY_ORDER,
     DELIVERY_YOURS,
 )
@@ -76,8 +93,8 @@ FOLLOW_SAID = {DELIVERED: "delivered", BUILD_RED: "the build is red",
                ROLLOUT_FAILED: "the rollout failed"}
 
 # The driver's own cap on one command, past which it is ended. The project's
-# command has a deadline of its own, the build's and the roll's: PilotApp's
-# are 80 and 85 minutes. This one is for a command that hangs.
+# command has deadlines of its own, the build's and the roll's. This one is for
+# a command that hangs.
 COMMAND_TIMEOUT = 3 * 3600
 # How often a `follow` is looked at for Pilot's halt while it runs.
 POLL_S = 15
@@ -123,10 +140,12 @@ def parse_order(text: str) -> tuple[list[str], str | None, list[str]]:
     order`. A bullet is a target as a phase writes its `Target:`, with or
     without ` — <why>`, or `by hand — <why>`. Prose and comments are ignored.
     A bullet that is neither is an error, and so is an item of a numbered or
-    `+` list: an order the driver missed is a push made too early."""
+    `+` list, or a section of prose alone: an order the driver missed is a push
+    made too early."""
     targets: list[str] = []
     by_hand: str | None = None
     errors: list[str] = []
+    prose = None            # the first line of a section that says no more
     in_section = in_comment = False
     for n, line in enumerate(text.splitlines(), 1):
         if in_comment or line.lstrip().startswith("<!--"):
@@ -135,7 +154,10 @@ def parse_order(text: str) -> tuple[list[str], str | None, list[str]]:
         if line.startswith("#"):
             in_section = bool(ORDER_RE.match(line))
             continue
-        if not in_section or not ITEM_RE.match(line):
+        if not in_section or not line.strip():
+            continue
+        if not ITEM_RE.match(line):
+            prose = prose or n
             continue
         hand, row = BY_HAND_RE.match(line), ORDER_ROW_RE.match(line)
         if hand and by_hand is None:
@@ -153,6 +175,10 @@ def parse_order(text: str) -> tuple[list[str], str | None, list[str]]:
                           "twice")
         else:
             targets.append(row.group(1))
+    if prose and not (targets or by_hand or errors):
+        errors.append(f"line {prose}: the push order names no repo in a row "
+                      "of its own (`- <target>`), and the driver reads its "
+                      "rows alone")
     return targets, by_hand, errors
 
 
@@ -224,8 +250,9 @@ def _plan_order(loop) -> Order:
 
 def _record(loop) -> dict:
     """`unsettled` is, per repo, the two ends of the range a push of it would
-    have carried when the driver last saw it ahead of origin: there until a
-    push that carries it is followed to its end, whoever made that push."""
+    have carried when the driver last saw commits of the slice's there that
+    origin lacked (`note`): there until a push that carries them is followed to
+    its end, whoever made that push."""
     return loop.state.setdefault(
         "delivery", {"gate_runs": 0, "gates": {}, "unsettled": {},
                      "rounds": []})
@@ -246,7 +273,9 @@ def _open_round(loop) -> dict:
     since, else a new one. `accepted` is the reds its gate passes over
     (`_accept`), `checks` the project's checks it ran, `reds` the runs whose
     red it routed, `pushes` its pushes, and `refused` how often in a row a
-    repo's push did not go out."""
+    repo's push did not go out. `only` is the repos it pushes while nobody has
+    looked at a failed rollout (`_answers`), and `stood` where each repo stood
+    as the driver's part of it was over (`_stands`)."""
     rounds = _record(loop)["rounds"]
     merged = _merged(loop)
     if rounds and rounds[-1]["outcome"] is None:
@@ -266,6 +295,8 @@ def _open_round(loop) -> dict:
 
 def _over(loop, rnd: dict, outcome: str, why: str | None = None) -> bool:
     rnd.update(outcome=outcome, why=why)
+    if outcome in (ALL, FAILED):
+        rnd["stood"] = _stands(loop)
     loop._save_state()
     loop.log(f"[delivery] round {rnd['round']} over: {outcome}"
              + (f" — {why}" if why else ""))
@@ -286,41 +317,55 @@ def by_driver(loop) -> bool:
     return bool(rounds) and rounds[-1]["outcome"] in (ALL, FAILED)
 
 
+def left_over(loop) -> list[Path]:
+    """The repos the driver still owes something in a run it delivers: a push,
+    or the wait for one that is out. None where the project does not push, by
+    the switch as it stands now."""
+    if not loop._push_on():
+        return []
+    return [root for root, base in _repos(loop, out=True)
+            if _standing(loop, root, base)[1]]
+
+
 def owes(loop) -> bool:
     """Whether the loop goes round again before it ends: the pushes are the
-    driver's, and a repo has commits of the slice's that origin lacks. A failed rollout
-    kept the repos after it from being pushed, and a session can commit after
-    the push. More than BEHIND_CAP rounds in a row for the latter stop the
-    run, since a session that commits each time would never let it end."""
-    if not loop._push_on() or (loop.cfg.test_phase and not by_driver(loop)):
+    driver's, and a repo is still owed one, or the wait for one that is out. A
+    failed rollout kept what is behind it back, another hand can push while a
+    session works, and a session can commit after the push. More than
+    BEHIND_CAP rounds in a row for the latter stop the run, since a session
+    that commits each time would never let it end."""
+    if loop.cfg.test_phase and not by_driver(loop):
         return False
-    left = [root for root, base in _repos(loop) if _slices(loop, root, base)]
+    left = left_over(loop)
     if not left:
         return False
-    if any(rnd["outcome"] == ALL for rnd in _rounds(loop)[-1:]):
-        record = _record(loop)
-        record["behind"] = record.get("behind", 0) + 1
-        over = record["behind"] > BEHIND_CAP
-        if over:
-            record["behind"] = 0
-        loop._save_state()
-        if over:
-            raise Bailout(
-                "blocked",
-                details="the test phase's session has left commits behind "
-                        f"{BEHIND_CAP + 1} deliveries in a row, now in "
-                        + ", ".join(map(str, left))
-                        + ", and each has its own push, build and test round. "
-                          "See why it goes on committing, then resume: they "
-                          "are gated and pushed as they stand.")
+    stood = {} if not _rounds(loop) else _rounds(loop)[-1].get("stood") or {}
+    if any(stood.get(str(root), (None, None))[1] for root in left):
+        return True         # it was owed before the session started
+    record = _record(loop)
+    record["behind"] = record.get("behind", 0) + 1
+    over = record["behind"] > BEHIND_CAP
+    if over:
+        record["behind"] = 0
+    loop._save_state()
+    if over:
+        raise Bailout(
+            "blocked",
+            details=f"commits came in behind {BEHIND_CAP + 1} deliveries in a "
+                    f"row, now in {', '.join(map(str, left))}, and each has "
+                    "its own push, build and test round. Where it is the test "
+                    "phase's session that makes them, see why it goes on "
+                    "committing, then resume: they are gated and pushed as "
+                    "they stand.")
     return True
 
 
 def waits(loop) -> bool:
-    """Whether a push of the slice's is still to come behind a failed rollout,
-    with a test round after it: a criterion that needs it is `owed` to it."""
+    """Whether a failed rollout kept something back that a round after this
+    test round still pushes or follows, with another test round behind it: a
+    criterion that needs it is `owed` to that."""
     return any(rnd["outcome"] == FAILED for rnd in _rounds(loop)[-1:]) \
-        and any(_slices(loop, root, base) for root, base in _repos(loop))
+        and bool(left_over(loop))
 
 
 def tested(loop) -> None:
@@ -331,20 +376,79 @@ def tested(loop) -> None:
         loop._save_state()
 
 
-def _unlooked(loop) -> bool:
-    """Whether the last round ended on a failed rollout nobody has looked at
-    yet: a stop came before the test phase's session, or ended it. That
-    session comes first then, and the repos still to be pushed after it. A
-    phase merged since, or a commit the driver has not seen before, is
-    somebody's answer to it, which has to go out to be one."""
-    if not any(rnd["outcome"] == FAILED and "tested" not in rnd
-               and rnd["merged"] == _merged(loop)
-               for rnd in _rounds(loop)[-1:]):
-        return False
-    seen = _record(loop)["unsettled"]
-    return not any(
-        _ends(loop, root, base)[1] != seen.get(str(root), {}).get("commit")
-        for root, base in _going(loop) if not loop._is_shared(root))
+# -- a failed rollout ----------------------------------------------------------
+
+def _broken(loop) -> list[dict]:
+    """The last push of each repo whose last one's rollout failed. What became
+    of an earlier one is over with the push behind it."""
+    last = {row["repo"]: row for rnd in _rounds(loop) for row in rnd["pushes"]
+            if row["pushed"]}
+    return [row for row in last.values() if row["outcome"] == FAILED]
+
+
+def broken(loop) -> bool:
+    """Whether the stage is still behind a rollout that failed, by the last
+    that was seen of it."""
+    return bool(_broken(loop))
+
+
+def _unlooked(loop) -> dict | None:
+    """The round that ended on a failed rollout nobody has looked at yet: a
+    stop came before the test phase's session, or ended it. That session comes
+    first then, and the repos still to be pushed after it. None once a session
+    has looked, or once every such rollout came through."""
+    for rnd in reversed(_rounds(loop)):
+        if "tested" in rnd or rnd["outcome"] in (ALL, BY_AGENT, KEPT):
+            return None
+        if rnd["outcome"] == FAILED:
+            return rnd if _broken(loop) else None
+    return None
+
+
+def _answers(loop, failed: dict) -> list[str]:
+    """The repos that hold somebody's answer to the failed rollout the round
+    `failed` ended on: commits that were not there then, a phase's or a
+    person's, and a push somebody made since. Each has to go out, or to be
+    followed, to be one; no other repo's turn has come. Another session's
+    commits in a shared repo are no answer, and a phase that committed nothing
+    is none either."""
+    out = []
+    for root, base in _repos(loop, out=True):
+        was, owed = (failed.get("stood") or {}).get(str(root), (None, None))
+        now = _standing(loop, root, base)[1]
+        if now == FOLLOW != owed or (
+                now == PUSH and (was is None or _new(loop, root, base, was))):
+            out.append(str(root))
+    return out
+
+
+def _failed_in(loop, rnd: dict) -> list[dict]:
+    """The rollouts that this round saw fail, a second time among them."""
+    mine = [id(row) for row in rnd["pushes"]]
+    return [row for row in _broken(loop) if id(row) in mine]
+
+
+def _seen_failing(loop, rnd: dict) -> bool:
+    """Whether the rollout this round saw fail last had failed in one before:
+    then it is no news, and every other broken one is looked at again too
+    before the round is over."""
+    last = rnd["pushes"][-1]
+    return any(row["outcome"] == FAILED and (row["repo"], row["commit"])
+               == (last["repo"], last["commit"])
+               for was in _rounds(loop) if was is not rnd
+               for row in was["pushes"])
+
+
+def _again(loop, rnd: dict) -> dict | None:
+    """A push whose rollout failed in a round before this one, to be looked at
+    once more now that whatever else was to go out has: one of those pushes, or
+    a phase, may have been its cure. A second look starts no build, and says at
+    once that the stage is well."""
+    mine = [id(row) for row in rnd["pushes"]]
+    repos = {str(root) for root, _ in _repos(loop, out=True)}
+    return next((row for row in _broken(loop)
+                 if id(row) not in mine and row["repo"] in repos
+                 and loop.cfg.delivery_for(Path(row["repo"])).follow), None)
 
 
 # -- the repos, and what each would push ---------------------------------------
@@ -352,12 +456,14 @@ def _unlooked(loop) -> bool:
 def _repos(loop, out: bool = False) -> list[tuple[Path, str]]:
     """The code repos of the run the plan does not hold, each with its base:
     those the plan's order names in that order, then the others by path. Given
-    `out`, one the plan came to hold after its push went out too: what that
-    push started is still to be followed."""
+    `out`, a held one that has something out too, by whoever pushed it: what
+    that push started is still to be followed."""
     named = [root.resolve() for root in _plan_order(loop).roots]
     held = loop._held_roots()
     repos = [(root, base) for root, base in loop._touched_roots()
-             if str(root) not in held or (out and _open_push(loop, root))]
+             if str(root) not in held or (out and (
+                 _open_push(loop, root)
+                 or _standing(loop, root, base)[1] == FOLLOW))]
     return sorted(repos, key=lambda repo: (
         named.index(repo[0].resolve()) if repo[0].resolve() in named
         else len(named)))
@@ -375,23 +481,129 @@ def _ahead(loop, root: Path, base: str) -> bool:
 
 def _going(loop) -> list[tuple[Path, str]]:
     return [(root, base) for root, base in _repos(loop)
-            if _ahead(loop, root, base)]
+            if _slices(loop, root, base)]
+
+
+def own(loop, root: Path) -> set[str]:
+    """The commits of the slice's in `root` by the run's own record: those its
+    phases landed, without what one merged of origin's, those its other
+    sessions reported, and the empty ones the driver has a red commit built
+    again by. A rebase gives them other shas, and in a repo sessions share the
+    driver makes none."""
+    here, shas = root.resolve(), set()
+    landed = loop._landed()[0]
+    for _, at in landed:
+        if Path(at["root"]).resolve() == here:
+            shas.update(loop.git(
+                "rev-list", at["head"], f"^{at['base']}",
+                *([f"^{at['origin']}"] if at.get("origin") else []),
+                root=root, check=False).split())
+    docs = loop.state.get("doc_phase") or {}
+    made = [(c.repo, c.sha) for _, _, by in loop._own_commits(landed)
+            for c in by] + [
+        (c["repo"], c["sha"]) for ran in (docs, *docs.get("earlier", ()))
+        for c in ran.get("commits") or ()] + [
+        (row["repo"], row["again"]) for rnd in _rounds(loop)
+        for row in rnd["pushes"] if "again" in row]
+    shas.update(sha for repo, sha in made
+                if repo and Path(repo).resolve() == here)
+    return shas
+
+
+def _out_there(loop, root: Path, base: str) -> str:
+    """The last commit of `base` that origin has: `base` itself, or, in a shared
+    repo where another session's commits stand on what is out, the one below
+    them."""
+    return (loop.git("merge-base", f"refs/remotes/origin/{base}", base,
+                     root=root) if _ahead(loop, root, base)
+            else _ends(loop, root, base)[1])
+
+
+def seen(loop, root: Path) -> list[str]:
+    """The commits of `root` the driver pushed, or saw standing there unpushed:
+    what they hold is no news to it."""
+    record = loop.state.get("delivery") or {}
+    last = (record.get("unsettled") or {}).get(str(root))
+    return [row["commit"] for rnd in _rounds(loop) for row in rnd["pushes"]
+            if row["repo"] == str(root) and row["pushed"]] + (
+        [last["commit"]] if last else [])
+
+
+def _unpushed(loop, root: Path, base: str, *only: str) -> list[str]:
+    """The commits `base` holds that origin lacks, by the last fetch; `only`
+    is what else `git rev-list` goes by."""
+    tip = _ends(loop, root, base)[0]
+    return loop.git("rev-list", *only,
+                    f"origin/{base}..{base}" if tip else base,
+                    root=root).split()
 
 
 def _slices(loop, root: Path, base: str) -> bool:
-    """Whether what `base` holds over its origin is the slice's. In a shared
-    repo other sessions commit too, and push what they committed: there it is
-    what a round of this run found unpushed and has not settled, or a commit
-    one of the run's own sessions reported."""
+    """Whether what `base` holds over its origin is the slice's to push. In a
+    shared repo other sessions commit too, and push what they committed: there
+    it is only where a commit of the slice's own (`own`) is among it."""
     if not _ahead(loop, root, base):
         return False
-    if not loop._is_shared(root) or str(root) in _record(loop)["unsettled"]:
+    if loop._pass_repos is not None or not loop._is_shared(root):
         return True
-    range_ = (f"origin/{base}..{base}" if _ends(loop, root, base)[0]
-              else base)
-    unpushed = set(loop.git("rev-list", range_, root=root).split())
-    return any(commit.sha in unpushed for _, _, made
-               in loop._own_commits(loop._landed()[0]) for commit in made)
+    return not own(loop, root).isdisjoint(_unpushed(loop, root, base))
+
+
+def _new(loop, root: Path, base: str, was: str) -> list[str]:
+    """The commits of the slice's that `base` holds, that origin lacks and that
+    are in none of what stood there at `was`, whatever sha a rebase gave those
+    since: `git cherry` goes by what a commit changes."""
+    if not loop.git_ok("cat-file", "-e", f"{was}^{{commit}}", root=root):
+        return _unpushed(loop, root, base)
+    tip = _ends(loop, root, base)[0]
+    new = [line[2:] for line in loop.git(
+        "cherry", was, base, *([tip] if tip else []), root=root,
+        check=False).splitlines() if line.startswith("+")]
+    if loop._pass_repos is None and loop._is_shared(root):
+        mine = own(loop, root)
+        new = [sha for sha in new if sha in mine]
+    return new
+
+
+def _standing(loop, root: Path, base: str) -> tuple[str, str | None]:
+    """(the commit `base` stands at, what the slice is owed there): the push of
+    what origin lacks, the follow of what is out and came to no end yet, or
+    None."""
+    return (_ends(loop, root, base)[1],
+            PUSH if _slices(loop, root, base) else
+            FOLLOW if str(root) in (loop.state.get("delivery") or {}).get(
+                "unsettled", ()) else None)
+
+
+def _stands(loop) -> dict[str, list]:
+    """Every repo of the run as it stands (`_standing`), kept in the record for
+    what comes in after."""
+    return {str(root): list(_standing(loop, root, base))
+            for root, base in loop._touched_roots()}
+
+
+def note(loop) -> None:
+    """Each repo that holds commits of the slice's origin lacks, on record as
+    owed a follow (`unsettled`), a held one too. The driver looks as each step
+    of the run lands something, and in every pass of a round before anything
+    else, so that whoever pushes them, an operator over a stop or another
+    session in a shared repo, what that push starts is followed.
+
+    What origin has that came in since the full test run by another way than
+    the driver's take goes on that run's record first
+    (`RunLoop._note_origin_come`): from here on it stands among what the driver
+    saw in the base."""
+    for root, base in loop._touched_roots():
+        if loop._pass_repos is None:
+            loop._note_origin_come(root, base)
+        if not _slices(loop, root, base):
+            continue
+        unsettled = _record(loop)["unsettled"]
+        ends = dict(zip(("from", "commit"), _ends(loop, root, base),
+                        strict=True))
+        if unsettled.get(str(root)) != ends:
+            unsettled[str(root)] = ends
+            loop._save_state()
 
 
 def _ends(loop, root: Path, base: str) -> tuple[str | None, str]:
@@ -493,19 +705,36 @@ def deliver(loop) -> bool:
     The hold is read when the round starts, and again after a test-fixer's
     round, whose session writes in the report too. Everything else is gone
     over in each pass and costs nothing where nothing changed: a gate's
-    greens stand on the trees they ran on, and a check on its range."""
-    if _unlooked(loop):
+    greens stand on the trees they ran on, and a check on its range.
+
+    While nobody has looked at a failed rollout, the round is of the repos that
+    hold an answer to it alone (`only`). Once they are out that rollout is
+    looked at again: come through, the others have their turn in the same
+    round, and else the test phase is next."""
+    for left in _rounds(loop)[-1:]:
+        if left["outcome"] is None and any(
+                row["outcome"] == FAILED for row in left["pushes"][-1:]):
+            return _failed(loop, left)      # a stop fell before its end
+    failed = _unlooked(loop)
+    only = _answers(loop, failed) if failed else []
+    if failed and not only and _rounds(loop)[-1] is failed:
         loop.log("[delivery] the last rollout failed and no test round has "
                  "ruled on it: the test phase comes before the other pushes")
         return False
     loop.state["run_phase"] = "delivery"
     rnd = _open_round(loop)
-    if any(row["outcome"] == FAILED for row in rnd["pushes"][-1:]):
-        return _failed(loop, rnd)       # a stop fell before the round's end
+    if failed:
+        rnd["only"] = sorted({*rnd.get("only", ()), *only})
+        loop.log("[delivery] nobody has looked at the failed rollout yet: "
+                 + (", ".join(Path(repo).name for repo in rnd["only"])
+                    or "nothing")
+                 + " goes out as an answer to it, and no other repo before it "
+                   "is looked at again")
     if _answered(loop, rnd):
         return _back(loop, rnd, "the operator's answer is a phase")
     hold = True
     while True:
+        note(loop)
         if hold:
             loop._owed_hold()
             hold = False
@@ -530,7 +759,7 @@ def deliver(loop) -> bool:
             return _back(loop, rnd, ORIGIN_RED)
         if took:
             continue
-        if _anything_owed(loop) and loop.devlock.configured \
+        if _anything_owed(loop, rnd) and loop.devlock.configured \
                 and not loop.devlock.held:
             if not loop._acquire_devlock(
                     "delivery", loop._origin_while_waiting
@@ -540,9 +769,17 @@ def deliver(loop) -> bool:
             continue        # origin may have moved up to here
         if not rnd["pushes"] and loop._has_unfinished_phase():
             return _back(loop, rnd, f"the plan gained {loop._unfinished_ids()}")
-        if why := _agents_why(loop):
+        if why := _agents_why(loop, rnd):
             return _over(loop, rnd, BY_AGENT, why)
         owed = _next(loop, rnd)
+        if owed is None and _failed_in(loop, rnd):
+            return _failed(loop, rnd)
+        if owed is None and "only" in rnd:
+            del rnd["only"]
+            loop._save_state()
+            loop.log("[delivery] the rollout that had failed came through: "
+                     "the other repos have their turn")
+            continue
         if owed is None:
             _report_holds(loop)
             if loop._has_unfinished_phase():
@@ -557,7 +794,8 @@ def deliver(loop) -> bool:
         ended = _send(loop, rnd, root, base, row, RUN)
         if ended == PHASES:
             return _back(loop, rnd, "the build's red has a phase")
-        if ended == FAILED:
+        if ended == FAILED and not (_seen_failing(loop, rnd)
+                                    and _again(loop, rnd)):
             return _failed(loop, rnd)
         hold = ended == FIXED
 
@@ -566,48 +804,99 @@ ORIGIN_RED = "the full test run is red on what origin brought"
 
 
 def _failed(loop, rnd: dict) -> bool:
-    """The round over on a failed rollout, which is an event of the close-out
-    report: the run goes on over it, and may end `clean` behind it."""
-    _rollout_event(loop, rnd["pushes"][-1],
-                   "none by itself — acceptance looks at what the stage runs "
-                   "before anything else of the slice is pushed, and what it "
-                   "found is noted here.")
+    """The round over on a failed rollout. It is an action of the operator's in
+    the close-out report from here on, one a repo, unless a later push or a
+    second look shows that it came through (`_came_through`), or a session
+    does: the run goes on over it, and may end behind it."""
+    for row in _failed_in(loop, rnd):
+        name = Path(row["repo"]).name
+        _strike_rollouts(loop, row, but=True, why=(
+            f"{name} was pushed again since, at {row['commit'][:12]}, and that "
+            "rollout has an entry of its own"))
+        _rollout_entry(
+            loop, row, "Outstanding actions",
+            f"See to the rollout of {name} at {row['commit'][:12]}: it did not "
+            "come through",
+            "the stage may still run what it ran before the slice.",
+            "Put right what stops it. The slice's push is on origin, and "
+            "nothing more of it is left to push there.")
     if not _going(loop):
         _report_holds(loop)
     return _over(loop, rnd, FAILED)
 
 
-def _rollout_event(loop, row: dict, consequence: str) -> None:
-    """The event of the push `row`, whose rollout failed, once a push."""
-    if "event" not in row:
-        name, commit = Path(row["repo"]).name, row["commit"][:12]
-        row["event"] = loop._report(
-            "Notable events", f"The rollout of {name} at {commit} failed",
-            f"The slice's push of `{commit}` in `{row['repo']}` is on origin "
-            f"with its build green, and `{row['follow']['cmd']}` says that "
-            "its rollout failed or did not come (output: "
-            f"{row['follow']['log']}).\n\nThe end of that output:\n\n"
-            + _tail(row["follow"]["log"]),
-            consequence=consequence,
-            provenance="witnessed — the project's command that follows a "
-                       f"push, {_exited(row['follow'])}")
-        loop._save_state()
+def _rollout_entry(loop, row: dict, kind: str, headline: str,
+                   consequence: str, proposal: str | None = None) -> None:
+    """The entry of the push `row`, whose rollout failed, one a commit: a second
+    look that found no more is a note on it."""
+    if row.get("event"):
+        return
+    name, commit = Path(row["repo"]).name, row["commit"][:12]
+    ran = row["follow"]
+    try:
+        # a stop can fall between the entry and the row's record of it
+        eid = find_by_headline(loop.slice_dir, kind, headline)
+        if eid and any(was.get("event") == eid for rnd in _rounds(loop)
+                       for was in rnd["pushes"]):
+            add_note(loop.slice_dir, eid, "the run loop",
+                     f"`{ran['cmd']}` was run again on the same push once what "
+                     "else there was to push was out, and the rollout has "
+                     f"still not come through (output: {ran['log']}).")
+    except ReportError:
+        eid = None              # `_report` says that it cannot be written
+    row["event"] = eid or loop._report(
+        kind, headline,
+        f"The slice's push of `{commit}` in {name} is on origin with its "
+        f"build green, and `{ran['cmd']}` says that its rollout failed or did "
+        f"not come (output: {ran['log']}).\n\nThe end of that output:\n\n"
+        + _tail(ran["log"]),
+        consequence=consequence, proposal=proposal,
+        provenance="witnessed — the project's command that follows a push, "
+                   f"{_exited(ran)}")
+    loop._save_state()
 
 
-def _anything_owed(loop) -> bool:
+def _came_through(loop, row: dict) -> None:
+    """The delivered push `row` ends every rollout of its repo that had failed:
+    what it left for the operator is struck. The fixes pass strikes its own at
+    its end, and a run's entry was answered by then."""
+    if loop._pass_repos is None:
+        _strike_rollouts(loop, row, why=(
+            f"the rollout came through: `{(row['follow'] or {}).get('cmd')}` "
+            f"says that {Path(row['repo']).name} at {row['commit'][:12]} is "
+            "delivered"))
+
+
+def _strike_rollouts(loop, row: dict, why: str, but: bool = False) -> None:
+    """The entries of the failed rollouts of `row`'s repo struck, `but` for
+    its own commit's where that is given."""
+    for eid in dict.fromkeys(
+            was["event"] for rnd in _rounds(loop) for was in rnd["pushes"]
+            if was["repo"] == row["repo"] and was.get("event")
+            and not (but and was["commit"] == row["commit"])):
+        try:
+            if _struck(loop, eid):
+                continue
+            strike_entry(loop.slice_dir, eid, why, by="the run loop")
+            loop.log(f"[delivery] close-out {eid} struck: {why}")
+        except ReportError as e:
+            loop.log(f"[delivery] close-out {eid} not struck ({e})")
+
+
+def _struck(loop, eid: str) -> bool:
+    return any(entry["id"] == eid and entry.get("strike")
+               for entry in _read_store(loop.slice_dir)["entries"])
+
+
+def _anything_owed(loop, rnd: dict | None = None) -> bool:
     """Whether a push or the wait for one is still to come, which is what the
     lease is for: a push of the driver's or, where the session delivers, of
-    the session's. With neither, the test phase takes it itself. Each repo
-    that is ahead of its origin goes on record as `unsettled` here, in every
-    pass that comes this far."""
-    unsettled = _record(loop)["unsettled"]
-    for root, base in _going(loop):
-        ends = dict(zip(("from", "commit"), _ends(loop, root, base),
-                        strict=True))
-        if unsettled.get(str(root)) != ends:
-            unsettled[str(root)] = ends
-            loop._save_state()
-    return any(str(root) in unsettled for root, _ in _repos(loop, out=True))
+    the session's, or a second look at a rollout that failed. With none of
+    them, the test phase takes it itself."""
+    note(loop)
+    return any(_standing(loop, root, base)[1]
+               for root, base in _repos(loop, out=True)) or bool(
+        rnd is not None and _again(loop, rnd))
 
 
 def _answered(loop, rnd: dict) -> bool:
@@ -631,6 +920,12 @@ def _answered(loop, rnd: dict) -> bool:
             _ended(loop, push, RED)
         red_run.append(loop)
         return True
+    if rows:
+        loop.log(f"[delivery] {', '.join(map(red_run.suite, rows))}: a commit "
+                 "was made since the question on its red, so no phase is "
+                 "appended for the answer, and what the "
+                 + ("build" if push is not None else "gate")
+                 + " comes to now decides")
     loop.state.pop("red_question")
     if rows and push is not None:
         push["outcome"] = RED       # something was done about it: look again
@@ -645,12 +940,12 @@ def _ruled(loop, row: dict) -> bool:
             else loop._ruled_rows([row])[0][0] != "red")
 
 
-def _agents_why(loop) -> str | None:
+def _agents_why(loop, rnd: dict) -> str | None:
     """Why the test phase's session delivers this round; None where the driver
     does. In a project that runs no test phase the session has no procedure
     to deliver by: there a repo the driver cannot take origin into stops the
     run."""
-    left = _left(loop)
+    left = _left(loop, rnd.get("only"))
     if not loop.cfg.test_phase:
         if left:
             raise Bailout(
@@ -661,24 +956,29 @@ def _agents_why(loop) -> str | None:
                         + ". Bring each base onto its origin by hand, then "
                           "resume.")
         return None
-    if not loop.cfg.follows:
-        return "the project names no command that follows a build"
     if by_hand := _plan_order(loop).by_hand:
         return f"the plan has it delivered by hand: {by_hand}"
+    if not loop.cfg.follows:
+        return NO_FOLLOW
     if left:
         return "origin was not taken in: " + "; ".join(
             f"{root.name}, {why}" for root, why in left)
     return None
 
 
-def _left(loop) -> list[tuple[Path, str]]:
-    """The repos owed a push whose origin holds commits their base lacks,
-    after the driver's take: each with why it left them out."""
+NO_FOLLOW = "the project names no command that follows a build"
+
+
+def _left(loop, only: list[str] | None = None) -> list[tuple[Path, str]]:
+    """The repos owed a push, of `only` where that is given, whose origin holds
+    commits their base lacks, after the driver's take: each with why it left
+    them out."""
     out = []
     for root, base in _going(loop):
         tip, _ = _ends(loop, root, base)
-        if tip is None or loop.git_ok("merge-base", "--is-ancestor", tip,
-                                      base, root=root):
+        if tip is None or (only is not None and str(root) not in only) \
+                or loop.git_ok("merge-base", "--is-ancestor", tip, base,
+                               root=root):
             continue
         why = next((row["why"] for row in
                     reversed(loop.state.get("test_origin") or [])
@@ -705,8 +1005,11 @@ FIXED, PHASES = "fixed", "phases"
 def _gate(loop, rnd: dict, road: Road) -> str | None:
     """The gate over every repo of the run with a kc manifest, on the base as
     it would be pushed: lint, build, and the tests over what changed since
-    the full test run (`RunLoop._run_doc_gate`). None once each is green."""
+    the full test run (`RunLoop._run_doc_gate`). None once each is green. In a
+    round of `only` some of them the others have it before their own push."""
     for root in loop._sweep_targets():
+        if str(root) not in rnd.get("only", (str(root),)):
+            continue
         while red := _gate_run(loop, rnd, root):
             way = road.gate_red(loop, rnd, root, *red)
             if way is not None:
@@ -790,7 +1093,7 @@ def _passed_over(loop, rnd: dict, root: Path, row: dict, cmd: str, log: Path,
     noted, one measured as older than what the slice wrote since its suite's
     last full green, where `older` lets that count, or one of another
     session's uncommitted edit in a shared repo. What was measured is on the
-    row either way."""
+    row either way, and an older one has its entry."""
     if row["verb"] == "test":
         if loop._noted_again(root, row["component"], log, start):
             _accept(loop, rnd, root, cmd, log,
@@ -799,11 +1102,14 @@ def _passed_over(loop, rnd: dict, root: Path, row: dict, cmd: str, log: Path,
         with _counted(loop, root) as ds:
             measured = loop._measure_doc_red(
                 ds, log, **_gate_args(loop, rnd, root))
-        if measured and measured["older"] and older:
-            loop._report_older_doc_red(measured, root)
-            _accept(loop, rnd, root, cmd, log,
-                    "older than what the slice wrote since")
-            return True
+        if measured and measured["older"]:
+            if older:
+                loop._report_older_doc_red(measured, root)
+                _accept(loop, rnd, root, cmd, log,
+                        "older than what the slice wrote since")
+                return True
+            loop._report_older_doc_red(measured, root, asked=True)
+            row["older"] = True         # for the question's words
         row["measured"] = measured["text"] if measured else ""
     if loop._green_on_commit(root, cmd, log):
         _accept(loop, rnd, root, cmd, log, "green on the commit alone: "
@@ -855,24 +1161,42 @@ def end_left(loop) -> None:
     """A command of the project's that outlived a driver killed alone ended,
     before it can push what a resume is about to change."""
     folder = loop.slice_dir / "delivery"
-    if folder.is_dir() and (left := project_command.end_left(DIR_ENV, folder)):
+    if not folder.is_dir():
+        return
+    ended, stuck = project_command.end_left(DIR_ENV, folder)
+    if ended:
         loop.log("[delivery] ended what the driver before this one had left "
-                 f"running: pid {', '.join(map(str, left))}")
+                 f"running: pid {', '.join(map(str, ended))}")
+    if stuck:
+        loop.log("[delivery] could not end what the driver before this one had "
+                 f"left running: pid {', '.join(map(str, stuck))}. It may still "
+                 "push")
 
 
 def finish_open_round(loop) -> None:
     """A resume's first work: what a killed driver left running is ended
     (`end_left`). Then the test-fixer's round a stop left open over one of
     Delivery's reds is finished on the red it was given, before the commit it
-    may have made moves the head under the next step."""
+    may have made moves the head under the next step. Of a build's red that it
+    leaves the slice's the phase goes on record here, since what it measured is
+    known to nobody once another suite's phase, on record already, has closed
+    the round. A gate's is the operator's question, and the fixes pass has no
+    phases."""
     end_left(loop)
     for rnd in _rounds(loop)[-1:]:
         for run in rnd["reds"] if rnd["outcome"] is None else ():
             for row in run["results"]:
-                rec = loop._suite_fixer(row)
-                if rec is not None and "as" not in rec:
-                    with _looked_at_again(loop, _push_of(rnd, run)):
+                rec, push = loop._suite_fixer(row), _push_of(rnd, run)
+                if rec is None:
+                    continue
+                if "as" not in rec:
+                    with _looked_at_again(loop, push):
                         loop._fix_sweep_red(run["run"], row, rec)
+                if push is not None and push["outcome"] is None \
+                        and loop._pass_repos is None \
+                        and not red_run.phases_for(loop.state, row) \
+                        and red_run.course(loop, run, row) == red_run.PHASE:
+                    red_run.plan(loop, run["run"], [row])
 
 
 def _push_of(rnd: dict, run: dict) -> dict | None:
@@ -967,6 +1291,8 @@ def _checks(loop, rnd: dict, road: Road) -> None:
     the run (`delivery_hold`): what it found may be in a commit, and the driver
     takes no commit out of merged history."""
     for root, base in _going(loop):
+        if str(root) not in rnd.get("only", (str(root),)):
+            continue
         ends = _ends(loop, root, base)
         over = f"{ends[0] or ''}..{ends[1]}"
         for n, cmd in enumerate(_before(loop, root), 1):
@@ -979,6 +1305,58 @@ def _checks(loop, rnd: dict, road: Road) -> None:
             loop._save_state()
             if ran["exit"] != 0:
                 road.hold(loop, root, base, ran, over)
+            _let_out(loop, root, ran, ends[1])
+
+
+# How a check says that an answer to an earlier stop let a hit of it out
+# (docs/project-contract.md § Delivery).
+LET_OUT = "ACCEPTED"
+# By which the entry comes to the operator (close_out.py's table): nothing else
+# would show an answer that is not theirs.
+LET_OUT_LABELS = {"trigger": "fault", "impact": "severe", "signal": "silent"}
+
+
+def _let_out(loop, root: Path, ran: dict, head: str) -> None:
+    """The hits that a check passed on an answer, entered for the operator in
+    the close-out report, each once: the answer is read by the check and by
+    nobody else, and one that is not theirs would let a secret out with no word
+    of it anywhere they look."""
+    try:
+        text = Path(ran["log"]).read_text(errors="replace")
+    except OSError:
+        return
+    said = _record(loop).setdefault("let_through", {}).setdefault(
+        str(root), [])
+    new = [line for line in dict.fromkeys(
+               ln.strip() for ln in text.splitlines())
+           if line.startswith(LET_OUT) and line not in said]
+    if not new:
+        return
+    headline = (f"{len(new)} hit{'s' if len(new) > 1 else ''} of the check "
+                f"before {root.name}'s push went out on an answer, up to "
+                f"{head[:12]}")
+    quoted = [f"> {line}" for line in new]
+    try:
+        # a stop can fall between the entry and the record of its lines
+        there = any(set(quoted) <= set(entry.get("body") or ())
+                    for entry in _read_store(loop.slice_dir)["entries"])
+    except ReportError:
+        there = False           # `_report` says that it cannot be written
+    if there or loop._report(
+            "Notable events", headline,
+            f"The project's check before a push of {root.name} found "
+            "something and let it out, because an answer in the slice's "
+            "documents accepts it:\n\n" + "\n".join(quoted)
+            + "\n\nThe check takes the answer from the document it stands in, "
+            f"whoever wrote it there. Its whole output: {ran['log']}.",
+            consequence="what those lines name is on origin with the push. "
+                        "Where an answer is not yours, it has to be treated as "
+                        "public.",
+            proposal="close, where each of these answers is yours",
+            provenance=f"witnessed — `{ran['cmd']}`, {_exited(ran)}",
+            labels=LET_OUT_LABELS):
+        said += new
+        loop._save_state()
 
 
 def unread(loop, roots: list[Path]) -> list[Path]:
@@ -1076,21 +1454,26 @@ def _next(loop, rnd: dict) -> tuple[Path, str, dict | None] | None:
     A commit whose build went red is followed afresh once nothing of its own
     repo's is left to push: a phase that found nothing to change there, one
     whose fix went into another repo, what a `blocked` test-fixer named put
-    right, or the build the operator asked for. A fix in another repo goes
-    out first, whatever the order says, since no build is green without it."""
-    repos = _repos(loop, out=True)
-    for root, base in repos:
+    right, or the build the operator asked for. A fix in another repo goes out
+    ahead of whatever that repo is owed itself (`_fix_first`).
+
+    Once everything is out, a rollout that failed in a round before this one is
+    looked at again (`_again`)."""
+    for root, base in _repos(loop, out=True):
+        if str(root) not in rnd.get("only", (str(root),)):
+            continue
         owed, row = _owed(loop, rnd, root, base)
         if owed is None:
             continue
+        if owed != FOLLOW and (first := _fix_first(loop, rnd, root)):
+            return first
         if owed != AFRESH:
             return root, base, row
-        red = row is not None and row["outcome"] == RED
-        for other, its_base in repos if red else ():
-            if other.resolve() in _landed_since(loop, root):
-                first, its_row = _owed(loop, rnd, other, its_base)
-                if first in (PUSH, FOLLOW):
-                    return other, its_base, its_row
+        return root, base, _afresh(loop, rnd, root, base, row)
+    if row := _again(loop, rnd):
+        root, base = Path(row["repo"]), row["base"]
+        _record(loop)["unsettled"][row["repo"]] = {
+            "from": row["from"], "commit": row["commit"]}
         return root, base, _afresh(loop, rnd, root, base, row)
     return None
 
@@ -1098,32 +1481,41 @@ def _next(loop, rnd: dict) -> tuple[Path, str, dict | None] | None:
 def _afresh(loop, rnd: dict, root: Path, base: str,
             row: dict | None) -> dict:
     """A push to follow for a commit that is on origin and was not followed to
-    its end, `row` the repo's last push: that same commit's again, or, where
-    the base has gone on, that of whoever pushed what it holds now."""
-    head = _ends(loop, root, base)[1]
-    was = row if row is not None and row["pushed"] else {"push": None}
-    if was.get("commit") == head:
-        mine = {key: was[key] for key in ("from", "commit", "by") if key in was}
+    its end, `row` the repo's last push: that same commit's again, with what
+    the command that pushed it said, or, where origin has gone on, that of
+    whoever pushed what it holds of the base now."""
+    head = _out_there(loop, root, base)
+    was = row if row is not None and row["pushed"] else {}
+    failed = was.get("outcome") == FAILED
+    if was.get("commit") == head or failed:
+        head = was["commit"]
+        mine = {key: was[key] for key in ("from", "commit", "by", "push")
+                if key in was}
     else:
         seen = _record(loop)["unsettled"][str(root)]
         mine = {"from": seen["from"], "commit": head, "by": "another hand"}
     fresh = {"repo": str(root), "base": base, "pushed": True,
-             "push": was["push"], "follow": None, "outcome": None, **mine}
+             "push": None, "follow": None, "outcome": None, **mine}
     rnd["pushes"].append(fresh)
     loop._save_state()
     loop.log(f"[delivery] {head[:12]} of {root.name} is on origin"
              + (", pushed by another hand" if "by" in fresh else "")
-             + ", and was not followed to a green build: followed now")
+             + (", and its rollout failed: looked at again now that the rest "
+                "is out" if failed else
+                ", and was not followed to a green build: followed now"))
     return fresh
 
 
 def _owed(loop, rnd: dict, root: Path, base: str
           ) -> tuple[str | None, dict | None]:
     """What `root` is owed, and its last push. A push on record with no
-    outcome is closed here where a later commit overtook it, and origin is
-    asked about one a stop fell behind."""
+    outcome is closed here where a later commit overtook it, or where the round
+    it is of is over: its commit is then followed afresh, as a push of this
+    round, by which alone an answer or a test-fixer finds the build a red is
+    of. Origin is asked about one a stop fell behind."""
     _, row = _last_push(loop, root)
     held = str(root) in loop._held_roots()
+    more = _slices(loop, root, base)
     if row is not None and row["outcome"] is None:
         if not row["pushed"]:
             while (out := _on_origin(loop, root, row)) is None:
@@ -1131,28 +1523,144 @@ def _owed(loop, rnd: dict, root: Path, base: str
                          "push went out", "origin could not be reached")
             row["pushed"] = out     # a stop fell between the two
             loop._save_state()
-        if row["pushed"] and (held or not _ahead(loop, root, base)):
+            more = _slices(loop, root, base)
+        if row["pushed"] and (held or not more) and any(
+                row is mine for mine in rnd["pushes"]):
             return FOLLOW, row
         _ended(loop, row, NOT_PUSHED if not row["pushed"] else
                RED if (row["follow"] or {}).get("exit") == BUILD_RED
                else OVERTAKEN)
-    if held:
-        return None, row
-    if _ahead(loop, root, base):
-        return PUSH, None
+    if more:
+        return (None if held else PUSH), None
     if str(root) in _record(loop)["unsettled"]:
         return AFRESH, row
     return None, row
 
 
-def _landed_since(loop, root: Path) -> set[Path]:
-    """The repos a phase put commits in since the round `root`'s last push was
-    made in began."""
+# -- a red build's fix in another repo -----------------------------------------
+
+def _landed_since(loop, root: Path) -> dict[str, dict]:
+    """The phases that landed commits since the round `root`'s last push was
+    made in began, each by its id with its range."""
     rnd, _ = _last_push(loop, root)
-    since = [ps.get("landed") or {} for ps in loop.state["phases"].values()
-             if ps.get("status") == "merged"][rnd["merged"] if rnd else 0:]
-    return {Path(at["root"]).resolve() for at in since
+    merged = [(pid, ps.get("landed") or {})
+              for pid, ps in loop.state["phases"].items()
+              if ps.get("status") == "merged"][rnd["merged"] if rnd else 0:]
+    return {pid: at for pid, at in merged
             if at.get("root") and at.get("base") != at.get("head")}
+
+
+def _fixed_in(loop, root: Path) -> dict[Path, set[str]]:
+    """Where the phases that have a fix of `root`'s red build put their
+    commits: {repo: them}. Its red phases, where one landed anything, and else
+    any phase that merged since, which somebody added for it."""
+    since = _landed_since(loop, root)
+    red = {pid: at for pid, at in since.items()
+           if any(row["repo"] == str(root) for row in (
+               red_run.phase(loop.state, pid) or {}).get("rows") or ())}
+    found: dict[Path, set[str]] = {}
+    for at in (red or since).values():
+        found.setdefault(Path(at["root"]).resolve(), set()).update(loop.git(
+            "rev-list", f"{at['base']}..{at['head']}", root=Path(at["root"]),
+            check=False).split())
+    return found
+
+
+def _fix_first(loop, rnd: dict, root: Path
+               ) -> tuple[Path, str, dict | None] | None:
+    """The repo that goes out before `root` is owed anything more, as `_next`
+    gives it: `root`'s last build is red and the fix is in that repo, a
+    phase's or one that somebody committed there by hand. No build of `root`'s
+    is green without it, so it goes first whatever the plan's order says.
+
+    What else is unpushed there goes out with it. Where the plan has `root`
+    ahead of that repo, those commits may need the build that is red, which is
+    what the order is for: then the operator is asked once
+    (`_ask_order`)."""
+    _, red = _last_push(loop, root)
+    if red is None or red["outcome"] != RED or loop._pass_repos is not None:
+        return None
+    stood, fixed = red.get("stood") or {}, _fixed_in(loop, root)
+    order = [named.resolve() for named in _plan_order(loop).roots]
+    for other, base in _repos(loop, out=True):
+        if other == root or str(other) not in rnd.get("only", (str(other),)):
+            continue
+        was = stood.get(str(other), (None, None))[0]
+        new = set(_new(loop, other, base, was) if was else
+                  _unpushed(loop, other, base))
+        phases = fixed.get(other.resolve(), set())
+        by_hand = (set() if loop._is_shared(other)
+                   else new - own(loop, other))
+        if not (new & phases or by_hand):
+            continue
+        rest = [sha for sha in _unpushed(loop, other, base, "--no-merges")
+                if sha not in new]
+        here = order.index(root.resolve()) if root.resolve() in order else None
+        there = order.index(other.resolve()) if other.resolve() in order \
+            else len(order)
+        if rest and here is not None and here < there \
+                and str(other) not in red.get("ahead_of_order", ()):
+            _ask_order(loop, root, red, other, rest)
+        owed, row = _owed(loop, rnd, other, base)
+        if owed in (PUSH, FOLLOW):
+            loop.log(f"[delivery] {other.name} goes out before {root.name}, "
+                     "whose build is red: it holds the fix")
+            return other, base, row
+    return None
+
+
+def _ask_order(loop, root: Path, red: dict, other: Path,
+               rest: list[str]) -> None:
+    """Stop the run where the fix of `root`'s red build is in `other`, with
+    commits that the plan's order has go out after `root` (exit 4). It costs no
+    stop more: `other`'s push starts no build of `root`'s, so the run would
+    stop on that red build behind it, and here the answer is given for both
+    (`asked`, by which the resume has it built again). A plain resume is the
+    recommendation."""
+    count = f"{len(rest)} other commit{'s' if len(rest) > 1 else ''}"
+    subjects = "\n".join(
+        "- " + loop.git("log", "-1", "--format=%s (`%h`)", sha, root=other)
+        for sha in rest[:10])
+    stop = Bailout(
+        "delivery_red", question=True,
+        details=f"the build of {red['commit'][:12]} in {root} is red, and its "
+                f"fix is in {other}, unpushed, with {count} of the slice's "
+                f"that plan.md's `## Push order` has go out after {root.name}. "
+                f"The resume pushes {other.name} first, unless the fix is on "
+                f"origin by then, and has {root.name} built again.",
+        asks=[{
+            "kind": "decision",
+            "headline": f"Push {other.name} ahead of {root.name}, whose build "
+                        "waits for a fix there",
+            "body": f"The build of {root.name} is red, and its fix was "
+                    f"committed in {other.name}. No build of {root.name} is "
+                    "green before that fix is on origin. The plan has "
+                    f"{root.name} go out and build first, and {other.name} "
+                    f"holds {count} that would go out with the fix.\n\n"
+                    f"I recommend pushing {other.name} first: it is the one "
+                    "way that needs nothing of you. What it takes along may "
+                    f"need the build of {root.name} that is still to come. "
+                    "Its rollout then fails until that build is out, and that "
+                    "costs one more round of acceptance.\n\n"
+                    f"What {other.name} would take along:\n\n{subjects}"
+                    + (f"\n- and {len(rest) - 10} more" if len(rest) > 10
+                       else ""),
+            "options": [
+                {"label": f"Push {other.name} first",
+                 "line": f"All of it goes out, ahead of the plan's order. Then "
+                         f"the driver has {root.name} built again."},
+                {"label": "I push the fix alone",
+                 "line": f"You put that one commit on {other.name}'s origin. "
+                         f"The driver then has {root.name} built again, and "
+                         f"the rest of {other.name} goes out after it."},
+                {"label": "Stop the slice",
+                 "line": f"The run stays stopped here, with {root.name}'s push "
+                         "on origin and its build red."}],
+            "recommend": f"Push {other.name} first"}])
+    # saved with the bail's own record: a run killed before that asked nobody
+    red.setdefault("ahead_of_order", []).append(str(other))
+    red["asked"] = _merged(loop)
+    raise stop
 
 
 def _on_origin(loop, root: Path, row: dict) -> bool | None:
@@ -1184,7 +1692,7 @@ def _send(loop, rnd: dict, root: Path, base: str, row: dict | None,
     conf = loop.cfg.delivery_for(root)
     if not conf.follow:
         return _ended(loop, row, PUSHED)
-    if (row["follow"] or {}).get("exit") != BUILD_RED:
+    if (row["follow"] or {}).get("exit") != BUILD_RED:   # else a stop fell
         _follow(loop, rnd, root, base, row, conf.follow)
     code = row["follow"]["exit"]
     if code == DELIVERED:
@@ -1200,6 +1708,8 @@ def _ended(loop, row: dict, outcome: str) -> None:
     if outcome in SETTLED:
         _record(loop)["unsettled"].pop(row["repo"], None)
     loop._save_state()
+    if outcome == ALL:
+        _came_through(loop, row)
 
 
 def _push(loop, rnd: dict, root: Path, base: str) -> dict | None:
@@ -1314,14 +1824,21 @@ def _build_red(loop, rnd: dict, root: Path, row: dict,
     A red the operator's ruling accepts lets the round go on. One that is
     noted does not: the build deployed nothing, and nothing is left to push
     that would start another, so it is the operator's question
-    (`delivery_red`). So is one of a commit whose code was red before and had
-    its red phase: that phase found nothing to change in this repo, and a
-    second would find no more. The resume follows the same commit afresh, and
-    where it is still red with nothing merged since, the operator wants it
-    built again (`_build_again`).
+    (`delivery_red`). So is a suite red in a second build of the same code
+    after its red phase: that phase found nothing to change in this repo, and
+    a second would find no more. One that shows first in that second build
+    still gets its fixer and its phase. The resume follows the same commit
+    afresh, and where it is still red with nothing merged since, the operator
+    wants it built again (`_build_again`), but for a repo the plan came to hold
+    over the stop, whose push would not go out: they are asked again.
+
+    Where every repo stood as the build was found red is kept on its push
+    (`stood`): what comes into another one after that can be its fix
+    (`_fix_first`).
 
     The lease is let go before anything looks into the red: a red build left
     the stage as it was, and a test-fixer's round can take an hour."""
+    row.setdefault("stood", _stands(loop))
     before = [other for kept in _rounds(loop) for other in kept["pushes"]
               if other is not row and other["repo"] == row["repo"]
               and other["outcome"] == RED and "again" not in other
@@ -1329,7 +1846,8 @@ def _build_red(loop, rnd: dict, root: Path, row: dict,
     asked = next((other for other in reversed(before)
                   if other["commit"] == row["commit"]
                   and other.get("asked") == _merged(loop)), None)
-    if asked and not _waived(loop, asked):
+    if asked and not _waived(loop, asked) \
+            and str(root) not in loop._held_roots():
         _build_again(loop, root, row)
         return FIXED
     nth = 1 + sum(1 for other in before if other in rnd["pushes"])
@@ -1347,9 +1865,11 @@ def _build_red(loop, rnd: dict, root: Path, row: dict,
                  "rulings` — the round goes on")
         return _ended(loop, row, ACCEPTED)
     loop.devlock.release(loop.log)
-    if not (before and any(red_run.phases_for(loop.state, r) for r in rows)):
+    routed = [r for r in rows if not red_run.phases_for(loop.state, r)] \
+        if before else rows
+    if routed:
         with _looked_at_again(loop, row):
-            phased = road.build_red(loop, run, rows)
+            phased = road.build_red(loop, run, routed)
         if phased or any(red_run.fixed(loop, run, r, loop._suite_fixer(r))
                          for r in rows):
             _ended(loop, row, RED)
@@ -1450,12 +1970,22 @@ def _ask_build(loop, name: str, root: Path, row: dict, rows: list[dict],
     here = [r for r in rows if r["component"]]
     suites = ", ".join(red_run.suite(r) for r in rows)
     body, details, fixer = _build_facts(loop, name, rows)
-    phased = [pid for r in rows for pid in red_run.phases_for(loop.state, r)]
-    done = (f"{red_run.phases_said(phased)}, and nothing more is left to push "
-            f"in {root.name}" if phased else
-            "The test-fixer did not settle it, and nothing measured makes it "
-            "this slice's" if fixer else
-            "Nothing measured makes it this slice's")
+    had = {red_run.suite(r): red_run.phases_for(loop.state, r) for r in rows}
+    phased = [pid for ids in had.values() for pid in ids]
+    others = [suite for suite, ids in had.items() if not ids]
+    unsettled = ("the test-fixer did not settle it, and nothing measured makes "
+                 "it this slice's" if fixer else
+                 "nothing measured makes it this slice's")
+    done = ("; ".join(
+                f"{red_run.phases_said(ids)}" if len(had) == 1 else
+                f"{red_run.phases_said(ids).removesuffix('it')}{suite}"
+                for suite, ids in had.items() if ids)
+            + (f"; of {', '.join(others)}, {unsettled}" if others else "")
+            + f", and nothing more is left to push in {root.name}" if phased
+            else unsettled[0].upper() + unsettled[1:])
+    if str(root) in loop._held_roots():
+        done += (". The plan holds that repo by now, so no build can be "
+                 "started there: lift the hold to have one")
     fix, build = "Fix it in this slice", BUILD_AGAIN["label"]
     why = ("I recommend fixing it here: a second build of the same code was "
            "red, so a third would most likely be as well." if rebuilt else
@@ -1499,34 +2029,32 @@ RUN = Road(_gate_red, red_run.route, _hold, _ask_build)
 def told(loop) -> str:
     """Delivery as the test phase's dispatch carries it. Where the driver
     delivered: each repo's pushes with how they ended (`_told_repo`), a failed
-    rollout first, and the repos not pushed yet. Where the session does: why,
-    the plan's order, and what is out already. Under either, what the
-    project's checks before the pushes wrote."""
+    rollout first, and what the driver still pushes or follows. Where the
+    session does: why, the plan's order, and what is out already. Under
+    either, what the project's checks before the pushes wrote."""
     rounds = _rounds(loop)
     if not rounds:
         return ""
-    out, had = _out(rounds)
+    out, had, handed = _out(rounds)
     ahead = {str(root) for root, _ in _going(loop)}
     said = ""
     if by_driver(loop):
-        failed = [Path(repo).name for repo, pushes in out.items()
-                  if pushes[-1]["outcome"] == FAILED]
-        rows = _told_repos(loop, out.values(), had)
-        rows += [DELIVERED_WAITS.format(root=root)
-                 for root, base in _going(loop) if _slices(loop, root, base)]
-        rows += [DELIVERED_HELD.format(root=root, why=why)
-                 for root, why in _held_back(loop)]
+        rows = _told_repos(loop, out.values(), had, handed)
+        to_come = _told_to_come(loop)
+        rows += to_come + [DELIVERED_HELD.format(root=root, why=why)
+                           for root, why in _held_back(loop)]
         said = (DELIVERED_BLOCK if loop.cfg.test_phase
                 else DELIVERED_BARE_BLOCK).format(
-            first=DELIVERED_FAILED.format(repos=", ".join(failed))
-            if failed else "",
+            first=_told_failed(loop, bool(to_come)),
             rows="\n".join(rows or [DELIVERED_NOTHING]))
+        if not loop.cfg.test_phase and (gates := _told_gates(loop)):
+            said += DELIVERY_GATES_BLOCK.format(rows="\n".join(gates))
     elif rounds[-1]["outcome"] == BY_AGENT:
-        order = _plan_order(loop)
-        if order.roots or loop.cfg.follows:
-            said = DELIVERY_YOURS.format(
-                why=rounds[-1]["why"],
-                order=DELIVERY_ORDER.format(order=", then ".join(
+        order, why = _plan_order(loop), rounds[-1]["why"]
+        said = _told_failed(loop, False)
+        if order.roots or why != NO_FOLLOW:
+            said += DELIVERY_YOURS.format(
+                why=why, order=DELIVERY_ORDER.format(order=", then ".join(
                     map(str, order.roots))) if order.roots else "")
         if loop.cfg.follows:        # an earlier session's own push
             for root, base in _repos(loop):
@@ -1543,24 +2071,79 @@ def told(loop) -> str:
                             (DELIVERED_SO_FAR_BLOCK, True)):
             if rows := _told_repos(
                     loop, [pushes for repo, pushes in out.items()
-                           if pushes and (repo in ahead) is more], had):
+                           if pushes and (repo in ahead) is more], had,
+                    handed):
                 said += block.format(rows="\n".join(rows))
-    if checks := _told_checks(rounds, had):
+    elif rounds[-1]["outcome"] == KEPT:
+        said = _told_failed(loop, False) + DELIVERY_KEPT
+        if rows := _told_repos(loop, out.values(), had, handed):
+            said += DELIVERED_PART_BLOCK.format(rows="\n".join(rows))
+    if checks := _told_checks(rounds, handed):
         said += DELIVERY_CHECKS_BLOCK.format(rows="\n".join(checks))
     return said
 
 
-def _out(rounds: list[dict]) -> tuple[dict[str, list[dict]], set[tuple]]:
+def _told_failed(loop, to_come: bool) -> str:
+    """The dispatch's first fact where the last push of a repo has a rollout
+    that failed: whether something still to go out can cure it, or whether it
+    was looked at again with everything out, and the entry in the report that
+    the operator reads of it."""
+    failed = _broken(loop)
+    if not failed:
+        return ""
+    entries = [row["event"] for row in failed if row.get("event")]
+    twice = any(sum(row["outcome"] == FAILED and row["commit"] == last["commit"]
+                    for rnd in _rounds(loop) for row in rnd["pushes"]) > 1
+                for last in failed)
+    return DELIVERED_FAILED.format(
+        repos=", ".join(Path(row["repo"]).name for row in failed),
+        finding=DELIVERED_FAILED_TO_COME if to_come else
+        DELIVERED_FAILED_AGAIN if twice else DELIVERED_FAILED_ONCE,
+        entry=DELIVERED_FAILED_ENTRY.format(entries=" and ".join(entries))
+        if entries else "")
+
+
+def _told_to_come(loop) -> list[str]:
+    """What a round after this test round pushes, and what it follows: a commit
+    another hand pushed, or one whose build is red, that no round has had come
+    to its end."""
+    rows = []
+    for root, base in _repos(loop, out=True):
+        owed = _standing(loop, root, base)[1]
+        if owed == PUSH:
+            rows.append(DELIVERED_WAITS.format(root=root))
+        elif owed == FOLLOW:
+            rows.append(DELIVERED_UNFOLLOWED.format(
+                root=root, base=base,
+                commit=_out_there(loop, root, base)[:12]))
+    return rows
+
+
+def _told_gates(loop) -> list[str]:
+    """The last run of the gate before the push in each repo it ran in: a
+    session with no procedure doc rules from the suites, and the full test
+    run's logs are of an older tree."""
+    last = {row.get("repo", str(loop.repo_root)): row
+            for row in loop.state["history"]
+            if row.get("role") == "delivery-gate"}
+    return [DELIVERY_GATE_ROW.format(
+                root=repo, outcome=row["outcome"],
+                log=loop.slice_dir / f"delivery_gate_r{row['round']}.log")
+            for repo, row in sorted(last.items())]
+
+
+def _out(rounds: list[dict]) -> tuple[dict[str, list[dict]], set, set]:
     """(each repo's pushes that reached origin, in the order they went out,
     one row a commit, as it was last followed; the repo and commit of those
-    that a test round which ended was handed). A session is told of all of
-    them: the last one's build may have had nothing to do, and then what rolled
-    the stage, what its wrapper found and what was recorded before it are an
-    earlier one's."""
+    that a test round which ended was handed, as they ended; and of those it
+    was handed at all, one that was followed again since among them). A session
+    is told of all of them: the last one's build may have had nothing to do,
+    and then what rolled the stage, what its wrapper found and what was
+    recorded before it are an earlier one's."""
     ruled = max((n for n, rnd in enumerate(rounds) if "tested" in rnd),
                 default=-1)
     out: dict[str, dict[str, dict]] = {}
-    had = set()
+    had, handed = set(), set()
     for n, rnd in enumerate(rounds):
         for row in rnd["pushes"]:
             if row["pushed"]:
@@ -1569,24 +2152,28 @@ def _out(rounds: list[dict]) -> tuple[dict[str, list[dict]], set[tuple]]:
                 mine[row["commit"]] = row
                 at = row["repo"], row["commit"]
                 (had.add if n <= ruled else had.discard)(at)
-    return {repo: list(rows.values()) for repo, rows in out.items()}, had
+                if n <= ruled:
+                    handed.add(at)
+    return ({repo: list(rows.values()) for repo, rows in out.items()}, had,
+            handed)
 
 
-def _told_repos(loop, repos, had: set[tuple]) -> list[str]:
+def _told_repos(loop, repos, had: set[tuple], handed: set[tuple]
+                ) -> list[str]:
     """The rows on `repos`, each the list of its pushes: the last one's, then
     each one's before it, the latest first."""
     rows, earlier = [], False
     for pushes in repos:
         *before, last = pushes
-        rows.append(_told_row(loop, last))
-        rows += [_told_row(loop, row, before=True,
-                           had=(row["repo"], row["commit"]) in had)
-                 for row in reversed(before)]
+        rows += [_told_row(loop, row, before=row is not last,
+                           had=(row["repo"], row["commit"]) in had,
+                           handed=(row["repo"], row["commit"]) in handed)
+                 for row in (last, *reversed(before))]
         earlier = earlier or bool(before)
     return [*rows, *([DELIVERED_EARLIER] if earlier else [])]
 
 
-def _told_checks(rounds: list[dict], had: set[tuple]) -> list[str]:
+def _told_checks(rounds: list[dict], handed: set[tuple]) -> list[str]:
     """A row per check of the project's and per range that went out and no
     test round has ruled on, and the last run of each check whatever it was
     over."""
@@ -1594,7 +2181,7 @@ def _told_checks(rounds: list[dict], had: set[tuple]) -> list[str]:
     last = {(c["repo"], c["cmd"]): c for c in ran}
     out = {(row["repo"], f"{row['from'] or ''}..{row['commit']}")
            for rnd in rounds for row in rnd["pushes"]
-           if row["pushed"] and (row["repo"], row["commit"]) not in had}
+           if row["pushed"] and (row["repo"], row["commit"]) not in handed}
     shown = {(c["repo"], c["cmd"], c["range"]): c for c in ran
              if (c["repo"], c["range"]) in out
              or c is last[c["repo"], c["cmd"]]}
@@ -1609,46 +2196,59 @@ def _held_back(loop) -> list[tuple[Path, str]]:
     reason. One held after its push went out holds nothing back."""
     held = loop._held_roots()
     return [(root, held[str(root)]) for root, base in loop._touched_roots()
-            if str(root) in held and _ahead(loop, root, base)]
+            if str(root) in held and _slices(loop, root, base)]
 
 
-def _told_row(loop, row: dict, before: bool = False,
-              had: bool = False) -> str:
+def _told_row(loop, row: dict, before: bool = False, had: bool = False,
+              handed: bool = False) -> str:
     """A push as the session is told of it: a repo's last one, or one `before`
-    it, of which the end alone is said where a test round `had` it."""
-    ended = {ALL: "and what the push started is over, with nothing red",
-             PUSHED: "and NO COMMAND FOLLOWS what a push of this repo starts: "
-                     + ("a wait your procedure doc orders for it is yours"
+    it, of which the end alone is said where a test round `had` it: what its
+    commands found is that round's, ruled on. Of one that was followed again
+    since such a round was `handed` it, the new end is news, and what its
+    wrapper found is not."""
+    late = row["outcome"] == ALL and any(
+        was["outcome"] == FAILED and (was["repo"], was["commit"])
+        == (row["repo"], row["commit"])
+        for rnd in _rounds(loop) for was in rnd["pushes"])
+    ended = {ALL: "and what the push started is over, with nothing red"
+                  + (", its rollout, which had failed, come through since"
+                     if late else ""),
+             PUSHED: "and NO COMMAND FOLLOWS what a push of this repo starts"
+                     + ("" if had else
+                        ": a wait your procedure doc orders for it is yours"
                         if loop.cfg.test_phase else
-                        "nobody knows how its build ended, if it has one"),
+                        ": nobody knows how its build ended, if it has one"),
              FAILED: "its build green and its ROLLOUT FAILED or never came",
              RED: "its BUILD RED",
              ACCEPTED: "its BUILD RED, accepted by the operator's ruling"
              }.get(row["outcome"], "NOT FOLLOWED to the end of its build")
     facts = ""
-    if had:
+    wrapper = loop.cfg.delivery_for(Path(row["repo"])).push
+    if handed:
         pass
     elif row["push"]:
         facts += (f"; the push command `{row['push']['cmd']}` ended with "
                   f"{_exited(row['push'])}, its output in "
                   f"{row['push']['log']} and its files in "
                   f"{row['push']['dir']}: what it found is yours to rule on")
-    elif "by" not in row and (
-            cmd := loop.cfg.delivery_for(Path(row["repo"])).push):
-        facts += (f"; the push command `{cmd}` was cut short by a stop of the "
-                  "run, so what it looks at across a push nobody saw: that is "
-                  "yours to look at")
+    elif wrapper:
+        facts += (f"; the push command `{wrapper}` was "
+                  + ("not run on it" if "by" in row else
+                     "cut short by a stop of the run")
+                  + ", so what it looks at across a push nobody saw: that is "
+                    "yours to look at")
     if row["follow"] and not had:
         facts += (f"; what the command that followed it said is in "
                   f"{row['follow']['log']}, its files in "
                   f"{row['follow']['dir']}")
     if "by" in row:
         facts += "; it was not the driver that pushed it"
-    if not had and _unread(loop, Path(row["repo"])):
+    if not handed and _unread(loop, Path(row["repo"])):
         facts += "; NO CHECK of the project's read what it carried"
-    facts = {"commit": row["commit"][:12], "ended": ended, "facts": facts}
+    facts = {"commit": row["commit"][:12], "facts": facts,
+             "had": DELIVERED_HAD if had else ""}
     if before:
-        return DELIVERED_BEFORE.format(**{
-            **facts, "had": DELIVERED_HAD if had else "",
-            "ended": ended.removeprefix("and ")})
-    return DELIVERED_ROW.format(root=row["repo"], base=row["base"], **facts)
+        return DELIVERED_BEFORE.format(ended=ended.removeprefix("and "),
+                                       **facts)
+    return DELIVERED_ROW.format(root=row["repo"], base=row["base"],
+                                ended=ended, **facts)

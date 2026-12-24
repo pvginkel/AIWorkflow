@@ -703,10 +703,12 @@ def _ask_rollout(loop, fx: dict, row: dict) -> None:
     if said:                # the same push, looked at again
         row["event"] = said
     fx["asked_on"] = [row["repo"], row["commit"]]
-    delivery._rollout_event(
-        loop, row, "what the stage runs is not known. The fixes pass stopped "
-                   "on it and asked.")
     name, ran = Path(row["repo"]).name, row["follow"]
+    delivery._rollout_entry(
+        loop, row, "Notable events",
+        f"The rollout of {name} at {row['commit'][:12]} failed",
+        "what the stage runs is not known. The fixes pass stopped on it and "
+        "asked.")
     raise Bailout(
         ROLLOUT, question=True,
         details=f"{row['commit'][:12]} in {name} is on origin with its build "

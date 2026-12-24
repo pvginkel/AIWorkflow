@@ -35,6 +35,11 @@ import run_loop  # noqa: E402
 
 run_loop.plugin_data_dir = lambda tools_dir=None: None
 
+# The suite's day is the one it was loaded on: a test asks for it more than
+# once, and midnight can fall between two of its calls.
+_DAY = close_out._today()
+close_out._today = lambda: _DAY
+
 
 def make_slice(tmp, name="007_argocd_tools_presync_hook", later=("012_later_slice",)):
     root = Path(tmp) / "specs" / "slices"

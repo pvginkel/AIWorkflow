@@ -18,7 +18,9 @@ import signal
 import sys
 import tempfile
 import time
+from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
 _spec = importlib.util.spec_from_file_location(
     "long_run", Path(__file__).resolve().parent / "long_run.py"
@@ -43,6 +45,16 @@ def ended(job_dir, for_seconds=10):
     return text.splitlines()
 
 
+def until_let_go(job_dir):
+    """A shell line that holds a command until `let_go`, so that what a test
+    does while the command runs has all the time a busy node takes."""
+    return f"until [ -e {job_dir / 'go'} ]; do sleep 0.02; done"
+
+
+def let_go(job_dir):
+    (job_dir / "go").touch()
+
+
 def alive(pid):
     """Whether `pid` runs — a zombie no init reaps is no longer running."""
     try:
@@ -63,7 +75,8 @@ def cli(*argv):
 def test_start_returns_while_the_command_runs_and_wait_brings_its_end():
     with tempfile.TemporaryDirectory() as tmp:
         job = Path(tmp) / "job"
-        cmd = ["sh", "-c", "echo hi; sleep 0.5; echo done; exit 3"]
+        cmd = ["sh", "-c", f"echo hi; sleep 0.5; {until_let_go(job)}; "
+                           "echo done; exit 3"]
         lines = start(job, *cmd)
         # returned with the lock held and the command not done
         assert long_run.lock_held(job / long_run.LOCK)
@@ -75,11 +88,14 @@ def test_start_returns_while_the_command_runs_and_wait_brings_its_end():
         assert (record["argv"], record["cwd"], record["timeout"]) \
             == (cmd, os.getcwd(), 30)
         assert record["pid"] != os.getpid() and record["started"]
-        code, text = long_run.wait_job(job, 0)
+        now = datetime.fromisoformat(record["started"]).timestamp()
+        with mock.patch.object(long_run.time, "time", lambda: now):
+            code, text = long_run.wait_job(job, 0)
         assert code == long_run.WAIT_RUNNING
         assert text.splitlines() == [
             "running: 0s of at most 30s",
             f"next: python3 {long_run.LONG_RUN} wait {job}"]
+        let_go(job)
         lines = ended(job)
         assert lines[0].startswith("ended: exit 3 after "), lines
         assert lines[1:] == [f"output: {job / long_run.OUTPUT}", "", "hi",
@@ -92,18 +108,29 @@ def test_start_returns_while_the_command_runs_and_wait_brings_its_end():
 
 
 def test_a_timeout_kills_the_commands_process_group():
-    with tempfile.TemporaryDirectory() as tmp:
-        job = Path(tmp)
-        pid_file = job / "child.pid"
-        start(job, "sh", "-c", f"sleep 30 & echo $! > {pid_file}; wait",
-              timeout=0.5)
-        lines = ended(job)
-        assert lines[0] == "ended: exit 124, timed out after 0.5s", lines
-        assert lines[-1] == ("long_run: timed out after 0.5s — the command's "
-                             "process group was killed")
-        assert json.loads((job / long_run.EXIT).read_text())["timed_out"]
-        # the shell's background child went with it
-        assert not alive(int(pid_file.read_text()))
+    # On a busy node the shell may have no child yet as its time runs out:
+    # then once more, with more of it.
+    for cap in (0.5, 5):
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Path(tmp)
+            pid_file = job / "child.pid"
+            start(job, "sh", "-c", f"sleep 30 & echo $! > {pid_file}; wait",
+                  timeout=cap)
+            lines = ended(job)
+            assert lines[0] == f"ended: exit 124, timed out after {cap}s", lines
+            assert lines[-1] == (f"long_run: timed out after {cap}s — the "
+                                 "command's process group was killed")
+            assert json.loads((job / long_run.EXIT).read_text())["timed_out"]
+            child = pid_file.read_text().strip() if pid_file.exists() else ""
+        if child:
+            break
+    assert child, "the shell never had a child"
+    # the shell's background child went with it, long before its 30 seconds:
+    # gone once the node has given it its turn to die
+    deadline = time.monotonic() + 10
+    while alive(int(child)):
+        assert time.monotonic() < deadline, "the child outlived its group"
+        time.sleep(0.01)
 
 
 def test_a_command_that_cannot_run_exits_127():
@@ -123,12 +150,13 @@ def test_a_command_that_cannot_run_exits_127():
 def test_a_second_start_in_a_running_dir_is_refused_and_a_later_one_starts_clean():
     with tempfile.TemporaryDirectory() as tmp:
         job = Path(tmp)
-        start(job, "sh", "-c", "echo first; sleep 0.4")
+        start(job, "sh", "-c", f"echo first; {until_let_go(job)}")
         code, text = long_run.start_job(["echo", "second"], job)
         assert code == 2
         assert text.splitlines() == [
             f"long_run: a job is already running in {job} — wait on it:",
             f"next: python3 {long_run.LONG_RUN} wait {job}"]
+        let_go(job)
         assert ended(job)[3:] == ["first"]
         # ended: a fresh start clears the record and the output first
         start(job, "echo", "second")
@@ -193,12 +221,13 @@ def test_a_caller_names_its_own_next_line_and_what_the_exit_means():
     with tempfile.TemporaryDirectory() as tmp:
         job = Path(tmp)
         code, text = long_run.start_job(
-            ["sh", "-c", "sleep 0.3; exit 1"], job, tmp, 30,
+            ["sh", "-c", f"{until_let_go(job)}; exit 1"], job, tmp, 30,
             next_line="next: my wait")
         assert (code, text.splitlines()[1]) == (0, "next: my wait")
         assert f" in {Path(tmp)}, at most 30s" in text
         code, text = long_run.wait_job(job, 0, next_line="next: my wait")
         assert (code, text.splitlines()[1]) == (5, "next: my wait")
+        let_go(job)
         code, text = long_run.wait_job(
             job, 10, meaning={1: "red"}.get)
         assert code == 0
@@ -225,7 +254,7 @@ def test_wait_refuses_a_short_for_while_the_command_runs():
     assert long_run.FLOOR == 180 < long_run.CHUNK == 240
     with tempfile.TemporaryDirectory() as tmp:
         job = Path(tmp)
-        start(job, "sh", "-c", "sleep 1; echo done")
+        start(job, "sh", "-c", f"{until_let_go(job)}; echo done")
         for seconds in ("0", "10", "179.5"):
             code, out, err = cli("wait", tmp, "--for", seconds)
             assert (code, out) == (2, "")
@@ -240,6 +269,7 @@ def test_wait_refuses_a_short_for_while_the_command_runs():
                 == long_run.WAIT_RUNNING
         finally:
             long_run.FLOOR = floor
+        let_go(job)
         assert ended(job)[3:] == ["done"]
         code, out, err = cli("wait", tmp, "--for", "10")
         assert (code, err) == (0, "") and out.startswith("ended: exit 0 ")
