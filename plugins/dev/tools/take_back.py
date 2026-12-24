@@ -101,7 +101,7 @@ def _changed_with(note: dict) -> list[str | tuple[str, str]]:
 
 def _has_it_owed(note: dict) -> bool:
     """Whether the note changed one of the facts an entry is owed on before
-    the push or the test phase (`close_out._push_reasons`, `_test_reasons`)."""
+    the push or Acceptance (`close_out._push_reasons`, `_test_reasons`)."""
     return bool(OWED_ON & _labels_of(note).keys()
                 or "due" in _changed_with(note))
 
@@ -234,7 +234,7 @@ def store(before: dict, now: dict,
 def take_store(slice_dir: Path | str, before: dict) -> list[str]:
     """The slice's store less what the wrap-up wrote in it since `before`
     (`store`), written. Returns the entries that stand otherwise than they did
-    then. What it found to be owed before the push or the test phase stays,
+    then. What it found to be owed before the push or Acceptance stays,
     since no other session reads the slice's commits for that. A store that no
     longer reads tells nothing apart, and is `before` again."""
     with _locked(slice_dir):

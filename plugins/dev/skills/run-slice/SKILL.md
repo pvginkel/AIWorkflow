@@ -11,10 +11,10 @@ the four ways a turn opens, the documents, the continuation, the clarification, 
 halt, the cards, the fallback without Pilot — is `${CLAUDE_PLUGIN_ROOT}/docs/pilot.md`. This skill
 restates none of it: it says what the run does in each turn, and where the turn ends.
 
-**The loop drives the slice, not you.** `run_loop.py` owns every phase's round, the full test
-run and the slice review, the wrap-up and the doc phase, the delivery (it holds the devlock and
-pushes, on the brief's grants or the operator's word at the start's step 3) and the acceptance
-(`${CLAUDE_PLUGIN_ROOT}/docs/run-loop.md`). What it records is `${CLAUDE_PLUGIN_ROOT}/docs/runner-state.md`, and the close-out report is
+**The loop drives the slice, not you.** `run_loop.py` owns every phase's round and every step after
+the last phase, its pushes among them, on the brief's grants or the operator's word at the start's
+step 3 (`${CLAUDE_PLUGIN_ROOT}/docs/run-loop.md`). What it records is
+`${CLAUDE_PLUGIN_ROOT}/docs/runner-state.md`, and the close-out report is
 `${CLAUDE_PLUGIN_ROOT}/docs/close-out.md`. This session launches, waits, registers, carries out
 and commits, and keeps its context small over a run that may last days. Delegate a piece of work
 to a sub-agent when it is separable — an independent read or search, a component with a clean
@@ -62,28 +62,28 @@ takes, `<task>` the brief's plan task, and a tool is
 3. **A push that deploys asks first.** Where the brief carries grants that do not pre-approve a
    push that deploys — Pilot's text while auto pilot is off — and preflight's pass says `push`
    is `enabled` and `deploys`, the run's pushes go to the operator before anything moves. The
-   repos are the code repos `run_loop.py run <slice> --dry-run` names as `target=`, less any
-   `## Push holds` already holds; the spec repo's push is pre-approved and is not asked.
+   repos are the code repos `run_loop.py run <slice> --dry-run` names as `target=` and the one the
+   run starts from, whose docs the run writes, less any `## Push holds` already holds; the spec
+   repo's push is pre-approved and is not asked.
    `asks.py init <slice> push --title "Slice <NNN>'s pushes" --step <task>`, then one
    `decision`: its headline the pushes in a line; its body the repos, why a push of theirs
    counts as deploying — `.aiworkflowrc` says so, or it says nothing and the default takes a
    push not known to be harmless as one that deploys (preflight's `deploys_stated`) — and what
-   a push of each is known to reach, read from the project's test-phase
-   strategy doc: the pipeline or the stage it starts, or plainly that the doc names none; and
-   its `--proposal` the line Agree pushes on ("Push this run's commits to
-   `<repos>` as it goes, the test phase's push deploying them"). Render it, register it, commit
-   `asks/`, and end the turn. It is asked once a run: a start that finds it answered goes on as
-   the continuation says, and with every such repo held there is nothing to ask.
+   a push of each is known to reach, read from the project's procedure doc (`.aiworkflowrc`'s
+   `[test_phase] strategy`): the pipeline or the stage it starts, or plainly that the doc names
+   none; and its `--proposal` the line Agree pushes on ("Push this run's commits to `<repos>` once
+   it is built and reviewed, and deploy them"). Render it, register it, commit `asks/`, and end the
+   turn. It is asked once a run: a start that finds it answered goes on as the continuation says,
+   and with every such repo held there is nothing to ask.
 4. **Move the slice card** from planned to in progress, unless an earlier run moved it.
 5. **Launch, detached**: `run_loop.py run <slice> --detach --step <task> --spec-push`, with
-   `--resume` where `<slice>/state.json` exists — and, where that run was stopped on what the
-   slice owes (`bailout.json`'s `reason: owed_hold`), once what the operator has taken out since
-   is struck, as [the continuation](#the-continuation) says. It returns once the run holds the
-   slice, its
-   last line the `next:` wait. Refused (exit 2) because another driver holds the slice, or
-   because the driver `state.json` records still runs, the run is live: wait on it,
-   `run_loop.py wait <slice>`. Any other refusal — no plan, an agent
-   definition missing — is an `action` document as in step 2.
+   `--resume` where `<slice>/state.json` exists. Where that run was stopped on what the slice owes
+   (`bailout.json`'s `reason: owed_hold`), what is settled since is struck first, as
+   [the continuation](#the-continuation) says. The launch returns once the run holds the slice, its
+   last lines the `next:` wait and its `timeout:`. Refused (exit 2) because another driver holds the
+   slice, or because the driver `state.json` records still runs, the run is live: wait on it,
+   `run_loop.py wait <slice>`. One that exits 3 wrote `bailout.json` and is [an error](#an-error).
+   Any other refusal — no plan, an agent definition missing — is an `action` document as in step 2.
 6. **Wait**, as below.
 
 ## The wait, and the run's end
@@ -165,11 +165,10 @@ plan wins and the operator decides. Then the root cause:
   files, and commit, the message naming the plan line that resolved each hunk. Then resume and
   wait, as above. A hunk the plan does not resolve aborts the merge
   (`git merge --abort`), and the bail is the next case's.
-- **A run that another plugin has to finish** — the `protocol_failure` whose details say that the run
-  was past its coding phases on an older plugin: an `action` document, the operator's, with the details
-  as its body, which say how it is finished with a `[delivery]` table in the project's `.aiworkflowrc`
-  and without one. Never install the older plugin again, which would put it under every other run of the
-  fleet. No resume, no fresh run and no edit of `state.json` takes such a run on here.
+- **A run whose tail an older plugin began** — the `protocol_failure` whose details open "this run
+  was past its coding phases when it stopped": an `action` document, the operator's, its body the
+  details, which name the two ways to finish it. Neither is yours, and neither a resume nor a fresh
+  run takes it on.
 - **Anything else** — a `decision` store: the diagnosis, and of retry (the resume, once what the
   diagnosis names is done), change the plan and stop here the options that are live, with a
   recommendation. Render and register it, attach `bailout.json` and the files it names, commit
@@ -182,61 +181,55 @@ re-running suites or re-deriving an agent's work.
 
 Read back the documents Pilot's message names and carry them out by this section and pilot.md
 § The continuation; the close-out's, and a document its continuation registered, by
-[its own](#the-close-out-answered). A run's
-ask is read back with `asks.py absorb <document>`, and its ruling lands by what it answers:
+[its own](#the-close-out-answered). A run's ask is read back with `asks.py absorb <document>`, and
+its ruling lands by what it answers. `Stop the slice`, wherever it is offered, is stop here, below.
 
 - **A question or a plan problem** — the ruling into `plan.md`'s requirements and rulings section
   in the operator's words, committed by name before the resume: the next writer reads the plan,
   not the document. A ruling that corrects an earlier one replaces it in place. One that forbids
   pushing a repo needs its `- <repo> — <why>` bullet under `## Push holds`; one that waives a
-  target's gate, accepts a red sweep row or authorizes a promotion needs its `## Driver rulings`
-  bullet (`gate`, `accept`, `prd`; `${CLAUDE_PLUGIN_ROOT}/docs/plan-template.md`). Without it the
-  driver bails over the ruling again. A plan problem or a follow-up cap is corrected in `plan.md`
-  as the ruling says.
-- **The driver's review question** (`reason: review_question`) — `Fix once more`: their words
-  into `plan.md`'s requirements and rulings section, as a question's ruling lands, and the
-  resume appends the further fix phases. `Go on`: their words there too, and a `- proceed R<n> —
-  <their words>` bullet under `## Driver rulings`, `<n>` the review the question's headline
-  names, which is what the driver reads: without it the resume spends a fix round and asks
-  again. `Take it out`: what such a finding says a commit must not carry comes out of the commit that
-  has it, its message included, in each repo where it stands, and nothing of it is printed: a check
-  that it is gone counts matches. Fetch first. Only a commit that origin does not have is rewritten,
-  and none of a repo `kc env describe` calls shared, whose commits other sessions stand on: where one
-  of either has it, rewrite nothing and put what stands where to the operator as a new document.
-  Rewrite by an amend and a rebase, which keep each commit's author and date, since the driver finds
-  the slice's commits again by those. Then their words into the plan, and the bullet `- rewrite R<n>
-  <the ids so settled> — <their words>` under `## Driver rulings`: every other finding of the question
-  gets its fix phase, unless they said to go on with the rest, which is a `- proceed R<n>` bullet beside
-  it. The driver reads the commits, and a rebase alone takes nothing out. `Stop the slice`: as stop here, below.
+  target's gate, accepts a red lint, build or test or authorizes a promotion needs its `## Driver
+  rulings` bullet (`gate`, `accept`, `prd`; `${CLAUDE_PLUGIN_ROOT}/docs/plan-template.md`). Without
+  it the driver bails over the ruling again. A plan problem or a follow-up cap is corrected in
+  `plan.md` as the ruling says.
+- **The driver's review question** (`reason: review_question`) — whatever they chose, their words
+  go into `plan.md`'s requirements and rulings section, as a question's ruling does. The driver
+  reads the bullet beside them, under `## Driver rulings`, `R<n>` the review the question's headline
+  names:
+  - `Fix once more`: no bullet. The resume appends the further fix phases.
+  - `Go on`: `- proceed R<n> — <their words>`. Without it the resume spends a fix round and asks
+    again.
+  - `Take it out`: first [out of the commit](#out-of-a-commit), then `- rewrite R<n> <the ids so
+    settled> — <their words>`. Every other finding of the question gets its fix phase.
+  - Some taken out and on with the rest: both bullets, for the same `R<n>`.
 - **The driver's question on a red** (`reason: red_question`), one decision per red command —
-  `Fix once more`, or `Fix it in a phase` for a red no phase was made for yet: their words into
-  `plan.md`'s requirements and rulings section, and the resume
-  appends the phase; the answer holds for the tree the question was asked on, so commit
-  nothing in a code repo first. `Go on`: their words there too, and the bullet `bailout.json`'s
-  details give for that command, `- accept <target> <verb> — <their words>`, under `## Driver
-  rulings`: without it the resume spends a phase and asks again. `Stop the slice`: as stop here,
-  below.
-- **A check that holds the push** (`reason: delivery_hold`) — `Clear it`: the resume runs the check
-  again, so what it names has to be put right first. What kept the check from running you put right
-  as the answer says. What has to come out of a commit is the operator's to take out, unless their
-  words hand it to you: then exactly what they name, in commits origin does not have, and nothing
-  printed of it. `Accept it`: nothing to write. The check reads the answer in the document itself, so
-  commit that as Pilot wrote it back, and change neither it nor the check. `Retire it`, offered on a check
-  that `.aiworkflowrc` no longer names: the same, and there the driver reads it, a person's answer alone.
-  `Stop the slice`: as stop here, below.
-- **A red build nobody settled** (`reason: delivery_red`) — `Build it again`: resume, and start no
-  build yourself: the driver pushes an empty commit on top of the red one, with the devlock held and
-  the project's check round the push, which a build started by hand has not. `Fix it in this slice`:
-  a phase at the end of `plan.md`, under `plan-template.md`'s rules, its `Target:` where the
-  document's evidence puts the fault, its section that evidence, the logs by path, and the
-  operator's words. `Stop the slice`: as stop here, below. Where the fix waits in another repo, the
-  same reason asks which goes first: `Push <repo> first`: resume, and the driver does it. `I push the
-  fix alone`: resume once that commit is on the repo's origin, and push nothing else of it.
+  their words into the same section, and:
+  - `Fix once more`, or `Fix it in a phase` for a red no phase was made for yet: the resume appends
+    the phase. The answer holds for the tree the question was asked on, so commit nothing in a code
+    repo first.
+  - `Go on`: the bullet `bailout.json`'s details give for that command, `- accept <target> <verb> —
+    <their words>`, under `## Driver rulings`. Without it the resume spends a phase and asks again.
+- **A check that holds the push** (`reason: delivery_hold`) — the resume runs the check again:
+  - `Clear it`: what it names has to be put right first. What kept the check from running, you put
+    right as the answer says. What has to come [out of a commit](#out-of-a-commit) is the operator's
+    to take out, unless their words hand it to you: then exactly what they name.
+  - `Accept it`, or `Retire it` on a check that `.aiworkflowrc` no longer names: nothing to write.
+    The check reads the first in the document itself, and the driver the second. Commit the document
+    as Pilot wrote it back, and change neither it nor the check.
+- **A red build nobody settled** (`reason: delivery_red`):
+  - `Build it again`: resume, and start no build yourself. The driver starts it, under the devlock
+    and with the project's checks round the push, and one started by hand has neither.
+  - `Fix it in this slice`: a phase at the end of `plan.md`, under `plan-template.md`'s rules, its
+    `Target:` where the document's evidence puts the fault, its section that evidence, the logs by
+    path, and the operator's words.
+  - Which repo goes first, where the fix waits in another one: `Push <repo> first`, resume, and the
+    driver does it; `I push the fix alone`, resume once that commit is on the repo's origin, and push
+    nothing else of it.
 - **What the slice owes before it goes out** (`reason: owed_hold`), one ask per close-out entry,
   under the entry's id. The answer is written where the driver reads it, on the entry, and
   committed by name before the resume; an entry left as it was is asked again.
   - `Go on`: `close_out.py note <slice> <id> --by run-slice --clears push --text "the operator:
-    '<their words>'"`, and the same with `--clears test` for an entry owed before the test phase;
+    '<their words>'"`, and the same with `--clears test` for an entry owed before Acceptance;
     one owed before both takes both notes. Their words go in as they gave them, whatever stands in
     them.
   - `Fix it first`: a phase at the end of `plan.md`, under `plan-template.md`'s rules, its
@@ -249,14 +242,12 @@ ask is read back with `asks.py absorb <document>`, and its ruling lands by what 
     that is what the ask offers, with the option written as the operator's choice; the option in
     effect is `Go on`.
   - An action, done: as a pre-run action is, below. One they go on without: the note of `Go on`.
-  - `Stop the slice`: as stop here, below. The entry is still owed when the slice is started
-    again, whichever options it was put with. Read then what became of it, printing nothing of a
-    secret, and where it is settled strike it before the resume: `close_out.py strike <slice>
-    <id> --reason "checked: <what you read>" --by run-slice`. One put with no fix to pick is
-    settled where no commit its repo has not pushed holds it any more. One put with the fix is
-    settled where the code no longer has what it describes and, for a secret or a text that must
-    not go out, no such commit holds it either; a criterion, where it reads as the plan and its
-    rulings require. One that is not settled is left as it is, and the run asks again.
+  - `Stop the slice`: the entry is owed still when the slice is started again. Read then what became
+    of it, printing nothing of a secret, and where it is settled strike it before the resume:
+    `close_out.py strike <slice> <id> --reason "checked: <what you read>" --by run-slice`. It is
+    settled where the code no longer has what it describes, and, for a secret or a text that must not
+    go out, no commit its repo has not pushed holds it either; a criterion, where it reads as the plan
+    and its rulings require. One left as it is, the run asks about again.
 - **A run's action, done** — what was pasted back with its Done, the block's `note`, into
   `plan.md`'s requirements and rulings section, under the action's headline, as a question's
   ruling lands and committed the same way before the resume: the role the run resumes reads it
@@ -264,8 +255,7 @@ ask is read back with `asks.py absorb <document>`, and its ruling lands by what 
 - **The run's pushes** — `Agree`: the start goes on at its step 4. Any other answer holds every
   repo the ask named: a `- <repo> — <their words, quoted>` bullet each under `## Push holds`,
   committed by name, and then the start's step 4. The run pushes none of them, and the close-out
-  carries each held push as an action (`${CLAUDE_PLUGIN_ROOT}/docs/run-loop.md`, the push
-  check). Deferred, the run is not started, as stop here leaves it.
+  carries each held push as an action. Deferred, the run is not started, as stop here leaves it.
 - **A pre-run action, done** — one whose check is `manual`, or that has none, is struck in the
   close-out store, `close_out.py strike <slice> <id> --reason "done: '<their note>'" --by
   run-slice`, and committed; one with a check is the run's to evaluate when it resumes.
@@ -280,6 +270,18 @@ ask is read back with `asks.py absorb <document>`, and its ruling lands by what 
 Then resume the run (`run_loop.py run <slice> --resume --detach --spec-push`) and wait. What
 could not be carried out as ruled becomes a store of asks, rendered and registered, and the turn
 ends on it instead.
+
+### Out of a commit
+
+What a commit must not carry comes out of the commit that has it, its message included, in each repo
+where it stands: no later commit takes it out. Print nothing of it: a check that it is gone counts
+matches.
+
+- **Fetch first, and rewrite only commits that origin does not have**, and none of a repo `kc env
+  describe` calls shared, whose commits other sessions stand on. Where one of either has it, rewrite
+  nothing and put what stands where to the operator as a new document.
+- **Amend and rebase**, which keep each commit's author and date: the driver finds the slice's
+  commits again by those. A rebase alone takes nothing out, and the driver reads the commits.
 
 ## The close-out
 
@@ -318,24 +320,27 @@ which lists the step and starts it.
 1. Read the answers in and mark the fixes, as close-out.md § The continuation says:
    `close_out.py absorb`, then `fix-now` on each ruling that is a `fix now`, and nothing else
    carried out yet. A document the close-out's continuation registered is read back with
-   `asks.py absorb <document>` instead, and a `fix now` answered there, by the operator or by Pilot, is
-   marked on each entry it rules (`fix-now --word`).
+   `asks.py absorb <document>` instead, and a `fix now` answered there, by the operator or by Pilot,
+   is marked on each entry it rules (`fix-now --word`).
 2. With any marked, launch the fixes pass, `run_loop.py fixes <slice> --detach --spec-push`, and
    wait on it as on the run, at the `timeout:` the wait prints. Exit 0's lines say what landed,
    what was carded and what `asks:` for the operator. Exit 4 is [a stop of the
    pass](#a-stop-of-the-fixes-pass). Any other exit is handled as the run's is, its `next:` line the
-   relaunch, save that a refusal at its start (exit 2 or 3) writes no `bailout.json`: its reason
-   is in the launch's output and `log.txt`; and that an error's decision offers `Leave the fixes
-   out` where a run's offers stop here.
+   relaunch, but for two things:
+   - a refusal at its start (exit 2 or 3) writes no `bailout.json`: its reason is in the launch's
+     output and `log.txt`;
+   - an error's decision offers `Leave the fixes out` where a run's offers stop here, but on a
+     `fixes_setup`: the pass cannot end before what that names is put right.
 3. Carry out every other ruling and record it (`rule --did`), the pass's card requests among
-   them, each filed as a `card` ruling is, then run `close` and `render`. An entry that an `asks:`
-   line names is the pass's own and nobody has ruled on it. It goes to the operator with what could
-   not be carried out, an ask under its id as `close_out.py show` has it, and `close` waits for that
-   document's continuation. That marks a `fix now` for another pass, as step 1 has it, and carries
-   any other answer out and strikes the entry, their words the reason. Commit the store,
+   them, each filed as a `card` ruling is, then run `close` and `render`. Commit the store,
    `close-out.md` as Pilot wrote it back, the record, and the `state.json`, `log.txt` and
    `debrief.json` the pass wrote, by name. A report with many rulings to carry out is a
    sub-agent's, briefed with this section.
+
+   An entry that an `asks:` line names is the pass's own, and nobody has ruled on it. It goes to the
+   operator with what could not be carried out, an ask under its id as `close_out.py show` has it,
+   and `close` waits for that document's continuation. That marks a `fix now` for another pass, as
+   step 1 has it; any other answer it carries out, and strikes the entry, their words the reason.
 
 Then run `run_loop.py progress <slice> --close-out done` and commit the `state.json` it wrote by
 name, so that the spec repo is left clean, move the slice card to done (pilot.md § Cards) and end
@@ -354,22 +359,22 @@ pass's own command again, `run_loop.py fixes <slice> --detach --spec-push`, with
 Go on from step 2's wait.
 
 - `Build it again`, `Look again`: nothing. The driver does it, and you start no build and no rollout.
-- `Clear it`, `Accept it`, `Retire it`: as a run's check that holds the push ([the continuation](#the-continuation)).
-  What has to come out of a commit comes out on the branch the document names, where the fixes stand:
-  the base is without them. Leave the repo on its base again.
+- `Clear it`, `Accept it`, `Retire it`: as on a run's check that holds the push ([the
+  continuation](#the-continuation)). What has to come out of a commit comes out on the branch the
+  document names, where the fixes stand. Leave the repo on its base again.
 - `Go on` over a red build or a failed rollout: `--go-on "<their words>"`. For a red build, file the red
   as a card first, as a `card` ruling is: its title says which repo's build is red and on what, and its
   body is the facts of the document's section, the commit, the tests and the logs, with neither the
   question nor its recommendation.
 - `Go on` with an entry that is owed: the note `--clears push`, as the continuation has it. An action,
-  done, is struck as a pre-run action is.
-- An action done where a container ran out of memory: nothing. The gate runs again.
-- `Leave the fixes out`: `--leave-out "<their words>"`. What is not on origin comes back as a card that
-  names the branch with it. What is on origin the pass still follows to its end, so it can stop once more,
-  on a red build or a failed rollout. Where they gave no word beside the option, its label stands for
-  their words, here and in `--go-on`.
+  done, is struck as a pre-run action is; one on a container's memory needs nothing.
+- `Leave the fixes out`: `--leave-out "<their words>"`. What is on origin the pass still follows to its
+  end, so it can stop once more, on a red build or a failed rollout.
 - An answer that asks for more than these: the pass takes no new work, so it is `Go on` or `Leave the
   fixes out`, whichever their words fit, and the work they ask for a card.
+
+Where they gave no word beside an option, its label stands for their words, in `--go-on` and in
+`--leave-out`.
 
 ## The clarification
 
@@ -410,9 +415,8 @@ as the continuation reads it.
   the run touched on its base branch; a tree still on a `phase/…` branch afterwards either had
   uncommitted work on it or is another run's branch, and the log says which.
 - **The suite is green before every slice** — preflight does not run it. A failure during the run
-  is the slice's regression until a measurement places it before the slice — the driver's on a
-  phase gate's red, the test-fixer's or the driver's on the full test run's; never accept "flaky" or "pre-existing" on
-  anyone's word.
+  is the slice's regression until a measurement, the driver's or the test-fixer's, places it before
+  the slice; never accept "flaky" or "pre-existing" on anyone's word.
 - **Promotion is the operator's; pushing is not.** The brief's grants, or the operator's word on
   the start's push ask, authorize the pushes the slice needs — for dev verification, and to
   production where the project deploys on a push — and the devlock hold serialises them.

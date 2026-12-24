@@ -71,7 +71,7 @@ def cleared(x, *eids):
 
 
 def finds(*effects):
-    """A test round that found something: the session's step."""
+    """An acceptance round that found something: the session's step."""
     return ("test-agent", {"outcome": "findings", "summary": "one gap"},
             lambda loop: [effect(loop) for effect in effects])
 
@@ -355,7 +355,7 @@ def test_what_is_owed_before_the_test_phase_is_asked_after_a_push_as_before():
 
 
 def test_a_push_of_the_sessions_counts_by_what_origin_holds():
-    """Where the test phase's session delivers, no row of the driver's says
+    """Where the acceptance session delivers, no row of the driver's says
     that its push went out. It may have rebased the commits first, and what
     it has not pushed is not out."""
     for how in ("as they stood", "rebased", "not at all"):

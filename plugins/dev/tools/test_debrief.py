@@ -354,7 +354,7 @@ def test_a_runs_deliveries_are_told_by_their_ends_their_pushes_and_their_time():
 
 
 def test_a_runs_split_phases_are_a_figure_of_their_own():
-    """The split step's phases, which the driver appended for the refactor
+    """Refactoring's phases, which the driver appended for the refactor
     check's findings, with the files its count after them left for the
     operator; nothing where the run appended none."""
     state = {

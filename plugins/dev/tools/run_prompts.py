@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""The run loop's text: the prompt of every dispatch and nudge, the lines and
-blocks a prompt is filled with, and what the driver writes into a review's
-file and the wrap-up's event in the close-out report.
+"""The run loop's text: the prompt of every dispatch and nudge, most of the
+lines and blocks a prompt is filled with, and what the driver writes into a
+review's file and the wrap-up's event in the close-out report.
 
 Role contracts live in the agent definitions; prompts carry only instance
 data.
@@ -10,9 +10,12 @@ run_loop.py fills most of these, and a step in a module of its own (red_run.py)
 takes its own from here and never imports the driver. A name in a comment
 below that this file does not define is run_loop.py's: the method that fills
 the line, or the cap it states. The plan loop's prompts are its own
-(plan_loop.py), and the sentences the review's funding rule is told in stand
-beside that rule in run_loop.py (`review_call`). A leaf: stdlib only, and it
-imports nothing of the plugin's.
+(plan_loop.py). What stands in run_loop.py, beside the code it is about: the
+sentences the review's funding rule is told in (`review_call`), the line on
+waiting that opens every fresh session's prompt (HEADLESS_WAIT_LINE), the two
+on its time limit (TIMEOUT_LINE, RESUMED_TIMEOUT_LINE), and the hints that fill
+`{gate_hint}` (NOTHING_RAN_HINT, SELECTION_HINT, SPEC_CHECK_HINT). A leaf:
+stdlib only, and it imports nothing of the plugin's.
 """
 
 from pathlib import Path
@@ -44,7 +47,9 @@ When done:
 - Write your verdict to {verdict_path}.
 {pointers}"""
 
-# Carried by every dispatch that writes or reviews code. The project's
+# Carried by every dispatch to the code-writer and the code-reviewer, by the
+# plan loop's, and by the wrap-up's and both test-fixers' (GATE_FIXER_PROMPT,
+# SWEEP_FIXER_PROMPT), whose commits no review reads. The project's
 # change-discipline doc lives at a path only the config knows, and
 # code-writer's "delete, don't tombstone" rule defers to it by name.
 PHILOSOPHY_LINE = """
@@ -55,7 +60,7 @@ work.
 # Carried by every code-writer dispatch while the stage repo's `.aiworkflowrc`
 # sets a `[refactor]` table, read at the dispatch (`_limit_line`). Guidance
 # for the files the writer creates: nothing fails a phase over it, and a file
-# that lands over the limit anyway is the split step's (`_split_step`).
+# that lands over the limit anyway is Refactoring's (`_split_step`).
 LIMIT_LINE = """
 A file you create stays within {max_lines:,} lines, this project's line limit
 (`.aiworkflowrc`'s `[refactor]` table): where one would run longer, write it
@@ -272,7 +277,7 @@ green is your fix holding, and a red lint or check run over what it flagged.
 An existing test's expectation changes only on a plan line (rule 5); a
 behaviour the handover names with its plan line is that line,
 which you quote. Write your verdict to {verdict_path}.
-
+{philosophy_line}
 Before you hand back, add a debrief: a few lines, in your own words, on how
 you feel this went for you. The verdict is JSON, with your debrief as its
 `debrief`:
@@ -541,7 +546,7 @@ commands that print none of their content: the stat, counts, names.
 
 """
 
-# The generation bar: what a finding of the test phase has to be to become a
+# The generation bar: what a finding of Acceptance has to be to become a
 # phase. That session alone appends work here, and the slice is reviewed,
 # documented and delivered by then, all of which a phase has made again.
 # `{cap}` is GENERATION_CAP (`_generation_bar`).
@@ -568,9 +573,9 @@ nothing you would not stop the slice over.\
 }
 
 # What counts as mechanical residue, for the two sessions that fix it on the
-# spot: the wrap-up, and a test round that pushes the slice itself. The wording
-# fixes are the operator's ruling (AIWF-322): three sessions had each fixed one
-# after deliberating whether it counted, and nothing went wrong.
+# spot: the wrap-up, and an acceptance round that pushes the slice itself. The
+# wording fixes are the operator's ruling (AIWF-322): three sessions had each
+# fixed one after deliberating whether it counted, and nothing went wrong.
 MECHANICAL_RESIDUE = """\
 comment or formatting fixes with no behaviour change, and, where no test reads
 the words, wording fixes in docs, in a description string a user reads and in
@@ -603,8 +608,8 @@ about what the code guards against, a stale line in a runbook. Those are entries
 of the report.\
 """
 
-# The full test run's report, as it rides the slice review's and the test
-# phase's dispatches, both of which start on a run with no red left in it.
+# The full test run's report, as it rides the slice review's and Acceptance's
+# dispatches, both of which start on a run with no red left in it.
 # Stated only about the exact commits it ran on: a green run stands for the
 # rest of the run, and `{moved}` (SWEEP_MOVED_LINE) says where the tree has
 # moved since.
@@ -628,7 +633,7 @@ have not run whole on the tree as it stands.
 
 """
 
-# The test phase's stance where its session pushes. Where it does not, no rebase
+# Acceptance's stance where its session pushes. Where it does not, no rebase
 # is its own, and it reads the slice review's.
 SWEEP_STANCE_TEST_GREEN = """\
 {every_row} is GREEN: those suites pass, as an established input — do
@@ -641,7 +646,7 @@ a red you find after the rebase routes as a finding, without pushing.\
 """
 
 # The slice review's stance: the full test run it starts on is the gate
-# paragraph it reads as fact (AIWF-290). The test phase's too, on a slice the
+# paragraph it reads as fact (AIWF-290). Acceptance's too, on a slice the
 # driver delivered.
 SWEEP_STANCE_REVIEW_GREEN = """\
 {every_row} is GREEN: those commands pass on the slice's merged tree —
@@ -659,7 +664,7 @@ SWEEP_EVERY_UNMARKED_ROW = ("Every row that ran, but those a ruling covers or "
                             "marked noted,")
 
 # Appended to the stance when a row renders WAIVED or accepted, so the
-# review and the test phase read those rows as rulings, not reds.
+# review and Acceptance read those rows as rulings, not reds.
 SWEEP_RULINGS_NOTE = """\
 A WAIVED or accepted row is the operator's ruling in plan.md's `## Driver
 rulings`, not a gate this tree failed: it does not block the push. A waived
@@ -667,8 +672,8 @@ test gate's substitute is the evidence the test phase cites for it — the
 driver never verified those tests.\
 """
 
-# Appended to the stance when a row is UNRUNNABLE, so the review and the
-# test phase neither read it as a red to fix nor try to add the tool.
+# Appended to the stance when a row is UNRUNNABLE, so the review and Acceptance
+# neither read it as a red to fix nor try to add the tool.
 SWEEP_UNRUNNABLE_NOTE = """\
 An UNRUNNABLE row did not run: its statement calls a `cexec` tool container
 this environment does not run. That gate is unverified, not red, and adding
@@ -677,7 +682,7 @@ every session here) is the operator's — never this session's.\
 """
 
 # Appended to the stance when a row is a red the driver noted (`red_run.note`),
-# so the review and the test phase read it as what it is, the card request its
+# so the review and Acceptance read it as what it is, the card request its
 # route, never as a red owing a phase.
 SWEEP_NOTED_NOTE = """\
 A RED row marked noted is a red nobody could show to be this slice's: the
@@ -882,7 +887,7 @@ and only once the fix holds; never branch, never push. {after}: the
 failing tests repeated green is your fix holding. A hand-back that is not
 `clean` leaves no commit: the driver takes back what you leave. This suite
 gets one such round a {per}.
-
+{philosophy_line}
 Before you hand back, add a debrief: a few lines, in your own words, on how
 you feel this went for you.
 
@@ -969,8 +974,8 @@ Once this phase has merged it is reviewed, and the driver gates, pushes and
 builds the slice again. A command of the section still red then goes to the
 operator, not to a second phase."""
 
-# The test phase, the run's acceptance: one session, on what was delivered.
-# `{opening}` is TEST_OPENING where the project runs a test phase, else
+# Acceptance: one session, on what was delivered.
+# `{opening}` is TEST_OPENING where the project has `test_phase` on, else
 # TEST_OPENING_BARE. `{stage_block}` says what the session may do on dev, and is
 # empty for the second, which touches no stage.
 TEST_PHASE_PROMPT = """\
@@ -1027,7 +1032,7 @@ TEST_STAGE_DELIVERED = """\
 TEST_LEASE = ("The driver holds the devlock, and dev is this slice's meanwhile."
               "\n  ")
 
-# `{met_block}`, from the second test round on (owed.py, `met`): what the
+# `{met_block}`, from the second acceptance round on (owed.py, `met`): what the
 # operator set up for the first, which that round may have used up. `{rows}` is
 # a TEST_MET_ROW each, `{how}` who said it was met, and `{check}` what its check
 # shows now, where it has one.
@@ -1125,7 +1130,7 @@ DOC_HELD_OUT = (" — held out of it, because plan.md marks them never to "
                 "print: {paths}. A doc needs nothing of their content, so "
                 "never print them from git or the tree")
 
-# The test phase's `{origin_line}` where its session pushes (AIWF-319): a
+# Acceptance's `{origin_line}` where its session pushes (AIWF-319): a
 # sentence per repo of the slice whose origin had moved when the driver looked,
 # before it took the devlock, while it waited for it or once it had it
 # (`_take_test_origin`); empty where none had, and where `[devlock]
@@ -1134,7 +1139,7 @@ DOC_HELD_OUT = (" — held out of it, because plan.md marks them never to "
 # `{behind}` the commits the base lacked.
 #
 # Where the driver took origin: `{how}` is ORIGIN_TAKEN_HOW's, `{swept}` one
-# of the two below, by whether the gate sweep covers the repo.
+# of the two below, by whether the full test run covers the repo.
 TEST_ORIGIN_TAKEN = """\
 - {root}: origin/{base} had moved on by {behind} commit(s), and before this
   session the driver {how} at `{origin}`{swept}.
@@ -1156,7 +1161,7 @@ TEST_ORIGIN_LEFT = """\
   procedure doc orders is yours, and so is the gate after it.
 """
 
-# The test phase's `{delivered_block}` where the driver delivered the slice
+# Acceptance's `{delivered_block}` where the driver delivered the slice
 # (delivery.py): `{first}` DELIVERED_FAILED where a rollout failed, else empty,
 # and `{rows}` a DELIVERED_ROW per repo pushed, a DELIVERED_BEFORE under it per
 # earlier push of that repo, a DELIVERED_WAITS per repo still to be, a
@@ -1170,7 +1175,8 @@ DELIVERED_BLOCK = """\
   so is each wait for a build or a rollout, but where a line leaves it to you:
 {rows}
 """
-# The same where the project runs no test phase: the session waits for nothing.
+# The same where the project has `test_phase` off: the session waits for
+# nothing.
 DELIVERED_BARE_BLOCK = """\
 {first}- The driver delivers this slice:
 {rows}
@@ -1224,7 +1230,8 @@ DELIVERED_FAILED_ENTRY = """\
   `strike` it with what shows that.
 """
 DELIVERED_ROW = "  - {root}: `{commit}`{had} is on origin/{base}, {ended}{facts}"
-# `{had}` is DELIVERED_HAD where a test round that ended was handed that push.
+# `{had}` is DELIVERED_HAD where an acceptance round that ended was handed that
+# push.
 DELIVERED_BEFORE = "    - before it, `{commit}`{had}: {ended}{facts}"
 DELIVERED_HAD = " (an earlier test round ruled on it)"
 # Closes the rows where one of them is a DELIVERED_BEFORE.
@@ -1255,8 +1262,8 @@ DELIVERY_CHECKS_BLOCK = """\
 - What the project's checks before the push wrote:
 {rows}
 """
-# The gate before the push, a row per repo, for the session of a project that
-# runs no test phase: it rules from the suites.
+# The gate before the push, a row per repo, for the session of a project with
+# `test_phase` off: it rules from the suites.
 DELIVERY_GATES_BLOCK = """\
 - The driver's gate before the push ran `kc project lint` + `build` + `test` on
   what went out, over what changed since the full test run below:
@@ -1288,7 +1295,7 @@ HOLD_BLOCK = """\
   doc.
 """
 
-# The test phase's `{push_line}` where the project pushes (`_push_on`): the
+# Acceptance's `{push_line}` where the project pushes (`_push_on`): the
 # push check its report meets (`_assert_pushed`), which runs when the round
 # appended no phase, and its cap (PUSH_NUDGE_CAP). Empty where the project
 # never pushes: no check runs there.
@@ -1327,7 +1334,7 @@ Deterministic facts from the driver:
   what you committed, on your branches, and takes it into each repo's base,
   or leaves all of it out. Then the docs are written from it, and the slice
   goes out, unless an entry owed before that is still open.
-
+{philosophy_line}
 Write your verdict to {verdict_path}.
 """
 
@@ -1352,8 +1359,8 @@ WRAP_UP_NEVER_PRINT_BLOCK = """\
 WRAP_UP_NEVER_PRINT_ROW = "  - {root}: {paths} — `-- . {excludes}`"
 
 # The held repos as the wrap-up's dispatch names them — the rows HOLD_BLOCK
-# carries, not its words: those tell the test phase that everything else is
-# its to push, and the wrap-up pushes nothing.
+# carries, not its words: those tell the acceptance session that everything
+# else is its to push, and the wrap-up pushes nothing.
 WRAP_UP_HOLD_BLOCK = """\
 - The plan holds these repos (`## Push holds`): they are not yours to
   change, and the driver cut no branch in them:
@@ -1368,7 +1375,7 @@ WRAP_UP_LEFT_OUT_CONSEQUENCE = (
     "none in this run — what the table gave the wrap-up comes to the operator "
     "in the close-out, said as not reached")
 # What the Consequence opens with instead of "none in this run" where an entry
-# is still owed before the push or the test phase (`{ids}`): the run stops on it.
+# is still owed before the push or Acceptance (`{ids}`): the run stops on it.
 WRAP_UP_LEFT_OUT_OWED = (
     "the run stops on {ids} before anything goes out, owed before that and "
     "unsettled without the wrap-up; ")
@@ -1439,7 +1446,7 @@ FIXES_SHARED_ROW = ("  - {root} — {base}, the branch that is checked out there
                     "staged by name: other sessions share that tree — check: "
                     "{check}")
 
-# The test-phase dispatch's prd line: fixed, unless plan.md's `## Driver
+# The acceptance dispatch's prd line: fixed, unless plan.md's `## Driver
 # rulings` authorize prd for named targets.
 PRD_LINE = """\
   Running a promotion pipeline is operator-gated — assume one wherever the

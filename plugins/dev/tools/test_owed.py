@@ -1,5 +1,5 @@
 """Tests for owed — the driver's hold on the close-out entries a slice owes
-before its push or its test phase, over the scripted loop of
+before its push or its Acceptance, over the scripted loop of
 test_run_loop.py: no session and no suite runs. Where a clearing note is held
 against what the code did since, the repositories are real ones.
 
@@ -213,8 +213,9 @@ def held(loop):
 # -- what holds, and what does not ---------------------------------------------
 
 def test_an_entry_owed_before_the_push_stops_the_run_before_anything_goes_out():
-    """One due before it and one in a sensitive area alike, where the test
-    phase pushes under a lease and where the driver itself does."""
+    """One due before it and one in a sensitive area alike, where the
+    acceptance session pushes under a lease and where the driver itself
+    does."""
     for config in (t.rc(devlock=True), t.rc(test=False)):
         for kw in ({"due": "push"}, {"area": "sensitive"}):
             with tempfile.TemporaryDirectory() as tmp:
@@ -276,7 +277,7 @@ def test_what_is_owed_before_the_push_is_asked_first():
 
 
 def test_every_push_is_held_and_the_record_goes_with_the_question():
-    """A finding of the test phase became a phase, and an entry with it. No
+    """A finding of Acceptance became a phase, and an entry with it. No
     step rendered the report until then: the wrap-up had nothing to do, and
     the project writes no docs."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -592,7 +593,7 @@ def test_what_a_left_out_wrap_up_had_cleared_is_put_to_go_on():
     assert ask["body"].startswith(
         "I recommend going on: the wrap-up read the criterion and found its "
         "wording right.")
-    # one it cleared for the push alone is still owed before the test phase
+    # one it cleared for the push alone is still owed before Acceptance
     ask, _ = told(clears("B1", said), verdict=BLOCKED, area="sensitive",
                   due="test")
     assert ask["recommend"] == "Fix it first"
@@ -1213,7 +1214,7 @@ def test_an_unsettling_note_counts_while_it_is_the_last_word_on_the_entry():
 
 
 def test_a_criterion_the_slice_falls_short_of_is_put_to_go_on():
-    """It is worded right: the test phase fails it, and its finding becomes
+    """It is worded right: Acceptance fails it, and its finding becomes
     the phase that `Reword it` would do away with."""
     ask, _ = told(unsettles("B1", "No writer locks.", before="test"),
                   due="test")
@@ -1347,7 +1348,7 @@ def test_an_action_the_driver_cannot_check_is_asked_as_it_is():
 
 
 def test_an_entry_owed_on_both_counts_is_one_ask():
-    """Before the push and before the test phase: the push's decision, since
+    """Before the push and before Acceptance: the push's decision, since
     that is what cannot be taken back, which says that it settles both."""
     ask, line = told(area="sensitive", due="test")
     assert labels(ask) == OPTIONS
@@ -1418,7 +1419,7 @@ def test_every_ask_renders_as_the_kind_it_was_given():
 # -- the resume -----------------------------------------------------------------
 
 def test_what_was_written_while_it_stood_stopped_lets_it_go_on():
-    """A clearing note, or a strike. The run goes into the test phase, with
+    """A clearing note, or a strike. The run goes into Acceptance, with
     nothing dispatched before it and no document asked again."""
     for answer in (
             lambda slice_dir: clear(slice_dir, "B1", "the operator: 'go'",
@@ -1538,7 +1539,7 @@ def test_a_phase_after_the_wrap_up_is_told_that_its_own_roles_strike():
 
 
 def interrupted(slice_dir, repo, session):
-    """A run whose driver died in the test phase, with an entry owed."""
+    """A run whose driver died in Acceptance, with an entry owed."""
     enter(slice_dir, due="push")
     (slice_dir / "state.json").write_text(json.dumps(t.merged_state(
         repo, "acceptance", test_rounds=1, **t.green_sweep(repo), in_flight={
@@ -1598,11 +1599,11 @@ def test_a_report_that_cannot_be_read_stops_the_run():
         assert roles(r)[-1] == "doc-writer"
 
 
-# -- the test phase over ---------------------------------------------------------
+# -- Acceptance over -------------------------------------------------------------
 
 def test_a_precondition_noted_as_met_is_struck_once_the_test_phase_ran_on_it():
-    """Not one nobody noted, which only the test phase's own session leaves,
-    after the hold; not a criterion's entry; and not before the test phase is
+    """Not one nobody noted, which only the acceptance session itself leaves,
+    after the hold; not a criterion's entry; and not before Acceptance is
     clean."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = t.make_slice(tmp)
@@ -1657,7 +1658,7 @@ def test_a_precondition_is_struck_in_a_project_that_runs_no_test_phase():
 def test_a_later_test_round_reads_what_was_met_again():
     """The round before may have used it up (review of W3): the dispatch says
     of each how it was met and what its check shows now. Not of one the
-    operator went on without, or one no test round waits for."""
+    operator went on without, or one no acceptance round waits for."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = t.make_slice(tmp)
         noted = enter(slice_dir, "action", "Put a player there", due="test")

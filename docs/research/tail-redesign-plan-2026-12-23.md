@@ -62,6 +62,9 @@ A work item of the project builds one item of §8, and its session works to thes
   the line of this page or the test that shows it, whether it is rare, and whether it can put a secret
   or something held back out, or lose or publish somebody's work: by that it is fixed here or carded
   (§8). It commits that and reports the count.
+- **The last review** reads all that no review has read yet, once W8 has landed. What it finds goes by the
+  same rule into one fix item, and that item is not reviewed again (the operator, 2026-12-24, `Agree` in
+  https://pilot.ginbov.nl/projects/tail-redesign/items/83/blocks/D1).
 
 ## 1. The design in short
 
@@ -124,7 +127,7 @@ The completion consult is retired (§9, R8). Each kind of red row has a rule of 
 | A `test` row that passed on the rerun | The test-fixer's flake round, directly. Today the consult's `flake` answer starts it |
 | A `lint` or a `build` row | A **red phase** on that row's component |
 | A red in a shared repo | A red phase: a fixer's commit cannot be taken back there |
-| A red of a component whose files another repo holds | A red phase on that repo: the row's repo has none of its files |
+| A red of a component whose files another repo holds | A red phase on that repo: the row's repo has none of its files. An older red has one too, and one that passed its rerun, since no run on an earlier commit can place it |
 | A timeout, a container's death, a service out of memory | The bail it is today |
 
 - **The fixer's verdict names where the fault is.** It gains a `target`, the Target the fix
@@ -147,13 +150,13 @@ The completion consult is retired (§9, R8). Each kind of red row has a rule of 
   | a phase's gate | the measurement's second run of the gate. Where the failing tests ran alone and none was red again, the gate runs once more for it | the phase, on that green |
   | the full test run | the row's rerun | the red, by its placement: noted, or a red phase |
   | Delivery's gate | the measurement's second run, or one more run of the gate where nothing has run it again, a suite that ran whole among them | the gate, on that green. A suite that had its red phase is the operator's question still |
-  | the fixes pass's gate | its second run of every red, before any fixer. So no red that passed reaches one | nothing: a `blocked` there stops the pass |
+  | the fixes pass's gate | its second run of every red, before any fixer, so none that passed there reaches one. The fixer's own measurement is a third look | nothing: a `blocked` there stops the pass |
   | a red build, a run's or the pass's | none: the build deployed nothing | nothing. Where its tests pass here the question has the fixer's words (`delivery_red`), and else the run bails |
 
   A red that came back in any second look stops the run as before. **One that the fixer places in the
   slice** has nothing outside the slice for its cause: Delivery's gate asks the operator about it, and
-  says that the second run passed. **A red of another suite in the second look** is one of the gate's own,
-  measured and handed to the fixer as any.
+  says that the second run passed, and in the full test run it is a red phase's. **A red of another suite in
+  the second look** is one of the gate's own, measured and handed to the fixer as any.
 
 **A red phase** is a phase the driver appends by its own rule, as it appends a split phase:
 its own record in `state.json` first (`red_phases`), then the section at the end of the plan,
@@ -356,11 +359,13 @@ The driver's own step, with no session, in a module of its own. One round:
    - the project's follow command for that repo, where it names one, waited on to its end.
 
    What is followed is every push that took the slice's commits to origin, whoever made it: the operator
-   over a stop, another session out of a shared repo, or the test phase's session in a round of its own or
-   behind the driver's. Those the driver did not make it reads off git's own log of origin's branch, and one
+   over a stop, another session out of a shared repo, or the test phase's session behind a delivery of the
+   driver's. What that session pushes in a round of its own is its own to wait for (§2.6.2). Those the
+   driver did not make it reads off git's own log of origin's branch, and one
    out of another clone off the slice's commits that origin holds. A held repo's are among them, and the run
-   does not end before each has come to its end. In a shared repo nothing is pushed or followed but
-   the slice's own.
+   does not end before each has come to its end, but behind a round that the session delivered. In a shared
+   repo nothing is followed but the slice's own, and nothing is pushed where none of them waits; a push there
+   takes along what other sessions have on that base.
 
    **How a push ended says that of its own commit alone.** Exit 0 is also "there was nothing to build", so a
    good end behind a push that nobody had followed, or whose rollout had failed, is no word on that one: it is
@@ -438,7 +443,8 @@ The build is the second full run (§9, R6), and its red is routed as the first o
 #### 2.6.2 Where the agent delivers
 
 Three cases keep today's shape, in which the acceptance session pushes and waits by the project's
-procedure doc and the driver's push check follows it:
+procedure doc and the driver's push check follows it. The driver follows none of these pushes itself, unless
+the loop goes round again and it delivers that round:
 
 - **the project names no follow command.** Every project other than PilotApp that runs a test phase
   starts here. With no test phase there is no session, and the driver takes origin and pushes. A first table
@@ -716,6 +722,17 @@ scenario file steers. Each scenario is a slice run end to end:
 11. Pilot's pause and resume inside Delivery, and a stop and resume at each tail step;
 12. the agent delivering: the stub commands removed from the contract.
 
+**The rehearsal plays 17 runs**, by the operator's answer of 2026-12-24
+(https://pilot.ginbov.nl/projects/tail-redesign/items/83/blocks/D2): these twelve, the five below, and no
+other.
+
+13. a slice begun on the released plugin, halted in its coding and resumed on the branch's;
+14. one halted past its coding, which the branch's plugin refuses;
+15. a hit of the check before the push, answered `Accept it` through Pilot, and shown in the close-out as an
+    entry to confirm;
+16. a fixes pass that the same check holds, answered `Leave the fixes out`;
+17. a project with `test_phase` off, where a rollout fails with a second repo still to go.
+
 **PilotApp's own commands** are proven apart from the loop, each against a real past build: one
 green, one red.
 
@@ -730,6 +747,9 @@ parallel to other work? I think that would gain more."
   environment of its own, on the commit it reviews. Both push to `tail-redesign`: fetch before a
   push, and take the other's commit in where it came first.
 - **A build item does not wait for a review that still runs.**
+- **After W8 there is one last review**, of all that no review has read by then: here W8, `03190e6` and
+  `da382a4`, and in PilotApp `9211d0d0` and `e0171d7b`. What it finds is fixed in one item, by the rule
+  below, and that item is not reviewed again (§0). E1 follows it.
 - **What is fixed here of a review that has ended is fixed before another build item starts**, and all of it
   before the rehearsal, E1 and E2. A blocking finding is, where it can put a secret out or push what a check,
   the plan or the operator held back, where it can lose or publish somebody's work, or where it is not rare.
@@ -779,6 +799,13 @@ parallel to other work? I think that would gain more."
     (`CLOSE_OUT_STEPS` to `PROGRESS_START`, 4926–4946).
 
   Stale before W1, for W8's read of the prose: `README.md` counts 7 skills and 11 agents where
+
+  **What became of advisory 2 to 4 and of the stale lines**, by W8. Advisory 2: `CLAUDE.md` says how a step's
+  module takes what it needs, the docstring says which names stand where, and the changelog line below is
+  right. Advisory 3: the docstring names the six that are in `run_loop.py`. Advisory 4: the step codes have a
+  header of their own. The counts in `README.md` and `overview.md` are 8 and 9, `plugin.json` names
+  `/dev:refactor`, and the marketplace's description, which still had a review per phase, is right too. The
+  comment on `SWEEP_BLOCK` had lost its `_gate_line` before.
   there are 8 and 9, `docs/rationale/overview.md` (236–237) the same, `plugin.json`'s description
   leaves out `/dev:refactor`, and the comment on `SWEEP_BLOCK` names a `_gate_line` that no longer
   exists.
@@ -1729,6 +1756,7 @@ parallel to other work? I think that would gain more."
     `in_flight`, which an exit 3 can now leave set; and `landing` on a phase.
   - **W8**: this repo's `CLAUDE.md` lists neither `owed.py`, `take_back.py`, `let_out.py`,
     `put_aside.py`, `history_rewrite.py` nor `delivery.py` and the modules beside it.
+    *Done*: `CLAUDE.md` names every module of the folder, those that later lines here name among them.
   - **E2**: a halt at the doc-writer's dispatch with a commit made by hand over it; a project whose tests
     name nothing and that has an old red suite; a wrap-up left out after it marked a secret; and a finding's
     phase after a push that the session made.
@@ -2147,6 +2175,7 @@ parallel to other work? I think that would gain more."
     for origin's commits in the sibling alone passes it over (AIWF-337). Read.
   - **W8**: `plan-loop.md` does not list `## Push order` among the plan's sections, and `plan-preparer.md`
     says that only the test phase pushes.
+    *Done*: `plan-loop.md` lists it, and the preparer's line speaks of Delivery.
   - **E2**: a stop after a failed rollout, a red phase whose Target is another repo, a red phase that finds
     nothing to change, a push the operator makes by hand after three refusals, and a command under
     `timeout` that is stopped, beside §7's scenarios.
@@ -2977,6 +3006,8 @@ parallel to other work? I think that would gain more."
     second one; a wrap-up left out behind a find it had fixed; and one project whose suite the driver cannot read,
     with an old red in it. Pebble is such a one.
   - **W8**: `plan-template.md` and the skill say nothing of `rewrite` and `proceed` in one answer.
+    *Done*: `plan-template.md` § Driver rulings says what each does alone and what the two do together, and the
+    skill has both bullets written for that answer. The contract had it in `run-loop.md` alone.
 
   **What became of its blocking findings 5 to 12, and of advisory 6, the second half of 7, and 8 to 13.** Played on
   `0f185a2` first, where each still held but one: `told` says what is out with pushes turned off over a stop (part of
@@ -3620,6 +3651,13 @@ parallel to other work? I think that would gain more."
     neither. **Blocking 10**: settled by `03190e6`, played.
   - **Advisory 7**: AIWF-368. **Advisory 8 and 11**: AIWF-367.
   - **Advisory 6 and 13**: W8's, and **10** is AIWF-359's.
+    *W8, advisory 6*: played at the tip. What a session pushes behind a delivery of the driver's is followed
+    by the driver now, since `03190e6`. What it pushes in a round of its own it waits for itself, and the
+    driver follows that only where the loop goes round again and it delivers that round. §2.6, step 6, §2.6.2
+    and `run-loop.md` § Delivery say that.
+    *W8, advisory 13*: the recipe is `trap '…; exit 143' INT TERM`, for all three commands, played through
+    `project_command.py` under bash and dash. A `follow` that somebody kills could not tell, where 1 said that
+    the build was red, and a trap that returns says that it was delivered.
   - **Advisory 16**: as advisory 25 to 27 of the review of the driver's fixes.
   - **The docs' pages put aside after a kill**, under *The stops, after these fixes*: gone. A doc-writer's round whose
     history row says that it was `done` is taken from its verdict, and its pages land.
@@ -4052,6 +4090,9 @@ parallel to other work? I think that would gain more."
     in the close-out. `Retire it` is the answer to a check that went with its script (§2.6). Nothing fails open without a
     line in the log.
   - **Advisory 14**: W8's line, as the review has it. The contract alone can say it.
+    *Done*: `project-contract.md` § Delivery, *What a slice can do to its own checks*: the driver holds the
+    table and not the script, a project runs the script as origin has it and has the scan take a change of
+    itself for a hit, and a script goes one slice after its check, or by the operator's `Retire it`.
   - **Advisory 18 and 19**: fixed. `run --resume` over a stopped pass is refused.
   - **Advisory 20**: fixed by reading origin: a pass that the released plugin was killed in is taken up on its branch,
     and what is on origin is followed.
@@ -4771,6 +4812,13 @@ parallel to other work? I think that would gain more."
   - **Advisory 1**: fixed with 3, whose question needed the words. **Advisory 2 and 3**: AIWF-366.
   - **Advisory 4 to 11**: nobody's, as ruled: no project meets them once RecipeImportServer's manifest is changed.
   - **Advisory 16 and 18**: W8's. **Advisory 17**: as advisory 25 to 27 of the review of the driver's fixes.
+    *W8, advisory 16*: `second`, `passed` and the noted red's `head` were still false and are right.
+    `outside_commits` had been rewritten since: an empty list in a verdict leaves no key.
+    *W8, advisory 18*: the rule and its ground stand in `run-loop.md` § The plan is the queue, the remedy in
+    `project-contract.md` § 1, and the other pages have a clause and a pointer.
+    *W8, §2.2.1's words*: an older red of such a component has a phase too, since nothing can place it
+    (advisory 4), and a `blocked` that places the red in the slice is a red phase's in the full test run
+    (blocking 3).
 
 - [x] **W7. The tail's mark, the names and the tools.** §3, §6. `tail: 2` and the refusal of an
   old state; the seeded steps and the kinds; `pilot_progress.py`, `debrief.py`, `seed_timings.py`,
@@ -4856,6 +4904,9 @@ parallel to other work? I think that would gain more."
     refusal under § Resume and crash recovery. "Test phase", "split step" and "doc gate" still stand through the
     rest of the contract docs, the agents, the skills and `run_prompts.py`, and in the driver's own comments. This
     repo's `CLAUDE.md` does not list `run_tail.py` either.
+    *Done*: the pages, the agents, the skills, the driver's comments, its log and its stops have today's names.
+    The text of the prompts keeps "the test phase", by §6 and W7's call, and `test-agent.md` says once that
+    this is Acceptance.
   - **E2**: a slice begun on the released plugin in `kubecoder-dev`, halted in its coding, and resumed on the
     branch's; one halted past its coding, and refused; and origin moved in Delivery, with two steps begun in
     Pilot's list at once.
@@ -4956,6 +5007,8 @@ parallel to other work? I think that would gain more."
     blocking 1 has no way back from there. Should a run be refused all the same, the older plugin is not installed again
     while a run of the new tail is alive.
   - **W8**: the refusal's words in `run-slice/SKILL.md` and `runner-state.md`, by what becomes of blocking 1.
+    *Done*: the stop's own text says how such a run is finished, the skill hands it on as the operator's action,
+    and `runner-state.md` § A tail that an older plugin began has the rule and why.
 
   **What became of its findings**, by the third fixes, as under *Review of the driver's fixes* (W4).
 
@@ -4966,7 +5019,7 @@ parallel to other work? I think that would gain more."
   - **Advisory 1 and 7**: AIWF-378. **Advisory 2, 3, 5 and 8**: AIWF-376. **Advisory 4 and 6**: AIWF-377.
   - **Advisory 9**: as advisory 25 to 27 of the review of the driver's fixes.
 
-- [ ] **W8. The prose, read whole.** `run-loop.md` § After the last phase, § The fixes pass and §
+- [x] **W8. The prose, read whole.** `run-loop.md` § After the last phase, § The fixes pass and §
   The steps Pilot shows rewritten as one account of the new tail; `runner-state.md`,
   `project-contract.md`, `plan-template.md`, `close-out.md`, `agent-dispatch.md`, `pilot.md`,
   `labeller.md`, `preflight.md`; the agents and the skills that name the consult, the test phase's
@@ -4976,6 +5029,98 @@ parallel to other work? I think that would gain more."
   round, lets a code phase correct the test strategy because the doc phase runs after the test
   phase. Here the docs come before Acceptance, so that passage in `plan-template.md` and
   `/dev:onboard` is reworded to the new order.
+  **How the pages stand.** `run-loop.md` § After the last phase is one account under a heading a step:
+  Refactoring, Full test run, A red full test run, Slice review, Wrap-up, Doc phase, The gates after the
+  full test run (it was § The doc gate), Delivery, Acceptance, Driver rulings, The generation bar and The
+  close-out report. PilotApp's pointers hold, and every other one follows. Each old page was held against
+  the code sentence by sentence before it was rewritten, and each rule and ground of it is in the new one,
+  on the page that a pointer names, or in the dispatch or the stop that says it. A script held the old pages
+  against the new ones: no card, no slice and no figure is missing. Sizes, on `main`, before W8
+  and now: `run-loop.md` 25,500, 34,800 and 29,000 words; `runner-state.md` 11,000, 16,000 and 14,800;
+  `project-contract.md` 4,300, 6,400 and 6,300; `close-out.md` 9,300, 10,000 and 9,200.
+
+  **Found in the code and left**, each at the tip. *Run*: played, its script in the shared home,
+  `.pilot-xfer/tail-redesign/t8/w8/`. *Read*: seen in the code alone. None is in the prose but as the code
+  does it.
+
+  Fixed here, by the rule at the head of §8, as W8 reads it:
+
+  - **1. The hold passes over a sensitive entry on a repo that no phase targets.** `close_out.touched_repos`
+    reads the `root` keys of the state and the phases' Targets, and a repo that a phase committed in outside
+    its Target is in `bases` and `outside_commits` alone. An entry with `area: sensitive` and that repo's
+    name is on "a repository the slice did not touch", so it is not owed before the push, and the push takes
+    out what it describes. `--due push` on the entry holds it all the same. Rare, and it can put a secret
+    out. Run, on a state made by hand.
+  - **2. A push that deploys goes out unasked, from a repo that a phase committed in outside its Target.**
+    The start's ask names the repos of the plan's Targets and the one the run starts from. Such a repo is
+    one of the run's from its phase's merge on, and is pushed as any. Only with auto pilot off, where
+    Pilot's grants hold back a push that deploys. Rare. Read.
+  - **3. In a repo of code that sessions share, a fixes pass can push another session's commit.**
+    `_fixes_shared_commits` knows a fix there by the entry's id in the subject. Another slice's `B1: …`
+    committed in the same window is taken for this slice's, gated and pushed; in the spec repo the entry is
+    ruled carried out with no fix made. Rare, and no project has a shared repo of code. AIWF-373 has its
+    other half. Run.
+  - **4. With `test_phase` off and `push.enabled = false` Acceptance is not told of the gate before the
+    push** (`delivery.told`, the `KEPT` round), and rules from the full test run's logs, which are of an
+    older tree. In each run of such a project. Fixed here if the review calls it blocking, else a card. Run.
+  - **5. The fixes pass's session gets no `PHILOSOPHY_LINE`** (`FIXES_PROMPT`). What it commits no review
+    reads either, which is the ground the wrap-up and the test-fixers have the line on. The brief names
+    those three, so the fourth was left. In every pass. Fixed here if the review calls it blocking, else a
+    card. Read.
+
+  Cards, by the same rule: rare, and nothing secret or held back goes out by them, and no person's work is lost.
+
+  - **6. A phase that merged origin's commits has them in the doc phase's files as its own**, and in the
+    wrap-up's list of files. The slice review alone leaves them out (`_own_side`). PilotApp's slices 052 and
+    091 had such a phase. Run.
+  - **7. What a doc-writer left goes with its branch, and is not put aside**, where the doc phase is
+    switched off over a stop: the pages of one that answered `question` (`_leave_doc_branch` runs before
+    `_docs_switched_off`), and the uncommitted edits of one that was stopped, where the switch is itself an
+    uncommitted edit. It is the writer's own work, for a phase that nobody wants any more. Run.
+  - **8. A run can end over a push that nobody followed**, or a failed rollout that nobody looked at again,
+    behind a round that the acceptance session delivered (`owes`): one the operator made over a stop, say.
+    The dispatch says `NOT FOLLOWED`, and the rollout's entry stays open. Run.
+  - **9. That no check read a push which another hand made is said nowhere** where its repo has a `before`:
+    `check_table.unread` asks whether a check is named. Read.
+  - **10. A phase the plan gains can wait behind more than it has to**: behind the round's pushes where the
+    round has another hand's or a refused one on record, and behind an acceptance round where the session
+    delivers or a rollout failed. Run.
+  - **11. A phase that switches `push.enabled` on is delivered by the config of the driver's start** but for
+    the switch: with a moved origin the session is told that "the driver takes no origin in this project",
+    and with `test_phase` off the run bails with "the project does not push". Once a project. Run.
+  - **12. An `accept` that first applies to a red build leaves no event** (`_build_red`), against
+    `close-out.md`. Run.
+  - **13. The acceptance session's uncommitted edits are looked at by nobody.** As on `main`. Read.
+  - **14. The whole-suite rerun of a red row is not asked whether a container died in it**, as the first run
+    and the rerun of the list are. A flake then reads as reproduced. Run, on a script that was not kept.
+  - **15. A pass takes the name of a branch that an earlier one left** once somebody committed on it, whose
+    commits go to `aside/<NNN>-fixes`: the earlier card names a branch that is gone. Run.
+  - **16. Words that say other than the code does**: the stop on a review and the fix phase's dispatch have
+    round 3 as "the last the loop funds", and rounds 1 and 2 are; `REVIEW_OWN_COMMITS` names rows `test
+    phase r<n>` that read `acceptance r<n>`; `DELIVERED_RED_LEFT` promises a rebuild where the driver looks
+    once more first; `COMMIT_NUDGE_PROMPT` asks for the commit on the phase's own branch, which rule 12
+    excludes; the fixes pass's session is told of whole suites in a sibling that selects; and `status`
+    prints "fix phases open" from a key that nothing writes. Read.
+
+  One more is a rule and no code. *Rule 1 of `code-writer.md`* has a writer that meets a secret of an
+  earlier phase's fix it with a commit on top, and say so in its done-record. The commit under it still goes
+  out with the push, unless the review finds it there and the operator answers `Take it out`. W8 left the
+  rule as it was.
+
+  **What the last review should give its time to:**
+
+  - 1 to 3 above first, since they are what can put something out.
+  - `run-loop.md` § Delivery and § The fixes pass, sentence by sentence against `delivery.py`,
+    `check_table.py` and `fixes_delivery.py`: they changed most, and were written from what `03190e6` and
+    `da382a4` do, which nobody has reviewed. The table on whose a red is in § Wrap-up, and the five steps
+    under *Where a red belongs is measured*.
+  - `runner-state.md` § Resume and crash recovery, against a run stopped at each step: the sweeps of `t6/`
+    in the shared home play it.
+  - The skill `run-slice`: its push ask names the repo the run starts from now, whose docs go out too.
+  - Not the rationale pages, nor what stood on `main` already.
+
+  **For G**: the row *The tail, redesigned* in `docs/rationale/history.md` has "the release after 0.10.187"
+  where the release's version goes.
 - [x] **P1. PilotApp's half** (P-665, with P-662), on PilotApp's branch `tail-redesign`:
   - `.aiworkflowrc`: `[migrations]`, `take_origin`, and the `[delivery]` table for PilotApp and
     for PilotDeploy;
@@ -5100,6 +5245,7 @@ parallel to other work? I think that would gain more."
   - **W8**, or the next item that changes the prompts: the wrap-up's and the two test-fixers' are to carry
     `PHILOSOPHY_LINE`. Nobody reads what they commit for an excerpt of a real project, and the page that tells
     them to do it themselves reaches neither (advisory 18 of the review of P1's fixes).
+    *Done*, with a test for each of the three.
   - **The review**: calls of this item that no line here rules are PilotProjects', AIWorkflow's and KubeCoderConfig's
     entries, the first two of which Pilot decided; the values of every secret in the environment in the scan, beside
     the test account's two; the 11 minutes for a roll under way; and a later push's green build taken for a red
@@ -5788,6 +5934,7 @@ parallel to other work? I think that would gain more."
   - *The rest of 10, a build whose commit `origin` no longer has*: for good. Nobody force-pushes `main`.
   - *The rest of 18, the public rule that the wrap-up and the test-fixers are not handed*: until W8, and no longer than
     the release. PilotApp's `CLAUDE.md` gives them the rule in short.
+    *Done by W8.*
 
   **The table and the pages against the driver**, at `110621b`:
 
@@ -5863,7 +6010,8 @@ parallel to other work? I think that would gain more."
 - [ ] **E1. The rehearsal's setup.** The branch's plugin installed in `kubecoder-dev`'s shared
   home, by a `ref` on the marketplace as the 2026-10 redesign did it; Pebble's contract and its
   stub commands; a pilot-dev project for the rehearsal.
-- [ ] **E2. The rehearsal.** The scenarios of §7, each a slice through pilot-dev. Its findings
+- [ ] **E2. The rehearsal.** The 17 runs of §7, each a slice through pilot-dev, and no other. Every other line
+  for E2 in §8 stays as a record and is not played, and no item adds a scenario. Its findings
   are written under this item, and go by the rule at the head of §8: what is fixed here is a fix item
   before G, and the rest are cards.
 - [ ] **G. The deploy gate. The operator's word starts it.** With no run past its last coding
@@ -5883,7 +6031,7 @@ parallel to other work? I think that would gain more."
 Each item appends a line here for what it changed, in the changelog's own voice.
 
 - **W1.** The run loop's prompts are a module of their own, `run_prompts.py`, and `Bailout` and
-  `Halted` another, `loop_errors.py`; `run_loop.py` re-exports both. No behaviour changes.
+  `Halted` another, `loop_errors.py`; `run_loop.py` imports from both what it uses. No behaviour changes.
 - **W2.** The completion consult is retired, and the driver routes a red full test run by its own
   rules (`red_run.py`). A red suite goes to the test-fixer in every repo that is not shared, a red
   that passed on its re-run included, and the fixer's verdict says where the red belongs and which
@@ -6016,6 +6164,15 @@ Each item appends a line here for what it changed, in the changelog's own voice.
   figures, and counts no consults for a run that had none. The labeller (1.2.0) reads the new order: Delivery's
   gate and its Test Runs, what a red phase and a test-fixer were started for, and a full run made again in
   some repos without counting the others' tests twice; an older run's labels stay as they are.
+- **W8.** The contract docs tell the run after its last phase as one account, a heading a step
+  (`run-loop.md`), under today's names, and so do the agents, the skills, the README and the rationale. What a page
+  said twice stands once: what is on record and how a stopped run is taken up in `runner-state.md`, what a project
+  writes and its commands bear in `project-contract.md`, what a session or the operator is told in the dispatch or the
+  stop. **For a project with a `[delivery]` table**: the contract's `trap` exits 143 and no longer 1, by which a `follow`
+  that somebody killed read as a red build, and it says that the driver holds the table against a slice's edit and not
+  the script a check names, and how a project closes that. The wrap-up and the run loop's test-fixers are told of the
+  project's change-discipline doc, since no review reads what they commit. The ask before a push that deploys names the
+  repo the run starts from too, whose docs go out with the slice.
 - **The hole in the scan.** A slice cannot take a check off its own pushes any more, nor off those of its
   fixes pass (`check_table.py`). The driver runs the `before` and `others` checks that `.aiworkflowrc` named on
   the last commit of origin's with nothing of the slice's in it, beside those it names now, since any session can edit

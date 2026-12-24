@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Delivery: the slice's one push, by the driver, and what the push started
-followed to its end (${CLAUDE_PLUGIN_ROOT}/docs/run-loop.md § After the last
-phase, *Delivery*). No session waits on a build or a rollout.
+followed to its end (${CLAUDE_PLUGIN_ROOT}/docs/run-loop.md § Delivery). No
+session waits on a build or a rollout.
 
 `deliver` is one round. It passes over the same steps until a pass changed
 nothing, so that what is pushed is what was gated, checked and held against
@@ -16,8 +16,8 @@ commit is taken in.
 The commands are the project's, `.aiworkflowrc`'s `[delivery]` table
 (project_config.py), each run by `sh -c` in the repo that is pushed. Where the
 project names no command that follows a build, where the plan says the slice is
-delivered by hand, and where the driver could not take origin in, the test
-phase's session pushes and waits instead, as its procedure doc says.
+delivered by hand, and where the driver could not take origin in, the
+acceptance session pushes and waits instead, as its procedure doc says.
 
 Everything is on record in state.json's `delivery` before it is acted on, so a
 resume goes on where the round stood: a push that reached origin is not made
@@ -116,12 +116,13 @@ POLL_S = 15
 # may want the rollout before it over first.
 PUSH_TRIES = 3
 PUSH_WAIT = 60
-# How many rounds in a row may carry nothing but what the test phase's session
-# committed behind the one before: each costs a push, a build and a test round.
+# How many rounds in a row may carry nothing but what the acceptance session
+# committed behind the one before: each costs a push, a build and an acceptance
+# round.
 BEHIND_CAP = 2
 
 # How a round ended (`outcome`): each push followed to its end; the last one's
-# rollout failed; the test phase's session pushes; the project does not push;
+# rollout failed; the acceptance session pushes; the project does not push;
 # or the run has something to write first.
 ALL, FAILED, BY_AGENT, KEPT, BACK = (
     "delivered", "rollout_failed", "agent", "kept", "back")
@@ -240,7 +241,7 @@ def parse_order(text: str) -> tuple[list[str], str | None, list[str]]:
 
 
 # What an error on a delivery by hand says of the row that has one.
-HAND_ROW = ("it is `- by hand — <why>` (em dash) that has the test phase's "
+HAND_ROW = ("it is `- by hand — <why>` (em dash) that has the acceptance "
             "session deliver the slice")
 
 
@@ -251,7 +252,7 @@ def _unclosed(n: int) -> str:
 
 class Order(NamedTuple):
     roots: list[Path]        # the repos named, in the plan's order
-    by_hand: str | None      # why the test phase's session delivers
+    by_hand: str | None      # why the acceptance session delivers
     errors: list[str]
 
 
@@ -278,7 +279,7 @@ def read_order(loop, text: str) -> Order:
             roots.append(root)
     if by_hand and not loop.cfg.test_phase:
         errors.append("the push order says the slice is delivered by hand, "
-                      "and the project runs no test phase, whose session "
+                      "and the project has `test_phase` off, so no session "
                       "would deliver it")
     return Order(roots, by_hand, errors)
 
@@ -366,7 +367,7 @@ def _open_round(loop) -> dict:
 
 
 def _left_by_session(loop, last: dict) -> bool:
-    """Whether a repo holds what a test round committed behind the round
+    """Whether a repo holds what an acceptance round committed behind the round
     `last`, whose end left nothing owed there. A stop can fall between that
     session and the question whether the loop goes round again (`owes`)."""
     if last["outcome"] not in (ALL, FAILED):
@@ -412,8 +413,8 @@ def _back(loop, rnd: dict, why: str) -> bool:
 
 
 def by_driver(loop) -> bool:
-    """Whether the driver delivered in the last round, so that the test
-    phase's session owes no push and no wait, and no push check follows it."""
+    """Whether the driver delivered in the last round, so that the acceptance
+    session owes no push and no wait, and no push check follows it."""
     rounds = _rounds(loop)
     return bool(rounds) and rounds[-1]["outcome"] in (ALL, FAILED)
 
@@ -466,7 +467,7 @@ def _not_too_often(loop, left: list[Path]) -> None:
         "blocked",
         details=f"commits came in behind {BEHIND_CAP + 1} deliveries in a "
                 f"row, now in {', '.join(map(str, left))}, and each has "
-                "its own push, build and test round. Where it is the "
+                "its own push, build and acceptance round. Where it is the "
                 "acceptance session that makes them, see why it goes on "
                 "committing, then resume: they are gated and pushed as "
                 "they stand.")
@@ -474,15 +475,15 @@ def _not_too_often(loop, left: list[Path]) -> None:
 
 def waits(loop) -> bool:
     """Whether a failed rollout, or a red build in a round that the session
-    delivers, kept something back that a round after this test round still
-    pushes or follows, with another test round behind it: a criterion that
-    needs it is `owed` to that."""
+    delivers, kept something back that a round after this acceptance round
+    still pushes or follows, with another acceptance round behind it: a
+    criterion that needs it is `owed` to that."""
     return (any(rnd["outcome"] == FAILED for rnd in _rounds(loop)[-1:])
             or _red_left(loop)) and bool(left_over(loop))
 
 
 def tested(loop) -> None:
-    """The test phase ruled on what the last round delivered. A failed rollout
+    """Acceptance ruled on what the last round delivered. A failed rollout
     holds the other repos' pushes until then (`_unlooked`)."""
     for rnd in _rounds(loop)[-1:]:
         rnd["tested"] = loop.state["test_rounds"]
@@ -520,7 +521,7 @@ def broken(loop) -> bool:
 
 def _unlooked(loop) -> dict | None:
     """The round that ended on a failed rollout nobody has looked at yet: a
-    stop came before the test phase's session, or ended it. That session comes
+    stop came before the acceptance session, or ended it. That session comes
     first then, and the repos still to be pushed after it. None once a session
     has looked, or once every such rollout came through."""
     for rnd in reversed(_rounds(loop)):
@@ -920,7 +921,7 @@ def _deliver(loop) -> bool:
     """One round of Delivery. True where the loop goes round again, with the
     lease let go: a red phase was appended, the full test run is red on what
     origin brought, or the plan gained a phase. False once the slice is
-    delivered as far as the driver takes it, and the test phase is next.
+    delivered as far as the driver takes it, and Acceptance is next.
 
     The hold is read when the round starts, and again after a test-fixer's
     round, whose session writes in the report too. Everything else is gone
@@ -930,7 +931,7 @@ def _deliver(loop) -> bool:
     While nobody has looked at a failed rollout, the round is of the repos that
     hold an answer to it alone (`only`). Once they are out that rollout is
     looked at again: come through, the others have their turn in the same
-    round, and else the test phase is next."""
+    round, and else Acceptance is next."""
     for left in _rounds(loop)[-1:]:
         if left["outcome"] is None and any(
                 row["outcome"] == FAILED for row in left["pushes"][-1:]):
@@ -938,8 +939,8 @@ def _deliver(loop) -> bool:
     failed = _unlooked(loop)
     only = _answers(loop, failed) if failed else []
     if failed and not only and _rounds(loop)[-1] is failed:
-        loop.log("[delivery] the last rollout failed and no test round has "
-                 "ruled on it: acceptance comes before the other pushes")
+        loop.log("[delivery] the last rollout failed and no acceptance round "
+                 "has ruled on it: acceptance comes before the other pushes")
         return False
     loop.state["run_phase"] = "delivery"
     rnd = _open_round(loop)
@@ -1127,7 +1128,7 @@ def _anything_owed(loop, rnd: dict | None = None) -> bool:
     """Whether a push or the wait for one is still to come, which is what the
     lease is for: a push of the driver's or, where the session delivers, of
     the session's, or a second look at a rollout that failed. With none of
-    them, the test phase takes it itself."""
+    them, Acceptance takes it itself."""
     note(loop)
     return any(_standing(loop, root, base)[1]
                for root, base in _repos(loop, out=True)) or bool(
@@ -1176,8 +1177,8 @@ def _ruled(loop, row: dict) -> bool:
 
 
 def _agents_why(loop, rnd: dict) -> str | None:
-    """Why the test phase's session delivers this round; None where the driver
-    does. In a project that runs no test phase the session has no procedure
+    """Why the acceptance session delivers this round; None where the driver
+    does. In a project with `test_phase` off the session has no procedure
     to deliver by: there a repo the driver cannot take origin into stops the
     run."""
     left = _left(loop, rnd.get("only"))
@@ -1920,7 +1921,7 @@ def _reds(loop, root: Path) -> list[tuple[dict, dict]]:
 
 
 def _red_left(loop) -> bool:
-    """Whether a red build is open behind a round that the test phase's session
+    """Whether a red build is open behind a round that the acceptance session
     delivers since origin could not be taken in: the session pushes what is
     left, and the driver alone has a commit built again."""
     rounds = _rounds(loop)
@@ -2469,10 +2470,10 @@ def _ask_build(loop, name: str, root: Path, row: dict, rows: list[dict],
 RUN = Road(_gate_red, red_run.route, _hold, _ask_build)
 
 
-# -- what the test phase's session is told -------------------------------------
+# -- what the acceptance session is told ---------------------------------------
 
 def told(loop) -> str:
-    """Delivery as the test phase's dispatch carries it. Where the driver
+    """Delivery as Acceptance's dispatch carries it. Where the driver
     delivered: each repo's pushes with how they ended (`_told_repo`), a failed
     rollout first, and what the driver still pushes or follows. Where the
     session does: why, the plan's order, and what is out already. Under
@@ -2542,10 +2543,10 @@ def _told_failed(loop, to_come: bool) -> str:
 
 
 def _told_to_come(loop) -> list[str]:
-    """What a round after this test round pushes, and what it follows: a commit
-    another hand pushed, or one whose build is red, that no round has had come
-    to its end. Nothing where the project does not push, as the switch stands
-    now."""
+    """What a round after this acceptance round pushes, and what it follows: a
+    commit another hand pushed, or one whose build is red, that no round has
+    had come to its end. Nothing where the project does not push, as the switch
+    stands now."""
     if not loop._push_on():
         return []
     rows = []
@@ -2579,10 +2580,10 @@ def _told_gates(loop) -> list[str]:
 def _out(rounds: list[dict]) -> tuple[dict[str, list[dict]], set, set]:
     """(each repo's pushes that reached origin, in the order they went out,
     one row a commit, as it was last followed; the repo and commit of those
-    that a test round which ended was handed, as they ended; and of those it
-    was handed at all, one that was followed again since among them). A session
-    is told of all of them: the last one's build may have had nothing to do,
-    and then what rolled the stage, what its wrapper found and what was
+    that an acceptance round which ended was handed, as they ended; and of
+    those it was handed at all, one that was followed again since among them).
+    A session is told of all of them: the last one's build may have had nothing
+    to do, and then what rolled the stage, what its wrapper found and what was
     recorded before it are an earlier one's."""
     ruled = max((n for n, rnd in enumerate(rounds) if "tested" in rnd),
                 default=-1)
@@ -2617,9 +2618,9 @@ def _told_repos(loop, repos, had: set[tuple], handed: set[tuple]
 
 def _told_checks(rounds: list[dict], handed: set[tuple]) -> list[str]:
     """A row per check of the project's and per range that went out and no
-    test round has ruled on, and the last run of each check whatever it was
-    over. One that held a push is told by neither: it has run again since, or an
-    answer retired it."""
+    acceptance round has ruled on, and the last run of each check whatever it
+    was over. One that held a push is told by neither: it has run again since,
+    or an answer retired it."""
     ran = [check for rnd in rounds for check in rnd["checks"]
            if check["exit"] == 0]
     last = {(c["repo"], c["cmd"]): c for c in ran}
@@ -2656,9 +2657,9 @@ def _held_back(loop) -> list[tuple[Path, str]]:
 def _told_row(loop, row: dict, before: bool = False, had: bool = False,
               handed: bool = False) -> str:
     """A push as the session is told of it: a repo's last one, or one `before`
-    it, of which the end alone is said where a test round `had` it: what its
-    commands found is that round's, ruled on. Of one that was followed again
-    since such a round was `handed` it, the new end is news, and what its
+    it, of which the end alone is said where an acceptance round `had` it: what
+    its commands found is that round's, ruled on. Of one that was followed
+    again since such a round was `handed` it, the new end is news, and what its
     wrapper found is not."""
     late = row["outcome"] == ALL and any(
         was["outcome"] == FAILED and (was["repo"], was["commit"])

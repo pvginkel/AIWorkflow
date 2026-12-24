@@ -729,7 +729,7 @@ def test_a_plain_push_whose_connection_drops_after_the_ref_moved_is_out():
 
 
 def test_what_another_hand_pushed_is_followed_and_told_as_theirs():
-    """The operator, after three refusals, and the test phase's session, in a
+    """The operator, after three refusals, and the acceptance session, in a
     round it delivered: the build is theirs too, and a red of it is routed."""
     def refused(d):
         real = d.r._git_attempt
@@ -1237,7 +1237,7 @@ def test_a_dry_run_names_the_primary_repo_too_where_the_docs_go_out_unread():
         assert delivery.unread(d.r, [d.deploy]) == {}, "nothing goes out"
 
 
-# -- where the test phase's session delivers -----------------------------------
+# -- where the acceptance session delivers -------------------------------------
 
 def test_the_session_delivers_where_the_driver_cannot():
     by_hand = "## Push order\n\n- by hand — the stage's first deploy"
@@ -1313,7 +1313,7 @@ def test_every_push_no_test_round_has_ruled_on_is_told_with_its_findings():
     alone, and in its log that no deployed check is owed (review of P1)."""
     with door(conf(app=("before", "push", "follow")), ahead=("App",)) as d:
         d.r.commands[WRAP] = [pushes(1), pushes(8), pushes()]
-        assert d.deliver() is False         # and its test round is blocked
+        assert d.deliver() is False         # and its acceptance round is blocked
         first = d.head(d.app)
         second = t.local_commit(d.app, "docs/page.md")
         assert d.deliver() is False
@@ -1332,7 +1332,8 @@ def test_every_push_no_test_round_has_ruled_on_is_told_with_its_findings():
         for sha, check in zip((first, second), (
                 rnd["checks"][-1] for rnd in d.rounds), strict=True):
             assert f"up to `{sha[:12]}`: {check['log']}" in checks
-        # a test round ruled on both, and their findings are ruled on with them
+        # an acceptance round ruled on both, and their findings are ruled on
+        # with them
         delivery.tested(d.r)
         third = t.local_commit(d.app, "docs/more.md")
         assert d.deliver() is False
@@ -1351,7 +1352,7 @@ def test_a_session_that_pushes_the_rest_is_told_what_is_out_of_the_same_repo():
     session's, since origin conflicts by then."""
     with door(conf(app=("push", "follow")), ahead=("App",)) as d:
         d.r.commands[WRAP] = [pushes(1)]
-        assert d.deliver() is False         # its test round is blocked
+        assert d.deliver() is False         # its acceptance round is blocked
         first = d.head(d.app)
         sh(d.app_far, "pull", "-q")
         t.pushed(d.app_far, "src/page.py", "theirs\n")
@@ -1620,9 +1621,9 @@ def test_a_phase_or_a_commit_since_a_failed_rollout_is_an_answer_to_it():
 
 
 def test_nothing_else_goes_out_over_a_failed_rollout_nobody_has_looked_at():
-    """A stop in the test phase, at its door, and right as the failure was put
-    on record: the resume starts with the test phase, or with the session that
-    rules the criteria where the project runs none."""
+    """A stop in Acceptance, at its door, and right as the failure was put
+    on record: the resume starts with Acceptance, or with the session that
+    rules the criteria where the project has `test_phase` off."""
     blocked = ("test-agent", {"outcome": "blocked", "summary": "it is down"})
 
     def halts(loop):
@@ -2848,7 +2849,7 @@ def test_a_held_repo_is_reported_behind_a_failed_rollout_too():
 
 
 def rules_v02(**verdict):
-    """A clean test round that rules V02 so."""
+    """A clean acceptance round that rules V02 so."""
     return (*V["test_clean"], lambda loop: t.write_criteria(
         loop.slice_dir, t.PASSED, verdict))
 
@@ -2879,7 +2880,7 @@ def test_a_nudge_can_have_a_criterion_wait_for_the_push_to_come():
 
 
 def test_what_the_session_of_an_acceptance_acts_on_is_in_its_dispatch():
-    """Behind a failed rollout, in a project with no test phase, and in one
+    """Behind a failed rollout, in a project with `test_phase` off, and in one
     that does not push."""
     behind = (
         "what the stage runs now, and why, before you check anything on it",
@@ -4627,7 +4628,7 @@ def test_pilots_halt_ends_the_wait_on_a_build_and_the_resume_waits_again():
 
 def test_a_run_stopped_with_one_repo_out_goes_on_at_the_next():
     """Killed on the way to the second push, or halted by Pilot at it: the
-    resumed run makes that push before its test phase, and what the first
+    resumed run makes that push before its Acceptance, and what the first
     came to stands."""
     for how, exits in (("killed", 130), ("halted", 7)):
         with door() as d, t.halt_file(d.app.parent) as halt:
@@ -4984,7 +4985,7 @@ def test_an_order_the_run_cannot_follow_is_a_plan_problem():
                 ("- app\n- /{app}", None, "is in it already"),
                 ("- ../specs", None, "the driver pushes the spec repo"),
                 ("- by hand — x", conf(test=False, table=False),
-                 "runs no test phase")):
+                 "has `test_phase` off")):
             (d.app / ".aiworkflowrc").write_text(config or conf())
             d.r._cfg = None
             text = "## Push order\n\n" + order.replace(
@@ -5071,7 +5072,7 @@ def test_a_finding_goes_out_in_a_round_of_its_own():
 
 def test_a_commit_the_test_agent_leaves_behind_a_delivery_goes_out_too():
     """Nothing the run made ends in the pod alone: another round takes it,
-    with a test round behind it."""
+    with an acceptance round behind it."""
     def commits(loop):
         loop.fake_git.unpushed[str(loop.repo_root)] = "1"
     with tempfile.TemporaryDirectory() as tmp:
@@ -5110,7 +5111,7 @@ def test_a_commit_a_resumed_test_round_leaves_goes_out_in_a_round_of_its_own():
 def test_a_phase_added_at_the_last_moments_still_runs():
     """In the push check's nudge, and beside a delivery (review of W2's fixes,
     advisory 6): there before the session that would rule on it, in a project
-    that runs no test phase too."""
+    with `test_phase` off too."""
     late = t.append_phase("2", "Late")
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo, r = whole_run(tmp, t.rc(doc=False), [

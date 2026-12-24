@@ -24,6 +24,7 @@ the frozen July 2026 investigation that started the rebuild.
 | Two projects in production | 08-31 → 09-01 | v0.9.10 → v0.9.13 | Facts the driver held reach every dispatch; the manifest is re-read; preflight pulls | — |
 | The unpushed tail | 09-01 → | 0.9.14 → 0.9.20 | Done-records in two parts; a written refinement doc replaces the planning dialog | **Not in this checkout** — see below |
 | Pilot runs the stages | 10-30 → 10-31 | 0.10.0 → 0.10.14 | Planning and the run are Pilot work items; every ask a document answered in the app; the close-out the run's continuation | The first slices through Pilot |
+| The tail, redesigned | 12-23 → | the release after 0.10.187 | Everything that writes comes before anything goes out; the driver delivers, one push followed to its end; a short session rules the criteria | — |
 
 ## The template (2026-04-11 → 2026-07-09)
 
@@ -315,6 +316,26 @@ The redesign replaced those instead of porting them
 The research led throughout, over taste: "What's important is that the research shows. That
 needs to be leading always" (the operator, 2026-10-30). The first slices through Pilot are the
 read of all of it.
+
+## The tail, redesigned (2026-12-23 →)
+
+What a run did after its last coding phase had grown a step at a time: the sweep, the completion
+consult, the test phase and the doc phase with v0.4.0, the wrap-up in 0.9.59, the one slice review in
+0.10.145, the split step in 0.10.154. Read step by step over PilotApp's 78 completed slices, it took
+160 minutes at the median of the recent ones, ran the suites in full about five times, and pushed
+twice, with nothing reading the build of the second push (**measured**).
+
+The operator ruled on the redesign on 2026-12-23. Everything that writes now comes first, on a suite
+that was green before the review read it. Then the driver delivers: one push, the build and the
+rollout followed with no session waiting. A short session rules the acceptance criteria on what went
+out. The consult, the doc gate as a step of its own and the second push are gone. The rulings are § 9
+of [`tail-redesign-plan-2026-12-23.md`](../research/tail-redesign-plan-2026-12-23.md): the wrap-up and
+the docs before one push (R1), no consult after a green run or a red one (R3, R8), the reviewer on a
+green suite (R4), the build as the second full run (R6), the waits to the driver (R7), the names
+(R13), and all of it in one go (R11): "I hear you on wanting to keep a working workflow in between, but
+there is no value to that." It was built as a Pilot project on a branch of its own, each item reviewed
+(R12). What each step had bought and what took its place is
+[`improvements.md`](improvements.md) § 9.
 
 ## Reversals and dead ends
 

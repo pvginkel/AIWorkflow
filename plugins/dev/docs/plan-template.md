@@ -6,7 +6,8 @@ appending phases mid-run, the operator editing at will — produces a doc `run_l
 drives without nudges. Semantics (who writes which section, review charter, loop mechanics) are
 [plan-loop.md](plan-loop.md) and [run-loop.md](run-loop.md); this doc is the shape. Sanity-check
 a plan with `run_loop.py run <slice-dir> --dry-run` — it parses, resolves every `Target:`, and
-prints the gates, touching nothing but a `github:` target's scratch clone, which it clones or syncs.
+prints the gates and the pushes, touching nothing but a `github:` target's scratch clone, which it
+clones or syncs.
 Run from the spec repo, it resolves the Targets in the one code repo whose `.aiworkflowrc` names
 that spec repo, and stops with "run from the code repo" when none or several do.
 
@@ -34,15 +35,16 @@ that spec repo, and stops with "run from the code repo" when none or several do.
 
 <!-- Optional; almost always absent — omit the heading unless a ruling holds a push. One
      bullet per held repo, `- ../SiblingRepo — <why this run must not push it>`, target
-     written as a phase writes its `Target:`. The driver leaves it out of the push check
-     and reports it held instead. -->
+     written as a phase writes its `Target:`. The driver does not push it and reports it
+     held instead. -->
 
 ## Push order
 
 <!-- Optional; omit the heading where the order of the pushes does not matter and the
-     driver may make them. One bullet per repo, in the order they go out,
-     `- ../SiblingRepo — <why it goes before the next>`, target written as a phase writes
-     its `Target:`, every repo the slice pushes named; and
+     driver may make them. One bullet per repo, in the order they go out, every repo the
+     slice pushes named, target written as a phase writes its `Target:`, and one more
+     where a session has to make the pushes:
+       - ../SiblingRepo — <why it goes before the next>
        - by hand — <why the driver cannot deliver this slice> -->
 
 ## Driver rulings
@@ -90,9 +92,9 @@ The mechanical rules the parser holds every author to:
   `## Push order` and `## Driver rulings`. Three more ride verbatim in every code-writer's digest —
   `## Requirements / rulings`, `## Without a criterion` and `## Not in scope` — and the rest it
   ignores.
-- **A plan has phases,** but for `/dev:refactor`'s. That plan has none: the run's split step
+- **A plan has phases,** but for `/dev:refactor`'s. That plan has none: the run's Refactoring
   appends them from its count, and the driver starts on a plan with no phases only where that
-  count finds something ([run-loop.md](run-loop.md) § After the last phase).
+  count finds something ([run-loop.md](run-loop.md) § Refactoring).
 - **Ids are free-form labels; document order is authoritative.** `P3a` inserted between `P3`
   and `P4` runs between them because of *where it sits*, not its name. Ids must be unique.
 - **No phase delivers a change under the spec repo's `slices/**`.** The slice tree is never a
@@ -103,49 +105,57 @@ The mechanical rules the parser holds every author to:
 - **`## Push holds` names the repos this run must not push** — one `- <target> — <why>`
   bullet each (em dash), target in the same vocabulary as `Target:` — a scratch clone no phase
   targets, such as a ledger phase's, is named `github:<owner>/<repo>`, and the driver never
-  syncs a held clone. The plan loop enters one
-  action per held repo in the close-out report at its exit 0; the driver pushes
-  none of them, skips them in its push check, names them in the test phase's dispatch, and notes that entry
-  (or writes it, for a hold added after planning). A
-  bullet in that section the parser cannot read is a structure error, not a skip — a hold
-  missed silently is a repo the driver pushes. The section is absent from almost every plan.
+  syncs a held clone. The plan loop enters one action per held repo in the close-out report at its
+  exit 0. The driver pushes none of them, tells the acceptance session of them, and notes that entry (or
+  writes it, for a hold added after planning; [run-loop.md](run-loop.md) § Driver rulings). A bullet in
+  that section the parser cannot read is a structure error, not a skip — a hold missed silently is a repo
+  the driver pushes. The section is absent from almost every plan.
 - **`## Push order` is the order the slice's repos go out in**, where one has to be on `origin`, or
   its build over, before another: a deploy repo whose chart holds a key the app's build then pins, say.
-  One `- <target>` bullet each, in that order, with ` — <why>` after it where the reason is not plain;
-  a repo's is any target in it, for the one the run starts from a component of its own (`root` where its
-  manifest lists one). It names every repo the
-  phases target and no plan hold covers, and no other but the one the run starts from, whose docs the
-  run writes: `--dry-run` refuses any other list. A repo a later phase is the first to touch goes
-  last. With no order the driver goes by path. The driver follows each push to its end before the
-  next, and takes in what the build before it committed. It leaves the order for one thing: where a build
-  goes red and its fix is in a later repo, that repo goes first, and the operator is asked where it holds
-  more of the slice than the fix.
-  **`- by hand — <why>`** has the test phase's session deliver the slice, by the project's procedure
-  doc, in place of the driver: a stage's first deploy, or pushes that interleave with something only a
-  session can do. It needs the test phase on. It may stand beside an order, which the session then
-  follows.
-  The driver reads the rows alone, under a heading that may say more behind `Push order`. **What it would
-  read as another order than was written is a structure error**, as with holds: a bullet it cannot read, a
-  row under another row, `by hand` said in prose or of one repo with no such row, a comment left open, and
-  a section of prose alone.
-- **`## Driver rulings` bends a fixed rule of the driver.** Each bullet has a fixed kind, then a
-  target written as in `Target:`, with em-dash-separated fields: `- gate <target> —
-  <substitute> — <why>` waives the driver's test gate for that target (`none` for no
-  substitute); `- accept <target> <verb> — <why>` makes that red sweep row non-blocking (verb
-  `lint`, `build` or `test`); `- prd <target> — <why>` authorizes the test phase to run the
-  promotion pipeline for it (a push needs no ruling, production included); `- proceed R<n> —
-  <why>`, which names a slice review and no target, has the slice go on with review
-  n's findings recorded where the driver would otherwise ask the operator about them, and
-  `- rewrite R<n> <finding ids> — <why>` says that those findings were taken out of the commits
-  that had them, so that none gets a fix phase; both, that the slice goes on with the others
-  ([run-loop.md](run-loop.md) § After the last phase, the slice review). A sibling path or a
-  `github:` target covers every component of that repo; a component name covers that component, and
-  so does `<repo path>:<component>`, for one whose name another repo has too. What each does in the
-  run is [run-loop.md](run-loop.md) § After the last phase.
-  A bullet the parser can't read (unknown kind, missing field, duplicate) or whose target
-  doesn't resolve is a structure error, as with holds: a ruling missed silently is a gate the
-  driver runs anyway. The prose ruling still goes in Requirements / rulings, in the operator's
-  words; this is only its machine-readable half.
+  With no order the driver goes by path. It follows each push to its end before the next
+  ([run-loop.md](run-loop.md) § Delivery).
+  - One `- <target>` bullet each, in that order, with ` — <why>` after it where the reason is not plain.
+    A repo's is any target in it; for the one the run starts from that is a component of its own (`root`
+    where its manifest lists one).
+  - It names every repo the phases target that no plan hold covers, and none that no phase targets but
+    the one the run starts from, whose docs the run writes: `--dry-run` refuses any other list. A repo
+    that only a phase added during the run touches goes last.
+  - **`- by hand — <why>`** has the acceptance session deliver the slice, by the project's procedure
+    doc, in place of the driver: a stage's first deploy, or pushes that interleave with something only a
+    session can do. It needs `test_phase` on. It may stand beside an order, which the session then
+    follows.
+  - The driver reads the rows alone, under a heading that may say more behind `Push order`. **What it
+    would read as another order than was written is a structure error**, as with holds: a bullet it
+    cannot read, a row under another row, `by hand` said in prose or of one repo with no such row, a
+    comment left open, and a section of prose alone.
+- **`## Driver rulings` bends a fixed rule of the driver.** Each bullet has a fixed kind, then what it is
+  about, then em-dash-separated fields. What each does in the run is [run-loop.md](run-loop.md) § Driver
+  rulings and, for the last two, § Slice review.
+  - `- gate <target> — <substitute> — <why>` waives the driver's test gate for that target (`none` for
+    no substitute);
+  - `- accept <target> <verb> — <why>` has that red hold nothing up from the full test run on (verb
+    `lint`, `build` or `test`);
+  - `- prd <target> — <why>` authorizes Acceptance to run the promotion pipeline for it (a push needs no
+    ruling, production included);
+  - `- proceed R<n> — <why>` has the slice go on with slice review n's findings recorded, where the
+    driver would otherwise ask the operator about them;
+  - `- rewrite R<n> <finding ids> — <why>` says that those findings of review n, all in one bullet, were
+    taken out of the commits that had them, so that none gets a fix phase.
+
+  A target is written as in `Target:`. A sibling path or a `github:` target covers every component of
+  that repo; a component name covers that component, and so does `<repo path>:<component>`, for one whose
+  name another repo has too.
+
+  **A `rewrite` and a `proceed` for one review stand beside each other**, a bullet each. The driver looks
+  at the `rewrite` first, whatever the `proceed` says, and holds it against the commits: where the
+  finding's repo still has all that the review read there, the run stops. The `proceed` then has the slice
+  go on with the findings that are left. With the `rewrite` alone, those of them that the question named get
+  one more fix round, and where the `rewrite` names all of these the slice goes on.
+
+  A bullet the parser can't read (unknown kind, missing field, duplicate) or whose target doesn't resolve
+  is a structure error, as with holds: a ruling missed silently is a gate the driver runs anyway. The
+  prose ruling still goes in Requirements / rulings, in the operator's words; this is only its
+  machine-readable half.
 - **`## Without a criterion` quotes the record that lets a requirement go without one**, where
   that record is not a ruling (§ verification.json has them): one bullet per requirement, or
   part of one, the record's line quoted whole, even where it wraps in its source. The plan-writer
@@ -164,10 +174,8 @@ The mechanical rules the parser holds every author to:
   from first, and there it shadows any sibling's same name (`root` is this repo's). A name this
   repo lacks is looked up in the sibling repos' own `kc project list`. A component of exactly one
   sibling lands in that repo and is gated there per component; one that several siblings have
-  is a structure error, and the phase names the repo path instead. So is a component whose `cwd` lies
-  outside the repo that lists it: the phase would land in the wrong repo, and it targets the one that
-  holds the files, `../<Repo>`, whose manifest has the commands
-  ([run-loop.md](run-loop.md) § The plan is the queue). The Target roots the
+  is a structure error, and the phase names the repo path instead. So is a component whose files
+  another repo holds ([run-loop.md](run-loop.md) § The plan is the queue). The Target roots the
   executor's cwd, the driver's git operations, and the gate. Markdown decoration is tolerated
   (`**Target:**` with a backticked value), but the line carries nothing else. A phase without a
   resolvable Target is a structure error.
@@ -199,32 +207,30 @@ The mechanical rules the parser holds every author to:
   creates in a sibling. Where the name is another component this repo already has, leaving it out
   of the sibling phase's `Creates:` does as well, since the bare name never reaches the sibling's.
   What the run itself does with such a plan is [run-loop.md](run-loop.md) § The plan is the queue.
-- **`Review: <file>` declares a phase's review set outside its Target** — an optional line
-  under `Target:` for a phase whose work lands where its Target's diff cannot show it, such as
-  unpushed commits in `/work/scratch/<Repo>` clones kept in a ledger. The value is a path
-  relative to the slice folder, to a file the phase writes as it commits: one clone and commit
-  pair per line, the clone's absolute path and the commit's sha on the same line (a Markdown
-  table row does), any other line ignored. **One sha per line:** a parent or base commit beside
-  the phase's own makes the line ambiguous, and the driver hands neither on — it shows the line
-  to the reviewer to sort out. The slice review's diff carries the commits the phase added or
-  changed in the file, and the review is told that the driver's sweep did not run in those
-  clones ([run-loop.md](run-loop.md) § After the last phase, the slice review). The name is the
-  plan's; the driver knows no ledger file of its own. A commit or two beside a phase's own work, an
-  edit in the spec repo say, needs no such file: the writer's verdict reports them, and the review
-  reads them the same way.
+- **`Review: <file>` declares a phase's review set outside its Target** — an optional line under
+  `Target:` for a phase whose work lands where its Target's diff cannot show it, such as unpushed
+  commits in `/work/scratch/<Repo>` clones kept in a ledger. The value is a path relative to the
+  slice folder, to a file the phase writes as it commits: one clone and commit pair per line, the
+  clone's absolute path and the commit's sha on the same line (a Markdown table row does), any other
+  line ignored. **One sha per line:** a parent or base commit beside the phase's own makes the line
+  ambiguous, and the driver hands neither on — it shows the line to the reviewer to sort out (slice
+  055's ledger named each bump's parent). The slice review's diff carries the commits the phase
+  added or changed in the file, and the review is told that the full test run did not cover those
+  clones ([run-loop.md](run-loop.md) § Slice review). The name is the plan's; the driver knows no
+  ledger file of its own. A commit or two beside a phase's own work, an edit in the spec repo say,
+  needs no such file: the writer's verdict reports them, and the review reads them the same way.
 - **`Never print: <paths>` marks material that never reaches a transcript** — an optional line under
   `Target:` for a phase whose diff carries what the slice or a ruling says is never printed: a key
   file, an encrypted key, a Secret holding the password to one. The value is one or more paths
   relative to the Target's root, comma- or space-separated. One in another repo that the phase
-  commits in is written from that repo's root, never as `../<repo>/…`, which is refused. The driver
-  holds them out of the diffs
-  it writes for the slice review, the gate's test-fixer and the doc phase (there, out of every
-  section of the Target's file), the phase's commits outside its Target among them, and their
-  dispatches, and the wrap-up's, which is handed no diff, give the command shape that prints none of
-  them: the diff with those paths held out, piped through `tools/redact_secrets.py`. A fix phase or
-  a red phase the run appends on that Target carries the line too. A `kind: Secret`'s data needs no
-  line: the driver stubs it in every diff it hands an agent ([run-loop.md](run-loop.md) § After the
-  last phase, the slice review).
+  commits in is written from that repo's root, never as `../<repo>/…`, which is refused.
+
+  The driver holds them out of every diff it writes for the slice review, a gate's test-fixer and the
+  doc phase, the phase's commits outside its Target among them. Those dispatches, and the wrap-up's,
+  which is handed no diff, give the command shape that prints none of them: the diff with those paths
+  held out, piped through `tools/redact_secrets.py`. A fix phase or a red phase the run appends on that
+  Target carries the line too. A `kind: Secret`'s data needs no line: the driver stubs it in every diff
+  it hands an agent ([run-loop.md](run-loop.md) § Slice review).
 - **A skill the work keeps is named, never restated.** Where a convention a phase must keep is
   a skill's — a host style guide such as `kubecoder:jenkins-pipelines` — the phase names it as
   `` `<plugin>:<skill>` ``, or the requirements/rulings do for every phase. The roles have no
@@ -265,7 +271,7 @@ The mechanical rules the parser holds every author to:
   `attachments/` (referenced, never inlined). No end-to-end
   testing phase and no auto-doc phase — the loop owns those; a phase's own tests ride the phase.
 - **A doc task is a phase.** The loop's doc phase is auto docs only — the doc surfaces that
-  already describe the changed behavior, brought up to date from the shipped diff — and it
+  already describe the changed behavior, brought up to date from the slice's diff — and it
   carries no slice task. So a requirement that *is* a doc change — a decision to close, a
   design fact to record, a page to correct — is a phase like any other work, with its own
   `Target:` (the spec repo resolves as a sibling, `../<SpecRepo>`), gated, merged and reviewed by
@@ -284,12 +290,13 @@ The mechanical rules the parser holds every author to:
 - **A code phase may correct a doc the run itself works from.** Later roles of the run are handed
   or execute some of the project's docs: the `design_philosophy` doc, the slice-testing-strategy
   doc. Where the slice makes one of them wrong, the plan may give the correction to a code phase,
-  ahead of the phase that depends on it, the test phase included, even where the doc plan gives
-  that doc to the doc phase. The doc phase runs after the code phases, and every role before it
-  would work from the stale text. The correction is part of the code phase's outcome, which names the
-  doc and what it has to say, never drafted prose. A requirement that asks for it is earned by
-  that phase like any other.
-- **The plan carries no auto-doc content.** The doc phase writes from the shipped diff and the
+  ahead of the phase or the step that depends on it, Acceptance included, even where the doc plan gives
+  that doc to the doc phase. The doc phase comes after the last code phase, the slice review and the
+  wrap-up, and each of these would work from a stale `design_philosophy`. Acceptance comes after the
+  docs, but it executes its doc as it stands, and no review reads what the doc phase wrote. The
+  correction is part of the code phase's outcome, which names the doc and what it has to say, never
+  drafted prose. A requirement that asks for it is earned by that phase like any other.
+- **The plan carries no auto-doc content.** The doc phase writes from the slice's diff and the
   requirements/rulings — the rulings, in the operator's words, are the only steering it gets.
   A doc-deliverable section, drafted prose, or a doc-content attachment for it is a defect the
   plan review flags.
@@ -340,7 +347,7 @@ The mechanical rules the parser holds every author to:
   criterion, or a phase's own check, compares each field as that ruling says.
 - **Every criterion is earned by the plan's phases.** One whose work no phase delivers — a doc
   change assigned to the loop's doc phase, which carries no slice task — is a planning defect
-  the plan review flags, not a verdict the test phase can write. Doc work the project's doc plan
+  the plan review flags, not a verdict Acceptance can write. Doc work the project's doc plan
   gives the doc phase (above) earns no criterion at all: that phase carries no slice task, and
   the doc plan's line, quoted under `## Without a criterion`, is its record.
 - **`owed_after` marks a criterion the run cannot settle** because it waits on an action no role
@@ -371,19 +378,18 @@ The mechanical rules the parser holds every author to:
   completed before 0.10.178 do: its action is headed by the `owed_after`
   ([close-out-template.md](close-out-template.md) § The document).
 - **No other keys.** Both loops bail on an item key outside this schema.
-- `verdict`/`rationale`/`evidence` stay empty at planning time — the run loop's test phase
-  checks items off (`pass`/`fail` with rationale and evidence), and the driver lets no slice past
-  it with a criterion left without its
-  verdict ([run-loop.md](run-loop.md) § After the last phase). A criterion marked `owed_after`
-  whose offline half the test phase has earned takes `owed` — never null, which reads as untested,
+- `verdict`/`rationale`/`evidence` stay empty at planning time — Acceptance checks items off
+  (`pass`/`fail` with rationale and evidence), and the driver lets no slice past it with a criterion
+  left without its verdict ([run-loop.md](run-loop.md) § Acceptance). A criterion marked `owed_after`
+  whose offline half Acceptance has earned takes `owed` — never null, which reads as untested,
   and never free text — until the action it waits on settles it `pass` or `fail`. One without it is
-  `owed` only between two test rounds, while a push of the slice's is still to come.
+  `owed` only between two acceptance rounds, while a push of the slice's is still to come.
 - **A settled criterion keeps its `owed_after`**: it is the record that the criterion was proven
-  after the run, not in it. Its `rationale` keeps what the test phase wrote of the half it earned
+  after the run, not in it. Its `rationale` keeps what Acceptance wrote of the half it earned
   and ends with the sentence that names the action and the date it was settled
   (`Settled pass after ../HelmCharts, 2026-10-20.`); a rationale that was only a placeholder for
   what was owed (`Needs the display.`) gives way to that sentence. Its `evidence` carries, after
-  the test phase's, the operator's words or what was observed once the action had happened. The
+  Acceptance's, the operator's words or what was observed once the action had happened. The
   close-out session settles it with `close_out.py settle`, which writes the item in the file's
   own escaping and strikes the action that waited on it
   ([close-out-template.md](close-out-template.md) § The verbs); it never edits the item by hand.

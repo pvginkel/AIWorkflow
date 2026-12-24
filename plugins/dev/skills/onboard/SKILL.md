@@ -120,9 +120,9 @@ Delete (the plugin provides each):
   root;
 - the dev agents a pre-plugin copy holds — `code-writer`, `code-reviewer`, `doc-writer`,
   `plan-writer`, `plan-reviewer`, `test-agent`, `test-fixer` — plus the retired `rebase-agent`
-  (the test-agent rebases itself), `arch-design` (the `/dev:arch-design` skill does the design),
-  `plan-briefer`, `plan-scribe`, `slice-grounder`, `slice-verifier` and an older `code-tester`,
-  likewise at every `.claude`;
+  (the driver takes a moved origin in, or the test-agent does), `arch-design` (the
+  `/dev:arch-design` skill does the design), `plan-briefer`, `plan-scribe`, `slice-grounder`,
+  `slice-verifier` and an older `code-tester`, likewise at every `.claude`;
 - the pipeline scripts and their session machinery — `run_loop.py`, `plan_loop.py`,
   `close_slice.py`, `slice_cost.py`, `preflight.py`, `allocate-next-slice.sh` and their tests
   (commonly under `tools/ai_workflow/`), plus the retired `sweep_slice.py`, `task_runner.py`,
@@ -217,9 +217,7 @@ the operator, per component:
 - **`lint:`** — the run loop's phase gate runs it beside the component's test, and a red lint
   is a red gate.
 - **`cwd:`** — inside this repo. Never list another repo's code as a component here
-  (`cwd: ../<Repo>`): no phase can target it. That repo gets a manifest of its own, with its own
-  `test:`, `lint:` and `build:`, and a phase targets it as `../<Repo>`. Where preflight warns of such
-  a component, move it there now.
+  (`cwd: ../<Repo>`). Where preflight warns of one, move it now, as `project-contract.md` § 1 says.
 
 Verify rather than assume — a manifest that parses but does not run is worse than none:
 
@@ -254,7 +252,8 @@ agents read them:
 - **`test_phase.strategy`** — how a *slice* is proven once its phases are merged. If the repo has
   no such procedure, this is the moment to write one with the operator. In a repo that nothing
   builds yet, its push step says so, and says that the slice that adds the first build rewrites
-  the step in a code phase, since the test phase executes this doc
+  the step in a code phase: that slice's Acceptance executes this doc, and the slice review reads what
+  a code phase wrote, which it never does of the doc phase's
   (`${CLAUDE_PLUGIN_ROOT}/docs/plan-template.md`).
 - **`doc_phase.plan`** — the same for documentation. A repo whose docs are one README says exactly
   that; the phase then has little to do, which is a cheap answer rather than a missing one.
@@ -295,8 +294,9 @@ Same for `[push] enabled`, `[push] deploys` and `[devlock] lease`: ask what the 
 whether anything contends over it. `[delivery]` is for a repo whose push starts a build: ask whether a
 command can follow that build and its rollout to the end and say how they ended
 (`project-contract.md` § Delivery), and leave the table out until one exists, since without it the
-test phase's session pushes and waits, or, with that phase off, the driver pushes and nobody waits.
-Where one of its repos is public, ask what scans a push, and name it in `before` and `others`.
+acceptance session pushes and waits, or, with `test_phase` off, the driver pushes and nobody waits.
+Where one of its repos is public, ask what scans a push, and name it in `before` and `others`, run as
+origin has it, which that section explains.
 And `[migrations]`: ask whether the repo keeps migrations, and what command says they are consistent.
 
 While in `CLAUDE.md`, apply the diet in `project-contract.md` ("Keeping `CLAUDE.md` disciplined") —

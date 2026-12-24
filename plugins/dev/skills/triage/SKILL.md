@@ -155,7 +155,7 @@ Give every item one fate. Outside the slices:
 
 Group the rest **by subject, on the asks as written**. Favor larger groups — a slice plans into
 project-local, independently testable, PR-sized phases, and **about ten to twelve is the
-target**: every slice carries its planning session, its review and its test and doc phases
+target**: every slice carries its planning session, its review, its docs and its acceptance
 once, whatever its size, so a larger slice spreads that overhead over more work. A two- or
 three-phase slice carries all of it on little work. Aim
 there where the subject allows it. A group well short of ten looks for a neighbouring subject

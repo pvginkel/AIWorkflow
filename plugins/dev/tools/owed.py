@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What the slice owes before it goes out, held by the driver.
 
-Some close-out entries are owed before the push or before the test phase: one
+Some close-out entries are owed before the push or before Acceptance: one
 that may describe something the push must not carry, one that says a criterion
 is worded wrong, a precondition the operator sets up (close_out.py picks them,
 `owed_before_push` and `owed_before_test`). The wrap-up fixes each, which
@@ -10,7 +10,7 @@ be left out, though, and an entry can come after it, and nothing else reads
 the report before the push. So the driver looks once more, right before
 anything goes out, and stops the run on what is still owed: the operator's
 question, or the operator's action
-(${CLAUDE_PLUGIN_ROOT}/docs/run-loop.md § After the last phase, *The hold*).
+(${CLAUDE_PLUGIN_ROOT}/docs/run-loop.md § Delivery, *The hold*).
 
 An agent's clearing note is about the code as it stood. `owed_cleared` in
 state.json keeps, for each one, where every code repo's base was when the
@@ -217,7 +217,7 @@ def stamp(loop) -> None:
 
 
 def met(loop) -> str:
-    """The preconditions of the test phase as a test round after the first is
+    """The preconditions of Acceptance as a round of it after the first is
     told of them: an earlier round ran on what the operator set up, and may
     have used it up, so each is read again. The driver runs their checks; the
     session reads the rest, and answers `action` for one that is gone. Empty
@@ -250,7 +250,7 @@ def _met(entry: dict) -> str:
 
 
 def strike_met(loop) -> None:
-    """The test phase over: each precondition of it that an agent noted as
+    """Acceptance over: each precondition of it that an agent noted as
     met, struck, since what it was owed for has run on it. Left open, it would
     come to the operator as something still to do: SonosController slice
     002's A1, "Put the Garage at the first or last track of its queue,

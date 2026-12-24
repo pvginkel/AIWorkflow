@@ -889,7 +889,7 @@ def test_a_table_that_lost_nothing_is_no_event():
 
 
 def test_a_push_that_the_driver_did_not_make_is_told_of_too():
-    """The test phase's session's, and one by hand over a stop."""
+    """The acceptance session's, and one by hand over a stop."""
     with door(conf(app=("before",), deploy=())) as d:
         rewrites_the_table(d, conf(table=False))
         assert d.deliver() is False and d.rounds[-1]["outcome"] == "agent"

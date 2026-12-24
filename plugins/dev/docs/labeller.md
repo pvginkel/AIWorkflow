@@ -855,7 +855,7 @@ since its conversation is the orchestrator's.
 | phase | `<slice>\|run\|P<id>` | `…\|run\|P1` |
 | dispatch in a phase | `<phase>\|<role>\|<round>` | `…\|run\|P1\|code-writer\|1` |
 | dispatch in a stage | `<stage>\|<role>\|<round>` | `…\|plan\|plan-reviewer\|2`, `…\|run\|test-agent\|1` |
-| sweep | `<slice>\|run\|sweep\|<n>`, `n` the sweep's place among its stage's `sweep` rows, which is its row's `round` and `sweeps/r<n>.json`'s `run` where no sweep before it stopped the run, since such a one takes a number and leaves no row | `…\|run\|sweep\|1` |
+| sweep | `<slice>\|run\|sweep\|<n>`, `n` the sweep's place among its stage's `sweep` rows. Its row's `round`, the number of its `sweeps/r<round>.json`, is higher where a sweep before it stopped the run: that one took a number and left no row | `…\|run\|sweep\|1` |
 | a phase's gate | `<phase>\|gate\|<round>` | `…\|run\|P1\|gate\|2` |
 | a stage's gate | `<stage>\|<role>\|<round>`, the role being `wrap-up-gate` or `delivery-gate`, or in an older run `doc-gate`, `fixes-gate` or `fixes-doc-gate` | `…\|run\|delivery-gate\|1` |
 
@@ -866,7 +866,7 @@ since its conversation is the orchestrator's.
   so a row's key never changes.
 - A row with no round takes its place among its role's rows in that phase or stage.
 - A history row of the role `orchestrator` is no dispatch.
-- *An older run*, here and below, is one whose `state.json` has no `tail` of 2
+- *An older run*, on this page, is one whose `state.json` has no `tail` of 2
   ([runner-state.md](runner-state.md) § Resume and crash recovery). The steps after its phases
   came in another order, with a completion consult among them.
 - A state file of the older task runner, with a `tasks` key, is read the same way: its `task` and
@@ -921,18 +921,18 @@ since its conversation is the orchestrator's.
   - An older run's completion consults take `consult`. These are the consult rows whose `site` is
     `completion`, and on a row with no `site`, the first consult row of the run with no phase.
   - Every other consult, every dispatch of an appended phase, and every dispatch of round 2 or
-    later that is not the continuation of a `question` or `blocked` row of its role and phase take
-    `rework`. The continuation is the next row of that phase, or of the stage where there is no
-    phase. Before a test agent's round, in a run that is no older one, what Delivery did since the
-    last of them is passed over: its gate, the full test run it makes for origin's commits, and
-    the test-fixers on either.
+    later that is not the continuation of a `question`, `action` or `blocked` row of its role and
+    phase take `rework`. The continuation is the next row of that phase, or of the stage where
+    there is no phase. Before a test agent's round, in a run that is no older one, what Delivery did
+    since the last of them is passed over: its gate, the full test run it makes for origin's
+    commits, and the test-fixers on either.
   - The plan stage's dispatches take none.
 - **`occasioned_by`**, on a dispatch, points at the unit whose outcome made it necessary:
   - a code-writer round of kind `review-fix`, or on a row with no `kind` one that follows an
     `issues` review in its phase: that review — or, for a fix phase the slice review appended
     (0.10.145), the last slice review, a code-reviewer row with no phase;
   - kind `ruling`, or a writer's or the test agent's row that is the continuation of its own
-    `question` row, whatever its kind: that question's dispatch;
+    `question` or `action` row, whatever its kind: that row's dispatch;
   - a code-writer round of kind `gate-fix`, or on a row with no `kind` one that follows a red gate
     or a test-fixer in its phase: the red gate before it;
   - a code-writer round of kind `red-fix`: the run that `state.json`'s `red_phases` names for its

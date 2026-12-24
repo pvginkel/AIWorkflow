@@ -3,7 +3,7 @@
 
 The hold (owed.py) asks before a push about what that push would carry. A run
 pushes more than once: its repos go out one after the other, and a finding of
-the test phase is a phase of its own, whose commit goes out behind the first
+Acceptance is a phase of its own, whose commit goes out behind the first
 ones. By then what an entry describes is on origin, the hold having let it
 through, and `Fix it first` is advice that comes too late. So the driver keeps
 how things stood when the hold last passed (`owed_passed` in state.json): the
@@ -16,7 +16,7 @@ neither, all that had something to go out. It is `let_out` then, with how many
 notes it had. What was written on it since can still be about the next push
 (`raised`).
 
-**An entry of the test phase's session is written on what is deployed**, and
+**An entry of the acceptance session is written on what is deployed**, and
 comes to the operator as written. So it counts as let out from the start,
 unless it is about a repo that was to go out and has not.
 
@@ -30,7 +30,7 @@ from pathlib import Path
 import slice_commits
 from close_out import OWED_ON, RUN_LOOP, effective_labels, names_file
 
-# How the test phase's session signs an entry: its role, or its step's name.
+# How the acceptance session signs an entry: its role, or its step's name.
 TESTER_RE = re.compile(r"(the )?(test[- ](agent|phase)|acceptance)\b", re.I)
 
 # What a `repo` label says that names none.

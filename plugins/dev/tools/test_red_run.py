@@ -1524,7 +1524,7 @@ def order_of(loop, **calls):
 
 def test_origin_taken_in_since_has_the_suites_run_before_the_push():
     """Taken at the start of a fix phase, whose review does not wait for it;
-    the push does, in a project that runs no test phase too."""
+    the push does, in a project with `test_phase` off too."""
     def origin_taken(loop):
         loop._note_origin(loop.repo_root)
     for config in (None, t.rc(test=False)):
@@ -1644,7 +1644,7 @@ def test_a_stop_before_a_fix_phases_section_is_written_runs_it_on_resume():
 
 def test_a_review_after_a_stop_in_the_test_phase_starts_on_no_red():
     """The stop took back the ruling that accepted a red and added a phase:
-    the resume enters at the test phase, and the review it owes waits for the
+    the resume enters at Acceptance, and the review it owes waits for the
     red as any does."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo, r = asked(tmp)
@@ -1671,7 +1671,7 @@ def test_a_review_after_a_stop_in_the_test_phase_starts_on_no_red():
 # -- the rules over other verbs, suites and repos ------------------------------
 
 def test_a_red_before_the_drivers_own_push_is_settled_before_it():
-    """Where the project runs no test phase the driver pushes, after the full
+    """Where the project has `test_phase` off the driver pushes, after the full
     run it makes again for what origin brought. A red there goes back to the loop, which routes
     it as any other, and nothing is pushed over it."""
     with tempfile.TemporaryDirectory() as tmp:

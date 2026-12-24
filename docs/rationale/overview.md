@@ -12,10 +12,11 @@ origin is [`principles.md`](principles.md), and the numbers behind every claim a
 
 Since the 0.10 line (2026-10-30), Pilot, the project manager, runs planning and the run as
 stages: each is a work item whose session puts every ask into a document the operator answers
-in the app. The pipeline and the touch points below are that shape; the slice walked end to end
-ran on 0.9.12, before it, when a completion consult still ruled on what the phases had left. The
-tail redesign retired it (2026-12-23): the driver routes a red by rule, and the review and the
-test phase read the plan and its criteria.
+in the app. The pipeline and the touch points below are that shape. The slice walked end to end ran
+on 0.9.12, before it, and before two changes to what a run does: one review of the finished slice in
+place of one per phase (0.10.145), and the redesign of everything after the last phase (2026-12-23),
+which retired the completion consult, the doc gate as a step and the second push
+([`improvements.md`](improvements.md) § 9).
 
 ## The problem
 
@@ -44,9 +45,9 @@ incidents behind each are in [`principles.md`](principles.md)):
    the plan, and only the driver stamps a phase `✅ DONE`. Work grows by appending a phase, bounded
    by a generation bar.
 2. **Files are durable, sessions are ephemeral; scripts drive, agents judge.** Deterministic work
-   — gates, git, caps, stamping, parsing — stays in Python. Judgment goes to a fresh agent session
-   with a bounded job and a machine-readable verdict. Detecting a green test suite needs no model;
-   only fixing a red one does.
+   — gates, git, caps, stamping, parsing, the push and the wait for what it started — stays in
+   Python. Judgment goes to a fresh agent session with a bounded job and a machine-readable verdict.
+   Detecting a green test suite needs no model; only fixing a red one does.
 3. **Every agent is a headless session** spawned by the driver (`kc session create-headless
    --agent dev:<role>`), Opus at `xhigh` everywhere via explicit flags, except two always-Sonnet
    roles (test-agent, test-fixer). No per-task model routing — the graded lane
@@ -69,10 +70,15 @@ tracker cards ──► /dev:triage, in chat ──► slice.md
                                               ▼
                   Pilot work item: /dev:run-slice (run_loop.py)
                   per phase: fetch → branch → code-writer → gate → ff-merge → ✅ DONE;
-                  then: full test run (a red to the test-fixer, or appended as a phase) →
-                  slice review (its fixes appended as phases) →
-                  wrap-up → doc phase → hold on what is owed →
-                  test phase → push check →
+                  then what writes:
+                    Refactoring (split phases, where the repo is over its bars) →
+                    Full test run (a red to the test-fixer, or appended as a phase) →
+                    Slice review (its fixes appended as phases) →
+                    Wrap-up → Doc phase;
+                  then what goes out:
+                    Delivery (hold on what is owed, gate, checks, origin,
+                              one push, the build and the rollout followed) →
+                    Acceptance (every criterion ruled on what was delivered) →
                   close-out.md
                                               │
                                               ▼
@@ -88,16 +94,18 @@ the answers back, and the stage carries on.
 |---|---|---|---|---|
 | **Triage** (`/dev:triage`) | The interactive session as intake clerk; the operator rules | Tracker cards, findings docs, chat | A verbatim raw dump under `handovers/` (the file `slice.md` quotes from and cites); one `slice.md` per surviving subject under `slices/backlog/`, with `needs:` where it must follow other slices | Once, on one chat message — the numbered questions first, each with its recommendation, then a line per slice; no item is ever closed by machine judgment alone |
 | **Plan** (`/dev:plan-slice`, a Pilot work item) | The stage's session coordinates and keeps its context small; the `plan-preparer` grounds the slice and writes the requirements asks; `plan_loop.py` runs one plan-writer pass and one plan-reviewer pass | `slice.md` and the cards routed to it — read by the preparer, the last time anything reads them | `grounding.md`; `plan.md` (header with the rulings in the operator's words, then the writer's phases); `verification.json`; the close-out store (created here); the asks' documents | The requirements asks; the restart its own environment needs after a config change; writer questions; a review with blocking or operator-decidable findings (exit 4) — each a document in Pilot; never auto-starts the run |
-| **Run** (`/dev:run-slice`, a Pilot work item) | `run_loop.py` drives; fresh code-writer, code-reviewer, test-fixer, test-agent, doc-writer and wrap-up sessions per job; the stage's session waits on the loop inside its turn and never drives | `plan.md` (re-parsed before every phase), `verification.json`, the target repo | Phase branches merged into the base, done-records in `plan.md`, `✅ DONE` stamps, `state.json` history, review files, close-out entries, pushes (the test phase), `close-out.md` at the end | An executor's `question`, a review's finding or a red the loop does not settle on its own, an entry owed before the push, a generation-bar exhaustion, an action owed before the run, a broken plan nobody can fix (exit 4) — each a document in Pilot; an error (exit 3) goes to a diagnosis sub-agent first |
+| **Run** (`/dev:run-slice`, a Pilot work item) | `run_loop.py` drives; fresh code-writer, code-reviewer, test-fixer, test-agent, doc-writer and wrap-up sessions per job; the stage's session waits on the loop inside its turn and never drives | `plan.md` (re-parsed before every phase), `verification.json`, the target repo | Phase branches merged into the base, done-records in `plan.md`, `✅ DONE` stamps, `state.json` history, review files, close-out entries, the pushes and the record of what each started (Delivery; Acceptance's session pushes where the project names no command that follows a build), `close-out.md` at the end | An executor's `question`, a review's finding or a red the loop does not settle on its own, an entry owed before the push, a project's check that holds the push, a red build nobody settles, a generation-bar exhaustion, an action owed before the run, a broken plan nobody can fix (exit 4) — each a document in Pilot; an error (exit 3) goes to a diagnosis sub-agent first |
 | **Close out** (the run's continuation) | The operator answers in Pilot; the run's session reads the answers back and carries them out | `close-out.md` as Pilot wrote it back | Tracker cards parented to the ticket, folds into an unplanned slice, fixes, strikes; `close-out-record.md`; the slice card to done | Every answer is the operator's own words, quoted verbatim; an answer Pilot gave is marked as Pilot's |
 
 Two things the table hides. First, **every stage is a preflight away from portable**: each skill
 runs `preflight.py --for <stage>` first, and the project describes itself through
 `.kubecoder/project.yaml` (the component set, read only through `kc`) and `.aiworkflowrc` (the
 spec repo, the procedure docs, which phases run) — the plugin hardcodes no project fact
-([`project-contract.md`](../../plugins/dev/docs/project-contract.md)). Second, **the test and doc
-phases are "read the project's procedure doc and execute"**: the plugin does not know how a
-project deploys or documents; the project's own doc does, and the phase is optional per project.
+([`project-contract.md`](../../plugins/dev/docs/project-contract.md)). Second, **the plugin does not
+know how a project deploys or documents**. Acceptance and the doc phase are "read the project's
+procedure doc and execute", and Delivery runs the commands the project names. The doc phase is
+optional per project. Acceptance runs in every one, since nothing else rules the criteria: with
+`test_phase` off it goes by the code and the suites.
 
 ## What the operator does
 
@@ -111,15 +119,15 @@ The operator's touch points, in order, and nothing else:
   plan-writer's questions and the plan-reviewer's findings. The rulings land in `plan.md`'s
   header in the operator's words. The dialogs of 0.9.13 and the refinement document after them
   are the record in [`plan-refinement.md`](plan-refinement.md).
-- **Answers the run's asks in Pilot** — an executor that returns `question`, an exhausted
-  generation, an action owed before the run. The answer is written into `plan.md`'s rulings
-  (replacing any ruling it corrects, in place) and the loop resumes; the next agent reads the
-  plan, not the chat.
+- **Answers the run's asks in Pilot** — an executor that returns `question`, a review's finding or
+  a red the loop does not settle, what holds the push, an exhausted generation, an action owed
+  before the run. The answer is written into `plan.md`'s rulings (replacing any ruling it corrects,
+  in place) and the loop resumes; the next agent reads the plan, not the chat.
 - **Answers the close-out in Pilot** — one answer per ask: card it, fix now, fold into a slice,
   close, or their own words. The run's continuation carries them out and moves the slice card
   to done; the answers are the operator's review of the slice.
-- **Promotes to production** — the loop's devlock hold pre-authorizes dev deploys for
-  verification; prd is a separate, explicit operator decision.
+- **Promotes to production** — the devlock the run holds over Delivery and Acceptance pre-authorizes
+  dev deploys for verification; a promotion to prd is a separate, explicit operator decision.
 
 What the operator never does in this pipeline: run tests, review diffs, push a code phase, read
 the loop's log, or file a card for something an agent found. A run session that catches itself
@@ -127,7 +135,10 @@ doing any of these is told to stop — "escalate, don't absorb" (`skills/run-sli
 
 ## A slice, end to end: 190 — fleet state under faults
 
-Slice 190 ran on 2026-09-01 on plugin 0.9.12 against KubeCoder. Its records are under
+This is the record of a run as the loop was in September, under the names of the time: each phase
+reviewed before its merge, a consult after the sweep, the test agent pushing and waiting, the docs
+and a second push after it. A run today takes the steps of the diagram above. Slice 190 ran on
+2026-09-01 on plugin 0.9.12 against KubeCoder. Its records are under
 `KubeCoderSpecs/slices/completed/190_fleet_state_under_faults/`; every figure below is read from
 them (`state.json`, `plan_state.json`, `plan.md`, `close-out.md`, `verification.json`).
 
@@ -231,12 +242,12 @@ doc-writer 13 %; the interactive sessions the operator sits in are 7 %.
 | Want to know… | Read |
 |---|---|
 | How a stage runs as a Pilot work item: the brief, the turns, the documents, the continuation | [`pilot.md`](../../plugins/dev/docs/pilot.md) |
-| The phase loop, the review bar, the loop tail, the generation bar | [`run-loop.md`](../../plugins/dev/docs/run-loop.md) |
+| The phase loop, the steps after the last phase, the review's funding rule, the generation bar | [`run-loop.md`](../../plugins/dev/docs/run-loop.md) |
 | What `state.json` and `bailout.json` record | [`runner-state.md`](../../plugins/dev/docs/runner-state.md) |
 | The one write→review planning round | [`plan-loop.md`](../../plugins/dev/docs/plan-loop.md), [`plan-template.md`](../../plugins/dev/docs/plan-template.md) |
 | How sessions are spawned, models, timeouts, nested delegation | [`agent-dispatch.md`](../../plugins/dev/docs/agent-dispatch.md) |
 | The close-out report's contract and entry shape | [`close-out.md`](../../plugins/dev/docs/close-out.md), [`close-out-template.md`](../../plugins/dev/docs/close-out-template.md) |
 | What a repo must provide; preflight | [`project-contract.md`](../../plugins/dev/docs/project-contract.md), [`preflight.md`](../../plugins/dev/docs/preflight.md), [`docs/ADOPTING.md`](../ADOPTING.md) |
-| Each role's bounds and verdict shape | `plugins/dev/agents/*.md` (11 agents) |
-| Each stage's and each operator workflow's procedure | `plugins/dev/skills/*/SKILL.md` (7 skills) |
+| Each role's bounds and verdict shape | `plugins/dev/agents/*.md` (9 agents) |
+| Each stage's and each operator workflow's procedure | `plugins/dev/skills/*/SKILL.md` (8 skills) |
 | Every change, newest first, with the incident behind it | [`CHANGELOG-workflow.md`](../../CHANGELOG-workflow.md) |

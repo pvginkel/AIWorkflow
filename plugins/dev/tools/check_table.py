@@ -89,8 +89,8 @@ def _tree(loop) -> project_config.ProjectConfig:
 
 # What a table's commands rest on elsewhere in the file, which the run has from
 # the driver's start: a delivery takes origin in first and pushes under the
-# lease, and with no `follow` a project with a test phase is delivered by its
-# session.
+# lease, and with no `follow` a project with `test_phase` on is delivered by
+# the acceptance session.
 RESTS_ON = {"take_origin": "`take_origin`", "devlock_lease": "`lease`",
             "test_phase": "`[test_phase] enabled`"}
 
@@ -518,7 +518,7 @@ def tell(loop) -> None:
 
 def _out(loop) -> str | None:
     """The last commit of the primary repo that a push of the run's, or of the
-    pass's, took to origin, None before one is out. A test phase's session that
+    pass's, took to origin, None before one is out. An acceptance session that
     delivers makes its pushes on no record of the driver's: there it is the
     base, once origin has all that the driver saw unpushed in it."""
     record = loop.state["delivery"]

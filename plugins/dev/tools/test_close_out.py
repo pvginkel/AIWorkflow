@@ -900,7 +900,7 @@ def test_owed_before_push_without_a_store_is_a_report_error():
             assert "close_out.py init" in str(e)
 
 
-# -- to fix before the test phase --------------------------------------------------
+# -- to fix before Acceptance ------------------------------------------------------
 
 def test_owed_before_test_without_a_store_is_a_report_error():
     with tempfile.TemporaryDirectory() as tmp:
@@ -912,7 +912,7 @@ def test_owed_before_test_without_a_store_is_a_report_error():
             assert "close_out.py init" in str(e)
 
 
-# -- cleared for the push, or for the test phase -----------------------------------
+# -- cleared for the push, or for Acceptance ---------------------------------------
 
 def _owing_report(tmp):
     """B1 due before the push, B2 in a sensitive area, B3 due before the test
@@ -3803,7 +3803,7 @@ def test_settle_replaces_the_rationale_adds_the_evidence_and_needs_no_store():
                 "rationale it holds") in " ".join(out.split())
 
 
-# What the test phase proves offline of a criterion owed after an action: the
+# What Acceptance proves offline of a criterion owed after an action: the
 # rationale a settle without --rationale must keep (AIWF-245's V04).
 OFFLINE_HALF = ("Offline: present() calls draw_bitmap then waits on "
                 "on_frame_buf_complete semaphore (cleared after the swap), so it returns "
@@ -4193,7 +4193,7 @@ def test_run_header_counts_the_runs_own_deliveries():
 
 
 def test_run_header_counts_the_split_phases_among_the_appended():
-    """The split step's phases are kept apart from `appended_phases`, in
+    """Refactoring's phases are kept apart from `appended_phases`, in
     its record, and are appended all the same."""
     state = dict(STATE, known_phases=[*STATE["known_phases"], "12"],
                  refactor={"phases": {"12": {"target": "app"}}, "left": []})

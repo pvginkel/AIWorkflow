@@ -2,13 +2,13 @@
 """The full test run after a slice's phases, and the road of each red in it.
 
 A red is routed by the driver's own rules, with no session asked
-(${CLAUDE_PLUGIN_ROOT}/docs/run-loop.md § After the last phase, *A red full
-test run*): a suite goes to the test-fixer, whose measurement says whose the
-red is; what is the slice's own, and a red no fixer may take, becomes a red
-phase, which the driver appends to the plan as it appends a split phase; what
-is older than the slice, or nobody could place, is noted on the commit it was
-red on, with a close-out entry that asks for its card; and a row red again
-after its red phase is the operator's question.
+(${CLAUDE_PLUGIN_ROOT}/docs/run-loop.md § A red full test run): a suite goes to
+the test-fixer, whose measurement says whose the red is; what is the slice's
+own, and a red no fixer may take, becomes a red phase, which the driver appends
+to the plan as it appends a split phase; what is older than the slice, or
+nobody could place, is noted on the commit it was red on, with a close-out
+entry that asks for its card; and a row red again after its red phase is the
+operator's question.
 
 Everything here takes the `RunLoop` it works for as `loop`, and reaches the
 driver through its methods alone: run_loop.py runs as `__main__`, and a module
@@ -341,7 +341,7 @@ def route(loop, sweep: dict, reds: list[dict]) -> bool:
     if fixed and isinstance(n, int) and not spent(state, n):
         loop._why_next("check", "The test-fixer committed in "
                        f"{', '.join(dict.fromkeys(fixed))} on full test run {n}'s "
-                       "red, so the sweep runs again")
+                       "red, so the full test run is made again")
     return append(loop)
 
 
@@ -428,7 +428,7 @@ def note(loop, sweep: dict, row: dict) -> None:
     if not rec.get("entry"):
         rec["entry"] = report_noted(loop, n, row, where)
     loop._save_state()
-    loop.log(f"[{'sweep' if isinstance(n, int) else 'delivery'}] "
+    loop.log(f"[{'full test run' if isinstance(n, int) else 'delivery'}] "
              f"{suite(row)} test noted: "
              + {"before_slice": "older than the slice",
                 "unplaced": "placed nowhere"}[where] + " — "

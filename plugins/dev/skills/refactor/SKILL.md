@@ -1,6 +1,6 @@
 ---
 name: refactor
-description: The ad hoc refactoring run, as a stage Pilot runs — a headless session that writes a slice for what the refactor check finds over the bars of a project's `[refactor]` table, its plan.md with no phases, and runs it through ${CLAUDE_PLUGIN_ROOT}/tools/run_loop.py as /dev:run-slice does, the run's split step appending the phases. Started by a work item whose brief opens `/dev:refactor`, the fix preflight names when it refuses planning on more than one or two functions over the complexity bar; without Pilot, the operator starts it the same way and writes the answers into the documents.
+description: The ad hoc refactoring run, as a stage Pilot runs — a headless session that writes a slice for what the refactor check finds over the bars of a project's `[refactor]` table, its plan.md with no phases, and runs it through ${CLAUDE_PLUGIN_ROOT}/tools/run_loop.py as /dev:run-slice does, the run's Refactoring step appending the phases. Started by a work item whose brief opens `/dev:refactor`, the fix preflight names when it refuses planning on more than one or two functions over the complexity bar; without Pilot, the operator starts it the same way and writes the answers into the documents.
 argument-hint: the brief
 ---
 
@@ -15,13 +15,10 @@ the run is `/dev:run-slice`'s. This skill restates neither: it says how the slic
 where the run takes over.
 
 **The count is the plan.** The slice has no plan loop, and its `plan.md` has no phases. The run
-loop starts on such a plan where the check finds something. Its split step counts, appends one
-split phase per Target with its kind's brief, runs them like any phase, and counts again once
-they have merged. What a writer left as its brief allows, such as a file that is one unit,
-becomes a decision in the close-out (`${CLAUDE_PLUGIN_ROOT}/docs/run-loop.md` § After the last
-phase). Nothing in this stage counts,
-plans or splits, and nothing edits the slice the tool writes: its words are the same for every
-such run.
+loop starts on such a plan where the check finds something, and its Refactoring step counts and
+appends the phases (`${CLAUDE_PLUGIN_ROOT}/docs/run-loop.md` § Refactoring). Nothing in this stage
+counts, plans or splits, and nothing edits the slice the tool writes: its words are the same for
+every such run.
 
 Below, `<slice>` is the folder the tool writes, `<spec-repo>/slices/<NNN>_refactor`, and a tool
 is `python3 ${CLAUDE_PLUGIN_ROOT}/tools/<tool>`. Run from the target code repo.

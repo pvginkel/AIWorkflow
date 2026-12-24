@@ -49,7 +49,7 @@ def mark(loop) -> None:
 
 # What an older plugin's record of a step is called here, by the names its
 # `run_phase`, the roles of its history rows of no phase and its step codes
-# have. The split step is none of them: it is today what it was.
+# have. Refactoring is none of them: it is today what the split step was.
 _OLD_STEPS = {
     "the full test run": ("sweep", "test-fixer"),
     "the slice review": ("review", "code-reviewer"),

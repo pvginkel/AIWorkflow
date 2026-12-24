@@ -20,7 +20,7 @@ validation.
   agent name — an unknown one spawns a plain SDK session that answers anyway — so both scripts
   assert their definitions exist before dispatching anything.
 - **cwd** is the invoking repo's root for every dispatch but the driver's test-fixer, which runs
-  in the tree it fixes (a phase's tree, or the repo a sweep ran in) — including phases targeting
+  in the tree it fixes (a phase's tree, or the repo of a later red) — including phases targeting
   a sibling repo: the definitions resolve from the plugin regardless of cwd, and the dispatch
   prompt carries the sibling's path; the *driver's* git and gate operations root at the `Target:`
   repo — at its
@@ -52,7 +52,7 @@ validation.
   servers out of a role's session: their instructions leave the prefix (their tool schemas were
   never in it — Claude Code defers them since 2.1.212), and with them a reach no role's contract
   ever gave it — a finding about the work goes to the close-out report, never to a tracker; CI is
-  the test-agent's to drive. Strict keeps what arrives as `--mcp-config`, and in a `fleetAdmin`
+  the test-agent's. Strict keeps what arrives as `--mcp-config`, and in a `fleetAdmin`
   environment `kc` prepends the fleet adapter's registration that way, so every strict role also
   passes `--disable-fleet-admin`: no role's contract reaches other environments, and the flag drops
   the adapter's credential with its tools (`STRICT_FLAGS`). **The promoted servers are the
@@ -78,8 +78,8 @@ validation.
   may carry a bearer token, which is why it travels as a file under the home and never on a command
   line, in the log or in a slice folder. A promoted server the operator's config does not hold is
   one line in `log.txt` and a role spawned without it, never a failed run. The test-agent keeps
-  the operator's servers whole because it drives CI through Jenkins, a server the operator's config
-  names and the plugin cannot. Sub-agents inherit the dispatching session's trim; a nudge resumes
+  the operator's servers whole because it works with CI through Jenkins, a server the operator's
+  config names and the plugin cannot. Sub-agents inherit the dispatching session's trim; a nudge resumes
   with the role's own flags, since a prefix that differs from the original's misses the cache. With
   the env vars, ≈ 7–8 k tokens off every turn's prefix — measured 2026-08-23 at `ctx1` 24.0–25.6 k
   per role against the corpus's 31–34 k, before a promoted server's instructions came back into it.
@@ -100,10 +100,10 @@ inherit from the dispatching session — the intended mechanism; ambient inherit
 *absence* of the explicit flags.
 
 The only exceptions are the **always-Sonnet agents**, which additionally pin `model: sonnet` in
-their own definitions so they stay Sonnet even as sub-agents: **test-agent** (the test phase)
+their own definitions so they stay Sonnet even as sub-agents: **test-agent** (Acceptance)
 and **test-fixer** (mechanical suite repair; the run loop also dispatches it itself,
-`--model sonnet`, first on a phase gate's red and on the full test run's). Two Opus agents pin
-their model too. The
+`--model sonnet`, first on a phase gate's red and on a red suite of the full test run, of the gate
+before a push and of a build). Two Opus agents pin their model too. The
 **plan-preparer** pins `model: opus` and `effort: xhigh`: it grounds the slice and writes the
 requirements asks the operator rules on, and that work does not inherit the model of the stage's
 session ([plan-slice](../skills/plan-slice/SKILL.md)). The **wrap-up** pins `model: opus` too, though the driver is its one caller now
@@ -117,11 +117,12 @@ whenever mechanical turned out to mean judgment.
 ## Timeouts
 
 Run-loop sessions: code-writer, code-reviewer, doc-writer and wrap-up 7200s (the reviewer reads
-the whole slice), test-fixer 3600s, test-agent 14400s (it waits out a CI build). Plan-loop sessions:
+the whole slice), test-fixer 3600s, test-agent 14400s (its live checks, and a CI build where its
+session delivers). Plan-loop sessions:
 plan-writer 7200s, plan-reviewer 3600s. Both scripts give a protocol nudge 900s, and the gate
 subprocess 3600s. A timeout is a
 bail, not a retry — a stuck agent is a problem to surface, not to mask; the wrap-up's is the one
-that does not stop the run ([run-loop.md](run-loop.md) § After the last phase). On timeout the dispatch
+that does not stop the run ([run-loop.md](run-loop.md) § Wrap-up). On timeout the dispatch
 interrupts the `send` (which posts a worker interrupt, so the turn is never stranded) and ends
 the session.
 
@@ -139,11 +140,13 @@ prompt of the role it binds, with what happens at the cap:
 - the slice review's dispatch says which round of its cycle this is of three, which findings
   fund a fix phase at each, and what goes to the operator; a fix phase's writer names the review
   it answers and says what a finding still found at the last round comes to;
+- the test-fixer's dispatch on a red after the last phase says that the suite gets one such round a
+  run, or a round of Delivery, and what becomes of a red it leaves; a red phase's says that the same
+  command red after it goes to the operator;
 - the test-agent's dispatch, where its session makes the pushes, says that the driver checks every repo
   the slice committed to is on origin, nudges at most twice, and then stops the run; each push
   nudge says which it is;
-- the generation bar the test phase is given names the cap on
-  follow-up generations.
+- the generation bar Acceptance is given names the cap on follow-up generations.
 
 A single nudge that is itself the repair (a verdict file, a commit, a hand-back) and the
 recovery of a lost wait name no cap: they are no limit a role can plan around.
@@ -152,8 +155,8 @@ recovery of a lost wait name no cap: they are no limit a role can plan around.
 `.aiworkflowrc` sets a `[refactor]` table ([project-contract.md](project-contract.md)), read at
 each dispatch, first round and fix rounds alike: a file it creates stays within the table's
 `max_lines`. It speaks of new files only, and it is guidance, not a gate: nothing fails a phase
-over it, and a file that lands over the limit, created or grown, is the run's split step's
-([run-loop.md](run-loop.md) § After the last phase). Of the 60 PilotApp files that crossed
+over it, and a file that lands over the limit, created or grown, is split in the run's Refactoring
+([run-loop.md](run-loop.md) § Refactoring). Of the 60 PilotApp files that crossed
 1,000 lines from 1 November, 37 were over it when they arrived
 (`docs/research/file-size-plan-2026-12-12.md` § The writer is told the limit): a writer that
 knows the limit writes two files where it would have written one, and the run spends no split

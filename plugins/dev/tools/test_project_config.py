@@ -186,7 +186,7 @@ def test_a_doc_gate_runs_every_test_unless_the_repo_says_it_selects():
 
 def test_origin_is_taken_only_where_the_repo_says_so_and_pushes():
     """Off by default, and off where nothing is pushed. It needs neither a
-    lease nor a test phase."""
+    lease nor `test_phase` on."""
     lease = 'spec_repo = "../specs"\n[devlock]\nlease = "s/.devlock.lock"\n'
     with tempfile.TemporaryDirectory() as tmp:
         assert load(tmp, 'spec_repo = "../specs"\n').take_origin is False
@@ -562,9 +562,9 @@ def test_a_delivery_table_needs_take_origin_stated():
 
 
 def test_a_push_wrapper_the_test_phases_session_would_never_run_is_refused():
-    """With a test phase and no `follow` that session pushes, by its
-    procedure doc. A `follow` in any repo, no test phase or no push at all
-    leaves no wrapper silently unrun, and checks alone stand everywhere."""
+    """With `test_phase` on and no `follow` the acceptance session pushes, by
+    its procedure doc. A `follow` in any repo, `test_phase` off or no push at
+    all leaves no wrapper silently unrun, and checks alone stand everywhere."""
     wrapper = TAKES + '[delivery]\npush = "w"\n'
     sibling = TAKES + SIB + 'push = "w"\n'
     with tempfile.TemporaryDirectory() as tmp:

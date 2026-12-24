@@ -43,19 +43,20 @@ an entry's words are `/dev:writing`'s; this doc is the shape.
 ```
 
 - **Entries stand in order of arrival**, and an id is never reused: the next number under a
-  kind's letter counts every entry that carries the letter, struck ones included, and `spent`,
-  there only where a wrap-up's own entries were taken out of the store again: the highest number of
-  each letter that went.
+  kind's letter counts every entry that carries the letter, struck ones included. **`spent`**, on
+  the report, counts too: the highest number of each letter among a wrap-up's own entries that were
+  taken out of the store again, there only where some were.
 - **Text is kept as lines** — `body`, and the `text` of a note — so that a diff of the store
   reads like a diff of text.
 - **`labels`** holds the labels of the entry's kind, by the names and values of
   [close-out.md](close-out.md#the-labels); `null` on an entry that has none yet. A correction
   (`relabel`) changes them in place and leaves a note that says what changed and why.
 - **`proposal`** is what its author would do about the entry and why, in a sentence or two.
-  `append --proposal` writes it; `propose` replaces it, the one before kept as
-  a history note. `null` on an entry that has none, and on a decision, which carries its
-  options in its place. **`proposal_by`** is who gave it with `propose`, absent on one the
-  entry's author gave: the wrap-up's is not read for the files the entry names.
+  `append --proposal` writes it; `propose` replaces it, the one before kept as a history note.
+  `null` on an entry that has none, and on a decision, which carries its options in its place.
+  **`proposal_by`** is who gave it with `propose`, absent on one the entry's author gave: the
+  wrap-up's is not read for the files the entry names, which end a clearing note
+  ([run-loop.md](run-loop.md) § Delivery).
 - **`options`**, **`recommend`**, **`check`** and **`due`** are there only where given: a
   decision's options (`{label, line?}`, two or more) and the label it recommends; an action's
   options, the answers it asks for, and its check; any entry's `due` — `merge`, `test`, `push`
@@ -69,22 +70,23 @@ an entry's words are `/dev:writing`'s; this doc is the shape.
   amended an entry is in the amend's note. `author` is the provenance's own text. Neither is
   matched.
 - **`notes`** stand in the order they were written, a date being a day's alone: what came after a
-  note is what stands after it. One with a `history` key is the tool's own record of a change, its
-  `text` holding what was replaced: `amend`, one per `amend`, by who amended it, opening
-  `amended (<the fields>): <why>`; `note`, a note someone replaced, in its own place under its
-  first writer and date, the note that replaced it standing last; and `proposal`, `restated`,
-  `wrap-up`, `strike` and the rest, each what a later write took the place of, or took off. So an
-  entry was amended after a given note where a note with `"history": "amend"` stands after it. A
-  relabel's
-  note has `relabel`, each label it changed as `[old, new]`, and an amend's that changed some has
-  `labels`, the same; one with neither `history` nor `relabel` is what somebody
-  wrote. Such a note has `clears`, `push` or `test`, where it clears the entry for that
-  ([close-out.md](close-out.md#the-labels), *What is owed before the push*), or `unsettled`,
-  with the same values, where it says that the entry is not one to fix first, which the run loop's
-  note on an entry of a left-out wrap-up carries on (that one's `cleared` lists what the wrap-up had
-  cleared it for, and clears nothing): of the two, the
-  last one counts, while no `amend` note stands after it, and a replaced one loses the key. It is
-  shown opening `clears it for the push:` or `leaves it unsettled for the push:`.
+  note is what stands after it.
+  - **One with a `history` key is the tool's own record of a change**, its `text` holding what a
+    later write replaced or took off: `amend`, one per `amend`, by who amended it, opening
+    `amended (<the fields>): <why>`; `note`, a note someone replaced, in its own place under its
+    first writer and date, the note that replaced it standing last; `proposal`, `restated`,
+    `wrap-up`, `strike` and the rest. So an entry was amended after a given note where a note with
+    `"history": "amend"` stands after it.
+  - **A relabel's has `relabel`**, each label it changed as `[old, new]`, and the record of an
+    amend that changed some has `labels`, the same.
+  - **Any other is what somebody wrote.** It has `clears`, `push` or `test`, where it clears the
+    entry for that, or `unsettled`, with the same values, where it leaves it unsettled
+    ([close-out.md](close-out.md#the-labels), *What is owed before the push*), and is shown opening
+    `clears it for the push:` or `leaves it unsettled for the push:`. Of the two the last one
+    counts, while no `amend` note stands after it; a replaced note loses the key.
+  - **The run loop's note on an entry of a left-out wrap-up** (`"history": "wrap-up-dropped"`)
+    carries an `unsettled` of the wrap-up's on. Its `cleared` lists what the wrap-up had cleared the
+    entry for, and clears nothing.
 - **`created_at`** is when the entry was appended, the process's wall clock, offset-aware; no
   later change touches it, and an entry of an older store has none. No rendering shows it.
 - **`restated`** is the section the document shows for the entry, where someone gave it one
@@ -102,13 +104,13 @@ an entry's words are `/dev:writing`'s; this doc is the shape.
   verbatim (`answer`, `by`, `at`, `note`, `via`, `to`, `done`), and what the continuation did on
   them. A report from before 0.10 holds `{"words", "did", "date"}` instead.
 - **`fix_now`** is the continuation's mark on a ruled entry the fixes pass makes: `{"by",
-  "date", "change"?, "standing"?, "word"?}`, `change` the ruled change in the operator's words
-  where the proposal does not say it. On a request for the operator's word, `standing` is the
-  words of Pilot's note that cite the operator's standing word, quoted; `word` is the operator's
-  own answer in a later document, `{"ask", "answer", "by", "at"}`, `ask` its
-  `asks/<n>-<slug>.md#<block>`, and the entry's fix is then signed as their ruling. On an entry that had
-  no ruling, that answer's lines are its `ruling` too. A second mark
-  replaces the first, which stays as a history note.
+  "date", "change"?, "standing"?, "word"?, "carded"?}`, `change` the ruled change in the operator's
+  words where the proposal does not say it. `standing`, on a request for the operator's word, is the
+  words of Pilot's note that cite the operator's standing word, quoted. `word` is the answer in a
+  later document, `{"ask", "answer", "by", "at"}`, `ask` its `asks/<n>-<slug>.md#<block>`, and the
+  entry's fix is then signed as the ruling of whoever gave it; on an entry that had no ruling, that
+  answer's lines are its `ruling` too. `carded` is the date a pass ended with a card for the entry,
+  which no later pass then makes. A second mark replaces the first, which stays as a history note.
 - **`left_out`**, on the run loop's event that a wrap-up's landing was left out, is what landing
   it takes: `branches`, each `{repo, branch, cut, head}`; `store` and `before`, the spec repo
   commits at which the store held what the wrap-up wrote and what it held without it; the store's
@@ -161,14 +163,15 @@ recommend: Exit 3
 | any other with a proposal | `decision`, its `proposal` |
 | any other without | `question` |
 
-The asks stand in the order of their places — what comes to the operator, the card requests,
-what no wrap-up reached (opening **Not reached.**, or, where a wrap-up's landing was left
-out, **Reached, not landed.** or **Not landed.** with the run loop's note), what nobody labelled (opening
+A block's id is the entry's, by which its answers come back to it.
+
+The front matter carries a `summary` over more than one ask only, and `step` where `render` was
+given the brief's. The asks stand in the order of their places — what comes to the operator, the
+card requests, what no wrap-up reached (opening **Not reached.**), what nobody labelled (opening
 **Unlabelled.**) — and inside a place by grade (`major`, `minor`, ungraded, `nit`, `cosmetic`),
-then the kind in the order of [its table](close-out.md#the-labels), then the id. A section is
-the entry as it now stands, told once: the restatement's headline, body, consequence and
-provenance where it has one, else the author's. The heading is that headline, without the id or
-the grade.
+then the kind in the order of [its table](close-out.md#the-labels), then the id. An entry that a
+wrap-up left out of the landing had opens with the run loop's note in any place, **Reached, not
+landed.** or **Not landed.** The heading is the section's headline, without the id or the grade.
 
 **An action owed after the run** is known by its `**Settles:** V01, V03` line, which stands under
 its consequence, before its provenance, on every one that settles a criterion, restated or not. Its
@@ -178,10 +181,8 @@ window". Only where the plan words no act is it `Settle <Vnn> (<its area>) after
 `Push <repo> by hand when its hold lifts`. The stock proposal and consequence, the same on every
 one, are left off; a proposal that names work after the act stays.
 
-A line of an entry's text Markdown would read as a heading, outside a fence, is escaped. No note
-stands in a section: every note, the wrap-up's mark among them, is the record's, and what a note
-changed is the restatement's to say. Answered, the block carries Pilot's answer lines after its
-keys.
+A line of an entry's text Markdown would read as a heading, outside a fence, is escaped. Answered,
+the block carries Pilot's answer lines after its keys.
 
 ## The record
 
@@ -262,9 +263,9 @@ Every verb but `labels` takes the slice directory or the report's path as its fi
 | `init` | the loops | creates the store; an existing store is never touched |
 | `labels` | an author | prints [the labels](close-out.md#the-labels) |
 | `append` | an author | adds one entry with its labels and what its kind owes — a proposal, or a decision's options and the one it recommends; `--check`, `--due`; prints its id |
-| `list` | an author | ids, headlines and Consequence lines by kind, struck entries marked |
-| `show` | the wrap-up, the continuation | one or more entries in full — a restatement, then the author's body, notes, fields, labels, marks, ruling; without an id, every live entry; `--card`, the card each named entry files: the section's heading, then its body |
-| `note` | anyone | adds a dated paragraph to one entry; `--replaces`, a passage of the one note it takes the place of, whose text stays as a history note — refused where no note somebody wrote holds the passage, or several do; `--left` is the wrap-up's mark that it looked and changed nothing; `--clears push` or `--clears test` says that the entry holds that up no longer, for the reason the note gives, `--unsettled push` or `--unsettled test` that it does and is not one to fix first — either refused on a struck entry, on one not owed before it, and beside `--replaces` or `--left`, the second on an action too |
+| `list` | an author, before it appends | ids, headlines and Consequence lines by kind, struck entries marked |
+| `show` | the wrap-up, the continuation, a clarification | one or more entries in full — a restatement, then the author's body, notes, fields, labels, marks, ruling; without an id, every live entry; named in every dispatch, or a role reads the store's JSON by hand (AIWF-258); `--card`, the card each named entry files: the section's heading, then its body |
+| `note` | anyone | adds a dated paragraph to one entry; `--replaces`, a passage of the one note it takes the place of, whose text stays as a history note — refused where no note somebody wrote holds the passage, or several do; `--left` is the wrap-up's mark that it looked and changed nothing; `--clears push` or `--clears test`, `--unsettled push` or `--unsettled test`, [what the entry holds up](close-out.md#the-labels) — either refused on a struck entry, on one not owed before that, and beside `--replaces` or `--left`, the second on an action too |
 | `strike` | whoever resolved the entry | strikes it, with the reason and the commit, which is refused where it names no hash, or one that neither a repository of the slice's nor one beside them has |
 | `unstrike` | a reviewer, whoever finds a strike that does not hold | puts the entry back, the strike kept as a history note with who took it off and what shows that it does not hold; refused on one the operator's ruling closed, on one that the run-slice session struck on their answer, but to that session, and on a closed report |
 | `amend` | anyone, until the render | corrects a live entry: each field given replaces the entry's, or `--replace OLD NEW` one passage that stands exactly once in its headline, body, consequence, proposal, provenance, options and check, checked as `append` checks it; leaves a history note of who amended it (`--amended-by`), why (`--note`) and what stood there, the option lines and the author (`--by`) among it; the id and the kind stay |
@@ -272,9 +273,9 @@ Every verb but `labels` takes the slice directory or the report's path as its fi
 | `restate` | the wrap-up | gives an entry the section the document shows for it — the heading, the body, and the consequence and the provenance where given — in place of the author's text, which stays; the one before is kept as a note |
 | `propose` | the wrap-up, an author | gives an entry its proposal, one line of at most 300 characters, or replaces it — the one before is kept as a note; `--card` makes it a card request, `--word` a request for the operator's word on an edit, which brings the entry to them; both take an entry restated first |
 | `fold` | the wrap-up, the continuation | appends an entry verbatim — its `show`, quoted, under a line naming the slice, the entry and the report — to the `slice.md` of the slice it is `for` (or `--into`), which has to be still to run and unplanned — or, as a bullet, to its `incoming_rulings.md` once its preparer seeded its `plan.md` with `## Requirements / rulings` and no phase — and stages that file; prints the strike that follows the commit. Refused on a struck entry, on the report's own slice, on a slice planned or running and on a fold the target holds already (`slice.md`; `incoming_rulings.md` or `plan.md`); writes neither the store nor the report |
-| `worklist` | the wrap-up | what waits for the wrap-up, entry by entry, with what is asked of each; then what is owed before the push and before the test phase, a row each under what is to be done with it; `--fixes`, what the fixes pass takes: every entry marked `fix now` whose ruling is not carried out, with the ruled change |
-| `fix-now` | the continuation | marks a ruled entry as one the fixes pass makes, `--change` the ruled change in the operator's words where the proposal does not say it; a second mark replaces the first. Refused on an entry with no ruling, unless `--word` names the answer to take as one, on one struck or carried out, and on Pilot's ruling of a request for the operator's word, unless `--standing` quotes the words of Pilot's note that cite the operator's standing word or `--word asks/<n>-<slug>.md#<block>` names the answer in a later document, there one whose `by` is a person's handle. On any other entry Pilot's answer in that document counts as the operator's does |
-| `render` | the loops, `/dev:run-slice` | writes the record, and the document unless Pilot wrote it back; `--step`, `--summary` and `--context` set the document's own fields |
+| `worklist` | the wrap-up | what waits for the wrap-up, entry by entry, with what is asked of each; then what is owed before the push and before Acceptance, a row each under what is to be done with it; `--fixes`, what the fixes pass takes: every entry marked `fix now` whose ruling is not carried out, with the ruled change |
+| `fix-now` | the continuation | marks a ruled entry as one the fixes pass makes, `--change` the ruled change in the operator's words where the proposal does not say it; `--standing` or `--word asks/<n>-<slug>.md#<block>` what the mark rests on where the ruling alone does not carry it, or where there is none ([close-out.md](close-out.md#the-continuation)); a second mark replaces the first. Refused on an entry struck or carried out |
+| `render` | the run loop, `/dev:run-slice` | writes the record, and the document unless Pilot wrote it back; `--step`, `--summary` and `--context` set the document's own fields |
 | `absorb` | the continuation | reads `close-out.md`, as Pilot wrote it back, into the store: each block's answer lines into its entry's ruling; `deferred` and an action's `done` close the entry; refused on a document whose blocks are no entries of the store |
 | `rule` | the continuation | records what was done on an entry's ruling, which strikes it |
 | `settle` | the continuation | settles a criterion owed after an operator's action: writes its `pass` or `fail`, rationale and evidence into `verification.json` in the file's own escaping, `owed_after` kept ([plan-template.md](plan-template.md) § verification.json) — the `Settled <verdict> after <owed_after>, <date>.` sentence goes after the rationale the criterion holds, replacing it only where it is empty or a one-sentence `Needs …` placeholder, and a settle again replaces the sentence an earlier settle wrote; `--rationale` replaces the whole rationale — and strikes the action that waited on it, found by its `settles` — one that settles several criteria takes a note until the last of them is settled; refused on a criterion without `owed_after`, or where it would change nothing |

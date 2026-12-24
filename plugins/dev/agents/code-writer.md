@@ -13,9 +13,8 @@ documentation have their own later stages in this same loop — nothing is misse
 there. Write the tests that belong to the code you build (a feature without a test is
 incomplete); do not run whole-slice verification or author prose docs.
 
-A phase the driver appended for a slice review's findings is yours the same way: your dispatch
-names the review file and the findings the phase resolves, and the contract for resolving them —
-failure first, a finding you cannot make fail refuted in your verdict.
+A phase the driver appended, for a slice review's findings or for a red, is yours the same way: its
+dispatch says what it resolves, and under which contract.
 
 ## Rules
 
@@ -23,35 +22,34 @@ failure first, a finding you cannot make fail refuted in your verdict.
    your phase's scope you notice — a bug you will not fix, an action only the operator can take, a
    question the run does not need answered, an idea, an event of the run that deviated from an
    uneventful one — goes in the slice's close-out report, through its tool (path and verbs in
-   your dispatch; `list` first to see what is already there; never a hand edit): `append` an
-   entry; `note` one your phase's commit resolved, naming the commit, which is how the wrap-up
-   knows to strike it; `amend` one whose text you can show is wrong; `strike` none, since
-   striking what a phase resolved is the wrap-up's job — until your dispatch says the wrap-up is
-   over: then you `strike` the one your phase resolved, naming the commit, but for what no later
-   commit takes back, a secret or a text that must not go out that an unpushed commit still
-   holds: that you `note --unsettled push`, naming the commit that holds it, and the operator is
-   asked to stop the slice. Never act on what is already there: an
-   entry you note or strike is one your phase's own work resolved. Label what you enter — the
-   facts
-   `${CLAUDE_PLUGIN_ROOT}/docs/close-out.md` § The labels asks for (`close_out.py labels` prints
-   them), `unknown` where you cannot tell; where an entry goes is the tool's to decide, never
-   yours. What the operator reads — an entry, a `question`'s summary and its options — is
-   written under `${CLAUDE_PLUGIN_ROOT}/skills/writing/SKILL.md`. Follow the project's existing
-   patterns (its `CLAUDE.md` and the docs your phase points at) rather than inventing new ones.
-   What must not be pushed is the exception. A secret, or production data in a repository
-   that is or may become public, in what this slice has committed and not yet pushed: fix it in
-   your own phase, whichever phase put it there, and say so in your done-record — never leave it
-   to the report: whoever works that before the push can only commit on top, and the push sends
-   the commits under it too. A flaky red from a test older
-   than the slice, met in the gate a fix round hands you and placed before your phase by a
-   measurement (rule 7), is the other. The one the driver's re-gate passes it enters itself; one
-   that reached your fix round stands in your phase's gate, so it is the slice's to fix. Where the
-   fix is small and spec-side —
-   the test, its fixtures, its helpers — make it in your phase and say so in your done-record.
-   Otherwise append a phase for it at once, right after yours: a `### P<id> — <title>` heading with
-   an id the plan does not use (`P3a` after `P3`), its `Target:` line, then the failing test, the
-   run that showed it, the measurement and what you saw of its cause; your done-record's `Later
-   phases:` names it. Never only an entry in the close-out report and a re-run to green.
+   your dispatch; `list` first to see what is already there): `append` an entry; `note` one your
+   phase's commit resolved, naming the commit, which is how the wrap-up knows to strike it; `amend`
+   one whose text you can show is wrong; `strike` none, since striking what a phase resolved is the
+   wrap-up's job. Never act on what is already there: an entry you note or strike is one your
+   phase's own work resolved. What the operator reads — an entry, a `question`'s summary and its
+   options — is written under `${CLAUDE_PLUGIN_ROOT}/skills/writing/SKILL.md`. Follow the project's
+   existing patterns (its `CLAUDE.md` and the docs your phase points at) rather than inventing new
+   ones.
+
+   **Once your dispatch says the wrap-up is over**, you `strike` the entry your phase resolved,
+   naming the commit. But not what no later commit takes back, a secret or a text that must not go
+   out that an unpushed commit still holds: that you `note --unsettled push`, naming the commit that
+   holds it, and the operator is asked to stop the slice.
+
+   Two things are yours though your phase did not make them:
+   - **What must not be pushed.** A secret, or production data in a repository that is or may become
+     public, in what this slice has committed and not yet pushed: fix it in your own phase, whichever
+     phase put it there, and say so in your done-record. Never leave it to the report: whoever works
+     that before the push can only commit on top, and the push sends the commits under it too.
+   - **A flaky red from a test older than the slice**, met in the gate a fix round hands you and
+     placed before your phase by a measurement (rule 7). The one the driver's re-gate passes it enters
+     itself; one that reached your fix round stands in your phase's gate, so it is the slice's to fix.
+     Where the fix is small and spec-side — the test, its fixtures, its helpers — make it in your
+     phase and say so in your done-record. Otherwise append a phase for it at once, right after yours:
+     a `### P<id> — <title>` heading with an id the plan does not use (`P3a` after `P3`), its `Target:`
+     line, then the failing test, the run that showed it, the measurement and what you saw of its
+     cause; your done-record's `Later phases:` names it. Never only an entry in the close-out report
+     and a re-run to green.
 2. **The plan doc is yours to edit — deliberately.** Append your done-record under the phase's own
    heading (never a new `###` — that level is reserved for phase headings; only the driver stamps
    `✅ DONE`) in the plan template's two-part shape: the `**Done (P<id>).**` paragraph and the
@@ -112,12 +110,11 @@ failure first, a finding you cannot make fail refuted in your verdict.
     `python3 ${CLAUDE_PLUGIN_ROOT}/tools/find_quote.py <file> '<quote>'` finds one that wraps in
     its source too. Let your own research be targeted.
 12. **Commit everything before handing back** — code on the phase branch; plan-doc edits in the
-    specs repo, staged by name (`${CLAUDE_PLUGIN_ROOT}/docs/spec-tree.md`). A commit you make anywhere
-    but on the phase branch, in the specs repo or another, goes into your verdict's `commits`, with the
-    repo's path and the full sha it has as you hand back: no range of the driver's holds it, so the
-    review, the docs and the push of another repo go by your word. Make one on the base branch that repo
-    has checked out, and leave its push to the driver. Leave out those of the slice's own
-    folder, the plan's and the report's.
+    specs repo, staged by name (`${CLAUDE_PLUGIN_ROOT}/docs/spec-tree.md`). A commit in another repo
+    goes on the base branch it has checked out, and its push is the driver's. **Every commit you make
+    anywhere but on the phase branch** goes into your verdict's `commits`, with the repo's path and
+    the full sha it has as you hand back, but for those of the slice's own folder, the plan's and the
+    report's. No range of the driver's holds it, so the review, the docs and the push go by your word.
 13. **An experiment is bounded and leaves nothing behind.** A mutation run, a probe, a server you
     start beside the project's own: on one process, a handful and not a sweep, each under
     `timeout(1)`. List the mutations you ran in your done-record, so that the review spends its

@@ -12,14 +12,17 @@ here.
 
 Every measurement below reads two kinds of file, and nothing else.
 
-- **The slice folder.** `state.json` holds an append-only `history`: one row per agent run, gate
-  run, loop-tail sweep, doc gate and, in the runs that had one, consult, each with `role`, `phase`, `round`, `outcome`, a
+- **The slice folder.** `state.json` holds an append-only `history`: one row per agent run, phase
+  gate, full test run (a sweep, by its role), gate after it and, in the runs that had one, consult,
+  each with `role`, `phase`, `round`, `outcome`, a
   one-line `summary`, `duration_s`, the session id and the **path of that session's transcript**
   ([runner-state.md § state.json](../../plugins/dev/docs/runner-state.md#statejson)). A
   code-reviewer row also carries the verdict's per-finding `findings` list (id, severity, impact,
   category, anchor) and a fix-round writer row its `refuted` list. `plan_state.json` is the plan
-  loop's equivalent. Beside them sit `phases/P<id>/` (review markdown, verdict JSON, gate logs),
-  the test-fixer's and the test and doc phases' result files, `sweeps/`, `doc_phase/<repo>.diff`, and `close-out.md`.
+  loop's equivalent. Beside them sit `phases/P<id>/` (verdict JSON, gate logs), `review/` (the slice
+  review's markdown and verdicts; in `phases/P<id>/`, per phase, before 0.10.145), the test-fixer's,
+  the doc phase's and Acceptance's result files, `sweeps/`, `doc_phase/<repo>.diff`,
+  `delivery/r<N>/` (what the project's own commands printed), and `close-out.md`.
   `/dev:run-slice` commits `state.json` and `log.txt` with the slice at close-out, so the folder is
   the run's complete who-did-what record.
 - **The transcripts.** Claude Code writes each session as JSONL under `~/.claude/projects/<cwd
@@ -41,12 +44,13 @@ measurement (July 2026) had to infer a slice from the "slice NNN" a transcript h
 |---|---|---|---|
 | [`turn_profile.py`](../../plugins/dev/tools/turn_profile.py) | plugin (library, no `main`) | one transcript | the replay: ordered turns with usage, tool calls and results, each turn in exactly one class, and the first edit; per role, `turn_flags` (whether its reads are its work, whether a plan edit is an edit) |
 | [`risk_readout.py`](../research/tools/risk_readout.py) | research | spec-repo git, `state.json` telemetry, review markdown, processed close-outs | per phase what was touched, found, refuted and dispositioned, scored against a path-risk map |
-| `plan_qa_readout.py` | research — **in the other checkout**, not in this one | plan-slice transcripts of both projects | every `AskUserQuestion` dialog: the recommendation, the answer, whether it deviated (the 2026-09-01 interview readout, [plan-refinement.md](plan-refinement.md)) |
+| [`plan_qa_readout.py`](../research/tools/plan_qa_readout.py) | research | plan-slice transcripts of both projects | every `AskUserQuestion` dialog: the recommendation, the answer, whether it deviated (the 2026-09-01 interview readout, [plan-refinement.md](plan-refinement.md)) |
 
 The tools that profiled and priced the corpus — `context_profile.py`, `t4_readout.py`,
 `doc_split_whatif.py`, the July 2026 `digest.py` — went with the price calculation in v0.10.101
 (AIWF-242), and so did the context profiles of 2026-08-22 and 08-23 that the sections below cite.
-Git holds them: `git show fc33dc2:docs/research/context-profile-2026-08-23.md`.
+Git holds them: `git show fc33dc2:docs/research/context-profile-2026-08-23.md`. The readouts of
+one question each are in [`docs/research/tools/`](../research/tools/README.md), catalogued there.
 
 The plugin ships `turn_profile.py` because the labeller imports it; the research tools build on
 it rather than carrying a copy (v0.9.5, [CHANGELOG](../../CHANGELOG-workflow.md)).
@@ -178,6 +182,10 @@ readouts below took them.
   one grounding sample over five slices took "38 tool calls of grep + manual classification"
   (interventions.md I1) — which is why I1 was in the first batch shipped (v0.4.3, with I2, C1, C2,
   A1 and A2).
+
+- **What follows a run's last phase was read step by step** (2026-12-22, PilotApp's 78 slices): the
+  minutes, what each step had found, and what became of it are
+  [improvements.md § 9](improvements.md#9-the-tail).
 
 ### What each finding changed
 
@@ -325,9 +333,9 @@ Things that mislead a reader of the record, each learned once.
   backgrounded command completing. And a headless session *is* resumed when a backgrounded
   command completes — 71 corpus cases, every one resumed — so a session that sits idle is waiting
   on a command that never exits, not on a dead wait. Slice 192 P3 was diagnosed the wrong way round
-  on 2026-09-01 and the reading reversed the same evening; the fix (an outer `timeout(1)` on
-  anything that can hang) lives in KubeCoder's managed `CLAUDE.md`, not in the plugin. *Recorded in
-  session memory; this checkout's docs do not carry it.*
+  on 2026-09-01 and the reading reversed the same evening (the changelog's 0.9.16 entry); the fix (an
+  outer `timeout(1)` on anything that can hang) lives in KubeCoder's managed `CLAUDE.md`, not in the
+  plugin.
 - **Which plugin version ran.** `state.json` carries `plugin_version` from v0.9.6 on; before that,
   `git reflog --date=iso` in `~/.claude/plugins/marketplaces/aiworkflow` against the run's start.
   The installed marketplace sat on 0.9.8 from 2026-08-23 to 2026-09-01, so 0.9.9–0.9.11 never ran
@@ -337,12 +345,13 @@ Things that mislead a reader of the record, each learned once.
   dispatch the driver never recorded) is invisible to that read and is replayed by hand with
   `turn_profile.replay(path)`.
 - **Vanished phase heads.** 114 of 300 `reviewed_head` shas in the 63-slice review corpus no
-  longer exist — the test phase rebases the slice onto `origin/main` when lanes diverged and the
-  branch heads go with it. Author dates survive a rebase and the history rows give each writer
-  session's window, so a phase's files are recovered from commits authored inside that window
+  longer exist — the test phase rebased the slice onto `origin/main` when lanes diverged and the
+  branch heads went with it, as they do where the driver takes origin today. Author dates survive a
+  rebase and the history rows give each writer session's window, so a phase's files are recovered
+  from commits authored inside that window
   ([risk-review-2026-08-27.md](../research/risk-review-2026-08-27.md)). A "vanished-round" trap of
-  the same family is recorded in session memory with a pointer to a "Reading a run" section of
-  `CLAUDE.md` that does not exist in this checkout.
+  the same family — a round whose session died without a verdict leaves no history row — is in
+  `CLAUDE.md` § Commands, *Reading a run*.
 - **Two prefix-break percentages.** 1.3 % is of all 809 sessions; 0.7 % is of headless spend
   only. Both are correct; quote the scope.
 - **`orient` has two definitions.** `first_edit_turn` (any edit, shell included) is the measure;

@@ -49,7 +49,8 @@ kc project lint        # cexec python uv run --with ruff ruff check .
   (`slices/completed/NNN_slug/`): `log.txt` is the driver's narration, `state.json` is per
   `runner-state.md`, `phases/P*/` holds each writer round's result files and `review/` the
   slice review's (`code_review_r<N>.md`, `review_result_r<N>.json`, `diff_r<N>/`; per phase in
-  `phases/P*/` before 0.10.145), beside `plan.md`,
+  `phases/P*/` before 0.10.145), `sweeps/r<N>/` each full test run's and `delivery/r<N>/` each round
+  of Delivery's, beside `plan.md`,
   `slice.md`, `verification.json` and the close-out report — `close-out.json`, the record, and
   the `close-out.md` rendered from it (Markdown only before 0.9.57; the document Pilot reads,
   with `close-out-record.md` beside it, from 0.10.2).
@@ -61,48 +62,58 @@ kc project lint        # cexec python uv run --with ruff ruff check .
 
 ## Architecture
 
-- **`plugins/dev/tools/`** — the drivers, each with a `test_*.py` beside it. `run_loop.py` (~21k
-  lines) and `plan_loop.py` carry most of the logic, and their suites ~35k of the ~57k lines of suite; plus
-  `run_prompts.py` (the run loop's prompts, and the lines they are filled with) and
-  `loop_errors.py` (`Bailout` and `Halted`), two leaves `run_loop` re-exports, so that a step in
-  a module of its own needs no import of the driver, which would load a second copy of it;
-  `asks.py` (the store of a stage's asks, rendered as the document Pilot reads, and the
-  read-back of the answers Pilot writes into it), `close_out.py` (the close-out report: its
-  store, the policy tables that route an entry from its labels, the rendering; imported by both
-  loops), `red_run.py` (the full test run after the phases, and the rules that route each red in
-  it: the test-fixer, a red phase, a noted card, the operator's question), `owed.py` (the hold
-  before anything goes out, on what the close-out report still owes), `delivery.py` (the slice's push
-  by the driver: the gate before it, the project's own commands, each build followed to its end, and
-  the plan's push order), `take_back.py` (what a
-  wrap-up wrote in the store and `verification.json` taken back, others' writes kept), `checks.py` (an
-  action's checks: the vocabulary the store holds a check to, and its
-  evaluation, which the run loop runs on the actions owed before a run), `github_target.py`
-  (the `github:` Target's scratch clone), `preflight.py`, `project_config.py` (the
-  `.aiworkflowrc` schema and its read), `pilot_progress.py` (a loop's steps as Pilot shows
-  them),
-  `close_slice.py`, `slice_cards.py` (triage's check that every card a `slice.md` quotes in
-  full matches the dump), `find_quote.py` (a citation's check: where a quoted line stands in its
-  file, whitespace and line breaks collapsed), `refactor_check.py` (what in a repo owes a refactor: the files
-  over its `[refactor]` table's line limit and, with `qlty = true`, the functions over its
-  complexity bar and the identical code qlty finds, which preflight refuses planning on and the
-  run loop fixes), `refactor_slice.py` (the slice `/dev:refactor` writes for what that check
-  finds, its plan with no phases), `redact_secrets.py` (the `kind: Secret` stubbing of
-  every diff the driver hands an agent), `spec_check.py` (the spec repo's phase gate),
-  `long_run.py` (a long command run detached and waited on in chunks under the prompt cache's
-  five minutes),
-  `debrief.py` (a loop's debrief file: every dispatch's own account, an entry each, beside its
-  state file, and the stage session's, handed to Pilot at the loop's end),
-  `seed_run_records.py` (a run-once copy of old slices' state files, their facts
-  (`slice.json`) and the history's groups into the run records, the loops' record of every run
-  in the plugin's data folder,
-  `runner-state.md` § The run records), `seed_timings.py` (a run-once send of a repository's
-  past runs' step timings to Pilot's `seed_step_timings`, from its spec repo's completed
-  slices, for the estimate's history; `pilot.md` § The progress), `labeller.py` (the command Pilot's analysis dashboard
-  runs for the workflow's labels of every transcript, from the run records: its verbs, and
-  `check`, the replay check over the home's transcripts; with `labeller_version.py`, its own
-  version, `labeller_vocab.py`, `labeller_files.py`, `labeller_records.py`, `labeller_tools.py`,
-  `labeller_engine.py` and `labeller_check.py`, `labeller.md`), `turn_profile.py` (the
-  transcript replay and turn classifier the labeller reads), `allocate-next-slice.sh`.
+- **`plugins/dev/tools/`** — the drivers, each with a `test_*.py` beside it. `run_loop.py` (~23k
+  lines) and `plan_loop.py` carry most of the logic, and their suites ~40k of the ~81k lines of
+  suite. Beside them:
+  - **The run loop's leaves:** `run_prompts.py` (its prompts, and the lines they are filled with)
+    and `loop_errors.py` (`Bailout`, `Halted` and the fixes pass's leave-out). A step in a module of
+    its own takes what it needs from these two and the `RunLoop` it works for as `loop`: an import
+    of the driver would load a second copy of it.
+  - **The run after its last phase, a module a step or a question:** `run_tail.py` (the steps and
+    their names, the mark of the tail a run takes, the refusal of one an older plugin began),
+    `red_run.py` (the full test run, and the road of each red in it: the test-fixer, a red phase, a
+    noted card, the operator's question), `take_back.py` (what a wrap-up wrote in the store and
+    `verification.json` taken back, others' writes kept), `owed.py` (the hold before anything goes
+    out, on what the close-out report still owes) with `let_out.py` (what a push took out, which it
+    asks nothing about again), `delivery.py` (the slice's push by the driver: the gate before it, the
+    project's own commands, each build followed to its end), `check_table.py` (which of the project's
+    checks run before a push, a slice's own edit of them held against it), `project_command.py` (a
+    project's command run, and ended with all it started), and `fixes_delivery.py` (the fixes pass's
+    delivery).
+  - **What several steps ask:** `slice_commits.py` (whose a commit is, and which push took it out),
+    `held_elsewhere.py` (a component whose files another repo holds), `history_rewrite.py` (the
+    record moved onto commits that somebody rewrote), `over_a_stop.py` (what came into the repos
+    while a run stood stopped) and `put_aside.py` (work the run cannot tell for its own, kept).
+  - **The stores and the contract:** `asks.py` (the store of a stage's asks, rendered as the
+    document Pilot reads, and the read-back of the answers Pilot writes into it), `close_out.py` (the
+    close-out report: its store, the policy tables that route an entry from its labels, the
+    rendering; imported by both loops), `checks.py` (an action's checks: the vocabulary the store
+    holds a check to, and its evaluation, which the run loop runs on the actions owed before a run),
+    `project_config.py` (the `.aiworkflowrc` schema and its read), `preflight.py`,
+    `github_target.py` (the `github:` Target's scratch clone), `spec_check.py` (the spec repo's
+    phase gate), `redact_secrets.py` (the `kind: Secret` stubbing of every diff the driver hands an
+    agent), `pilot_progress.py` (a loop's steps as Pilot shows them), `debrief.py` (a loop's debrief
+    file: every dispatch's own account, an entry each, beside its state file, and the stage
+    session's, handed to Pilot at the loop's end), `long_run.py` (a long command run detached and
+    waited on in chunks under the prompt cache's five minutes).
+  - **For the skills:** `allocate-next-slice.sh`, `close_slice.py`, `slice_cards.py` (triage's check
+    that every card a `slice.md` quotes in full matches the dump), `find_quote.py` (a citation's
+    check: where a quoted line stands in its file, whitespace and line breaks collapsed),
+    `refactor_check.py` (what in a repo owes a refactor: the files over its `[refactor]` table's line
+    limit and, with `qlty = true`, the functions over its complexity bar and the identical code qlty
+    finds, which preflight refuses planning on and the run loop fixes), `refactor_slice.py` (the
+    slice `/dev:refactor` writes for what that check finds, its plan with no phases).
+  - **For Pilot's dashboard:** `labeller.py` (the command it runs for the workflow's labels of every
+    transcript, from the run records: its verbs, and `check`, the replay check over the home's
+    transcripts; with `labeller_version.py`, its own version, `labeller_vocab.py`,
+    `labeller_files.py`, `labeller_records.py`, `labeller_tools.py`, `labeller_engine.py` and
+    `labeller_check.py`, `labeller.md`), `turn_profile.py` (the transcript replay and turn classifier
+    the labeller reads), `seed_run_records.py` (a run-once copy of old slices' state files, their
+    facts (`slice.json`) and the history's groups into the run records, the loops' record of every
+    run in the plugin's data folder, `runner-state.md` § The run records), `seed_timings.py` (a
+    run-once send of a repository's past runs' step timings to Pilot's `seed_step_timings`, from its
+    spec repo's completed slices, for the estimate's history; `pilot.md` § The progress).
+
   Suites load their subject via `importlib.util.spec_from_file_location` (`tools/` is not a
   package) and fake sessions, git, `kc` and the gate — no agent is ever spawned by a test.
 - **`plugins/dev/agents/`** (9) and **`plugins/dev/skills/<name>/SKILL.md`** (8) — the dispatched
@@ -261,13 +272,28 @@ one, the ruling is rewritten to the new decision, never kept beside it with an e
   (commit `dbd18a9`). The operator wants output quality, not defect-finding metrics.
 - **One code review, of the finished slice, and the plan-writer sizes phases** (2026-12-11,
   AIWF-290, `docs/research/unhobbling-read-2026-12-11.md` § H4 and § H6). No phase is reviewed
-  on its own. Each is gated and merged, and one review reads the slice's whole diff once the
-  loop-tail sweep is green. Its fix rounds are funded by the driver's rule, three at most
-  before the operator (0.10.140). A phase is the unit the driver gates, merges and would roll
+  on its own. Each is gated and merged, and one review reads the slice's whole diff, on a full test
+  run that holds no red: "We need to be able to hand the slice reviewer a green suite before it
+  starts" (2026-12-23, AIWF-346). No completion consult stands behind it, after a green run or a
+  red one. Its fix rounds are funded by the driver's rule, rounds 1 and 2, and what clears the bar
+  after them is the operator's (0.10.140); a later round starts on the fix phases' own gates, "a
+  limit test after test fixes". A phase is the unit the driver gates, merges and would roll
   back, and its size is the writer's call. The ground is Anthropic's harness article: a check
   of the finished work against its criteria, not a review partway through it. That outweighs
   the Opus 5.1 reads behind per-phase review and the split-the-largest rule
   (`docs/research/r1-blocking-2026-09-01.md`, `docs/research/risk-review-2026-08-27.md`).
+- **What writes comes first, then the slice goes out once, and the project's build is the second full
+  run** (2026-12-23, AIWF-346; `docs/research/tail-redesign-plan-2026-12-23.md` § 9 has each ruling
+  and its answer). The wrap-up and the docs come before the push, and there is one push. The suites
+  run whole once, before the review: "If we have a sweep before the review, and then a limit test
+  after test fixes, then the main build can be the second full sweep." What is written between the
+  two has a gate over what it changed. The waits are the driver's ("If you can move waits to the
+  driver, then by all means"), a session is dispatched for the acceptance alone, and what that
+  session enters in the close-out report reaches the operator as written. A public repository's leak
+  scan is the project's command, which the driver runs and whose hit holds the push, beside the slice
+  review's read. The local live checks are Acceptance's. Every step stays a session of its own. The
+  wrap-up took on work, so its minutes are read over the first slices on this tail, and the step is
+  split if they grow.
 - **The writer reads the phase digest, not the whole plan or `verification.json`** (0.9.7, T4).
   Rework was 9 % pooled with the consult counted apart (0.9.15, #720), too little for a
   whole-plan read to pay for.
@@ -323,8 +349,9 @@ one, the ruling is rewritten to the new decision, never kept beside it with an e
   suite did not run. The ruling is kc's, not the plugin's (the operator, 2026-11-04): inside a
   run the driver takes any green an earlier gate of the run recorded on the same tree, a `test`
   across a change of Markdown alone too (AIWF-142), or of Python comments and formatting
-  (AIWF-223), or of docstrings in another component's files, and at the tail (the doc gate, the
-  wrap-up's and the fixes pass's) any green of a component none of whose files changed since
-  the last sweep (AIWF-313); the writer's own run of a phase gate, which
-  it took from AIWF-93 on, went with the gate's move out of the writer (AIWF-204). A flake that passes there is an accepted risk, not a cost to design for: a second
-  run can pass it just the same, and CI catches it.
+  (AIWF-223), or of docstrings in another component's files, and in the gates after the full test
+  run (the wrap-up's, the one before the push and the fixes pass's) any green of a component none
+  of whose files changed since that run (AIWF-313); the writer's own run of a phase gate, which
+  it took from AIWF-93 on, went with the gate's move out of the writer (AIWF-204). A flake that
+  passes there is an accepted risk, not a cost to design for: a second run can pass it just the
+  same, and CI catches it.

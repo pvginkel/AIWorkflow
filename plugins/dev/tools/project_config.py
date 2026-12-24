@@ -77,7 +77,7 @@ crosses any number of them).
 origin into the repos a slice works in, and test the result, before it pushes
 them and, where the project names a lease, before it takes that and while it
 waits for it. It does nothing in a project that does not push. The loop leaves
-a repo where origin's migrations meet the slice's own to the test phase's
+a repo where origin's migrations meet the slice's own to the acceptance
 session, and knows a migration by `[migrations]` alone.
 
 `[migrations]` is the project's migration check, for the phases whose Target is
@@ -111,19 +111,20 @@ take before Pilot shows the round's step marked (`pilot_progress.py`): a
 positive whole number of minutes, GATE_MARK_MINUTES where unstated.
 
 `[phase_gate] selection`, false where unstated, has the run loop's phase gates
-in this repo run a selection of its tests, the full suites once at the sweep:
-the gate's `kc project test` is given the paths the phase changed and the tests
-its writers named (`run_loop.CHANGED_FILES_ENV`, `NAMED_TESTS_ENV`), and the
-project's own statement selects. Nothing here can tell whether it does.
+in this repo run a selection of its tests, the full suites once, at the full
+test run: the gate's `kc project test` is given the paths the phase changed and
+the tests its writers named (`run_loop.CHANGED_FILES_ENV`, `NAMED_TESTS_ENV`),
+and the project's own statement selects. Nothing here can tell whether it does.
 
-`[doc_gate] selection`, false where unstated, has the run loop's doc gate do
-the same, by the paths changed since each suite last went green whole. It is a
-switch of its own, and neither needs the other: a project's statement reads the
-same two variables at both gates, but a red a phase gate's selection misses
-shows at the full test run, and one the doc gate's misses shows in the
-project's CI, after the push. The table is no part of `[doc_phase]`: the doc
-gate is this repo's gate on what the run writes after its full test run, on the
-wrap-up's commits and before every push.
+`[doc_gate] selection`, false where unstated, has the run loop's gates after
+the full test run do the same, by the paths changed since each suite last went
+green whole. It is a switch of its own, and neither needs the other: a
+project's statement reads the same two variables at every gate, but a red a
+phase gate's selection misses shows at the full test run, and one a later
+gate's misses shows in the project's CI, after the push. The table is no part
+of `[doc_phase]`: its gates are those on what the run writes after its full
+test run, on the wrap-up's commits, before every push of Delivery's and in the
+fixes pass.
 
 `[[file_classes]]` is the project's own file-class rules, which the loops
 copy into the run records for the labeller (`project-contract.md` § File
@@ -151,8 +152,8 @@ each entry its `path` and at least one. The spec repo gets no entry: the run
 loop pushes it after each session, never in a delivery.
 
 One `follow`, whichever repo names it, has the run loop deliver the slice where
-otherwise the test phase's session does, by its procedure doc
-(`ProjectConfig.follows`). So a project that runs a test phase names no `push`
+otherwise the acceptance session does, by its procedure doc
+(`ProjectConfig.follows`). So a project with `test_phase` on names no `push`
 without a `follow`. The table needs `take_origin = true` beside it, since the
 run loop takes a moved origin in before it pushes. With `push.enabled` false the
 `before` checks run and nothing is pushed or followed. Preflight checks that
@@ -305,9 +306,10 @@ class ProjectConfig:
     # runs past which Pilot shows its step marked
     gate_mark_minutes: int = GATE_MARK_MINUTES
     # `[phase_gate] selection`: whether a phase gate in this repo runs a
-    # selection of its tests, the full suites left to the sweep
+    # selection of its tests, the full suites left to the full test run
     gate_selection: bool = False
-    # `[doc_gate] selection`: whether the doc gate in this repo runs one too
+    # `[doc_gate] selection`: whether the gates after the full test run in this
+    # repo run one too
     doc_gate_selection: bool = False
     # `[devlock] take_origin`, and false where the project pushes nothing;
     # `takes_origin` is what the run loop does
@@ -328,8 +330,8 @@ class ProjectConfig:
 
     def unchecked(self, root: Path) -> str | None:
         """Why a push of the repo at `root` goes out with no check of the
-        project's, in a project that has some, as the dry run, the log and the
-        test phase's dispatch say it; None where it has one. An entry with no
+        project's, in a project that has some, as the dry run, the log and
+        Acceptance's dispatch say it; None where it has one. An entry with no
         `before` may mean it, which is not for the driver to tell."""
         if self.delivery_for(root).before or not (
                 self.delivery_others
@@ -343,14 +345,14 @@ class ProjectConfig:
     def takes_origin(self) -> bool:
         """Whether the run loop takes a moved origin into the slice's repos
         before it pushes them: where the project has it on, and where it
-        pushes with no test phase. Nobody but the driver takes origin there,
+        pushes with `test_phase` off. Nobody but the driver takes origin there,
         and git refuses a push over a moved one."""
         return self.take_origin or (not self.test_phase and self.push)
 
     @property
     def follows(self) -> bool:
         """Whether any repo names a `follow`, which has the run loop deliver
-        the slice and not the test phase's session."""
+        the slice and not the acceptance session."""
         return any(entry.follow for entry in self.delivery)
 
 
@@ -845,7 +847,7 @@ def load(root: Path) -> ProjectConfig:
                 and not any(e.follow for e in delivery):
             raise ConfigError(
                 f"`[delivery]` in {path} names a `push` and no `follow`, in a "
-                f"project that runs a test phase. With no `follow` the "
+                f"project with `test_phase` on. With no `follow` the "
                 f"acceptance session makes the pushes, by its procedure doc, "
                 f"and the `push` command never runs. Add a `follow`, or delete "
                 f"`push`.")

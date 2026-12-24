@@ -591,7 +591,7 @@ class ScriptedLoop(RunLoop):
         self.sweep_calls = []                     # (root, component, verb)
         self.fake_git = FakeGit(
             spec_root=str(run_loop.spec_root_for(self.slice_dir) or ""))
-        # With no test phase nobody but the driver pushes.
+        # With `test_phase` off nobody but the driver pushes.
         with contextlib.suppress(run_loop.project_config.ConfigError):
             self.fake_git.counts_landings = not run_loop.project_config.load(
                 self.repo_root).test_phase
@@ -993,7 +993,7 @@ def make_slice(tmp, phases=None, repo=True, config=None):
         (repo_root / "philosophy.md").write_text("change discipline\n")
         (repo_root / ".aiworkflowrc").write_text(
             rc() if config is None else config)
-        # The manifest makes the repo a loop-tail sweep target, as the real
+        # The manifest makes the repo a full test run target, as the real
         # invoking repo always is.
         (repo_root / ".kubecoder").mkdir()
         (repo_root / ".kubecoder" / "project.yaml").write_text(
@@ -1136,7 +1136,7 @@ def records_verdicts(loop):
     loop.verification_path.write_text(json.dumps(data))
 
 
-# TAIL for a slice with criteria: its test round records their verdicts.
+# TAIL for a slice with criteria: its acceptance round records their verdicts.
 VERDICT_TAIL = [V["doc_done"], (*V["test_clean"], records_verdicts)]
 
 # A red phase gate goes to the test-fixer first (`_gate_fixer`): its
@@ -2288,8 +2288,8 @@ class KcExitLoop(ScriptedLoop):
     order for the phase gate's every other command (0 once spent),
     `lint_rcs` in order for its `kc project lint` commands (3 once spent: a
     project with no lint to run, so a test that scripts none sees the gate
-    it always did), `sweep_rcs` by (component, verb) for the loop-tail
-    sweep (0 when absent)."""
+    it always did), `sweep_rcs` by (component, verb) for the full test run
+    (0 when absent)."""
 
     _run_gate = RunLoop._run_gate
     _run_sweep_cmd = RunLoop._run_sweep_cmd
@@ -2893,7 +2893,7 @@ def test_a_phase_aiworkflowrc_that_does_not_load_gives_its_gate_no_component_pat
         (loop.repo_root / ".aiworkflowrc").write_text(broken)
 
     def mends(loop):
-        # at the phase's stamp, mended before the split step reads the file
+        # at the phase's stamp, mended before Refactoring reads the file
         stamp = loop._stamp_done
 
         def stamp_and_mend(phase_id):
@@ -4495,6 +4495,52 @@ def fixer_prompt(loop):
 def fixer_rows(slice_dir):
     return [h for h in load_state(slice_dir)["history"]
             if h["role"] == "test-fixer"]
+
+
+# -- the change-discipline doc in the dispatches nobody reviews ---------------
+
+# No review reads what the wrap-up and the test-fixers commit, so what the
+# project's change-discipline doc forbids of a commit reaches them in their
+# own dispatches or not at all.
+
+def discipline_line(repo):
+    return ("This project's change-discipline doc is "
+            f"{repo / 'philosophy.md'} — its rules bind this work.")
+
+
+def test_the_gates_test_fixer_is_told_of_the_change_discipline_doc():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r = ScriptedLoop(slice_dir, [V["exec_done"], FIXER_FIXES,
+                                     V["review_signoff"], *TAIL],
+                         repo_root=repo, gates=[False, True])
+        assert run_to_exit(r) == 0 and not r.script
+        prompt = fixer_prompt(r)
+        assert prompt.startswith("The gate for phase P1 ")
+        assert flat(prompt).count(discipline_line(repo)) == 1
+
+
+def test_the_full_test_runs_fixer_is_told_of_the_change_discipline_doc():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        fixes = (*FIXER_FIXES[:2], lambda loop: (
+            fixer_commits()(loop), mends()(loop)))
+        r = ScriptedLoop(slice_dir, [V["exec_done"], fixes,
+                                     V["review_signoff"], *TAIL],
+                         repo_root=repo, sweep_reds={(PROJECT, "test")})
+        assert run_to_exit(r) == 0 and not r.script
+        assert flat(fixer_prompt(r)).count(discipline_line(repo)) == 1
+
+
+def test_the_wrap_up_is_told_of_the_change_discipline_doc():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo, sib = sibling_phase_slice(tmp)
+        plant_waiting(slice_dir)
+        r = ScriptedLoop(slice_dir, wrap_script(repo, sib), repo_root=repo,
+                         wrap_ups=[(WRAP_DONE, wrap_up_fixes(repo, sib))])
+        assert run_to_exit(r) == 0
+        [session] = r.wrap_up_sessions
+        assert flat(session["prompt"]).count(discipline_line(repo)) == 1
 
 
 def test_a_green_first_gate_dispatches_no_fixer_and_measures_nothing():
@@ -6857,8 +6903,8 @@ def test_a_sweeps_red_goes_to_the_test_fixer_and_its_fix_is_swept_again():
             "delivery", "acceptance"]
         assert whys(state) == {"sweep-2": (
             "The test-fixer committed in repo on full test run 1's red, so the "
-            "sweep runs again")}
-        # the review and the test phase read a green sweep, nothing beside it
+            "full test run is made again")}
+        # the review and Acceptance read a green run, nothing beside it
         for role in ("code-reviewer", "test-agent"):
             prompt = next(p for rl, p in r.prompts if rl == role)
             assert f"{PROJECT} test → GREEN" in prompt
@@ -6867,8 +6913,8 @@ def test_a_sweeps_red_goes_to_the_test_fixer_and_its_fix_is_swept_again():
         log = (slice_dir / "log.txt").read_text()
         assert (f"[test-fixer] repo/{PROJECT} test: {SWEEP_RED_MARK} — the "
                 "test-fixer takes it (r1)\n") in log
-        assert (f"[test-fixer] repo/{PROJECT} test → `clean`: the sweep runs "
-                "again on its commit\n") in log
+        assert (f"[test-fixer] repo/{PROJECT} test → `clean`: the full test "
+                "run starts again on its commit\n") in log
 
 
 def test_the_sweeps_fixer_is_told_the_red_and_what_the_slice_changed():
@@ -7479,8 +7525,8 @@ def test_another_reds_interrupted_session_is_never_this_ones():
 
 
 def test_the_sweep_fixers_commits_are_the_doc_diffs_and_none_taken_back():
-    """In dispatch order, before the test round that followed it, by the sha
-    it reported; one the driver took back is credited nothing."""
+    """In dispatch order, before the acceptance round that followed it, by the
+    sha it reported; one the driver took back is credited nothing."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp, phases=[("1", "One", PROJECT, True)])
         doc_phase_resume(slice_dir, repo,
@@ -7517,8 +7563,8 @@ def test_the_phase_gates_switch_never_has_the_doc_gate_or_the_wrap_ups_select():
     """In a repo whose phase gates select, on a phase's own green: every verb
     runs, the test with no variable of a selection. On the fixes pass's
     commits it has none of the driver's; on the wrap-up's it lists its reds,
-    which say whose they are. The doc gate has a switch of its own
-    (AIWF-345)."""
+    which say whose they are. The gates after the full test run have a switch
+    of their own (AIWF-345)."""
     with tempfile.TemporaryDirectory() as tmp, plain_git():
         slice_dir, repo = make_slice(tmp, config=SELECTING_RC)
         sh(repo, "init", "-q", "-b", "main")
@@ -7633,7 +7679,7 @@ def test_review_issues_round1_appends_a_fix_phase_and_reviews_it():
             == [(None, 1, 1), (None, 2, 2)]
         log = (slice_dir / "log.txt").read_text()
         assert "appended fix phase(s) P2 to the plan" in log
-        # the cycle runs out before the test phase
+        # the cycle runs out before Acceptance
         order = [role for role, *_ in r.spawned]
         assert order == ["code-writer", "code-reviewer", "code-writer",
                          "code-reviewer", "doc-writer", "test-agent"]
@@ -8301,8 +8347,8 @@ def test_a_proceed_ruling_names_a_slice_review():
 
 
 def test_work_landed_after_a_cycle_closed_gets_a_cycle_of_its_own():
-    """A phase the test round appends after the review passed is read by a
-    review of its own at the next tail, from round 1, before the test phase
+    """A phase the acceptance round appends after the review passed is read by
+    a review of its own at the next tail, from round 1, before Acceptance
     runs again; the review before it is context."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
@@ -8502,7 +8548,7 @@ def test_executor_question_bails_as_operator_question():
         assert "which auth scheme?" in bail["details"]
 
 
-# -- a red suite of the sweep, on its failing tests alone (AIWF-314) ----------
+# -- a red suite of the full test run, on its failing tests alone (AIWF-314) --
 #
 # A red sweep test row was re-run whole, 14 times and 121 minutes in PilotApp.
 # Where its run lists the tests that went red, those run alone, on the swept
@@ -8518,7 +8564,7 @@ def suite_steps(sweep, alone=(), base=(), again=(), component=PROJECT):
 
 def swept(tmp, suites, landed=True, components=None, loop=SelectingLoop,
           config=None, **kw):
-    """One gate sweep outside a run, over a slice whose one phase merged
+    """One full test run outside a run, over a slice whose one phase merged
     base123..abc123, or left no range on record: (the slice's folder, the
     loop, its sweep's record, what it announced)."""
     slice_dir, repo = make_slice(tmp, config=config)
@@ -8532,7 +8578,8 @@ def swept(tmp, suites, landed=True, components=None, loop=SelectingLoop,
 
 
 def sweep_block_of(r, sweep):
-    """The sweep as the review's and the test phase's dispatches carry it."""
+    """The full test run as the review's and Acceptance's dispatches carry
+    it."""
     return r._sweep_block(sweep, "GREEN-STANCE")
 
 
@@ -8593,8 +8640,8 @@ def test_a_red_suite_of_the_sweep_runs_its_failing_tests_alone():
                          if c[1][1] == "add"]
         assert root == r.repo_root and add[-2:] == (str(work), "base123")
         [reason] = r.fake_git.lock_reasons
-        assert reason.startswith("slice 074 sweep, its red measured on the "
-                                 "commit before the slice: ")
+        assert reason.startswith("slice 074 full test run, its red measured "
+                                 "on the commit before the slice: ")
         assert not work.exists() and not r.fake_git.worktrees
         assert (f"=== `{APP_TEST}` from {work}, on the commit before the slice "
                 f"base123, the tests in {listed} alone ===\n") \
@@ -9480,8 +9527,9 @@ def test_bail_outs_and_appended_phases_are_recorded_for_the_header():
         assert [b["reason"] for b in state["bailouts"]] == ["blocked"]
         assert state["bailouts"][0]["phase"] == "1"
         assert state["bailouts"][0]["question"] is False
-        # The count survives the resume that unlinks bailout.json, and a
-        # test round's appended phase is recorded as appended, not planned.
+        # The count survives the resume that unlinks bailout.json, and an
+        # acceptance round's appended phase is recorded as appended, not
+        # planned.
         script = [
             V["exec_done"], V["review_signoff"], V["doc_done"],
             ("test-agent", {"outcome": "findings", "summary": "one gap"},
@@ -9627,10 +9675,10 @@ def test_a_run_action_stop_is_a_notable_event_in_its_own_words():
 
 
 def test_a_resume_that_dispatches_nothing_reports_the_stop_at_completion():
-    """A test round whose verdict was written as the run died, with nothing
-    left to run behind it: the resume takes the verdict and completes without
-    a session. It enters the stop as it takes it, and where that entry could
-    not be written, once more when the run is over."""
+    """An acceptance round whose verdict was written as the run died, with
+    nothing left to run behind it: the resume takes the verdict and completes
+    without a session. It enters the stop as it takes it, and where that entry
+    could not be written, once more when the run is over."""
     refused = iter([close_out.ReportError("the store is locked")])
 
     def busy(*args, **kw):
@@ -10272,7 +10320,7 @@ def test_plan_load_re_reads_the_component_set():
 
 def test_a_phase_creates_the_component_the_next_phase_targets():
     """End to end: P1 declares it and registers it, P2 targets it, and the
-    loop-tail sweep sweeps it."""
+    full test run sweeps it."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp, phases=[
             ("1", "Stand up the second project", PROJECT, False,
@@ -10714,7 +10762,7 @@ def test_a_phase_on_a_sibling_repos_component_lands_in_that_repo():
         prompt = next(p for role, p in r.prompts if role == "code-writer")
         assert f"out in the sibling repo {sib}." in prompt
         assert f"--project argocd-hook` from {sib}" in prompt
-        # the loop-tail sweep covers the sibling's components too
+        # the full test run covers the sibling's components too
         assert (str(sib), "argocd-hook", "test") in r.sweep_calls
 
 
@@ -12317,7 +12365,7 @@ def test_generation_bar_carries_trivia_rider():
         assert GEN_BAR_OPENING in test_prompt
         assert "mechanical residue" in test_prompt
         # the rider promises no cover the loop does not have: nothing sweeps
-        # that commit, and a push of the test phase's own may carry it
+        # that commit, and a push of Acceptance's own may carry it
         assert ("The driver's full test run does not run again for that "
                 "commit, and a push your own procedure doc orders may carry "
                 "it") in test_prompt
@@ -12401,8 +12449,8 @@ def test_test_phase_findings_loop_with_rising_bar_then_third_generation_bails():
 
 
 def test_a_clean_round_beside_an_operators_phase_spends_no_generation():
-    """The bar counts what the test phase itself found. A phase the operator
-    added while the third round ran clean runs, and the test phase after it,
+    """The bar counts what Acceptance itself found. A phase the operator
+    added while the third round ran clean runs, and Acceptance after it,
     with both generations spent."""
     code = [V["exec_done"], V["review_signoff"], V["doc_done"]]
 
@@ -12467,8 +12515,8 @@ def test_test_phase_prompt_states_devlock_and_procedure_doc():
 # the tree could never pass. The driver sweeps lint+build+test per component
 # once the last phase has merged: a red is routed before the slice review
 # starts (red_run.py), never discovered at push time, and a run that holds
-# none stands for the rest of the slice and rides the review's and the test
-# phase's dispatches as deterministic fact.
+# none stands for the rest of the slice and rides the review's and Acceptance's
+# dispatches as deterministic fact.
 
 def test_gate_sweep_runs_at_loop_tail_and_is_commit_stamped():
     with tempfile.TemporaryDirectory() as tmp:
@@ -12510,9 +12558,9 @@ def test_gate_sweep_report_rides_the_review_and_test_dispatches():
 
 
 def test_a_green_full_run_stands_over_what_a_test_round_commits():
-    """The test round commits mechanical residue and appends a phase, whose
-    merge moves the head once more: neither has the suites run again, and the
-    next test round is told that the tree has moved since the run."""
+    """The acceptance round commits mechanical residue and appends a phase,
+    whose merge moves the head once more: neither has the suites run again, and
+    the next acceptance round is told that the tree has moved since the run."""
     def commits_and_appends(loop):
         loop.fake_git.head = "def456"
         append_phase("2", "The gap")(loop)
@@ -12661,7 +12709,7 @@ def test_a_phase_added_while_the_resweep_was_stopped_merges_before_it():
         assert state["generation"] == 0
 
 
-# -- a flake in the sweep: the test-fixer, then a card (AIWF-141) -------------
+# -- a flake in the full test run: the test-fixer, then a card (AIWF-141) -----
 #
 # PilotApp slice 027: the frontend sweep was red twice on a spec a phase had
 # already seen flake, found to be "a test race, not a product bug", and P9 was
@@ -12686,7 +12734,7 @@ def the_one_entry(slice_dir):
 
 def test_a_red_the_fixer_places_elsewhere_and_cannot_settle_is_a_card_request():
     """Before the slice, or nowhere: noted, its card asked for, no phase and
-    no second sweep, and the review and the test phase go on over it."""
+    no second full test run, and the review and Acceptance go on over it."""
     for placed, headline in (
             ("before_slice", "fail, and did before this slice"),
             ("unplaced", "fail, and nobody could tell since when")):
@@ -12718,7 +12766,7 @@ def test_a_red_the_fixer_places_elsewhere_and_cannot_settle_is_a_card_request():
             shown = flat(entries_in_full(slice_dir))
             assert "The test-fixer's round (r1) answered `issues`: the page " \
                 "refetches" in shown
-            # the row stays red, noted: the review and the test phase read
+            # the row stays red, noted: the review and Acceptance read
             # that, not a red that owes a phase
             for role in ("code-reviewer", "test-agent"):
                 prompt = next(p for rl, p in r.prompts if rl == role)
@@ -12965,7 +13013,7 @@ def test_a_sweep_recorded_before_rows_had_an_outcome_still_reads():
         assert f"{PROJECT} lint → GREEN — l.log" in block
 
 
-# -- a sweep test row keeps its suite's files; a red one re-runs (AIWF-94) -----
+# -- a test row of the full test run keeps its files; a red one re-runs (AIWF-94)
 #
 # The sweep kept kc's lines alone. A ModernAppTemplate repo's frontend suite
 # overwrote the backend's test_results.md at the repo root; a session's own
@@ -13020,7 +13068,7 @@ def suite_writes(rc_, files, mtime=None):
 
 
 def run_sweep(loop, repo, components=None, head="abc123def4567"):
-    """One gate sweep over `repo`, outside a run, with `components` as `kc
+    """One full test run over `repo`, outside a run, with `components` as `kc
     project list` gives them (the suite's one component at the repo root
     by default) and `head` as the commit it runs on: the sweep record and
     what it announced."""
@@ -13762,9 +13810,9 @@ def test_sweep_rows_recorded_before_reruns_still_read():
 
 
 def test_doc_gate_sweeps_lint_build_test_fail_fast():
-    """The doc gate carries the same three verbs, per component as the sweep
-    runs them (AIWF-313), and fail-fast: it exists to go green or hand one
-    red log to the fixer, not to report."""
+    """A gate after the full test run carries the same three verbs, per
+    component as that runs them (AIWF-313), and fail-fast: it exists to go
+    green or hand one red log to the fixer, not to report."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         loop = RunLoop(slice_dir, resume=False)
@@ -13842,7 +13890,8 @@ def greens_repo(tmp):
 
 
 def doc_gate_runs(loop):
-    """What the doc gate runs from here on, each command as a string."""
+    """What a gate after the full test run runs from here on, each command as
+    a string."""
     calls = []
     loop._doc_gate_exec = lambda argv, log_file: calls.append(
         " ".join(argv)) or 0
@@ -14007,8 +14056,8 @@ def edit(repo, rel, text):
 
 
 def tail_gate(r, ds, components=split_components, red=()):
-    """One run of the driver's doc gate: (green, the commands it ran as
-    `<component> <verb>`), the ones in `red` red."""
+    """One run of a gate after the full test run, the driver's own: (green, the
+    commands it ran as `<component> <verb>`), the ones in `red` red."""
     calls = []
 
     def fake_exec(argv, log_file):
@@ -14378,11 +14427,11 @@ def test_the_gate_of_another_repo_is_that_repos_own():
                 assert gate()[0] and ran == [], "green on this very tree"
 
 
-# -- a doc gate that runs a selection of the tests (AIWF-345) -------------------
+# -- a gate after the full test run that runs a selection (AIWF-345) ------------
 #
-# The doc gate is the primary repo's gate on what the run writes after its full
-# test run (`_run_doc_gate`), and its suites are its slowest part. A project that
-# turns `[doc_gate] selection` on has each `kc project test` the gate runs given
+# What the run writes after its full test run has a gate of its own
+# (`_run_doc_gate`), whose suites are its slowest part. A project that turns
+# `[doc_gate] selection` on has each `kc project test` such a gate runs given
 # the paths changed since that suite last went green whole, and its own test
 # command selects; the project's CI is the next full run. A red over a selection
 # is measured before its fix round, as a phase gate's is.
@@ -14394,14 +14443,14 @@ FRONT, BACK = (f"kc project test --project {c}" for c in ("frontend",
 
 
 class DocSelectingLoop(SelectingLoop, RealGitLoop):
-    """SelectingLoop over real git whose doc gate is the driver's own: its
-    `kc project test` is `suites`' (component, "gate"), as a phase gate's is,
-    and its lint and build are green but for the ones `reds` names, as
-    `<component> <verb>`. `doc_runs` is every command it ran, in order: (that
-    name, what the seam was given beside the command and its log). The
-    measurement runs in the repo itself (`tree`) and in a worktree (`base`,
-    `whole base`); `checkouts` is, for each run there, the tree of its HEAD
-    and what git finds changed in it."""
+    """SelectingLoop over real git whose gates after the full test run are the
+    driver's own: their `kc project test` is `suites`' (component, "gate"), as
+    a phase gate's is, and their lint and build are green but for the ones
+    `reds` names, as `<component> <verb>`. `doc_runs` is every command it ran,
+    in order: (that name, what the seam was given beside the command and its
+    log). The measurement runs in the repo itself (`tree`) and in a worktree
+    (`base`, `whole base`); `checkouts` is, for each run there, the tree of its
+    HEAD and what git finds changed in it."""
 
     _run_doc_gate = RunLoop._run_doc_gate
 
@@ -14436,7 +14485,7 @@ def selecting_tail(tmp, config=DOC_SELECTING_RC, **kw):
 
 
 def gate_record(r):
-    """The record of the doc gate's caller, in the loop's own state, so that
+    """The record of the gate's caller, in the loop's own state, so that
     every save writes it."""
     ds = r.state["wrap_up"] = {"gate_runs": 0}
     return ds
@@ -14448,8 +14497,8 @@ def in_the_split(r):
 
 
 def doc_gate(r, ds):
-    """One run of the doc gate, over what a red run before it went by too:
-    (green, the commands it ran)."""
+    """One run of a gate after the full test run, over what a red run before it
+    went by too: (green, the commands it ran)."""
     before = len(r.doc_runs)
     with in_the_split(r):
         green, _ = r._run_doc_gate(ds, **r._red_doc_selection(ds))
@@ -14457,9 +14506,9 @@ def doc_gate(r, ds):
 
 
 def doc_measured(r, ds):
-    """One run of the doc gate and, on a red, its measurement, an older one
-    entered in the report: (green, the measurement, None for a red that has
-    none)."""
+    """One run of a gate after the full test run and, on a red, its
+    measurement, an older one entered in the report: (green, the measurement,
+    None for a red that has none)."""
     with in_the_split(r):
         green, log_path = r._run_doc_gate(ds, **r._red_doc_selection(ds))
         m = None if green else r._measure_doc_red(ds, log_path)
@@ -14733,8 +14782,9 @@ def test_the_doc_gates_switch_is_its_own_and_the_phase_gates_apart():
                 path.write_text(text)
             assert RunLoop._gate_selects(Path(tmp)) is phase, text
             assert RunLoop._doc_gate_selects(Path(tmp)) is doc, text
-    # the phase gate and the sweep of a repo whose doc gate alone selects: a
-    # writer's named tests go nowhere, and a sweep's red is no selection's
+    # the phase gate and the full test run of a repo whose gates after that
+    # alone select: a writer's named tests go nowhere, and a red of the full
+    # test run is no selection's
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, r, code = selecting_run(
             tmp, [names_tests(T_SORT), *RED_TAIL], config=DOC_SELECTING_RC,
@@ -15385,8 +15435,8 @@ def test_a_doc_gates_red_a_ruling_accepts_is_not_measured():
 
 
 def test_the_wrap_up_is_told_that_no_full_run_follows_a_doc_gate_that_selects():
-    """In the primary repo alone, whose doc gate is what runs behind it; off,
-    its check is word for word what it was."""
+    """In the primary repo alone, whose gate on the wrap-up's branch is the one
+    that selects; off, its check is word for word what it was."""
     checks = ("the targeted tests of what you changed, in one process, then "
               "`kc project lint` and `kc project build` from {root}, each with "
               "`--project <component>` for the component you changed. "
@@ -15410,8 +15460,8 @@ def test_the_wrap_up_is_told_that_no_full_run_follows_a_doc_gate_that_selects():
 
 # -- the fetch: nobody reads a remote-tracking ref as old as the clone --------
 #
-# The driver branches off the LOCAL base and ff-merges back, so it never
-# fetches on its own account; a sibling clone keeps the `origin/<base>` it was
+# The driver branches off the LOCAL base and ff-merges back, which moves no
+# remote-tracking ref; a sibling clone keeps the `origin/<base>` it was
 # cloned with until something refreshes it. One executor read a ref a day
 # stale and raised a Blocker over a sibling commit that was on origin/main
 # all along.
@@ -15509,8 +15559,8 @@ def real_code_slice(tmp, push=False):
     `docs/runbook.md`, over real git: the specs and the code repo committed
     on main, the code repo with an origin and another clone of it (the
     third value). One session follows its slice review, the one that rules the
-    criteria — and, with `push`, the driver's own push before it, the project
-    running no test phase."""
+    criteria — and, with `push`, the driver's own push before it, the project's
+    `test_phase` off."""
     slice_dir, repo = make_slice(
         tmp, phases=[("1", "Runbook", PROJECT, False,
                       "Rewrite the restart section of `docs/runbook.md`.\n")],
@@ -15840,7 +15890,7 @@ def test_a_merge_git_cannot_redo_leaves_the_section_the_whole_range():
 # phases rebased for 29 and 18 minutes. Where the run pushes, a fresh
 # phase's diverged base is rebased onto origin (merged with it in a shared
 # repo) before the branch is cut; what git does not finish is aborted and the
-# base left, the test phase's rebase the backstop.
+# base left, Acceptance's rebase the backstop.
 
 TAKEN_WORDS = "At this phase's start origin/main held"
 
@@ -16012,7 +16062,7 @@ def test_origin_taken_over_the_slices_own_migrations_owes_the_migration_check():
 
 
 def test_a_fetch_that_fails_at_a_phase_start_is_logged_and_the_phase_goes_on():
-    """The network back by the test phase, whose own fetch still stops the
+    """The network back by Acceptance, whose own fetch still stops the
     run when it fails."""
     def network_back(loop):
         loop.fake_git.fails.discard(("fetch", "origin"))
@@ -16144,7 +16194,7 @@ def test_no_origin_moves_nothing_and_tells_no_writer():
         assert not any(AHEAD_WORDS in p for _, p in r.prompts)
 
 
-# -- origin taken before the test phase's lease (AIWF-319) --------------------
+# -- origin taken before the dev lease (AIWF-319) -----------------------------
 #
 # PilotApp slice 094 waited 69 minutes for the dev lease with another slice's
 # push already on origin, and then rebased and ran its whole gate under it.
@@ -16153,9 +16203,9 @@ def test_no_origin_moves_nothing_and_tells_no_writer():
 # again while it waits. Real git, with a real origin and a real flock.
 
 def leased_slice(tmp, config=None):
-    """`real_code_slice` for a project with a lease, a test phase and
+    """`real_code_slice` for a project with a lease, `test_phase` and
     `take_origin` on, or with `config`, and no doc phase: a run ends at its
-    test phase, which pushes."""
+    Acceptance, which pushes."""
     slice_dir, repo, other = real_code_slice(tmp, push=True)
     (repo / ".aiworkflowrc").write_text(
         rc(doc=False, devlock=True, take_origin=True) if config is None
@@ -16208,12 +16258,13 @@ class LeasedLoop(FetchingLoop):
 
 
 def pushes_main(loop):
-    """A test round's effect: what the slice committed reaches origin."""
+    """An acceptance round's effect: what the slice committed reaches
+    origin."""
     sh(loop.repo_root, "push", "-q", "origin", "main")
 
 
 def leased_script(*also, test=(pushes_main,)):
-    """One phase, its review and a clean test round; `also` runs in the
+    """One phase, its review and a clean acceptance round; `also` runs in the
     reviewer's session, after the full run it was handed."""
     def reviews(loop):
         for step in also:
@@ -16228,7 +16279,7 @@ def leased_script(*also, test=(pushes_main,)):
 
 
 def agent_prompt(r, nth=0):
-    """The nth test round's dispatch."""
+    """The nth acceptance round's dispatch."""
     return [p for role, p in r.prompts if role == "test-agent"][nth]
 
 
@@ -16385,7 +16436,7 @@ def test_a_conflict_before_the_test_phase_is_left_whole_and_the_agent_told_why()
 
 
 def origin_loop(slice_dir, repo, *more, loop=FetchingLoop):
-    """A loop at the test phase's door over the code repo, and the repos in
+    """A loop at Acceptance's door over the code repo, and the repos in
     `more`: their bases on record, nothing else run."""
     r = loop(slice_dir, [], repo_root=repo)
     r.project_dirs = {PROJECT: repo}
@@ -16617,10 +16668,10 @@ def test_a_halt_stops_the_run_before_an_origin_is_taken():
 
 def test_a_red_on_a_taken_origin_is_routed_before_the_lease_over_a_stop_too():
     """The sweep on the taken head goes red while another slice holds the
-    lease: nobody waits for it, and no test round is handed the red. The run
-    is killed as the test-fixer is to have it, and the resume gives it the red
-    of that record, with no second take; then the sweep on its commit, and the
-    lease."""
+    lease: nobody waits for it, and no acceptance round is handed the red. The
+    run is killed as the test-fixer is to have it, and the resume gives it the
+    red of that record, with no second take; then the sweep on its commit, and
+    the lease."""
     if shutil.which("git") is None:
         return
     with tempfile.TemporaryDirectory() as tmp, plain_git():
@@ -17046,8 +17097,8 @@ def test_the_agent_is_told_nothing_a_hand_has_changed_since():
 # -- the verdict check: every criterion has its verdict before the push -------
 #
 # Before the push check the driver reads verification.json for a verdict on
-# every criterion (`_assert_verdicts`), after the test round that goes on to
-# it. One nudge to that session, then the run stops `unverified`.
+# every criterion (`_assert_verdicts`), after the acceptance round that goes on
+# to it. One nudge to that session, then the run stops `unverified`.
 
 PASSED = {"verdict": "pass", "rationale": "Shown.",
           "evidence": ["src/app.py: `ok = True`"]}
@@ -17213,8 +17264,8 @@ FAILED = {"verdict": "fail", "rationale": "A first message sent again is\n"
 
 
 def failed_round(slice_dir, repo, *then, answer="clean", correct=None):
-    """A slice whose test round answers `answer` over V02 ruled `fail`; the
-    nudge does `correct(loop, verdict_path)`. Returns (the loop, the nudges
+    """A slice whose acceptance round answers `answer` over V02 ruled `fail`;
+    the nudge does `correct(loop, verdict_path)`. Returns (the loop, the nudges
     as (prompt, session, label, role, kw))."""
     write_criteria(slice_dir, PASSED, FAILED,
                    {"owed_after": "../HelmCharts", "verdict": "owed",
@@ -17377,10 +17428,10 @@ def test_the_test_phase_is_told_a_criterion_it_fails_becomes_a_phase():
 # -- the push check: every repo the slice touched is on its origin ------------
 #
 # Nothing in the driver pushes a code phase — `_run_phase` ff-merges locally
-# in whichever repo the phase targeted — so the push is the test phase's, per
+# in whichever repo the phase targeted — so the push is Acceptance's, per
 # its procedure doc. A reviewed-but-unpushed sibling commit never reaches the
 # deploy it was meant for (one run's dev roll crash-looped that way), so the
-# driver checks once the test phase is over.
+# driver checks once Acceptance is over.
 
 def sibling_phase_slice(tmp):
     """A slice whose one phase targets a sibling repo, so `state["bases"]`
@@ -18187,8 +18238,8 @@ LEDGER_SUMMARY = "1 file changed, 1 insertion(+), 1 deletion(-)"
 def doc_phase_resume(slice_dir, repo, phases):
     """A run resumed at the doc phase's writer with every phase merged and
     stamped — `phases` maps each id to what its record carries beyond that
-    (`landed`, the review-set snapshots). The wrap-up is behind it, and the
-    test phase ahead."""
+    (`landed`, the review-set snapshots). The wrap-up is behind it, and
+    Acceptance ahead."""
     record = {"status": "merged", "stage": None, "branch": None,
               "target": PROJECT, "executor_rounds": 1, "gate_fix_rounds": 0,
               "review_rounds": 1, "gate_runs": 1,
@@ -18431,12 +18482,12 @@ def own_commits(repo, *blocks):
 
 def test_only_the_commits_each_round_reported_are_credited_on_a_shared_base():
     """Slice 072's shape: another session commits on main while the full
-    run's test-fixer works, and again while the test round does. The fixer
-    reports its commit in the repo, the test round one there and one in the
-    spec repo, and those are all the closing sections hold, the fixer's in
-    the doc phase's first run and the test round's in the one that follows
-    its phase: what the other session put on main is in no section, and no
-    range over the base is read for it."""
+    run's test-fixer works, and again while the acceptance round does. The
+    fixer reports its commit in the repo, the acceptance round one there and
+    one in the spec repo, and those are all the closing sections hold, the
+    fixer's in the doc phase's first run and the acceptance round's in the one
+    that follows its phase: what the other session put on main is in no
+    section, and no range over the base is read for it."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         specs = str(run_loop.spec_root_for(slice_dir))
@@ -18552,7 +18603,7 @@ def test_a_rebase_and_its_fixes_the_test_round_reported_close_the_file():
 def test_the_slices_own_commits_are_one_section_closing_the_file():
     """After P1's landing and its ledger commit, one section closes the
     file: a block per reported commit in dispatch order, the full runs'
-    test-fixers and the test rounds as they came, and the dispatch row a
+    test-fixers and the acceptance rounds as they came, and the dispatch row a
     summary per commit. A round that left no commit adds nothing."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp, phases=[
@@ -18770,10 +18821,10 @@ def base_dispatch_slice(tmp):
 
 
 def test_a_base_dispatch_is_on_disk_before_its_session_with_no_commits():
-    """A test round's record is written before the session with no `commits`,
-    and takes the commits its verdict reported — again from its verdict file
-    once the push check's nudge is over, which the nudge told the session to
-    add its own commit to."""
+    """An acceptance round's record is written before the session with no
+    `commits`, and takes the commits its verdict reported — again from its
+    verdict file once the push check's nudge is over, which the nudge told the
+    session to add its own commit to."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo, sib, seen, moves = base_dispatch_slice(tmp)
         first = reported(repo, SHA_A)
@@ -18815,8 +18866,8 @@ def test_a_base_dispatch_is_on_disk_before_its_session_with_no_commits():
 
 def test_a_base_dispatch_takes_a_bails_commits_and_none_at_an_interrupt():
     """A bail is the round's end: the commits its verdict reported are on
-    record. An interrupt hands back no verdict, so a test round the driver
-    was stopped in before it heard a session keeps no `commits`, and the
+    record. An interrupt hands back no verdict, so an acceptance round the
+    driver was stopped in before it heard a session keeps no `commits`, and the
     resume's round is a record of its own."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo, sib, seen, moves = base_dispatch_slice(tmp)
@@ -18845,9 +18896,9 @@ def test_a_base_dispatch_takes_a_bails_commits_and_none_at_an_interrupt():
 
 
 def test_a_reattached_test_round_keeps_one_record_and_takes_its_commits():
-    """The interrupted test round's record was written before its session:
-    the reattach finds it by role and round, and it takes the commits the
-    verdict the reattached session wrote reports."""
+    """The interrupted acceptance round's record was written before its
+    session: the reattach finds it by role and round, and it takes the commits
+    the verdict the reattached session wrote reports."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(
             tmp, phases=[("1", "First", PROJECT, True)])
@@ -18874,9 +18925,9 @@ def test_a_reattached_test_round_keeps_one_record_and_takes_its_commits():
 
 # -- the run's own commits in the slice review's diff --------------------------
 #
-# No phase's range carries what a test round or a sweep's test-fixer commits on
-# a base branch, and the slice review read the phases' ranges alone. The
-# fixer's on a sweep's red comes before the first review and changes what a
+# No phase's range carries what an acceptance round or a sweep's test-fixer
+# commits on a base branch, and the slice review read the phases' ranges alone.
+# The fixer's on a sweep's red comes before the first review and changes what a
 # test asserts. A review's files now close as the doc phase's do, with those of
 # these commits no earlier review was handed.
 
@@ -18895,7 +18946,7 @@ def rounds_commit(loop, *shas):
 
 
 def agent_round(outcome, commits, *effect):
-    """A test round that reports `commits`."""
+    """An acceptance round that reports `commits`."""
     return ("test-agent", {"outcome": outcome, "summary": "one gap",
                            "commits": commits}, *effect)
 
@@ -18946,9 +18997,9 @@ def test_the_first_review_reads_what_the_sweeps_fixer_committed():
 
 def test_a_later_review_is_handed_only_the_commits_no_earlier_one_was():
     """A review of fix phases gets none of what the first one had, and one
-    of a phase the test round appended gets that round's commit alone. The
-    commits after the last review start no review: one line names them once
-    the test phase is over. The doc phase's runs are handed them likewise,
+    of a phase the acceptance round appended gets that round's commit alone.
+    The commits after the last review start no review: one line names them once
+    Acceptance is over. The doc phase's runs are handed them likewise,
     each round's once."""
     with tempfile.TemporaryDirectory() as tmp:
         repo = Path(tmp) / "repo"
@@ -19018,11 +19069,11 @@ def test_a_review_dispatched_again_is_handed_the_same_commits():
 
 
 def test_a_repo_with_the_rounds_commits_alone_gets_a_file_and_a_lost_one_a_row():
-    """A test round commits in the spec repo, which no phase targets: its file
-    holds the closing section alone, `slices/` held out. A commit the repo
-    lacks, a path that is no checkout and an entry that names no commit are a
-    row each, logged under the review; the two that name one are handed with
-    their row and not named to the next review."""
+    """An acceptance round commits in the spec repo, which no phase targets:
+    its file holds the closing section alone, `slices/` held out. A commit the
+    repo lacks, a path that is no checkout and an entry that names no commit
+    are a row each, logged under the review; the two that name one are handed
+    with their row and not named to the next review."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         specs, gone = (Path(tmp) / "specs").resolve(), Path(tmp) / "gone"
@@ -19066,9 +19117,9 @@ def test_a_repo_with_the_rounds_commits_alone_gets_a_file_and_a_lost_one_a_row()
 
 
 def test_a_landed_phases_never_print_paths_are_out_of_the_closing_section():
-    """P1's `Never print:` line, reviewed before the test round committed,
-    holds its paths out of that commit's block, and the second review's
-    dispatch names them; P2's own section is as it was."""
+    """P1's `Never print:` line, reviewed before the acceptance round
+    committed, holds its paths out of that commit's block, and the second
+    review's dispatch names them; P2's own section is as it was."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp, phases=[
             ("1", "Keys", PROJECT, False, "Never print: keys/x.pem\n")])
@@ -19094,9 +19145,9 @@ def test_a_landed_phases_never_print_paths_are_out_of_the_closing_section():
 
 
 def test_the_rounds_commits_reach_the_reviewer_redacted_or_not_at_all():
-    """A Secret's data in a test round's commit is stubbed over the commit and
-    its parent. One the redactor cannot redact stops the run before the
-    reviewer, the repo's file unwritten and nothing on record as handed."""
+    """A Secret's data in an acceptance round's commit is stubbed over the
+    commit and its parent. One the redactor cannot redact stops the run before
+    the reviewer, the repo's file unwritten and nothing on record as handed."""
     flow = ("apiVersion: v1\nkind: Secret\nmetadata:\n  name: ca-key\n"
             "data: {password: aHVudGVyMg==}\n")
     changed, old, new = secret_change("S3CRETKEYVALUE", "N3WKEYVALUE00")
@@ -19112,7 +19163,7 @@ def test_the_rounds_commits_reach_the_reviewer_redacted_or_not_at_all():
                             append_phase("2", "Second")),
                 V["exec_done"], V["review_signoff"], *TAIL], repo_root=repo)
             rounds_commit(r, SHA_A)
-            # P1 to its review and to the docs; P2 and the test round's
+            # P1 to its review and to the docs; P2 and the acceptance round's
             # commit to the review of theirs
             r.fake_git.diffs = [*[one_line_diff("a.py")] * 3, diff]
             r.fake_git.blobs = blobs
@@ -19185,7 +19236,7 @@ def test_a_review_leaves_a_commit_it_reads_elsewhere_to_that_section():
 
 def test_a_run_whose_rounds_made_no_such_commit_is_as_it_was():
     """A commit to the spec repo's `slices/` tree alone comes out empty, and
-    a test round that reported no list names none: no section,
+    an acceptance round that reported no list names none: no section,
     no sentence, no row, no key and no line."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
@@ -19214,7 +19265,7 @@ def test_a_run_whose_rounds_made_no_such_commit_is_as_it_was():
 
 
 def test_the_unread_commits_are_named_once_with_or_without_a_doc_phase():
-    """In one line, once the test phase is over, whatever stopped the run
+    """In one line, once Acceptance is over, whatever stopped the run
     before that."""
     for config, docs in ((rc(doc=False), []), (None, [V["doc_done"]])):
         with tempfile.TemporaryDirectory() as tmp:
@@ -19313,7 +19364,7 @@ def test_a_primary_left_dirty_at_the_docs_landing_stops_the_run():
 
 def test_a_resume_at_the_doc_landing_goes_on_from_where_it_stood():
     """A stop on either side of the merge: the branch is landed, or is gone
-    and was. No session writes the docs again, and the test phase follows."""
+    and was. No session writes the docs again, and Acceptance follows."""
     for standing in (True, False):
         with tempfile.TemporaryDirectory() as tmp:
             slice_dir, repo = make_slice(tmp)
@@ -19431,7 +19482,7 @@ def test_a_red_phase_is_in_the_docs_as_any_phase_is():
 def test_a_siblings_doc_commits_go_out_with_the_slices_own_push():
     """The doc branch exists in the primary repo only, so a doc edit in
     another repo of the slice is a commit on its base: the push check finds
-    it with the rest of the slice's work there, and with no test phase the
+    it with the rest of the slice's work there, and with `test_phase` off the
     driver's own push takes it."""
     for test in (True, False):
         with tempfile.TemporaryDirectory() as tmp:
@@ -19470,7 +19521,7 @@ def test_a_siblings_doc_commits_go_out_with_the_slices_own_push():
 #
 # One `dev:wrap-up` session between the slice review and the doc phase, on
 # branches of its own, landed in the bases or left out whole — and never
-# a reason to stop a run (run-loop.md § After the last phase). The session is
+# a reason to stop a run (run-loop.md § Wrap-up). The session is
 # faked at `run_kc_session` (ScriptedLoop.run); from the hand-back before it on,
 # the repos run on FakeGit's ref model, so what reached which branch can be
 # read off the refs.
@@ -19593,7 +19644,7 @@ def test_the_wrap_up_is_skipped_when_nothing_waits():
             assert ("[wrap-up] the close-out report holds no live entry — "
                     "skipped" in (slice_dir / "log.txt").read_text()) \
                 is not dispatched
-            # the run goes on: the docs, the test phase
+            # the run goes on: the docs, Acceptance
             assert r.doc_gate_calls == []
             assert main_of(r, repo) == ["d1", "m0"]
             assert state["doc_phase"]["stage"] == "done"
@@ -19605,7 +19656,7 @@ def test_the_wrap_up_is_skipped_when_nothing_waits():
 
 def test_the_wrap_up_answers_for_its_work_list_and_for_what_is_owed():
     """Entries the table closes but their author set as due before the push
-    or the test phase are its to settle too. The rest of the report it only
+    or Acceptance are its to settle too. The rest of the report it only
     reconciles."""
     closed = {"trigger": "fault", "impact": "none", "signal": "loud",
               "fix": "design", "area": "plain", "repo": "repo"}
@@ -21066,7 +21117,7 @@ def test_a_resume_past_the_wrap_up_never_dispatches_it():
 
 # -- the tail over real git -----------------------------------------------------
 #
-# What reaches which base from the wrap-up to the test phase, what each session
+# What reaches which base from the wrap-up to Acceptance, what each session
 # is handed of it, and what a stop leaves: the code repo and a sibling, each
 # with an origin.
 
@@ -21183,7 +21234,7 @@ def killed_between_merges(slice_dir, repo, sib):
 
 def test_the_docs_run_again_for_what_merges_after_them():
     """The first run is handed every phase and the wrap-up's commits; the one
-    behind a phase the test round appended, that phase alone, with the
+    behind a phase the acceptance round appended, that phase alone, with the
     commits of the run before it as context. The docs land locally each time,
     and the test agent finds the whole slice unpushed. No review reads the
     wrap-up's commits, and no line says that one owed it."""
@@ -21461,11 +21512,11 @@ def test_a_phase_with_commits_in_its_ledger_alone_has_the_docs_run_again():
 
 
 def documented(tmp, leaves, before=None, shared=False):
-    """The world with nothing for the wrap-up, no test phase and no push, and
-    a doc-writer that ends by doing `leaves` to the sibling; `before` is done
-    to it as the review ends. Returns (slice, code repo, sibling, `go`), where
-    `go` runs it, or resumes it over `script`, and returns the loop, its exit
-    code and the nudges it sent, each of which only does `hears`."""
+    """The world with nothing for the wrap-up, `test_phase` off and no push,
+    and a doc-writer that ends by doing `leaves` to the sibling; `before` is
+    done to it as the review ends. Returns (slice, code repo, sibling, `go`),
+    where `go` runs it, or resumes it over `script`, and returns the loop, its
+    exit code and the nudges it sent, each of which only does `hears`."""
     slice_dir, repo, sib, _ = tail_world(tmp, config=rc(test=False,
                                                         push=False))
     close_out.strike_entry(slice_dir, "B1", "fixed", by="the test")
@@ -22749,7 +22800,7 @@ def test_an_entry_entered_while_a_left_out_wrap_up_worked_stays_once():
 
 
 def test_a_left_out_wrap_ups_event_names_what_the_run_stops_on():
-    """An entry owed before the push, or before the test phase, that the
+    """An entry owed before the push, or before Acceptance, that the
     wrap-up was to settle: the run stops on it, so the event does not say that
     nothing comes of the leave-out in this run. It is the record's all the
     same."""
@@ -22902,7 +22953,7 @@ def test_a_project_that_runs_neither_phase_still_pushes_what_it_committed():
 
 
 def test_the_drivers_own_push_honours_a_plan_hold():
-    """With no test phase the driver is the pusher, so the plan's holds bind
+    """With `test_phase` off the driver is the pusher, so the plan's holds bind
     it exactly as they bind the test agent — reported, never pushed."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp, config=rc(test=False, doc=False))
@@ -22999,7 +23050,7 @@ def test_a_repo_with_no_aiworkflowrc_cannot_be_driven():
 # A phase that switches `[push] enabled = true` on — every project's first
 # deploy slice does — got no push check: `cfg` is read once, at the run's start
 # (AIWF-80). The driver reads `push.enabled` again at each push point — the
-# push check, and its own push without a test phase — and nothing else in the
+# push check, and its own push with `test_phase` off — and nothing else in the
 # config.
 
 def rewrites_rc(config):
@@ -23058,7 +23109,7 @@ def test_a_phase_that_switches_push_off_gets_no_push_check():
 def test_a_config_broken_mid_run_bails_at_the_push_check_and_resumes():
     """Not the exit 2 a config broken before the run gives: the run's own
     work broke it, so fixing the file and resuming is the way out. Broken by
-    the review, after the split step read it, Delivery is the next to read it;
+    the review, after Refactoring read it, Delivery is the next to read it;
     broken by the test agent, the push check behind that session."""
     broken = rewrites_rc(rc() + "[push]\nenable = false\n")
     for script, stage in (
@@ -23119,7 +23170,7 @@ def watch_push_holder(loop, holder):
 def test_devlock_held_for_the_test_phase_only():
     """What is written before the push, the wrap-up's fixes and the docs, is
     written with the lease free, and nothing of the driver's goes out before
-    the test phase or after it."""
+    Acceptance or after it."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp, config=rc(devlock=True))
         scripts_dir = slice_dir.parent.parent / "scripts"
@@ -24173,7 +24224,7 @@ def test_a_stopped_test_round_is_finished_before_a_phase_beside_it():
 
 def test_a_stopped_test_round_that_ends_clean_is_the_runs_last():
     """Nothing came beside it: no second round, and no step before it again.
-    With the test phase switched off over the stop, the push the round's
+    With `test_phase` switched off over the stop, the push the round's
     session was to make is the driver's, and a round rules on that."""
     for on in (True, False):
         with tempfile.TemporaryDirectory() as tmp:
@@ -24557,8 +24608,8 @@ def test_a_bail_leaves_run_phase_at_its_stage_and_resume_reenters_it():
 
 
 def test_a_bail_in_the_test_stage_resumes_into_the_test_phase():
-    """The same re-entry one stage later: a test-phase bail resumes into the
-    test phase, on the full test run and the docs it has."""
+    """The same re-entry one stage later: a bail in Acceptance resumes into
+    Acceptance, on the full test run and the docs it has."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         script = [
@@ -25844,8 +25895,8 @@ def test_a_test_agents_action_bails_run_action_and_its_resume_reruns_it():
         assert state["run_phase"] == "acceptance"
         assert state["why_next"] == {"acceptance": run_loop.ACTION_WHY}
 
-        # The paste-back is in plan.md's rulings; the resume re-runs the
-        # test phase, its round opening on the action it follows.
+        # The paste-back is in plan.md's rulings; the resume re-runs
+        # Acceptance, its round opening on the action it follows.
         r2 = ScriptedLoop(slice_dir, [V["test_clean"]], resume=True,
                           repo_root=repo)
         assert run_to_exit(r2) == 0
@@ -26782,7 +26833,7 @@ def test_prd_is_authorized_only_by_a_prd_ruling():
                 "plan.md's `## Driver rulings` authorize: running their promotion "
                 "pipeline is part of this test phase:") in flat
         assert "  - app — roll prd once dev verifies\n- The slice" in prompt
-        # the resume dispatches the test phase again; the entry stays one
+        # the resume dispatches Acceptance again; the entry stays one
         r2 = ScriptedLoop(slice_dir, [V["test_clean"]], resume=True,
                           repo_root=repo)
         assert run_to_exit(r2) == 0
@@ -27405,7 +27456,7 @@ def test_a_resume_runs_the_tool_check_too():
 
 def test_a_resume_checks_the_repos_the_run_already_touched():
     """No pending phase targets the repo any more, but the run's `bases`
-    hold it — the loop-tail sweep would run its gates."""
+    hold it — the full test run would run its gates."""
     with tempfile.TemporaryDirectory() as tmp:
         sib = deploy_repo(tmp)
         slice_dir, repo = make_slice(tmp)
@@ -27782,7 +27833,7 @@ def test_a_resume_runs_the_service_check_too():
 
 def test_a_sibling_the_run_already_touched_is_not_read_at_start():
     """No pending phase targets the repo any more, but the run's `bases`
-    hold it — the loop-tail sweep would run its suites, and its services
+    hold it — the full test run would run its suites, and its services
     are asked nowhere but a gate fix round's hint."""
     with tempfile.TemporaryDirectory() as tmp:
         sib = inventory_repo(tmp)
@@ -28669,8 +28720,8 @@ def test_a_sweep_red_with_no_kill_since_it_began_still_reruns():
 
 
 def lost_on_test(argv, log_file):
-    """A doc-gate run whose `kc project test` loses the modern-app tool
-    container; lint and build green."""
+    """A gate run after the full test run whose `kc project test` loses the
+    modern-app tool container; lint and build green."""
     if argv[2] != "test":
         return 0
     log_file.write("> vitest run\n" + LOST_LINE)
@@ -28734,9 +28785,9 @@ def test_a_doc_gate_red_whose_container_was_killed_bails_for_the_operator():
 
 
 class RealDocGateLoop(ScriptedLoop):
-    """ScriptedLoop running the driver's own doc gate, its kc runs scripted
-    by `doc_exec(argv, log_file) → rc` (all green when None); each command
-    run is in `doc_exec_calls`."""
+    """ScriptedLoop running the driver's own gates after the full test run,
+    their kc runs scripted by `doc_exec(argv, log_file) → rc` (all green when
+    None); each command run is in `doc_exec_calls`."""
 
     _run_doc_gate = RunLoop._run_doc_gate
 
@@ -30128,7 +30179,7 @@ def test_a_why_is_one_line_cut_at_pilots_limit_before_it_is_kept():
 
 def test_the_full_run_delivery_and_acceptance_open_repeat_rounds_with_why():
     """The full run's round past the first opens at its sweep, with the red
-    phase it follows; the test phase's at its next round, with the test
+    phase it follows; Acceptance's at its next round, with the test
     agent's line, else the loop's words naming what it appended. The run that
     stands opens no round for those findings, and no line waits for one."""
     for given in (True, False):
@@ -30501,7 +30552,7 @@ def conversations_on_disk(slice_dir):
 def test_each_rounds_session_is_on_its_step_while_the_round_runs():
     """AIWF-184/188: a round's session is on its step from the moment the
     loop notes it, on disk for the next `wait` — the writer's, the gate's
-    test-fixer's in the code step, the reviewer's, the test phase's and the
+    test-fixer's in the code step, the reviewer's, Acceptance's and the
     doc phase's."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
@@ -31429,7 +31480,7 @@ def test_the_weekly_limit_halts_the_run_and_the_resume_takes_the_round_up():
 
 
 def test_the_weekly_limit_counts_no_round_of_any_role():
-    """The review, the test phase and the doc-writer, each met by the limit
+    """The review, Acceptance and the doc-writer, each met by the limit
     once."""
     script = [("code-writer", DONE), ("code-reviewer", SIGNOFF),
               ("doc-writer", DONE), ("test-agent", CLEAN)]
@@ -32218,7 +32269,7 @@ def test_the_spec_repo_s_diverged_base_is_left_for_the_run_to_push():
 #
 # Every role the run dispatches is asked for a debrief at its hand-back, in
 # the operator's words, and the driver keeps each dispatch's as an entry of
-# its own in debrief.json, in the order dispatched, beside a gate sweep's
+# its own in debrief.json, in the order dispatched, beside a full test run's
 # result (debrief.py).
 
 DEBRIEF_ASK = ("Before you hand back, add a debrief: a few lines, in your own "
@@ -34881,7 +34932,7 @@ def test_a_reader_that_raises_leaves_no_count_and_every_outcome_recorded():
 
 
 
-# -- the split step: what the run grew, split before the loop tail ------------
+# -- Refactoring: what the run grew, split before the full test run ------------
 #
 # Once the plan's last phase has merged, the refactor check counts the files
 # the stage repo's `[refactor]` table holds; each Target holding one gets a
@@ -35004,8 +35055,8 @@ def test_the_files_over_the_limit_get_a_split_phase_per_target():
         assert flat(writers[2]).startswith(
             "Execute phase P3 of slice 074_test_slice: implement exactly "
             "that phase. Its Target is frontend;")
-        # before the loop tail: every split phase ran before the sweep, and
-        # the one review read them all
+        # every split phase ran before the full test run, and the one review
+        # read them all
         assert [role for role, *_ in r.spawned] == [
             "code-writer"] * 4 + ["code-reviewer", "doc-writer",
                                   "test-agent"]
@@ -35256,7 +35307,7 @@ def test_the_code_writer_is_told_the_line_limit_read_at_its_dispatch():
         assert len(check.calls) == 1
 
 
-# A plan with no phases — the one /dev:refactor writes — is the split step's
+# A plan with no phases — the one /dev:refactor writes — is Refactoring's
 # to plan: preflight lets it start where the check finds something, and the
 # run reaches the step at once.
 
@@ -35286,9 +35337,9 @@ def refused_at_preflight(slice_dir, repo):
 
 def test_a_plan_with_no_phases_starts_at_the_split_step():
     """Preflight counts and, finding a file over the limit, lets the run
-    start, recording nothing; the split step counts for itself and appends
+    start, recording nothing; Refactoring counts for itself and appends
     its phase, which runs like any phase and merges, the count after it finds
-    nothing left, and the run goes on to its loop tail."""
+    nothing left, and the run goes on to its full test run."""
     big = over("src/big.py")
     check = counting([big], [big], [])
     with tempfile.TemporaryDirectory() as tmp, \
@@ -35388,7 +35439,7 @@ def dry_run_no_phases(tmp, check, components=None):
 
 def test_a_dry_run_of_a_plan_with_no_phases_lists_the_split_phases():
     """What `/dev:run-slice` reads the repos a run pushes from: a phase per
-    Target the split step will append, by the check's title, each with the
+    Target Refactoring will append, by the check's title, each with the
     Target line a pending phase gets — and nothing written."""
     found = [over("README.md"), over("frontend/App.tsx", 1210),
              over("design/database.md", 2400, repo="spec")]

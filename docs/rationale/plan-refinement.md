@@ -18,9 +18,11 @@ are [`plan-loop.md`](../../plugins/dev/docs/plan-loop.md); how a slice reaches p
 
 ## Planning at 0.9.13
 
+The present tense of this section is 0.9.13's, and so are the sections of the skill it names.
+
 `/dev:plan-slice` is the **refinement session** — in the skill's words, "the dev team going through
 the idea with the PO" ([`skills/plan-slice/SKILL.md`](../../plugins/dev/skills/plan-slice/SKILL.md)
-§ Your role). The session is "a coordinator and the PO's advocate, not the technical architect": it
+§ Your role, then). The session is "a coordinator and the PO's advocate, not the technical architect": it
 captures every explicit request in the operator's words, rules every scope boundary in or out before
 the loop launches, and surfaces feasibility concerns now. It reads exactly one input, the slice
 folder's `slice.md`, and everything it settles has to land in one output, because "nobody downstream
@@ -62,7 +64,8 @@ Two earlier decisions shaped what the interview has to settle:
   34 % of the slice "before any code existed on a slice whose slice.md said 'you are not
   designing anything'" (v0.4.3). A well-run interview is what makes `pre-settled` true: slice 190's task-shape line reads
   "pre-settled — the refinement rulings above fix the mechanism for each of the four requirements"
-  (`slices/completed/190_fleet_state_under_faults/plan.md` § Task shape).
+  (`slices/completed/190_fleet_state_under_faults/plan.md` § Task shape). The declaration went in
+  0.10.138 ([`improvements.md`](improvements.md) § 3).
 - **Upfront difficulty grading stays rejected (catalogue A4, a decision record).** The first
   research briefing opened with "Planner always deep-dives … An earlier attempt to grade tasks by
   complexity upfront and route them to different models/effort levels produced poor results"

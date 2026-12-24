@@ -1570,7 +1570,7 @@ def test_no_hold_and_nothing_owed_leaves_the_report_alone():
 
 
 def test_a_struck_entry_with_the_seeded_headline_is_not_entered_again():
-    """Striking is how the operator or the completion consult settled it —
+    """Striking is how the operator or the wrap-up settled it —
     a replan must not bring it back."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir = make_slice(tmp)

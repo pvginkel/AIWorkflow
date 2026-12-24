@@ -22,8 +22,9 @@ v0.4.0 after four pilot slices ran it end to end.
 
 **Every agent may edit the plan; only the driver stamps `✅ DONE`.** Executors append
 done-records and edit later phases their work changes, and append a phase for a flaky older test
-their gate met that their own phase cannot fix; the test agent appends phases; the
-operator edits at will. The stamp is mechanical, after the gate passed and the merge landed.
+their gate met that their own phase cannot fix; Acceptance's session appends phases, and so does
+the driver, by its rules; the operator edits at will. The stamp is mechanical, after the gate passed
+and the merge landed.
 *Origin:* the shared, writable plan is what lets work grow without an orchestrator; the
 driver-only stamp is what keeps a self-declared "done" from ever counting. Both are design
 decisions of v0.4.0, not incident responses (**ruled**).
@@ -38,14 +39,18 @@ to about 13 % (`workflow-improvements/PLAN.md`, slice 072).
 *Stated in:* the repo's `CLAUDE.md` § Architecture; `workflow-improvements/PLAN.md` is where the
 sentence was coined.
 
-**Scripts drive, agents judge.** Gates, git, caps, stamping, parsing, rendering are Python;
-judgment is a dispatched agent with a bounded job and a verdict file.
-*Origin:* two applications made the rule. The runner started running the test gate itself
+**Scripts drive, agents judge.** Gates, git, caps, stamping, parsing, rendering, the push and the
+wait for its build are Python; judgment is a dispatched agent with a bounded job and a verdict file.
+What a command and its exit code decide is the driver's, and a session is dispatched only for a
+judgment.
+*Origin:* three applications made the rule. The runner started running the test gate itself
 (2026-07-16 entry, [`CHANGELOG-workflow.md`](../../CHANGELOG-workflow.md)): "detecting green is
 deterministic — no session is spawned to learn the gate's color", so the `code-tester` agent went
 and a `test-fixer` spawns only on red. Then the close-out report became tool-written (v0.6.0)
 after hand-typed entries drifted from the template and, on slice 154, 10 of the 16 Bugs sat
-struck but full-bodied ahead of the six the operator had to decide on (**measured**).
+struck but full-bodied ahead of the six the operator had to decide on (**measured**). Then the tail
+redesign took from sessions what an exit code decides there: a consult after every full run, and a
+test agent that sat out the build ([`improvements.md`](improvements.md) § 9).
 *Stated in:* `CLAUDE.md` § Architecture; `run-loop.md`; `close-out.md`.
 
 **The loops bail, they don't chat.** Exit 3 is an error, exit 4 a question only the operator can
@@ -58,28 +63,33 @@ watches. The run-slice skill's "escalate, don't absorb" is the operator-side hal
 
 ## Review
 
-**One review, of the finished slice.** No phase is reviewed on its own. Each is gated and
-merged, and once the loop-tail sweep is green one code review reads the whole slice against the
-plan, `verification.json` and the repos' conventions. Its funded findings come back as fix phases
-the driver appends, and the next round reads those. A phase is the unit the driver gates, merges
-and would roll back, and the plan-writer sizes it.
+**One review, of the finished slice, on a green suite.** No phase is reviewed on its own. Each is
+gated and merged, and once the full test run holds no red one code review reads the whole slice
+against the plan, `verification.json` and the repos' conventions. Its funded findings come back as
+fix phases the driver appends, and the next round reads those, on their own gates. A phase is the
+unit the driver gates, merges and would roll back, and the plan-writer sizes it.
 *Origin:* Anthropic's harness article (December 2026): "With Claude Opus 4.6, the evaluator
 moved from intermediate stages to a single work completion check of the final application." Our
 phases are its sprints. Round-1 blocking had fallen to 11 % on Opus 5.5, from 18 % on 5.1, and
 19 of 20 coverage-gap fix rounds changed tests only. Against it stood the reviewer's catches of
 contract, manual and deploy defects, and the 5.1-era finding that a large diff is reviewed worse
 (`docs/research/unhobbling-read-2026-12-11.md` § H4, § H6). Built in v0.10.145 with no switch,
-and the plan-writer's sizing in v0.10.144 (**ruled**; the first slices after it are the read).
-*Stated in:* [`run-loop.md`](../../plugins/dev/docs/run-loop.md) § After the last phase,
+and the plan-writer's sizing in v0.10.144 (**ruled**). PilotApp's first 13 slices on it had 18
+blocking findings, none refuted, 10 of them a defect a user or the operator would meet
+(PilotAppSpecs `research/post-coding-tail/findings.md` § 4; **measured**). The green start is the
+tail redesign's: "We need to be able to hand the slice reviewer a green suite before it starts"
+(**ruled**, `docs/research/tail-redesign-plan-2026-12-23.md` § 9, R4 and R5). Until then the
+completion consult's `complete` could have it run over a red.
+*Stated in:* [`run-loop.md`](../../plugins/dev/docs/run-loop.md) § Slice review,
 `agents/code-reviewer.md`, `agents/plan-writer.md`.
 
-**Fix rounds resolve blocking findings only; an advisory finding is reported once and never
-relitigated.** Delta reviews verify the blocking fixes and stop re-deriving the world.
+**Fixes resolve blocking findings only; an advisory finding is reported once and never
+relitigated.** A later round reads the fix phases alone and does not re-derive the slice.
 *Origin:* Ansible slice 013 (3 h wall for a small slice) spent the second rounds of two of
 its three phases on comment wording: the reviewer's advisory prose findings were pulled into the
 fix round, the comment fixes became the delta review's subject and bred new comment findings
 (v0.4.2; **measured**).
-*Stated in:* `run-loop.md` § After the last phase; `agents/code-reviewer.md` rule 4.
+*Stated in:* `run-loop.md` § Slice review; `agents/code-reviewer.md` rule 4.
 
 **A `blocking` tag needs an anchor; no anchor is advisory by construction.** Five anchors —
 failing test, repro trace, analyzer output, requirement-to-code contradiction, coverage gap
@@ -90,31 +100,35 @@ figure; see [`literature.md`](literature.md)). The finding rate per anchor is te
 `state.json` since v0.4.3 (**measured**).
 *Stated in:* `agents/code-reviewer.md` rule 6.
 
-**Fix rounds are failure-first.** A finding with an executable anchor is witnessed — the failing
+**Fixes are failure-first.** A finding with an executable anchor is witnessed — the failing
 test written, the repro run — before any code changes; one that cannot be made to fail is
 refuted, recorded, and never raised again.
 *Origin:* the self-correction literature (Huang et al.: models cannot reliably judge unverifiable
 claims) translated into a protocol — v0.4.3's C2. Slice 190's P1 shows it working: the fix round
 wrote two tests that each fail under their own mutation, and the round-2 review "re-derived, not
-taken on the executor's word" ([`overview.md`](overview.md)).
-*Stated in:* `run-loop.md` § After the last phase.
+taken on the executor's word" ([`overview.md`](overview.md)). The phase the driver appends for a red
+of the full test run is held to the same.
+*Stated in:* `run-loop.md` § Slice review and § A red full test run.
 
 **Describe the problem, never the fix.** A review finding states what is wrong, the failure it
 produces and the evidence; a finding that carries its own fix is invalid output. The one place a
-reviewer's fix idea may go is the close-out report's Suggestions section.
+reviewer's fix idea may go is an entry of the close-out report, whose labels ask what is decided
+about the fix.
 *Origin:* the #175 redesign's agent trims — "Reviewers describe, never fix"
 (`workflow-improvements/PLAN.md`, workstream G; **ruled**) — on the reasoning that the fix design
 belongs to the executor who has the code open, and a prescribed fix invites a round about the
 prescription.
 *Stated in:* `agents/code-reviewer.md` rule 2, `agents/plan-reviewer.md`.
 
-**Comments state verifiable invariants; a prose finding must show the text is wrong.** Predictions
-and strength-graded claims ("will/may/should …") are deleted, not hedged; wording drift that
-preserves meaning is not a finding.
+**Comments match the surrounding code; a prose finding must show the text is wrong.** The measure
+of a comment is the file's own density, naming and idiom, and none narrates change history; wording
+drift that preserves meaning is not a finding.
 *Origin:* research run 1's problem B — reviewers weakening "will" to "may" at a cost and to no
 functional effect (`docs/research/research.md`); comment and prose findings were about 49 % of all
 findings in the grounding sample (`docs/research/interventions.md`; **measured**). Shipped as
-v0.4.5's pair B1 + B4.
+v0.4.5's pair B1 + B4, where B1 had comments state verifiable invariants, with predictions and
+strength-graded claims ("will/may/should …") deleted, not hedged. 0.10.138 put the surrounding code
+in B1's place (`docs/research/unhobbling-read-2026-12-11.md` § R1).
 *Stated in:* `agents/code-writer.md` rule 6; `agents/code-reviewer.md` rule 4.
 
 **From round 2 a rule funds the next round, and round 3 is the last.** Round 1's fix is
@@ -133,15 +147,16 @@ reviews, 0 of 16 in IntercomServer's. So that rule funded round 1 alone. Slice 0
 then shipped a defect its own fix phase had introduced, a Major/blocking finding with a failing
 test. 0.10.152 dropped the severity
 (`docs/research/epic16-first-slices-read-2026-12-12.md`; **measured**).
-*Stated in:* `run-loop.md` § After the last phase.
+*Stated in:* `run-loop.md` § Slice review.
 
-**The generation bar.** The test phase's first follow-up generation appends only work the
-plan owes and no phase delivered; the second, blocking work only; a third pending generation
+**The generation bar.** The first follow-up generation of Acceptance's findings appends only work
+the plan owes and no phase delivered; the second, blocking work only; a third pending generation
 bails to the operator. A touch-up the slice ships without is a close-out entry — one operator
-word — not a phase.
+word — not a phase. A phase the driver appends by a rule of its own spends no generation.
 *Origin:* named in v0.4.0, for the completion consult too until the tail redesign retired it;
-re-priced in v0.5.1 after slice 146's consult appended a phase for a test nit, with the consult it forced, reasoning "cheaper to fix than to card" against a
-card cost that no longer existed (**measured**).
+re-priced in v0.5.1 after slice 146's consult appended a phase for a test nit, with the consult it
+forced, reasoning "cheaper to fix than to card" against a card cost that no longer existed
+(**measured**).
 *Stated in:* `run-loop.md` § The generation bar.
 
 ## Reporting
@@ -162,23 +177,21 @@ the body leads with the symptom and states a cause only where it was shown.
 *Stated in:* `skills/writing/SKILL.md` § What an ask rests on, and `close-out.md` § Writing an
 entry for the `Provenance:` line.
 
-**Reading the report is never a license to act on it.** Phase agents append only; reconciling is
-the wrap-up's; the operator
-answers the document in Pilot, and the run's continuation carries the answers out.
+**Reading the report is never a license to act on it.** A phase's agents write in the report and do
+none of the work an entry describes; reconciling it is the wrap-up's; the operator answers the
+document in Pilot, and the run's continuation carries the answers out.
 *Origin:* the scope-bleed argument — a writer "fixing while here" what an earlier phase reported
 turns the report into a second work queue (**ruled**, `close-out.md` § Who writes what).
 *Stated in:* `close-out.md`.
 
 ## Git and gates
 
-**The per-phase gate runs each gated project's tests and its lint; lint, build and test run per
-component at loop tail; a branch whose gates are red is not pushed.** The full run is made before
-the slice review and routed until it holds no red; then it stands, and rides the review's and the
-test phase's dispatches as deterministic fact. **What a command and its exit code decide is the
-driver's, and a session is dispatched only for a judgment**: a red's road is a table
-(`red_run.py`), with the test-fixer's measurement as its one judgment. Before, any commit had the
-suites run whole again, some five times a slice, and a consult ruled on each red (**measured**,
-PilotApp's 78 slices; `docs/research/tail-redesign-plan-2026-12-23.md`).
+**The per-phase gate runs each gated project's tests and its lint; lint, build and test run whole,
+per component, once the last phase has merged; a branch whose gates are red is not pushed.** That
+full test run is made before the slice review and routed until it holds no red. Then it stands, and
+rides the review's and Acceptance's dispatches as deterministic fact: what is written after it passes
+a gate over what changed. A red's road is a table (`red_run.py`), with the test-fixer's measurement
+as its one judgment.
 *Origin:* slice 152 reached the completion consult with a known-red manual build "owed to the doc
 phase"; the consult answered `complete`, the test phase pushed, and CI failed a build the tree
 could never pass (comment above `_sweep_targets` in `run_loop.py`; **measured**). The
@@ -186,26 +199,53 @@ per-phase gate stayed test-only by operator ruling from v0.7.5 — a per-phase l
 phase to save the one that fixes it — until 0.9.145. PilotApp slices 008 and 020 showed the
 price of that: a frontend's type check and eslint were not in the gate while the plans said
 "tsc is green at this phase's gate", so reviewers ran lint by hand or static errors waited for
-the sweep (**measured**). Since 0.9.145 the gate lints what it tests.
-*Stated in:* `run-loop.md` § The per-phase round and § After the last phase.
+the sweep (**measured**). Since 0.9.145 the gate lints what it tests. The one full run that stands
+is the tail redesign's: before it any commit had the suites run whole again, some five times a slice,
+and a consult ruled on each red (**measured**, PilotApp's 78 slices;
+[`improvements.md`](improvements.md) § 9).
+*Stated in:* `run-loop.md` § The per-phase round, § Full test run, § A red full test run and § The
+gates after the full test run.
 
-**The driver checks pushes, it does not push, when a test phase exists; a plan can hold a repo's
-push.** `## Push holds` in `plan.md` is one of the two `##` sections the run loop reads.
-*Origin:* slice 135 held `../HelmCharts` by ruling (a push there deploys dev and prd together);
+**What writes comes first; then the slice goes out once.** The full test run, the review, the
+wrap-up and the docs are over before anything is pushed. The build that push starts is the second
+full run of the suites, and what it deploys is what Acceptance rules on.
+*Origin:* the wrap-up and the docs used to follow the test phase, so product code or tests changed
+after its clean verdict in 21 of PilotApp's 25 recent slices, and went out in a second push whose
+build and rollout nothing read (PilotAppSpecs `research/post-coding-tail/findings.md` § 1;
+**measured**). The operator ruled one push, behind the wrap-up and the docs (**ruled**,
+`docs/research/tail-redesign-plan-2026-12-23.md` § 9, R1 and R6). What it gives up: the docs are
+written before the slice is proven on the deployed stage.
+*Stated in:* `run-loop.md` § After the last phase.
+
+**The driver delivers; a plan can hold a repo's push.** The driver pushes each repo in the plan's
+order and follows its build and rollout to the end, with no session waiting. Where the project names
+no command that follows a build, where the plan says so, or where origin cannot be taken in,
+Acceptance's session pushes and the driver checks that it did. What a push must not carry stops it:
+an entry of the close-out report that is owed before the push, and a hit of the project's own check.
+Each is the operator's to clear, since the driver takes no commit out of merged history. `plan.md`'s
+`## Push holds` is a section the driver parses, as `## Push order` and `## Driver rulings` are.
+*Origin:* until the tail redesign the driver checked pushes and made none in a project with a test
+phase, since a multi-repo slice may need an order only the agent running the verification knew. That
+order is the plan's now, and of the test phase's 45 minutes 34 were a session waiting for the build
+(**measured**, at the median). "If you can move waits to the driver, then by all means" (**ruled**,
+the plan's § 9, R7; R9 for the check). The hold is older:
+slice 135 held `../HelmCharts` by ruling (a push there deploys dev and prd together);
 the test agent honoured it, was nudged twice, the driver bailed `unpushed`, and the run session
 pushed 38 seconds later — `IaC/HelmCharts` #5668 deployed both stages and `kubecoder@prd`
 crash-looped (v0.8.0; **measured**).
-*Stated in:* `run-loop.md`, `plan-template.md`, `skills/run-slice/SKILL.md` § The continuation.
+*Stated in:* `run-loop.md` § Delivery, `project-contract.md` § Delivery, `plan-template.md`,
+`skills/run-slice/SKILL.md` § The continuation.
 
 **A ruling that bends a driver rule needs a machine-readable half.** The driver doesn't read
-prose, so a ruling it must obey — waive a target's gate, accept a red row, authorize prd — is a
-`## Driver rulings` bullet beside the words in Requirements / rulings. The gate waiver is keyed
-per target, not per phase, so one bullet reaches the phase gate and the sweep alike.
+prose, so a ruling it must obey — waive a target's gate, accept a red row, go on past a review,
+authorize prd — is a `## Driver rulings` bullet beside the words in Requirements / rulings. The gate
+waiver is keyed per target, not per phase, so one bullet reaches the phase gate, the full test run
+and every gate after it alike.
 *Origin:* Ansible slice 030 ruled "the Jenkins build is the gate" for a sibling that its
 environment couldn't test. Jenkins went green, but the driver's gate spent three fix rounds and
 bailed `blocked`, and the test phase's red-row rule deadlocked against the same ruling (v0.9.50,
 AIWF-23; **measured**).
-*Stated in:* `run-loop.md` § After the last phase, `plan-template.md`.
+*Stated in:* `run-loop.md` § Driver rulings, `plan-template.md`.
 
 **One driver per slice; a phase branch is reconciled against its record.** A `flock` on the slice
 folder; every commit the record vouches for must still be on the branch, or the base decides, or
@@ -215,13 +255,17 @@ of that work — two drivers were running the slice at once in two environments 
 repo but not the code checkout (v0.9.1; **measured**).
 *Stated in:* `runner-state.md`.
 
-**Never call a commit missing from a tree you have not fetched; the driver fetches refs only.**
-Preflight pulls once before a run; nothing in a run moves a local branch but the driver's own
-merges.
+**Never call a commit missing from a tree you have not fetched.** Preflight pulls once before a
+run, and in it the driver fetches the repo a phase targets before it dispatches the writer. Any other
+repo an agent reads holds refs as old as its clone. Origin's commits come into a base at the
+driver's own points: a fresh phase's start, and, as `[devlock] take_origin` has it, before the full
+test run and before a push.
 *Origin:* one run's executor called a sibling-repo commit that had been on `origin/main` for a
-day "absent from origin" and raised a Blocker over it (`run-loop.md` § Fetch; the executor's rule
-9 quotes the same case). Preflight owning the pull is v0.9.13.
-*Stated in:* `run-loop.md`, `agents/code-writer.md` rule 9,
+day "absent from origin" and raised a Blocker over it (`run-loop.md` § The per-phase round, *Fetch*).
+Preflight owning the pull is v0.9.13. Taking origin before the push is v0.10.167: PilotApp slice 094
+waited 69 minutes for the dev lease with another slice's push already on origin, and its own
+41-minute gate would have fitted inside that wait (AIWF-319; **measured**).
+*Stated in:* `run-loop.md` § The per-phase round and § Delivery, `agents/code-writer.md` rule 9,
 [`preflight.md`](../../plugins/dev/docs/preflight.md).
 
 **Never work around an environmental problem — report `blocked`.** A missing tool, a dead
@@ -251,7 +295,7 @@ the doc-phase rework: every survey report landed 18–49 turns after dispatch, p
 first edit, at 15–21 % of the session (`docs/research/doc-phase-plan.md` § 1; **measured**).
 *Stated in:* [`agent-dispatch.md`](../../plugins/dev/docs/agent-dispatch.md) § Nested delegation.
 
-**No per-task model routing: Opus at `xhigh` everywhere, three roles pinned to Sonnet.**
+**No per-task model routing: Opus at `xhigh` everywhere, two roles pinned to Sonnet.**
 *Origin:* two measured failures. The graded writer lane of v0.3.0, retired with the task folders in
 v0.4.0, "bought nothing on an inflated base, and 'mechanical' routing produced Opus redos whenever
 mechanical turned out to mean judgment" (`agent-dispatch.md`). The plugin's own trial — stepping the code-writer's first round
@@ -301,7 +345,7 @@ preflight.
 constant of the template era became either a `kc` call or a line in the project's own contract.
 Onboarding a second project (Ansible) then showed the test, doc and devlock phases had to be
 switches, not KubeCoder-shaped defaults (v0.9.0).
-*Stated in:* `CLAUDE.md` § Portability;
+*Stated in:* `CLAUDE.md` § Architecture;
 [`project-contract.md`](../../plugins/dev/docs/project-contract.md).
 
 **No item is ever closed by machine judgment alone; the operator's words are recorded verbatim.**

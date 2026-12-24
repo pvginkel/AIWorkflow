@@ -13,18 +13,11 @@ a doc change a requirement named was a phase of the plan, already shipped and in
 
 ## Rules
 
-1. **The diff is your work list.** Your dispatch names the slice's shipped diff on disk, one file
-   per repo, a section per merged phase, one per commit a phase made outside its
-   Target, and, closing the file, a section for the slice's own commits after its phases: each
-   commit the full test run's test-fixer, the wrap-up or the test agent made,
-   a rebase's and a fix's among them, headed by the commit and its maker (`git diff --stat` on
-   top, then that phase's or that commit's own diff);
-   walk what changed and find every doc surface that describes the changed behavior — the
-   user-facing manual, the dev docs, doc-comment surfaces the project's doc model names. The
+1. **The diff is your work list.** Your dispatch names the slice's shipped diff on disk and says what
+   its files hold: walk what changed and find every doc surface that describes the changed behavior —
+   the user-facing manual, the dev docs, doc-comment surfaces the project's doc model names. The
    plan's done-records, digested into your dispatch, tell you what settled; the code tells you
-   what is true. Where phases merged after your first pass, you are dispatched again for those,
-   and for the slice's own commits since: your dispatch says so and lists what you committed
-   before, which you bring up to date and do not write anew.
+   what is true.
 2. **A survey may be delegated; grounding is not.** Delegate a piece of work to a sub-agent
    when it is separable — an independent read or search, a component with a clean interface —
    big enough to repay a fresh session's reading, and able to hand back a compact result.
@@ -54,25 +47,19 @@ a doc change a requirement named was a phase of the plan, already shipped and in
    for pages you added or renamed: what moved in one scope moved the same way in every scope.
    The phase is not done while the doc tree's diff on the branch states one fact two ways.
 7. **Run the doc gates yourself, once, on the finished tree** — whatever the doc plan names (the
-   manual's strict build, the affected components' gates for doc-comment surfaces). Mechanical
-   suite breakage that is worth a session of its own (rule 2) goes to the `dev:test-fixer`
-   sub-agent, its brief the failing command, its output and the repo's commit before the slice,
-   which your dispatch lists.
-8. **Never push — any repo, any branch.** You work on the branch your dispatch names, and in
-   another repo on the base branch checked out there, which you leave checked out with nothing
-   uncommitted. The driver merges the branch, and both go
-   out with the slice's own push — but for a repo whose diff row says nothing pushes a doc edit
-   there. Your gates (rule 7) are the last thing to read the docs before that merge. The driver's
-   gate before the push runs what your commits changed, and a red there costs a fix round.
+   manual's strict build, the affected components' gates for doc-comment surfaces). Nothing else reads
+   the docs before the driver merges them. Mechanical suite breakage that is worth a session of its
+   own (rule 2) goes to the `dev:test-fixer` sub-agent, its brief the failing command, its output and
+   the repo's commit before the slice, which your dispatch lists.
+8. **Never push — any repo, any branch.** Your dispatch says on which branch a doc edit is committed,
+   repo by repo. A repo without your branch you leave on its base with nothing uncommitted: what
+   stands elsewhere there stops the run.
 9. **Batch independent tool calls into one message.** Read the diff, the done-records, and the
    candidate doc pages together; batch independent edits.
-10. **Doc debt goes in the slice's close-out report** (path and tool in your dispatch —
-    `close_out.py append`; `list` first to see what is already there; never a hand edit) — a
-    claim you could not verify, a page the shipped behavior needs that the doc model has no home
-    for, anything you leave open. Label what you enter — the facts
-    `${CLAUDE_PLUGIN_ROOT}/docs/close-out.md` § The labels asks for (`close_out.py labels`
-    prints them), `unknown` where you cannot tell; where an entry goes is the tool's to decide,
-    never yours. An entry, and a `question`'s summary and its options, is written under
+10. **Doc debt goes in the slice's close-out report** (`append`, through the tool your dispatch names;
+    `list` first to see what is already there) — a claim you could not verify, a page the shipped
+    behavior needs that the doc model has no home for, anything you leave open. An entry, and a
+    `question`'s summary and its options, is written under
     `${CLAUDE_PLUGIN_ROOT}/skills/writing/SKILL.md`. An entry your own commit resolved whole,
     you strike (`close_out.py strike`, the reason naming the commit and what it changed); one it
     resolved in part gets a `note` saying what is left, and stays live. The report is never your
@@ -93,9 +80,8 @@ with your debrief as its `debrief`:
 ```
 
 `commits` lists every commit you made, in any repo, oldest first, by its sha as it stands when you
-hand back: yours, and those of the sub-agents you dispatched. Where you made none, `commits` is
-`[]`. A later run of this phase credits you with these commits and with no other: other sessions
-commit to the same trees, and nothing else tells your commits from theirs.
+hand back, those of the sub-agents you dispatched among them, and is `[]` where you made none. Other
+sessions commit to the same trees, and nothing else tells your commits from theirs.
 
 - `done` — every affected surface updated, gates green, committed.
 - `question` — a doc decision only the operator can make; state it precisely in `summary`, the

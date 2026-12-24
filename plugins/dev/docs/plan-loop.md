@@ -259,17 +259,18 @@ heading levels, the `Target:` line, done-record shape, the `verification.json` s
   operator ruling included, in the operator's words; this section is authoritative on intent, keeps the operator's words verbatim (what else of the header the writer corrects is
   [plan-writer.md](../agents/plan-writer.md)'s), and is where `/dev:run-slice` records mid-run
   operator answers.
-- **Ordering constraints**; **push holds**, the repos this slice must not push, and **driver
-  rulings**, both absent from almost every plan; **without a criterion**, a requirement a record
-  other than a ruling lets go without one; and **not-in-scope**. Which `##` sections the run loop
-  reads is [plan-template.md](plan-template.md)'s.
+- **Ordering constraints**; **push holds**, the repos this slice must not push, **push order**, the
+  order its repos go out in or that a session delivers it, and **driver rulings**, all three only where
+  the slice needs them; **without a criterion**, a requirement a record other than a ruling lets go
+  without one; and **not-in-scope**. Which `##` sections the run loop reads is
+  [plan-template.md](plan-template.md)'s.
 - **Phases** — `### P<id> — <title>` sections (format details:
   [plan-template.md](plan-template.md)), each opening with its `Target:` line, **self-sufficient by
   reference**: outcome, the few constraints the executor can't figure out, pointers to attachments.
   A phase is what the driver gates and merges together, roughly PR-sized, and its size is the
   writer's call; a section outgrowing ~a page overflows into an attachment. No testing phase and no auto-doc phase — the loop
   owns those — and **no auto-doc content anywhere in the plan**: the doc phase derives its updates
-  from the shipped diff and the requirements/rulings; the rulings are the only steering it gets. A
+  from the slice's diff and the requirements/rulings; the rulings are the only steering it gets. A
   doc *task* a requirement names is a phase like any other (the doc phase carries no slice task).
 - **Done-records** are appended under each phase's own heading (never a new `###`) in
   [plan-template.md](plan-template.md)'s two-part shape: the `**Done (P<id>).**` paragraph and its
@@ -283,8 +284,8 @@ names, pseudo-code, or a specced implementation. Read on demand, never inlined.
 **`verification.json`** — outcome-level acceptance criteria, complete against slice.md's numbered
 requirements 1:1 in the operator's wording, with evidence citations where a criterion rests on a
 code fact. Coverage-preservation criteria allowed; doc-truth universals banned.
-Checked off in the run loop's test phase; a criterion marked `owed_after` an action the run cannot take, a held push above all,
-is settled after the run ([plan-template.md](plan-template.md)).
+Checked off in the run loop's Acceptance; a criterion marked `owed_after` an action the run cannot take,
+a held push above all, is settled after the run ([plan-template.md](plan-template.md)).
 
 ## The reviewer's charter
 

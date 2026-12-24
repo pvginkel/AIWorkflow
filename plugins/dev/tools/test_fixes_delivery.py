@@ -561,7 +561,7 @@ def test_a_first_table_that_origin_brings_is_the_passs_too():
 # -- origin moved --------------------------------------------------------------
 
 def test_an_origin_that_moved_is_taken_in_and_the_fixes_gated_again_on_it():
-    """In a project that has the driver take no origin too: its test phase's
+    """In a project that has the driver take no origin too: its acceptance
     session does that, and the pass has none."""
     for config, gates in ((conf(), 1), (conf(), 2), (
             conf(take=False, lease=False, table=False), 2)):

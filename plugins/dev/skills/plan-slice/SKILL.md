@@ -82,7 +82,9 @@ once the loop holds the slice, its last lines the `next:` wait and its `timeout:
 same command; the loop takes it up where it paused and always dispatches the writer's fix pass after
 a review. Refused (exit 2) because another plan loop holds `plan.lock`, the loop is live: wait on
 it, `plan_loop.py wait <slice>`. Refused because the slice's run loop holds `run.lock`, re-planning
-would rewrite the queue it executes: that is an `action` document as in the start's step 2.
+would rewrite the queue it executes: that is an `action` document as in the start's step 2. Any other
+launch that starts no loop, whatever its exit, wrote no `plan_bailout.json`: its reason is what it
+printed, and [an error](#an-error) says what to do with it.
 
 **The close-out report is the loop's.** The loop creates the slice's `close-out.json` and commits
 it before its first dispatch, and at exit 0 it seeds the report's actions from the plan

@@ -7,8 +7,7 @@ ${CLAUDE_PLUGIN_ROOT}/docs/run-loop.md — the canonical contract). The plan
 with a `Target:` line naming a `kc project list` component, a sibling repo, or
 a GitHub repo the driver clones into the scratch root (`github:<owner>/<repo>`).
 Document order is authoritative; ids are labels. Per unfinished phase, in
-order: fetch the target repo (nothing else in a run refreshes a
-remote-tracking ref, so an unfetched clone dates an agent's read of
+order: fetch the target repo (an unfetched clone dates an agent's read of
 `origin/<base>` to the day it was cloned) and fast-forward a base with no
 commits of its own → branch → executor session (fresh code-writer) →
 deterministic gate (a red is measured — its failing tests alone where the
@@ -21,9 +20,9 @@ After the plan's last phase the driver splits what the run grew, once: the
 refactor check (refactor_check.py) counts the files the stage repo's
 `[refactor]` table holds, each Target holding one gets a split phase run like
 any phase, and a file the count after them still finds is a decision in the
-close-out report. Then it makes the full test run, the loop-tail gate sweep —
-`kc project lint` + `build` + `test`, per component, across every touched repo
-with a kc manifest — under one principle: a branch whose gates are red is not
+close-out report. Then it makes the full test run — `kc project lint` +
+`build` + `test`, per component, across every touched repo with a kc
+manifest — under one principle: a branch whose gates are red is not
 pushed. A red in it is routed by the driver's own rules (red_run.py): a suite's
 goes to the test-fixer, whose measurement says whose it is; what is the
 slice's own, a red lint or build, and a red in a shared repo becomes a red
@@ -48,21 +47,21 @@ and landed in the bases or left out whole, never a reason to stop the run; and
 the doc phase ("read the slice-doc-plan doc and execute", diff-based, single
 writer, merged locally), again for every phase that merges after it.
 Then Delivery, the driver's own (delivery.py): the hold on what the report
-still owes before the push or the test phase, neither fixed nor cleared, which
+still owes before the push or Acceptance, neither fixed nor cleared, which
 stops the run for the operator (owed.py); the gate over what was written since
 the full test run; the project's checks; origin taken in and the devlock; then
 one repo at a time pushed, and its build and rollout followed to their end by
 the project's own command, a red build routed as a red full test run is.
-Then the test phase ("read the slice-testing-strategy doc and execute" on what
+Then Acceptance ("read the slice-testing-strategy doc and execute" on what
 was delivered, under the devlock, which is let go while a phase it appended is
-written; in a project that runs none, the criteria ruled from the code and the
-suites, since nothing else rules them;
+written; in a project with `test_phase` off, the criteria ruled from the code
+and the suites, since nothing else rules them;
 a clean pass is checked for a verdict on every acceptance criterion, then
 for none of them ruled `fail`, each one nudge then a bail; and where the
 project names no command that follows a build, that session makes the pushes,
 and one that left any repo the slice touched behind its origin is nudged,
 capped, then bails).
-Phases appended by the test phase re-enter the loop
+Phases appended by Acceptance re-enter the loop
 through a generation bar: the first generation appends only work the plan owes
 and no phase delivered, the second blocking work only, a third pending
 generation bails to the operator.
@@ -495,9 +494,9 @@ SETUP_TIMEOUT = 900
 # heard it (#957).
 SESSION_ID_POLL = 5
 
-# The loop-tail sweep and the doc gate run all three verbs; the per-phase
-# gate runs test and lint (AIWF-105), and build breakage there surfaces at
-# loop tail, where fixing it costs one phase instead of a per-phase tax.
+# The full test run and the gates after it run all three verbs; the per-phase
+# gate runs test and lint (AIWF-105), and build breakage there surfaces at the
+# full test run, where fixing it costs one phase instead of a per-phase tax.
 SWEEP_VERBS = ("lint", "build", "test")
 
 # What a sweep `test` row keeps of its run beside kc's lines (AIWF-94). A
@@ -541,8 +540,8 @@ NOTHING_RAN_HINT = ("Exit 3 is kc's \"nothing ran\" — not red, nothing to "
 
 # What `_gate_hint` adds for a repo whose phase gates run a selection of its
 # tests (AIWF-318): the writer's `tests` are part of what the gate runs, and a
-# test the gate leaves out goes red first at the sweep, after every phase has
-# merged. No closing period, as NOTHING_RAN_HINT.
+# test the gate leaves out goes red first at the full test run, after every
+# phase has merged. No closing period, as NOTHING_RAN_HINT.
 SELECTION_HINT = ("The gate's test commands run a selection, not the whole "
                   "suites: what the project selects from the paths your phase "
                   "changed, and the tests your verdict names in `tests`. Name "
@@ -589,7 +588,7 @@ REPO_LINT_ARGV = ["kc", "project", "lint"]
 GATE_FIX_CAP = 3
 
 # The contract with a project's own test command that has a red phase gate,
-# and a red suite of the loop-tail sweep, measured on its failing tests alone
+# and a red suite of the full test run, measured on its failing tests alone
 # (AIWF-314): two variables the driver sets on `kc project test`, which hands
 # them to the project's statement. FAILED_TESTS_ENV names the file a run that
 # completes writes every test that went red in it to, one name per line, a
@@ -602,16 +601,17 @@ FAILED_TESTS_ENV = "DEV_FAILED_TESTS"
 RERUN_TESTS_ENV = "DEV_RERUN_TESTS"
 
 # The contract with a project whose phase gates run a selection of its tests,
-# the full suites once a slice at the loop-tail sweep (`.aiworkflowrc`'s
+# the full suites once a slice at the full test run (`.aiworkflowrc`'s
 # `[phase_gate] selection`, AIWF-318): two more variables, on a phase gate's
 # `kc project test` alone. CHANGED_FILES_ENV names a file of the paths the phase
 # changed, relative to the repo's root, one per line, those it deleted among
 # them, or the slice's where the phase merged origin's commits (AIWF-358);
 # NAMED_TESTS_ENV one of the tests its code-writers named, one per line,
 # empty where they named none. What runs for them is the project's own: the
-# driver reads neither a path nor a name. Never beside RERUN_TESTS_ENV. The doc
-# gate sets the same two where `[doc_gate] selection` is on (AIWF-345): the
-# paths changed since the suite's last full green, and no named test.
+# driver reads neither a path nor a name. Never beside RERUN_TESTS_ENV. The
+# gates after the full test run set the same two where `[doc_gate] selection`
+# is on (AIWF-345): the paths changed since the suite's last full green, and no
+# named test.
 CHANGED_FILES_ENV = "DEV_CHANGED_FILES"
 NAMED_TESTS_ENV = "DEV_NAMED_TESTS"
 
@@ -640,7 +640,7 @@ LOST_WAIT_CAP = 2   # mid-wait recoveries per round: the doc-writer yields twice
 # like a `critical` at any round, goes to the operator. A further round is
 # the operator's to fund, one at a time.
 REVIEW_ROUND_CAP = 3
-# Append-phase generations (the test phase's): the first
+# Append-phase generations (Acceptance's): the first
 # absorbs in-scope touch-ups, the second appends blocking work only, a third
 # pending generation bails to the operator.
 GENERATION_CAP = 2
@@ -847,7 +847,7 @@ def spawn_flags(role: str | None, log=None) -> list[str]:
 DEVLOCK_POLL = 15
 DEVLOCK_MAX_WAIT = 4 * 3600
 # How long the wait polls between two calls of the work its caller gives it
-# (`DevLock.acquire`): the test phase's, a look at each origin (AIWF-319).
+# (`DevLock.acquire`): Delivery's, a look at each origin (AIWF-319).
 DEVLOCK_WORK_EVERY = 5 * 60
 
 # The account's session-limit window: a session killed by it surfaces the
@@ -1485,9 +1485,9 @@ VERIFICATION_ITEM_KEYS = frozenset({
 # The verdicts a criterion takes, in the order the check's log counts them.
 # `pass` and `fail` each rest on a rationale and evidence; `owed` is a
 # criterion marked `owed_after` whose half the run can prove was proven,
-# its rationale saying what, and the action it waits on settles it later. A
-# test round before the slice's last push rules one `owed` to that push too
-# (`verdict_gaps`, `to_come`).
+# its rationale saying what, and the action it waits on settles it later. An
+# acceptance round before the slice's last push rules one `owed` to that push
+# too (`verdict_gaps`, `to_come`).
 CRITERION_VERDICTS = ("pass", "fail", "owed")
 
 
@@ -1502,8 +1502,9 @@ def verdict_gaps(path: Path, to_come: bool = False) -> list[str]:
     """Each criterion in the verification.json at `path` without a verdict
     the driver accepts, as `<id>: <what is wrong>`; empty where every one
     has it. A file that does not parse, or holds no `items` list, is one
-    gap of its own. `to_come` says that a push of the slice's and a test round
-    after it are still to come: until then `owed` needs no `owed_after`."""
+    gap of its own. `to_come` says that a push of the slice's and an acceptance
+    round after it are still to come: until then `owed` needs no
+    `owed_after`."""
     data = _read_json(path)
     items = data.get("items") if isinstance(data, dict) else None
     if not isinstance(items, list):
@@ -2660,15 +2661,15 @@ def parse_push_holds(text: str) -> tuple[list[tuple[str, str]], list[str]]:
 class Ruling:
     """One `## Driver rulings` bullet: the operator overriding a fixed rule
     of the loop for one target, or for one slice review. `gate` waives the phase
-    gate and the sweep's `test` row (`substitute` names what proves it
-    instead, None for none); `accept` lets a red sweep/doc-gate row through
-    for one verb; `prd` authorizes the test phase to run the promotion
-    pipeline for the target (a push needs no ruling, production included).
-    `proceed` names a slice review, not a target (`review`): where that
-    review would ask the operator (`review_call`), the slice goes on with
-    its findings recorded instead. `rewrite` names one too, with those of its
-    `findings` that were taken out of the commits that had them
-    (history_rewrite.py): they get no fix phase."""
+    gate and the full test run's `test` row (`substitute` names what proves it
+    instead, None for none); `accept` lets a red row of the full test run, or
+    of a gate after it, through for one verb; `prd` authorizes Acceptance to
+    run the promotion pipeline for the target (a push needs no ruling,
+    production included). `proceed` names a slice review, not a target
+    (`review`): where that review would ask the operator (`review_call`), the
+    slice goes on with its findings recorded instead. `rewrite` names one too,
+    with those of its `findings` that were taken out of the commits that had
+    them (history_rewrite.py): they get no fix phase."""
 
     def __init__(self, kind: str, target: str, why: str,
                  verb: str | None = None, substitute: str | None = None,
@@ -3091,8 +3092,8 @@ def load_project_dirs(cwd: Path) -> dict[str, Path]:
     return {e["name"]: Path(e["cwd"]) for e in entries}
 
 
-# A gate command's outcome, as the phase gate, the sweep and the doc gate
-# record it — and as a sweep row renders it.
+# A gate command's outcome, as the phase gate, the full test run and the gates
+# after it record it — and as a sweep row renders it.
 GATE_OUTCOME_LABELS = {"green": "GREEN", "red": "RED",
                        "nothing_ran": "nothing ran",
                        # a sweep `test` row a gate ruling covers: not run
@@ -3872,7 +3873,7 @@ def rerun_sentence(cmd: str, rerun: dict, regate: str | None,
     return said
 
 
-# The same for a red suite of the loop-tail sweep, whose failing tests ran
+# The same for a red suite of the full test run, whose failing tests ran
 # alone on the swept tree and on the commit before the slice
 # (`RunLoop._place_sweep_red`), which the words around name.
 SWEEP_PLACED_PHRASES = {
@@ -4034,7 +4035,8 @@ def measurement_text(red: list[str], regate: dict, base: dict,
 
 
 # Where the runs of a failing test alone, on the tree and on the tree its suite
-# last went green whole on, place a doc gate's red (`_measure_doc_red`), as
+# last went green whole on, place the red of a gate after the full test run
+# (`_measure_doc_red`), as
 # RERUN_PLACED_PHRASES places a phase gate's.
 DOC_PLACED_PHRASES = {
     "phase": ("{tests} red on the tree and green there: the red of the "
@@ -4047,11 +4049,11 @@ DOC_PLACED_PHRASES = {
 
 
 def doc_measurement_text(m: dict, selection: dict) -> str:
-    """A red doc gate's measurement `m` (`_measure_doc_red`) as its fix
-    round reads it: the red command's failing tests by where
-    each belongs, or its two runs over the gate's `selection` where they could
-    not be measured alone, then how to run either again, and where the output
-    is."""
+    """The measurement `m` (`_measure_doc_red`) of a red gate after the full
+    test run as its fix round reads it: the red command's failing tests by
+    where each belongs, or its two runs over the gate's `selection` where they
+    could not be measured alone, then how to run either again, and where the
+    output is."""
     cmd, tests, logs = m["red"], m["tests"], m["logs"]
     there = (f"on {m['base_sha'][:12]}, the tree of its last full green "
              f"({m['since']})")
@@ -4450,7 +4452,7 @@ def run_kc_session(
 # The devlock — the cooperative occupancy lease over the single dev instance,
 # a flock on the inode `devlock.lease` names (the spec repo is the shared
 # mount every contending code repo can see, and devlock.sh flocks the same
-# file). The driver holds it for the push and the test phase — taken before the
+# file). The driver holds it for the push and Acceptance — taken before the
 # first push, released once the phase is clean and the push check has passed,
 # or where the run goes back to write; what is written before
 # it, the wrap-up's fixes and the docs among them, is written without it.
@@ -5085,7 +5087,7 @@ def append_phase_sections(text: str, sections: list[str]) -> str:
     return head + "\n".join(sections) + ("\n" + tail if tail else "")
 
 
-# -- the split step: what the run grew, split before the loop tail ------------
+# -- Refactoring: what the run grew, split before the full test run -----------
 
 def finding_record(finding: refactor_check.Finding) -> dict:
     """A refactor-check finding as state.json's `refactor` keeps it: the
@@ -5369,6 +5371,11 @@ def delta_verify(prev: int, funded: Sequence[str],
             "in the close-out report." + raised_line(raised))
 
 
+# ---------------------------------------------------------------------------
+# The step lists Pilot shows — the close-out continuation's, which are none of
+# the run's own, and the marks both lists carry (pilot_progress.py).
+# ---------------------------------------------------------------------------
+
 # The close-out continuation's steps on its own work item's tile (D2):
 # state.json's CLOSE_OUT_STEPS, never the run's `progress` — the close-out's
 # own step, which the continuation's session publishes (`progress
@@ -5399,17 +5406,19 @@ PROGRESS_START = "start"
 # which the driver roots its git operations and picks the gate.
 # ---------------------------------------------------------------------------
 
-# What a run on another tree measures a red for, where that is no phase but
-# Delivery's gate (`_base_run`'s `phase_id`): on the tree of the suite's last
-# full green, and in a shared repo on the commit without what is uncommitted
-# there.
+# What a run on another tree measures a red for, where that is no phase but a
+# gate after the full test run (`_base_run`'s `phase_id`): Delivery's on the
+# tree of the suite's last full green, and in a shared repo on the commit
+# without what is uncommitted there; the fixes pass's on the commit the fixes
+# stand on.
 DOC_GATE, ON_COMMIT, WITHOUT = "doc-gate", "on-commit", "without"
 GATE_BASES = (DOC_GATE, ON_COMMIT, WITHOUT)
 
 
 class DocSelecting(NamedTuple):
-    """One run of a doc gate whose tests select (`[doc_gate] selection`,
-    AIWF-345), as its commands share it (`_doc_gate_cmd`)."""
+    """One run of a gate after the full test run whose tests select
+    (`[doc_gate] selection`, AIWF-345), as its commands share it
+    (`_doc_gate_cmd`)."""
     # the selection's greens of this gate's earlier runs, by command
     # (`_note_selected`)
     greens: dict
@@ -5762,7 +5771,7 @@ def tools_waived(root: Path,
     and for build covering each component kc lists, a repo-level ruling
     counting for every component. Then nothing the run must pass needs the
     repo's tools. The repo is the unit, not the component: the scan reads a
-    manifest file, not a component's statements, and the loop-tail sweep
+    manifest file, not a component's statements, and the full test run
     runs every component of a repo the run touched anyway. A repo kc cannot
     list is held to its tools."""
     if RunLoop._covering(rulings, root, None) is None:
@@ -6075,7 +6084,7 @@ QUESTION_WHY = "Follows the operator's answer to the question the run stopped on
 ACTION_WHY = "Follows what was pasted back on the action the run stopped on"
 
 # The track a stop with no phase leaves its why for, by the stage it stopped
-# in: the slice review, the full test run or the test phase.
+# in: the slice review, the full test run or Acceptance.
 BAIL_TRACKS = {"review": "review", "sweep": "check",
                "acceptance": "acceptance"}
 
@@ -6269,9 +6278,8 @@ def services_check(roots: Sequence[Path],
 # modern-app tool container had died at its 8Gi limit, the test's output
 # ending on cexec's lost-connection line. kc keeps no termination for a tool
 # container, so that line is its one sign (`lost_tool`), and
-# `killed_containers` reads both. The loop-tail sweep's row names the kill and
-# skips its re-run; the doc gate and the wrap-up gate bail as the phase gate
-# does.
+# `killed_containers` reads both. The full test run's row names the kill and
+# skips its re-run; the gates after it bail as the phase gate does.
 # ---------------------------------------------------------------------------
 
 def oom_killed_services(since: datetime) -> list[dict]:
@@ -6441,8 +6449,8 @@ def oom_killed_ask(names: Sequence[str], details: str) -> dict:
 def oom_killed_bailout(phase_id: str | None, kills: Sequence[dict], ran: str,
                        log_path: Path, host_root: Path) -> Bailout:
     """The `service_oom_killed` stop — an operator question, its details
-    `oom_killed_details`, its ask naming the containers. The doc gate and
-    the wrap-up's gates raise it with no phase (AIWF-259)."""
+    `oom_killed_details`, its ask naming the containers. The gates after the
+    full test run raise it with no phase (AIWF-259)."""
     details = oom_killed_details(kills, ran, log_path, host_root)
     return Bailout("service_oom_killed", phase=phase_id, question=True,
                    details=details,
@@ -6523,8 +6531,8 @@ class RunLoop:
         # phase id → the merge base `_merge_base` last answered for it, so a
         # move between two reads is logged; this run's alone, never state.
         self._merge_bases: dict[str, str] = {}
-        # repo → (origin's commit, the base's) the test phase's take left
-        # apart (`_take_test_origin`), so that the wait for the lease does
+        # repo → (origin's commit, the base's) that `_take_test_origin` left
+        # apart, so that the wait for the lease does
         # not try the same two again; this run's alone, as a resume may
         # follow what the operator put right.
         self._origin_refused: dict[str, tuple[str, str]] = {}
@@ -6580,8 +6588,8 @@ class RunLoop:
 
     def _push_on(self) -> bool:
         """`push.enabled`, read from the repo's `.aiworkflowrc` again at every
-        push point — a round of Delivery, and the push check behind a test
-        phase whose session pushes — rather than
+        push point — a round of Delivery, and the push check behind an
+        acceptance session that pushes — rather than
         taken from the cached `cfg`, as the plan's push holds and driver
         rulings are re-read at their points of use. A phase that switches
         push on (a project's first deploy slice does) takes effect in the
@@ -7055,12 +7063,16 @@ class RunLoop:
         pointed at that repo, and before the driver reads `origin/<base>`
         itself.
 
-        Nothing else in a run fetches: the driver branches off the LOCAL base
-        branch and ff-merges back into it, so a repo cloned days ago keeps
-        whatever `origin/<base>` came with the clone, and an agent reading
-        that ref reads the day of the clone. One run's executor called a
-        sibling-repo commit that had been on `origin/main` for a day "absent
-        from origin" and raised a Blocker over it. Refs only: a run moves a
+        Every fetch of a slice's repo that the run loop makes is this one: at a
+        phase's start and an acceptance round's, where the driver takes origin
+        (`_take_test_origin`), after each push it makes, at the push check, and
+        as the fixes pass cuts its branch and takes up its round. The
+        driver branches off the LOCAL base branch and ff-merges back into it,
+        so without them a repo cloned days ago keeps whatever `origin/<base>`
+        came with the clone, and an agent reading that ref reads the day of the
+        clone. One run's executor called a sibling-repo commit that had been on
+        `origin/main` for a day "absent from origin" and raised a Blocker over
+        it. Refs only: a run moves a
         local branch to its origin at a fresh phase's start — the base,
         fast-forwarded where it has no commits of its own, rebased onto
         origin or merged with it where it has diverged and the run pushes it
@@ -7143,8 +7155,9 @@ class RunLoop:
         its test phase rebased for 18 minutes over conflicts in 15 or more
         files; slice 031 diverged at P5, and its test phase's rebase took
         29. Taken here instead, each phase is cut from origin as it stands,
-        and what the test phase has to take, its driver's
-        (`_take_test_origin`) or its own rebase's, the backstop, is less."""
+        and what is left to take before the push is less, for the driver
+        (`_take_test_origin`) or for the backstop, the acceptance session's
+        rebase."""
         record, _ = self._onto_origin(phase_id, root, base, tip, own, behind)
         if record is None:
             return None
@@ -7186,8 +7199,8 @@ class RunLoop:
         no push for origin to reject; a base checked out anywhere but
         `root`, a dirty tree, a rebase or merge already under way there, and
         the driver's own rebase or merge where git does not finish it, which
-        is aborted: conflicts are the test phase's to resolve. With no phase,
-        an abort that does not put the tree back bails
+        is aborted: conflicts are the acceptance session's to resolve. With no
+        phase, an abort that does not put the tree back bails
         `blocked`, since nothing may be swept on a base half taken; a
         phase's start goes on."""
         def left(why: str) -> tuple[None, str]:
@@ -7444,7 +7457,7 @@ class RunLoop:
         return self._push_holds(text)[0]
 
     def _hold_block(self, template: str = HOLD_BLOCK) -> str:
-        """The held repos as the test phase's dispatch carries them. The
+        """The held repos as Acceptance's dispatch carries them. The
         plan says it too, but the procedure doc that dispatch executes says
         `push`, and a deterministic fact outranks a section the agent has to
         find. The wrap-up's dispatch names the same rows in its own words
@@ -7565,7 +7578,7 @@ class RunLoop:
                                        why=ruling.why)
 
     def _rulings_block(self, pushes: bool) -> str:
-        """The gate rulings as the test phase's dispatch carries them: the
+        """The gate rulings as Acceptance's dispatch carries them: the
         substitute is the evidence it cites, and it is the one to find out
         whether that substitute ran. `pushes` says that a push one needs is
         that session's."""
@@ -7578,7 +7591,7 @@ class RunLoop:
                 for r in gates))
 
     def _prd_line(self) -> tuple[str, list[Ruling]]:
-        """The test phase's prd line, and the prd rulings it states."""
+        """Acceptance's prd line, and the prd rulings it states."""
         prd = [r for r, _ in self._current_rulings() if r.kind == "prd"]
         if not prd:
             return PRD_LINE, []
@@ -7882,7 +7895,7 @@ class RunLoop:
         repo, resolved as `_plan_targets` resolves it (a target a phase
         still has to create, or one that does not resolve — a plan problem
         `_load_plan` reports — is skipped), plus the code repos of the run's
-        `bases`, which the loop-tail sweep covers (a resume's are on disk).
+        `bases`, which the full test run covers (a resume's are on disk).
         A dry run holds no state of its own and reads the run's."""
         try:
             phases, _ = parse_plan(self.plan_path.read_text())
@@ -8043,9 +8056,9 @@ class RunLoop:
                      and pid not in split]
             if fresh and self.state.get("known_phases"):
                 # Phases the plan gained after the run started — appended
-                # by the driver, the test phase, or the operator; the
+                # by the driver, Acceptance, or the operator; the
                 # close-out header reads planned vs appended off this. A
-                # split phase is the split step's record instead
+                # split phase is Refactoring's record instead
                 # (`refactor`): a phase here is rework to the labeller.
                 self.log(f"new phase(s) in the plan: {', '.join(fresh)}")
                 self.state.setdefault("appended_phases", []).extend(fresh)
@@ -8112,11 +8125,11 @@ class RunLoop:
 
     def _why_next(self, track: str, why: str) -> None:
         """`why` as the line the next round of `track` opens with — a
-        phase's (`P<id>`), the full test run's (`check`) or the test
-        phase's (`test`) — kept in state.json's `why_next` until a step of
-        that track first starts (`_progress_start`). Set where a round ends
-        unsettled and the loop goes on to another, or stops before it; the
-        last one set stands."""
+        phase's (`P<id>`), the slice review's (`review`), the full test run's
+        (`check`) or Acceptance's (`acceptance`) — kept in state.json's
+        `why_next` until a step of that track first starts (`_progress_start`).
+        Set where a round ends unsettled and the loop goes on to another, or
+        stops before it; the last one set stands."""
         line = pilot_progress.clip_why(why)
         if line is None:
             return
@@ -8165,7 +8178,7 @@ class RunLoop:
         """Session `sid` among the active step's conversations — the
         round's, from the moment its session is noted (AIWF-188): the
         writer's, the reviewer's, the test-fixer's inside its gate's code
-        step, the test phase's, the doc phase's, the wrap-up's.
+        step, Acceptance's, the doc phase's, the wrap-up's.
         Whether the list changed; the caller saves the state, so the next
         `wait` publishes it. The fixes pass's session is its step's, in the
         close-out continuation's list (`_steps_key`)."""
@@ -8217,8 +8230,8 @@ class RunLoop:
     def _finish_unrun(self, *names: str) -> None:
         """Every step of no phase named one of `names` still pending, done
         unrun, with no duration — a seeded sweep or review the run went
-        past without taking (a sweep on record that stands, a resume into the
-        test phase), as an unrun wrap-up is."""
+        past without taking (a sweep on record that stands, a resume into
+        Acceptance), as an unrun wrap-up is."""
         at = _now_iso()
 
         def unrun(step: dict) -> bool:
@@ -8311,8 +8324,8 @@ class RunLoop:
 
     def _sync_progress(self, phases: list[Phase]) -> None:
         """The list against the plan as a load parsed it: seeded if it is
-        still absent, the steps of a phase it lacks — one the driver, the
-        test phase or the operator appended — put where the run will take
+        still absent, the steps of a phase it lacks — one the driver,
+        Acceptance or the operator appended — put where the run will take
         them, and every step of a phase stamped done done, which covers the
         merge, the reconcile that stamps a merge already landed, and a
         resume."""
@@ -8664,8 +8677,8 @@ class RunLoop:
         that did not do as asked. `role` is the
         resumed session's, so the resume carries the same spawn flags (a
         differing prefix would miss the cache). Each send runs under
-        `timeout`, NUDGE_TIMEOUT unless the caller's nudge is real work: the
-        test phase's nudge over a failed criterion runs under the test
+        `timeout`, NUDGE_TIMEOUT unless the caller's nudge is real work:
+        Acceptance's nudge over a failed criterion runs under the test
         agent's own.
 
         A send the harness swallows for its stopped-task recovery
@@ -9083,8 +9096,8 @@ class RunLoop:
                 role, _read_json(Path(r["verdict_path"]))))
 
     def _finish_interrupted(self) -> bool:
-        """A resume's first work on the slice review, the doc phase or the
-        test phase a stop interrupted, before the plan's queue is read: the
+        """A resume's first work on the slice review, the doc phase or
+        Acceptance a stop interrupted, before the plan's queue is read: the
         round's session is reattached, or the verdict it had written taken
         (`_to_finish`), and the round ruled on as if nothing had stopped it.
         What the plan gained, over the stop or by that verdict, runs after it,
@@ -9101,9 +9114,9 @@ class RunLoop:
         would pass for the history they had rewritten, and the cycle that the
         answer closes would take that phase for reviewed.
 
-        True where a test round ended the loop: clean, and no phase left to
-        run. It takes the devlock as any round does, and no origin before it,
-        since its session's work, a rebase of its own among it, is in those
+        True where an acceptance round ended the loop: clean, and no phase left
+        to run. It takes the devlock as any round does, and no origin before
+        it, since its session's work, a rebase of its own among it, is in those
         trees."""
         rv = self._review_state()
         if isinstance(rv.get("question"), dict):
@@ -9276,9 +9289,9 @@ class RunLoop:
         return rec
 
     def _read_test_rounds(self) -> None:
-        """The commits of a test round whose verdict a stop kept from being
-        read, off that verdict (`_record_commits`): the next round of Delivery
-        tells by them whose commit it takes out."""
+        """The commits of an acceptance round whose verdict a stop kept from
+        being read, off that verdict (`_record_commits`): the next round of
+        Delivery tells by them whose commit it takes out."""
         for rec in self.state.get("base_dispatches") or ():
             if isinstance(rec, dict) and rec.get("role") == "test-agent" \
                     and "commits" not in rec:
@@ -9406,16 +9419,16 @@ class RunLoop:
         a gate whose tests ran nothing. A waived project's lint is waived
         with its test — a gate ruling waives the whole gate. A lint an
         `accept` ruling covers is not run at all (`_lint_accepted`): an
-        environment that cannot run a repo's lint gets past the sweep and
-        the tool check on accept rulings for lint (Ansible slice 033), and
-        without this the phase gate would red, or bail missing_tools, at
+        environment that cannot run a repo's lint gets past the full test
+        run and the tool check on accept rulings for lint (Ansible slice 033),
+        and without this the phase gate would red, or bail missing_tools, at
         every phase there. It is recorded `accepted` and, like a lint that
         ran nothing, plays no part in the gate's outcome. An accept ruling
         never covers a test here.
 
-        A command an earlier gate of this run — a phase gate, the sweep, the
-        doc gate — ran green, or ran nothing, on this tree is not run
-        (`_earlier_runner`, AIWF-142), nor a `test` across a change of
+        A command an earlier gate of this run — a phase gate, the full test
+        run, a gate after it — ran green, or ran nothing, on this tree is not
+        run (`_earlier_runner`, AIWF-142), nor a `test` across a change of
         Markdown, or Python comments and formatting, alone (AIWF-223); the
         history row's `reused` maps each such command to its run. Every
         command that ran green or nothing is recorded for a later gate
@@ -9807,9 +9820,10 @@ class RunLoop:
 
     @classmethod
     def _doc_gate_selects(cls, work: Path) -> bool:
-        """Whether the doc gate of the repo whose tree is at `work` runs a
-        selection of its tests (`[doc_gate] selection`, AIWF-345), read as
-        `_gate_selects` reads the phase gates' switch and apart from it."""
+        """Whether a gate after the full test run, in the repo whose tree is
+        at `work`, runs a selection of its tests (`[doc_gate] selection`,
+        AIWF-345), read as `_gate_selects` reads the phase gates' switch and
+        apart from it."""
         return cls._rc_switch(work, "doc_gate_selection")
 
     @staticmethod
@@ -10362,9 +10376,9 @@ class RunLoop:
     def _gate_exec(self, argv: list[str], cwd: Path, log_file,
                    env: dict[str, str] | None = None) -> int:
         """One gate command's exit code, its output into `log_file` — the
-        subprocess seam the phase gate, the sweep and the doc gate share,
-        isolated for tests. `env` is this one command's, over the driver's
-        own environment, which it never changes."""
+        subprocess seam the phase gate, the full test run and the gates after
+        it share, isolated for tests. `env` is this one command's, over the
+        driver's own environment, which it never changes."""
         return subprocess.run(
             argv, cwd=cwd, stdout=log_file, stderr=subprocess.STDOUT,
             timeout=GATE_TIMEOUT,
@@ -10380,7 +10394,7 @@ class RunLoop:
     # AIWF-93's), in `state["gate_greens"]`; a later gate takes it in place
     # of running the command (`_earlier_green`). A phase gate's test over a
     # selection is no green of the suite, and is never recorded (AIWF-318),
-    # nor is a doc gate's (AIWF-345).
+    # nor is one of a gate after the full test run (AIWF-345).
 
     def _tree_now(self, root: Path) -> str | None:
         """`content_tree` of `root`, None where git cannot say: the gate then
@@ -10418,8 +10432,8 @@ class RunLoop:
           of a docstring, it reads of its own component's (AIWF-313: slice
           088's second sweep ran every suite for 34 minutes over two
           re-wrapped docstrings of the backend's);
-        - at the tail (`tail`: the doc gate, and a wrap-up's or the fixes
-          pass's gate), across any change that touches none of
+        - at the tail (`tail`: the wrap-up's gate, Delivery's and the fixes
+          pass's), across any change that touches none of
           `component`'s files, for every verb (AIWF-313).
 
         The tail's rule is a phase gate's, which runs the components its
@@ -10990,8 +11004,8 @@ class RunLoop:
     def _limit_line(self) -> str:
         """LIMIT_LINE with the stage repo's `[refactor]` limit, read from its
         `.aiworkflowrc` at this dispatch — empty where it sets no table, or
-        where the file does not load: guidance is never a stop, and the
-        split step bails on a file it cannot read."""
+        where the file does not load: guidance is never a stop, and Refactoring
+        bails on a file it cannot read."""
         try:
             table = project_config.load(self.repo_root).refactor
         except project_config.ConfigError:
@@ -11707,7 +11721,7 @@ class RunLoop:
         """Where a red is measured on the commit before the work it is red on
         (`_base_run`): `WORKTREE_ROOT/<repo>/<NNN>-P<id>-merge-base` for a
         phase gate's, beside a shared repo's phase worktree, never it,
-        `…/<NNN>-sweep-base` for the loop-tail sweep's (`phase_id` None) and
+        `…/<NNN>-sweep-base` for the full test run's (`phase_id` None) and
         `…/<NNN>-doc-gate-base` for Delivery's gate's (GATE_BASES)."""
         return (WORKTREE_ROOT / Path(root).name
                 / (f"{self.slice_num}-doc-gate-base"
@@ -11717,12 +11731,12 @@ class RunLoop:
 
     def _lock_reason(self, phase_id: str | None, what: str = "") -> str:
         """The lock reason of a worktree the driver adds (`_ensure_worktree`
-        says why it is locked): the slice and phase, or the sweep where that
-        is None, or the doc gate (GATE_BASES), `what` the worktree is
-        where it is not the phase's own, and the environment, host and pid
-        that added it."""
-        whose = ("doc gate" if phase_id in GATE_BASES
-                 else f"P{phase_id}" if phase_id else "sweep")
+        says why it is locked): the slice and phase, or the full test run
+        where that is None, or the gate after it (GATE_BASES), `what` the
+        worktree is where it is not the phase's own, and the environment, host
+        and pid that added it."""
+        whose = ("gate after the full test run" if phase_id in GATE_BASES
+                 else f"P{phase_id}" if phase_id else "full test run")
         return (f"slice {self.slice_num} {whose}{what}: "
                 f"{os.environ.get('KUBECODER_ENVIRONMENT_ID') or '?'} "
                 f"{socket.gethostname()} pid {os.getpid()}")
@@ -12583,8 +12597,10 @@ class RunLoop:
         """How a run on the commit before the work a red is on names whose
         red that is and the commit: a phase gate's on the merge base, a red
         phase's (`_red_base`) and, with no phase, the sweep's on the commit
-        before the slice (`_place_sweep_red`), or Delivery's gate's (DOC_GATE)
-        on the tree its suite last went green whole on (`_measure_doc_red`)."""
+        before the slice (`_place_sweep_red`), or Delivery's gate's on the tree
+        its suite last went green whole on (DOC_GATE, `_measure_doc_red`) or
+        on the commit alone (ON_COMMIT, `_green_on_commit`), or the fixes
+        pass's on the commit the fixes stand on (WITHOUT, `_red_without`)."""
         if phase_id == DOC_GATE:
             return "[delivery]", "the tree of the suite's last full green"
         if phase_id == ON_COMMIT:
@@ -12603,9 +12619,9 @@ class RunLoop:
                   tree: dict[str, TreeRun] | None = None) -> dict[str, str]:
         """Each red `kc project` command in `red` — test or lint, the argv
         the gate ran — run once on `merge_base`, which for a sweep's red
-        (`phase_id` None) is the commit before the slice (`_place_sweep_red`):
-        and for a doc gate's (DOC_GATE) the tree of the suite's last full
-        green (`_measure_doc_red`):
+        (`phase_id` None) is the commit before the slice (`_place_sweep_red`),
+        and for a gate's after the full test run the tree or the commit that
+        `_base_names` names for it:
         {command: outcome}, the output in `log_path`; a command in `lists`
         runs on the tests its file there lists alone (`_rerun_listed`), and
         any other test over the gate's `selection`, where it ran one: a path
@@ -12920,6 +12936,7 @@ class RunLoop:
                     is None else "the slice"),
             secrets=("\n" + textwrap.indent(secrets, "  ") if secrets
                      else ""),
+            philosophy_line=self._philosophy_line(),
             verdict_path=verdict_path)
         self.log(f"[P{phase_id}] gate-fix round {r}: the test-fixer takes the "
                  "red first")
@@ -13223,10 +13240,10 @@ class RunLoop:
                  *(name.rstrip() for name in given)]))
             self._save_state()
 
-    # -- the split step --------------------------------------------------------
+    # -- Refactoring -----------------------------------------------------------
     #
     # Once per run, once the plan's last phase has merged and before the
-    # loop-tail sweep, the refactor check (refactor_check.py) counts every
+    # full test run, the refactor check (refactor_check.py) counts every
     # file the stage repo's `[refactor]` table holds, and each Target holding
     # a finding gets a split phase, run like any phase and read by the slice
     # review with the rest. Once the split phases have merged the check counts
@@ -13242,7 +13259,7 @@ class RunLoop:
         return set(phases) if isinstance(phases, dict) else set()
 
     def _split_step(self) -> bool:
-        """Refactoring, the split step, at the loop's turn after `_run_phases`: True →
+        """Refactoring, at the loop's turn after `_run_phases`: True →
         loop again, split phases appended and not run yet.
 
         The first time — the plan's last phase merged, no sweep run — the
@@ -13304,10 +13321,10 @@ class RunLoop:
 
     def _start_count(self) -> tuple[list[refactor_check.Finding], str | None]:
         """The refactor check's count before a run of a plan with no phases,
-        which the split step plans from a count of its own — at the run's
+        which Refactoring plans from a count of its own — at the run's
         preflight and in its dry run: (the findings, None), or ([], what
         stopped it) where the check cannot count, its message, its fix where
-        it has one, and then what git or qlty said. The split step's
+        it has one, and then what git or qlty said. Refactoring's
         call (`_refactor_count`)."""
         try:
             return refactor_check.check(self.repo_root,
@@ -13454,8 +13471,8 @@ class RunLoop:
     #
     # One review of the whole slice at the loop's tail, in place of one per
     # phase: the reviewer reads every phase no review has read yet, against
-    # the plan, verification.json and the repos' conventions, with the
-    # sweep's report as the gate's fact. The funding rule is the driver's
+    # the plan, verification.json and the repos' conventions, with the full
+    # test run's report as the gate's fact. The funding rule is the driver's
     # (`review_call`); a funded finding becomes a fix phase the driver
     # appends, one per Target, gated and merged like any phase, and the next
     # review reads what those phases shipped.
@@ -13522,7 +13539,7 @@ class RunLoop:
         refutation alone closes with no review (`_refutation_settles`).
         It starts on the full test run, which the loop makes before it
         (`_full_test_run`) and which holds no red by then; one in which
-        nothing ran is unverified, and the review is told so. No round sweeps
+        nothing ran is unverified, and the review is told so. No round makes it
         again: a fix phase has its own gate.
 
         Round 1 of a cycle reads every unread phase; a later round reads the
@@ -13534,7 +13551,7 @@ class RunLoop:
         A review also reads what the run's own rounds committed on the base
         branches since the one before (`_review_own_commits`). Such commits
         alone start none: with no unread phase nothing runs here, and those
-        left unread are logged once the test phase is over
+        left unread are logged once Acceptance is over
         (`_log_unread_commits`)."""
         rv = self._review_state()
         if self._append_fix_sections(rv):
@@ -13968,10 +13985,10 @@ class RunLoop:
             self._save_state()
 
     def _log_unread_commits(self) -> None:
-        """One log line, once the test phase is over, naming the run's own
+        """One log line, once Acceptance is over, naming the run's own
         commits no slice review was handed. Nothing more is done for them: a
-        review runs for a merged phase no review has read, so what a
-        test round commits after the last one goes unread. A
+        review runs for a merged phase no review has read, so what an
+        acceptance round commits after the last one goes unread. A
         commit that touched the spec repo's `slices/` tree alone is not
         named: no review reads that tree. Nor is one of the wrap-up's, which
         no review is meant to read (wrap-up.md)."""
@@ -14642,10 +14659,10 @@ class RunLoop:
         self._append_fix_phases(rv, n, k, routes, broadcast)
         return True
 
-    # -- the loop-tail gate sweep ---------------------------------------------
+    # -- the full test run ----------------------------------------------------
     # Slice 152 reached the end of its phases with a manual known-red ("owed to
     # the doc phase"), the test phase pushed to confirm, and CI failed a build
-    # the tree could never pass. The sweep makes the tree's whole gate state a
+    # the tree could never pass. The run makes the tree's whole gate state a
     # driver-run fact BEFORE the slice review and the push, so a red is routed
     # (red_run.py) where it costs nothing, never at push time. Once it is green
     # it stands for the run: what is written after it has the gate of its own
@@ -14653,7 +14670,7 @@ class RunLoop:
     # before the push.
 
     def _sweep_targets(self) -> list[Path]:
-        """The repos the loop-tail sweep covers: every repo in the run's
+        """The repos the full test run covers: every repo in the run's
         `bases` record (spec repo excluded — nothing deploys from it) that
         carries a kc manifest. A repo without one has no deterministic
         gates to run."""
@@ -15772,8 +15789,9 @@ class RunLoop:
         path, the repos whose base moved since (SWEEP_MOVED_LINE), then the
         stance the caller's dispatch takes on it. A sweep with no green row
         takes the unverified stance, rows or none. No dispatch is handed a
-        red row that no ruling covers and nobody noted: the review and the test
-        phase both wait until the full test run holds none (red_run.py)."""
+        red row that no ruling covers and nobody noted: the review and
+        Acceptance both wait until the full test run holds none
+        (red_run.py)."""
         moved = ""
         if not sweep["results"]:
             rows, stance = "- (nothing ran)", SWEEP_STANCE_NONE
@@ -15830,7 +15848,7 @@ class RunLoop:
 
     def _generation_bar(self, pushes: bool) -> str:
         """The bar for the NEXT append generation; exhausting it is the
-        caller's bail. `pushes` says that the test phase's session makes the
+        caller's bail. `pushes` says that the acceptance session makes the
         slice's push, which then carries the residue it fixes."""
         bar = GENERATION_BARS[min(self.state["generation"] + 1,
                                   GENERATION_CAP)].format(cap=GENERATION_CAP)
@@ -15838,8 +15856,8 @@ class RunLoop:
         return f"{bar}\n\n{rider}"
 
     def _spend_generation(self, source: str) -> None:
-        """A test round appended phases for what it found: spend a generation,
-        or bail to the operator when a third one is pending."""
+        """An acceptance round appended phases for what it found: spend a
+        generation, or bail to the operator when a third one is pending."""
         self.state["generation"] += 1
         self._save_state()
         if self.state["generation"] > GENERATION_CAP:
@@ -15856,7 +15874,7 @@ class RunLoop:
         phases = self._load_plan()
         return any(not p.done for p in phases)
 
-    # -- the full test run, and the test-fixer's round on a red of it ---------
+    # -- the road of a red, and the test-fixer's round on one -----------------
     # What becomes of a red is red_run.py's: which rows a test-fixer takes, and
     # what its hand-back makes of them. Here is the round itself, which is
     # held against what the fixer committed as a phase gate's is.
@@ -16037,8 +16055,8 @@ class RunLoop:
         self.log(f"[test-fixer] {name} → `{fixer['as']}`"
                  + (f" (it answered `{fixer['outcome']}`)"
                     if fixer["as"] != fixer["outcome"] else "")
-                 + {"clean": f": the {'sweep' if full else 'gate'} runs again "
-                             "on its commit",
+                 + {"clean": f": the {'full test run' if full else 'gate'} "
+                             "starts again on its commit",
                     "issues": f": it placed the red {rec['placed']}"
                               if rec["placed"] else ": it placed nothing",
                     }.get(fixer["as"], ""))
@@ -16134,7 +16152,9 @@ class RunLoop:
             before=((BEFORE_FIXES if self._pass_repos is not None
                      else BEFORE_KNOWN).format(sha=start, base_branch=base)
                     if start else BEFORE_UNKNOWN.format(base_branch=base)),
-            target=self._row_target(row), verdict_path=verdict_path)
+            target=self._row_target(row),
+            philosophy_line=self._philosophy_line(),
+            verdict_path=verdict_path)
 
     def _fixer_words(self, row: dict, command: str, base: str
                      ) -> dict[str, str]:
@@ -16376,15 +16396,15 @@ class RunLoop:
             Path(root).resolve(), [])
 
     def _test_phase(self) -> bool:
-        """The test phase, inside the loop: one session that rules the slice's
+        """Acceptance, inside the loop: one session that rules the slice's
         acceptance criteria on what was delivered, by the project's procedure
-        doc, or from the code and the suites where the project runs no test
-        phase and has none. True → loop again: blocking findings were appended
-        as phases, which spends a generation, or the plan gained a phase
-        beside a clean pass, which spends none, since the bar is on what the
-        test phase finds. A round a crash interrupted keeps its number — a second
-        one would look for its verdict under a name the finished round never
-        wrote, and re-run the whole verification — and its record for the
+        doc, or from the code and the suites where the project has
+        `test_phase` off and names none. True → loop again: blocking findings
+        were appended as phases, which spends a generation, or the plan gained
+        a phase beside a clean pass, which spends none, since the bar is on
+        what Acceptance finds. A round a crash interrupted keeps its number — a
+        second one would look for its verdict under a name the finished round
+        never wrote, and re-run the whole verification — and its record for the
         diff files (`_base_dispatch`).
 
         That record takes the commits the round's verdict reported, whatever
@@ -16401,7 +16421,7 @@ class RunLoop:
         if self.cfg.test_phase and not self.cfg.test_strategy:
             raise Bailout(
                 "protocol_failure",
-                details=f"{self.cfg.path} runs the test phase but names no "
+                details=f"{self.cfg.path} has `test_phase` on but names no "
                         "`test_phase.strategy` — it has no procedure doc to "
                         "execute")
         # The session works across every repo the slice touched, so all of them
@@ -16427,7 +16447,7 @@ class RunLoop:
         self._after_session_plan_check()
         # findings → blocking phases were appended. A phase the plan gained
         # beside a clean pass, the operator's, is owed the same: it runs, and
-        # the test phase after it.
+        # Acceptance after it.
         found = verdict["outcome"] != "clean"
         if not self._has_unfinished_phase():
             if found:
@@ -16456,12 +16476,12 @@ class RunLoop:
         return True
 
     def _test_prompt(self, r: int, verdict_path: Path) -> str:
-        """Test round `r`'s dispatch, one of three. Where the session pushes
-        the slice, it is told of its pushes: what of origin is in, what the
-        plan holds, the check behind them. Where the driver delivered, or the
-        project pushes nothing, it is told so, and that no push and no rebase is
-        its own. Where the
-        project runs no test phase, it has no procedure doc and touches no
+        """Acceptance round `r`'s dispatch, one of three. Where the session
+        pushes the slice, it is told of its pushes: what of origin is in, what
+        the plan holds, the check behind them. Where the driver delivered, or
+        the project pushes nothing, it is told so, and that no push and no
+        rebase is its own. Where the
+        project has `test_phase` off, it has no procedure doc and touches no
         stage either."""
         strategy = self.cfg.test_strategy if self.cfg.test_phase else None
         pushes = (bool(strategy) and not delivery.by_driver(self)
@@ -16502,7 +16522,7 @@ class RunLoop:
     def _stop_on_test_verdict(verdict: dict) -> None:
         """The test agent's two answers that stop the run: `blocked`, and
         `action`, an act outside the run, the operator's (exit 4). The
-        resume runs the test phase again after either."""
+        resume runs Acceptance again after either."""
         if verdict["outcome"] == "blocked":
             raise Bailout("blocked", details=verdict.get("summary", ""))
         if verdict["outcome"] == "action":
@@ -16512,17 +16532,17 @@ class RunLoop:
 
     def _settle_failed(self, session: str | None, verdict_path: Path, r: int,
                        record: dict, verdict: dict) -> tuple[dict, bool]:
-        """Test round `r`, about to go on as clean, where verification.json
-        rules a criterion `fail` (AIWF-315): PilotApp slice 094's round
-        ruled two so, answered `clean`, and the slice went on. The round's
-        session is nudged once to correct the answer or the verdict
+        """Acceptance round `r`, about to go on as clean, where
+        verification.json rules a criterion `fail` (AIWF-315): PilotApp slice
+        094's round ruled two so, answered `clean`, and the slice went on. The
+        round's session is nudged once to correct the answer or the verdict
         (FAILED_CRITERIA_NUDGE_PROMPT), under the role's own timeout, as in
         `_assert_verdicts`. Returns the verdict as it then stands and
         whether the plan gained a phase, which is the findings route. An
         `action` or a `blocked` stops the run as from a first answer. A
         criterion still `fail` with no phase for it, or no session to nudge,
         bails `unverified`: the run-slice session puts it to the operator,
-        and the resume runs the test phase again.
+        and the resume runs Acceptance again.
 
         The round's history row keeps the criteria the answer was refused
         over (`failed_criteria`) and takes the corrected answer."""
@@ -16584,9 +16604,9 @@ class RunLoop:
 
     def _pushed_and_recorded(self, session: str | None, verdict_path: Path,
                              record: dict, verdict: dict) -> None:
-        """The test round's push check (`_assert_pushed`), then the round's
-        `commits` taken again from its verdict file, `verdict` — what the
-        spawn returned — where the file carries none: a push nudge resumes
+        """The acceptance round's push check (`_assert_pushed`), then the
+        round's `commits` taken again from its verdict file, `verdict` — what
+        the spawn returned — where the file carries none: a push nudge resumes
         the round's session, and a commit it makes there, a rebase's or a
         fix's, is the round's too. PilotApp slice 069's rebase and its
         follow-up commits were the test round's (AIWF-285). Taken however
@@ -16602,9 +16622,9 @@ class RunLoop:
     def _verdict_gaps(self) -> list[str]:
         """`verdict_gaps` of the slice's criteria as they stand: while a repo
         still waits for its push, behind a failed rollout, a criterion can be
-        `owed` to that push, which has a test round after it. That round is
-        held to a verdict on it, one with an `owed_after` too, whose `owed` as
-        it stands is the round's before (`_keep_owed`)."""
+        `owed` to that push, which has an acceptance round after it. That round
+        is held to a verdict on it, one with an `owed_after` too, whose `owed`
+        as it stands is the round's before (`_keep_owed`)."""
         gaps = verdict_gaps(self.verification_path,
                             to_come=delivery.waits(self))
         if delivery.waits(self):
@@ -16617,8 +16637,8 @@ class RunLoop:
             and not any(gap.startswith(f"{vid}:") for gap in gaps)]
 
     def _keep_owed(self) -> None:
-        """The criteria a test round leaves `owed` to a push still to come, by
-        the repo their rationale names, for the round after it to rule
+        """The criteria an acceptance round leaves `owed` to a push still to
+        come, by the repo their rationale names, for the round after it to rule
         (`_verdict_gaps`)."""
         waiting = [root.name for root in delivery.left_over(self)] \
             if delivery.waits(self) else []
@@ -16634,15 +16654,15 @@ class RunLoop:
                          who: str) -> None:
         """Before the push check: every criterion in
         verification.json has a verdict the driver accepts (`verdict_gaps`).
-        `who` is the round whose answer goes on to them — the test phase's
+        `who` is the round whose answer goes on to them — Acceptance's
         `clean`, or its `findings` with no phase appended — and `session` is
         its session.
 
         A gap goes back to that session once, under its role's own timeout,
         since recording a verdict can mean verifying the criterion; still
         there, or with no session to nudge, the run bails `unverified`,
-        naming each. A `fail` is a verdict and passes this check; the test
-        phase's then meets `_settle_failed`. The bail
+        naming each. A `fail` is a verdict and passes this check; Acceptance's
+        then meets `_settle_failed`. The bail
         leaves `run_phase` at the stage that stopped, so the resume runs
         that round again and meets the check again."""
         gaps = self._verdict_gaps()
@@ -16679,7 +16699,7 @@ class RunLoop:
         ahead of their origin in exactly the same way, with its reason. A held repo's work
         is meant to stay local, so it is reported, never nudged.
 
-        Re-fetched here rather than trusted from the test phase's dispatch:
+        Re-fetched here rather than trusted from Acceptance's dispatch:
         that session has been pushing since. A stale ref would report pushed
         work as missing."""
         held_why = self._held_roots()
@@ -16868,11 +16888,11 @@ class RunLoop:
 
     def _assert_pushed(self, session: str | None,
                        verdict_path: Path) -> None:
-        """The test phase over: every repo the slice touched is on its
+        """Acceptance over: every repo the slice touched is on its
         origin. Where the driver delivers (delivery.py), as it always does in a
-        project that runs no test phase, it knows, and what was committed
+        project with `test_phase` off, it knows, and what was committed
         since has another round. Where it left the push to the
-        test phase, per its procedure doc, this is the check that it
+        acceptance session, per its procedure doc, this is the check that it
         happened. An unpushed repo nudges that session, capped, then bails:
         the driver never pushes another
         repo's work itself, because a multi-repo slice may need an order only
@@ -16928,8 +16948,8 @@ class RunLoop:
         there, and goes out the same way. A project that runs no doc phase
         passes through.
 
-        It runs again for every phase that merges after its first run, a
-        finding's of the test phase or one the operator added: a run of its
+        It runs again for every phase that merges after its first run, one for
+        a finding of Acceptance's or one the operator added: a run of its
         own (`_next_doc_run`), handed those phases' diff and, as context, the
         commits its earlier runs made. A phase that made no commit is owed
         none (`_undocumented`).
@@ -17251,9 +17271,10 @@ class RunLoop:
         """Add to `ds`'s `commits` those its doc-writer's `verdict` reports
         outside the primary repo, whose doc branch says what was made there
         (`_land_doc_branch`). A commit is credited as reported and never by a
-        range over a base, as a test round's is (`_own_commits`, AIWF-285):
-        other sessions commit to a shared repo's base while the writer works.
-        An entry that names no commit the driver can read is logged."""
+        range over a base, as an acceptance round's is (`_own_commits`,
+        AIWF-285): other sessions commit to a shared repo's base while the
+        writer works. An entry that names no commit the driver can read is
+        logged."""
         listed = verdict.get("commits")
         if not isinstance(listed, list):
             self.log("doc phase: the doc-writer's verdict reported no "
@@ -17334,7 +17355,7 @@ class RunLoop:
         order they merged. A path is relative to its phase's
         Target, so it is held out of that repo's sections alone; held out
         of all of them, because a later phase, a fix phase, a red phase or
-        a test round may touch the same file without the line."""
+        an acceptance round may touch the same file without the line."""
         try:
             phases = {p.id: p for p in parse_plan(self.plan_path.read_text())[0]}
         except OSError:
@@ -17883,17 +17904,17 @@ class RunLoop:
         **Its tests can select** (`[doc_gate] selection`, AIWF-345, by the
         repo's own `.aiworkflowrc`), as a phase gate's do: a `test` it runs is
         then given the paths changed since the suite's last full green, and no
-        named test (`_doc_selection`), and lists its reds. What it leaves out is what a
-        phase gate leaves to the sweep, except that no sweep follows here:
-        the project's CI is the next full run. A selected green is no green of the
-        suite, so it goes into `gate_greens` for no gate, and stands for this
-        gate alone, on the same tree (`selected_greens`). `gate_selection` is
-        what each command of the latest run selected by, `gate_red` the
-        selected command it went red on, and the history row's `selection`
-        keeps the first. `also` is what a red run selected by, that this one
-        is held against or follows (`_red_doc_selection`): a command in it
-        runs over the paths of both, since a green over fewer tests would not
-        say that the red one's are green here.
+        named test (`_doc_selection`), and lists its reds. What it leaves out
+        is what a phase gate leaves to the full test run, except that none
+        follows here: the project's CI is the next full run. A selected green
+        is no green of the suite, so it goes into `gate_greens` for no gate,
+        and stands for this gate alone, on the same tree (`selected_greens`).
+        `gate_selection` is what each command of the latest run selected by,
+        `gate_red` the selected command it went red on, and the history row's
+        `selection` keeps the first. `also` is what a red run selected by, that
+        this one is held against or follows (`_red_doc_selection`): a command
+        in it runs over the paths of both, since a green over fewer tests would
+        not say that the red one's are green here.
 
         The wrap-up's commits go through it on their branch, and each repo
         of the run, or of the fixes pass, on its base before the push
@@ -18028,9 +18049,10 @@ class RunLoop:
 
     @staticmethod
     def _selected_said(argv: list[str], over: DocSelecting | None) -> str:
-        """What the doc gate's closing line says after the name of a command
-        that ran: of a `test` where the gate selects, the paths it selected
-        by, or why the suite ran whole; nothing of any other."""
+        """What the closing line of a gate after the full test run says after
+        the name of a command that ran: of a `test` where the gate selects, the
+        paths it selected by, or why the suite ran whole; nothing of any
+        other."""
         if over is None or not is_test_cmd(argv):
             return ""
         cmd = " ".join(argv)
@@ -18514,7 +18536,7 @@ class RunLoop:
         works through what it holds, its commits on branches of its own
         (`phase/<NNN>-wrap-up`) cut from each base; the driver gates them
         there and fast-forwards the bases, locally, or leaves them out whole.
-        run-loop.md § After the last phase is the contract, and
+        run-loop.md § Wrap-up is the contract, and
         `_wrap_up_run` and `_wrap_up_land` its steps.
 
         **The wrap-up is never a reason to stop a run.** A soft failure — the
@@ -18646,7 +18668,7 @@ class RunLoop:
         label = "[wrap-up]"
 
         # 1. What it is given to answer for: its work list, and what is owed
-        # before the push and the test phase. The rest of the report it only
+        # before the push and Acceptance. The rest of the report it only
         # reconciles.
         try:
             wu["entries"] = list(dict.fromkeys(
@@ -19303,7 +19325,9 @@ class RunLoop:
             hold_block=self._hold_block(WRAP_UP_HOLD_BLOCK),
             plan_path=self.plan_path, slice_dir=self.slice_dir,
             verification_path=self.verification_path,
-            residue=MECHANICAL_RESIDUE, verdict_path=verdict_path)
+            residue=MECHANICAL_RESIDUE,
+            philosophy_line=self._philosophy_line(),
+            verdict_path=verdict_path)
 
     def _dispatch_wrap_up(self, prompt: str, verdict_path: Path,
                           wu: dict, label: str = "[wrap-up]",
@@ -19924,7 +19948,7 @@ class RunLoop:
     def _wrap_up_consequence(self, landing: bool) -> str:
         """The left-out event's Consequence, read off the store as it is taken
         back: what the run stops on before anything goes out, where an entry
-        is still owed before the push or the test phase, then what becomes of
+        is still owed before the push or Acceptance, then what becomes of
         the rest."""
         owed_ids = owed.stops_on(self)
         rest = (WRAP_UP_LANDING_CONSEQUENCE if landing
@@ -21163,7 +21187,7 @@ class RunLoop:
                   + "\n".join(f"  - {e}" for e in errors), file=sys.stderr)
             sys.exit(2)
         if not phases:
-            # A plan with no phases is the split step's to plan (the
+            # A plan with no phases is Refactoring's to plan (the
             # /dev:refactor stage's): the run goes on where the check finds
             # something, and the step plans it from its own count.
             findings, failed = self._start_count()
@@ -21426,7 +21450,7 @@ class RunLoop:
                 self._assert_own_checkouts()
                 self._run_phases()
                 run_tail.mark(self)
-                # What the run grew is split before the loop tail reads it,
+                # What the run grew is split before the full test run reads it,
                 # once: its split phases loop like any phase.
                 if self._split_step():
                     resume_at = None
@@ -21611,9 +21635,9 @@ class RunLoop:
             self.log(f"close-out header not stamped: {e}")
 
     def _acceptance(self) -> bool:
-        """The test phase, on what Delivery left on the stage; True → loop
-        again. It runs in every project: where one runs no test phase, nothing
-        else would rule the criteria.
+        """Acceptance, on what Delivery left on the stage; True → loop
+        again. It runs in every project: where one has `test_phase` off,
+        nothing else would rule the criteria.
 
         A project's procedure checks the stage, so its round holds the devlock,
         which Delivery took where it pushed. A project with none keeps what
@@ -21663,15 +21687,16 @@ class RunLoop:
         return cfg.takes_origin
 
     def _test_round(self) -> int:
-        """The number the next test round runs under, before `_test_phase`
-        draws it: the next, or the one an interrupted round banked."""
+        """The number the next acceptance round runs under, before
+        `_test_phase` draws it: the next, or the one an interrupted round
+        banked."""
         pending = self._reattach_round("test-agent", None)
         return (self.state.get("test_rounds", 0) + 1 if pending is None
                 else pending)
 
     def _test_origin(self, round_: int) -> list[dict]:
-        """state.json's `test_origin` rows for test round `round_`, in the
-        order they were made."""
+        """state.json's `test_origin` rows for acceptance round `round_`, in
+        the order they were made."""
         return [row for row in self.state.get("test_origin") or []
                 if row.get("round") == round_]
 
@@ -21799,7 +21824,7 @@ class RunLoop:
         return self._take_test_origin() and not self._full_run_for_push()
 
     def _test_origin_line(self, round_: int) -> str:
-        """The test phase's `{origin_line}` in round `round_`: the last
+        """Acceptance's `{origin_line}` in round `round_`: the last
         `test_origin` row of each repo, told while it still holds. A base
         taken or put right by hand since, over a stop, is what the agent
         finds."""
@@ -21825,7 +21850,7 @@ class RunLoop:
     def _acquire_devlock(self, purpose: str,
                          work: Callable[[], bool] | None = None) -> bool:
         """Idempotent — a caller that finds it held keeps it. Delivery takes it
-        before the first push and keeps it for the test phase, and the
+        before the first push and keeps it for Acceptance, and the
         run lets it go once that is over, or where it goes back to write.
         `work` is what the wait for it does meanwhile
         (`DevLock.acquire`), and False says that it ended the wait."""
@@ -22814,7 +22839,7 @@ def _dry_run_target(loop: RunLoop, target: ResolvedTarget,
     """(the line a dry run prints under a phase the run will dispatch: its
     Target as resolved, its root and the gate it runs; whether that Target
     is the spec repo). The phase is a pending one of the plan, or one the
-    split step will append (`_dry_run_split`); `claimer` is the phase whose
+    Refactoring will append (`_dry_run_split`); `claimer` is the phase whose
     `Creates:` gives a repo with no manifest its gate."""
     if target.gate_argv:
         gate = " ".join(target.gate_argv)
@@ -22839,7 +22864,7 @@ def _dry_run_target(loop: RunLoop, target: ResolvedTarget,
 
 
 def _dry_run_split(loop: RunLoop, errors: list[str]) -> None:
-    """A plan with no phases, as the run's split step will plan it: the
+    """A plan with no phases, as the run's Refactoring will plan it: the
     refactor check's count (`_start_count`, preflight's), and a phase per
     Target holding a finding (`_split_targets`), with the title the step
     gives it and the Target line a pending phase gets. Its id is the run's
@@ -22875,7 +22900,7 @@ def _dry_run_split(loop: RunLoop, errors: list[str]) -> None:
 def cmd_dry_run(loop: RunLoop) -> None:
     """Parse the plan and resolve every target — no sessions, no branches,
     no push. Exit 0 when the plan is drivable, 2 with the problems
-    otherwise. A plan with no phases lists the phases the split step will
+    otherwise. A plan with no phases lists the phases Refactoring will
     append instead (`_dry_run_split`)."""
     loop.dry_run = True
     if not loop.plan_path.is_file():
@@ -22943,7 +22968,7 @@ def cmd_dry_run(loop: RunLoop) -> None:
                 continue
             errors.append(f"phase P{phase.id}: {false_claim or e}")
             print(f"{line}\n        target=INVALID")
-    # A plan that does not parse is no plan of the split step's: its
+    # A plan that does not parse is no plan of Refactoring's: its
     # problems are the dry run's verdict.
     if not phases and not errors:
         _dry_run_split(loop, errors)

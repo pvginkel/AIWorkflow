@@ -98,9 +98,8 @@ publication, and a step that spans a halt includes the halt.
   in `pilot_progress.py` gives it from the step's code, for the live publications and the seed
   alike (the operator, 2026-11-20): the run's `code-writer`, `sweep`, `review`, `wrap-up`, `docs`,
   `delivery`, `acceptance`, `fixes` and `close-out`; the plan's `plan-grounding`,
-  `plan-writer` and `plan-review`. A kind once published is history, so it is never renamed: a run
-  before the tail redesign had a `consult`, and a `test` where a run now has an `acceptance`, which
-  as a kind of its own starts its history empty, as `delivery` does.
+  `plan-writer` and `plan-review`. A kind once published is history, so it is never renamed: an older
+  run's `consult` and `test` stand as they are, and `acceptance` is a kind of its own beside `test`.
 - **The conversations** are the sessions the loops spawn for the step's rounds, each added the
   moment the loop notes it, so a round's session is on its step from the round's start. A
   sub-agent's work is its session's. The first 100 are kept, a repeated one once, and an id past
@@ -109,7 +108,7 @@ publication, and a step that spans a halt includes the halt.
   and a wait for the test-suite lock; it leaves out a usage halt, which pauses the step's clock,
   and a wait on the operator, which ends the driver. A round reattached after a stop counts
   whole: the time it ran before the stop is kept, up to the stopped driver's last line in the
-  log. A step finished without running, a sweep the run passed over, carries none.
+  log. A step finished without running, a full test run the run passed over, carries none.
 - **The mark** is set on a code round once the driver's gate runs inside it pass the project's
   `[progress] gate_mark_minutes`, 40 by default ([project-contract.md](project-contract.md)), the
   run still going counted as it goes, and stays set to the step's end, since Pilot records the
@@ -177,9 +176,9 @@ Every run it reads took the older order of the tail, so its rounds go under the 
 Each round of a step gives one timing, keyed by the spec repo, the slice, the loop and the step's
 code, so that a second run replaces rather than doubles. Its duration is the sum of the round's
 recorded parts, the session, the gate runs and the fixer's rounds (the operator, 2026-11-20); it
-is listed ahead where the run would have listed it, the first sweep and an older run's first
-consult included, and not for an appended phase's steps or a repeat round's. `--dry-run` prints the
-timings and sends nothing.
+is listed ahead where the run would have listed it, the first sweep and the first consult included,
+and not for an appended phase's steps or a repeat round's. `--dry-run` prints the timings and sends
+nothing.
 
 ## The debrief
 
@@ -352,8 +351,8 @@ The tracker is spoken of in the workflow's vocabulary
 ([project-contract.md](project-contract.md) §3), which the host convention realises; the skill
 loads that convention before its first tracker call. Every card a stage files, a slice card or a
 card a ruling asks for, is parented to the brief's ticket. The slice card's moves are the
-skills': planned at planning's end, in progress at the run's start, delivered once merged, and
-done by the run's continuation once it has carried out the close-out's answers, which are the
+skills': planned at planning's end, in progress at the run's start, delivered once the run is
+complete, and done by the run's continuation once it has carried out the close-out's answers, which are the
 operator's review of the slice. `/dev:refactor` files its slice's card planned, since that slice
 has no triage and no planning.
 

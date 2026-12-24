@@ -13,7 +13,8 @@ own, `aside/<slice>-<step>`, and uncommitted work goes as a patch and copies
 into the slice folder's `set-aside/`; the driver deletes neither. Each is a row
 of state.json's `put_aside`, on disk before anything goes, and what one step
 put aside is one event of the close-out report, which comes to the operator:
-nobody reads the log (${CLAUDE_PLUGIN_ROOT}/docs/runner-state.md § Resume).
+nobody reads the log (${CLAUDE_PLUGIN_ROOT}/docs/runner-state.md § Resume and
+crash recovery).
 
 A step calls `leave` for the branch it cuts anew, `tree` for a checkout it only
 needs clean and `keep` before it resets a base, then `report`. Everything here

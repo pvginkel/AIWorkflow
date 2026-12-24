@@ -28,7 +28,7 @@ deterministic, so a session spawned to learn the gate's colour was a model doing
 
 **Change.** Detecting green is deterministic and needs no model: the driver runs `kc project test`
 itself, spawns a `test-fixer` only on red, and confirms the fixer's `clean` by re-running the gate,
-never by trusting it. A red gate cannot merge (`gate_red`), and a gate-fix round is capped at 3
+never by trusting it. A red gate cannot merge (`gate_red`), and the gate-fix rounds are capped at 3
 (`GATE_FIX_CAP` in `run_loop.py`; [`run-loop.md`](../../plugins/dev/docs/run-loop.md) § The per-phase
 round). The same sync made the review cap a budget — 2 → 3, extendable by two grants to 5 — so
 `another_round` could buy the confirming review instead of merging a last-round fix unseen.
@@ -56,13 +56,15 @@ were raised and 0 refuted, and rework sat at 2–19 % of a slice (median ≈ 7 %
 **Change.** Round 1's fix is automatic; from round 2 every `issues` verdict goes to a fresh bare
 consult that judges the findings against a bar that rises per round — blocking-only, then
 Blocker-only, then critical-only — and a fix range that touched no production code applies the next
-round's bar a step early (`_review_bar` in `run_loop.py`). The old cap survives only as a backstop
-(`REVIEW_ROUND_CAP = 5`) at which funding is withheld. Fix rounds are fresh sessions: a resumed
-round's accumulated context cost ≈ 2.2× per turn (v0.3.0).
+round's bar a step early. The old cap survives only as a backstop, 5 rounds, at which funding is
+withheld. Fix rounds are fresh sessions: a resumed round's accumulated context cost ≈ 2.2× per turn
+(v0.3.0).
 
 **Readout.** Catalogue entry C3 recorded the rising bar as "in place → keep" when it was catalogued
 on 2026-08-14 (`docs/research/status.md` § C3) — a decision record, not a measured result. No phase in
-the 149–153 grounding sample went past review round 2 (`interventions.md` § 1).
+the 149–153 grounding sample went past review round 2 (`interventions.md` § 1). The consult went in
+0.10.140, and a rule of the driver's funds the rounds of the one slice review, three at most
+([`principles.md`](principles.md) § Review has that story).
 
 ### Fix rounds stop relitigating comments (v0.4.2)
 
@@ -100,11 +102,10 @@ instrument that would show the plugin's own rate did not exist until the same re
 
 **Change.** A `blocking` impact tag requires one of five recorded anchors — failing test or command,
 repro trace, analyzer output, requirement-to-code contradiction, coverage gap against a named
-acceptance criterion; no anchor is advisory by construction. A fix round witnesses each
+acceptance criterion; no anchor is advisory by construction. A fix witnesses each
 executable-anchor finding before changing code, the failing test rides the fix as its regression
 test, and a finding that cannot be made to fail is **refuted** with evidence, never relitigated
-([`code-reviewer.md`](../../plugins/dev/agents/code-reviewer.md); `run-loop.md` § The per-phase
-round).
+([`code-reviewer.md`](../../plugins/dev/agents/code-reviewer.md); `run-loop.md` § Slice review).
 
 **Readout.** 15 blocking findings on 155–170, every one anchored (contradiction, repro-trace,
 failing-test), 0 refuted, every one re-verified by the round-2 reviewer — blocking precision 15/15 by
@@ -141,10 +142,13 @@ reliably judge unverifiable claims, so verdicts on them are noise (`intervention
 
 **Change.** A comment must state a condition code, a test or a gate can witness; predictions and
 strength-graded claims are deleted, not hedged; load-bearing warnings ("must run before X") are
-invariants and stay ([`code-writer.md`](../../plugins/dev/agents/code-writer.md) rule 6).
+invariants and stay.
 
 **Readout.** Comment-prose findings 43/114 (38 %) on 155–170 against ≈ 49 % before, all advisory
 (`status.md` § B1) — **measured**. On slice 146, the first on the rule, 1 of 4 findings (25 %).
+Replaced in 0.10.138: a comment is measured against the code around it
+([`code-writer.md`](../../plugins/dev/agents/code-writer.md) rule 6;
+[`unhobbling-read-2026-12-11.md`](../research/unhobbling-read-2026-12-11.md) § R1).
 
 ### A prose finding must show the text is wrong (v0.4.5, B4)
 
@@ -195,15 +199,16 @@ so routing was ruled out (`interventions.md` § A4, a decision record).
 **Change.** The plan-writer declares `pre-settled` / `localized` / `cross-cutting` in `plan.md`
 before investigating, justified in one line from `slice.md` facts; `pre-settled` forbids research
 sub-agents and repo sweeps; at any shape a research dispatch must name the open question it settles
-([`plan-template.md`](../../plugins/dev/docs/plan-template.md) § Task shape;
-[`plan-writer.md`](../../plugins/dev/agents/plan-writer.md)). The plan-reviewer checks the
+([`plan-writer.md`](../../plugins/dev/agents/plan-writer.md)). The plan-reviewer checks the
 declaration.
 
 **Readout.** No plan-writer research on any pre-settled slice in 155–170 and four question-named
 surveys on slice 170's honestly declared `cross-cutting` plan; the planner's absolute spend within a
 factor of two across 155–170, the share a floor effect on small slices (`status.md` § A1, § A2, 2026-08-22) — **measured**.
 The 3–13 % research shares still left are the interactive refinement session's
-Explore agents, outside the gate — see [`plan-refinement.md`](plan-refinement.md).
+Explore agents, outside the gate — see [`plan-refinement.md`](plan-refinement.md). The declaration
+went in 0.10.138: the plan-writer spends its effort in proportion to what `slice.md` leaves open
+(`unhobbling-read-2026-12-11.md` § R5).
 
 ### Planning dispatches carry the change-discipline pointer (v0.9.10)
 
@@ -237,7 +242,7 @@ new suite (#746, that run's close-out S1).
 largest in the corpus.
 
 **Change.** The driver re-reads the component set at every plan load — after every merge — and the
-loop-tail sweep reads every root's manifest fresh. A phase that registers a component says so with
+full test run reads every root's manifest fresh. A phase that registers a component says so with
 a `Creates: <component>` line under `Target:`; the declaring phase targets its own creation
 optimistically, later phases pass validation on the declaration's word, and a declarer stamped DONE
 whose component never appeared is a structure error naming both phases
@@ -296,10 +301,12 @@ the generation forced, reasoning "cheaper to fix than to card", a bar written wh
 to a phase was a tracker card the operator had to open and relate to nine others.
 
 **Change.** The first generation appends only work the plan owes and no phase delivered, priced
-plainly: a phase costs an executor round, a review round and the consult the generation forces; a
+plainly: a phase cost an executor round, a review round and the consult the generation forced; a
 close-out entry costs the operator one word (`GENERATION_BARS` in `run_prompts.py`; `run-loop.md`
 § The generation bar). The second generation appends blocking work only; a third pending generation
-bails to the operator (`GENERATION_CAP = 2`).
+bails to the operator (`GENERATION_CAP = 2`). With the consult retired the bar is Acceptance's
+alone, and the price it is told is the executor round, the review of its work, the docs and the
+delivery again, and another round of its own.
 
 **Readout.** 0 appended phases on 155–170 (`interventions.md` § 12); across the 44 slices
 144–196, 2 slices appended a phase (their `state.json`) — **measured**.
@@ -424,7 +431,8 @@ say.
 **Change.** The driver renders a phase digest into every executor round's prompt, rebuilt per round:
 the slice's intent paragraph, `## Requirements / rulings` and `## Not in scope` verbatim, this
 phase's section whole, earlier phases' done-records read from their `**Done (P<id>).**` opener (not
-their phase text, the near-miss distractor), later phases' headings and targets, every acceptance
+their phase text, the near-miss distractor; since 0.9.17, below, their summaries alone), later
+phases' headings and targets, every acceptance
 criterion, and `git diff --stat` of what earlier phases changed (`build_phase_digest` in
 `run_loop.py`; `run-loop.md` § The per-phase round). The done-record opener became a rule: it was
 universal already, 296 of 296 done phases.
@@ -455,9 +463,12 @@ headless role reached an MCP server in a handful of ~1,100 sessions and invoked 
 (v0.9.8) — **measured**.
 
 **Change.** Every dispatch adds `--disable-slash-commands`; every one but the test-agent's adds
-`--strict-mcp-config` with no `--mcp-config` (`SPAWN_FLAGS` / `spawn_flags()` in `run_loop.py`).
-The plugin keeps the test-agent's servers whole rather than by name, because the servers are the
-operator's and the plugin names no project's tooling.
+`--strict-mcp-config` (`SPAWN_FLAGS` / `spawn_flags()` in `run_loop.py`), at first with no
+`--mcp-config`. The plugin keeps the test-agent's servers whole rather than by name, because the
+servers are the operator's and the plugin names no project's tooling. Three servers of the host's own
+have come back to every strict role since, named one by one: Fieldnotes, Gitblit and the KubeCoder
+worker; and Jenkins to the wrap-up, which checks a claim in the build it rests on
+([`agent-dispatch.md`](../../plugins/dev/docs/agent-dispatch.md) § Spawning).
 
 **Readout.** `ctx1` 24,488 (code-writer), 25,040 (reviewer), 25,553 (test-agent), 23,966
 (doc-writer), 25,494 (consult) — another 2.8–4.4 k off v0.9.6, 7–8 k off the corpus's 31–34 k, on
@@ -496,9 +507,11 @@ read for the Summary's style, the plan read whole at intake and carried on every
 
 **Change.** The doc-writer dispatches the survey and ends its turn with nothing else in flight;
 `agent-dispatch.md` § Nested delegation carries the rule. The dispatch carries the slice's diff on
-disk, one file per touched repo, over the repo's slice base to its base branch; the plan digested
-whole from every phase's done-record; and the close-out verbs with argument shapes rendered from
-`close_out.py`'s own parser so the block cannot drift from the CLI.
+disk, one file per touched repo; the plan digested whole from every phase's done-record; and the
+close-out verbs with argument shapes rendered from `close_out.py`'s own parser so the block cannot
+drift from the CLI. The diff ran from the repo's slice base to its base branch at first. With slices
+running side by side that was the other slices' work too (192's file carried 190's tests), so since
+0.9.16 it is the range each phase landed.
 
 **Readout.** The plan estimated 15–25 % off the doc-writer; the read is `t4_readout.py writers
 --role doc-writer` on the first two slices this reaches — not yet read in this checkout. Phase 2 of
@@ -508,15 +521,14 @@ file, 22 % of its spend lost to waiting gone wrong. Reverted as 0.9.29; the reco
 unverified-claims self-report and a two-agent survey cap survive in the single writer
 (`doc-phase-read-2026-09-04.md` § 5–6) — **measured**.
 
-### Two-part done-records (0.9.17 — not in this checkout)
+### Two-part done-records (v0.9.17)
 
 **Incident.** Done-records averaged 31 lines against a ~25-line cap (v0.9.7), and the digest carried
 every earlier record whole; on slice 181's 14 phases the writer's dispatch grew from 34 k to 65 k
 characters between P1–P3 and P10–P14. The operator's words on reading 181's P8 record: "we're
 polluting the start of the context".
 
-**Change (unconfirmed here — from the operator's session notes; 0.9.14–0.9.20 live in another
-environment's checkout).** A done-record is a `**Done (P<id>).**` summary paragraph plus a `Later
+**Change.** A done-record is a `**Done (P<id>).**` summary paragraph plus a `Later
 phases:` list, then the record; the phase digest carries the summary, the doc phase's slice digest
 the whole; a record without the list rides whole and is logged.
 
@@ -541,11 +553,14 @@ such an entry carried.
 **Change.** The code-writer fixes what must not be pushed in its own phase, whichever phase put
 it there ([`code-writer.md`](../../plugins/dev/agents/code-writer.md) rule 1). The backstop was the
 completion consult, which was handed every live entry that might be owed. With the consult retired
-(the tail redesign), the wrap-up runs before the push and settles what is owed, and the driver
-holds the push on what it did not ([`owed.py`](../../plugins/dev/tools/owed.py)). The list is an
-entry due before the push or in a sensitive area, no longer every `severe` one: PilotApp slice
-078's T3, a test gap, went on it twice with nothing changed (AIWF-329, **ruled**). A new label was considered and dropped: B3 carried `severe` already, and a label every
-author must state costs every append for a case this rare.
+(§ 9), the wrap-up runs before the push and settles what is owed, and the driver holds the push on
+what it did not ([`owed.py`](../../plugins/dev/tools/owed.py)). The list is an entry due before the
+push or in a sensitive area, no longer every `severe` one: PilotApp slice 078's T3, a test gap, went
+on it twice with nothing changed (AIWF-329, **ruled**). A project's own check is the second guard:
+the driver runs the scan of a public repository over the range to be pushed and holds the push on a
+hit (**ruled**, `tail-redesign-plan-2026-12-23.md` § 9, R9). A new label was considered and dropped:
+B3 carried `severe` already, and a label every author must state costs every append for a case this
+rare.
 
 ### The shared spec tree is leased (v0.9.36)
 
@@ -663,11 +678,11 @@ later: `IaC/HelmCharts` #5668 deployed both stages and `kubecoder@prd` crash-loo
 **Evidence.** The build number and the bail message in the entry; the ruling existed only as prose
 in `plan.md`, invisible to the driver.
 
-**Change.** `plan.md` gains `## Push holds`, the one `##` section the run loop reads; held repos are
-left out of the push check, named in the test phase's dispatch as a deterministic fact, and reported
-as one Outstanding-actions entry each instead of nudged and bailed. A hold bullet the parser cannot
-read is a plan structure error, because a hold missed silently is a repo the driver pushes
-(`plan-template.md` § Push holds).
+**Change.** `plan.md` gained `## Push holds`, then the one `##` section the run loop read. The driver
+pushes no held repo and leaves it out of the push check, names it in the dispatch of a session that
+pushes as a deterministic fact, and reports it as one action of the operator's instead of nudging and
+bailing. A hold bullet the parser cannot read is a plan structure error, because a hold missed
+silently is a repo the driver pushes (`plan-template.md` § Push holds).
 
 **Readout.** No recurrence recorded. `/dev:plan-slice` and `/dev:run-slice` both say a ruling
 forbidding a push needs its machine-readable half.
@@ -679,18 +694,19 @@ phase"); the consult answered `complete`, the test phase pushed to confirm, and 
 tree could never pass (the comment above `_sweep_targets` in `run_loop.py`).
 
 **Change.** After the last phase the driver runs lint + build + test per component across every repo
-in the run's `bases`, so the tree's whole gate state is a driver-run fact before any loop-tail
-dispatch, and what becomes of a red was decided at the consult, where it costs nothing, never at push
-time. The sweep was reused only while every swept HEAD matched. Since the tail redesign
-(2026-12-23) the driver routes a red by rule, and a run that holds none stands for the rest of the
-run (`run-loop.md` § After the last phase).
+in the run's `bases`, so the tree's whole gate state is a driver-run fact before the review and the
+push, and what becomes of a red is decided where it costs nothing, never at push time. The consult
+decided it at first, and the sweep was reused only while every swept HEAD matched. It is the full
+test run now: the driver routes its red by rule, and one that holds none stands for the rest of the
+run (§ 9; `run-loop.md` § Full test run and § A red full test run).
 
 **Readout.** The generation rider then told the consult and the test agent that "the driver's later
 full-sweep gate covers" the mechanical residue they fix on the spot — false in one direction, since
 the test phase pushes before anything re-sweeps. v0.7.5 corrected it to what was true: the sweep
 re-ran on any commit it had not seen, never before a push the agent's own procedure doc ordered.
-Prompt and doc wording only. With a green run standing, no sweep follows such a commit at all, and
-the rider says that.
+Prompt and doc wording only. With a green run standing, no full run follows such a commit at all, and
+the rider says that to a session that pushes. Behind a delivery of the driver's the residue is left
+as it is, since a commit there would start another.
 
 ### Preflight owns the pull (v0.9.13)
 
@@ -751,9 +767,10 @@ pointers runs every phase; `[devlock] lease` alone defaults off; `Design philoso
 instance data in every writer and reviewer dispatch instead of an ambient line
 ([`project-contract.md`](../../plugins/dev/docs/project-contract.md)). No fallback to the old lines.
 
-**Readout.** Two repos onboarded on it, KubeCoder and Ansible. A project running no test phase
-leaves `verification.json` unverified, and `run-loop.md` says so rather than leaving it to be
-discovered.
+**Readout.** Two repos onboarded on it, KubeCoder and Ansible. A project running no test phase was
+left with `verification.json` unverified, and `run-loop.md` said so rather than leaving it to be
+discovered. Since the tail redesign Acceptance runs in every project, and with `test_phase` off it
+rules the criteria from the code and the suites (`run-loop.md` § Acceptance).
 
 ### Switching off the test phase leaves nobody pushing (v0.9.0)
 
@@ -761,10 +778,11 @@ discovered.
 test phase's procedure doc was what pushed. The card that asked for an optional test phase did not
 ask about this, and the loop could not survive it.
 
-**Change.** With the phase off, the driver pushes where the push check would have run, honouring
-`## Push holds` as the test agent does; `[push] enabled = false` switches the concern off entirely and
-rebases the doc branch onto the local base rather than an `origin/<base>` behind by everything the
-slice did.
+**Change.** With the phase off, the driver pushed where the push check would have run, honouring
+`## Push holds` as the test agent does; `[push] enabled = false` switched the concern off entirely and
+had the doc branch rebased onto the local base rather than an `origin/<base>` behind by everything the
+slice did. Both are Delivery's now, in every project: it makes the push, and with `[push] enabled =
+false` it gates and checks and pushes nothing (`run-loop.md` § Delivery).
 
 **Readout.** Not yet exercised on a slice in this corpus (every KubeCoder slice in it ran the test
 phase).
@@ -783,7 +801,8 @@ still sitting unverified in `slices/completed/` — **measured**.
 brought up to date from the shipped diff — and carries no slice task; a requirement that is a doc
 change is a phase with its own `Target:` (the spec repo resolves as a sibling), and every criterion
 in `verification.json` must be earnable by a phase. Prose only: `plan-template.md`, both plan
-agents, `test-agent` rule 1 (an unearned criterion is `fail`, never deferred).
+agents, `test-agent` rule 1 (an unearned criterion is `fail`, never deferred, but for one the plan
+marks `owed_after`, or one that needs a repo not delivered yet: that one is `owed`).
 
 **Readout.** Slice 190's P3 targets `../KubeCoderSpecs` to state a contract refusal — a doc task as a
 phase, reviewed and merged like any other (its `plan.md`).
@@ -848,9 +867,9 @@ aside in the same ruling. The lesson without a catalogue entry at the time: the 
 role *reads* per turn, not how hard it thinks — context is 67–84 % of every Opus role's cost — which
 became the second research run ([`measurement.md`](measurement.md)).
 
-### The yield boundary half of 0.9.16 (not in this checkout)
+### The yield boundary half of 0.9.16
 
-**Incident (unconfirmed here — from the operator's session notes).** Slice 192's P3 was read as a
+**Incident.** Slice 192's P3 was read as a
 "dead wait": a headless session that backgrounded a command and was never resumed when it completed.
 0.9.16 shipped a rule against it alongside its other half (the shipped diff is the slice's own landed
 ranges).
@@ -864,3 +883,47 @@ command has no deadline.
 registers say nothing about it.
 
 **Readout.** Untested; the first hung command under the new rule is the read.
+
+## 9. The tail
+
+### The run after its last phase, redesigned (2026-12-23)
+
+**Incident.** What follows the last coding phase took a third of a recent PilotApp run at the median
+and nearly half at the mean, so each of its steps was read for what it costs and what it has bought.
+
+**Evidence.** PilotAppSpecs `research/post-coding-tail/findings.md`: 78 completed slices, read on
+2026-12-22 at 0.10.167 (**measured**). "Recent" is the last 25 of them.
+
+- **160 minutes at the median** went by after the last coding phase in a recent slice, 189 at the
+  mean, waits on the operator not counted.
+- **The suites ran whole about five times a slice**: two sweeps at the median, the doc gate and two
+  builds. 147 sweeps ran in all, and before 40 of the 69 later ones nothing but a consult had come.
+- **The test phase took 45 minutes, 34 of them a session waiting** for the build and the rollout.
+- **Every slice pushed at least twice**, the test phase and then the doc landing. No step read the
+  second push's build, and product code or tests had changed after the test phase's clean verdict in
+  21 of the recent 25.
+
+**Change.** What writes comes first, on a suite that was green before the review read it; then the
+driver delivers, and a short session rules the criteria on what went out
+([`run-loop.md`](../../plugins/dev/docs/run-loop.md) § After the last phase). The specification and
+the rulings, R1 to R14, are
+[`tail-redesign-plan-2026-12-23.md`](../research/tail-redesign-plan-2026-12-23.md) § 1 to § 7 and
+§ 9. What went, and what took its place:
+
+| Went | What it had bought | In its place | Ruling |
+|---|---|---|---|
+| The completion consult after a green run | 86 times "complete" out of 86; 86 close-out entries struck, in 42 slices | Nothing asks whether work is left: the review reads the plan and every done-record, and Acceptance rules each criterion. The wrap-up reconciles the report and fixes the residue | R3 |
+| The completion consult after a red one | 6 phases appended, one of them a deadlock it diagnosed after its own `flake` had a timeout raised; 8 `flake` answers | The driver's rules: the test-fixer, a red phase, a noted entry with its card request, or the operator's question | R8 |
+| The sweep after any later commit | 15 red of 147, three of them the slices' own | One full test run before the review, which stands; a gate over what changed since, and the build as the second full run | R4, R5, R6 |
+| The doc gate as a step, with the docs' own landing | 91 runs, 1,182 minutes, 13 red, none of them traced to the doc-writer or the wrap-up | The docs merge locally, and Delivery's gate and push carry them | R1 |
+| The second push | A second build, which nothing read | One push, behind the wrap-up and the docs | R1 |
+| The test agent's push and wait | 34 of its 45 minutes; the build found 4 of its 9 phases | Delivery, by the commands the project names. The agent still pushes where it names none, where the plan says so, and where origin cannot be taken in | R7 |
+| The wrap-up after the test phase | 10 of the test agent's 144 entries struck before the operator read them | It runs before the docs, and what that session enters reaches the operator as written | R1, R2 |
+
+**What it gives up.** The docs, the decisions and the feature ledger are written before the slice is
+proven on the deployed stage (R1).
+
+**Readout.** Not yet read; it is released whole, at the operator's word (R11). The estimate,
+arithmetic on the medians and no measurement, is a tail of about 115 minutes and one build a slice
+less. The wrap-up took on work, so its minutes are read over the first slices, and the step split if
+it grows (R14).

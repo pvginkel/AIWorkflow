@@ -121,11 +121,12 @@ mispriced: consult 1 appended a phase for a test-durability nit — with the con
 forced, 8.7 % of the slice — reasoning "cheaper to fix than to card", a comparison 0.5.0 had
 deleted (`../research/status.md` C7, 2026-08-15 log line; **measured**).
 
-v0.5.1 re-priced it in the consult's own prompt: a phase costs an executor round, a review round
-and the consult the generation forces (with the consult retired, another test phase); a close-out
-entry costs the operator one word. Generation 1
+v0.5.1 re-priced it in the consult's own prompt: a phase cost an executor round, a review round
+and the consult the generation forced; a close-out entry costs the operator one word. Generation 1
 appends only work the plan *owes* and no phase delivered; generation 2 blocking work only; a third
-pending generation bails to the operator (`GENERATION_BARS` in `plugins/dev/tools/run_prompts.py`;
+pending generation bails to the operator. The consult is retired and the bar is Acceptance's, whose
+price for a phase counts the docs and the delivery again too (`GENERATION_BARS` in
+`plugins/dev/tools/run_prompts.py`;
 the rule in [`run-loop.md`](../../plugins/dev/docs/run-loop.md) § The generation bar). The
 six-report read of 2026-08-17 counted zero generation-1 appended phases in six runs
 (`status.md` C7).
@@ -428,7 +429,10 @@ on the repositories, which the doc-phase measurement of 2026-09-05 put at about 
 work; more inline fixes than the operator asked for, in code no reviewer reads; six labels
 more per entry. Every number above rests on labels a reader gave — an author knows more than
 its entry says, and has a stake a reader has not — and the wrap-up was never simulated. The
-first live slice is looked at before the second runs, and the readout comes after five.
+first live slice is looked at before the second runs, and the readout comes after five. Read since,
+on PilotApp: 77 wrap-ups were given 1,039 entries, fixed 362, asked for a card on 138 and left 409,
+at 23 minutes a slice at the median of the recent 25; of 20 fixes read, 4 were of a defect a user
+would meet (PilotAppSpecs `research/post-coding-tail/findings.md` § 1 and § 8; **measured**).
 
 **The three lines (0.9.70, 2026-10-02).** The first eight reports under the tables showed the
 entry itself in the way. Of the 23 actions that reached the operator, 11 ended with nothing
@@ -489,8 +493,8 @@ in three places, and replaced them rather than port them (the plan's § 2, in
 
 - **The write model.** Ten changes in four weeks (0.9.65 to 0.9.142) had added take-back and
   correction verbs to an append-only, author-owned store, and synced it both ways through the
-  rendered file. Since 0.10.2 the store is open to every author until the render and frozen
-  after it, and it renders once, at the run's end, after the wrap-up. The take-backs, `held`,
+  rendered file. Since 0.10.2 the store is open to every author until the render the run registers,
+  at its end, and frozen after it for all but the continuation. The take-backs, `held`,
   `import`, the `Disposition:` read-back, the report's hash and the run loop's `report_edited`
   stop went.
 - **The page.** `close-out.md` is now the document Pilot reads, one ask per entry that comes to
@@ -513,7 +517,11 @@ in three places, and replaced them rather than port them (the plan's § 2, in
   holds, gives a proposal where its author gave none, and makes sure the proposal has a vehicle
   once the run is over: never a phase of this run, never a slice already planned or shipped.
   It runs before the render a completed run registers; a bail's render is a record nobody
-  registers.
+  registers. Since the tail redesign it runs before the docs and the push, so nobody vets what
+  Acceptance's session enters: that reaches the operator as written (**ruled**,
+  [`tail-redesign-plan-2026-12-23.md`](../research/tail-redesign-plan-2026-12-23.md) § 9, R2). It also
+  settles the entries owed before the push, and the driver holds the push on what it did not
+  ([`improvements.md`](improvements.md) § 6).
 
 **Measured:** all 68 close-out stores in six spec repos render as documents PilotApp's own
 parser accepts, 1,044 blocks, and each answered copy absorbs back into rulings (0.10.2).

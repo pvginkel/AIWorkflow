@@ -731,7 +731,7 @@ def test_a_branch_without_an_upstream_is_refused():
 
 def test_unpushed_commits_alone_are_left_where_they_are():
     """Ahead but not behind: those commits are the operator's, and the run loop
-    pushes at its test phase — preflight neither pushes nor rewrites them."""
+    pushes them in Delivery — preflight neither pushes nor rewrites them."""
     subproc = scripted_subprocess(repo_rules("2\t0"))
     with synced(subproc):
         preflight.check_synced(APP, None)

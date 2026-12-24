@@ -8,19 +8,24 @@ the spec-tree guard an older plugin installed in the spec repo (§ Notes on the 
 sync that brings the environment's repos up to their origins (§ Notes on the sync), and the `kc
 project setup` the run baseline runs before its build (§ Notes on the run baseline).
 
-**Silent on success** — but for its notes: the line saying it removed the spec-tree guard, under
-`plan` a `warning:` line for each repo the sync passed over (§ Notes on the sync), and under
-`run` a `warning:` line with what the refactor check found (§ Notes on the refactor check), under
-`plan` and `run` one for each component of the target repo whose `cwd` lies outside it, which no phase
-can target ([run-loop.md](run-loop.md) § The plan is the queue), one
-for each repo kc marks shared whose manifest declares a setup, which no phase worktree gets
-([run-loop.md](run-loop.md) § The plan is the queue), one where the run loop takes a moved origin
-([run-loop.md](run-loop.md) § After the last phase, *Origin before the push*) and no
-`[migrations]` table says what a migration is, since it then takes one whatever migrations both
-sides carry, and one when
-the baseline's setup went red or timed out and its build was green (§ Notes on the run baseline). It stops at the first check that fails, and the failure is data:
-the check, the fact it found and the fix that makes it pass (§ Output). The run loop does **not**
-re-run preflight, so `/dev:run-slice` is the gate.
+**Silent on success**, but for its notes. One says that it removed the spec-tree guard. The others are
+`warning:` lines:
+
+- under `plan`, each repo the sync passed over (§ Notes on the sync);
+- under `plan` and `run`, each component of the target repo whose `cwd` lies outside it, which no phase
+  can target ([run-loop.md](run-loop.md) § The plan is the queue);
+- under `run`:
+  - what the refactor check found (§ Notes on the refactor check);
+  - each repo kc marks shared whose manifest declares a setup, which no phase worktree gets
+    ([run-loop.md](run-loop.md) § The plan is the queue);
+  - that the run loop takes a moved origin ([run-loop.md](run-loop.md) § Delivery) and no
+    `[migrations]` table says what a migration is, since it then takes one whatever migrations both
+    sides carry;
+  - a baseline setup that went red or timed out with its build green (§ Notes on the run baseline).
+
+It stops at the first check that fails, and the failure is data: the check, the fact it found and the
+fix that makes it pass (§ Output). The run loop does **not** re-run preflight, so `/dev:run-slice` is
+the gate.
 
 ## Output
 
@@ -42,19 +47,19 @@ carries one object and stderr nothing, pass or fail:
  "fact": "…", "fix": "…", "output": "…", "notes": []}
 ```
 
-A pass is `{"result": "pass", "profile": …, "notes": [{"check": …, "note": …}]}`; the `run`
-profile's adds `"push": {"enabled": …, "deploys": …, "deploys_stated": …}`, the project's
-`[push]` keys as [`project-contract.md`](project-contract.md) reads them, and whether the file
-sets `deploys` or the default stands, for the stage that asks before a push that deploys. It adds
-`"phase_gate": {"selection": true}` where the project's phase gates run a selection of its tests
-([run-loop.md](run-loop.md) § The per-phase round), and no such key where they run them all,
-`"doc_gate": {"selection": true}` the same for its doc gate ([run-loop.md](run-loop.md) § The doc
-gate), and
-`"devlock": {"take_origin": true}` where the run takes a moved origin before it pushes, and
-`"delivery": {"before": […], "push": […], "follow": […], "others": true}`, the repos `[delivery]` names
-each command for, with no key for one it names nowhere, and whether it names checks for a repo that has
-no entry. A stage runs
-`--json` and renders a failure into an `action` document ([pilot.md](pilot.md) § The
+A pass is `{"result": "pass", "profile": …, "notes": [{"check": …, "note": …}]}`. The `run` profile's
+adds what the stage has to know of the run to come, as [`project-contract.md`](project-contract.md) reads
+the project's file. Each key but `push` is there only where it says something:
+
+| Key | What it says |
+|---|---|
+| `"push": {"enabled": …, "deploys": …, "deploys_stated": …}` | the `[push]` keys, and whether the file sets `deploys` or the default stands, for the stage that asks before a push that deploys |
+| `"phase_gate": {"selection": true}` | the phase gates run a selection of the project's tests |
+| `"doc_gate": {"selection": true}` | the gates after the full test run do |
+| `"devlock": {"take_origin": true}` | the run takes a moved origin in before it pushes |
+| `"delivery": {"before": […], "push": […], "follow": […], "others": true}` | the repos `[delivery]` names each command for, a command it names nowhere left out, and whether it names checks for a repo that has no entry |
+
+A stage runs `--json` and renders a failure into an `action` document ([pilot.md](pilot.md) § The
 documents). The exit code is the same either way.
 
 ## Exit codes
@@ -72,7 +77,7 @@ documents). The exit code is the same either way.
 | `kc` on PATH | `kc` | ✓ | ✓ | ✓ |
 | Control plane healthy: `kc status` (worker daemon + controller) | `kc_status` | – | ✓ | ✓ |
 | In a git repository: the target repo resolves | `git_repo` | ✓ | ✓ | ✓ |
-| Manifest valid: `kc project list --output=json` returns ≥1 component; one whose `cwd` lies outside the repo is a `warning:` line | `manifest` | – | ✓ | ✓ |
+| Manifest valid: `kc project list --output=json` returns ≥1 component | `manifest` | – | ✓ | ✓ |
 | `.aiworkflowrc` present, parses, names no unknown key | `config` | ✓ | ✓ | ✓ |
 | `spec_repo` set, path exists (directory) | `spec_repo` | ✓ | ✓ | ✓ |
 | The spec-tree guard removed: a pre-commit hook an older plugin installed in the spec repo | `spec_tree_guard` | ✓ | ✓ | ✓ |
@@ -80,9 +85,9 @@ documents). The exit code is the same either way.
 | `test_phase.strategy` set + exists — only when the phase runs | `test_phase.strategy` | – | – | ✓ |
 | `doc_phase.plan` set + exists — only when the phase runs | `doc_phase.plan` | – | – | ✓ |
 | `devlock.lease` resolvable — only when one is named | `devlock` | – | – | ✓ |
-| Each `[[delivery.repos]]` path is a git checkout — only with a `[delivery]` table | `delivery` | – | – | ✓ |
 | Each `migrations.paths` glob matches a file the repo tracks — only when `[migrations]` is set | `migrations` | – | – | ✓ |
 | Each `[[component_paths]]` component is listed and runs from the repo root, and each of its globs matches a file the repo tracks — only when one is set | `component_paths` | – | – | ✓ |
+| Each `[[delivery.repos]]` path is a git checkout — only with a `[delivery]` table | `delivery` | – | – | ✓ |
 | `--slice` names a slice folder — only with `--slice` | `slice` | – | ✓ | ✓ |
 | Declared Target repos cloned: no pending phase of the `--slice` plan targets a repo path `.kubecoder/config.yaml` declares and the pod has not cloned — only with `--slice` | `targets_cloned` | – | ✓ | ✓ |
 | Clean working tree | `clean_tree` | – | – | ✓ |
@@ -171,20 +176,19 @@ phase mandatory again. See [`project-contract.md`](project-contract.md) for the 
   ([`project-contract.md`](project-contract.md) § Refactor): the files over its limit, in the
   repo and in its spec repo, and with `qlty = true` the functions at or over its complexity bar
   and the identical code, in the repo's source. Preflight counts nothing itself: it acts on what
-  `refactor_check.py` finds, the count the run loop's split step acts on too. No table, nothing.
+  `refactor_check.py` finds, the count the run loop's Refactoring acts on too. No table, nothing.
 - **When it runs.** After the sync, under `plan` and `run`, so it counts the tree as pulled and
   reads the table as the pull left it.
-- **Under `plan` it refuses** (exit 1). A run fixes what it grew
-  ([run-loop.md](run-loop.md) § After the last phase); this is the catch-all for what grew outside
-  one — the doc phase and the wrap-up after a run's count, the sessions between runs. The fact
-  lists each finding with what was measured and its bar. The plan stage takes it as it takes any
-  failure. The fix it names goes by what was found, and the slice is planned again after it:
+- **Under `plan` it refuses** (exit 1). A run fixes what it grew ([run-loop.md](run-loop.md)
+  § Refactoring); this is the catch-all for what grew outside its count: the fix phases, the wrap-up and
+  the doc phase after it, the sessions between runs. The fact lists each finding with what was measured
+  and its bar. The plan stage takes it as it takes any failure. The fix it names goes by what was found,
+  and the slice is planned again after it:
   - **One or two functions over the complexity bar, and nothing else:** split them in a plain
     commit with the repo's gate green. A slice and its run cost more than that split.
   - **Anything more:** `/dev:refactor`, the ad hoc refactoring run that fixes them.
 - **Under `run` it warns:** one `warning:` line with the count of each kind and its bar, and the
-  run goes on. A planned slice runs as planned, and the run's split step fixes what is over a bar
-  before the run ends.
+  run goes on. A planned slice runs as planned, and the run's Refactoring fixes what is over a bar.
 - **A check that cannot count fails both** (exit 1), never a silent pass: a glob git refuses, a
   spec repo that is not there to count in, a `.aiworkflowrc` the pull broke. What git said is
   the output. With `qlty = true` there are three more:
@@ -253,12 +257,10 @@ phase mandatory again. See [`project-contract.md`](project-contract.md) for the 
   upstream or a rebase that does not apply is the operator's to resolve by hand (exit 1) — the
   session that ran preflight does not resolve it either. A repo on a phase branch is exit 1 too, but a
   live run's branch is waited out, not resolved.
-- **Mid-run, the loop moves a base only at a fresh phase's start.** Its own fetches are
-  refs-only, save that a fresh phase's base is brought to its origin before the branch is cut:
-  fast-forwarded where it has no commits of its own, and where it has — the slice's earlier
-  phases — rebased onto origin, or merged with it in a shared repo, where the run pushes that
-  repo ([`run-loop.md`](run-loop.md) § Fetch). The pull that rebases the operator's own local
-  commits onto origin is their call, made once here.
+- **Mid-run, the loop brings a base onto its origin itself**: at a fresh phase's start
+  ([`run-loop.md`](run-loop.md) § The per-phase round, *Fetch*) and, where it takes a moved origin,
+  before a full test run and a push (§ Delivery there). Every other fetch of its own is refs-only. The
+  pull that rebases the operator's own local commits onto origin is their call, made once here.
 
 ## Notes on the run baseline
 

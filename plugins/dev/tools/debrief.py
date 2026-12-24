@@ -495,7 +495,7 @@ def run_figures(state: dict) -> list[str]:
             f"{labels.get(f'P{pid}.code') or f'P{pid}'}: "
             f"{_n(record.get('executor_rounds'), 'code round')}, "
             f"{reviewed}{_took(own)}")
-    # the split step's phases, which the driver appended for the refactor
+    # Refactoring's phases, which the driver appended for the refactor
     # check's findings, and the findings its count after them still found
     split = state.get("refactor") if isinstance(state.get("refactor"),
                                                 dict) else {}
