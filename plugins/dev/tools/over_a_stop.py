@@ -102,7 +102,7 @@ def clear(loop, roots: Iterable[Path] | None = None) -> None:
         if loop._works_in_worktree(root) or not (root / ".git").exists():
             continue
         on = loop._current_branch(root)
-        _name_head(loop, root, on, FOUND)
+        put_aside.head(loop, FOUND, root)
         aside(loop, root, step=FOUND)
         _back(loop, root, on, loop._base_branch(root), "[aside]")
     put_aside.report(loop)
@@ -127,7 +127,7 @@ def look(loop) -> None:
                                 or _writer_waits(loop, on)):
                 _edits(loop, root, stood, on)
             continue
-        _name_head(loop, root, on)
+        put_aside.head(loop, STEP, root)
         _edits(loop, root, stood if a_rounds(loop, root) else None, on)
         _back(loop, root, on, _left_on(loop, root, base, stood, on), "[resume]")
     put_aside.report(loop)
@@ -212,16 +212,6 @@ def _left_on(loop, root: Path, base: str, stood: dict | None, on: str) -> str:
                     "branch", "--list", branch, root=root):
             return branch
     return base
-
-
-def _name_head(loop, root: Path, on: str, step: str = STEP) -> None:
-    """A branch for what was committed on a detached head and is on none: the
-    next checkout leaves it to the reflog."""
-    loose = loop.git("rev-list", "--reverse", "HEAD", "--not", "--branches",
-                     "--remotes", root=root, check=False).split() \
-        if on == "HEAD" else ()
-    if loose:
-        put_aside.keep(loop, step, root, loose, "HEAD")
 
 
 def _edits(loop, root: Path, stood: dict | None, on: str) -> None:

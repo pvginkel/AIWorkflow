@@ -284,9 +284,13 @@ you feel this went for you. The verdict is JSON, with your debrief as its
 `debrief`:
   {{"outcome": "clean" | "issues" | "blocked",
     "summary": "<what you measured, what you fixed and committed, or the escalation>",
+    "commits": [{{"repo": "{root}",
+                 "sha": "<the full sha of each commit you made, oldest first>"}}],
     "debrief": "<your debrief>"}}
 `clean` only with your fix committed on {branch}; `issues` hands the red to
-the code-writer, with your summary as its brief.
+the code-writer, with your summary as its brief. `commits` is `[]` where you
+committed nothing, and lists one you leave behind an `issues` too: the driver
+takes that back as yours, and keeps any other as somebody else's.
 """
 
 # Where a phase has no handover on record from a code-writer round, the

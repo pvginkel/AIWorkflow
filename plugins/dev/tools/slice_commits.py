@@ -345,6 +345,15 @@ def came(loop, root: Path, base: str, was: str) -> list[str]:
     return [sha for sha in new if sha not in before]
 
 
+def unnamed(loop, root: Path, base: str, was: str) -> list[str]:
+    """Those of them that no record of the run has: a session left one out of its
+    verdict, somebody made it by hand, or it is what a rewrite made of commits
+    that the record had (history_rewrite.py)."""
+    new = came(loop, root, base, was)
+    ours = mine(loop, root, new)
+    return [sha for sha in new if sha not in ours]
+
+
 def find(loop, pid: str, ps: dict) -> None:
     """Phase `pid` has merged: what came into the base of each repo of the
     slice's since the driver last looked, and that no record of the run has, on
@@ -358,11 +367,7 @@ def find(loop, pid: str, ps: dict) -> None:
                        root=root, check=False)
         if not now or now == was:
             continue
-        new = came(loop, root, base, was)
-        ours = mine(loop, root, new)
-        for sha in new:
-            if sha in ours:
-                continue
+        for sha in unnamed(loop, root, base, was):
             ps.setdefault("outside_commits", []).append(
                 {"repo": key, "sha": sha, "unreported": True})
             loop.log(f"[P{pid}] {sha[:12]} came into {base} in {root.name} and "

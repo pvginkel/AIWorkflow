@@ -452,7 +452,9 @@ the driver. What each is about is [run-loop.md](run-loop.md)'s, in the section n
   - a test-fixer that was `blocked` on a red of the full test run which then passed: the red has its
     own entry, or its phase (§ A red full test run);
   - a wrap-up left out with nothing to land, and the criteria that went back to their old words
-    since the driver died with the wrap-up's session (§ Wrap-up).
+    since the driver died with the wrap-up's session (§ Wrap-up);
+  - what stood in a repo as a round of the run's was cut short, and is put aside
+    ([runner-state.md](runner-state.md) § What the driver takes out of a repo).
 - **To the wrap-up, to look**, events with trigger and impact `unknown`. One entered after the
   wrap-up reaches the operator, as one nobody looked at:
   - the findings a slice review leaves unresolved when the slice goes on, past its cycle's cap on
@@ -475,8 +477,9 @@ the driver. What each is about is [run-loop.md](run-loop.md)'s, in the section n
   - an event, a test-fixer that was `blocked` on a red of Delivery's gate which then passed, since
     nobody is left to look (§ Delivery).
 - **To the operator, as a risk**, events labelled `severe`:
-  - work found in a repo that the run cannot tell for its own, and put aside
-    ([runner-state.md](runner-state.md) § Resume and crash recovery);
+  - work found in a repo that the run cannot tell for its own, put aside, and named by nothing that
+    reports the round it was found behind
+    ([runner-state.md](runner-state.md) § What the driver takes out of a repo);
   - a hit of a check before a push that an answer let out, a check that an answer retired, and the
     checks that the project's table lost or changed for the slices to come (§ Delivery);
   - in the fixes pass, what the project's push command found across a push that went out, and

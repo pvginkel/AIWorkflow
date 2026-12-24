@@ -235,8 +235,9 @@ verbatim, **this phase's section whole**, earlier phases' done-record **summarie
 never the record's narrative nor the phase text, which is the distractor; a record without the
 list rides whole and the driver's log says so — later phases' headings and `Target:` lines, every
 acceptance criterion, and `git diff --stat` of what each earlier phase changed, over the phase's
-own landed range in its repo (`landed` in `state.json`, recorded at its ff-merge) — never the
-base branch since the slice began, which in parallel lanes carries the other lanes' merges.
+own landed range in its repo (`landed` in `state.json`, recorded at its ff-merge) and over each
+commit it made outside that — never the base branch since the slice began, which in parallel lanes
+carries the other lanes' merges.
 The writer reads that instead of the whole plan; the plan stays the file it edits and the file it
 opens for what the digest points at. The slice review reads the whole plan — a feature of the
 review, not a cost. Then:
@@ -511,8 +512,10 @@ review, not a cost. Then:
   against its commits. A `clean` that committed nothing is `issues` — a re-run to green is no fix —
   and so is a `clean` that left the tree dirty after the commit nudge, one that left the phase's
   branch (which is checked back out), and a session with no valid verdict. Whatever is not `clean`
-  leaves no commit and no edit: what it committed is reset away (`taken_back` on its row) and what
-  it left uncommitted is discarded, ignored files kept. A `clean` is gated again, and spends no
+  leaves no commit and no edit: the branch goes back to where the round found it (`taken_back` on
+  its row), and what its verdict does not list as its own is put aside for the operator
+  ([runner-state.md](runner-state.md) § What the driver takes out of a repo). A `clean` is gated
+  again, and spends no
   executor round; an `issues` is the round's executor fix round, which reads the measurement and the
   fixer's summary; a `blocked` bails `blocked` with its summary, but on a red its gate passes
   (below). The fixer belongs to the gate: it is no step of Pilot's of its own, and only the executor
@@ -728,8 +731,8 @@ answers, its verdict says where the red belongs (`placed`) and which Target the 
 - `clean`, its fix committed: the full run is made again. No phase, no generation. The fix counts
   while it is in the tree: taken out by hand over a stop, the red has none.
 - Not settled, and the slice's own: what it committed is taken back, and a red phase follows. Any
-  other commit made on the base meanwhile is put aside before the base goes back
-  ([runner-state.md](runner-state.md) § Resume and crash recovery).
+  other commit made on the base meanwhile, and any edit, is put aside before the base goes back
+  ([runner-state.md](runner-state.md) § What the driver takes out of a repo).
 - Not settled, and older than the slice or placed nowhere: the red is **noted**. The report gets a
   defect entry with a card request, one per suite, the row reads `noted (close-out <id>)` on that
   commit, the push is not held, and no phase is appended. A later commit in that repo is a tree
@@ -898,8 +901,8 @@ resume's first work, ahead of a phase the operator added with it. What the resum
   message and its lines, moved by a rebase or not, the run stops (`blocked`), as it does over an id
   the review did not find. It is read before a `proceed` of the same review; the two together have
   the slice go on with what the first does not name. The driver's record of the slice's commits
-  follows a rewrite (`tools/history_rewrite.py`), so that the doc phase is not handed the old diff
-  with the text in it.
+  follows a rewrite (§ Delivery, *Whose a commit is*), so that nobody is handed the old diff with the
+  text in it.
 - **Stop the slice**: the run stays stopped.
 
 What the slice goes on with unresolved, the findings a later round left unfunded among it, stands in
@@ -963,12 +966,14 @@ it left uncommitted, a commit outside its branches, a red of its own, or an erro
 the stage is a *soft failure*:
 
 - All of its commits are left out, in every code repo, green ones included. The branches stay,
-  unmerged. What it left uncommitted is discarded.
+  unmerged. What is uncommitted in a tree is put aside, since somebody may have made it there
+  beside the session, and so is a commit on a base
+  ([runner-state.md](runner-state.md) § What the driver takes out of a repo).
 - What it wrote in the store and in `verification.json` is taken back (below). What else it
   committed in the spec repo, a fold or prose, stays, since that tree has no branch of the
   wrap-up's.
-- An event of the report names the branches, and what is still owed before the push or Acceptance,
-  since the run stops on that (§ Delivery, *The hold*). Where commits stand on the branches it asks
+- An event of the report names the branches, where each thing that was put aside is, and what is
+  still owed before the push or Acceptance, since the run stops on that (§ Delivery, *The hold*). Where commits stand on the branches it asks
   to land them, which is a `fix now` of the fixes pass's.
 - Each entry it was given, or changed, gets the run loop's note on what became of it.
 
@@ -1263,9 +1268,20 @@ its subject, which a rebase, a cherry-pick and an amend keep, against the run's 
 phases landed, what they committed outside their Targets and what its other sessions reported. As
 each phase merges the driver looks at what came into the base of every repo of the run that no other
 session shares. What is on no record there, and origin did not bring, goes on that phase's record as
-`unreported`: its writer left it out, or somebody made it by hand. **A repo that a phase committed
-in and none targets is one of the run's from then on**, with its place in the full test run, the
-gates and the pushes. The run does not take it, and the commit is an action of the operator's in the
+`unreported`: its writer left it out, or somebody made it by hand.
+
+**A base that somebody rewrote takes nothing of the slice's off the record**
+(`tools/history_rewrite.py`), whether or not a ruling says so. Each commit on record is moved to the
+one it is now, those of the docs among them, and a phase's range to where its first and its last are.
+A squash with new words or a new date leaves nothing to know a commit by, and a range that holds
+origin's commits is not looked for as one. What the base has then over the slice's start, that origin
+did not bring and no record has, goes on the record that lost its own: a phase's as `unreported`, of
+the phase whose old commit it is, else of the last that lost any. So the review, the docs, the digest,
+the migration check and the hold read it, and no old commit is handed to anybody. Whose work is in a
+commit that no verdict names nobody can say, so every phase's `Never print:` paths are held out of it.
+
+**A repo that a phase committed in and none targets is one of the run's from then on**, with its
+place in the full test run, the gates and the pushes. The run does not take it, and the commit is an action of the operator's in the
 close-out report,
 
 - where nothing could push it: the repo has no `origin` or no base, or its base has not got the commit;
@@ -1614,8 +1630,9 @@ What the pass does, in order:
   entry's picks back, and the entry is carded.
 - **One `dev:wrap-up` session makes every other fix** ([wrap-up.md](../agents/wrap-up.md) § The
   fixes pass). When it has ended, the trees are settled as after the first wrap-up. A session that
-  timed out or left a tree dirty is a soft failure, and so is a `blocked`: nothing in a code repo goes
-  out, the branches stay, and each entry is carded with the reason.
+  timed out, or a tree that is dirty as it ends, is a soft failure, and so is a `blocked`: nothing in a
+  code repo goes out, the branches stay, and each entry is carded with the reason and with where what was
+  uncommitted is.
 - **In a tree that other sessions share a commit is the pass's only where its session's verdict
   reports it** (`commits`), whatever sha it has since. The spec repo is such a tree. An entry's id in
   a subject says nothing there: each slice has a B1, and others are committed beside the pass's. In 3

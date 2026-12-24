@@ -1,7 +1,9 @@
-"""Tests for put_aside — what a resume finds in a repo and cannot tell for the
-run's own, kept before the driver resets anything. Over real git, on the
-scripted loop of test_run_loop.py: no session and no suite runs. What each step
-of the run does with it is tested there, with that step.
+"""Tests for put_aside — what the driver takes out of a repo, kept before it
+resets anything, and told to the operator once. Over real git, on the scripted
+loop of test_run_loop.py: no session and no suite runs. The rounds that are taken
+back with somebody's work in them are played at the end, each by the real
+`run()` or the fixes pass; what else each step does with it is tested with that
+step.
 
 Stdlib only; runs standalone and under pytest.
 
@@ -21,7 +23,11 @@ if str(TOOLS) not in sys.path:
 
 import close_out  # noqa: E402
 import put_aside  # noqa: E402
+import test_fixes_delivery as tf  # noqa: E402
+import test_over_a_stop as o  # noqa: E402
 import test_run_loop as t  # noqa: E402
+from test_delivery import fixer  # noqa: E402
+from test_run_loop import V  # noqa: E402
 
 BRANCH = t.DOCS
 
@@ -45,8 +51,8 @@ def events(loop):
             if e["kind"] == "event"]
 
 
-def leave(loop, repo, mine):
-    put_aside.leave(loop, "docs", repo, BRANCH, "main", mine)
+def leave(loop, repo, mine, **how):
+    put_aside.leave(loop, "docs", repo, BRANCH, "main", mine, **how)
     assert t.sh(repo, "branch", "--show-current") == "main"
     assert not t.sh(repo, "branch", "--list", BRANCH)
 
@@ -56,12 +62,42 @@ def asides(repo):
                 "--format=%(refname:short)").split()
 
 
-def test_a_branch_goes_with_what_the_round_is_known_to_have_made():
-    with on_a_branch("docs: one", "docs: two") as (r, repo, _):
-        mine = put_aside.own(r, repo, BRANCH, "main")
-        leave(r, repo, mine)
+def test_a_branch_goes_with_what_the_rounds_verdict_lists():
+    """What stood there as the round ended went whole, and with it a commit that
+    somebody had made beside the session (L14 of the last review)."""
+    with on_a_branch("docs: one", "docs: two") as (r, repo, shas):
+        leave(r, repo, put_aside.own(r, repo, BRANCH, "main"), its=set(shas))
         assert not asides(repo) and "put_aside" not in r.state
         assert t.real_log(repo) == ["init"]
+    with on_a_branch("docs: one", "by hand") as (r, repo, shas):
+        leave(r, repo, put_aside.own(r, repo, BRANCH, "main"), its={shas[0]})
+        [row] = r.state["put_aside"]
+        assert [c["sha"] for c in row["commits"]] == shas[1:]
+        assert asides(repo) == [row["branch"]]
+        put_aside.report(r)
+        [event] = events(r)
+        assert close_out.route(event)[0] == "operator:risk"
+
+
+def test_what_a_round_that_was_cut_short_had_left_is_kept_and_asks_nobody():
+    """It listed no commit, and is most likely the round's own: the record says
+    where it is. With anything made there since, the operator is asked."""
+    for since, asks in ((None, False), ("edit", True), ("commit", True)):
+        with on_a_branch("docs: one") as (r, repo, shas):
+            (repo / "app.py").write_text("half\n")
+            mine = put_aside.own(r, repo, BRANCH, "main")
+            if since == "edit":
+                (repo / "new.md").write_text("by hand\n")
+            elif since:
+                shas.append(t.commit_file(repo, "new.md", "x\n", "by hand"))
+            leave(r, repo, mine, cut=True)
+            put_aside.report(r)
+            tree, branch = r.state["put_aside"]
+            assert "+half" in Path(tree["patch"]).read_text()
+            assert [c["sha"] for c in branch["commits"]] == shas
+            [event] = events(r)
+            assert (close_out.route(event)[0] == "operator:risk") is asks
+            assert "`aside/074-docs`" in "\n".join(event["body"])
 
 
 def test_a_branch_nothing_is_known_of_is_kept_whole():
@@ -105,24 +141,65 @@ def test_each_branch_has_a_name_of_its_own_and_no_commit_two():
         assert asides(repo) == ["aside/074-docs", "aside/074-docs-2"]
 
 
-def test_uncommitted_work_goes_only_where_it_is_as_the_round_left_it():
-    for since, kept in ((None, False), ("more\n", True)):
+def test_nothing_uncommitted_goes_without_a_copy():
+    """Not what stood there as the round ended either: somebody can have worked
+    beside its session."""
+    for since in ("half\n", "more\n"):
         with on_a_branch() as (r, repo, _):
             (repo / "app.py").write_text("half\n")
             (repo / "new.md").write_text("half\n")
             mine = put_aside.own(r, repo, BRANCH, "main")
             assert mine["commits"] == [] and mine["tree"]
-            if since:
-                (repo / "new.md").write_text(since)
+            (repo / "new.md").write_text(since)
             leave(r, repo, mine)
             assert not t.sh(repo, "status", "--porcelain")
             aside = r.slice_dir / "set-aside"
-            assert aside.exists() is kept
-            if kept:
-                assert "+half" in (aside / "docs-repo.patch").read_text()
-                assert (aside / "docs-repo-untracked" / "new.md").read_text() \
-                    == "more\n"
-                assert (aside / ".gitignore").read_text() == "*\n"
+            assert "+half" in (aside / "docs-repo.patch").read_text()
+            assert (aside / "docs-repo-untracked" / "new.md").read_text() \
+                == since
+            assert (aside / ".gitignore").read_text() == "*\n"
+
+
+def test_a_name_that_was_told_of_is_no_other_things():
+    """The operator applied the patch and deleted both. What is put aside after
+    that had their names, and read as told."""
+    with on_a_branch("by hand") as (r, repo, shas):
+        for n in range(2):
+            (repo / "app.py").write_text(f"by hand {n}\n")
+            put_aside.tree(r, "docs", repo)
+            put_aside.keep(r, "docs", repo, shas, BRANCH)
+            put_aside.report(r)
+            assert len(events(r)) == n + 1
+            for patch in (r.slice_dir / "set-aside").glob("*.patch"):
+                patch.unlink()
+            t.sh(repo, "branch", "-D", *asides(repo))
+        assert [row.get("branch") or Path(row["patch"]).name
+                for row in r.state["put_aside"]] == [
+            "docs-repo.patch", "aside/074-docs",
+            "docs-repo-2.patch", "aside/074-docs-2"]
+
+
+def test_what_an_entry_or_a_stop_names_has_no_event_of_its_own():
+    """`report` finds who told of it, and enters what nobody did."""
+    with on_a_branch("by hand") as (r, repo, shas):
+        rows = put_aside.back(r, "test-fixer", repo, t.sh(
+            repo, "rev-parse", "main"))
+        (repo / "app.py").write_text("by hand\n")
+        rows += put_aside.back(r, "test-fixer", repo, "main")
+        (repo / "new.md").write_text("by hand\n")
+        put_aside.tree(r, "docs", repo)
+        close_out.append_entry(
+            r.slice_dir, "Bugs", "The suite is red now and then",
+            put_aside.said(rows[:1]), consequence="c", provenance="read P1")
+        r.state["bailouts"] = [{"ts": "today", "details":
+                                put_aside.said(rows[1:])}]
+        put_aside.report(r)
+        [event] = events(r)
+        assert [row["entry"] for row in r.state["put_aside"]] == [
+            "B2", "the stop of today", event["id"]]
+        assert "docs-repo-untracked" in event["body"][-1]
+        assert len([line for line in event["body"]
+                    if line.startswith("- ")]) == 1
 
 
 def test_a_version_that_was_staged_and_then_edited_over_is_kept():
@@ -218,8 +295,231 @@ def test_the_module_reaches_the_driver_through_the_loop_alone():
                              if isinstance(n, ast.Import) else
                              [n.module] if isinstance(n, ast.ImportFrom)
                              else [])}
-    assert imported == {"shutil", "collections.abc", "pathlib", "close_out",
-                        "loop_errors"}
+    assert imported == {"contextlib", "json", "shutil", "collections.abc",
+                        "pathlib", "close_out", "loop_errors"}
+
+
+# -- each round that is taken back, with somebody at work beside it --------------
+
+def works(root):
+    """An effect: somebody edits a file of `root` while a session is at work,
+    makes a new one, and commits a third."""
+    def effect(*_):
+        page = next(root / name for name in ("philosophy.md", o.CHART)
+                    if (root / name).exists())
+        t.commit_file(root, "theirs.txt", "by hand\n", "by hand")
+        page.write_text(page.read_text() + "# an idea\n")
+        (root / "idea.md").write_text("an idea\n")
+    return effect
+
+
+def lists_it(loop, verdict, root, sha):
+    """The session's verdict, once it has made the commit that it lists."""
+    loop._pending[1].write_text(json.dumps(
+        {**verdict, "commits": [{"repo": str(root), "sha": sha}]}))
+
+
+def kept(root, slice_dir):
+    """All of that is somewhere: the edit and the new file in the slice's folder,
+    each with its row, and the commit on a branch. The rows, and what told the
+    operator of them."""
+    rows = [row for row in t.load_state(slice_dir)["put_aside"]
+            if row["repo"] == str(root)]
+    [tree] = [row for row in rows if "patch" in row]
+    assert "+# an idea" in Path(tree["patch"]).read_text()
+    assert (Path(tree["untracked"]) / "idea.md").read_text() == "an idea\n"
+    assert "by hand" in t.sh(root, "log", "--branches", "--format=%s")
+    return rows, {row["entry"] for row in rows}
+
+
+def entry(slice_dir, eid):
+    return next(e for e in json.loads((slice_dir / "close-out.json").read_text(
+        ))["entries"] if e["id"] == eid)
+
+
+def names(text, rows):
+    """Whether `text` says where each of the rows is."""
+    return all(f"{Path(row['patch']).name}`" in text if "patch" in row
+               else f"`{row['branch']}`" in text for row in rows)
+
+
+def test_a_phase_gates_test_fixer_takes_nothing_of_somebody_elses_back():
+    """Its `issues` went on to the writer's round, and neither the commit nor
+    the edit was anywhere (L14 of the last review). Its own commit, which its
+    verdict lists, goes as before."""
+    for lists in (False, True):
+        with o.the_run() as d:
+            verdict = fixer("issues")[1]
+
+            def session(loop, d=d, lists=lists, verdict=verdict):
+                if lists:
+                    sha = t.commit_file(d.app, "try.py", "a = 1\n", "a try")
+                    lists_it(loop, verdict, d.app, sha)
+                else:
+                    works(d.app)()
+
+            plan = d.slice_dir / "plan.md"
+            plan.write_text(plan.read_text().rstrip()
+                            + f"\n\n### P2 — More\nTarget: {t.PROJECT}\n\nIt.\n")
+            assert d.runs([
+                (*V["exec_done"], o.commits_all(d.app, "src/two.py")),
+                ("test-fixer", verdict, session),
+                (*V["exec_done"], o.commits_all(d.app, "src/three.py")),
+                V["review_signoff"], V["doc_done"], V["test_clean"]],
+                at="phases", gates=[False], base_gates=[True]) == 0
+            assert not d.r.script
+            if lists:
+                assert not t.load_state(d.slice_dir).get("put_aside")
+                assert not asides(d.app)
+                continue
+            rows, told = kept(d.app, d.slice_dir)
+            assert asides(d.app) == ["aside/074-test-fixer"]
+            [event] = [entry(d.slice_dir, eid) for eid in told]
+            assert close_out.route(event)[0] == "operator:risk"
+            assert names("\n".join(event["body"]), rows)
+            assert not t.sh(d.app, "log", "origin/main", "--format=%s",
+                            "--", "theirs.txt", "idea.md")
+            [prompt] = [p for role, p in d.r.prompts if role == "test-fixer"]
+            assert '"commits": [{"repo": "' + str(d.app) in prompt
+
+
+def test_what_reports_a_reds_round_names_what_was_put_aside_in_it():
+    """The full test run's and Delivery's. The entry on a red that is noted and
+    the question say where it is, and there is no event beside them; where a red
+    phase follows nobody else tells of it, so there is one."""
+    for at, placed in (("sweep", "unplaced"), ("sweep", "in_slice"),
+                       ("delivery", "unplaced")):
+        with o.the_run() as d:
+            red = (*fixer("issues", placed), works(d.app))
+            if at == "sweep":
+                d.r.state["gate_sweep"] = None
+                phase = [(*V["exec_done"], o.commits_all(d.app)),
+                         V["review_signoff"]] if placed == "in_slice" else []
+                assert d.runs([red, *phase, V["doc_done"], V["test_clean"]],
+                              at="sweep", sweep_reds={o.SUITE}) == 0
+            else:
+                assert d.runs([V["doc_done"], red], at="delivery",
+                              delivery_gates=[False]) == 4
+                rows, _ = kept(d.app, d.slice_dir)
+                bail = json.loads((d.slice_dir / "bailout.json").read_text())
+                assert names(Path(bail["document"]).read_text(), rows)
+                # which funds a phase, as nothing in the plan says otherwise
+                assert o.resumed(d, [
+                    (*V["exec_done"], o.commits_all(d.app)),
+                    V["review_signoff"], V["doc_done"], V["test_clean"]]) == 0
+            assert not d.r.script
+            rows, [by] = kept(d.app, d.slice_dir)
+            if at == "delivery":
+                assert by.startswith("the stop of ")
+                continue
+            told = entry(d.slice_dir, by)
+            assert names("\n".join(told["body"]), rows)
+            assert told["kind"] == (
+                "defect" if placed == "unplaced" else "event")
+
+
+def test_what_somebody_does_beside_the_wrap_ups_session_is_in_its_event():
+    """In any repo of the run's. Its being left out was told, and the edit was
+    gone."""
+    for name in ("app", "deploy"):
+        with o.the_run() as d:
+            d.r.state["wrap_up"] = None
+            tf.enters()(d.slice_dir)
+            d.r._save_state()
+            root = getattr(d, name)
+            assert d.runs([V["doc_done"], V["test_clean"]], at="sweep",
+                          wrap_ups=[({"outcome": "done", "summary": "x"},
+                                     works(root))]) == 0
+            rows, [by] = kept(root, d.slice_dir)
+            event = entry(d.slice_dir, by)
+            assert event["headline"].startswith(
+                "The wrap-up was left out of the landing: it left uncommitted "
+                f"changes in {root.name}, or somebody made them there")
+            assert names("\n".join(event["body"]), rows)
+
+
+def test_a_commit_that_a_session_leaves_on_a_detached_head_has_a_branch():
+    """The driver checks its own branch out again, and nothing named it."""
+    with tempfile.TemporaryDirectory() as tmp, t.plain_git():
+        slice_dir, _, sib, _ = t.tail_world(tmp)
+
+        def tries(_):
+            t.sh(sib, "checkout", "-q", "--detach")
+            t.commit_file(sib, "values.yaml", "by hand\n", "by hand")
+            return []
+
+        rec = t.fixer_in(sib, slice_dir, tries)
+        assert rec["as"] == "issues"
+        assert t.sh(sib, "branch", "--show-current") == "main"
+        assert t.real_log(sib, "aside/074-test-fixer")[0] == "by hand"
+        assert "`aside/074-test-fixer`" in rec["summary"]
+    with o.the_run() as d:
+        d.r.state["wrap_up"] = None
+        tf.enters()(d.slice_dir)
+        d.r._save_state()
+
+        def session(loop):
+            t.sh(d.app, "checkout", "-q", "--detach")
+            t.commit_file(d.app, "values.yaml", "by hand\n", "by hand")
+
+        assert d.runs([V["doc_done"], V["test_clean"]], at="sweep", wrap_ups=[
+            ({"outcome": "done", "summary": "x"}, session)]) == 0
+        state = t.load_state(d.slice_dir)
+        assert state["wrap_up"]["outcome"] == "landed"
+        [row] = state["put_aside"]
+        assert t.real_log(d.app, row["branch"])[0] == "by hand"
+        assert names("\n".join(entry(d.slice_dir, row["entry"])["body"]), [row])
+
+
+def test_what_somebody_does_beside_the_fixes_passes_session_is_on_the_card():
+    """The likeliest place, since the pass runs just after the operator has
+    answered. Where no card of the driver's says so, an event does."""
+    for name, own_card in ((tf.APP, False), (tf.SIB, False), (tf.SIB, True)):
+        with tf.fixing(fixes=(("B1", tf.APP),)) as p:
+            root = p.repos[name]
+
+            def asks(loop, p=p, own_card=own_card):
+                if own_card:
+                    close_out.restate_entry(p.slice_dir, "B1", "wrap-up",
+                                            "It wants a design", "More of it.")
+                    close_out.propose_entry(p.slice_dir, "B1", "wrap-up",
+                                            "Design it.", mark="card")
+
+            assert p.run(also=(works(root), asks)) == 0
+            rows, [by] = kept(root, p.slice_dir)
+            assert p.fx["entries"]["B1"]["state"] == "carded"
+            said = "\n".join(p.entry("B1")["restated"]["body"])
+            if own_card:
+                event = entry(p.slice_dir, by)
+                assert close_out.route(event)[0] == "operator:risk"
+                assert by in [ask["id"] for ask in p.fx["asks"]]
+                said = "\n".join(event["body"])
+            else:
+                assert by == "B1"
+            assert names(said, rows)
+
+
+def test_what_somebody_does_beside_a_doc_writer_that_asks_is_kept():
+    """Its branch is cut anew once it is answered, and went with all that was
+    committed on it. The pages that its verdict lists still go."""
+    with o.the_run() as d:
+        verdict = {"outcome": "question", "summary": "which?"}
+
+        def session(loop):
+            lists_it(loop, verdict, d.app, t.commit_file(
+                d.app, "page.md", "half\n", "docs: half"))
+            works(d.app)()
+
+        assert d.runs([("doc-writer", verdict, session)], at="docs") == 4
+        assert o.resumed(d, [V["doc_done"], V["test_clean"]]) == 0
+        assert t.real_log(d.app, "aside/074-docs")[0] != "docs: half"
+        said = t.sh(d.app, "log", "--format=%s", "-p", "aside/074-docs")
+        assert "by hand" in said and "+# an idea" in said
+        [row] = t.load_state(d.slice_dir)["put_aside"]
+        event = entry(d.slice_dir, row["entry"])
+        assert close_out.route(event)[0] == "operator:risk"
+        assert "`aside/074-docs`" in "\n".join(event["body"])
+        assert "docs: half" not in "\n".join(event["body"])
 
 
 if __name__ == "__main__":

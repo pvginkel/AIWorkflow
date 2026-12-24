@@ -2120,7 +2120,8 @@ class OutsideCommit(NamedTuple):
     `Never print:` paths. `named` is where the phase named it: `ledger
     <file>`, its `Review:` file, or empty for its writer's verdict. `found` is
     one that nobody named, and that the driver found in the base as the phase
-    merged (slice_commits.py)."""
+    merged (slice_commits.py) or once its commits were rewritten
+    (history_rewrite.py): `held` is every phase's paths then."""
     key: Path
     repo: str
     phase: str
@@ -2134,9 +2135,10 @@ class OutsideCommit(NamedTuple):
     def label(self) -> str:
         """Its section's, in a diff file."""
         return f"P{self.phase}, " + (
-            self.named or ("a commit that came into the base by its merge and "
-                           "that NO VERDICT NAMES, its writer's or one made "
-                           "by hand" if self.found
+            self.named or ("a commit that came into the base by its merge, or "
+                           "as its commits were rewritten by hand, and that NO "
+                           "VERDICT NAMES, its writer's or one made by hand"
+                           if self.found
                            else "a commit outside its Target"))
 
     @property
@@ -8878,12 +8880,15 @@ class RunLoop:
 
         Every dispatch enters the stops a resume has not reported yet
         (`_report_bailouts`) before anything else: this is the first moment
-        the report exists and the stop is known to be over.
+        the report exists and the stop is known to be over. So does what was
+        put aside and nothing told the operator of (put_aside.py): what
+        reports the round before this one has done so by now.
 
         The round over, ruled or bailing, the spec repo is pushed
         (`_push_spec`): what the session committed there goes out with it."""
         with pushing_after(self._push_spec):
             self._report_bailouts()
+            put_aside.report(self)
             shown = display or role
             label = f"[P{phase_id}] [{shown}]" if phase_id else f"[{shown}]"
             record = self._pending_reattach(role, phase_id)
@@ -11035,7 +11040,9 @@ class RunLoop:
         contributes nothing here — those are reported in the doc phase's
         rows, not the digest. An earlier record the digest could not
         summarise gets a log line, so a run whose writers wrote records
-        off-shape says so (`records_without_summary`)."""
+        off-shape says so (`records_without_summary`). A commit outside its
+        Target has a `--stat` too, and so has each one that stands for a range
+        a rewrite put off the record (`slice_commits.made`)."""
         try:
             plan_text = self.plan_path.read_text()
         except OSError:
@@ -11053,15 +11060,13 @@ class RunLoop:
         except (OSError, ValueError, AttributeError):
             criteria = []
         touched: list[tuple[str, str]] = []
-        for pid, landed in self._landed()[0]:
-            root = Path(landed["root"])
-            pathspec = self._bookkeeping_pathspec(root)
-            stat = self.git("diff", "--stat=100",
-                            f"{landed['base']}..{landed['head']}",
+        for at in slice_commits.made(self):
+            pathspec = self._bookkeeping_pathspec(at.root)
+            stat = self.git("diff", "--stat=100", f"{at.base}..{at.head}",
                             *(["--", *pathspec] if pathspec else []),
-                            root=root, check=False)
+                            root=at.root, check=False)
             if stat:
-                touched.append((f"P{pid} in {landed['root']}", stat))
+                touched.append((f"P{at.phase} in {at.root}", stat))
         return build_phase_digest(plan_text, phase_id, intent, criteria,
                                   touched)
 
@@ -13013,7 +13018,7 @@ class RunLoop:
                     is None else "the slice"),
             secrets=("\n" + textwrap.indent(secrets, "  ") if secrets
                      else ""),
-            philosophy_line=self._philosophy_line(),
+            philosophy_line=self._philosophy_line(), root=work,
             verdict_path=verdict_path)
         self.log(f"[P{phase_id}] gate-fix round {r}: the test-fixer takes the "
                  "red first")
@@ -13067,28 +13072,30 @@ class RunLoop:
         since `head_before` — two of the trial's fixers handed back
         unsettled and kept their commits. `branch` is the phase's, or, on a
         sweep's red (`phase_id` None), the base the sweep ran on. A tree left
-        off it is checked back out, its uncommitted edits discarded, and a
+        off it is checked back out, and a
         `clean` there is `issues`. A `clean` with a dirty tree takes the
         commit nudge (`_ensure_committed`), and so does a round with no
         valid verdict, whose verdict the nudge may salvage; a tree still
         dirty after it, or no verdict still, is `issues` and never a bail, so
         the executor round, or the red phase, still gets its turn. A `clean` that
         committed nothing is `issues`: a re-run to green is no fix. Whatever
-        is not `clean` leaves no commit and no edit: what it committed is
-        taken back (`reset --hard` to `head_before`) and what it left
-        uncommitted is discarded. On a base, a commit its verdict does not
-        report may be anybody's, and has a branch first
-        (`_keep_unreported`)."""
+        is not `clean` leaves no commit and no edit: the branch goes back to
+        `head_before`, through put_aside.py. Somebody can have worked there
+        beside it, so what was uncommitted has a copy, and a commit its
+        verdict does not list a branch; the `summary` opens with where they
+        are, for whatever reports the round."""
         label = (f"[P{phase_id}] [test-fixer]" if phase_id
                  else "[test-fixer]")
         whose = ("the phase's branch" if phase_id
                  else "the branch the full test run was on")
         answered = verdict.get("outcome") or "blocked"
         outcome, why = answered, None
+        aside: list[dict | None] = []
         on = self.git("rev-parse", "--abbrev-ref", "HEAD", root=work,
                       check=False)
         if on != branch:
-            self._discard_uncommitted(work)
+            aside += [put_aside.tree(self, "test-fixer", work),
+                      put_aside.head(self, "test-fixer", work)]
             self.git("checkout", branch, root=work)
             self.log(f"{label} it left {work} on {on or '?'}, not {branch} — "
                      f"{branch} checked back out")
@@ -13125,49 +13132,27 @@ class RunLoop:
                 count = self.git("rev-list", "--count", f"{head_before}..HEAD",
                                  root=work, check=False)
                 taken = int(count) if count.isdigit() else 0
-            dirty = self._worktree_dirty(work)
-            if taken and not phase_id:
-                self._keep_unreported(work, head_before, head, verdict)
-            if head != head_before or dirty:
-                self.git("reset", "--hard", head_before, root=work)
-                self._discard_uncommitted(work)
+            aside += put_aside.back(self, "test-fixer", work, head_before,
+                                    self._listed(verdict))
             if taken:
                 self.log(f"{label} the test-fixer answered `{answered}` and "
                          f"left {taken} commit(s) — taken back: a hand-back "
                          "that is not clean leaves no commit"
                          # off the base itself, so the log keeps the way back
                          + ("" if phase_id else f" (their tip was {head})"))
-            if dirty:
-                self.log(f"{label} its uncommitted edits in {work} discarded")
+            summary = " ".join(filter(None, (
+                put_aside.said(filter(None, aside)), summary)))
         return {"verdict": str(verdict_path), "outcome": answered,
                 "as": outcome, "summary": summary, "head_before": head_before,
                 "taken_back": taken}
 
-    def _keep_unreported(self, root: Path, since: str, head: str,
-                         verdict: dict) -> None:
-        """The commits `since..head` of a base about to go back to `since`,
-        put aside but for those the test-fixer's `verdict` reports."""
-        listed = verdict.get("commits")
-        mine = {found[2] for entry in (listed if isinstance(listed, list)
+    def _listed(self, verdict: dict | None) -> set[str]:
+        """The shas of the commits that a round's `verdict` lists as its
+        own."""
+        listed = verdict.get("commits") if isinstance(verdict, dict) else None
+        return {found[2] for entry in (listed if isinstance(listed, list)
                                        else ())
                 if not isinstance(found := self._reported_commit(entry), str)}
-        theirs = [sha for sha in put_aside.over(self, root, since, head)
-                  if sha not in mine]
-        if theirs:
-            put_aside.keep(self, "test-fixer", root, theirs, head)
-            put_aside.report(self)
-
-    def _discard_uncommitted(self, root: Path) -> None:
-        """Whatever `root` holds uncommitted, gone: tracked edits reset to
-        HEAD (`_reset_tracked`), and files git does not ignore and does not
-        track removed — never an ignored one."""
-        if not self._worktree_dirty(root):
-            return
-        self._reset_tracked(root)
-        if self._worktree_dirty(root):
-            pathspec = self._bookkeeping_pathspec(root)
-            self.git("clean", "-fd", *(["--", *pathspec] if pathspec else []),
-                     root=root)
 
     @staticmethod
     def _fixer_line(m: dict | None) -> str:
@@ -13926,10 +13911,7 @@ class RunLoop:
         rows += held_rows + outside_rows + own_rows
         for pid in subject:
             if pid in unranged:
-                rows.append(
-                    f"- P{pid}: merged with no range on record (an earlier "
-                    "plugin version, or a resume past a crash at its merge) "
-                    "— its changes are not in the files above")
+                rows.append(self._unranged_row(pid))
             elif pid not in shown:
                 fix = self._fix_phase(pid) or {}
                 if fix.get("refuted"):
@@ -14673,8 +14655,15 @@ class RunLoop:
         subject = asked.get("subject") or ()
         outside = {at.root.resolve() for at in slice_commits.made(
             self, subject)}
-        landed = {Path(at["root"]).resolve() for pid, at in self._landed()[0]
-                  if pid in subject}
+        ranged, unranged = self._landed()
+        homes = [at["root"] for pid, at in ranged if pid in subject]
+        for pid in unranged:
+            # its range is off the record after a rewrite: its Target's
+            if pid in subject:
+                with contextlib.suppress(ValueError, Bailout):
+                    homes.append(self._resolve_target(str(
+                        self.state["phases"][pid].get("target"))).git_root)
+        landed = {Path(home).resolve() for home in homes}
         return [at for at in every if at.resolve() == root.resolve()
                 or at.resolve() in outside - landed] or every
 
@@ -17221,14 +17210,18 @@ class RunLoop:
         uncommitted. A phase that runs first would commit that, and would be
         gated and reviewed on the doc branch where its Target is another repo.
 
-        What the round is not known to have left is put aside (put_aside.py),
-        or the base takes it. What it left uncommitted in a sibling goes too,
-        since neither that phase's writer nor the next doc-writer is to commit
-        it as its own: what is there by now is that alone (over_a_stop.py)."""
+        The pages go that the round's verdict lists, one that asked something
+        among them. Whatever else is there is put aside (put_aside.py), or the
+        base takes it, and so is what is uncommitted in a sibling, since
+        neither that phase's writer nor the next doc-writer is to commit it as
+        its own."""
         ds = self.state["doc_phase"]
         root = self.repo_root
+        verdict = _read_json(self._doc_verdict_path(ds["run"]))
         put_aside.leave(self, "docs", root, self._doc_branch(),
-                        self._base_branch(root), ds.get("own"))
+                        self._base_branch(root), ds.get("own"),
+                        self._listed(verdict),
+                        cut=not _verdict_valid("doc-writer", verdict))
         for repo in map(Path, ds.get("watched") or ()):
             # a phase's own tree, whose round may be taken up, stays
             if not self._current_branch(repo).startswith(
@@ -17614,16 +17607,24 @@ class RunLoop:
                         "report")
             rows.append(row)
         for pid in (p for p in unranged if p in only):
-            rows.append(
-                f"- P{pid}: merged with no range on record (an earlier "
-                "plugin version, a resume past a crash at its merge, or its "
-                "commits rewritten by hand) — its changes are not in the "
-                "files above")
-            self.log(f"doc phase: P{pid} merged with no range on record — "
-                     "its changes are not in the diff files")
+            rows.append(self._unranged_row(pid))
+            self.log(f"doc phase: {rows[-1].removeprefix('- ')}")
         return rows + held_rows + unhandled + unreported
 
     # What the doc phase's diff files and a slice review's are made of alike.
+
+    def _unranged_row(self, pid: str) -> str:
+        """The dispatch row of merged phase `pid`, which has no landed range on
+        record. What a rewrite made of its commits is on record all the same,
+        its own or a later phase's (`history_rewrite.follow`)."""
+        return (f"- P{pid}: merged with no range on record (an earlier plugin "
+                "version, a resume past a crash at its merge, or its commits "
+                "rewritten by hand) — "
+                + ("what came into the base and no verdict names is in the "
+                   "files above, a section per commit, this phase's changes "
+                   "among it where they are there"
+                   if any(at.found for at in slice_commits.made(self)) else
+                   "its changes are not in the files above"))
 
     def _section_spec(self, repo: str, held: Sequence[str]) -> list[str]:
         """The pathspec a section over `repo` is diffed with: the workflow's
@@ -17725,6 +17726,10 @@ class RunLoop:
         commits: list[OutsideCommit] = []
         rows: list[str] = []
         seen: set[tuple[Path, str]] = set()
+        every = tuple(dict.fromkeys(
+            path for pid, ps in self.state["phases"].items()
+            if ps.get("status") == "merged" and pid in by_id
+            for path in by_id[pid].never_print or ()))
 
         def take(phase: Phase, named: str, resolved: tuple[str, str, str],
                  found: bool = False) -> None:
@@ -17736,7 +17741,9 @@ class RunLoop:
             if not self._in_landed(ranged, top, sha):
                 commits.append(OutsideCommit(
                     key, top, phase.id, named, parent, sha,
-                    tuple(phase.never_print or ()), found))
+                    # whose work is in one that nobody named, nobody can say
+                    every if found else tuple(phase.never_print or ()),
+                    found))
         for pid, ps in self.state["phases"].items():
             phase = by_id.get(pid)
             if ps.get("status") != "merged" or phase is None \
@@ -19549,11 +19556,14 @@ class RunLoop:
 
     def _wrap_up_settle(self, wu: dict, ctx: dict, branch: str | None = None,
                         label: str = "[wrap-up]") -> list[str]:
-        """After the session, whatever its outcome: what it left uncommitted
-        discarded where it left it, the head of each wrap-up branch recorded,
+        """After the session, whatever its outcome: what is uncommitted, its
+        own or somebody's who worked there beside it, put aside, the head of
+        each wrap-up branch recorded,
         every tree back on the branch the stage expects, and a base that
-        moved put back where it stood. Returns what it found,
-        each a soft failure. Idempotent — the leave-out runs it again, over
+        moved put back where it stood, its commits on a branch. Returns what
+        it found,
+        each a soft failure; where it is now is for the stage's report to say
+        (`put_aside.untold`). Idempotent — the leave-out runs it again, over
         whatever a later step left half done, and a second pass over a
         settled tree finds nothing.
 
@@ -19563,18 +19573,20 @@ class RunLoop:
         settles its own `branch` the same way, under its `label`."""
         problems: list[str] = []
         branch = branch or self._wrap_up_branch()
+        step = "wrap-up" if branch == self._wrap_up_branch() else "fixes"
         for key, watch in ctx["watch"].items():
             root = watch["root"]
-            if not watch["dirty"] and self._worktree_dirty(root):
-                where = self._current_branch(root)
-                self._wrap_up_discard(root)
-                problems.append(f"it left uncommitted changes in {root.name} "
-                                f"(discarded on {where})")
+            if not watch["dirty"] and put_aside.tree(self, step, root):
+                problems.append(
+                    f"it left uncommitted changes in {root.name}, or somebody "
+                    "made them there meanwhile (put aside, on "
+                    f"{self._current_branch(root)})")
             info = wu["repos"].get(key)
             if info is not None and self.git("branch", "--list", branch,
                                              root=root):
                 info["head"] = self.git("rev-parse", branch, root=root)
             if self._current_branch(root) != watch["expected"]:
+                put_aside.head(self, step, root)
                 self.git("checkout", watch["expected"], root=root)
         for (key, ref), sha in ctx["guard"].items():
             root = Path(key)
@@ -19586,10 +19598,8 @@ class RunLoop:
             if loose := put_aside.over(
                     self, root, sha, now, [branch] if self.git(
                         "branch", "--list", branch, root=root) else ()):
-                step = ("wrap-up" if branch == self._wrap_up_branch()
-                        else "fixes")
-                kept = (", kept on `" + put_aside.name_tip(
-                    self, step, root, loose, now) + "`")
+                kept = ", kept on `" + put_aside.keep(
+                    self, step, root, loose, now)["branch"] + "`"
             if self._current_branch(root) == ref:
                 self.git("reset", "--hard", sha, root=root)
             else:
@@ -19600,15 +19610,6 @@ class RunLoop:
                             f"{root.name} moved to {now[:12]}{kept})")
         self._save_state()
         return problems
-
-    def _wrap_up_discard(self, root: Path) -> None:
-        """Discard what the wrap-up left uncommitted in a tree — tracked and
-        untracked alike, the slice folder's bookkeeping held out where the
-        tree holds it."""
-        self._reset_tracked(root)
-        pathspec = self._bookkeeping_pathspec(root)
-        self.git("clean", "-fd", *(["--", *pathspec] if pathspec else []),
-                 root=root)
 
     def _wrap_up_sibling_gate(self, root: Path, branch: str, base: str,
                               older: dict[str, str] | None = None,
@@ -20021,6 +20022,7 @@ class RunLoop:
                 set_left_out(self.slice_dir, eid, landing["record"])
                 self.log(f"[wrap-up] {eid} asks to land its branches: "
                          + landing["proposal"])
+            put_aside.report(self)      # the event told of what is aside
         except Exception as e:
             self.log(f"[wrap-up] the event was not entered ({e})")
         self._wrap_up_decide(wu, "left_out")
@@ -20095,14 +20097,20 @@ class RunLoop:
                          f"`{wu['store'][:12]}`, but for what has an entry "
                          "owed before the slice goes out, and is in the "
                          "history after that commit.")
+        if aside := put_aside.lines(self, "wrap-up"):
+            paras.append("What it left uncommitted, or on a base, is put "
+                         "aside, and so is what somebody made there meanwhile, "
+                         "since nothing tells the two apart:\n"
+                         + "\n".join(aside))
         return "\n\n".join(paras)
 
     def _wrap_up_clean_slate(self, wu: dict) -> None:
         """An interrupted wrap-up undone: each tree it left on its branch put
         back on its base, the wrap-up branches deleted, and what it wrote in
         the store and the criteria taken back; what was written there over the
-        stop stays (`_wrap_up_restore_store`), and what was made in a repo is
-        put aside, or its base takes it (put_aside.py). Never a failure: what
+        stop stays (`_wrap_up_restore_store`), and what is in a repo, which no
+        verdict says is the session's, is put aside, or its base takes it
+        (put_aside.py). Never a failure: what
         cannot be undone is logged, and the stage's own steps meet it
         again."""
         if self._reattach and self._reattach.get("role") == "wrap-up":
@@ -20113,7 +20121,8 @@ class RunLoop:
             root = Path(key)
             try:
                 put_aside.leave(self, "wrap-up", root, branch,
-                                self._base_branch(root), info.get("own"))
+                                self._base_branch(root), info.get("own"),
+                                cut=True)
             except Exception as e:
                 why = e.details if isinstance(e, Bailout) else str(e)
                 self.log(f"[wrap-up] {root.name} not put back ({why})")
@@ -20609,7 +20618,10 @@ class RunLoop:
         self._fixes_cards_asked(fx, before, ids)
         found = [r for r in reasons if r]
         if found:
-            raise FixesLeftOut("; ".join(found))
+            # the card is what the operator reads of it
+            raise FixesLeftOut(". ".join(filter(None, (
+                "; ".join(found), put_aside.said(
+                    put_aside.untold(self, "fixes")).rstrip(".")))))
         # 7. What each branch carries, what of a shared repo the session
         # reports, and an entry with nothing in either.
         self._fixes_read_commits(fx, branch, _read_json(verdict_path)
@@ -20993,6 +21005,7 @@ class RunLoop:
                     fix_carded(self.slice_dir, eid)
             ent["written"] = True
             self._save_state()
+        put_aside.report(self)      # but for what a card named
         # What the pass entered, and nobody has read: the document is answered.
         try:
             fx["asks"] = unasked(self.slice_dir, fx.get("known"))
@@ -21183,13 +21196,15 @@ class RunLoop:
         each tree it left on its branch put back on its base, a pick in
         progress aborted, the fixes branches deleted, and what its session
         wrote in the store taken back, but for what has an entry owed, since
-        what it committed in a repo other sessions share stands. What was made
-        in a repo beside the session's own work is put aside (put_aside.py):
-        it was made over the stop. Never a failure: what cannot be undone is
+        what it committed in a repo other sessions share stands. What is in a
+        repo beside the driver's own picks, which no verdict says is the
+        session's, is put aside (put_aside.py). Never a failure: what cannot be undone is
         logged, and the pass's own steps meet it again."""
         branch = self._fixes_branch()
         self.log("[fixes] an earlier pass stopped before its delivery — the "
                  "pass starts again from a clean slate")
+        picked = {new for repos in (fx.get("picked") or {}).values()
+                  for rows in repos.values() for _, new in rows}
         for key, info in (fx.get("repos") or {}).items():
             root = Path(key)
             if info.get("shared"):
@@ -21200,7 +21215,7 @@ class RunLoop:
                 put_aside.leave(
                     self, "fixes", root, branch,
                     info.get("base") or self._base_branch(root),
-                    info.get("own"), take=False)
+                    info.get("own"), picked, cut=True, take=False)
             except Exception as e:
                 why = e.details if isinstance(e, Bailout) else str(e)
                 self.log(f"[fixes] {root.name} not put back ({why})")
@@ -21579,8 +21594,9 @@ class RunLoop:
         # them off on the way.
         self._finish_unrun(*run_tail.STEPS)
         # A stop whose entry could not be written before is entered here, with
-        # the tree on its base and the run over.
+        # the tree on its base and the run over, and so is what was put aside.
         self._report_bailouts()
+        put_aside.report(self)
         self._remove_scratch_clones()
         self._stamp_report()
         self._summary()
