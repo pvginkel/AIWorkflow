@@ -22,3 +22,7 @@ tools:
     resources:
       limits:
         memory: 4Gi
+  # kubectl, with which PilotApp's roll check lists the pods of pilot-dev: for the
+  # ride of a running PilotApp build that the tail redesign owes (P1). No suite
+  # uses it, so it can go once that ride is made.
+  - use: iac
