@@ -4499,9 +4499,9 @@ def fixer_rows(slice_dir):
 
 # -- the change-discipline doc in the dispatches nobody reviews ---------------
 
-# No review reads what the wrap-up and the test-fixers commit, so what the
-# project's change-discipline doc forbids of a commit reaches them in their
-# own dispatches or not at all.
+# A review reads what the wrap-up, the fixes pass, Acceptance and the
+# test-fixers commit late or never, so what the project's change-discipline doc
+# forbids of a commit reaches them in their own dispatches or not at all.
 
 def discipline_line(repo):
     return ("This project's change-discipline doc is "
@@ -4541,6 +4541,41 @@ def test_the_wrap_up_is_told_of_the_change_discipline_doc():
         assert run_to_exit(r) == 0
         [session] = r.wrap_up_sessions
         assert flat(session["prompt"]).count(discipline_line(repo)) == 1
+
+
+def test_acceptance_is_told_of_the_change_discipline_doc():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
+                                     *TAIL], repo_root=repo)
+        assert run_to_exit(r) == 0 and not r.script
+        [prompt] = [p for role, p in r.prompts if role == "test-agent"]
+        assert flat(prompt).count(discipline_line(repo)) == 1
+
+
+def test_the_fixes_pass_is_told_of_the_change_discipline_doc():
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        w = fixes_world(tmp, plant=lambda w: ruled_fix(w.slice_dir, "a page"))
+        r = FixesLoop(w.slice_dir, [], repo_root=w.repo,
+                      wrap_ups=[(FIXES_DONE, fix_in(w.repo, "B1"))])
+        assert fixes_to_exit(r) == 0
+        [session] = r.wrap_up_sessions
+        assert flat(session["prompt"]).count(discipline_line(w.repo)) == 1
+
+
+def test_a_dispatch_says_nothing_where_the_project_has_no_change_discipline_doc():
+    """And no empty line stands where the sentence would."""
+    class Bare(dict):
+        def __missing__(self, key):
+            return f"<{key}>"
+
+    for template in (run_loop.FIXES_PROMPT, run_loop.TEST_PHASE_PROMPT,
+                     run_loop.WRAP_UP_PROMPT):
+        assert template.count("{philosophy_line}") == 1
+        said = template.format_map(Bare(philosophy_line=""))
+        assert "\n\n\n" not in said and "philosophy" not in said
 
 
 def test_a_green_first_gate_dispatches_no_fixer_and_measures_nothing():

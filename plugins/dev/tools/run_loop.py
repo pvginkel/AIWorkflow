@@ -16516,6 +16516,7 @@ class RunLoop:
                 self.state["gate_sweep"], SWEEP_STANCE_TEST_GREEN if pushes
                 else SWEEP_STANCE_REVIEW_GREEN),
             generation_bar=self._generation_bar(pushes),
+            philosophy_line=self._philosophy_line(),
             verdict_path=verdict_path)
 
     @staticmethod
@@ -20768,6 +20769,7 @@ class RunLoop:
                         if stands else ""),
             hold_block=self._hold_block(WRAP_UP_HOLD_BLOCK),
             plan_path=self.plan_path, slice_dir=self.slice_dir,
+            philosophy_line=self._philosophy_line(),
             verdict_path=verdict_path)
 
     def _fixes_cards_asked(self, fx: dict, before: dict,

@@ -48,10 +48,11 @@ When done:
 {pointers}"""
 
 # Carried by every dispatch to the code-writer and the code-reviewer, by the
-# plan loop's, and by the wrap-up's and both test-fixers' (GATE_FIXER_PROMPT,
-# SWEEP_FIXER_PROMPT), whose commits no review reads. The project's
-# change-discipline doc lives at a path only the config knows, and
-# code-writer's "delete, don't tombstone" rule defers to it by name.
+# plan loop's, and by those whose commits a review reads late or never: the
+# wrap-up's, the fixes pass's, Acceptance's and both test-fixers'
+# (GATE_FIXER_PROMPT, SWEEP_FIXER_PROMPT). The project's change-discipline doc
+# lives at a path only the config knows, and code-writer's "delete, don't
+# tombstone" rule defers to it by name.
 PHILOSOPHY_LINE = """
 This project's change-discipline doc is {philosophy} — its rules bind this
 work.
@@ -987,7 +988,7 @@ Deterministic facts from the driver:
 - {close_out_line}
 {starts_line}{met_block}{origin_line}{hold_block}{push_line}{delivered_block}{rulings_block}
 {sweep_block}
-
+{philosophy_line}
 Findings route through a generation bar, stated for this pass:
 
 {generation_bar}
@@ -1426,7 +1427,7 @@ Deterministic facts from the driver:
   hand-back the driver gates what you committed once over the stack,
   pushes it, follows its build and records each fix with its commit as the
   upstream holds it, or leaves it out and asks a card for every entry.
-
+{philosophy_line}
 Write your verdict to {verdict_path}: `fixed`, the entries you committed a
 fix for, and `cards`, those you took back.
 """
