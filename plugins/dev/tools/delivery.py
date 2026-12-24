@@ -43,10 +43,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
+import another_run
 import check_table
 import pilot_progress
 import project_command
 import project_config
+import push_ask
 import red_run
 import run_tail
 import slice_commits
@@ -788,7 +790,7 @@ def note(loop) -> None:
             loop._note_origin_come(root, base)
         unsettled = _record(loop)["unsettled"]
         waits = _slices(loop, root, base)
-        check_table.keep(loop, root, waits)
+        loop._stand(root)
         if not waits:
             continue
         ends = dict(zip(("from", "commit"), _ends(loop, root, base),
@@ -796,6 +798,17 @@ def note(loop) -> None:
         if unsettled.get(str(root)) != ends:
             unsettled[str(root)] = ends
             loop._save_state()
+
+
+def stand(loop, root: Path | None = None, landing: dict | None = None
+          ) -> None:
+    """The run's row beside `root`, or beside every repo it works in
+    (`check_table.keep`): as a start finds them, before a merge puts `landing`
+    there, as each step lands something, and as a stop or the end leaves them. A
+    run that an older plugin began gets its rows at its next start."""
+    _record(loop)
+    for each in [root] if root else [at for at, _ in loop._touched_roots()]:
+        check_table.keep(loop, each, landing)
 
 
 def _ends(loop, root: Path, base: str) -> tuple[str | None, str]:
@@ -923,10 +936,12 @@ def _deliver(loop) -> bool:
     origin brought, or the plan gained a phase. False once the slice is
     delivered as far as the driver takes it, and Acceptance is next.
 
-    The hold is read when the round starts, and again after a test-fixer's
-    round, whose session writes in the report too. Everything else is gone
-    over in each pass and costs nothing where nothing changed: a gate's
-    greens stand on the trees they ran on, and a check on its range.
+    The hold is read when the round starts, and again after any round of a
+    test-fixer's, whose session writes in the report too. Everything else is
+    gone over in each pass and costs nothing where nothing changed: a gate's
+    greens stand on the trees they ran on, and a check on its range. Whose
+    commits go out, and whether the operator was asked about the repo, is part
+    of the hold: it holds for a session that delivers too.
 
     While nobody has looked at a failed rollout, the round is of the repos that
     hold an answer to it alone (`only`). Once they are out that rollout is
@@ -964,18 +979,25 @@ def _deliver(loop) -> bool:
         if hold:
             loop._owed_hold()
             hold = False
-        if loop._push_on() and (loop.state.get("gate_sweep") or {}).get(
+        pushes = loop._push_on()
+        if pushes:
+            going = [(root, base) for root, base in _going(loop)
+                     if str(root) in rnd.get("only", (str(root),))]
+            another_run.hold(loop, going)
+            push_ask.hold(loop, going)
+        if pushes and (loop.state.get("gate_sweep") or {}).get(
                 "origin_since") and not loop._full_run_for_push():
             return _back(loop, rnd, ORIGIN_RED)
         stood = {str(root): _ends(loop, root, base)[1]
                  for root, base in _repos(loop)}
+        fixers = loop.state.get("test_fixer_rounds", 0)
         gate = _gate(loop, rnd, RUN)
         if gate == PHASES:
             return _back(loop, rnd, "the gate's red has a phase")
-        if gate == FIXED:
+        if gate == FIXED or loop.state.get("test_fixer_rounds", 0) != fixers:
             hold = True
             continue
-        _checks(loop, rnd, RUN)
+        read = _checks(loop, rnd, RUN)
         if not loop._push_on():
             loop.log("[delivery] the project does not push — the slice's "
                      "commits stay local")
@@ -1013,9 +1035,9 @@ def _deliver(loop) -> bool:
                              f"the plan gained {loop._unfinished_ids()}")
             return _over(loop, rnd, ALL)
         root, base, row = owed
-        if row is None and _ends(loop, root, base)[1] != stood.get(str(root)):
-            loop.log(f"[delivery] {base} moved in {root.name} since the gate "
-                     "and the checks: they come first")
+        if row is None and not _as_read(loop, root, base, stood, read):
+            loop.log(f"[delivery] {base} moved in {root.name}, or its origin "
+                     "did, since the gate and the checks: they come first")
             continue
         ended = _send(loop, rnd, root, base, row, RUN)
         if ended == PHASES:
@@ -1619,18 +1641,37 @@ def _looked_at_again(loop, push: dict | None):
 
 # -- the project's checks before a push ----------------------------------------
 
-def _checks(loop, rnd: dict, road: Road) -> None:
+def _range(ends: tuple[str | None, str]) -> str:
+    return f"{ends[0] or ''}..{ends[1]}"
+
+
+def _as_read(loop, root: Path, base: str, stood: dict[str, str],
+             read: dict[str, str]) -> bool:
+    """Whether a push of `root` now would carry what this pass gated, the commit
+    it `stood` at, and the very range its checks `read`. Origin's end counts as
+    much as the base's: where somebody took a commit off origin's branch since,
+    the same commit carries more than was read."""
+    ends = _ends(loop, root, base)
+    return ends[1] == stood.get(str(root)) and _range(ends) == read.get(
+        str(root))
+
+
+def _checks(loop, rnd: dict, road: Road) -> dict[str, str]:
     """The project's checks (check_table.py), on every repo a push is owed in,
     over the range it would carry; one that passed on that range in this round
     is not run again. The first that exits other than 0 holds the push and stops
     the run (`delivery_hold`): what it found may be in a commit, and the driver
-    takes no commit out of merged history."""
+    takes no commit out of merged history. Returned is the range that was read
+    in each repo, where no check is named too: nothing else goes out
+    (`_as_read`)."""
     check_table.taken_up(loop)
+    read: dict[str, str] = {}
     for root, base in _going(loop):
         if str(root) not in rnd.get("only", (str(root),)):
             continue
+        _taken_off(loop, root, base)
         ends = _ends(loop, root, base)
-        over = f"{ends[0] or ''}..{ends[1]}"
+        over = _range(ends)
         before = check_table.before(loop, root)
         if not before:
             _say_unread(loop, rnd, root)
@@ -1647,6 +1688,52 @@ def _checks(loop, rnd: dict, road: Road) -> None:
                     road.hold(loop, root, base, ran, over)
             # of one on record too: a stop can fall between the two
             _let_out(loop, root, ran, ends[1])
+        read[str(root)] = over
+    return read
+
+
+def _taken_off(loop, root: Path, base: str) -> None:
+    """Stop the run where a push of `root` would give origin's `base` a commit
+    that it had once and has no more: somebody took it off there, by a forced
+    push or with the branch, and that can be for what is in it, which no check
+    has to know. Known by git's own log of origin's branch, and as any commit
+    is, since the driver's take of what origin went on to gives it another
+    sha."""
+    line, (tip, _) = loop._line(root, base), _ends(loop, root, base)
+    if tip is None:
+        return
+    code, there = loop._git_attempt("ls-remote", "origin", f"refs/heads/{base}",
+                                    root=root)
+    if code == 0 and not there.strip():
+        raise Bailout("blocked", details=(
+            f"origin has no {base} in {root} any more, and it stood at "
+            f"{tip[:12]} there. This push would make it anew, with all it held. "
+            "Put the branch back on origin where it is to be there, then "
+            "resume."))
+    had = list(dict.fromkeys(loop.git(
+        "log", "-g", "--format=%H", f"refs/remotes/origin/{base}", root=root,
+        check=False).split()))
+    off = loop.git("rev-list", "--no-merges", "--ignore-missing", *had,
+                   f"^{tip}", root=root, check=False).split() if had else []
+    if not off:
+        return
+    # rebased on origin, it is there still
+    here = {sha for old in had for sha in loop.git(
+        "rev-list", "--no-merges", tip, f"^{old}", root=root,
+        check=False).split()}
+    off = set(off) - {
+        sha for sha in off if slice_commits.same(loop, root, [sha], here)}
+    back = slice_commits.same(loop, root, off, _unpushed(loop, root, base))
+    if back:
+        raise Bailout("blocked", details=(
+            f"origin's {base} in {root} had {len(back)} commit(s) that somebody "
+            f"has taken off it since. {line} here still has them, so this push "
+            "would put them back:\n"
+            + "\n".join(f"- {c.sha[:12]} {c.subject}" for c in slice_commits.log(
+                loop, root, "--no-walk=sorted", *sorted(back)))
+            + "\nWhether they go out again is for whoever took them off to say. "
+            f"Take them off {line} (`git rebase --onto`), or push them by hand "
+            "where they are to go out, then resume."))
 
 
 def _say_unread(loop, rnd: dict, root: Path) -> None:

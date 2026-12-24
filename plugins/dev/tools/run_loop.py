@@ -249,6 +249,7 @@ import over_a_stop  # noqa: E402
 import owed  # noqa: E402
 import pilot_progress  # noqa: E402
 import project_config  # noqa: E402
+import push_ask  # noqa: E402
 import put_aside  # noqa: E402
 import red_run  # noqa: E402
 import refactor_check  # noqa: E402
@@ -1694,6 +1695,16 @@ QUESTION_DOCS = {
         "the close-out report, or into plan.md where the fix is a phase, and "
         "the run resumes where it stopped: it reads the report again before "
         "anything goes out. A slice you stop stays stopped."),
+    "another_run": (
+        "another-run", "what another run left where it pushes",
+        "Nothing more of this slice goes out from there until this is settled. "
+        "Where you let those commits out, the run resumes and pushes them with "
+        "its own. Else it stays stopped, and looks again when it is started."),
+    "push_ask": (
+        "push", "a push nobody asked you about",
+        "Nothing of the slice goes out from there until this is settled. On "
+        "your word the run resumes and pushes it. A repo whose push you hold "
+        "is left for you to push, and the rest of the slice goes on."),
     "prerun_action": (
         "before-the-run", "owed before its run",
         "The run starts once every action here is done: it evaluates the "
@@ -2002,6 +2013,8 @@ _REASON_WORDS = {
     "delivery_red": "a red build of what it pushed",
     "rollout_failed": "a failed rollout of what it pushed",
     "owed_hold": "close-out entries owed before anything goes out",
+    "another_run": "commits of another run that its push would take along",
+    "push_ask": "a push that you were not asked about",
     "prerun_action": "actions owed before it starts",
     "generation_exhausted": "follow-up work appended past its cap",
     "plan_doc": "a plan problem only you can fix",
@@ -6463,8 +6476,12 @@ def oom_killed_bailout(phase_id: str | None, kills: Sequence[dict], ran: str,
 
 class RunLoop:
     def __init__(self, slice_dir: Path, resume: bool, verbose: bool = False,
-                 step: str | None = None, spec_push: bool = False):
+                 step: str | None = None, spec_push: bool = False,
+                 ask_push: list[str] | bool | None = None):
         self.slice_dir = slice_dir.resolve()
+        # `--ask-push`: no grant for a push that deploys, but for these repos;
+        # False for `--no-ask-push` (push_ask.py).
+        self.ask_push = ask_push
         # `--spec-push`: the brief's grant of the spec repo's push. This
         # launch's alone, never state — a resume without it has no grant.
         self.spec_push = spec_push
@@ -11663,6 +11680,8 @@ class RunLoop:
         if origin:
             self._note_origin(root)
         self._save_state()
+        if not self._is_spec_root(root):
+            self._stand(root, ps["landing"])
 
     def _drop_fixer_reattach(self, phase_id: str) -> None:
         """A test-fixer of this phase's gate a crash interrupted is never
@@ -21360,6 +21379,7 @@ class RunLoop:
             }
         if self.step:
             self.state["step"] = self.step
+        push_ask.launched(self)
         if not unasked:
             (self.slice_dir / "bailout.json").unlink(missing_ok=True)
 
@@ -21428,6 +21448,7 @@ class RunLoop:
             if self.resume:
                 over_a_stop.look(self)
             self._looked = True
+            self._stand()
             # Before the first dispatch, fresh and resumed alike: a repo
             # whose manifest calls a tool container this pod lacks, or a host
             # whose environment config declares a service it does not run, is
@@ -21515,6 +21536,7 @@ class RunLoop:
         self.state["run_phase"] = "done"
         self.state["in_flight"] = None      # one no round was left to take up
         self._save_state()
+        self._stand_as_left()
         self._progress_done()
         # One the run had no use for, as the docs of a project that switched
         # them off on the way.
@@ -21874,6 +21896,7 @@ class RunLoop:
         # name it: rendered into the slice's asks/ for the run-slice session
         # to register. One that cannot be written is logged, and the stop
         # stands without it — nothing here may mask the bail.
+        self._stand_as_left()
         document = None
         if bail.question:
             try:
@@ -21926,6 +21949,20 @@ class RunLoop:
               f"{self.slice_dir / 'bailout.json'}", file=sys.stderr)
         sys.exit(4 if bail.question else 3)
 
+    def _stand(self, *args) -> None:
+        delivery.stand(self, *args)
+
+    def _stand_as_left(self) -> None:
+        """The run's rows beside its repos as it ends or stops
+        (`delivery.stand`): what a session committed behind the last step is in
+        them, and a run that is over leaves none but for what still waits.
+        Never a failure: it may not mask the end."""
+        try:
+            self._stand()
+        except Exception as e:
+            self.log("what waits for a push was not noted beside the run's "
+                     f"repos ({getattr(e, 'details', None) or e})")
+
     def _note_untold(self, stops: list[dict] | None) -> None:
         """The last of `stops`, a question, marked `untold` where the driver
         that put it was interrupted, or killed, before its exit said so: only an
@@ -21976,6 +22013,7 @@ class RunLoop:
         for the report; the run is not over, and `--resume` carries on from
         the stage it stopped in once the file is gone or the limit has
         reset."""
+        self._stand_as_left()
         self.state.setdefault("halts", []).append(
             {**halt_facts(halt), "run_phase": self.state.get("run_phase"),
              "ts": _now_iso()})
@@ -22162,7 +22200,8 @@ def cmd_run(args) -> None:
         sys.exit(2)
     loop = RunLoop(slice_dir, resume=args.resume, verbose=args.verbose,
                    step=getattr(args, "step", None),
-                   spec_push=bool(getattr(args, "spec_push", False)))
+                   spec_push=bool(getattr(args, "spec_push", False)),
+                   ask_push=getattr(args, "ask_push", None))
     if args.dry_run:
         cmd_dry_run(loop)
         return
@@ -23099,6 +23138,18 @@ def main() -> None:
                             "`step`; kept for the resumes that do not give it")
     run_p.add_argument("--spec-push", action="store_true",
                        help=SPEC_PUSH_HELP)
+    granted = run_p.add_mutually_exclusive_group()
+    granted.add_argument("--ask-push", metavar="REPO", nargs="*", default=None,
+                         help="the brief's grants hold back a push that deploys: "
+                              "the driver pushes these repos, the ones the "
+                              "operator agreed to, each named as a phase names "
+                              "its Target, and stops before the first push of "
+                              "any other; kept for the resumes that do not give "
+                              "it")
+    granted.add_argument("--no-ask-push", dest="ask_push",
+                         action="store_const", const=False,
+                         help="the brief's grants pre-approve a push that "
+                              "deploys by now: lifts an earlier --ask-push")
     run_p.set_defaults(func=cmd_run)
 
     fixes_p = sub.add_parser(

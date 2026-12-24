@@ -46,6 +46,12 @@ takes, `<task>` the brief's plan task, and a tool is
   `--spec-push`, and the loop pushes after each commit. Without that grant, leave the flag off.
   Your push at the stage's end, after its last commit, is the backstop for your own commits: a
   refused push is named in the last message.
+- **A push that deploys needs the grant or the operator's word.** Where the brief carries grants that
+  do not pre-approve one, every launch of the run, the start's and every resume, ends on `--ask-push`
+  and behind it the repos they agreed to, each named as a phase names its `Target:`: those of the
+  start's push ask, and each one agreed to since. With none agreed to it stands alone. The run then
+  asks before the first push of any other. A resume whose brief pre-approves it by now carries
+  `--no-ask-push` in its place.
 
 ## The start
 
@@ -216,6 +222,12 @@ its ruling lands by what it answers. `Stop the slice`, wherever it is offered, i
   - `Accept it`, or `Retire it` on a check that `.aiworkflowrc` no longer names: nothing to write.
     The check reads the first in the document itself, and the driver the second. Commit the document
     as Pilot wrote it back, and change neither it nor the check.
+- **What another run left where this one pushes** (`reason: another_run`):
+  - `Let them out`: nothing to write. The driver reads it in the document itself, from a person alone.
+    Commit the document as Pilot wrote it back.
+  - `Keep them back`: stop here, below. The slice the question names is another work item's.
+- **A push nobody was asked about** (`reason: push_ask`) — `Agree`: the resume's `--ask-push` names that
+  repo beside the others. Any other answer holds it, as the run's pushes below have it.
 - **A red build nobody settled** (`reason: delivery_red`):
   - `Build it again`: resume, and start no build yourself. The driver starts it, under the devlock
     and with the project's checks round the push, and one started by hand has neither.
@@ -418,7 +430,7 @@ as the continuation reads it.
   is the slice's regression until a measurement, the driver's or the test-fixer's, places it before
   the slice; never accept "flaky" or "pre-existing" on anyone's word.
 - **Promotion is the operator's; pushing is not.** The brief's grants, or the operator's word on
-  the start's push ask, authorize the pushes the slice needs — for dev verification, and to
+  a push ask, authorize the pushes the slice needs — for dev verification, and to
   production where the project deploys on a push — and the devlock hold serialises them.
   Running a promotion pipeline is the operator's separate decision: assume a project has one
   wherever it has more than one stage, unless its deploy-operations doc says the stages are

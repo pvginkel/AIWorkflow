@@ -524,6 +524,110 @@ def test_an_origin_that_moves_in_the_wait_for_the_lease_or_after_is_taken():
         assert d.r.state["run_phase"] == "delivery"
 
 
+def force(clone, sha):
+    sh(clone, "push", "-q", "--force", "origin", f"{sha}:refs/heads/main")
+
+
+def drops(d, bad):
+    """Somebody takes `bad` off Deploy's origin again."""
+    return lambda *_: force(d.deploy_far, f"{bad}^") or 0
+
+
+def drops_and_goes_on(d, bad):
+    def does(*_):
+        sh(d.deploy_far, "reset", "-q", "--hard", f"{bad}^")
+        t.commit_file(d.deploy_far, "on.yaml", "on\n", "origin goes on")
+        force(d.deploy_far, "HEAD")
+        return 0
+    return does
+
+
+def deletes(d, bad):
+    bare = sh(d.deploy, "remote", "get-url", "origin")
+    return lambda *_: sh(bare, "update-ref", "-d", "refs/heads/main") and 0 or 0
+
+
+def test_what_somebody_took_off_origin_is_never_put_back():
+    """Another slice's commit, which the base stands on. The checks had read
+    what the slice puts on top, and the push took both: a credential that its
+    author had taken off origin was back there, with exit 0 (L7 of the last
+    review). That a check knows nothing of it is no licence."""
+    for does, checked, says in (
+            (drops, ("before",), "elsewhere: credential.yaml"),
+            (drops, (), "elsewhere: credential.yaml"),
+            (drops_and_goes_on, ("before",), "elsewhere: credential.yaml"),
+            (deletes, ("before",), "origin has no main")):
+        with door(conf(deploy=(*checked, "follow"))) as d:
+            bad = t.pushed(d.deploy_far, "credential.yaml", "x\n")
+            d.r.commands[FOLLOW] = [does(d, bad)]
+            bail = d.stops("blocked", question=False)
+            assert says in bail.details, bail.details
+            assert [Path(row["repo"]).name for row in d.rows] == ["App"]
+            there = sh(d.deploy_far, "ls-remote", "origin", "refs/heads/main")
+            assert bad not in there
+            if does is deletes:
+                force(d.deploy_far, bad)
+            else:       # off the base too, and the rest goes out
+                sh(d.deploy, "fetch", "-q")
+                mine = sh(d.deploy, "log", "-1", "--format=%H",
+                          "--grep=local: src/slice.py")
+                sh(d.deploy, "reset", "-q", "--hard", "origin/main")
+                sh(d.deploy, "cherry-pick", mine)
+            d.again()
+            assert d.deliver() is False and d.out(d.deploy)
+            assert does is deletes or "credential" not in sh(
+                d.deploy, "log", "--format=%s", "origin/main")
+
+
+def test_a_repo_that_is_out_already_is_not_pushed_again_over_a_rewind():
+    """Somebody took the slice's own commit off again."""
+    with door(plan="## Push order\n\n- ../Deploy\n- app") as d:
+        def takes(*_):
+            force(d.deploy_far, d.start[d.deploy])
+            return 0
+        d.r.commands[FOLLOW] = [0, takes]
+        bail = d.stops("blocked", question=False)
+        assert "local: src/slice.py" in bail.details
+        assert sh(d.deploy_far, "ls-remote", "origin",
+                  "refs/heads/main").split()[0] == d.start[d.deploy]
+
+
+def test_what_was_rebased_on_origin_is_not_taken_off_it():
+    """Its commits stand there under other shas, and the base's go out."""
+    with door(ahead=("App",)) as d:
+        was = t.pushed(d.deploy_far, "one.yaml", "x\n")
+        sh(d.deploy, "pull", "-q", "origin", "main")
+        t.local_commit(d.deploy, "src/slice.py")
+
+        def rebases(*_):
+            sh(d.deploy_far, "reset", "-q", "--hard", f"{was}^")
+            t.commit_file(d.deploy_far, "under.yaml", "x\n", "under it")
+            sh(d.deploy_far, "cherry-pick", was)
+            force(d.deploy_far, "HEAD")
+            return 0
+        d.r.commands[FOLLOW] = [rebases]
+        assert d.deliver() is False and d.out(d.deploy)
+        assert sh(d.deploy, "log", "--format=%s", "origin/main").count(
+            "elsewhere: one.yaml") == 1
+
+
+def test_a_push_goes_out_over_the_very_range_that_was_read():
+    """Whatever moved between: here origin's end, by a commit that the base
+    has none of."""
+    read = []
+
+    def scan(loop, env, log):
+        read.append(env["DEV_PUSH_RANGE"])
+        return 0
+    with door(conf(deploy=("before", "follow"))) as d:
+        d.r.commands[SCAN] = [scan] * 9
+        d.r.commands[FOLLOW] = [lambda *_: t.pushed(
+            d.deploy_far, "pins.yaml", "dev-7\n") and 0 or 0]
+        assert d.deliver() is False
+        [row] = [row for row in d.rows if row["repo"] == str(d.deploy)]
+        assert f"{row['from']}..{row['commit']}" in read
+
+
 def test_origin_is_taken_in_a_project_that_names_no_lease():
     with door(conf(lease=False), ahead=("App",)) as d:
         theirs = t.pushed(d.app_far, "src/theirs.py", "x = 1\n")
@@ -4038,6 +4142,27 @@ def test_a_fixer_blocked_on_a_gates_red_that_passes_again_holds_nothing_up():
         assert "port 5432 is taken" in t.flat("\n".join(event["body"]))
         # nobody works the report after the wrap-up: it is the operator's
         assert close_out.route(event)[0] == "card:author"
+
+
+def test_the_hold_is_read_again_behind_a_blocked_fixer_too():
+    """The session entered what the push must not carry, and the gate passed
+    without it: that push went out (L10 of the last review)."""
+    def enters(loop):
+        close_out.append_entry(
+            loop.slice_dir, "defect", "A password stands in a commit", "x",
+            consequence="a stranger reads it", provenance="read — test-fixer",
+            by="test-fixer", due="push", labels={
+                "trigger": "ordinary-condition", "impact": "broken",
+                "signal": "silent", "fix": "design", "area": "plain",
+                "repo": "App"})
+    for outcome, gates in (("blocked", [False, True]), ("clean", [False])):
+        with door(script=[(*fixer(outcome), enters)], delivery_gates=gates,
+                  ahead=("App",)) as d:
+            if outcome == "clean":
+                d.r.script = [(*fixer(outcome), lambda loop: (
+                    enters(loop), fixes()(loop)))]
+            d.stops("owed_hold")
+            assert not d.out(d.app), outcome
 
 
 def test_a_fixer_blocked_on_a_gates_red_that_stands_stops_the_run():

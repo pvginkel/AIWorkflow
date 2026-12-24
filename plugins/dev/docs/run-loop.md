@@ -1095,7 +1095,8 @@ A **round** goes over the same steps until a pass changed nothing, so that what 
 was gated and checked on origin as it stands. A step whose answer still stands costs nothing: a
 green counts on its tree, and within the round a check on its range.
 
-1. **The hold**, below. Then the full test run again, in each repo that origin's commits came into
+1. **The hold**, below, on what the report owes, on whose commits would go out and on the repos
+   nobody was asked about. Then the full test run again, in each repo that origin's commits came into
    since (§ Full test run).
 2. **The gate** (§ The gates after the full test run), in every repo of the run that carries a kc
    manifest, a held one too, on the base as it would be pushed. A round of some repos alone has the
@@ -1114,7 +1115,8 @@ green counts on its tree, and within the round a check on its range.
    follow alone of a commit that is out already. Then the round starts over for the next repo. Once
    none is left the driver looks at each push that a later one overtook and at each rollout that
    failed in an earlier round. A base that moved since the gate, as another session's commit moves a
-   shared repo's, is gated and checked before its push.
+   shared repo's, is gated and checked before its push, and so is a repo whose origin moved since the
+   checks.
 
 **The order** is the plan's `## Push order` ([plan-template.md](plan-template.md)), and then by
 path. Each push has steps 2 to 5 gone over again, and the hold once a test-fixer has worked in the
@@ -1155,32 +1157,65 @@ the answer is what was written there.
   so that it does not come to the operator as still to do. One they went on without stays open, and
   does.
 
+**What another run left is asked about before it goes out** (`tools/another_run.py`). A run that stops
+leaves its merged phases on each base, and what kept it from pushing them would go out with the next
+slice's push of that base. So before a repo goes out, whoever pushes it, the driver stops the run
+(`another_run`, exit 4) where commits wait there that another run put there and that run is not over, or
+is over and its plan holds that repo. The question names the slice, where its run stands, the repos and
+the commits, and recommends taking that run up first.
+
+- **A person alone lets them out.** The driver reads `Let them out` in the document itself, takes it
+  from nobody else, and holds it for those commits. The resume looks again, and asks nothing once that
+  run is over, or once the commits are off the base or on origin.
+- Where that run stands at this same question over this run's commits, each would wait for the other:
+  there letting them out is the recommendation.
+- What a person committed by hand goes out as before. A repo that sessions share is not asked about, nor
+  is the fixes pass, which pushes its own commits alone.
+
+**A repo nobody was asked about is asked about before its first push** (`tools/push_ask.py`), in a run
+whose launch had no grant for a push that deploys (`run --ask-push`, with the repos the operator agreed
+to). A run comes to others on its way: by a commit outside a phase's Target, by a phase that a finding, a
+red or the operator added, and by one that switches `push.enabled` on. The driver stops (`push_ask`, exit
+4) with the question that the start puts. The resume names the repo they agreed to, or the plan's `## Push
+holds` has it. What a launch said stays on record for a resume that says nothing, and `--no-ask-push`
+lifts it. A run whose launch had the grant is asked nothing.
+
 **The checks before a push** are the table's `before`, and `others` in a repo the table has no entry
 for. One that exits other than 0 stops the run (`delivery_hold`, exit 4) with its output in the
 document: what it found may be in a commit, and the driver takes no commit out of merged history.
 The resume runs it again, and nothing but the check itself passes it: a hit that is none is cleared
 by the operator's `Accept it`, which the check reads. Each hit an answer let out is an event of the
 close-out report that comes to the operator, since nobody else would see an answer that is not
-theirs. A range that origin or a fix changed is checked again, so the driver pushes no commit
-unread. What a session rebases or commits after the checks they have not read.
+theirs. The driver pushes no range but one that every check passed in that round: where either end of it
+moved since, origin's or the base's, they run again first. What a session rebases or commits after the
+checks they have not read.
+
+**What somebody took off origin is not put back.** Where a push would give origin's branch a commit that
+it had and has no more, whatever sha a rebase gave it since, or would make a branch anew that is gone from
+there, the run stops (`blocked`) and names what it is. It can have been taken off for what is in it, which
+no check has to know. So the commits come off the base, or somebody who wants them out again pushes them by
+hand.
 
 **A slice can add a check to its own pushes and take none off** (`tools/check_table.py`), since any
 session can edit the file. Beside the checks the table names now run those it named before the
 slice.
 
 - **The table before the slice** is the one on the last commit that the primary repo's base shares
-  with origin and that has nothing of the slice's in it. The driver first asks as a step lands
-  something, before any push can take the slice's own table to origin. It follows origin's commits
-  that come in, whoever brings them, up to the first of the slice's: a check another slice retired
-  is retired here too, and one it added holds here though a conflict in the file was settled without
-  it. Where the file does not read there, the last commit before it where it did counts, and the log
+  with origin and that has nothing of the slice's in it. The driver first asks as the run starts,
+  before any push can take the slice's own table to origin. It follows origin's commits that come in,
+  whoever brings them, up to the first of the slice's or of any that was pushed out of this checkout
+  since the run began: one of the slice's that somebody made anew, to clear a hold, is on no record. A
+  check another slice retired is retired here too, but one retired out of this checkout meanwhile, which
+  takes a `Retire it`. One it added holds here though a conflict in the file was settled without it. Where the file does not read there, the last commit before it where it did counts, and the log
   says so.
 - **What waits unpushed in a repo carries the checks it is to be read by.** A slice can stop with
-  commits on a base, held by a check, and the next slice's push there takes them along by a table
-  that need not name that check any more. So the checks of a slice's push stand beside its commits,
-  in the repo's git folder (`aiworkflow-checks.json`), from the step that landed them for as long as
-  they wait, and the next run that pushes there runs them too. A file there that does not read stops
-  the run (`blocked`).
+  commits on a base, held by a check, and a push there by the next one takes them along by a table
+  that need not name that check any more. So each run has a row in the git folder of every repo it works
+  in (`aiworkflow-checks.json`): its commits that wait there, and the checks before their push. The row
+  stands from before the run lands anything until it is over, and then for as long as something of it
+  waits. Whoever pushes there runs those checks too. While that run is not over they also read what
+  nobody can place: a commit made anew by hand to clear a hold, or one of a session that was cut short.
+  A file there that does not read stops the run (`blocked`).
 - **A check retired on purpose** cannot run any more where the script went with it. So the stop on a
   check that the file names no more offers `Retire it` where `Accept it` stood. The driver reads
   that answer in the document itself, and takes it from a person alone. The slice and its fixes pass
@@ -1395,7 +1430,7 @@ kept where all that is left is a push, or the wait for one that is out. Every st
 Under it what the procedure has the session do on dev is pre-authorized, since the lock is the
 coordination, and so are its own pushes where the session delivers, production's too: a slice is
 expected to reach production. A push that deploys is the run's only on Pilot's grant or the
-operator's word before the launch ([project-contract.md](project-contract.md), `push.deploys`).
+operator's word (§ Delivery; [project-contract.md](project-contract.md), `push.deploys`).
 Running a promotion pipeline is the operator's, but for a target a `prd` ruling names (§ Driver
 rulings).
 

@@ -880,6 +880,7 @@ def _round(loop, fx: dict) -> None:
             delivery._anything_owed(loop)       # hand may push
         going = not left or bool(delivery._going(loop))
         stood = {key: info["tip"] for key, info in loop._pass_repos.items()}
+        read: dict[str, str] = {}
         if not left:
             _hold(loop, fx)
         if going:
@@ -892,7 +893,7 @@ def _round(loop, fx: dict) -> None:
                     raise _or_left_out(loop, fx, late) from None
                 _late(loop, rnd, stood, late.details)
                 continue
-            delivery._checks(loop, rnd, PASS)
+            read = delivery._checks(loop, rnd, PASS)
         if not loop._push_on():
             _land_here(loop, fx)
             loop.log("[fixes] the project does not push — the fixes stay local")
@@ -913,8 +914,7 @@ def _round(loop, fx: dict) -> None:
                            fx.get("reason"))
             return
         root, base, row = owed_
-        if row is None and delivery._ends(loop, root, base)[1] \
-                != stood[str(root)]:
+        if row is None and not delivery._as_read(loop, root, base, stood, read):
             continue            # the gate and the checks come first
         if delivery._send(loop, rnd, root, base, row, PASS) == delivery.FAILED:
             _ask_rollout(loop, fx, rnd["pushes"][-1])

@@ -59,8 +59,8 @@ class PassLoop(d.BuildLoop):
     """BuildLoop for the fixes pass. `without` has, per run of a red command on
     the commit the fixes stand on, whether it is green there (green once
     spent). It holds the driver to what is so of every push whatever the test:
-    `broken` names a push of a commit no gate let through, or that the
-    project's check did not pass, and a push made or followed without the
+    `broken` names a push of a commit no gate let through, or of a range that
+    the project's check did not pass, and a push made or followed without the
     lease."""
 
     gate_cmd = "kc project test --project app"
@@ -96,7 +96,7 @@ class PassLoop(d.BuildLoop):
             self._has_lease(f"{cmd} {cwd}")
         code = super()._delivery_exec(cmd, cwd, env, log_path, halt_where)
         if cmd == SCAN and code == 0:
-            self.checked.add((str(cwd), env["DEV_PUSH_COMMIT"]))
+            self.checked.add((str(cwd), env["DEV_PUSH_RANGE"]))
         return code
 
     def _git_attempt(self, *args, root):
@@ -105,8 +105,10 @@ class PassLoop(d.BuildLoop):
             at = str(root), args[2].partition(":")[0]
             if at not in self.gated:
                 self.broken.append(f"{at} pushed with no gate over it")
-            if self.cfg.delivery_for(root).before and at not in self.checked:
-                self.broken.append(f"{at} pushed past the check")
+            over = f"{sh(root, 'rev-parse', 'origin/main')}..{at[1]}"
+            if self.cfg.delivery_for(root).before \
+                    and (at[0], over) not in self.checked:
+                self.broken.append(f"{over} of {root} pushed past the check")
         return super()._git_attempt(*args, root=root)
 
     def _record_exit(self, code, extra=None):
@@ -2041,6 +2043,33 @@ def holds_two(p, *files):
     p.stops(4, "delivery_hold", wrap_ups=[(t.FIXES_DONE, t.doing(*(
         t.fix_in(p.repos[APP], eid, rel)
         for eid, rel in zip(("B1", "B2"), files, strict=True))))])
+
+
+def test_a_commit_taken_off_origin_is_not_put_back_by_the_fixes():
+    """While the sibling's build ran somebody took a commit off App's origin, on
+    which App's fix stands: the branch's push put it back, over a range that no
+    check had read (L7 of the last review)."""
+    with fixing(conf(app=("before", "follow"), sib=("before", "follow")),
+                fixes=(("B1", SIB), ("B2", APP))) as p:
+        root, under = p.repos[APP], p.head(APP)
+        t.commit_file(root, "key.py", "key\n", "somebody's, before the pass")
+        sh(root, "push", "-q", "origin", "main")
+
+        def takes(*_):
+            sh(p.far(APP), "push", "-q", "-f", "origin", f"{under}:refs/heads/main")
+            return 0
+        assert p.run(commands={FOLLOW: [takes]}) == 3
+        bail = json.loads((p.slice_dir / "bailout.json").read_text())
+        assert bail["reason"] == "blocked"
+        assert "somebody's, before the pass" in bail["details"]
+        assert p.head(APP, "origin/main") == under
+        sh(root, "checkout", "-q", "phase/074-fixes")
+        sh(root, "rebase", "-q", "--onto", under, "main")
+        sh(root, "checkout", "-q", "main")
+        sh(root, "reset", "-q", "--hard", under)
+        assert p.run() == 0
+        assert p.out(APP) == ["B2: fix"] or "somebody's, before the pass" \
+            not in p.out(APP), p.out(APP)
 
 
 def far_commit(p, subject, path="a.txt", text=None):

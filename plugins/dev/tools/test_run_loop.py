@@ -558,8 +558,9 @@ class ScriptedLoop(RunLoop):
                  doc_gates=None, repo_root=None, sweep_reds=None,
                  wrap_ups=None, wrap_gates=None, setup_rcs=None,
                  regates=None, base_gates=None, base_setup_rcs=None,
-                 bare_gates=None, delivery_gates=None, commands=None):
-        super().__init__(Path(slice_dir), resume=resume)
+                 bare_gates=None, delivery_gates=None, commands=None,
+                 ask_push=None):
+        super().__init__(Path(slice_dir), resume=resume, ask_push=ask_push)
         if repo_root is not None:
             self.repo_root = Path(repo_root)
         # Delivery's gate, green once spent: red or green per run, over the
@@ -639,6 +640,9 @@ class ScriptedLoop(RunLoop):
 
         return patched(run_loop, run_kc_session=route,
                        WORKTREE_ROOT=self.worktree_root)
+
+    def _stand(self, *args):
+        """No row beside a repo whose git is scripted (RealGitLoop has it)."""
 
     def run(self):
         with self._faked_sessions():
@@ -11394,6 +11398,9 @@ class RealGitLoop(ScriptedLoop):
 
     def _fetch_origin(self, root):
         pass
+
+    def _stand(self, *args):
+        RunLoop._stand(self, *args)
 
     def _git_attempt(self, *args, root):
         return RunLoop._git_attempt(self, *args, root=root)

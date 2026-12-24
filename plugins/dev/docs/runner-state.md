@@ -38,7 +38,8 @@ run's record.
   outside.
 - `bailouts`: every stop the run made, kept here because the next start deletes `bailout.json`: that file's
   keys, the `details` clipped to 600 characters, and the `run_phase`. A stop on a check of the project's has
-  `about`: the `repo`, the `cmd` and whether `Retire it` was offered (`retire`). `reported` says that the
+  `about`: the `repo`, the `cmd` and whether `Retire it` was offered (`retire`); one on what another run left
+  has the `runs` it asked about, by the ask, each its `run` and its `commits` per repo. `reported` says that the
   resume entered it in the close-out report as an event, so that each stop is entered once; `untold`, that
   nobody was asked its question (§ What a start does first); and `unread`, why its document did not read
   back.
@@ -78,6 +79,9 @@ run's record.
 - `spec_unpushed`: there while the spec repo's branch holds commits that the driver could not push, or was
   not permitted to: `tip`, `ahead`, null with no upstream, `environment`, `since` and `error`. `status`
   prints it.
+- `push_ask`: there where a launch had no grant for a push that deploys (`--ask-push`): the repos the
+  operator agreed to, by the names the launches gave. The driver pushes no other before it asked
+  ([run-loop.md](run-loop.md) § Delivery).
 - `holds_reported`, `rulings_reported`, `scratch_clones_reported`: the repos under `## Push holds`, the
   `## Driver rulings` and the `github:` clones that the driver has entered in the close-out report, each
   once a run.
@@ -277,6 +281,9 @@ run's record.
     `cmd`, `repo`, whose answer it was, `by` and `at`, the `document`, and the id of its `event`, null until
     it is written; and `table_told`, the changes of the table that the close-out report has, each a repo, or
     `others`, and a command.
+  - `let_go`, a row per run and repo whose commits a person let out with this slice's push: the `run`, by
+    its slice and when it began, the `repo`, the `commits`, whose answer it was, `by` and `at`, and the
+    `document`.
 
   **A round** has its number as `round`, `started_at`, `merged`, how many phases had merged as it began, and
   its `outcome`, null while it stands open: `delivered`; `rollout_failed`; `agent`, where the acceptance
@@ -564,9 +571,12 @@ in the report is [close-out.md](close-out.md).
   KiB and its last 1 MiB, with a line between them saying how many bytes were cut (slice 030's backend gate
   logs ran to 35 MB each, committed to the spec repo).
 - A writer's inputs come from `plan.md`, never from copies.
-- **One file is in the git folder of a repo** where commits wait for their push, `aiworkflow-checks.json`: a
-  row per run that left some, by its slice and when it began, with those `commits` and the `checks` they are
-  to be read by before anybody's push takes them out ([run-loop.md](run-loop.md) § Delivery).
+- **One file is in the git folder of a repo** that a run works in, `aiworkflow-checks.json`: a row per run,
+  by its slice and when it began, with the folder of its `slice`, its `commits` that wait there and the
+  `checks` they are to be read by before anybody's push takes them out ([run-loop.md](run-loop.md) §
+  Delivery). It stands until the run is over, and then while something of it waits. A run that a plugin up to
+  0.10.187 began gets its rows as it is taken up. What one left that is not taken up has none, and goes out
+  with the next push there, as it did.
 
 ## The run records
 
@@ -721,6 +731,8 @@ the stop is on and what puts it right.
 | `delivery_hold` | ✓ | a check the project names before a push exited other than 0 on the range that push would carry. The resume runs it again whatever was answered, but for a person's `Retire it` (§ Delivery) |
 | `delivery_red` | ✓ | the build of a commit the driver followed is red, and nobody made it the slice's, or its red phase left nothing to push in that repo and it is red again; or its fix is in another repo, beside commits that the plan's `## Push order` has go out after the red one (§ Delivery) |
 | `owed_hold` | ✓ | a live close-out entry owed before the push or Acceptance is neither struck nor cleared as the slice is to go out. The resume reads the report again (§ Delivery) |
+| `another_run` | ✓ | a push of this slice's would take out commits that another run left on the same base, one that is not over or whose plan holds that repo. A person's `Let them out` lets them go, and the resume looks again (§ Delivery) |
+| `push_ask` | ✓ | the launch had no grant for a push that deploys, and a repo is to go out that the operator was not asked about. The resume names it with `--ask-push`, or the plan holds it (§ Delivery) |
 | `plan_doc` | ✓ | the plan doc is broken and no session could fix it on a nudge |
 | `plan_unreadable` | – | `plan.md` cannot be read at all (the details give the OS error) |
 | `generation_exhausted` | ✓ | a third follow-up generation of appended work is pending (§ The generation bar) |
@@ -731,7 +743,7 @@ the stop is on and what puts it right.
 | `rollout_failed` | ✓ | in the fixes pass alone, the rollout of a push failed or did not come (§ The fixes pass) |
 | `fixes_setup` | – | the fixes pass could not set up a repo it works in, with nothing dispatched or carded (§ The fixes pass) |
 | `target_not_cloned` | – | a pending phase's `Target:` is a repo path the environment's `.kubecoder/config.yaml` declares and the pod has not cloned (§ The plan is the queue) |
-| `blocked` | – | an agent reported `blocked`, or its protocol failed after the nudge; a merge or a rebase conflicts; a checkout stands on another run's branch, or off the one the run needs; a base was rewritten while a branch under way holds what was taken off it; a `rewrite` ruling stands over a history nobody rewrote, or names an id the review did not find. In Delivery: a push that did not reach origin in three tries, a `follow` command that could not tell twice how the push ended, either of them ended at the driver's three hours, commits that came in behind three deliveries in a row, an `aiworkflow-checks.json` that does not read, or with `test_phase` off an origin the driver could not take in |
+| `blocked` | – | an agent reported `blocked`, or its protocol failed after the nudge; a merge or a rebase conflicts; a checkout stands on another run's branch, or off the one the run needs; a base was rewritten while a branch under way holds what was taken off it; a `rewrite` ruling stands over a history nobody rewrote, or names an id the review did not find. In Delivery: a push that did not reach origin in three tries, a `follow` command that could not tell twice how the push ended, either of them ended at the driver's three hours, commits that came in behind three deliveries in a row, commits, or a branch, that somebody took off origin and that the push would put back, an `aiworkflow-checks.json` that does not read, or with `test_phase` off an origin the driver could not take in |
 | `gate_red` | – | the gate stayed red through the gate-fix cap (three rounds, each a measurement, the test-fixer and, on its `issues`, a writer's round), or is red at the merge |
 | `devlock_timeout` | – | the dev occupancy lease stayed held past the wait cap |
 | `timeout` | – | a command of a phase's gate, of a full test run or of the gate before the push exceeded its limit, or an agent session did with no usable verdict on disk |

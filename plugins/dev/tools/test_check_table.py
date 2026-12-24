@@ -129,6 +129,14 @@ def stopped(d, label=None, by="ada", **kw):
     return ask
 
 
+def lets_out(d):
+    """What another run left there goes along, on a person's word."""
+    stop = d.stops("another_run")
+    answers(document(d), "Let them out")
+    d.again(commands=d.r.commands)
+    return stop
+
+
 def holds(d):
     """That the check the slice took off holds its next push of App, which has
     a commit it finds something in."""
@@ -240,6 +248,7 @@ def test_another_slices_push_takes_no_check_off_the_one_that_goes_on():
                 ("code-writer", {"outcome": "question", "summary": "Which?"})],
                 at="phases") == 4
             makes(two, "1", d.app)
+            lets_out(two)
             assert delivers(two) == [f"{SCAN} App"] and d.out(d.app)
             assert SCAN not in sh(d.app, "show", "origin/main:.aiworkflowrc")
             assert d.runs([
@@ -247,6 +256,30 @@ def test_another_slices_push_takes_no_check_off_the_one_that_goes_on():
                     root, "src/key.py")), V["review_signoff"],
                 V["test_clean"]], at="phases", commands={SCAN: [1]}) == 4
             assert checks(d.r) == [f"{SCAN} {name}"] and not d.out(root)
+
+
+def test_a_held_commit_made_anew_and_pushed_by_hand_moves_no_table_of_before():
+    """The operator cleared App's hold by a commit of their own words and date
+    and pushed that, and the table of before took it for origin's: Deploy's scan
+    was gone with it, and its commit went out unread (L8 of the last review)."""
+    for by in ("hand", "the next slice"):
+        with door(SCANNED) as d:
+            rewrites_the_table(d, conf(app=("before", "follow")))
+            d.again(commands={SCAN: [1]})
+            d.stops("delivery_hold")
+            sh(d.app, "reset", "-q", "--soft", "origin/main")
+            sh(d.app, "commit", "-qm", "all of it, without the key", "--date",
+               "2026-12-24T10:00:00Z")
+            if by == "hand":
+                sh(d.app, "push", "-q", "origin", "main")
+            else:
+                two = beside(d)
+                makes(two, "1", d.app)
+                assert delivers(two) == [f"{SCAN} App"] and two.out(d.app)
+            d.again(commands={SCAN: [1]})
+            d.stops("delivery_hold")
+            assert checks(d.r) == [f"{SCAN} Deploy"] and not d.out(d.deploy), by
+            assert d.r.state["delivery"]["table_at"] == d.start[d.app]
 
 
 def test_the_table_of_before_is_origins_up_to_the_first_of_the_slices_own():
@@ -326,6 +359,7 @@ def test_what_a_slice_left_behind_is_read_by_its_checks_before_the_next_push():
 
     with door(SCANNED, ahead=("App",)) as d:
         two = leaves(d, rebased)
+        lets_out(two)
         [ask] = two.stops("delivery_hold").asks
         assert checks(two.r) == [f"{SCAN} Deploy"] and not d.out(d.deploy)
         assert f"{d.slice_dir.name} left commits there that never went out" \
@@ -333,7 +367,6 @@ def test_what_a_slice_left_behind_is_read_by_its_checks_before_the_next_push():
         assert labels(ask)[1] == "Retire it"
         two.again()
         assert delivers(two) == [f"{SCAN} Deploy"] and d.out(d.deploy)
-        assert not (d.deploy / WAITING).exists()
         two.merges("2", d.deploy)
         two.again()
         assert delivers(two) == [] and d.out(d.deploy)
@@ -381,6 +414,7 @@ def test_a_slice_run_anew_is_held_by_what_its_last_run_left():
 def test_a_persons_answer_retires_a_check_of_what_another_slice_left_too():
     with door(SCANNED, ahead=("App",)) as d:
         two = leaves(d)
+        lets_out(two)
         stopped(two, "Retire it")
         assert delivers(two) == [] and d.out(d.deploy)
 
