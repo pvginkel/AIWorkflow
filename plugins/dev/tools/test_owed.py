@@ -256,7 +256,7 @@ def test_a_note_clears_the_step_it_names_and_no_other():
         eid = enter(slice_dir, area="sensitive", due="test")
         ask, line = one(scripted(slice_dir, repo, wrap=clears(eid)))
         assert ask["headline"].startswith("Reword a criterion")
-        assert "it is marked due before the test phase; " in line
+        assert "it is marked due before acceptance; " in line
         assert "sensitive" not in line
 
 
@@ -793,7 +793,7 @@ def test_a_criterion_the_slice_falls_short_of_is_put_to_go_on():
         ["Reword it", "Go on", "Stop the slice"], "Go on")
     assert ask["body"].startswith(
         "I recommend going on: the criterion is worded right, and the slice "
-        "falls short of it. The test phase fails it as it is worded, and what "
+        "falls short of it. Acceptance fails it as it is worded, and what "
         "is missing comes back as a phase.\n\nThe wrap-up left it unsettled. "
         "It said:\n\n> No writer locks.\n")
 
@@ -815,7 +815,7 @@ def test_a_criterion_worded_wrong_is_a_decision_that_quotes_it():
     assert ask["headline"] == ("Reword a criterion, or check it as it is: V3 "
                                "contradicts D2")
     assert ask["body"].startswith(
-        "I recommend rewording it: the test phase checks each criterion as "
+        "I recommend rewording it: acceptance checks each criterion as "
         "it is worded, so as it stands, work that is right can fail it.\n\n"
         "The wrap-up neither fixed it nor noted why it holds nothing up.\n\n"
         "The criterion reads:\n\n> **V03.** Two writers never lock.\n\n"
@@ -824,7 +824,7 @@ def test_a_criterion_worded_wrong_is_a_decision_that_quotes_it():
     ask, _ = run(writes("V03 is what the plan asks, and the code locks."))
     assert ask["body"].startswith(
         "I recommend rewording it, unless what the wrap-up said of it shows "
-        "that the slice falls short of it: the test phase checks")
+        "that the slice falls short of it: acceptance checks")
     assert "> V03 is what the plan asks, and the code locks." in ask["body"]
     # one the entry quotes itself is not said twice
     ask, _ = run(body="It says two writers: \"Two writers never lock.\" and "
@@ -855,13 +855,13 @@ def test_a_precondition_nobody_noted_as_met_is_an_action_with_its_check():
                   "headline": "Put a player at its last track",
                   "options": options}
     assert ask["body"].startswith(
-        "Do this before the slice goes out: its test phase waits for it. The "
+        "Do this before the slice goes out: its acceptance waits for it. The "
         "wrap-up did not note it as met.\n\n**Not met yet.** The run checks it "
         "again when it resumes:\n\n- `env PLAYER`: PLAYER is not set in this "
         "pod\n\nV03 is read on it.\n\n"
         "**Proposal:** Do it, and say which.\n\n")
     assert line == ("- A1 — Put a player at its last track: it is marked due "
-                    "before the test phase; `env PLAYER`: PLAYER is not set in "
+                    "before acceptance; `env PLAYER`: PLAYER is not set in "
                     "this pod; the wrap-up did not note it as met")
     ask, _ = told(kind="action", due="push", wrap=lambda loop:
                   close_out.add_note(loop.slice_dir, "A1", "wrap-up",
@@ -911,13 +911,13 @@ def test_an_entry_owed_on_both_counts_is_one_ask():
     that is what cannot be taken back, which says that it settles both."""
     ask, line = told(area="sensitive", due="test")
     assert labels(ask) == OPTIONS
-    assert ("\n\nThe test phase waits on it too: it is marked due before the "
-            "test phase. Your answer settles both.\n\n") in ask["body"]
+    assert ("\n\nAcceptance waits on it too: it is marked due before "
+            "acceptance. Your answer settles both.\n\n") in ask["body"]
     assert line.startswith(f"- B1 — {HEADLINE}: its area is sensitive; it is "
-                           "marked due before the test phase; the wrap-up ")
+                           "marked due before acceptance; the wrap-up ")
     ask, _ = told(kind="action", area="sensitive", due="test")
     assert ask["body"].startswith("Do this before the slice goes out: its "
-                                  "push and its test phase wait for it. ")
+                                  "push and its acceptance wait for it. ")
 
 
 def test_a_decisions_own_options_are_in_its_ask():
@@ -1056,7 +1056,7 @@ def interrupted(slice_dir, repo, session):
     """A run whose driver died in the test phase, with an entry owed."""
     enter(slice_dir, due="push")
     (slice_dir / "state.json").write_text(json.dumps(t.merged_state(
-        repo, "test", test_rounds=1, **t.green_sweep(repo), in_flight={
+        repo, "acceptance", test_rounds=1, **t.green_sweep(repo), in_flight={
             "phase": None, "role": "test-agent", "round": 1,
             "verdict_path": str(slice_dir / "test_phase_result_r1.json"),
             "session": session, "started_at": "t"})))
@@ -1135,7 +1135,7 @@ def test_a_precondition_noted_as_met_is_struck_once_the_test_phase_ran_on_it():
         assert seen == [None]
         strike = entry(slice_dir, met)["strike"]
         assert (strike["reason"], strike["by"]) == (
-            "the test phase ran on it: It stands at its last track",
+            "acceptance ran on it: It stands at its last track",
             "the run loop")
         assert not entry(slice_dir, wording)["strike"]
         assert not entry(slice_dir, "A2")["strike"]
@@ -1155,13 +1155,60 @@ def test_an_action_the_operator_went_on_without_stays_open():
         assert not entry(slice_dir, "A1")["strike"]
 
 
-def test_nothing_is_struck_where_no_test_phase_ran():
+def test_a_precondition_is_struck_in_a_project_that_runs_no_test_phase():
+    """Its criteria are ruled all the same, by a session with no procedure."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = t.make_slice(tmp, config=t.rc(test=False))
         met = enter(slice_dir, "action", "Put a player there", due="test")
-        r = scripted(slice_dir, repo, wrap=clears(met, "It is.", "test"))
+        r = t.ScriptedLoop(
+            slice_dir, [*CODE, V["doc_done"], V["test_clean"]],
+            repo_root=repo,
+            wrap_ups=[(WRAP_DONE, clears(met, "It is.", "test"))])
         assert ran(r) == 0
-        assert not entry(slice_dir, met)["strike"]
+        assert entry(slice_dir, met)["strike"]["reason"] == \
+            "acceptance ran on it: It is"
+
+
+def test_a_later_test_round_reads_what_was_met_again():
+    """The round before may have used it up (review of W3): the dispatch says
+    of each how it was met and what its check shows now. Not of one the
+    operator went on without, or one no test round waits for."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = t.make_slice(tmp)
+        noted = enter(slice_dir, "action", "Put a player there", due="test")
+        checked = enter(slice_dir, "action", "Set the player", due="test",
+                        check="env PLAYER")
+        enter(slice_dir, "action", "Skip this one", due="test")
+        later = enter(slice_dir, "action", "Promote it")
+        close_out.strike_entry(slice_dir, later, "done", by="run-slice")
+        clear(slice_dir, "A3", "the operator: 'go on without it'", "test",
+              by="run-slice")
+        finds = ("test-agent", {"outcome": "findings", "summary": "off"}, also(
+            t.append_phase("2", "Mend it"),
+            lambda loop: os.environ.pop("PLAYER")))
+        r = t.ScriptedLoop(
+            slice_dir, [*CODE, V["doc_done"], finds,
+                        *CODE, V["doc_done"], V["test_clean"]],
+            repo_root=repo, wrap_ups=[(WRAP_DONE, clears(
+                noted, "It stands at its\nlast track.", "test"))])
+        os.environ["PLAYER"] = "garage"
+        try:
+            assert ran(r) == 0 and not r.script
+        finally:
+            os.environ.pop("PLAYER", None)
+        first, second = (p for role, p in r.prompts if role == "test-agent")
+        assert "An earlier test round" not in first
+        rows = [line for line in second.splitlines()
+                if line.startswith(("  - A", "- An earlier"))]
+        assert rows == [
+            "- An earlier test round of this slice ran on what the operator "
+            "had set up for",
+            f"  - {noted} — Put a player there. Met, by the report: It stands "
+            "at its last track.",
+            f"  - {checked} — Set the player. Met, by the report: its checks "
+            "hold: env PLAYER. Its check: `env PLAYER` does NOT hold now: "
+            "PLAYER is not set in this pod."] and later not in "".join(
+                rows)
 
 
 def test_the_module_reaches_the_driver_through_the_loop_alone():
@@ -1173,7 +1220,8 @@ def test_the_module_reaches_the_driver_through_the_loop_alone():
                              if isinstance(n, ast.Import) else
                              [n.module] if isinstance(n, ast.ImportFrom)
                              else [])}
-    assert imported == {"pathlib", "asks", "close_out", "loop_errors"}
+    assert imported == {"pathlib", "asks", "close_out", "loop_errors",
+                        "run_prompts"}
 
 
 if __name__ == "__main__":

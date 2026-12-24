@@ -3399,6 +3399,23 @@ def owed_before_test(slice_dir: Path | str, touched: Touched | None = None
     return _owed(slice_dir, "test", touched)
 
 
+def preconditions(slice_dir: Path | str) -> list[tuple[dict, str]]:
+    """The actions the test phase ran on, in id order, each with how it came
+    to be met: struck, or live with the wrap-up's note that it is. One the
+    operator went on without is no precondition anybody met, and is left
+    out."""
+    out = []
+    for entry in _read_store(slice_dir)["entries"]:
+        if entry.get("kind") != "action" or entry.get("due") != "test":
+            continue
+        struck, note = entry.get("strike"), standing_clear(entry, "test")
+        if struck:
+            out.append((entry, _collapse(struck["reason"])))
+        elif note is not None and _WRAP_UP_BY_RE.match(note["by"]):
+            out.append((entry, _collapse(" ".join(note["text"]))))
+    return sorted(out, key=lambda item: _id_key(item[0]))
+
+
 def names_file(entry: dict, path: str, repo: str) -> bool:
     """Whether the entry's text names the repo-relative `path` of `repo`, its
     folder's name, as a file: by

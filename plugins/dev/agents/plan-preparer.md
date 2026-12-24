@@ -112,8 +112,8 @@ rendering, registering, the operator's answers, the plan loop — is the stage's
    - A repository the slice creates is a decision with a proposal: creating it is a push.
    - A constraint where a later phase consumes what an earlier one publishes — a chart release,
      an image build number, an artifact deployed and verified live — needs a push no phase makes,
-     since phases merge locally and only the test phase pushes
-     (`${CLAUDE_PLUGIN_ROOT}/docs/run-loop.md`, the push check). It is a decision on which phase's
+     since phases merge locally and nothing is pushed before the last one
+     (`${CLAUDE_PLUGIN_ROOT}/docs/run-loop.md`, *Delivery*). It is a decision on which phase's
      executor pushes which repo, and after what.
    - What only the operator knows — a preference, a history, whether an archive was deliberate —
      is a question.

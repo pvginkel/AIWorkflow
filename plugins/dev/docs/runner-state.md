@@ -22,11 +22,11 @@ prints it beside the lock's liveness and heartbeat; on its own host it is also h
 lacks and the driver could not push them, or was not permitted to: `tip`, `ahead` — `null` with
 no upstream — `environment`, `since` and `error`; written and cleared at each push, and printed by
 `status`, [run-loop.md](run-loop.md) § Protocol invariants),
-`run_phase` (`phases` | `sweep` | `review` | `wrap-up` | `docs` | `delivery` | `test` | `done` —
+`run_phase` (`phases` | `sweep` | `review` | `wrap-up` | `docs` | `delivery` | `acceptance` | `done` —
 the stage the run is in, `sweep` the full test run and the routing of its reds, `review` the slice
-review's from 0.10.145, `delivery` the hold on what the report owes, the push and what follows it; a
-full test run made for origin's commits in there is `sweep` while it runs, and where it holds a red
-until that is routed; a bail leaves it at the stage it stopped in, which is what `--resume`
+review's from 0.10.145, `delivery` the hold on what the report owes, the push and what follows it, `acceptance`
+the test phase; a full test run made for origin's commits in the delivery is `sweep` while it runs, and
+where it holds a red until that is routed; a bail leaves it at the stage it stopped in, which is what `--resume`
 re-enters, and records the stop in `bailouts` and `bailout.json`), `bases` (base branch per
 target repo — the branch the run found there, never a
 `phase/…` one; a bail checks each back out from the run's own branch), `shared_repos` (the repos
@@ -100,7 +100,8 @@ and `outcome`: `delivered`, `pushed` where nothing follows it, `build_red`, `red
 plan's ruling accepts that red, `rollout_failed`,
 `overtaken` by a later push, or `not_pushed`; null until it is known. A commit followed afresh, after a
 red build or because another hand pushed it, is a row of its own, `by` saying the latter; `asked` is on
-the row of a red build that was put to the operator. How a command
+the row of a red build that was put to the operator, and `event` on that of a failed rollout, the id of
+the close-out entry the driver made of it, null where it could not be written. How a command
 ran is its `cmd`, its `exit`, null for one ended at the driver's cap, its `log` and the `dir` it was
 given. Beside the rounds, `unsettled` is per repo the two ends, `from` and `commit`, of the range a push
 would have carried when the driver last saw it ahead of its origin, there until a commit that carries it
@@ -654,11 +655,11 @@ document; `wait` prints each as an `attach:` line.
 | `missing_services` | ✓ | the host's own `.kubecoder/config.yaml` declares a service this environment does not run, at startup, fresh or `--resume` (another Target repo's are never read: a red gate there goes to its test-fixer and fix round, both told of them); the details name the services and the `services:` lines ([run-loop.md](run-loop.md) § Protocol invariants) |
 | `service_oom_killed` | ✓ | a phase-gate, full-test-run, doc-gate or wrap-up-gate command went red while `kc env describe` says a service the pod runs was `OOMKilled` after the command began, or while cexec lost its tool container; no fix round is spent, and the details name each container, a service's memory limit and the `resources:` line ([run-loop.md](run-loop.md) § Protocol invariants) |
 | `target_not_cloned` | – | a pending phase's `Target:` is a repo path the environment's `.kubecoder/config.yaml` declares and the pod has not cloned — the plan is fine, so no session is nudged; the details name each such phase and the fix: `kc env restart`, or a clone plus `kc project setup` ([run-loop.md](run-loop.md) § The plan is the queue) |
-| `blocked` | – | an agent reported `blocked`, or a protocol failure after the nudge; or in the delivery, a push that did not reach origin in three tries, a `follow` command that could not tell twice how the push ended, either of them ended at the driver's three hours, a test phase whose session left commits behind three deliveries in a row, or, with no test phase, an origin the driver could not take in |
+| `blocked` | – | an agent reported `blocked`, or a protocol failure after the nudge; or in the delivery, a push that did not reach origin in three tries, a `follow` command that could not tell twice how the push ended, either of them ended at the driver's three hours, a test phase whose session left commits behind three deliveries in a row, or, in a project that runs no test phase, an origin the driver could not take in |
 | `gate_red` | – | the gate stayed red through the gate-fix cap (three rounds, each a measurement, the test-fixer and, on its `issues`, an executor round), or at merge |
 | `devlock_timeout` | – | the dev occupancy lease stayed held past the wait cap |
 | `timeout` | – | a driver-run gate or sweep command exceeded its limit, or an agent session did with no usable verdict on disk |
-| `unverified` | – | a criterion in `verification.json` was still without a verdict the driver accepts — `pass` or `fail` with a rationale and evidence, or `owed` with `owed_after` and a rationale — after the one nudge to the test round whose answer goes on to the push ([run-loop.md](run-loop.md) § After the last phase, the verdict check); or a criterion was still ruled `fail`, with no phase appended for it, after the one nudge to a test round that went on as clean |
+| `unverified` | – | a criterion in `verification.json` was still without a verdict the driver accepts — `pass` or `fail` with a rationale and evidence, or `owed` with a rationale and `owed_after`, which one that waits for a push still to come does without — after the one nudge to the test round whose answer goes on to the push ([run-loop.md](run-loop.md) § After the last phase, the verdict check); or a criterion was still ruled `fail`, with no phase appended for it, after the one nudge to a test round that went on as clean |
 | `unpushed` | – | a repo the slice touched was still behind `origin/<base>` after the test phase and its push nudges |
 | `redaction` | – | a diff the driver hands an agent — a doc-phase or a slice-review diff file, or a gate test-fixer's range — could not be redacted (`tools/redact_secrets.py`): a manifest's Secret it cannot bound (JSON, flow style, a line that reads as `kind: Secret` but is not a block-style key, a comment included), a diff that does not match its blobs, or a blob it could not read; the details name the file, side and line, never a line of it. No agent is handed that diff |
 | `plugin_version` | – | the installed plugin's version differs from the loop's own, at startup or before a dispatch, and the loop runs from an installed copy, not a `--plugin-dir` checkout; the details name the installed `tools/` path to relaunch from ([run-loop.md](run-loop.md) § Protocol invariants) |

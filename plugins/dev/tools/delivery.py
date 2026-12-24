@@ -40,6 +40,7 @@ import red_run
 from loop_errors import Bailout
 from project_command import DIR_ENV
 from run_prompts import (
+    DELIVERED_BARE_BLOCK,
     DELIVERED_BLOCK,
     DELIVERED_FAILED,
     DELIVERED_HELD,
@@ -279,17 +280,17 @@ def by_driver(loop) -> bool:
 
 
 def owes(loop) -> bool:
-    """Whether the loop goes round again before it ends: the driver delivered,
-    and a repo has commits of the slice's that origin lacks. A failed rollout
+    """Whether the loop goes round again before it ends: the pushes are the
+    driver's, and a repo has commits of the slice's that origin lacks. A failed rollout
     kept the repos after it from being pushed, and a session can commit after
     the push. More than BEHIND_CAP rounds in a row for the latter stop the
     run, since a session that commits each time would never let it end."""
-    if not by_driver(loop) or not loop._push_on():
+    if not loop._push_on() or (loop.cfg.test_phase and not by_driver(loop)):
         return False
     left = [root for root, base in _repos(loop) if _slices(loop, root, base)]
     if not left:
         return False
-    if _rounds(loop)[-1]["outcome"] == ALL:
+    if any(rnd["outcome"] == ALL for rnd in _rounds(loop)[-1:]):
         record = _record(loop)
         record["behind"] = record.get("behind", 0) + 1
         over = record["behind"] > BEHIND_CAP
@@ -308,6 +309,13 @@ def owes(loop) -> bool:
     return True
 
 
+def waits(loop) -> bool:
+    """Whether a push of the slice's is still to come behind a failed rollout,
+    with a test round after it: a criterion that needs it is `owed` to it."""
+    return any(rnd["outcome"] == FAILED for rnd in _rounds(loop)[-1:]) \
+        and any(_slices(loop, root, base) for root, base in _repos(loop))
+
+
 def tested(loop) -> None:
     """The test phase ruled on what the last round delivered. A failed rollout
     holds the other repos' pushes until then (`_unlooked`)."""
@@ -322,9 +330,9 @@ def _unlooked(loop) -> bool:
     session comes first then, and the repos still to be pushed after it. A
     phase merged since, or a commit the driver has not seen before, is
     somebody's answer to it, which has to go out to be one."""
-    if not loop.cfg.test_phase or not any(
-            rnd["outcome"] == FAILED and "tested" not in rnd
-            and rnd["merged"] == _merged(loop) for rnd in _rounds(loop)[-1:]):
+    if not any(rnd["outcome"] == FAILED and "tested" not in rnd
+               and rnd["merged"] == _merged(loop)
+               for rnd in _rounds(loop)[-1:]):
         return False
     seen = _record(loop)["unsettled"]
     return not any(
@@ -540,6 +548,24 @@ ORIGIN_RED = "the full test run is red on what origin brought"
 
 
 def _failed(loop, rnd: dict) -> bool:
+    """The round over on a failed rollout, which is an event of the close-out
+    report: the run goes on over it, and may end `clean` behind it."""
+    row = rnd["pushes"][-1]
+    if "event" not in row:
+        name, commit = Path(row["repo"]).name, row["commit"][:12]
+        row["event"] = loop._report(
+            "Notable events", f"The rollout of {name} at {commit} failed",
+            f"The slice's push of `{commit}` in `{row['repo']}` is on origin "
+            f"with its build green, and `{row['follow']['cmd']}` says that "
+            "its rollout failed or did not come (output: "
+            f"{row['follow']['log']}).\n\nThe end of that output:\n\n"
+            + _tail(row["follow"]["log"]),
+            consequence="none by itself — acceptance looks at what the "
+                        "stage runs before anything else of the slice is "
+                        "pushed, and what it found is noted here.",
+            provenance="witnessed — the project's command that follows a "
+                       f"push, {_exited(row['follow'])}")
+        loop._save_state()
     if not _going(loop):
         _report_holds(loop)
     return _over(loop, rnd, FAILED)
@@ -598,8 +624,9 @@ def _ruled(loop, row: dict) -> bool:
 
 def _agents_why(loop) -> str | None:
     """Why the test phase's session delivers this round; None where the driver
-    does. A project with no test phase has no such session: there a repo the
-    driver cannot take origin into stops the run."""
+    does. In a project that runs no test phase the session has no procedure
+    to deliver by: there a repo the driver cannot take origin into stops the
+    run."""
     left = _left(loop)
     if not loop.cfg.test_phase:
         if left:
@@ -1277,7 +1304,8 @@ def told(loop) -> str:
                  for root, base in _going(loop) if _slices(loop, root, base)]
         rows += [DELIVERED_HELD.format(root=root, why=why)
                  for root, why in _held_back(loop)]
-        said = DELIVERED_BLOCK.format(
+        said = (DELIVERED_BLOCK if loop.cfg.test_phase
+                else DELIVERED_BARE_BLOCK).format(
             first=DELIVERED_FAILED.format(repos=", ".join(failed))
             if failed else "",
             rows="\n".join(rows or [DELIVERED_NOTHING]))
@@ -1316,21 +1344,26 @@ def _held_back(loop) -> list[tuple[Path, str]]:
 def _told_row(loop, row: dict) -> str:
     ended = {ALL: "and what the push started is over, with nothing red",
              PUSHED: "and NO COMMAND FOLLOWS what a push of this repo starts: "
-                     "that wait is yours",
+                     + ("a wait your procedure doc orders for it is yours"
+                        if loop.cfg.test_phase else
+                        "nobody knows how its build ended, if it has one"),
              FAILED: "its build green and its ROLLOUT FAILED or never came",
              ACCEPTED: "its BUILD RED, accepted by the operator's ruling"}
     facts = ""
     if row["push"]:
         facts += (f"; the push command `{row['push']['cmd']}` ended with "
                   f"{_exited(row['push'])}, its output in "
-                  f"{row['push']['log']}: what it found is yours to rule on")
+                  f"{row['push']['log']} and its files in "
+                  f"{row['push']['dir']}: what it found is yours to rule on")
     elif "by" not in row and (
             cmd := loop.cfg.delivery_for(Path(row["repo"])).push):
         facts += (f"; the push command `{cmd}` was cut short by a stop of the "
                   "run, so what it looks at across a push nobody saw: that is "
                   "yours to look at")
     if row["follow"]:
-        facts += f"; how it was followed is in {row['follow']['log']}"
+        facts += (f"; what the command that followed it said is in "
+                  f"{row['follow']['log']}, its files in "
+                  f"{row['follow']['dir']}")
     if "by" in row:
         facts += "; it was not the driver that pushed it"
     return DELIVERED_ROW.format(

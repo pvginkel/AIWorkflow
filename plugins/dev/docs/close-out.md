@@ -447,7 +447,8 @@ invariants).
   slice goes on — past its cycle's cap on the operator's `proceed` ruling, or unfunded beside the
   ones it funded — and every stop of the run (entered by the
   resume that follows it) each become an event, as does each `## Driver rulings` bullet, once, the
-  first time it takes effect ([run-loop.md](run-loop.md)), and a scratch clone the driver left for a
+  first time it takes effect ([run-loop.md](run-loop.md)), a rollout of the slice's that failed, on
+  which the test phase notes what it found, and a scratch clone the driver left for a
   `github:` Target. Three are defects, each a suite's, with labels the driver fixes and a `card:`
   proposal: a red of the full test run the driver noted, older than the slice or placed nowhere, a
   red the wrap-up's gate met that is neither its commits' nor another phase's

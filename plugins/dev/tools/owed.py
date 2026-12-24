@@ -36,12 +36,14 @@ from close_out import (
     names_file,
     owed_before_push,
     owed_before_test,
+    preconditions,
     record_path,
     standing_clear,
     standing_unsettled,
     strike_entry,
 )
 from loop_errors import Bailout
+from run_prompts import TEST_MET_BLOCK, TEST_MET_ROW
 
 PUSH, TEST = "push", "test"
 
@@ -114,6 +116,31 @@ def stamp(loop) -> None:
                  f"({getattr(e, 'details', None) or e})")
 
 
+def met(loop) -> str:
+    """The preconditions of the test phase as a test round after the first is
+    told of them: an earlier round ran on what the operator set up, and may
+    have used it up, so each is read again. The driver runs their checks; the
+    session reads the rest, and answers `action` for one that is gone. Empty
+    where there is none, and where the report cannot be read."""
+    rows = []
+    try:
+        for entry, how in preconditions(loop.slice_dir):
+            shown = "; ".join(
+                f"`{check}` " + ("holds now" if holds else
+                                 f"does NOT hold now: {shown}")
+                for check, holds, shown in loop._check_results(
+                    entry.get("check")))
+            rows.append(TEST_MET_ROW.format(
+                id=entry["id"], headline=_told(entry)["headline"],
+                how=f"Met, by the report: {how.rstrip('.')}.",
+                check=f" Its check: {shown}." if shown else ""))
+    except Exception as e:
+        loop.log("the preconditions of the test phase were not read again "
+                 f"({getattr(e, 'details', None) or e})")
+        return ""
+    return TEST_MET_BLOCK.format(rows="\n".join(rows)) if rows else ""
+
+
 def strike_met(loop) -> None:
     """The test phase over: each precondition of it that the wrap-up noted as
     met, struck, since what it was owed for has run on it. Left open, it would
@@ -130,10 +157,10 @@ def strike_met(loop) -> None:
                 continue
             said = " ".join(" ".join(note["text"]).split()).rstrip(".")
             strike_entry(loop.slice_dir, entry["id"],
-                         f"the test phase ran on it: {said}",
+                         f"acceptance ran on it: {said}",
                          by="the run loop")
-            loop.log(f"[hold] {entry['id']} struck: it was met, and the test "
-                     "phase ran on it")
+            loop.log(f"[hold] {entry['id']} struck: it was met, and "
+                     "acceptance ran on it")
     except Exception as e:
         loop.log(f"the preconditions the test phase ran on were not struck ({e})")
 
@@ -216,13 +243,15 @@ def _first(why: dict) -> str:
 def _marked(entry: dict, reasons: list[str]) -> str:
     """The reasons an entry is owed as a clause: what it is marked, its area,
     or the criteria it says are worded wrong. An action names one only as
-    what waits for it."""
-    said = [r if r.startswith("its ") else f"it is marked {r}"
+    what waits for it. The test phase goes by its name for the operator, which
+    fits a project that runs none too."""
+    said = [r if r.startswith("its ") else
+            f"it is marked {r.replace('the test phase', 'acceptance')}"
             for r in reasons if r.startswith(("its ", "due "))]
     if said:
         return _join(said)
     if entry.get("kind") == "action":
-        return "it is marked due before the test phase"
+        return "it is marked due before acceptance"
     return (f"it says {_join(reasons)} "
             f"{'is' if len(reasons) == 1 else 'are'} worded wrong")
 
@@ -353,7 +382,7 @@ def _ask(loop, entry: dict, why: dict, failed: list | tuple = ()) -> dict:
     fix = None      # the answer under which one of its own options is picked
     if entry.get("kind") == "action":
         waits = [name for before, name in ((PUSH, "its push"),
-                                           (TEST, "its test phase"))
+                                           (TEST, "its acceptance"))
                  if before in why]
         ask = {"kind": "action", "headline": headline,
                **{key: entry[key] for key in ("options", "check")
@@ -405,7 +434,7 @@ def _ask(loop, entry: dict, why: dict, failed: list | tuple = ()) -> dict:
         parts.append(
             f"The push waits on it: {_marked(entry, why[PUSH])}. {standing}")
         if TEST in why:
-            parts.append(f"The test phase waits on it too: "
+            parts.append(f"Acceptance waits on it too: "
                          f"{_marked(entry, why[TEST])}. Your answer settles both.")
     else:
         fix = "Reword it"
@@ -415,8 +444,8 @@ def _ask(loop, entry: dict, why: dict, failed: list | tuple = ()) -> dict:
                "options": [
                    {"label": fix,
                     "line": "It is reworded to what the plan and its rulings "
-                            "require and no further, and the test phase "
-                            "checks that."},
+                            "require and no further, and acceptance checks "
+                            "that."},
                    {"label": "Go on",
                     "line": "It is checked as it is worded, and what the "
                             "slice falls short of comes back as a phase."},
@@ -425,13 +454,13 @@ def _ask(loop, entry: dict, why: dict, failed: list | tuple = ()) -> dict:
                "recommend": "Go on" if unsettled else fix}
         # A plain note of the wrap-up's can say that the slice falls short too.
         parts = ["I recommend going on: the criterion is worded right, and "
-                 "the slice falls short of it. The test phase fails it as it "
+                 "the slice falls short of it. Acceptance fails it as it "
                  "is worded, and what is missing comes back as a phase."
                  if unsettled else
                  "I recommend rewording it"
                  + (", unless what the wrap-up said of it shows that the "
                     "slice falls short of it" if _wrote(entry) else "")
-                 + ": the test phase checks each criterion as it is worded, "
+                 + ": acceptance checks each criterion as it is worded, "
                  "so as it stands, work that is right can fail it.", standing]
     parts += [_criteria(loop, entry, why), *map(_kept, _section(entry))]
     if ask["kind"] == "decision":

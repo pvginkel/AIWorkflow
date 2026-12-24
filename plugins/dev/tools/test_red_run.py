@@ -1241,18 +1241,17 @@ def order_of(loop, **calls):
 
 def test_origin_taken_in_since_has_the_suites_run_before_the_push():
     """Taken at the start of a fix phase, whose review does not wait for it;
-    the push does, in a project with no test phase too."""
+    the push does, in a project that runs no test phase too."""
     def origin_taken(loop):
         loop._note_origin(loop.repo_root)
-    for config, test in ((None, ["test-agent"]), (t.rc(test=False), [])):
+    for config in (None, t.rc(test=False)):
         with tempfile.TemporaryDirectory() as tmp:
             slice_dir, repo = t.make_slice(tmp, config=config)
             r = RedLoop(slice_dir, [
-                *reviewed_twice(origin_taken),
-                *(t.TAIL if test else [V["doc_done"]])], repo_root=repo)
+                *reviewed_twice(origin_taken), *t.TAIL], repo_root=repo)
             assert order_of(r, _spawn=None, _run_gate_sweep="sweep") == [
                 "code-writer", "sweep", "code-reviewer", "code-writer",
-                "code-reviewer", "doc-writer", "sweep", *test]
+                "code-reviewer", "doc-writer", "sweep", "test-agent"]
             assert "origin_since" not in t.load_state(slice_dir)["gate_sweep"]
 
 
@@ -1389,8 +1388,8 @@ def test_a_review_after_a_stop_in_the_test_phase_starts_on_no_red():
 # -- the rules over other verbs, suites and repos ------------------------------
 
 def test_a_red_before_the_drivers_own_push_is_settled_before_it():
-    """With no test phase the driver pushes, after the full run it makes again
-    for what origin brought. A red there goes back to the loop, which routes
+    """Where the project runs no test phase the driver pushes, after the full
+    run it makes again for what origin brought. A red there goes back to the loop, which routes
     it as any other, and nothing is pushed over it."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = t.make_slice(
@@ -1405,9 +1404,10 @@ def test_a_red_before_the_drivers_own_push_is_settled_before_it():
             fixed(RED, head="fix3")(loop)
         r = RedLoop(slice_dir, [
             *reviewed_twice(origin_breaks),
-            fixer("clean", "in_slice", effect=fixes)], repo_root=repo)
+            fixer("clean", "in_slice", effect=fixes), V["test_clean"]],
+            repo_root=repo)
         assert ran(r) == 0
-        assert roles(r)[-2:] == ["code-reviewer", "test-fixer"]
+        assert roles(r)[-3:] == ["code-reviewer", "test-fixer", "test-agent"]
         assert t.load_state(slice_dir)["sweep_runs"] == 3
         assert t.pushes(r) == [(str(repo), "main")]
 

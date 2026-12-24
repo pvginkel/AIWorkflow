@@ -216,8 +216,9 @@ prevent.
 every phase and nobody loses one by omission. Each switch is an opt-*out*:
 
 - **`test_phase.enabled`** (default true) — a project with nothing to deploy-verify sets it false
-  and names no `strategy`. A phase that is off and still names its procedure doc is refused: one of
-  the two is wrong.
+  and names no `strategy`. Its slices' acceptance criteria are ruled all the same, by a session that
+  goes by the code and the suites ([run-loop.md](run-loop.md) § After the last phase). A phase that is
+  off and still names its procedure doc is refused: one of the two is wrong.
 - **`doc_phase.enabled`** (default true) — likewise for the documentation pass.
 - **`push.enabled`** (default true) — whether a run's work reaches `origin` at all. The driver pushes
   where the project names a command that follows a build ([§ Delivery](#delivery)), and in a project
@@ -236,7 +237,8 @@ every phase and nobody loses one by omission. Each switch is an opt-*out*:
   `origin` and nothing else. Refused beside `enabled = false`: a run that pushes nothing deploys
   nothing. Preflight's `run` pass reports both keys ([preflight.md](preflight.md) § Output).
 - **`devlock.lease`** — the flock inode for the cooperative occupancy lease over a single dev
-  instance, held from before the run's first push until the test phase is over, and again for the
+  instance, held from before the run's first push until the test phase is over, but while a phase its
+  findings became is written, and again for the
   pushes of the fixes pass's landing ([run-loop.md](run-loop.md)). This one defaults
   **off**: one dev instance is a fact about a deployed project, not about every repo, and a lease
   that is not named cannot be taken. Run profile checks the directory it would live in exists — a
@@ -321,9 +323,9 @@ for the sibling repo at its `path`, which has no table of its own:
   of the slice's that reached origin, also one that the operator or a session pushed.
 
 One `follow` anywhere in the table makes the driver deliver. It then pushes a repo that names none as
-well, and leaves the wait there to the test phase. With no `follow` at all, the test phase's session
-pushes and waits, by its procedure doc, and the `before` checks still run. A `push` with no `follow`
-is refused in a project that runs a test phase, since nothing would run it. The table needs
+well, and tells the test phase that nobody waited there. With no `follow` at all, the test phase's
+session pushes and waits, by its procedure doc, and the `before` checks still run. A `push` with no
+`follow` is refused in a project that runs a test phase, since nothing would run it. The table needs
 `[devlock] take_origin = true`, as the driver takes origin in before it pushes, and a project that
 has migrations declares `[migrations]` with it. The spec repo has no entry: the driver pushes it after
 each session.

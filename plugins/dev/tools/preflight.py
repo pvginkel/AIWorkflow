@@ -1126,7 +1126,7 @@ def check_synced(root: Path, cfg: project_config.ProjectConfig | None,
     Behind and clean fast-forwards; behind with local commits rebases, and a
     rebase that conflicts is aborted (leaving the repo as it was) and handed to
     the operator. Ahead-only is left alone — unpushed commits are the
-    operator's, and the run loop pushes at its test phase. A repo with
+    operator's, and the run loop pushes after its last phase. A repo with
     uncommitted changes is refused rather than pulled over — after a second
     look DIRTY_RECHECK_WAIT later, since another process's pull is dirty for a
     moment; one whose index lock was held is told to wait, never to commit or

@@ -983,8 +983,10 @@ def test_a_repo_nothing_follows_is_the_sessions_to_wait_for():
         by_repo = {line.split(":")[0].strip("- "): line
                    for line in delivery.told(d.r).splitlines()
                    if "is on origin" in line}
-        assert "that wait is yours" in by_repo[str(d.deploy)]
-        assert "that wait is yours" not in by_repo[str(d.app)]
+        assert "NO COMMAND FOLLOWS" in by_repo[str(d.deploy)]
+        assert "a wait your procedure doc orders for it is yours" in \
+            by_repo[str(d.deploy)]
+        assert "is yours" not in by_repo[str(d.app)]
 
 
 # -- how the follow command says it ended --------------------------------------
@@ -1024,12 +1026,105 @@ def test_a_failed_rollout_is_the_test_phases_first_fact_and_the_rest_waits():
         assert said.startswith("- First: the rollout of App did not come")
         assert "its build green and its ROLLOUT FAILED" in t.flat(said)
         assert f"- {d.deploy}: NOT PUSHED YET" in said
+        # the driver's own entry, which the session notes what it found on
+        log = d.rows[0]["follow"]["log"]
+        report = t.entries_in_full(d.slice_dir)
+        assert f"The rollout of App at {d.head(d.app)[:12]} failed" in report
+        assert f"output: {log}" in report
+        assert f"> {FOLLOW}: its output" in report
         # found right after all: the loop owes the rest a round of its own
         assert delivery.owes(d.r) and not d.r._all_out()
         delivery.tested(d.r)
         assert d.deliver() is False
         assert d.out(d.deploy) and d.r._all_out()
         assert d.r.did.count(f"{FOLLOW} App") == 1, "that push is ruled on"
+
+
+def test_a_failed_rollout_is_one_event_whatever_stops_the_run_behind_it():
+    with door(ahead=("App",)) as d:
+        d.r.commands[FOLLOW] = [2]
+        assert d.deliver() is False
+        d.r.state["delivery"]["rounds"][-1]["outcome"] = None   # killed there
+        d.r._save_state()
+        d.again()
+        assert d.deliver() is False
+        assert d.rounds[-1]["outcome"] == "rollout_failed"
+        store = json.loads((d.slice_dir / "close-out.json").read_text())
+        assert [e["id"] for e in store["entries"]
+                if "rollout of App" in e["headline"]] == [d.rows[0]["event"]]
+
+
+def test_a_criterion_can_wait_for_a_push_that_is_still_to_come():
+    """`owed` with no `owed_after`, while a failed rollout keeps a repo back
+    that it needs, and no longer once that repo is out. The lease is kept
+    between the two rounds: nothing is left but a push."""
+    def rules(**verdict):
+        return (*V["test_clean"], lambda loop: t.write_criteria(
+            loop.slice_dir, t.PASSED, verdict))
+    waits = rules(verdict="owed", rationale="It needs Deploy's push.")
+    for second, code in ((rules(**t.PASSED), 0), (waits, 3)):
+        with door() as d, patched(DoorLoop, _nudge=lambda *a, **kw: None):
+            assert d.runs([waits, second], commands={FOLLOW: [2]}) == code
+            assert not d.r.script and d.out(d.deploy)
+            first, last = prompts(d.r, "test-agent")
+            assert "that needs them is `owed` here, its rationale naming" in \
+                t.flat(first)
+            assert "NOT PUSHED YET" not in last
+            assert (d.slice_dir / "log.txt").read_text().count(
+                "devlock ACQUIRED") == 1
+            if code:
+                bail = json.loads((d.slice_dir / "bailout.json").read_text())
+                assert bail["reason"] == "unverified"
+                assert "V02: `owed` with no `owed_after`" in bail["details"]
+
+
+def test_with_no_test_phase_a_failed_rollout_is_looked_at_before_the_rest():
+    """The next repo went out at once, and the run ended with an empty report
+    (review of W4)."""
+    with door(conf(test=False)) as d:
+        seen = []
+
+        def looks(loop):
+            seen.append("push Deploy" in loop.did)
+        clean = (*V["test_clean"], looks)
+        assert d.runs([clean, clean], commands={FOLLOW: [2]}) == 0
+        assert seen == [False, True] and d.out(d.deploy)
+        first, last = map(t.flat, prompts(d.r, "test-agent"))
+        assert "- First: the rollout of App did not come through" in first
+        assert "- The driver delivers this slice: - " in first
+        assert "procedure doc orders" not in first + last
+        assert "The rollout of App at" in t.load_report(d.slice_dir)
+
+
+def test_a_session_behind_the_drivers_delivery_is_told_of_no_push_of_its_own():
+    """No push, no rebase and no residue fixed on the spot, since a commit
+    there starts another delivery. A session that pushes is told as before."""
+    mine = ("Pushing is this phase's, production included",
+            "Pushing and rolling dev for this slice's verification",
+            "that push is this phase's", "after a rebase still applies",
+            "Fix it in this session")
+    theirs = ("What your procedure doc has you do on dev for this slice's "
+              "verification is pre-authorized",
+              "make no push of your own, and no rebase before one",
+              "is neither appended nor fixed here")
+    both = ("The driver holds the devlock, and dev is this slice's meanwhile.",
+            "Running a promotion pipeline is operator-gated",
+            "the substitute named is the evidence to cite for each",
+            "do not re-run them to confirm it",
+            "the docs and the delivery again, and another round")
+    plan = "## Driver rulings\n\n- gate app — the CI build — no database here"
+    for config, told, silent in ((conf(), theirs, mine),
+                                 (conf(table=False), mine, theirs)):
+        with door(config, plan=plan) as d:
+            d.r.fake_git.unpushed.clear()
+            d.r._assert_pushed = lambda *a: None
+            assert d.deliver() is False
+            d.r._acquire_devlock("acceptance")
+            said = t.flat(d.r._test_prompt(1, d.slice_dir / "r1.json"))
+            for words in (*told, *both):
+                assert words in said, words
+            for words in silent:
+                assert words not in said, words
 
 
 def test_a_phase_or_a_commit_since_a_failed_rollout_is_an_answer_to_it():
@@ -1047,14 +1142,16 @@ def test_a_phase_or_a_commit_since_a_failed_rollout_is_an_answer_to_it():
 
 def test_nothing_else_goes_out_over_a_failed_rollout_nobody_has_looked_at():
     """A stop in the test phase, at its door, and right as the failure was put
-    on record: the resume starts with the test phase."""
+    on record: the resume starts with the test phase, or with the session that
+    rules the criteria where the project runs none."""
     blocked = ("test-agent", {"outcome": "blocked", "summary": "it is down"})
 
     def halts(loop):
         raise Halted("before the test phase")
 
-    for stopped in ("blocked", "halted", "killed"):
-        with door() as d:
+    for config, stopped in ((None, "blocked"), (None, "halted"),
+                            (None, "killed"), (conf(test=False), "blocked")):
+        with door(config) as d:
             script = [blocked] if stopped == "blocked" else [
                 (*V["test_clean"], halts)]
             code = d.runs(script, commands={FOLLOW: [2]})
@@ -1999,6 +2096,10 @@ def test_what_a_driver_killed_alone_left_running_is_ended_before_anything():
             ["sleep", "30"], start_new_session=True,
             env={**os.environ, "DEV_DELIVERY_DIR": str(folder)})
         try:
+            # its environment can be read a moment after it started
+            environ = Path(f"/proc/{left.pid}/environ")
+            while str(folder).encode() not in environ.read_bytes():
+                time.sleep(0.01)
             quiet(d.r._finish_sweep_fixer)
             assert left.poll() is not None or left.wait(timeout=1)
         finally:
@@ -2219,8 +2320,9 @@ def test_a_commit_a_resumed_test_round_leaves_goes_out_in_a_round_of_its_own():
 
 
 def test_a_phase_added_at_the_last_moments_still_runs():
-    """In the push check's nudge, and beside a delivery with no test phase
-    behind it (review of W2's fixes, advisory 6)."""
+    """In the push check's nudge, and beside a delivery (review of W2's fixes,
+    advisory 6): there before the session that would rule on it, in a project
+    that runs no test phase too."""
     late = t.append_phase("2", "Late")
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo, r = whole_run(tmp, t.rc(doc=False), [
@@ -2240,7 +2342,7 @@ def test_a_phase_added_at_the_last_moments_still_runs():
         slice_dir, repo, r = whole_run(
             tmp, conf(test=False, deploy=()), [
                 V["exec_done"], V["review_signoff"],
-                V["exec_done"], V["review_signoff"]])
+                V["exec_done"], V["review_signoff"], V["test_clean"]])
         r.commands[FOLLOW] = [lambda *_: late(r) or 0]
         assert quiet(lambda: t.run_to_exit(r)) == 0 and not r.script
         assert t.pushes(r) == [(str(repo), "main")] * 2

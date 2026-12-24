@@ -360,7 +360,8 @@ The mechanical rules the parser holds every author to:
   it with a criterion left without its
   verdict ([run-loop.md](run-loop.md) § After the last phase). A criterion marked `owed_after`
   whose offline half the test phase has earned takes `owed` — never null, which reads as untested,
-  and never free text — until the action it waits on settles it `pass` or `fail`.
+  and never free text — until the action it waits on settles it `pass` or `fail`. One without it is
+  `owed` only between two test rounds, while a push of the slice's is still to come.
 - **A settled criterion keeps its `owed_after`**: it is the record that the criterion was proven
   after the run, not in it. Its `rationale` keeps what the test phase wrote of the half it earned
   and ends with the sentence that names the action and the date it was settled

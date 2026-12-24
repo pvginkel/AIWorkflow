@@ -110,7 +110,7 @@ The driver's test gate for {target} is waived by the operator's ruling in
 plan.md's `## Driver rulings` (substitute: {substitute} — {why}): a red
 `kc project test` there is not this phase's to fix. Cite the substitute's
 result in your done-record where you can reach it; where it needs a push,
-the test phase owns it.
+the test phase cites it.
 """
 
 # Carried by a phase's first code-writer dispatch after a resume set a dead
@@ -310,7 +310,7 @@ records the refutation; do not argue it in prose. Findings anchored by
 inspection — a requirement contradiction, a coverage gap — have no failure
 to witness: check the cited requirement and resolve them directly.
 Findings tagged advisory are not yours to fix: they stay in the review file
-and the close-out report, and the residue rider mops up the mechanical ones.
+and the close-out report, and the wrap-up mops up the mechanical ones.
 An advisory fixed here widens the next review to everything the fix touched
 and breeds its own findings — comment fixes especially. Leave them. The
 plan's phases carry the slice's intent; earlier reviews sit next to this
@@ -532,31 +532,34 @@ commands that print none of their content: the stat, counts, names.
 
 """
 
-# The generation bar on the work the test phase appends.
+# The generation bar: what a finding of the test phase has to be to become a
+# phase. That session alone appends work here, and the slice is reviewed,
+# documented and delivered by then, all of which a phase has made again.
 # `{cap}` is GENERATION_CAP (`_generation_bar`).
 GENERATION_BARS = {
     1: """\
-This is the loop's first follow-up generation of at most {cap}, and work
-appended past the last one stops the run for the operator. Append a phase
+What you append now is the first of at most {cap} follow-up generations, and
+work appended past the last one stops the run for the operator. Append a phase
 only for work the plan owes and no phase delivered — a requirement or
 ruling nothing carried out, an acceptance criterion with no implementing
 work to point at.
-Price it: a phase costs an executor round, a review of its work and another
-test phase; a close-out entry costs the operator one word.
+Price it: a phase costs an executor round, a review of its work, the docs and
+the delivery again, and another round of this session's; a close-out entry
+costs the operator one word.
 Everything else — out of scope, advisory, in scope but not owed — goes in
 the close-out report, never a phase.\
 """,
     2: """\
-This is the loop's second follow-up generation of at most {cap}: append
-blocking work only — work without which the slice's acceptance criteria are
-not met or the product is harmed. Everything else goes in the close-out
+What you append now is the second follow-up generation of at most {cap}:
+append blocking work only — work without which the slice's acceptance criteria
+are not met or the product is harmed. Everything else goes in the close-out
 report. A generation after this one bails to the operator, so append
 nothing you would not stop the slice over.\
 """,
 }
 
 # What counts as mechanical residue, for the two sessions that fix it on the
-# spot: the wrap-up, and a test round that finds some after it. The wording
+# spot: the wrap-up, and a test round that pushes the slice itself. The wording
 # fixes are the operator's ruling (AIWF-322): three sessions had each fixed one
 # after deliberating whether it counted, and nothing went wrong.
 MECHANICAL_RESIDUE = """\
@@ -565,8 +568,9 @@ the words, wording fixes in docs, in a description string a user reads and in
 an example value, all in files this slice's diff already touched\
 """
 
-# The rider holds at every generation: run-created mechanical residue is
-# fixed on the spot — a fix is not a report.
+# The rider on the bar, at every generation, where the session pushes the slice:
+# run-created mechanical residue is fixed on the spot, since a fix is not a
+# report and the session's own push carries it.
 GENERATION_RIDER = f"""\
 Exception, at every generation: mechanical residue —
 {MECHANICAL_RESIDUE} —
@@ -575,6 +579,17 @@ gofmt honest where the change is Go, and commit to the checked-out branch.
 The driver's full test run does not run again for that commit, and a push your
 own procedure doc orders may carry it, so run what the edit touches and keep
 the tree green as you commit.\
+"""
+
+# And where it does not: the delivery is over, and a commit behind it starts
+# another (`delivery.owes`).
+GENERATION_RIDER_DELIVERED = f"""\
+Mechanical residue, at every generation —
+{MECHANICAL_RESIDUE} —
+is neither appended nor fixed here: the wrap-up, whose job it was, is over, and
+a commit behind the delivery costs more than it mends. Leave it as it is, and
+out of the report too, but for words that would mislead the user who reads
+them.\
 """
 
 # The full test run's report, as it rides the slice review's and the test
@@ -602,6 +617,8 @@ have not run whole on the tree as it stands.
 
 """
 
+# The test phase's stance where its session pushes. Where it does not, no rebase
+# is its own, and it reads the slice review's.
 SWEEP_STANCE_TEST_GREEN = """\
 {every_row} is GREEN: those suites pass, as an established input — do
 not re-run them to confirm it. A `nothing ran` row found nothing to run and
@@ -613,7 +630,8 @@ a red you find after the rebase routes as a finding, without pushing.\
 """
 
 # The slice review's stance: the full test run it starts on is the gate
-# paragraph it reads as fact (AIWF-290).
+# paragraph it reads as fact (AIWF-290). The test phase's too, on a slice the
+# driver delivered.
 SWEEP_STANCE_REVIEW_GREEN = """\
 {every_row} is GREEN: those commands pass on the slice's merged tree —
 an established input, so do not re-run them to confirm it. A `nothing ran`
@@ -912,20 +930,18 @@ Once this phase has merged it is reviewed, and the driver gates, pushes and
 builds the slice again. A command of the section still red then goes to the
 operator, not to a second phase."""
 
+# The test phase, the run's acceptance: one session, on what was delivered.
+# `{opening}` is TEST_OPENING where the project runs a test phase, else
+# TEST_OPENING_BARE. `{stage_block}` says what the session may do on dev, and is
+# empty for the second, which touches no stage.
 TEST_PHASE_PROMPT = """\
-The phases of slice {slice_name} are all merged on {base_branch}. Run the
-slice's test phase: read {test_plan_doc} and execute it for this slice — the
-procedure, the gate semantics, and how findings route all live in that doc,
-not in this prompt.
+{opening}
 
 Deterministic facts from the driver:
-- The driver holds the devlock. Under that hold, pushing and rolling dev for
-  this slice's verification is pre-authorized — do not ask for permission.
-{prd_line}
-- The slice folder is {slice_dir}; the plan is {plan_path}. Check off
+{stage_block}- The slice folder is {slice_dir}; the plan is {plan_path}. Check off
   {verification_path} as you verify (verdict + evidence per item).
 - {close_out_line}
-{starts_line}{origin_line}{hold_block}{push_line}{delivered_block}{rulings_block}
+{starts_line}{met_block}{origin_line}{hold_block}{push_line}{delivered_block}{rulings_block}
 {sweep_block}
 
 Findings route through a generation bar, stated for this pass:
@@ -940,6 +956,49 @@ not a phase delivered its work: the driver takes no clean pass over a
 criterion ruled `fail`. A clean pass reports `clean`. Commit what you write
 (specs files staged by name), then write your verdict to {verdict_path}.
 """
+TEST_OPENING = """\
+The phases of slice {slice_name} are all merged on {base_branch}. Run the
+slice's test phase: read {test_plan_doc} and execute it for this slice — the
+procedure, the gate semantics, and how findings route all live in that doc,
+not in this prompt.\
+"""
+TEST_OPENING_BARE = """\
+The phases of slice {slice_name} are all merged on {base_branch}. This project
+runs no test phase and has no procedure doc for one, so rule the slice's
+acceptance criteria from the code and the suites. Evidence is a path with the
+line quoted, or a command and what it printed, the full test run below among
+them. Run what a criterion needs run in this environment, and no more: push,
+deploy and promote nothing.\
+"""
+
+# `{stage_block}`: `{lease}` TEST_LEASE where the project has a devlock, and
+# `{prd_line}` PRD_LINE or PRD_RULINGS_LINE. The first where the session pushes,
+# the second where the driver delivered.
+TEST_STAGE_PUSHES = """\
+- {lease}Pushing and rolling dev for this slice's verification is pre-authorized —
+  do not ask for permission. Pushing is this phase's, production included,
+  wherever the project's deploy path is a push.
+{prd_line}
+"""
+TEST_STAGE_DELIVERED = """\
+- {lease}What your procedure doc has you do on dev for this slice's verification
+  is pre-authorized — do not ask for permission.
+{prd_line}
+"""
+TEST_LEASE = ("The driver holds the devlock, and dev is this slice's meanwhile."
+              "\n  ")
+
+# `{met_block}`, from the second test round on (owed.py, `met`): what the
+# operator set up for the first, which that round may have used up. `{rows}` is
+# a TEST_MET_ROW each, `{how}` who said it was met, and `{check}` what its check
+# shows now, where it has one.
+TEST_MET_BLOCK = """\
+- An earlier test round of this slice ran on what the operator had set up for
+  it, and may have used it up. Read whether each still holds before you rely on
+  it; where one does not, and a criterion needs it, answer `action`:
+{rows}
+"""
+TEST_MET_ROW = "  - {id} — {headline}. {how}{check}"
 
 DOC_PHASE_PROMPT = """\
 {opening} Run the slice's doc phase: read {doc_plan_doc}
@@ -1069,6 +1128,11 @@ DELIVERED_BLOCK = """\
   so is each wait for a build or a rollout, but where a line leaves it to you:
 {rows}
 """
+# The same where the project runs no test phase: the session waits for nothing.
+DELIVERED_BARE_BLOCK = """\
+{first}- The driver delivers this slice:
+{rows}
+"""
 # And where the session delivers: `{why}` it does, and `{order}` DELIVERY_ORDER
 # where the plan gives one. Not in a project that names no `follow` command
 # and a plan that gives no order, where nothing is out of the ordinary.
@@ -1084,12 +1148,18 @@ DELIVERED_PART_BLOCK = """\
 """
 DELIVERED_FAILED = """\
 - First: the rollout of {repos} did not come through, as told below. Find out
-  what the stage runs now before you check anything on it.
+  what the stage runs now, and why, before you check anything on it. It is a
+  finding already, unless a repo not pushed yet cures it, which the driver
+  pushes next. What the slice caused clears the bar below and becomes a phase.
+  Of any other cause, `note` what you found on the event the driver entered in
+  the close-out report, and answer `blocked` where it keeps you from ruling the
+  criteria.
 """
 DELIVERED_ROW = "  - {root}: `{commit}` is on origin/{base}, {ended}{facts}"
 DELIVERED_WAITS = ("  - {root}: NOT PUSHED YET. Its commits go out once you have "
-                   "handed back, with a test round\n    after them, so a criterion "
-                   "that needs them is `owed` to that push here")
+                   "handed back, with a test round\n    after them. A criterion "
+                   "that needs them is `owed` here, its rationale naming\n    "
+                   "the push it waits for; that round rules it")
 DELIVERED_HELD = "  - {root}: held by the plan, not pushed — {why}"
 DELIVERED_NOTHING = "  - nothing was left to push"
 # What the project's checks before a push wrote (`[delivery] before`), a row
@@ -1258,28 +1328,28 @@ fix for, and `cards`, those you took back.
 # The test-phase dispatch's prd line: fixed, unless plan.md's `## Driver
 # rulings` authorize prd for named targets.
 PRD_LINE = """\
-  Pushing is this phase's, production included, wherever the project's
-  deploy path is a push. Running a promotion pipeline is operator-gated —
-  assume one wherever the project has more than one stage, unless its
-  deploy-operations doc says the stages are separate environments with
-  nothing promoted between them; nothing here runs it.\
+  Running a promotion pipeline is operator-gated — assume one wherever the
+  project has more than one stage, unless its deploy-operations doc says
+  the stages are separate environments with nothing promoted between them;
+  nothing here runs it.\
 """
 PRD_RULINGS_LINE = """\
-  Pushing is this phase's, production included, wherever the project's
-  deploy path is a push. Running a promotion pipeline is operator-gated —
-  assume one wherever the project has more than one stage, unless its
-  deploy-operations doc says the stages are separate environments with
-  nothing promoted between them — except for these targets, which plan.md's
-  `## Driver rulings` authorize: running their promotion pipeline is part
-  of this test phase:
+  Running a promotion pipeline is operator-gated — assume one wherever the
+  project has more than one stage, unless its deploy-operations doc says
+  the stages are separate environments with nothing promoted between them —
+  except for these targets, which plan.md's `## Driver rulings` authorize:
+  running their promotion pipeline is part of this test phase:
 {rows}\
 """
 
+# `{push}` is RULINGS_PUSH where the session pushes, else empty.
 RULINGS_BLOCK = """\
 - plan.md's `## Driver rulings` waive the driver's test gate for these
-  targets — the substitute named is the evidence to cite for each, and
-  where it needs a push, that push is this phase's:
+  targets — the substitute named is the evidence to cite for each{push}:
 {rows}
+"""
+RULINGS_PUSH = """, and
+  where it needs a push, that push is this phase's\
 """
 
 PUSH_NUDGE_PROMPT = """\
@@ -1306,8 +1376,9 @@ accepts:
 {gaps}
 
 A criterion's `verdict` is `pass` or `fail`, with a `rationale` and at least
-one `evidence` entry, or `owed` for a criterion marked `owed_after`, with a
-`rationale`. Record the verdict your work shows for each, and commit the
+one `evidence` entry, or `owed`, with a `rationale`, for a criterion marked
+`owed_after` or one that waits for a push your dispatch says is still to come.
+Record the verdict your work shows for each, and commit the
 file, staged by name. Do not start other work. This is the one nudge: a
 criterion still without its verdict after it stops the run.
 """
@@ -1335,6 +1406,8 @@ or its verdict is wrong. Correct one or the other, for each:
   environment is broken.
 - Your work shows it met: its verdict is `pass`, or `owed` where only its
   `owed_after` half is left.
+- What it lacks is in a repo your dispatch lists as not pushed yet: its verdict
+  is `owed`.
 - A ruling in the plan already accepts what it fails on: reword the
   criterion to what the ruling requires and no further, since a reword never
   asks less than the plan does, and rule on that wording, its rationale

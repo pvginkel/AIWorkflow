@@ -283,15 +283,16 @@ before writing it down**.
   agent hunting for a pre-existing card. Ask for the statement either way.
 
 **Ask before switching a phase off.** `enabled = false` on either phase is the right answer for a
-repo with nothing to deploy-verify or nothing to document — an Ansible tree, a config repo — and
+repo with nothing to deploy-verify or nothing to document — an Ansible tree, a config repo, whose
+slices' criteria are then ruled from the code and the suites — and
 the wrong answer for a repo that simply has not written the doc yet. The difference is the
 operator's to state, so put the question to them rather than inferring it from an empty `docs/`.
 Same for `[push] enabled`, `[push] deploys` and `[devlock] lease`: ask what the repo deploys and
 whether anything contends over it. `[delivery]` is for a repo whose push starts a build: ask whether a
 command can follow that build and its rollout to the end and say how they ended
 (`project-contract.md` § Delivery), and leave the table out until one exists, since without it the
-test phase's session pushes and waits. And `[migrations]`: ask whether the repo keeps migrations, and
-what command says they are consistent.
+test phase's session pushes and waits, or, with that phase off, the driver pushes and nobody waits.
+And `[migrations]`: ask whether the repo keeps migrations, and what command says they are consistent.
 
 While in `CLAUDE.md`, apply the diet in `project-contract.md` ("Keeping `CLAUDE.md` disciplined") —
 one screen, every fact stated once, demote to a `docs/` topic doc rather than inline. A repo

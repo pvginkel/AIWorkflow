@@ -53,9 +53,10 @@ stops the run for the operator (owed.py); the gate over what was written since
 the full test run; the project's checks; origin taken in and the devlock; then
 one repo at a time pushed, and its build and rollout followed to their end by
 the project's own command, a red build routed as a red full test run is.
-Then the test phase ("read the slice-testing-strategy doc and execute" — the
-driver holds the devlock, under which pushing and rolling dev for verification
-is pre-authorized;
+Then the test phase ("read the slice-testing-strategy doc and execute" on what
+was delivered, under the devlock, which is let go while a phase it appended is
+written; in a project that runs none, the criteria ruled from the code and the
+suites, since nothing else rules them;
 a clean pass is checked for a verdict on every acceptance criterion, then
 for none of them ruled `fail`, each one nudge then a bail; and where the
 project names no command that follows a build, that session makes the pushes,
@@ -71,8 +72,8 @@ the store, and the close-out.md and close-out-record.md rendered from it —
 ${CLAUDE_PLUGIN_ROOT}/docs/close-out.md): create it if the plan loop did
 not, name it and close_out.py (the only way to write to it) in every
 dispatch, enter refuted findings and the findings a slice review leaves
-unresolved through that tool, and a red the full test run noted, dispatch the
-wrap-up, hold the push on what the report owes before it, render it after the
+unresolved through that tool, a red the full test run noted and a rollout that
+failed, dispatch the wrap-up, hold the push on what the report owes before it, render it after the
 wrap-up, before the doc phase, at every bail
 and at completion, stamp the run header at completion, and commit the store
 before every dispatch that finds it changed, so a role's commit of it holds
@@ -318,6 +319,7 @@ from run_prompts import (  # noqa: E402
     GATE_WAIVED_NOTE,
     GENERATION_BARS,
     GENERATION_RIDER,
+    GENERATION_RIDER_DELIVERED,
     HOLD_BLOCK,
     LIMIT_LINE,
     LOST_WAIT_PROMPT,
@@ -352,6 +354,7 @@ from run_prompts import (  # noqa: E402
     REVIEWER_DELTA_PROMPT,
     REVIEWER_PROMPT,
     RULINGS_BLOCK,
+    RULINGS_PUSH,
     STARTS_LINE,
     STARTS_ROW,
     SWEEP_AGAIN_LISTED,
@@ -378,11 +381,16 @@ from run_prompts import (  # noqa: E402
     SWEEP_SUITE_ONLY,
     SWEEP_UNLISTED,
     SWEEP_UNRUNNABLE_NOTE,
+    TEST_LEASE,
+    TEST_OPENING,
+    TEST_OPENING_BARE,
     TEST_ORIGIN_LEFT,
     TEST_ORIGIN_SWEPT,
     TEST_ORIGIN_TAKEN,
     TEST_ORIGIN_UNSWEPT,
     TEST_PHASE_PROMPT,
+    TEST_STAGE_DELIVERED,
+    TEST_STAGE_PUSHES,
     VERDICT_NUDGE_PROMPT,
     VERDICTS_NUDGE_PROMPT,
     WRAP_UP_DIFF_BLOCK,
@@ -619,10 +627,10 @@ BAIL_DETAILS_CAP = 600
 BAIL_STAGES = {"review": "at the slice review",
                "sweep": "in the full test run",
                "wrap-up": "in the wrap-up", "docs": "in the doc phase",
-               "delivery": "in the delivery", "test": "in the test phase"}
+               "delivery": "in the delivery", "acceptance": "at acceptance"}
 # The `run_phase` values of the steps after the slice review: a resume that
 # re-enters one of them owes neither the full test run nor the review again.
-PAST_REVIEW = ("wrap-up", "docs", "delivery", "test")
+PAST_REVIEW = ("wrap-up", "docs", "delivery", "acceptance")
 # The spawn environment of every dispatched session (plan_loop imports it).
 # Ephemeral sessions must not pay the 1-hour cache-write premium; and the
 # prefix they carry on every turn is trimmed of what no headless role uses —
@@ -1481,7 +1489,9 @@ VERIFICATION_ITEM_KEYS = frozenset({
 # The verdicts a criterion takes, in the order the check's log counts them.
 # `pass` and `fail` each rest on a rationale and evidence; `owed` is a
 # criterion marked `owed_after` whose half the run can prove was proven,
-# its rationale saying what, and the action it waits on settles it later.
+# its rationale saying what, and the action it waits on settles it later. A
+# test round before the slice's last push rules one `owed` to that push too
+# (`verdict_gaps`, `to_come`).
 CRITERION_VERDICTS = ("pass", "fail", "owed")
 
 
@@ -1492,11 +1502,12 @@ def _has_evidence(evidence: object) -> bool:
         e.strip() if isinstance(e, str) else e for e in evidence)
 
 
-def verdict_gaps(path: Path) -> list[str]:
+def verdict_gaps(path: Path, to_come: bool = False) -> list[str]:
     """Each criterion in the verification.json at `path` without a verdict
     the driver accepts, as `<id>: <what is wrong>`; empty where every one
     has it. A file that does not parse, or holds no `items` list, is one
-    gap of its own."""
+    gap of its own. `to_come` says that a push of the slice's and a test round
+    after it are still to come: until then `owed` needs no `owed_after`."""
     data = _read_json(path)
     items = data.get("items") if isinstance(data, dict) else None
     if not isinstance(items, list):
@@ -1513,7 +1524,7 @@ def verdict_gaps(path: Path) -> list[str]:
                         else f"{vid}: `{verdict}` is not a verdict")
             continue
         missing = []
-        if verdict == "owed" and not item.get("owed_after"):
+        if verdict == "owed" and not (to_come or item.get("owed_after")):
             missing.append("no `owed_after`")
         rationale = item.get("rationale")
         if not (isinstance(rationale, str) and rationale.strip()):
@@ -5909,7 +5920,7 @@ ACTION_WHY = "Follows what was pasted back on the action the run stopped on"
 
 # The track a stop with no phase leaves its why for, by the stage it stopped
 # in: the slice review, the full test run or the test phase.
-BAIL_TRACKS = {"review": "review", "sweep": "check", "test": "test"}
+BAIL_TRACKS = {"review": "review", "sweep": "check", "acceptance": "test"}
 
 
 def review_why(verdict: dict, funded: Sequence[str] = ()) -> str:
@@ -6395,8 +6406,8 @@ class RunLoop:
 
     def _push_on(self) -> bool:
         """`push.enabled`, read from the repo's `.aiworkflowrc` again at every
-        push point — the push check after the test phase, and the driver's
-        own push without one — rather than
+        push point — a round of Delivery, and the push check behind a test
+        phase whose session pushes — rather than
         taken from the cached `cfg`, as the plan's push holds and driver
         rulings are re-read at their points of use. A phase that switches
         push on (a project's first deploy slice does) takes effect in the
@@ -7368,16 +7379,18 @@ class RunLoop:
                                        substitute=ruling.substitute_text,
                                        why=ruling.why)
 
-    def _rulings_block(self) -> str:
+    def _rulings_block(self, pushes: bool) -> str:
         """The gate rulings as the test phase's dispatch carries them: the
         substitute is the evidence it cites, and it is the one to find out
-        whether that substitute ran."""
+        whether that substitute ran. `pushes` says that a push one needs is
+        that session's."""
         gates = [r for r, _ in self._current_rulings() if r.kind == "gate"]
         if not gates:
             return ""
-        return RULINGS_BLOCK.format(rows="\n".join(
-            f"  - {r.target} — substitute: {r.substitute_text} — {r.why}"
-            for r in gates))
+        return RULINGS_BLOCK.format(
+            push=RULINGS_PUSH if pushes else "", rows="\n".join(
+                f"  - {r.target} — substitute: {r.substitute_text} — {r.why}"
+                for r in gates))
 
     def _prd_line(self) -> tuple[str, list[Ruling]]:
         """The test phase's prd line, and the prd rulings it states."""
@@ -7420,9 +7433,10 @@ class RunLoop:
                 "the ruling.")
         else:
             headline = f"prd authorized by ruling: {ruling.target}"
-            consequence = ("the test phase was told pushing and rolling prd "
-                           f"for {ruling.target} is its own; what it did "
-                           "there is in its verdict and verification.json.")
+            consequence = ("the test phase was told that running "
+                           f"{ruling.target}'s promotion pipeline is its own; "
+                           "what it did there is in its verdict and "
+                           "verification.json.")
         self._report("Notable events", headline, body,
                       consequence=consequence,
                       provenance=f"witnessed — the driver's {where}, against "
@@ -8004,8 +8018,8 @@ class RunLoop:
         phase's code step in document order, done where the phase is
         stamped, then the full test run's first gate sweep, the first
         slice review, which every run takes (AIWF-199), the wrap-up, which
-        every run reaches, and the doc phase and the test phase where the
-        project runs them. A resume's closing
+        every run reaches, the doc phase where the project runs one, and the
+        test phase, whose session rules the criteria in every project. A resume's closing
         steps follow the stage it stopped in: the sweep and the review are
         behind a run that took one already or is past them, the wrap-up and
         the doc phase behind one whose record says so. A list the state holds
@@ -8028,8 +8042,7 @@ class RunLoop:
                  bool((self.state.get("wrap_up") or {}).get("outcome"))),
                 *([("docs", "Doc phase", written)] if self.cfg.doc_phase
                   else []),
-                *([("test", "Test phase", False)] if self.cfg.test_phase
-                  else [])):
+                ("test", "Test phase", False)):
             steps.append(pilot_progress.make_step(
                 code, label,
                 pilot_progress.DONE if done else pilot_progress.PENDING))
@@ -8806,8 +8819,9 @@ class RunLoop:
         nothing to finish, the branch is left (`_leave_doc_branch`).
 
         True where a test round ended the loop: clean, and no phase left to
-        run. It takes the devlock, and no origin before it, since its
-        session's work, a rebase of its own among it, is in those trees."""
+        run. It takes the devlock as any round does, and no origin before it,
+        since its session's work, a rebase of its own among it, is in those
+        trees."""
         docs = (self.state.get("doc_phase") or {}).get("stage")
         if self._to_finish("code-reviewer"):
             self._slice_review()
@@ -8815,7 +8829,7 @@ class RunLoop:
             self._doc_phase()
         elif docs == "writer":
             self._leave_doc_branch()
-        elif self.cfg.test_phase and self._to_finish("test-agent"):
+        elif self._to_finish("test-agent"):
             return not self._acceptance() and self._all_out()
         return False
 
@@ -14892,12 +14906,14 @@ class RunLoop:
 
     # -- follow-up generations ----------------------------------------------
 
-    def _generation_bar(self) -> str:
+    def _generation_bar(self, pushes: bool) -> str:
         """The bar for the NEXT append generation; exhausting it is the
-        caller's bail."""
+        caller's bail. `pushes` says that the test phase's session makes the
+        slice's push, which then carries the residue it fixes."""
         bar = GENERATION_BARS[min(self.state["generation"] + 1,
                                   GENERATION_CAP)].format(cap=GENERATION_CAP)
-        return f"{bar}\n\n{GENERATION_RIDER}"
+        rider = GENERATION_RIDER if pushes else GENERATION_RIDER_DELIVERED
+        return f"{bar}\n\n{rider}"
 
     def _spend_generation(self, source: str) -> None:
         """A test round appended phases for what it found: spend a generation,
@@ -15370,8 +15386,10 @@ class RunLoop:
             Path(root).resolve(), [])
 
     def _test_phase(self) -> bool:
-        """The test phase, inside the loop: 'read the slice-testing-strategy
-        doc and execute'. True → loop again: blocking findings were appended
+        """The test phase, inside the loop: one session that rules the slice's
+        acceptance criteria on what was delivered, by the project's procedure
+        doc, or from the code and the suites where the project runs no test
+        phase and has none. True → loop again: blocking findings were appended
         as phases, which spends a generation, or the plan gained a phase
         beside a clean pass, which spends none, since the bar is on what the
         test phase finds. A round a crash interrupted keeps its number — a second
@@ -15384,32 +15402,23 @@ class RunLoop:
         push check is over (`_pushed_and_recorded`): its nudges resume the
         same session, and a commit one makes — a rebase's, a fix's — goes
         into the same file (AIWF-285)."""
-        self.state["run_phase"] = "test"
+        self.state["run_phase"] = "acceptance"
         pending = self._reattach_round("test-agent", None)
         if pending is None:
             self.state["test_rounds"] = self.state.get("test_rounds", 0) + 1
         self._save_state()
         r = self.state["test_rounds"] if pending is None else pending
-        test_plan_doc = self.cfg.test_strategy
-        if not test_plan_doc:
+        if self.cfg.test_phase and not self.cfg.test_strategy:
             raise Bailout(
                 "protocol_failure",
                 details=f"{self.cfg.path} runs the test phase but names no "
                         "`test_phase.strategy` — it has no procedure doc to "
                         "execute")
-        base = self._base_branch(self.repo_root)
-        # The test session works across every repo the slice touched — it
-        # pushes them and verifies what the push deployed — so all of them
+        # The session works across every repo the slice touched, so all of them
         # are refreshed, not just the one it spawns in.
         for root, _ in self._touched_roots():
             self._fetch_origin(root)
         verdict_path = self.slice_dir / f"test_phase_result_r{r}.json"
-        # Where the driver delivered, nothing the session is told of a push of
-        # its own holds.
-        pushes = not delivery.by_driver(self)
-        prd_line, prd_rulings = self._prd_line()
-        for ruling in prd_rulings:
-            self._report_ruling(ruling, "test-phase dispatch")
         # Its push check's nudges are the round's step too.
         self._progress_start("test", r,
                              "Test phase" + (f" {r}" if r >= 2 else ""),
@@ -15417,25 +15426,7 @@ class RunLoop:
         # The round's commits, for the diff files: those its verdict reports.
         record = self._base_dispatch("test-agent", r)
         verdict, session = self._spawn(
-            "test-agent",
-            TEST_PHASE_PROMPT.format(
-                slice_name=self.slice_name, base_branch=base,
-                test_plan_doc=test_plan_doc, slice_dir=self.slice_dir,
-                plan_path=self.plan_path,
-                verification_path=self.verification_path,
-                close_out_line=dispatch_line(self.report_path),
-                prd_line=prd_line,
-                starts_line=self._starts_line(),
-                origin_line=self._test_origin_line(r) if pushes else "",
-                hold_block=self._hold_block() if pushes else "",
-                push_line=(PUSH_CHECK_LINE.format(cap=PUSH_NUDGE_CAP)
-                           if pushes and self._push_on() else ""),
-                delivered_block=delivery.told(self),
-                rulings_block=self._rulings_block(),
-                sweep_block=self._sweep_block(self.state["gate_sweep"],
-                                              SWEEP_STANCE_TEST_GREEN),
-                generation_bar=self._generation_bar(),
-                verdict_path=verdict_path),
+            "test-agent", self._test_prompt(r, verdict_path),
             self.repo_root, verdict_path, None, r, agent="test-agent",
             display="test-phase",
         )
@@ -15473,6 +15464,47 @@ class RunLoop:
                                    "while the test phase ran")
         self._progress_done()
         return True
+
+    def _test_prompt(self, r: int, verdict_path: Path) -> str:
+        """Test round `r`'s dispatch, one of three. Where the session pushes
+        the slice, it is told of its pushes: what of origin is in, what the
+        plan holds, the check behind them. Where the driver delivered, it is
+        told how that went and that no push and no rebase is its own. Where the
+        project runs no test phase, it has no procedure doc and touches no
+        stage either."""
+        strategy = self.cfg.test_strategy if self.cfg.test_phase else None
+        pushes = bool(strategy) and not delivery.by_driver(self)
+        base = self._base_branch(self.repo_root)
+        stage = ""
+        if strategy:
+            prd_line, prd_rulings = self._prd_line()
+            for ruling in prd_rulings:
+                self._report_ruling(ruling, "test-phase dispatch")
+            stage = (TEST_STAGE_PUSHES if pushes
+                     else TEST_STAGE_DELIVERED).format(
+                lease=TEST_LEASE if self.devlock.configured else "",
+                prd_line=prd_line)
+        return TEST_PHASE_PROMPT.format(
+            opening=(TEST_OPENING if strategy else TEST_OPENING_BARE).format(
+                slice_name=self.slice_name, base_branch=base,
+                test_plan_doc=strategy),
+            stage_block=stage, slice_dir=self.slice_dir,
+            plan_path=self.plan_path,
+            verification_path=self.verification_path,
+            close_out_line=dispatch_line(self.report_path),
+            starts_line=self._starts_line(),
+            met_block=owed.met(self) if r >= 2 else "",
+            origin_line=self._test_origin_line(r) if pushes else "",
+            hold_block=self._hold_block() if pushes else "",
+            push_line=(PUSH_CHECK_LINE.format(cap=PUSH_NUDGE_CAP)
+                       if pushes and self._push_on() else ""),
+            delivered_block=delivery.told(self),
+            rulings_block=self._rulings_block(pushes),
+            sweep_block=self._sweep_block(
+                self.state["gate_sweep"], SWEEP_STANCE_TEST_GREEN if pushes
+                else SWEEP_STANCE_REVIEW_GREEN),
+            generation_bar=self._generation_bar(pushes),
+            verdict_path=verdict_path)
 
     @staticmethod
     def _stop_on_test_verdict(verdict: dict) -> None:
@@ -15538,7 +15570,7 @@ class RunLoop:
                          + self._unfinished_ids())
                 return verdict, True
             failed = failed_criteria(self.verification_path)
-            gaps = verdict_gaps(self.verification_path)
+            gaps = self._verdict_gaps()
         if failed or gaps:
             raise Bailout(
                 "unverified",
@@ -15574,6 +15606,13 @@ class RunLoop:
                 record, fresh if isinstance(fresh, dict) and "commits" in fresh
                 else verdict)
 
+    def _verdict_gaps(self) -> list[str]:
+        """`verdict_gaps` of the slice's criteria as they stand: while a repo
+        still waits for its push, behind a failed rollout, a criterion can be
+        `owed` to that push, which has a test round after it."""
+        return verdict_gaps(self.verification_path,
+                            to_come=delivery.waits(self))
+
     def _assert_verdicts(self, session: str | None, role: str, label: str,
                          who: str) -> None:
         """Before the push check: every criterion in
@@ -15589,7 +15628,7 @@ class RunLoop:
         phase's then meets `_settle_failed`. The bail
         leaves `run_phase` at the stage that stopped, so the resume runs
         that round again and meets the check again."""
-        gaps = verdict_gaps(self.verification_path)
+        gaps = self._verdict_gaps()
         if gaps:
             self.log(f"{label} criteria without a verdict the driver accepts: "
                      + "; ".join(gaps))
@@ -15600,7 +15639,7 @@ class RunLoop:
                         gaps="\n".join(f"- {gap}" for gap in gaps)),
                     self.repo_root, session, label, role,
                     timeout=TIMEOUTS[role])
-                gaps = verdict_gaps(self.verification_path)
+                gaps = self._verdict_gaps()
         if gaps:
             raise Bailout(
                 "unverified",
@@ -15812,8 +15851,9 @@ class RunLoop:
     def _assert_pushed(self, session: str | None,
                        verdict_path: Path) -> None:
         """The test phase over: every repo the slice touched is on its
-        origin. Where the driver delivered (delivery.py), it knows, and what
-        was committed since has another round. Where it left the push to the
+        origin. Where the driver delivers (delivery.py), as it always does in a
+        project that runs no test phase, it knows, and what was committed
+        since has another round. Where it left the push to the
         test phase, per its procedure doc, this is the check that it
         happened. An unpushed repo nudges that session, capped, then bails:
         the driver never pushes another
@@ -15830,7 +15870,8 @@ class RunLoop:
         A nudge names the round's `verdict_path`: a commit the push makes
         the session take — a rebase's, a fix's — goes into its `commits`
         there, the only record the doc diff credits it from (AIWF-285)."""
-        if delivery.by_driver(self) or not self._push_on():
+        if (delivery.by_driver(self) or not self.cfg.test_phase
+                or not self._push_on()):
             return
         nudges = 0
         while True:
@@ -20032,8 +20073,7 @@ class RunLoop:
                 over = self._all_out()
             # Test-complete: the verification is over and so is the hold.
             self.devlock.release(self.log)
-            if self.cfg.test_phase:
-                owed.strike_met(self)
+            owed.strike_met(self)
             self._log_unread_commits()
         except Bailout as bail:
             self.devlock.release(self.log)
@@ -20174,20 +20214,28 @@ class RunLoop:
             self.log(f"close-out header not stamped: {e}")
 
     def _acceptance(self) -> bool:
-        """The test phase, where the project runs one, under the devlock, which
-        Delivery took where it pushes; True → loop again. The lock is not let
-        go between a findings-loop re-entry and the next round of Delivery."""
-        if not self.cfg.test_phase:
-            return False
-        self._acquire_devlock("test phase")
+        """The test phase, on what Delivery left on the stage; True → loop
+        again. It runs in every project: where one runs no test phase, nothing
+        else would rule the criteria.
+
+        A project's procedure checks the stage, so its round holds the devlock,
+        which Delivery took where it pushed. A project with none keeps what
+        Delivery took and takes none of its own. Where the round leaves a phase
+        to run, the lock is let go: the phase, its review and the docs again
+        can take an hour and more, and the next round of Delivery takes it
+        before it pushes. Kept, where all that is left is a push."""
+        if self.cfg.test_phase:
+            self._acquire_devlock("acceptance")
         again = self._test_phase()
         delivery.tested(self)
+        if self._has_unfinished_phase():
+            self.devlock.release(self.log)
         return again
 
     def _all_out(self) -> bool:
         """The last look before the run ends: the plan holds no phase to run,
-        one added in the push check's nudge or in a delivery with no test
-        phase behind it included, and Delivery left nothing to push."""
+        one added in the push check's nudge included, and Delivery left
+        nothing to push."""
         return not (self._has_unfinished_phase() or delivery.owes(self))
 
     # -- origin taken before the push (AIWF-319) -------------------------------

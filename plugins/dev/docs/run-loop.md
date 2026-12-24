@@ -23,8 +23,9 @@ delivery            → the driver alone: the hold on what the report still owes
                       was written since the full run, the project's checks, origin taken in, the
                       devlock; then a repo at a time pushed and its build followed to its end
 test phase          → "read the slice-testing-strategy doc and execute" on what was delivered, and
-                      the push itself where the project names no command that follows a build;
-                      findings become phases, loop again
+                      the push itself where the project names no command that follows a build; the
+                      criteria ruled from the suites and the code where the project runs no test
+                      phase; findings become phases, loop again
 ```
 
 ## The plan is the queue
@@ -896,7 +897,7 @@ review, not a cost. Then:
   **refuted** — no code change, the record appended to the review file and a Notable-events entry
   with the refutation evidence written to the close-out report by the driver, never
   relitigated. A fix phase resolves its funded findings alone: advisory findings stay in the
-  review file and the close-out report (the residue rider mops up the mechanical ones). Each
+  review file and the close-out report (the wrap-up mops up the mechanical ones). Each
   finding's `target` routes it; where the reviewed phases share one Target, every finding goes
   there. A funded finding whose Target matches none of the reviewed phases' gets the reviewer's
   session nudged once to name it, and still unmatched it is a verdict the driver cannot route:
@@ -1128,8 +1129,11 @@ review, not a cost. Then:
   entry names, read off each base's tree since the driver first saw the note (`owed_cleared`). The
   operator's answer, cleared by the session, stands over such a change. The resume reads
   the report again, so the answer is what was written there. A precondition the wrap-up noted as
-  met is struck by the driver once the test phase has run on it, so that it does not come to the
-  operator as something still to do; one they went on without stays open, and does.
+  met is struck by the driver once the last test round has run on it, so that it does not come to the
+  operator as something still to do; one they went on without stays open, and does. A round may use a
+  precondition up, so the dispatch of each round after the first lists those that were met, with what
+  the check of each shows now, and has the session read them again: one that is gone, and that a
+  criterion needs, is its `action`.
 - **Delivery** (`tools/delivery.py`) — the driver takes the slice out, with no session: what the run
   wrote is pushed once, and each build and rollout is followed to its end. The commands are the
   project's, `.aiworkflowrc`'s `[delivery]` table ([project-contract.md](project-contract.md)
@@ -1176,8 +1180,9 @@ review, not a cost. Then:
   driver's cap.
 
   **The push is followed** by the project's `follow` command, started on the pushed commit and waited
-  on to its end. A repo that names none is done once it is pushed, and the wait for what that push
-  started is left to the test phase, whose dispatch says so. **What is followed is every commit of the
+  on to its end. A repo that names none is done once it is pushed, and the test phase's dispatch says
+  that nobody waited for what that push started: where the project's procedure orders a wait there, it
+  is that session's. **What is followed is every commit of the
   slice's that reached origin**, whoever pushed it: the operator after a refusal, or the test phase's
   session in a round that was its own. A repo seen ahead of its origin is owed a follow until one has
   come to its end (`unsettled`). The command's exit is the outcome:
@@ -1186,7 +1191,7 @@ review, not a cost. Then:
   |---|---|
   | 0, delivered | the next repo, and after the last one the test phase |
   | 1, the build is red | routes it, below |
-  | 2, the rollout failed | the test phase, with that as its first fact, after a stop too, unless a phase or a commit made since answers it. Repos still to be pushed go out in a round after it |
+  | 2, the rollout failed | an event in the close-out report, then the test phase, with that as its first fact, after a stop too, unless a phase or a commit made since answers it. Repos still to be pushed go out in a round after it |
   | any other | the command once more, then the bail `blocked` |
   | none within 3 hours | the bail `blocked` |
 
@@ -1256,31 +1261,46 @@ review, not a cost. Then:
   one of its two sides moves. Passed over are a repo the plan holds, and one whose base has no commit
   origin lacks. Each take, and each base left, is a row of `test_origin`.
 
-  **The test phase's session delivers** in the driver's place, after steps 1 to 6, in three cases:
+  **The test phase's session delivers** in the driver's place, after steps 1 to 6, in three cases, each
+  in a project that runs a test phase:
   - the project names no `follow` command;
   - the plan's `## Push order` says the slice is delivered by hand;
   - the driver left origin out of a repo this round.
 
   It rebases, gates, pushes and waits by its procedure doc, and the push check (below) follows it. Its
   dispatch says why the pushes are its own and in what order the plan has them go out, per repo what the
-  driver took in and tested, or what it left out and why, and what is out already. A project with no
-  test phase has no such session, and an origin the driver cannot take in bails `blocked` there.
+  driver took in and tested, or what it left out and why, and what is out already. In a project that
+  runs none the session has no procedure to deliver by, and an origin the driver cannot take in bails
+  `blocked`.
 
   **What the test phase's session commits after a delivery** goes out in another round, with another
   test round behind it. Three rounds in a row that carry nothing else stop the run (`blocked`): each
   costs a push and a build, and a session that commits every time would never let the run end. Another
   session's commits in a shared repo are not the slice's, and start no round.
-- **Test phase** — a fresh `test-agent` session told to read the project's slice-testing-strategy
-  doc (`.aiworkflowrc`'s `test_phase.strategy`) and execute it. **The driver holds the devlock**
-  for this phase, as Delivery took it before the first push: kept across a findings re-loop while the
-  slice converges, released once the
-  phase is clean and the push check below has passed. Where the driver delivered, the dispatch gives
-  per repo the commit on origin, who pushed it where that was not the driver, how its build and its
-  rollout ended or that nobody waited for them, and what the wrapper came to; the repos that are not
-  out yet, after a failed rollout, whose criteria are `owed` to that push; and in every project what
-  the checks before the push wrote. Under the hold pushing and rolling dev for
-  verification is pre-authorized — the lock *is* the coordination — and so is pushing to
-  production where the project's deploy path is a push: a slice is expected to reach production.
+- **Test phase** — the slice's acceptance: a fresh `test-agent` session that rules every criterion of
+  `verification.json` on what was delivered. It is told to read the project's slice-testing-strategy
+  doc (`.aiworkflowrc`'s `test_phase.strategy`) and execute it. **The driver holds the devlock** for
+  this phase, as Delivery took it before the first push, and releases it once the phase is clean and
+  the push check below has passed.
+
+  **The lease is let go while the run writes.** Where a round leaves a phase to run, one its findings
+  became or one the plan gained meanwhile, the driver releases it: the phase, its review and the docs
+  again can take an hour and more, on a stage that already carries the slice's push. The next round
+  of Delivery takes it again. It is kept where all that is left is a push, that of a repo a failed
+  rollout held back or of a commit the session made.
+
+  **The dispatch says whose the pushes are.** Where the driver delivered, it says that no push, no
+  rebase and no wait is the session's, and gives per repo the commit on origin, who pushed it where
+  that was not the driver, how its build and its rollout ended or that nobody waited for them, and what
+  the wrapper and the `follow` command wrote. After a failed rollout that comes first, with the repos
+  that are not out yet: the session finds out what the stage runs and why, and a criterion that needs
+  one of those repos is `owed` to its push, which the round after that push rules for good. Where the
+  session delivers, it gives what *Delivery* above says. In every project it gives what the checks
+  before the push wrote.
+
+  Under the hold what the procedure has the session do on dev is pre-authorized — the lock *is* the
+  coordination — and so are its pushes where they are its own, production's too where the project's
+  deploy path is a push: a slice is expected to reach production.
   A push that deploys is the run's only once Pilot's grants allow it or the operator agreed to the
   run's pushes before it launched (`/dev:run-slice`'s start, `push.deploys` in
   [project-contract.md](project-contract.md)); a repo they did not agree to is a push hold.
@@ -1289,7 +1309,8 @@ review, not a cost. Then:
   environments with nothing promoted between them — except for a target a `prd` ruling names
   (below).
   Blocking findings come back as appended phases, a criterion the slice falls short of among them
-  in every generation; sub-bar findings go in the close-out report;
+  in every generation; sub-bar findings go in the close-out report, and reach the operator as the
+  session wrote them, since the wrap-up ran before it;
   `verification.json` is checked off, which the driver checks (the verdict check, below). An act outside the run that the procedure waits on comes
   back as `action` and stops the run as an executor's does (§ The per-phase round); the resume
   runs the test phase again. The dispatch lists each repo's commit before the slice,
@@ -1298,14 +1319,17 @@ review, not a cost. Then:
   ([test-fixer.md](../agents/test-fixer.md) rule 4). The doc phase's dispatch lists them the
   same way.
 
-- **The phase is optional** (`test_phase.enabled = false`), as is the doc phase above and the
-  devlock — see [project-contract.md](project-contract.md). A project with nothing deployed to
-  verify runs neither, and the loop ends with the delivery. With the phase off nothing rules
-  the criteria: the acceptance session will (the tail redesign, W5).
+- **With `test_phase.enabled = false` the session still runs**, since nothing else rules the criteria.
+  It has no procedure doc: it rules them from the code and the suites, in the environment, and pushes,
+  deploys and promotes nothing. The checks below hold it to a verdict on each, and its findings become
+  phases as any round's do. It takes no devlock of its own, and what Delivery took it keeps. The doc
+  phase above and the devlock are optional too ([project-contract.md](project-contract.md)).
 - **The verdict check** — no slice lands with a criterion nobody ruled on. Before the push
   check, the driver reads `verification.json` and holds every criterion to a
   verdict: `pass` or `fail` with a rationale and at least one evidence entry, or `owed` with
-  its `owed_after` and a rationale ([plan-template.md](plan-template.md)). It runs on the
+  its `owed_after` and a rationale ([plan-template.md](plan-template.md)). While a repo still waits
+  for its push behind a failed rollout, `owed` needs no `owed_after`: another round comes after that
+  push, and is held to a verdict on it. It runs on the
   answer that goes on: the test phase's `clean`, or its `findings` that appended no phase. A criterion without its verdict goes back
   to that round's session once, named with what it lacks, under the role's own timeout, since
   recording a verdict can mean verifying the criterion. Still without one, or with no session
@@ -1337,8 +1361,8 @@ review, not a cost. Then:
   change still local. Where the driver delivered there is no check to make, and what is ahead of origin
   after the test phase, a commit its session made or a repo a failed rollout kept back, goes out in
   another round of Delivery with another test round after it.
-- **The plan is looked at once more before the loop ends**: a phase added in the push check's nudge, or
-  beside a delivery with no test phase behind it, runs.
+- **The plan is looked at once more before the loop ends**: a phase added in the push check's nudge
+  runs.
 - **`push.enabled = false` switches every push off**, the driver's and the session's. That is a
   standing mode, not an outstanding action, so unlike a plan hold it is logged and not reported.
   It is read afresh at each push point, not once at the run's start, so the phase that
@@ -1389,18 +1413,20 @@ review, not a cost. Then:
 **The generation bar** terminates the append loop: the first follow-up generation appends only
 work the plan *owes* and no phase delivered — a requirement, ruling or acceptance criterion left
 undelivered; a touch-up the slice ships without is a close-out entry (one operator word), not a
-phase (an executor round, a review of its work and another test phase) — the second
+phase (an executor round, a review of its work, the docs and the delivery again and another test
+phase) — the second
 appends blocking work only, a third pending generation bails to the operator. The bar counts what
 the test phase itself found: a phase the plan gained beside a clean round, the operator's, runs, and
 the test phase after it, and spends no generation. Advisory leftovers
 go in the close-out report as they are found. One rider holds at every generation: mechanical
-residue is neither reported nor appended. It is comment or formatting fixes with no behaviour
+residue is not appended. It is comment or formatting fixes with no behaviour
 change, and, where no test reads the words, wording fixes in docs, in a description string a user
 reads and in an example value, all in files the slice's diff already touched (the operator's ruling
-on AIWF-322). The wrap-up fixes what it meets, and a test round that finds some after it fixes it in
-place, runs what the edit
-touches and commits, since the full test run does not run again for that commit and a push the
-test phase's own procedure doc orders may carry it.
+on AIWF-322). The wrap-up fixes what it meets. A test round that finds some after it fixes it in
+place only where the session makes the push itself: it runs what the edit touches and commits, since
+the full test run does not run again for that commit, which its push carries. Behind a delivery of the
+driver's such a commit would start another, so the residue stays as it is, and is reported only where
+the words would mislead the user who reads them.
 
 **Close-out.** Nothing from a run is carded per finding: everything an agent noticed but the
 loop did not act on is in the slice's close-out report — who writes what there is
@@ -1410,7 +1436,7 @@ it) in every dispatch, with the labels each kind carries and the arguments of `a
 and `strike` — and, to the code-reviewer, `relabel`, for an entry whose labels
 it can show wrong; and, to the roles of a phase that runs after the wrap-up, that it is over, since
 they then strike what the phase resolves — enters refuted findings, the findings a slice review leaves unresolved, a red
-the full test run noted,
+the full test run noted, a rollout that failed,
 a finding the split phases left over its bar, and every stop of the run (written by the resume
 that follows the stop, from `state.json`'s `bailouts`, at that resume's first dispatch), dispatches the wrap-up, and renders the report — before the doc
 phase, after the wrap-up and after the fixes pass, whenever the run stops, and when it completes,
@@ -1591,8 +1617,8 @@ so its step.
 
 At the start, on disk before the start is reported, so that the first `wait` finds it, the whole
 known list goes in `pending`: each phase's `code` in the plan's order, then the first `sweep` and
-the first slice `review`, which every run takes, then `wrap-up`, then `docs` and
-`test` where the project runs those phases. A resume keeps the list it finds, and
+the first slice `review`, which every run takes, then `wrap-up`, then `docs` where the project runs
+that phase, then `test`. A resume keeps the list it finds, and
 one whose state has none, a run started before 0.10.29, seeds it from where the run stands: each
 phase already `✅ DONE` as `done`, the sweep and the review `done` behind a run that
 took one or is past them, and the wrap-up and the docs `done` where their records say so. A list from before 0.10.91, with no sweep in it, is kept as it is, and gains
@@ -1639,8 +1665,7 @@ the merge and a rebase onto a moved base into the code round before it; the test
 sweep's red into that sweep; the review's funding
 rule and its fix phases' append into the review; the wrap-up's gate and merge into the wrap-up.
 The run's start
-(preflight, the tool and service checks, the setup) and the driver's push where there is no test
-phase are in no step.
+(preflight, the tool and service checks, the setup) and Delivery are in no step.
 
 **The conversations.** A step carries the sessions that did its work, each added to the active
 step the moment the loop notes the session, from the round's start: the writer's, the

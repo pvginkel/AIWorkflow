@@ -297,8 +297,9 @@ The driver's own step, with no session, in a module of its own. One round:
 7. **The outcome**, by the follow command's exit (§4):
    - **delivered:** the next repo, and after the last one, Acceptance;
    - **the build is red:** §2.6.1;
-   - **the rollout failed:** Acceptance is dispatched with that as its first fact, and the repos
-     still to be pushed go out in a round after it;
+   - **the rollout failed:** the driver enters it in the report as an event, Acceptance is dispatched
+     with that as its first fact, in a project with no test phase too, and the repos still to be pushed
+     go out in a round after it;
    - **the command could not tell:** once more, then the bail `blocked`.
 
 A held repo is reported and not pushed, as today. With `push.enabled = false` a round is steps 1
@@ -347,16 +348,20 @@ held.
 
 - **Its dispatch** carries what Delivery recorded: per repo the commit pushed and how its build
   and rollout ended, the wrapper's findings, and each `before` check's output. Where the driver
-  delivered, it says the session neither pushes nor waits.
+  delivered, it says the session neither pushes nor waits. A commit it makes there starts another
+  delivery, so mechanical residue it meets stays as it is.
 - **Its work** is the project's procedure doc (`test_phase.strategy`): the deployed checks, the
   slice's own checks, every criterion ruled in `verification.json`.
 - **The driver's checks on it stay:** no criterion without a verdict, and no clean pass over a
-  criterion ruled `fail`. The push check runs only where the agent delivered.
+  criterion ruled `fail`. The push check runs only where the agent delivered. While a failed rollout
+  keeps a repo back, a criterion that needs it is `owed` to its push, and the round after that push
+  rules it for good.
 - **A blocking finding becomes a phase**, through the generation bar, as today. The lease is
   released while the run writes: the phase, its review cycle, the doc phase again. The next
-  Delivery takes it again (§9, C4).
+  Delivery takes it again (§9, C4). It is kept where nothing is left but a push.
 - **With `test_phase.enabled = false`** Acceptance still runs, with no procedure doc: it rules
-  the criteria from the suites and the code, which the consult does for such a project today.
+  the criteria from the suites and the code, which the consult does for such a project today. It
+  takes no lease of its own.
 - **What it enters in the close-out report reaches the operator as written** (§9, R2). The
   wrap-up ran before it.
 
@@ -1674,10 +1679,62 @@ parallel to other work? I think that would gain more."
     to come out of its commit. Run.
   - **Advisory 29. The test-fixer of a red build works under the lease**, up to an hour, where a red phase
     lets it go (C4). Run.
-- [ ] **W5. Acceptance.** §2.7. The dispatch from Delivery's record; `test-agent.md` without the
+- [x] **W5. Acceptance.** §2.7. The dispatch from Delivery's record; `test-agent.md` without the
   rebase, the push and the wait where the driver delivered; the lease released while the run
   writes; the session where `test_phase` is off; the generation bar reworded for Acceptance
   alone.
+
+  **What became of the lines left to it.**
+  - *Left by W2, the look at the plan after the test phase*: in place since W4 (`_all_out`), and it holds
+    for the session of a project that runs no test phase.
+  - *Left by W2, nothing rules the criteria there*: a `test-agent` session does, with no procedure doc
+    (`TEST_OPENING_BARE`). The verdict check, the one on a `fail`, and the generation bar are the same.
+  - *Left by W3, the lease over a findings re-entry*: let go wherever a round leaves a phase to run, one the
+    plan gained beside a clean round too. Kept where all that is left is a push.
+  - *Left by W3, `strike_met`*: runs in every project. It still strikes only what the wrap-up noted as met.
+  - *Left by W3, what a test round commits is in the next run of the docs only where a phase merges after
+    it*: left so, as W4 left a test-fixer's commit. A round's own commit is a mechanical repair.
+  - *Review of W3, a precondition the first round used up*: each round after the first is given those that
+    were met, how, and what the check of each shows now, and answers `action` for one that is gone
+    (`owed.met`).
+  - *Review of W3, the hold's ask with no test phase, and its advisory 5*: what the ask says is true now,
+    and it says "acceptance", which fits such a project too.
+  - *Left by W4, `test-agent.md`*: its rule 4 opens with whose the push is, and all it says of a rebase and
+    its gate is for a session that pushes. Rule 1 has the second case of `owed`.
+  - *Left by W4, `owed` for a repo that is not out yet*: the verdict check refused it, since such a criterion
+    has no `owed_after`. It takes it now while that push is still to come, and no longer after it.
+  - *Left by W4, a commit after a delivery costs a build*: where the driver delivers, the residue rider says
+    to leave residue as it is, and rule 4 has a repair committed only where a criterion needs it.
+  - *Left by W4, `- by hand` with no test phase*: still a structure error, since that session has no
+    procedure to deliver by.
+  - *Left by W4, a new way into the test phase has to call `delivery.tested`*: there is no new way in. Both
+    kinds of session go through `_acceptance`.
+  - *Review of W4, a failed rollout with no test phase stops nothing*: it holds the other repos back until
+    the session has ended, as in any project, and the driver enters it in the report.
+  - *Found by the review of P1, W4's blocking 11*: not touched. It came while this item was built and is the
+    fix item's: `told` still keeps one row a repo.
+
+  **Left by W5**, each for the item that owns it.
+  - **W4's fixes**: blocking 11 is in `delivery.told` as it was. What changed round it is each row's words:
+    the folder of a command's files beside its log, and a repo with no `follow`, whose wait is the session's
+    only where its procedure orders one. That settles advisory 23 of the review of P1.
+  - **W6**: `delivery._failed` enters a failed rollout as an event, once a push (`event` on the row), which
+    §2.8 wants of the fixes pass too. `_unlooked` holds in every project now, and the pass has no session
+    that ends it.
+  - **W7**: the step is still `test`, "Test phase", and is seeded in every project now. `run_phase` is
+    `acceptance`, so a state that says `test` is an older driver's, and is not read as past the review. A
+    push's row has the key `event`. "The test phase" still stands in the log, the bails' details and
+    `close_out.py`'s "due before the test phase"; `owed.py`'s asks say "acceptance".
+  - **P1's fixes**: PilotApp's `slice-test-plan.md` §5 knows no `owed` for a criterion whose repo is not out
+    yet, and its §0 and `slice-test-deployed.md` do not say what of step 4 stands after a failed rollout. The
+    dispatch says both.
+  - **E2**: no scenario of §7 has a project that runs no test phase. One with a failed rollout and a second
+    repo would show the most.
+
+  **The tests.** Ten are new, two of them in place of the two that held the old rule, and 59 are re-aimed:
+  most of those run a project with no test phase, whose run has one more session now. Each of 31 rules was
+  broken on its own and turned a test red. A test of W4's raced the process it had just started, and waits
+  for it now.
 - [ ] **W6. The fixes pass through Delivery.** §2.8.
 - [ ] **W6b. The Fieldnotes round's run-loop cards, on the new tail.** Cards the operator ruled
   on 2026-12-22, asked out of the Fieldnotes round of that day because they change code this
@@ -2123,6 +2180,17 @@ Each item appends a line here for what it changed, in the changelog's own voice.
   driver left behind included (`project_command.py`). A test phase whose session leaves commits behind
   three deliveries in a row stops the run. Preflight's warning about `[migrations]` covers a project with
   no test phase, and a numbered push order is an error.
+- **W5.** A session rules the acceptance criteria in every project. Where `test_phase.enabled` is false it
+  has no procedure doc and goes by the code and the suites, and nothing of the slice ends without a
+  verdict there any more. The test phase's dispatch says whose the pushes are: behind a delivery of the
+  driver's no line speaks of a push, a rebase or a wait of the session's, and it leaves mechanical residue
+  alone, since a commit there starts another delivery. The dev lease is let go while a phase that the
+  test phase found is written, reviewed and documented, and the next delivery takes it again. A failed
+  rollout is an event in the close-out report, holds the other repos back in every project, and a
+  criterion that needs one of them is `owed` to its push until the round after it. A second test round is
+  told which of the operator's preconditions were met for the first, with what their checks show now.
+  The generation bar's price names the docs and the delivery, and `run_phase` says `acceptance` where it
+  said `test`.
 
 ## 9. Rulings
 
