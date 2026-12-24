@@ -10,31 +10,37 @@ how things stood when the hold last passed (`owed_passed` in state.json): the
 entries that were live, and per repo the slice's own commits that were still to
 go out.
 
-**An entry is out once every repo it can be about is** (`_about`, `_out`): the
-one its label names and those that hold a file it names, or, where it names
-neither, all that had something to go out. It is `let_out` then, with how many
-notes it had. What was written on it since can still be about the next push
-(`raised`).
+**An entry goes out with each repo it names, one by one** (`_named`, `_out`):
+the one its label names and those that hold a file it names. `let_out` has them
+per entry, each with how many notes the entry had, and the entry is asked about
+again before the first push of one that is not among them. One that names
+neither goes out with all that had something to go out, once each has. What was
+written on an entry since can still be about the next push (`raised`).
 
 **An entry of the acceptance session is written on what is deployed**, and
-comes to the operator as written. So it counts as let out from the start,
-unless it is about a repo that was to go out and has not.
+comes to the operator as written. So it counts as let out from the start, but
+for a repo that had something to go out and has it still.
 
 Everything here takes the `RunLoop` it works for as `loop`, and reaches the
 driver through its methods alone (loop_errors.py says why). Stdlib only.
 """
 
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 import slice_commits
-from close_out import OWED_ON, RUN_LOOP, effective_labels, names_file
+from close_out import (
+    OWED_ON,
+    RUN_LOOP,
+    effective_labels,
+    names_file,
+    names_repo,
+    repo_key,
+)
 
 # How the acceptance session signs an entry: its role, or its step's name.
 TESTER_RE = re.compile(r"(the )?(test[- ](agent|phase)|acceptance)\b", re.I)
-
-# What a `repo` label says that names none.
-NO_REPO = (None, "none", "unknown")
 
 
 def _origins(loop, root: Path, base: str) -> str:
@@ -62,11 +68,11 @@ def _unpushed(loop, root: Path, base: str) -> list[str]:
 
 def passed(loop, entries: list[dict]) -> None:
     """The hold passes: every live entry of `entries`, the report's, on record,
-    and in each repo the plan does not hold what of the slice's is still to go
-    out."""
-    held, repos = loop._held_roots(), {}
+    and in each repo what of the slice's is still to go out, where the plan
+    holds its push too: somebody can make it by hand, or lift the hold."""
+    repos = {}
     for root, base in loop._touched_roots():
-        commits = [] if str(root) in held else _unpushed(loop, root, base)
+        commits = _unpushed(loop, root, base)
         if commits:
             repos[str(root)] = {
                 "base": base, "commits": commits,
@@ -93,48 +99,83 @@ def _out(loop, root: Path, at: dict) -> bool:
                                _unpushed(loop, root, base))
 
 
-def _about(entry: dict, repos: dict[str, list[str]]) -> set[str]:
-    """Those of `repos`, each with the paths it holds, that the entry can be
-    about: the one its label names and those with a file its text names, or all
-    of them where it names neither. None where its label names another."""
-    label = (effective_labels(entry) or {}).get("repo")
-    named = {key for key, paths in repos.items()
-             if Path(key).name == label
-             or any(names_file(entry, path, Path(key).name) for path in paths)}
-    return named or (set(repos) if label in NO_REPO else set())
+def _label(entry: dict) -> str | None:
+    return (effective_labels(entry) or {}).get("repo")
+
+
+def _named(entry: dict, repos: dict[str, set[str]]) -> set[str]:
+    """Those of `repos`, each with the paths it holds, that the entry names, by
+    its label or by a file in its text."""
+    label = repo_key(_label(entry))
+    return {key for key, paths in repos.items() if repo_key(key) == label
+            or any(names_file(entry, path, Path(key).name) for path in paths)}
+
+
+def _paths(loop, repos: dict[str, str]) -> dict[str, set[str]]:
+    """Per repo of `repos`, each with its base, the files it has, and those a
+    commit still to go out has that a later one took away."""
+    out = {}
+    for key, base in repos.items():
+        root = Path(key)
+        line, origin = loop._line(root, base), _origins(loop, root, base)
+        out[key] = {path for listed in (
+            ("ls-tree", "-r", "--name-only", "-z", line),
+            ("log", "--format=", "--name-only", "--no-renames", "-z", line,
+             *([f"^{origin}"] if origin else [])))
+            for path in loop.git(*listed, root=root, check=False).split("\0")
+            if path}
+    return out
 
 
 def look(loop, entries: list[dict]) -> None:
-    """What went out since the hold last passed: each entry of `entries`, the
-    report's, that no repo still to go out holds back is let out."""
+    """What went out since the hold last passed: which of `entries`, the
+    report's, went with it, and with which repos."""
     stood = loop.state.get("owed_passed")
     if not stood:
         return
     waits = {key for key, at in stood["repos"].items()
              if not _out(loop, Path(key), at)}
-    repos = {key: loop.git("ls-tree", "-r", "--name-only", "-z",
-                           loop._line(Path(key), at["base"]), root=Path(key),
-                           check=False).split("\0")
-             for key, at in stood["repos"].items()}
+    gone, held = stood["repos"].keys() - waits, loop._held_roots().keys()
+    repos = _paths(loop, {
+        **{key: at["base"] for key, at in stood["repos"].items()},
+        **{str(root): base for root, base in loop._touched_roots()}})
     for entry in entries:
-        about = _about(entry, repos)
         notes = stood["notes"].get(entry["id"])
-        if TESTER_RE.match(entry.get("by") or entry.get("author") or ""):
-            if notes is None:       # entered since, with what it wrote on it
-                notes = next((n for n, note in enumerate(entry["notes"])
-                              if not TESTER_RE.match(note["by"])),
-                             len(entry["notes"]))
-        elif notes is None or not about:
+        testers = TESTER_RE.match(entry.get("by") or entry.get("author") or "")
+        if testers and notes is None:   # entered since, with what it wrote on it
+            notes = next((n for n, note in enumerate(entry["notes"])
+                          if not TESTER_RE.match(note["by"])),
+                         len(entry["notes"]))
+        named = _named(entry, repos)
+        nowhere = not named and not names_repo(_label(entry))
+        if notes is None or (nowhere and waits - held):
             continue
-        if not about & waits:
-            loop.state.setdefault("let_out", {})[entry["id"]] = notes
+        went = (repos.keys() - waits if testers else
+                gone if nowhere else named & gone)
+        if went:
+            loop.state.setdefault("let_out", {}).setdefault(
+                entry["id"], {}).update(dict.fromkeys(sorted(went), notes))
     loop._save_state()
 
 
-def holds(loop, entry: dict) -> bool:
-    """Whether the entry is about a push still to come."""
-    notes = (loop.state.get("let_out") or {}).get(entry["id"])
-    return notes is None or raised(entry, notes)
+def to_come(loop) -> Callable[[dict], bool]:
+    """Whether an entry is about a push still to come: it went out with none so
+    far, something new was written on it since it did (`raised`), or it names a
+    repo that has something to go out and that it has not gone out with. A repo
+    whose push the plan holds has none to come before the hold is lifted."""
+    let_out = loop.state.get("let_out") or {}
+    held = loop._held_roots()
+    waits = _paths(loop, {
+        str(root): base for root, base in loop._touched_roots()
+        if str(root) not in held and _unpushed(loop, root, base)
+    } if let_out else {})
+
+    def comes(entry: dict) -> bool:
+        went = let_out.get(entry["id"])
+        return not went or raised(entry, max(went.values())) or any(
+            key not in went or raised(entry, went[key])
+            for key in _named(entry, waits))
+    return comes
 
 
 def raised(entry: dict, notes: int) -> bool:

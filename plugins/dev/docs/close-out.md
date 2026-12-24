@@ -226,11 +226,13 @@ land before (`--due`): the phase's `merge`, the `push`, Acceptance (`test`), or 
 
 **What is owed before the push** is every live entry due before it, whatever its kind, and every
 one whose `area` is `sensitive`, except an improvement and one whose fix lives in a repository
-the slice did not touch. A `severe` impact alone owes nothing: it says how bad the problem is, not
-that the push carries it (the operator's ruling on AIWF-329). **What is owed before Acceptance** is
-every live entry due before it: one that says a criterion is worded wrong, or an action, a
-precondition the operator sets up. The driver holds the delivery on what is still owed
-([run-loop.md](run-loop.md) § Delivery). Three things can be written on such an entry:
+that the slice cannot push. It can push every repository the run has a base branch of (`bases` in
+`state.json`), those its phases landed in or target, and the spec repo. A `severe` impact alone owes
+nothing: it says how bad the problem is, not that the push carries it (the operator's ruling on
+AIWF-329). **What is owed before Acceptance** is every live entry due before it: one that says a
+criterion is worded wrong, or an action, a precondition the operator sets up. The driver holds the
+delivery on what is still owed ([run-loop.md](run-loop.md) § Delivery). Three things can be written on
+such an entry:
 
 - **A strike**, where it is resolved.
 - **A note that clears it** (`note --clears push`, `note --clears test`), where it holds nothing up:
@@ -340,11 +342,16 @@ An improvement takes the first of these that fits:
   `unknown` sends the entry to the wrap-up to look, and in row 5 counts as one that shows and
   has an impact; a benefit whose `felt` is `unknown` is not taken as unfelt.
 - **Whether the slice touched a repository** is read from the run's record in `state.json`: the
-  roots its phases landed in, and the repositories its unfinished phases' `Target:` lines
-  resolve to (`target_roots`). A phase counts from the moment the plan names it, so an entry
+  roots its phases landed in, the repositories its unfinished phases' `Target:` lines
+  resolve to (`target_roots`), and those a phase committed in beside its Target
+  (`outside_commits`). A phase counts from the moment the plan names it, so an entry
   for the repository of a phase still to run, or still to merge, routes as the slice's own.
   The spec repo is always the slice's own: the slice's folder is in it, and the doc phase and
-  the wrap-up commit there. Without a run record every repository is taken as the slice's own.
+  the wrap-up commit there. One the run has only a base branch of is not, as the primary repo is
+  where every phase has another Target. Without a run record every repository is taken as the
+  slice's own.
+- **A `repo` is read by the last part of its path, whatever its case**, here and for what is owed
+  before the push: `../Lib` and `lib` name Lib.
 - **An entry without labels** — a report written before the labels existed — has no route. It
   waits, in a section of its own, until it is labelled.
 

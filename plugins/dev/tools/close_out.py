@@ -1021,7 +1021,7 @@ def _check_owed(entry: dict, before: str, flag: str, slice_dir: Path | str) -> N
                           f"without {flag} adds to it")
     if not _owing(slice_dir, before)(entry):
         what = ("not due before it, nor a fix in a sensitive area of a repository the "
-                "slice touched" if before == "push" else "not due before it")
+                "slice can push" if before == "push" else "not due before it")
         raise ReportError(f"{entry['id']} is not owed before the {before} ({what}), so "
                           f"there is nothing to settle — write the note without {flag}")
 
@@ -3184,18 +3184,33 @@ def effective_labels(entry: dict) -> dict | None:
     return tool_labels(entry.get("kind"), entry.get("consequence"))
 
 
-def touched_repos(slice_dir: Path | str) -> set[str] | None:
-    """The basenames of the slice's repositories, read off its state.json:
-    every `root` in it — the repositories its phases landed in — plus its
-    `target_roots`, those the plan's unfinished phases target, as the run
-    loop resolved them at its last plan load; and with them the spec repo
-    the slice folder sits in, which the doc phase and the wrap-up commit to
-    (none without a `slices` ancestor). None without a state.json, or one
-    that names neither: every repository is then the slice's own."""
+def repo_key(repo: object) -> str:
+    """What a repository goes by wherever two names of one are compared, an
+    entry's `repo` label and a repository's folder: the last part of its path,
+    whatever its case. A label is written by hand, and can have it as a
+    `Target:` line does, `../Lib`."""
+    return Path(str(repo or "").strip()).name.casefold()
+
+
+def names_repo(repo: object) -> bool:
+    """Whether a `repo` label names a repository: not where there is none, nor
+    `none`, `unknown` or a path that has no name (`.`)."""
+    return repo_key(repo) not in ("", REPO_NONE, "unknown")
+
+
+def _run_state(slice_dir: Path | str) -> dict:
+    """The run's state.json, {} where there is none or it does not read."""
     try:
         state = json.loads((Path(slice_dir) / "state.json").read_text())
     except (OSError, json.JSONDecodeError):
-        return None
+        return {}
+    return state if isinstance(state, dict) else {}
+
+
+def _landed_and_targeted(state: dict) -> set[str]:
+    """The names of every `root` in `state`, the repositories the slice's
+    phases landed in, and of its `target_roots`, those the plan's unfinished
+    phases target, as the run loop resolved them at its last plan load."""
     roots: set[str] = set()
 
     def walk(node) -> None:
@@ -3210,25 +3225,57 @@ def touched_repos(slice_dir: Path | str) -> set[str] | None:
                 walk(value)
 
     walk(state)
-    targets = state.get("target_roots") if isinstance(state, dict) else None
+    targets = state.get("target_roots")
     if isinstance(targets, list):
         roots.update(Path(value).name for value in targets
                      if isinstance(value, str) and value)
-    if not roots:
-        return None
-    slices = _slices_root(slice_dir)
-    if slices is not None:
-        roots.add(slices.parent.name)
     return roots
 
 
-def _elsewhere(lab: dict, touched: set[str] | None) -> str | None:
-    """The repository the slice did not touch that the entry's fix lives
-    in; None where it is the slice's own, or where the entry has none — no
-    label, or `none` (REPO_NONE): the card routing that needs a repository
-    does not fire for it."""
+def _and_specs(slice_dir: Path | str, repos: set[str]) -> set[str] | None:
+    """`repos` with the spec repo the slice folder sits in, which the doc phase
+    and the wrap-up commit to (none without a `slices` ancestor). None where
+    the run has no other on record: every repository is then the slice's."""
+    slices = _slices_root(slice_dir)
+    if not repos:
+        return None
+    return repos if slices is None else repos | {slices.parent.name}
+
+
+def touched_repos(slice_dir: Path | str) -> set[str] | None:
+    """Where the slice worked, which the routes go by, by folder name: the
+    repositories its phases landed in or target, those a phase committed in
+    beside its Target (`outside_commits`), and the spec repo. Not one it has
+    only a base branch of, as the primary repo where every phase has another
+    Target. None where the run's record names none (`_and_specs`)."""
+    state = _run_state(slice_dir)
+    phases = state.get("phases")
+    beside = {Path(entry["repo"]).name
+              for ps in (phases.values() if isinstance(phases, dict) else ())
+              if isinstance(ps, dict)
+              for entry in ps.get("outside_commits") or ()
+              if isinstance(entry, dict) and isinstance(entry.get("repo"), str)}
+    return _and_specs(slice_dir, _landed_and_targeted(state) | (beside - {""}))
+
+
+def pushed_repos(slice_dir: Path | str) -> set[str] | None:
+    """What the slice can push, which the hold goes by, by folder name: every
+    repository the run has a base branch of (`bases`), as its push does, those
+    its phases landed in or target, and the spec repo. None as
+    `touched_repos`."""
+    state = _run_state(slice_dir)
+    return _and_specs(slice_dir, _landed_and_targeted(state) | {
+        Path(key).name for key in state.get("bases") or ()})
+
+
+def _elsewhere(lab: dict, repos: set[str] | None) -> str | None:
+    """The repository the entry's fix lives in where it is none of `repos`,
+    the slice's; None where it is, or where the entry has none — no label, or
+    `none` (REPO_NONE): the card routing that needs a repository does not fire
+    for it."""
     repo = lab.get("repo")
-    if touched is None or not repo or _no_repo(repo) or repo in touched:
+    if repos is None or not repo or _no_repo(repo) \
+            or repo_key(repo) in map(repo_key, repos):
         return None
     return repo
 
@@ -3482,11 +3529,12 @@ def standing_unsettled(entry: dict, before: str) -> dict | None:
 def _push_reasons(entry: dict, repos: set[str] | None) -> list[str]:
     """Why an entry is owed before the push: it is due before it, whatever
     its kind; its area is sensitive, unless it is an improvement or its fix
-    lives in a repository the slice did not touch (`repos`, those it did)."""
+    lives in a repository the slice cannot push (`repos`, those it can)."""
     lab = effective_labels(entry) or {}
     reasons = ["due before the push"] if entry.get("due") == "push" else []
     if (entry.get("kind") != "improvement" and lab.get("area") == "sensitive"
-            and _elsewhere(lab, repos) in (None, "unknown")):
+            and (not names_repo(lab.get("repo"))
+                 or _elsewhere(lab, repos) is None)):
         reasons.append("its area is sensitive")
     return reasons
 
@@ -3509,7 +3557,7 @@ def _owing(slice_dir: Path | str, before: str) -> Callable[[dict], list[str]]:
     """What gives the reasons an entry is owed before `before`, one of
     CLEARABLE, whatever struck or cleared it; none where it is not owed."""
     if before == "push":
-        repos = touched_repos(slice_dir)
+        repos = pushed_repos(slice_dir)
         return lambda entry: _push_reasons(entry, repos)
     criteria: dict[int, str] = {}
     for vid in _verification(slice_dir):

@@ -254,8 +254,8 @@ run's record.
   - `owed_passed`, how things stood when the hold last passed: how many `notes` each live entry had, and
     `repos`, each with commits of the slice's still to go out: its `base`, those `commits`, where `origin`
     stood, empty for a branch it had not, and how many `pushes` had gone out of the checkout;
-  - `let_out`, per entry that the slice's pushes took out, how many notes it had: what came after them is
-    all the next push can still be held on.
+  - `let_out`, per entry that the slice's pushes took out, each repo it went out with and how many notes it
+    had then: a push there can still be held on what came after them alone.
 
 ### Delivery, and Acceptance
 
@@ -533,8 +533,8 @@ written by every agent through `close_out.py`, and rendered, with `close-out-rec
 loops at their stages and by `/dev:run-slice` once more at the run's end, never on a write. The run header
 in the record is read off this state (`created_at` → `updated_at`, the phases with those appended,
 `bailouts`, `wrap_up.outcome`, `doc_phase.stage`, `delivery`'s rounds, `test_rounds`, `run_phase`), and so
-is which repositories the slice touched: the `root` of every landed phase and the `target_roots`. What goes
-in the report is [close-out.md](close-out.md).
+is which repositories the slice touched and which it can push. What goes in the report, and what counts
+for the two, is [close-out.md](close-out.md).
 
 | Where | What |
 |---|---|
