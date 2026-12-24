@@ -267,12 +267,14 @@ carry, and going on, where the criterion is worded right and the slice falls sho
 that a wrap-up never stops a run stays. The hold is the driver's, on
 the entry, and it holds over a wrap-up that was left out too.
 
-It asks about what the push to come would carry. What the hold let through is out once every repo it can be
-about has gone out, whoever pushed it: the one its label names and those with a file it names, or all that had
-something to go out where it names neither. It is not asked about again after that, unless what was written on
-it since is about the next push: an amendment, a label that has it owed, a mark that an unpushed commit holds
-it, a strike taken off. An entry of Acceptance's is written on what is deployed (§9, R2). So it holds back
-nothing but the push of a repo it is about that is not out yet. A test-fixer's commit to a file an entry names
+It asks about what the push to come would carry, in every repo the run can push: one that has a base on its
+record, one that a phase landed in or still targets, and the spec repo. A label names a repo by the last part of
+its path, in any case. What the hold let through goes out with each repo it names, by its label or by a file, one
+repo at a time, and is asked about again before the first push of one it has not gone out with. One that names
+neither is out once all that had something to go out is, but for a repo the plan holds. It is not asked about
+again after that, unless what was written on it since is about the next push: an amendment, a label that has it
+owed, a mark that an unpushed commit holds it, a strike taken off. An entry of Acceptance's is written on what is deployed (§9, R2). So it holds back
+nothing but the push of a repo it is about that is not out yet, one that the plan held among them. A test-fixer's commit to a file an entry names
 ends no clearing, on a base or in a phase's gate: the driver notes the commit on the entry.
 
 ### 2.5 Doc phase
@@ -300,7 +302,8 @@ those pages reach origin before Delivery.
 
 The driver's own step, with no session, in a module of its own. One round:
 
-1. **The hold** of §2.4.
+1. **The hold** of §2.4, read again after any round of a test-fixer's. With it, whose commits a push would take
+   out and whether the operator was asked about the repo, both below: it comes before a session delivers too.
 2. **The gate.** Lint, build and test in every repo of the run that carries a kc manifest, on the
    base as it will be pushed, and of another repo the components whose files one of the round's
    holds. The test runs as today's doc gate runs it: a selection over what changed since the suite's
@@ -321,18 +324,21 @@ The driver's own step, with no session, in a module of its own. One round:
      bails with the question (`red_question`). A `lint`, a `build` and a suite in a shared repo have
      no fixer: a red phase, by §2.2.1's table.
 3. **The project's checks before a push** (§4, `before`). Each runs in its repo with the range to
-   be pushed, and again once that range changed, so that the driver pushes no commit unread. A check that
+   be pushed, and nothing goes out but a range that every one of them passed in this round: where either end of it
+   moved since, origin's or the base's, they run again first. A check that
    exits non-zero holds the push: the run bails with exit 4 and a
    document that carries the check's output (`delivery_hold`). The driver cannot take a commit
    out of merged history, so this is always a stop. A hit that is none is cleared by the operator's
    `Accept it` at that stop, which the check reads in the document as it runs again, and by nothing a
    slice commits. Nor does a slice take a check off its own pushes, or off its fixes pass's: those of the
    table before the slice run beside those of the table as it is. That is the table on the last commit
-   shared with origin that has nothing of the slice's in it. The driver first asks as a step lands
-   something, before anybody's push can take the slice's edit out, and it follows what comes in of
-   origin, by whoever's hand, up to the first of the slice's own. **What waits unpushed in a repo carries the
-   checks it is to be read by**: they stand beside it, in the repo's git folder, until origin has it, and
-   whoever pushes that repo runs them. So one slice's push takes no other's commits out unread. **A check retired on purpose together with its script** cannot
+   shared with origin that has nothing of the slice's in it. The driver first asks as the run starts,
+   before anybody's push can take the slice's edit out, and it follows what comes in of
+   origin, by whoever's hand, up to the first of the slice's own, or of any that a push out of this checkout
+   carried since the run began. **What waits unpushed in a repo carries the
+   checks it is to be read by**: each run has a row in the git folder of every repo it works in, with its commits
+   there and those checks, from before it lands anything until it is over, and then while something of it waits.
+   Whoever pushes that repo runs them. So one slice's push takes no other's commits out unread. **A check retired on purpose together with its script** cannot
    run, so the stop on a check that the table names no more offers `Retire it` where `Accept it` stood: a
    person's answer, which the driver reads, and the slice goes out of that repo without it. An event in the close-out
    says which checks the table lost or has otherwise, and which one was retired. Each check's output is kept in
@@ -399,6 +405,22 @@ before the slice is below that commit.
 
 **The driver pushes a commit, never a branch**: the one it gated and the checks read, whatever the base has
 gained since. A project's `push` command does the same (§4).
+
+**What another run left on a base goes out on a person's word alone** (`another_run.py`). Before a repo goes out
+the driver looks for commits that another run put there and that wait: of a run that is not over, and of one that
+is and whose plan holds that repo. It stops (`another_run`, exit 4), names the slice, what it stands at, the repo and
+the commits, and recommends taking that run up first. `Let them out` counts from a person, read in the document by
+the driver, and holds for those commits. The resume looks again. Of two stopped slices each holds the other's
+commits, so where the other one stands at this same question the recommendation is to let its commits out. A repo
+that sessions share is not asked about, nor what a person committed by hand, nor the fixes pass.
+
+**With no grant for a push that deploys, no repo goes out that the operator was not asked about** (`push_ask.py`).
+The launch says so with the repos they agreed to (`--ask-push`), on record for each resume that says nothing, and the
+driver stops before the first push of any other (`push_ask`, exit 4) with the question the start puts. With the grant
+nothing changes.
+
+**What somebody took off origin's branch is not put back**, whatever sha a rebase gave it since: a push that would do
+that, or make the branch anew, stops the run (`blocked`). No check has to know what is in it.
 
 #### 2.6.1 A red build
 
@@ -638,7 +660,9 @@ is pushed, with `DEV_PROJECT_ROOT`, `DEV_PUSH_REPO`, `DEV_PUSH_BRANCH`, `DEV_PUS
 - **`others`**, beside the table's own keys: the checks before a push of a repo of the slice's that has no
   entry, since an entry needs its clone and a slice can reach a repo that no environment declares (§9, R9).
   With checks for some repos and no `others`, such a push goes out unread, and so does one of a repo whose
-  entry names no `before`. The dry run, the log and Acceptance's dispatch say so, whoever makes the push.
+  entry names no `before`. The dry run, the log and Acceptance's dispatch say so, whoever makes the push. A push that
+  is the operator's own, of a held repo or of a commit the run cannot push, has the checks that have not read it in its
+  action, as lines to paste.
 
 **The table is read once, as the driver starts**, but for a project's first one: a run that began without it
 takes it up as its file gains it, where what the table rests on (`take_origin`, the lease, the test phase) is as

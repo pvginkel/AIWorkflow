@@ -274,6 +274,7 @@ def test_a_held_commit_made_anew_and_pushed_by_hand_moves_no_table_of_before():
                 sh(d.app, "push", "-q", "origin", "main")
             else:
                 two = beside(d)
+                del two.r.state["bases"][str(d.deploy)]
                 makes(two, "1", d.app)
                 assert delivers(two) == [f"{SCAN} App"] and two.out(d.app)
             d.again(commands={SCAN: [1]})
