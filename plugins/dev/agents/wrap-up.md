@@ -266,8 +266,10 @@ what you meet making it.
   verified by its targeted test; then the checks your dispatch names, once over the stack of
   fixes in a component, as step 2 above allows.
 - **Strike nothing.** The driver records each fix once it has landed, with its commit as the
-  upstream holds it. In a repository your dispatch lists on the branch that is checked out, other
-  sessions commit too, and the entry's id in the subject is all it knows your commit by.
+  upstream holds it. In a repository your dispatch lists on the branch that is checked out, and in
+  the spec repo, other sessions commit too, and each slice has a B1. There your verdict's `commits` is
+  all the driver knows your commit by: one you leave off is no fix, nor is one in the spec repo that
+  changes `slices/` alone, and its entry comes back as a card.
 - **A fix you cannot make as ruled, you take back**, so that the branch stands where it stood:
   one whose check goes red, as step 3 above reads a red, or one that reaches past what the ruling
   saw, into a wire contract, stored data or a deploy to prove it. Restate the entry as a card
@@ -296,6 +298,7 @@ If your dispatch names a verdict file, write this there as JSON, with your debri
  "fixed": ["P1", "B3"], "folded": ["I2"], "cards": ["B4"], "words": ["P2"],
  "left": ["T2", "B9"],
  "relabelled": ["B7"],
+ "commits": [{"repo": "the repo's path", "sha": "its full sha"}],
  "debrief": "your debrief"}
 ```
 
@@ -305,3 +308,6 @@ If your dispatch names a verdict file, write this there as JSON, with your debri
   fix for, and `cards`, those you took back.
 - `blocked` — an environmental problem stopped you; `summary` says which, and the lists say
   what was finished before it.
+- `commits` lists every commit you made, in any repo, oldest first, by its sha as it stands when you
+  hand back, and `[]` where you made none. In the fixes pass it also lists each commit your dispatch
+  says came in before you that you read and found to be an entry's fix.

@@ -20333,6 +20333,7 @@ class RunLoop:
             fx["stage"] = ("record" if stage == "record"
                            else fixes_delivery.STAGE)
             self.log(f"[fixes] the pass is taken up at its {fx['stage']}")
+            fixes_delivery.of_an_older_plugin(self, fx)
             self._fixes_step_start()
             if fx["stage"] == fixes_delivery.STAGE:
                 self._fixes_repos_there()
@@ -20410,8 +20411,11 @@ class RunLoop:
                 "state": "pending", "landing": bool(entry.get("left_out")),
                 "commit": None, "repo": None, "reason": None, "card": None}
                 for entry, _ in items},
-            "repos": {}, "spec_commits": [], "picked": {},
-            "since": dict(before.get("since") or {}),
+            "repos": {}, "spec_commits": [], "unsure": {}, "picked": {},
+            # an older plugin's has the spec repo's alone, as its `store`
+            "since": dict(before.get("since") or (
+                {str(self.spec_root): before["store"]}
+                if before.get("store") else {})),
             "known": before.get("known") or [entry["id"] for entry in had],
             "noted": before.get("noted") or {
                 entry["id"]: len(entry.get("notes") or ()) for entry in had}}
@@ -20459,10 +20463,8 @@ class RunLoop:
             # where an earlier attempt of the pass found it, if one did
             fx["since"].setdefault(str(root), self.git("rev-parse", base,
                                                        root=root))
-        made = {str(root): self._fixes_shared_commits(fx, root, base)
-                for root, base in ((self.spec_root,
-                                    self._base_branch(self.spec_root)),
-                                   *shared)}
+        made = {str(root): fixes_delivery.naming(self, fx, root)
+                for root in (self.spec_root, *(root for root, _ in shared))}
         self._save_state()
         before = _read_json(store_path(self.slice_dir)) or {}
         # 3. The branches, cut from each repo's current base, in the repos
@@ -20541,15 +20543,17 @@ class RunLoop:
         found = [r for r in reasons if r]
         if found:
             raise FixesLeftOut("; ".join(found))
-        # 7. What each branch carries, what a shared repo got, and an entry
-        # with nothing on any.
-        self._fixes_read_commits(fx, branch)
+        # 7. What each branch carries, what of a shared repo the session
+        # reports, and an entry with nothing in either.
+        self._fixes_read_commits(fx, branch, _read_json(verdict_path)
+                                 if ids else {"commits": []})
         for eid in ids:
             ent = fx["entries"][eid]
             if ent["state"] == "pending" and not self._fixes_entry_commits(fx, eid):
-                ent.update(state="carded", card="driver",
-                           reason="the wrap-up left it with no fix and no "
-                                  "card request")
+                beside = fixes_delivery.unsure(fx, eid)
+                ent.update(state="carded", card="driver", reason=(
+                    f"{fixes_delivery.UNSAID}. {beside}" if beside else
+                    "the wrap-up left it with no fix and no card request"))
         self._save_state()
         # 8. The rest is the pass's delivery (fixes_delivery.py).
         fx["stage"] = fixes_delivery.STAGE
@@ -20765,8 +20769,9 @@ class RunLoop:
                       shared: list[tuple[Path, str]],
                       made: dict[str, list[list[str]]], branch: str,
                       verdict_path: Path) -> str:
-        """FIXES_PROMPT. `made` is what an attempt a stop ended had committed
-        in the `shared` repos and the spec repo, by the root."""
+        """FIXES_PROMPT. `made` is, by the root, what in the `shared` repos and
+        the spec repo may be of an attempt that a stop ended
+        (`fixes_delivery.naming`): the session says which is."""
         rows = [f"  - {root} — branch {branch} — check: "
                 f"{self._wrap_up_gate_text(root)}" for root, _ in repos]
         rows += [FIXES_SHARED_ROW.format(root=root, base=base,
@@ -20819,11 +20824,12 @@ class RunLoop:
                              + (f": {said}" if said.strip() else ""), 240))
         self._save_state()
 
-    def _fixes_read_commits(self, fx: dict, branch: str) -> None:
+    def _fixes_read_commits(self, fx: dict, branch: str,
+                            verdict: dict | None = None) -> None:
         """What each fixes branch carries over its cut, `[sha, subject]` in
-        order, what the pass committed in a shared repo, a record of its own
-        in `repos`, and the spec repo's commits of the pass
-        (`spec_commits`)."""
+        order, and what the pass made in the repos that other sessions share,
+        by the `verdict` of a session that ended well
+        (`fixes_delivery.read_shared`)."""
         for key, info in fx["repos"].items():
             root = Path(key)
             if info.get("shared"):
@@ -20836,53 +20842,7 @@ class RunLoop:
                            f"{info['cut']}..{branch}", root=root)
             info["commits"] = [line.split("\x1f", 1) for line in out.splitlines()
                                if "\x1f" in line]
-        for key, since in fx["since"].items():
-            root = Path(key)
-            base = self._base_branch(root)
-            commits = self._fixes_shared_commits(fx, root, base)
-            if self._is_spec_root(root):
-                fx["spec_commits"] = commits
-            elif commits:
-                fx["repos"][key] = {
-                    "branch": None, "base": base, "shared": True, "cut": since,
-                    "commits": commits, "landed": None, "pushed": False}
-        self._save_state()
-
-    def _fixes_shared_commits(self, fx: dict, root: Path,
-                              base: str) -> list[list[str]]:
-        """The pass's fixes in a repo other sessions share, the spec repo
-        among them, which the wrap-up commits on the branch checked out there,
-        as every agent does: the commits on its base since the pass first
-        began (`since`) whose subject names an entry of the pass, a session's
-        that a stop ended included; and in the spec repo those that touch more
-        than this slice's folder — the store's own commits are not fixes. A
-        commit of another session's that names the id the same way is taken
-        too."""
-        start = fx["since"].get(str(root))
-        if not start:
-            return []
-        spec = self._is_spec_root(root)
-        try:
-            out = self.git("log", "--reverse", "--format=%H%x1f%s",
-                           f"{start}..{base}", root=root)
-            mine = (str(self.slice_dir.relative_to(self.spec_root)) + "/"
-                    if spec else None)
-        except (Bailout, ValueError) as e:
-            self.log(f"[fixes] {Path(root).name}'s commits not read ({e})")
-            return []
-        found: list[list[str]] = []
-        for line in out.splitlines():
-            sha, _, subject = line.partition("\x1f")
-            if not any(fixes_delivery.names_entry(subject, eid)
-                       for eid in fx["entries"]):
-                continue
-            files = [f for f in self.git("show", "--name-only", "--format=",
-                                         sha, root=root).splitlines()
-                     if f.strip()] if spec else []
-            if files and all(f.startswith(mine) for f in files):
-                continue
-            found.append([sha, subject])
-        return found
+        fixes_delivery.read_shared(self, fx, verdict)
 
     def _fixes_entry_commits(self, fx: dict,
                              eid: str) -> list[tuple[str, str]]:
@@ -21013,14 +20973,20 @@ class RunLoop:
     def _fixes_record_fix(self, fx: dict, eid: str, ent: dict) -> None:
         """An entry whose every commit is on origin, or on the base of a
         project that does not push, ruled carried out; any other carded, with
-        what became of each (`fixes_delivery.fate`)."""
-        at = fixes_delivery.fate(fx, eid)
+        what became of each (`fixes_delivery.fate`), and one that a commit
+        names of which nobody can say whose it is (`fixes_delivery.unsure`)."""
+        at, beside = fixes_delivery.fate(fx, eid), fixes_delivery.unsure(fx, eid)
         spec = [(str(self.spec_root), sha)
                 for sha, subject in fx.get("spec_commits") or []
                 if fixes_delivery.names_entry(subject, eid)]
-        if at.left or at.gone or at.undone:
+        back = [(key, sha) for key, sha in spec if slice_commits.stands(
+            self, self.spec_root, sha, self._base_branch(self.spec_root))
+            is False]
+        if at.left or at.gone or at.undone or back or beside:
             ent.update(state="carded", card="driver",
-                       reason=fixes_delivery.why_carded(self, fx, at, spec))
+                       reason=fixes_delivery.why_carded(
+                           self, fx, at, [row for row in spec if row not in back],
+                           back, beside))
             return
         mine = at.landed + at.there + spec
         if not mine:

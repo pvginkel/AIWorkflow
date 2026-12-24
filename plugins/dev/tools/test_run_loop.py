@@ -665,6 +665,8 @@ class ScriptedLoop(RunLoop):
         # what the session did on disk, whatever it answered after
         if len(step) > 1:
             step[1](self)
+        if callable(payload):       # a verdict that says what it did
+            payload = payload()
         # the verdict file the dispatch names: the first wrap-up's, or the
         # fixes pass's
         named = re.search(r"Write your verdict to (\S+\.json)", prompt)
@@ -32565,6 +32567,14 @@ FIX_LABELS = {"trigger": "normal-use", "impact": "degraded", "signal": "silent",
               "fix": "one-edit", "area": "plain", "repo": "repo"}
 
 
+def reports(made, verdict=None):
+    """The verdict of a session of the pass, with the commits that its effect
+    put in `made`, each (repo, sha): all that says whose they are in a repo that
+    sessions share."""
+    return lambda: {**(verdict or FIXES_DONE), "commits": [
+        {"repo": str(root), "sha": sha} for root, sha in made]}
+
+
 class FixesLoop(RealGitLoop):
     """The scripted loop over real git whose repos have origins: the pass
     fetches them and pushes to them."""
@@ -32865,6 +32875,11 @@ def test_two_fixes_gated_green_are_landed_pushed_and_ruled_with_upstream_hashes(
         assert "Strike nothing, and never push" in flat
         assert (f"Write your verdict to {w.slice_dir / 'fixes_result.json'}: "
                 "`fixed`") in flat
+        # asked for, or every fix in a tree that sessions share is a card
+        assert ('`commits`, every commit you made, in any repo, oldest first, '
+                'each as {"repo": "<its path>", "sha": "<its full sha>"}') in flat
+        assert '"commits": [{"repo": ' in (
+            run_loop.AGENTS_DIR / "wrap-up.md").read_text()
         assert "worklist <close-out.md> [--fixes]" in prompt
         # landed: each base fast-forwarded to its fix and pushed
         for root, eid in ((w.repo, "B1"), (w.sib, "B2")):
@@ -33210,9 +33225,11 @@ def test_a_fix_in_a_shared_repo_goes_out_with_the_others():
 
         w = fixes_world(tmp, plant=plant, sibling=True)
         with_state(w.slice_dir, shared_repos=[str(w.sib)])
+        made = []
         r = FixesLoop(w.slice_dir, [], repo_root=w.repo, wrap_ups=[
-            (FIXES_DONE, doing(fix_in(w.repo, "B1"), lambda loop: commit_file(
-                w.sib, "chart.yaml", "the new tag\n", "B2: the ruled change")))])
+            (reports(made), doing(fix_in(w.repo, "B1"), lambda loop: made.append(
+                (w.sib, commit_file(w.sib, "chart.yaml", "the new tag\n",
+                                    "B2: the ruled change")))))])
         assert fixes_to_exit(r) == 0
         b2 = load_state(w.slice_dir)["fixes"]["entries"]["B2"]
         sha = sh(w.sib, "rev-parse", "origin/main")
@@ -33231,17 +33248,23 @@ def test_a_shared_repos_fix_that_is_left_out_is_said_to_stand_there():
         w = fixes_world(tmp, sibling=True, plant=lambda w: ruled_fix(
             w.slice_dir, "the chart", repo="Sibling"))
         with_state(w.slice_dir, shared_repos=[str(w.sib)])
-        for outcome in (TIMED_OUT, FIXES_DONE):
+        for timed_out in (True, False):
+            made = []
             r = FixesLoop(w.slice_dir, [], repo_root=w.repo,
                           delivery_gates=[False, False], wrap_ups=[
-                (outcome, lambda loop: commit_file(
-                    w.sib, "chart.yaml", f"{loop}\n", "B1: the ruled change"))])
+                (TIMED_OUT if timed_out else reports(made),
+                 lambda loop, made=made: made.append((w.sib, commit_file(
+                    w.sib, "chart.yaml", f"{loop}\n",
+                    "B1: the ruled change"))))])
             assert fixes_to_exit(r) == 0
             sha = sh(w.sib, "rev-parse", "main")
             [b1] = load_state(w.slice_dir)["fixes"]["entries"].values()
             assert b1["state"] == "carded"
-            assert f"`{sha[:12]}` stays on main in Sibling" in b1["reason"]
-            assert "goes out with the next push there" in b1["reason"]
+            assert (f"`{sha[:12]}` in Sibling, which sessions share, has this "
+                    "entry's id in the subject and stays there" if timed_out else
+                    f"`{sha[:12]}` stays on main in Sibling, where other work "
+                    "stands on it, and goes out with the next push there") \
+                in b1["reason"]
             # it is a card by now: another pass makes it on a new mark alone
             close_out.fix_now_entry(w.slice_dir, "B1", "run-slice",
                                     change="once more")
@@ -33268,31 +33291,39 @@ def test_the_fixes_session_is_told_what_never_to_print():
 
 
 def test_a_fix_committed_in_the_spec_repo_before_a_stop_is_recorded_as_made():
-    """Nothing takes it back there, so the pass that starts over counts it,
-    tells its session of it, and does not card its entry."""
+    """Nothing takes it back there, so the session of the pass that starts over
+    is told of it by name. Where that one reports it as its entry's fix it is,
+    and where it does not, it may be another slice's: each has a B1."""
     if shutil.which("git") is None:
         return
-    with tempfile.TemporaryDirectory() as tmp, plain_git():
-        w = fixes_world(tmp, plant=lambda w: ruled_fix(
-            w.slice_dir, "the design record", repo="specs"))
+    for theirs in (False, True):
+        with tempfile.TemporaryDirectory() as tmp, plain_git():
+            fix_before_a_stop(tmp, theirs)
 
-        def interrupted(loop):
-            commit_file(w.specs, "design.md", "it syncs on start\n",
-                        "B1: the design record syncs on start")
-            raise KeyboardInterrupt
 
-        r = FixesLoop(w.slice_dir, [], repo_root=w.repo,
-                      wrap_ups=[(FIXES_DONE, interrupted)])
-        with contextlib.redirect_stderr(io.StringIO()):
-            assert fixes_to_exit(r) == 130
-        sha = sh(w.specs, "log", "-1", "--format=%H", "--", "design.md")
-        r2 = FixesLoop(w.slice_dir, [], repo_root=w.repo,
-                       wrap_ups=[(FIXES_DONE,)])
-        assert fixes_to_exit(r2) == 0
-        b1 = load_state(w.slice_dir)["fixes"]["entries"]["B1"]
-        assert (b1["state"], b1["commit"]) == ("landed", sha), b1["reason"]
-        assert f"  - `{sha[:12]}` in {w.specs}: B1: the design record" \
-            in r2.wrap_up_sessions[0]["prompt"]
+def fix_before_a_stop(tmp, theirs):
+    w = fixes_world(tmp, plant=lambda w: ruled_fix(
+        w.slice_dir, "the design record", repo="specs"))
+
+    def interrupted(loop):
+        commit_file(w.specs, "design.md", "it syncs on start\n",
+                    "B1: the design record syncs on start")
+        raise KeyboardInterrupt
+
+    r = FixesLoop(w.slice_dir, [], repo_root=w.repo,
+                  wrap_ups=[(FIXES_DONE, interrupted)])
+    with contextlib.redirect_stderr(io.StringIO()):
+        assert fixes_to_exit(r) == 130
+    sha = sh(w.specs, "log", "-1", "--format=%H", "--", "design.md")
+    r2 = FixesLoop(w.slice_dir, [], repo_root=w.repo, wrap_ups=[
+        (reports([] if theirs else [(w.specs, sha)]),)])
+    assert fixes_to_exit(r2) == 0
+    b1 = load_state(w.slice_dir)["fixes"]["entries"]["B1"]
+    assert (b1["state"], b1["commit"]) == (
+        ("carded", None) if theirs else ("landed", sha)), b1["reason"]
+    prompt = r2.wrap_up_sessions[0]["prompt"]
+    assert f"  - `{sha[:12]}` in {w.specs}: B1: the design record" in prompt
+    assert "or a session of another slice" in flat(prompt)
 
 
 def test_what_a_person_did_on_a_fixes_branch_over_a_stop_is_kept():
@@ -33645,12 +33676,15 @@ def test_a_fix_in_the_spec_repo_lands_with_its_commit_on_the_upstream():
 
         w = fixes_world(tmp, plant=plant)
 
+        made = []
+
         def edit(loop):
-            commit_file(loop.spec_root, "design.md", "it syncs on start\n",
-                        "P1: the design record syncs on start")
+            made.append((loop.spec_root, commit_file(
+                loop.spec_root, "design.md", "it syncs on start\n",
+                "P1: the design record syncs on start")))
 
         r = FixesLoop(w.slice_dir, [], repo_root=w.repo,
-                      wrap_ups=[(FIXES_DONE, edit)])
+                      wrap_ups=[(reports(made), edit)])
         r.spec_push = True
         assert fixes_to_exit(r) == 0
         assert not r.delivery_gate_calls

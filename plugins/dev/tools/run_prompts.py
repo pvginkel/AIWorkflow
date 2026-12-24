@@ -1429,16 +1429,24 @@ Deterministic facts from the driver:
   upstream holds it, or leaves it out and asks a card for every entry.
 {philosophy_line}
 Write your verdict to {verdict_path}: `fixed`, the entries you committed a
-fix for, and `cards`, those you took back.
+fix for, `cards`, those you took back, and `commits`, every commit you made, in
+any repo, oldest first, each as {{"repo": "<its path>", "sha": "<its full sha>"}}.
+In a tree that other sessions share nothing else tells your commits from
+theirs: one that is not on the list is no fix there, and its entry comes back
+as a card.
 """
 
-# FIXES_PROMPT's `{made_block}`: what a session of the pass that a stop ended
-# had committed in a repo other sessions share, where nothing takes it back.
+# FIXES_PROMPT's `{made_block}`: what may be of a session of the pass that a
+# stop ended, in a repo other sessions share, where nothing takes it back. Its
+# subject is all the driver goes by, so whose it is is for the session to say.
 # `{rows}` is a commit each.
 FIXES_MADE_BLOCK = """\
-- A session of this pass that a stop ended had committed these already, in a
-  tree other sessions share, so they stand. Read each: where its fix is whole,
-  its entry is done, and you list it as `fixed`; what it lacks you add.
+- These came into a tree that other sessions share since this pass first began,
+  and each names an entry of yours. A session of this pass that a stop ended may
+  have made it, or a session of another slice, whose entries have the same ids.
+  Read each. Where it is the ruled change, it stands: add what it lacks, and
+  list it in `commits` beside your own and its entry in `fixed`. Leave any other
+  as it is, and off the list.
 {rows}
 """
 

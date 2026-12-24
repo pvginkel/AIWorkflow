@@ -348,8 +348,9 @@ run's record.
   - `entries`, per entry its `state`, `pending`, `landed` or `carded`, whether it is a left-out wrap-up's
     `landing`, its `commit` and `repo`, the `reason` it was carded and whose `card` it is, `wrap-up` or
     `driver`, and `written`, once the store has its end.
-  - `repos`, below; `spec_commits`, its fixes in the spec repo; and `picked`, per landing entry and repo
-    each wrap-up commit with its pick.
+  - `repos`, below; `spec_commits`, its fixes in the spec repo; `unsure`, per repo that sessions share the
+    commits there that name an entry and of which no verdict says whose they are, each its sha and its
+    subject; and `picked`, per landing entry and repo each wrap-up commit with its pick.
   - `since`, where each repo that sessions share stood as the pass first began; `known`, the entries the
     report held then, and `noted`, how many notes each had.
   - `rounds_before` and `gates_before`, how many rounds and gate runs `delivery` held as its own delivery
@@ -502,7 +503,9 @@ to anything that parses them back.
 
 - **Before the tail redesign** there is no `tail`, `run_phase` and the steps are of the older order, with a
   `consult_complete` and history rows of the roles `consult`, `fixes-gate` and `fixes-doc-gate`. A fixes
-  pass at the stage `landing` is taken up as at its delivery.
+  pass at the stage `landing` is taken up as at its delivery. Its `spec_commits`, which that plugin took by
+  their subjects, are `unsure` from then on. One stopped before that starts over with its `store` as the
+  spec repo's `since`.
 - **Before 0.10.187** a test's outcome in `gate_projects` can be `covered`, `gate_cmd` is bare
   `kc project test` where a root phase's own ran nothing, and no `landed` has an `origin`. Before 0.9.145 no
   entry has a `lint` and a whole-repo Target has none, and before 0.9.125 there is no `gate_projects`.

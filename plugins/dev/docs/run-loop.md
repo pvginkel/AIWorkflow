@@ -1558,15 +1558,23 @@ What the pass does, in order:
   `phase/<NNN>-fixes`, or `…-2` while an earlier pass's stands under that name, cut from its base,
   which is brought onto its origin first where the project pushes. A repo with uncommitted work, or
   on another branch than its base, is a soft failure before anything is dispatched. A shared repo is
-  never branched: a fix there is committed on the branch that is checked out and stays there, and
-  the driver knows it by the entry's id.
+  never branched: a fix there is committed on the branch that is checked out and stays there.
 - **The landing a left-out wrap-up asked for** is the driver's: the commits its event names are
   picked onto the fixes branch, in order. One that is gone or does not pick cleanly takes that
   entry's picks back, and the entry is carded.
 - **One `dev:wrap-up` session makes every other fix** ([wrap-up.md](../agents/wrap-up.md) § The
   fixes pass). When it has ended, the trees are settled as after the first wrap-up. A session that
-  timed out or left a tree dirty is a soft failure: no fix in a code repo lands, the branches stay,
-  and each entry is carded with the reason.
+  timed out or left a tree dirty is a soft failure, and so is a `blocked`: nothing in a code repo goes
+  out, the branches stay, and each entry is carded with the reason.
+- **In a tree that other sessions share a commit is the pass's only where its session's verdict
+  reports it** (`commits`), whatever sha it has since. The spec repo is such a tree. An entry's id in
+  a subject says nothing there: each slice has a B1, and others are committed beside the pass's. In 3
+  of 18 slices with a pass another slice's commit had struck an entry as fixed.
+  - A commit that names an entry, and of which no verdict of a session that ended well says whose it
+    is, is not pushed and settles nothing: the entry is a card that names it. So it is behind a soft
+    failure, and where the verdict's list is missing or has a line that names no commit.
+  - In the spec repo one that changes nothing outside `slices/` is a slice's record, and no fix.
+  - One that was taken out or taken back over a stop is gone, whatever stands in its place there.
 - **Its delivery**, below, and then **the record**.
 
 **The fixes stand on their branch, and no base has them before origin does.** A stop can stand for
@@ -1659,8 +1667,9 @@ Then the report is rendered and committed.
 **A pass stopped before its delivery starts over**: its branches are cut anew and what its session
 wrote in the store is taken back, as a wrap-up's is (§ Wrap-up). What a person did on a fixes branch
 meanwhile is put aside, and never goes out with the fixes. What the session had committed in the
-spec repo or a shared repo stands: the next session is told of it, and it counts as made. A stop in
-the delivery or after it is taken up there, and one behind the pass's end begins no other.
+spec repo or a shared repo stands. The next session is told of each commit there that names an entry,
+and reports those that are the pass's with its own. A stop in the delivery or after it is taken up
+there, and one behind the pass's end begins no other.
 
 ## The steps Pilot shows
 
