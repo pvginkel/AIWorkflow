@@ -550,9 +550,13 @@ it. An entry whose fix has to land before the push had nobody to act on it in ti
 the label table had no "public" or "before the push"; severity and the proposal's words were what
 such an entry carried.
 
-**Change.** The code-writer fixes what must not be pushed in its own phase, whichever phase put
-it there ([`code-writer.md`](../../plugins/dev/agents/code-writer.md) rule 1). The backstop was the
-completion consult, which was handed every live entry that might be owed. With the consult retired
+**Change.** The code-writer acts on what must not be pushed in its own phase, whichever phase put
+it there ([`code-writer.md`](../../plugins/dev/agents/code-writer.md) rule 1). It takes it out of
+the commit where that is on its own phase branch. Where a base has the commit already, it takes it
+out of the tree and enters it, and the run stops before the push. A commit on top alone, which the
+rule asked for at first, leaves the push to send the one under it: the operator's own answer in
+DHCPApp's slice was "Fold fix into P1". The backstop was the completion consult, which was handed
+every live entry that might be owed. With the consult retired
 (§ 9), the wrap-up runs before the push and settles what is owed, and the driver holds the push on
 what it did not ([`owed.py`](../../plugins/dev/tools/owed.py)). The list is an entry due before the
 push or in a sensitive area, no longer every `severe` one: PilotApp slice 078's T3, a test gap, went

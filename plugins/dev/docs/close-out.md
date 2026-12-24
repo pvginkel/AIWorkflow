@@ -241,8 +241,9 @@ precondition the operator sets up. The driver holds the delivery on what is stil
 - **A note that leaves it unsettled** (`note --unsettled push`, `note --unsettled test`), where it
   holds the slice up and is not one to fix first: an unpushed commit holds what the push must not
   carry, and none after it takes that out, or the slice falls short of a criterion worded right,
-  which Acceptance fails. It is the wrap-up's, or once that is over a phase's own role's. It clears
-  nothing, and decides what the operator is recommended.
+  which Acceptance fails. It is the wrap-up's, a code-writer's on what it met in a commit that a base
+  has already, or once the wrap-up is over a phase's own role's. It clears nothing, and decides what
+  the operator is recommended.
 
 **An action's check.** An action whose being done shows in the tree or the pod says so as a fact
 (`--check`, repeated for each): `env <NAME>` set in the pod that runs the slice, `file

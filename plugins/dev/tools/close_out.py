@@ -5107,8 +5107,9 @@ def build_parser() -> tuple[argparse.ArgumentParser,
                         "the reason the note gives — a note of its own, without "
                         "--replaces or --left")
     p.add_argument("--unsettled", choices=CLEARABLE, type=_label_value,
-                   help="the wrap-up, or once that is over a phase's own role: the entry "
-                        "holds that up, and is not one to fix "
+                   help="the wrap-up, a code-writer on what a base's commit has already, "
+                        "or once the wrap-up is over a phase's own role: the entry holds "
+                        "that up, and is not one to fix "
                         "first: a commit of the slice holds what the push must not carry, "
                         "which none after it takes out, or the slice falls short of a "
                         "criterion worded right, which the test phase fails — a note of "

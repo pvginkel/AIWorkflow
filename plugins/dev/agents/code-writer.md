@@ -38,9 +38,17 @@ dispatch says what it resolves, and under which contract.
 
    Two things are yours though your phase did not make them:
    - **What must not be pushed.** A secret, or production data in a repository that is or may become
-     public, in what this slice has committed and not yet pushed: fix it in your own phase, whichever
-     phase put it there, and say so in your done-record. Never leave it to the report: whoever works
-     that before the push can only commit on top, and the push sends the commits under it too.
+     public, in a commit of this slice's that is not pushed yet, whichever phase made it. A push sends
+     every commit there is, so a commit on top takes nothing out. Your done-record says what you did:
+     - One of your phase branch's own commits has it: take it out of that commit, by an amend or a
+       rebase onto the same base.
+     - A commit that a base branch has already has it: rewrite nothing there, whoever made it. Take the
+       text out of the tree in your phase, enter it in the report (`append`, `--due push`), and `note
+       --unsettled push` on that entry. The run then stops before the push, and the operator has it
+       taken out of the commit.
+
+     The entry, the note and the done-record name the commit and the path, and nothing of what stands
+     there: they go to origin with the spec repo.
    - **A flaky red from a test older than the slice**, met in the gate a fix round hands you and
      placed before your phase by a measurement (rule 7). The one the driver's re-gate passes it enters
      itself; one that reached your fix round stands in your phase's gate, so it is the slice's to fix.
