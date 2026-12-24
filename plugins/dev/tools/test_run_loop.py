@@ -7869,7 +7869,7 @@ def test_review_call_decides_from_the_round_and_the_findings():
         assert (got.course, got.asked, got.unfunded, got.funded) == (
             "ask", (BLOCKER,), (ADVISORY,), ())
         assert got.why == (
-            "Review round 3 is the last the loop funds a fix phase from on "
+            "Review round 2 is the last the loop funds a fix phase from on "
             f"its own, and round {n}'s F1 clears the bar: a finding tagged "
             "blocking on an anchor other than `none`.")
 
@@ -7931,17 +7931,17 @@ def test_every_review_and_fix_phase_is_told_the_cap_and_what_happens_at_it():
         "rest recorded in the close-out report." + counts)
     for n in range(1, cap):
         assert run_loop.writer_round_line(n) == (
-            "Review round 3 is the last the loop funds a fix phase from on "
+            "Review round 2 is the last the loop funds a fix phase from on "
             "its own: a finding tagged blocking on an anchor other "
-            "than `none` that it still finds goes to the operator.")
+            "than `none` that a later one finds goes to the operator.")
     assert run_loop.writer_round_line(cap) == (
-        "The operator funded this fix round after review round 3, the last "
-        "the loop funds one from on its own: a finding tagged "
+        "The operator funded this fix round after review round 3, past round "
+        "2, the last the loop funds one from on its own: a finding tagged "
         "blocking on an anchor other than `none` that the next review still "
         "finds goes to them again.")
     assert run_loop.writer_round_line(cap + 1).startswith(
         "The operator funded this fix round after review round 4, past round "
-        "3, the last the loop funds one from on its own: ")
+        "2, the last the loop funds one from on its own: ")
     assert run_loop.writer_resolves(()) == "every finding tagged blocking"
     assert run_loop.writer_resolves(("F1", "F4")) == (
         "the findings this phase is funded for, F1 and F4, and no other: a "
@@ -8149,7 +8149,7 @@ def test_round_two_funds_a_fix_phase_for_the_findings_that_clear_the_bar():
                                  if role == "code-writer"][1:]
         assert "resolve every finding tagged blocking." in first_fix
         assert ("the driver appended it for the findings of slice review 2 "
-                "that land in app. Review round 3 is the last the loop funds "
+                "that land in app. Review round 2 is the last the loop funds "
                 "a fix phase from on its own") in second_fix
         assert ("resolve the findings this phase is funded for, F1, and no "
                 "other") in second_fix
@@ -8200,7 +8200,7 @@ def test_the_last_round_asks_the_operator_and_fix_once_more_reviews_on():
         assert (bail["reason"], bail["phase"], bail["question"]) == (
             "review_question", None, True)
         assert bail["attach"] == ["review/code_review_r3.md"]
-        assert bail["details"].startswith("Review round 3 is the last")
+        assert bail["details"].startswith("Review round 2 is the last")
         assert bail["details"].endswith(
             "\n- F1: the empty input corrupts the row")
         store = run_loop.asks.load(
@@ -8312,7 +8312,7 @@ def test_a_critical_answered_fix_once_more_goes_on_by_round_twos_rule():
         assert run_to_exit(r2) == 0
         assert not r2.script
         ruling_fix = flat(r2.prompts[0][1])
-        assert ("slice review 1 that land in app. Review round 3 is the last "
+        assert ("slice review 1 that land in app. Review round 2 is the last "
                 "the loop funds a fix phase from on its own") in ruling_fix
         assert "the findings this phase is funded for, F2, and no other" \
             in ruling_fix
@@ -12450,7 +12450,7 @@ def test_each_generation_bar_names_the_cap_and_what_follows_it():
         return flat(run_loop.RunLoop._generation_bar(
             types.SimpleNamespace(state={"generation": generation}), True))
 
-    first, second = bar(0), bar(1)
+    first, second, spent = map(bar, range(3))
     assert first.startswith(
         f"{GEN_BAR_OPENING} {cap} follow-up generations, and work appended "
         "past the last one stops the run for the operator. Append a phase "
@@ -12459,7 +12459,11 @@ def test_each_generation_bar_names_the_cap_and_what_follows_it():
         f"What you append now is the second follow-up generation of at most "
         f"{cap}: append blocking work only")
     assert "A generation after this one bails to the operator" in second
-    assert "{" not in first + second
+    assert spent.startswith(
+        f"The {cap} follow-up generations are spent: a phase you append now "
+        "stops the run for the operator.")
+    assert bar(3) == spent
+    assert "{" not in first + second + spent
 
 
 def test_test_phase_findings_loop_with_rising_bar_then_third_generation_bails():
@@ -15480,7 +15484,8 @@ def test_a_doc_gates_red_a_ruling_accepts_is_not_measured():
 
 def test_the_wrap_up_is_told_that_no_full_run_follows_a_doc_gate_that_selects():
     """In the primary repo alone, whose gate on the wrap-up's branch is the one
-    that selects; off, its check is word for word what it was."""
+    that selects; off, its check is word for word what it was. In the fixes pass
+    a sibling's gate selects too, by the sibling's own file."""
     checks = ("the targeted tests of what you changed, in one process, then "
               "`kc project lint` and `kc project build` from {root}, each with "
               "`--project <component>` for the component you changed. "
@@ -15500,6 +15505,8 @@ def test_the_wrap_up_is_told_that_no_full_run_follows_a_doc_gate_that_selects():
             assert r._wrap_up_gate_text(repo) \
                 == checks.format(root=repo) + runs
             assert r._wrap_up_gate_text(sib) == checks.format(root=sib) + once
+            assert r._wrap_up_gate_text(sib, fixes=True) \
+                == checks.format(root=sib) + runs
 
 
 # -- the fetch: nobody reads a remote-tracking ref as old as the clone --------
