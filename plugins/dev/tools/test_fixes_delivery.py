@@ -58,10 +58,11 @@ class Killed(BaseException):
 class PassLoop(d.BuildLoop):
     """BuildLoop for the fixes pass. `without` has, per run of a red command on
     the commit the fixes stand on, whether it is green there (green once
-    spent). It holds the driver to what is so of every push whatever the test:
+    spent). It holds the driver to what is so of every pass whatever the test:
     `broken` names a push of a commit no gate let through, or that the
-    project's check did not pass, and a push made or followed without the
-    lease."""
+    project's check did not pass, a push made or followed without the lease,
+    and a session or a gate in a repo that was last set up on another tree than
+    the one it works on."""
 
     gate_cmd = "kc project test --project app"
 
@@ -69,6 +70,25 @@ class PassLoop(d.BuildLoop):
         super().__init__(*args, **kw)
         self.without, self.ran_without = list(without), []
         self.gated, self.checked, self.broken = set(), set(), []
+        self.installed = {}     # repo -> the tree it was last set up on
+
+    def _setup_exec(self, argv, cwd, log_file):
+        self.installed[Path(cwd)] = t.run_loop.content_tree(cwd)
+        return super()._setup_exec(argv, cwd, log_file)
+
+    def _is_set_up(self, root, what):
+        if self.installed.get(Path(root).resolve()) \
+                != t.run_loop.content_tree(root):
+            self.broken.append(f"{what} in {root}, set up on another tree")
+
+    def _wrap_up_session(self, *args, **kw):
+        for root in self.state["fixes"]["repos"]:
+            self._is_set_up(root, "the session")
+        return super()._wrap_up_session(*args, **kw)
+
+    def _spawn(self, role, prompt, cwd, *args, **kw):
+        self._is_set_up(cwd, f"a {role}")
+        return super()._spawn(role, prompt, cwd, *args, **kw)
 
     def _base_run(self, phase_id, target, sha, red, log_path, *args, **kw):
         if phase_id != "without":
@@ -80,6 +100,7 @@ class PassLoop(d.BuildLoop):
         return dict.fromkeys(red, "green" if green else "red")
 
     def _run_doc_gate(self, ds, *args, root=None, **kw):
+        self._is_set_up(root, "a gate")
         green, log = super()._run_doc_gate(ds, *args, root=root, **kw)
         if not self._is_primary(root):      # as the real one's row names it
             self.state["history"][-1]["repo"] = str(root)
@@ -594,6 +615,48 @@ def test_what_the_first_repos_build_commits_in_the_next_is_taken_in():
         assert p.fx["entries"]["B2"]["commit"] == p.head(APP)
         assert [step for step in p.steps if step.startswith("push")] == [
             f"push {SIB}", f"push {APP}"]
+
+
+def setups(p):
+    """How often the last process ran `kc project setup`, per repo."""
+    ran = [cwd.name for _, cwd, _ in p.r.setup_runs]
+    return {name: ran.count(name) for name in (APP, SIB)}
+
+
+def test_a_session_and_a_gate_find_their_repo_set_up_on_what_is_checked_out():
+    """PassLoop holds each of these to it. An install of another tree reads as
+    a red of the fixes' (PilotApp's slices 057 and 069)."""
+    # origin has a new lock file since the run ended
+    with fixing() as p:
+        p.moves(APP, "lock")()
+        assert p.delivers() == {"B1": "landed"}
+        assert setups(p) == {APP: 2, SIB: 1}    # for the session, for the gate
+    # it comes while the session works, and the pass is taken up again
+    with fixing(CHECKED, commands={SCAN: [1]}) as p:
+        p.stops(4, "delivery_hold", also=[p.moves(APP, "lock")])
+        assert setups(p) == {APP: 2, SIB: 1}    # once for both, origin's and the fix
+        assert p.delivers() == {"B1": "landed"}
+        assert setups(p) == {APP: 1, SIB: 1}    # nothing changed there since
+    # in the middle of the test-fixer's round, whose session is taken up again
+    with fixing(delivery_gates=[False] * 2) as p:
+        p.ends_at(130, prep=cut_short())
+        assert p.delivers(script=[fixer("clean", effect=fixes())]) == {
+            "B1": "landed"}
+        assert setups(p) == {APP: 2, SIB: 1}    # for that session, for the gate
+
+
+def test_a_landings_commits_are_set_up_before_the_session():
+    """They are picked onto the branch first, and may change what a repo
+    installs."""
+    with tempfile.TemporaryDirectory() as tmp, t.plain_git():
+        w = t.left_out_world(tmp)
+        eid = t.ruled_fix(w.slice_dir, "the footer")
+        r = PassLoop(w.slice_dir, [], repo_root=w.repo, wrap_ups=[
+            (t.FIXES_DONE, t.fix_in(w.repo, eid))])
+        assert t.fixes_to_exit(r) == 0
+        assert not r.broken and len(r.wrap_up_sessions) == 1
+        assert {ent["state"] for ent in t.load_state(w.slice_dir)["fixes"][
+            "entries"].values()} == {"landed"}
 
 
 def test_an_origin_the_fixes_conflict_with_leaves_them_out():

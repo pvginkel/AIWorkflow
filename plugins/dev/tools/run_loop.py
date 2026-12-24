@@ -153,9 +153,10 @@ branches of its own (`phase/<NNN>-fixes`), the driver delivers them as it
 delivers a slice (fixes_delivery.py: the gate, the project's checks, the push,
 the build and the rollout), and records each — `rule` with the commit as the
 upstream holds it, or a card request where it did not go out — and it lands a
-left-out wrap-up's branches where its event was ruled so. First it sets up
-each repo it works in as a run's start does, cloning again a scratch clone
-the run's end removed. It takes run.lock and records its exit as `run` does,
+left-out wrap-up's branches where its event was ruled so. First it clones
+again a scratch clone that the run's end removed, and each repo it works in is
+set up on what is checked out there before its session or its gate works in it.
+It takes run.lock and records its exit as `run` does,
 so `wait`, `status` and `stop` work on it; its record is state.json's
 `fixes`. It exits 0 whatever became of the fixes, 130 interrupted, 7 halted,
 2 or 3 refused at the start, and 3 or 4 where it stopped, bailout.json the
@@ -919,10 +920,11 @@ class WrapUpLeftOut(Exception):
 
 
 class FixesSetupFailed(Exception):
-    """The fixes pass could not set up a repo it works in
-    (`RunLoop._fixes_setup`): a stop, never a soft failure — `_fixes_pass`
-    lets it through, and `_fixes` bails `fixes_setup` with nothing carded
-    and every `fix now` mark left on. `details` holds a line per repo."""
+    """A repo the fixes pass works in is gone (`RunLoop._fixes_repos_there`)
+    or cannot be set up (`_fixes_setup`): a stop, never a soft failure —
+    `_fixes_pass` lets it through, and `_fixes` bails `fixes_setup` with
+    nothing carded and every `fix now` mark left on. `details` holds a line per
+    repo."""
 
     def __init__(self, details: str):
         super().__init__(details)
@@ -6536,6 +6538,10 @@ class RunLoop:
         # not try the same two again; this run's alone, as a resume may
         # follow what the operator put right.
         self._origin_refused: dict[str, tuple[str, str]] = {}
+        # repo → the tree this driver last ran `kc project setup` on there
+        # (`_setup_repos`). Never state: over a stop another run, or a person,
+        # may have set the same checkout up on another tree.
+        self._set_up: dict[Path, str | None] = {}
         # The repos the fixes pass delivers, {root: its record in `fixes`},
         # while it does (fixes_delivery.py): what the run touched is then these
         # alone. And the operator's answer its command carries, if any.
@@ -8005,13 +8011,20 @@ class RunLoop:
 
     def _setup_repos(self, roots: Iterable[Path]) -> None:
         """`kc project setup` in each of `roots` with a kc manifest, once
-        (`_setup_targets`)."""
+        (`_setup_targets`), and once a tree: a repo this driver last set up on
+        the tree that is checked out there now is passed over, whatever that
+        setup came to. So whoever is about to have a session or a gate work in
+        a repo can ask, with no word on what moved there."""
         seen: set[Path] = set()
         argv = ["kc", "project", "setup"]
         for root in [Path(r).resolve() for r in roots]:
             if root in seen or not (root / MANIFEST_REL).is_file():
                 continue
             seen.add(root)
+            tree = self._tree_now(root)
+            if tree is not None and self._set_up.get(root) == tree:
+                continue
+            self._set_up[root] = tree
             log_path = self.slice_dir / "setup" / f"{root.name}.log"
             goes_on = "the run goes on; the gate decides"
             t0 = time.monotonic()
@@ -20054,9 +20067,9 @@ class RunLoop:
     # it), and recorded by the driver — and a left-out wrap-up's branches,
     # where its event was ruled so, are picked onto those branches and go out
     # with them. Its record is state.json's `fixes`. What does not go out is
-    # carded, for the continuation to file. It stops for a repo it cannot set
-    # up (`fixes_setup`), before anything is dispatched or carded, every `fix
-    # now` mark left on, and in its delivery where only the operator can rule
+    # carded, for the continuation to file. It stops for a repo that is gone or
+    # that it cannot set up (`fixes_setup`), nothing carded and every `fix now`
+    # mark left on, and in its delivery where only the operator can rule
     # or something outside the code is in the way.
 
     def _fixes_branch(self) -> str:
@@ -20088,7 +20101,7 @@ class RunLoop:
         work on it as on a run. Exit 0 whatever became of the fixes — what
         did is in `fixes` and in `wait`'s end lines; 130 an interrupt, 7
         Pilot's halt, 2 or 3 a refusal at the start; 3 a repo it works in
-        that it cannot set up (`_fixes_setup`), nothing carded and every `fix
+        that is gone (`_fixes_repos_there`), nothing carded and every `fix
         now` mark left on, or an error in its delivery; 4 a question of its
         delivery's, with its document. After a 3 or a 4, whose bailout.json
         names the reason, the same command takes the pass up, `fixes_answer`
@@ -20322,7 +20335,7 @@ class RunLoop:
             self.log(f"[fixes] the pass is taken up at its {fx['stage']}")
             self._fixes_step_start()
             if fx["stage"] == fixes_delivery.STAGE:
-                self._fixes_setup()
+                self._fixes_repos_there()
         else:
             # what a stop before the delivery left is told by the session's own
             # record (`_fixes_clean_slate`)
@@ -20424,16 +20437,15 @@ class RunLoop:
         self._progress(begin)
 
     def _fixes_run(self, fx: dict, ctx: dict) -> None:
-        """The pass up to its delivery: its repos set up, the store
-        committed, the branches cut, a left-out wrap-up's commits picked,
-        the dispatch, the trees settled, the session's card requests read and
-        each entry's commits found. A soft failure raises; a repo the pass
-        cannot set up raises FixesSetupFailed, a stop, before anything else is
-        done."""
+        """The pass up to its delivery: its repos looked for, the store
+        committed, the branches cut, a left-out wrap-up's commits picked, the
+        repos set up, the dispatch, the trees settled, the session's card
+        requests read and each entry's commits found. A soft failure raises; a
+        repo that is gone raises FixesSetupFailed, a stop, before anything else
+        is done."""
         label, branch = "[fixes]", self._fixes_branch()
-        # 1. Each repo the pass works in, on disk and set up as a run's start
-        # sets it up, so a gate fails on the fix and not on install state.
-        self._fixes_setup()
+        # 1. Each repo the pass works in, on disk.
+        self._fixes_repos_there()
         # 2. The store as the pass found it, committed: what a clean slate
         # takes it back to, and what the session's writes are read against.
         fx["store"] = self._commit_report(
@@ -20499,10 +20511,12 @@ class RunLoop:
         for eid, ent in fx["entries"].items():
             if ent["landing"]:
                 self._fixes_pick(fx, eid, branch)
-        # 5. The dispatch, over every other entry.
+        # 5. The dispatch, over every other entry, with the repos set up on
+        # what is checked out for it by now.
         ids = [eid for eid, ent in fx["entries"].items() if not ent["landing"]]
         reasons: list[str | None] = []
         if ids:
+            self._fixes_setup()
             fx["stage"] = "dispatch"
             self._save_state()
             verdict_path = self.slice_dir / "fixes_result.json"
@@ -20550,21 +20564,34 @@ class RunLoop:
         put_aside.report(self)
 
     def _fixes_setup(self) -> None:
-        """Each repo the pass works in, on disk and set up, before anything
-        else of the pass: the primary, every code repo of the run's `bases`
-        and every repo a merged phase landed in, each once. The pass runs
-        after the run's end, which removes a scratch clone once nothing in
-        it is the run's alone (`_remove_scratch_clones`): a clone the plan
-        names — a phase's `github:` Target, done or not, or a `## Push
-        holds` entry — that is gone is cloned again, unowned, and put on
-        the base the run recorded there. Then `kc project setup` in each, as
-        at a run's start (`_setup_targets`), whose red stays a warning.
+        """`kc project setup` in each repo the pass works in, as at a run's
+        start (`_setup_targets`), whose red stays a warning: called before a
+        session or a gate of the pass works in them, once what it is to work on
+        is checked out. A setup made earlier is on another tree, and a gate
+        then goes red on the install and leaves good fixes out. One that raises
+        is FixesSetupFailed."""
+        try:
+            self._setup_targets()
+        except Exception as e:
+            raise FixesSetupFailed(f"`kc project setup` could not be run: "
+                                   f"{_one_line(e)} — fix it, then run the "
+                                   "pass again") from e
+
+    def _fixes_repos_there(self) -> None:
+        """Each repo the pass works in, on disk, before anything else of the
+        pass: the primary, every code repo of the run's `bases` and every repo
+        a merged phase landed in, each once. The pass runs after the run's end,
+        which removes a scratch clone once nothing in it is the run's alone
+        (`_remove_scratch_clones`): a clone the plan names — a phase's
+        `github:` Target, done or not, or a `## Push holds` entry — that is
+        gone is cloned again, unowned, and put on the base the run recorded
+        there.
 
         The roots come from the run's record, never through
         `_resolve_target`: a gone clone the run recorded resolves owned, and
         `ensure_clone` refuses it. A repo that is gone and is no scratch
-        clone of the plan's, a clone or a checkout that fails, or a setup
-        that raises is FixesSetupFailed, a line per repo."""
+        clone of the plan's, or a clone or a checkout that fails, is
+        FixesSetupFailed, a line per repo."""
         bases = self.state.get("bases") or {}
         roots: list[Path] = []
         seen: set[Path] = set()
@@ -20613,12 +20640,6 @@ class RunLoop:
                      + " — the run's end removed it")
         if failed:
             raise FixesSetupFailed("\n".join(failed))
-        try:
-            self._setup_targets()
-        except Exception as e:
-            raise FixesSetupFailed(f"`kc project setup` could not be run: "
-                                   f"{_one_line(e)} — fix it, then run the "
-                                   "pass again") from e
 
     def _plan_clones(self) -> dict[Path, str]:
         """{the clone's path, resolved: its target} for every `github:`

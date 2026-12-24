@@ -698,6 +698,8 @@ def _take_up(loop, fx: dict) -> None:
                 over_a_stop.aside(loop, root)
         over_a_stop.fixer(loop, root, stood)
     _looked(loop)
+    if _fixing(loop):       # a session goes back to its work there
+        loop._fixes_setup()
     delivery.finish_open_round(loop)
     for root, info in _own_branches(loop, fx):
         if info["commits"] and loop._worktree_dirty(root):
@@ -884,6 +886,8 @@ def _round(loop, fx: dict) -> None:
             _hold(loop, fx)
         if going:
             _onto_branches(loop, fx)
+        loop._fixes_setup()     # what runs a suite from here on finds it so
+        if going:
             try:
                 if delivery._gate(loop, rnd, PASS) == delivery.FIXED:
                     continue

@@ -29069,6 +29069,33 @@ def test_a_resume_runs_setup_again():
         assert r2.setup_runs == [(SETUP_ARGV, repo.resolve(), 0)]
 
 
+def test_a_repo_is_set_up_once_a_tree():
+    """An install is of what was checked out, whatever moved it since: a
+    commit, another branch, an edit. A setup that failed counts too, as the
+    gate decides, and another driver's counts for nothing."""
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        w = fixes_world(tmp)
+        r = FixesLoop(w.slice_dir, [], repo_root=w.repo, setup_rcs=[1])
+
+        def ran(loop=r):
+            before = len(loop.setup_runs)
+            loop._setup_repos([w.repo, w.repo])
+            return len(loop.setup_runs) - before
+
+        assert (ran(), ran()) == (1, 0)
+        sh(w.repo, "checkout", "-q", "-b", "a-branch")
+        assert ran() == 0, "the same tree under another name"
+        commit_file(w.repo, "lock", "new\n", "a new lock file")
+        assert (ran(), ran()) == (1, 0)
+        sh(w.repo, "checkout", "-q", "main")
+        assert (ran(), ran()) == (1, 0), "what it was last set up on counts"
+        (w.repo / "lock").write_text("an edit\n")
+        assert (ran(), ran()) == (1, 0)
+        assert ran(FixesLoop(w.slice_dir, [], repo_root=w.repo)) == 1
+
+
 def test_a_run_that_bails_on_missing_tools_runs_no_setup():
     with tempfile.TemporaryDirectory() as tmp:
         _, _, r = tools_run(tmp)
@@ -33694,8 +33721,10 @@ def test_the_fixes_pass_sets_up_each_repo_it_works_in_before_its_dispatch():
         r = FixesLoop(w.slice_dir, [], repo_root=w.repo, doc_gates=[True],
                       setup_rcs=[1], wrap_ups=[(FIXES_DONE, works)])
         assert fixes_to_exit(r) == 0
-        assert [argv for argv, _, _ in r.setup_runs] == [SETUP_ARGV] * 2
         assert seen == [[w.sib, w.repo]]
+        # and once more where the fix is, before the gate
+        assert [(argv, cwd) for argv, cwd, _ in r.setup_runs] == [
+            (SETUP_ARGV, root) for root in (w.sib, w.repo, w.repo)]
         log = (w.slice_dir / "log.txt").read_text()
         assert f"warning: [setup] {w.sib.name} → RED (exit 1" in log
         assert load_state(w.slice_dir)["fixes"]["entries"]["B1"]["state"] \

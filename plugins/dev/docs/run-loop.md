@@ -1542,13 +1542,18 @@ What the pass does, in order:
 
 - **Nothing marked, nothing done.** Where `close_out.py worklist --fixes` names nothing, it ends
   with no dispatch.
-- **Its repos are set up** as at a run's start (§ Protocol invariants): the primary, and every repo
-  the run recorded a base in or a phase landed in, the spec repo aside. A `github:` clone that the
-  run's end removed is cloned again, on the base the run recorded. A repo that is gone otherwise, or
-  a clone or checkout that fails, stops the pass (exit 3, `fixes_setup`): nothing is carded, and
-  every mark stays on. A red `kc project setup` warns, and the gate decides. IntercomServer's pass
-  met the Architecture clone its run's end had removed, carded every entry untried, one in a repo
-  that was there included, and exited 0 (AIWF-278).
+- **Its repos are there**, before anything else is done: the primary, and every repo the run
+  recorded a base in or a phase landed in, the spec repo aside. A `github:` clone that the run's end
+  removed is cloned again, on the base the run recorded. A repo that is gone otherwise, or a clone or
+  checkout that fails, stops the pass (exit 3, `fixes_setup`): nothing is carded, and every mark
+  stays on. IntercomServer's pass met the Architecture clone its run's end had removed, carded every
+  entry untried, one in a repo that was there included, and exited 0 (AIWF-278).
+- **They are set up on what is checked out for its work**, as at a run's start (§ Protocol
+  invariants): before the session, once the branches are cut and any landing is picked, and before
+  the test-fixer or the gate works in them, once what origin brought and the fixes themselves are in.
+  A repo whose tree is the one this driver last set it up on is passed over. An install of another tree
+  is red with the fixes and green without them, which left the good fixes of PilotApp's slices 057 and
+  069 out.
 - **Branches of its own.** Each code repo the slice touched and the plan does not hold gets
   `phase/<NNN>-fixes`, or `…-2` while an earlier pass's stands under that name, cut from its base,
   which is brought onto its origin first where the project pushes. A repo with uncommitted work, or
@@ -2030,4 +2035,5 @@ gate that fails on install state rather than on the change sends an executor int
 that is fine: Architecture slice 034's P11 met `No module named 'click'` in a sibling Target never
 set up, KubeCoder slice 238's P1 `No module named 'croniter'` in a venv behind its lockfile, and `kc
 project setup` fixed both in about a minute. `--dry-run` runs no setup. A repo that takes a moved
-origin before a full test run or a push is set up once more, the same way, before the run on it.
+origin before a full test run or a push is set up once more, the same way, before the run on it. The
+fixes pass sets its repos up again wherever their tree changed (§ The fixes pass).
