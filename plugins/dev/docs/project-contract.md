@@ -247,9 +247,10 @@ mandatory again. One that is off and still names its procedure doc is refused: o
   whatever it says, since nobody else takes origin there.
 
   The driver leaves a repo to the acceptance session where the rebase conflicts, and where origin's new
-  commits and the slice's own both carry migrations, which it knows by `[migrations]`'s `paths` alone. So
-  a project whose migrations need renumbering after a rebase declares that table before it turns this on.
-  Where that session pushes, it still rebases under the lease, for an origin that moves in between.
+  commits and the slice's own both carry migrations, which it knows by `[migrations]`'s `paths` alone. With
+  `test_phase` off that session makes no push, and the run stops (`blocked`). So a project whose migrations
+  need renumbering after a rebase declares that table before it turns this on. Where that session pushes, it
+  still rebases under the lease, for an origin that moves in between.
 - **`[migrations]`** (default none) — the project's migration check. `paths` are git glob
   pathspecs, relative to the repo root, that a migration file matches; `check` is a command, run
   through `sh -c` from the phase's tree, that exits 0 while the migrations are consistent: for
@@ -382,10 +383,11 @@ it ran into the cap below.
 - **It is started on any commit of the slice's that reached origin**, whoever pushed it, and again on the
   same one: after a halt or a crash, and once the build is long over. After a red build that somebody
   built again it follows the new one.
-- **Of a commit that a later push stands on it says what became of that commit's work**: how the newest
-  build that carries it and had work to do ended. The driver asks so of a commit whose rollout failed,
-  behind whatever goes out after it, and takes no other exit 0 for its cure. So a fix that a later push
-  rolled is 0 here, and a page of docs on top of a broken rollout is still 2.
+- **Of a commit that a later push stands on it says what became of that commit's work**: that it came
+  through, where any build that carries it and had work to do did, and else how the newest of those ended.
+  The driver asks so of a commit whose rollout failed, behind whatever goes out after it, and takes no other
+  exit 0 for its cure. So a fix that a later push rolled is 0 here, and a page of docs on top of a broken
+  rollout is still 2.
 - **An empty commit pushed on top of a red one has to start a build**, of all that the red one left
   undone: that is how the driver has it built again. So a build that skipped its work over a red one is
   not "nothing to build".

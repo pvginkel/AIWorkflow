@@ -637,11 +637,11 @@ PUSH_NUDGE_CAP = 2
 # A verdict nudge the harness swallows says the session was cut mid-wait,
 # and is answered by resuming it to recover what it was waiting on.
 LOST_WAIT_CAP = 2   # mid-wait recoveries per round: the doc-writer yields twice
-# The last round of a slice review's cycle the loop funds fix phases from
-# itself. Round 1's fixes are automatic; from round 2 on only a finding that
-# clears the bar funds one (`review_call`), and at this round such a finding,
-# like a `critical` at any round, goes to the operator. A further round is
-# the operator's to fund, one at a time.
+# The last round of a slice review's cycle that the loop runs of itself. Round
+# 1's fixes are automatic; from round 2 on only a finding that clears the bar
+# funds one (`review_call`), and at this round such a finding, like a
+# `critical` at any round, goes to the operator. A further round is the
+# operator's to fund, one at a time.
 REVIEW_ROUND_CAP = 3
 # Append-phase generations (Acceptance's): the first
 # absorbs in-scope touch-ups, the second appends blocking work only, a third
@@ -5321,7 +5321,7 @@ def review_call(round_: int, verdict: dict) -> ReviewCall:
                  f"alone: from round 2 on only {REVIEW_BAR} funds one, and "
                  "these findings are not." + raised_line(raised)))
     return ReviewCall("ask", asked=cleared, unfunded=rest, raised=raised, why=(
-        f"Review round {REVIEW_ROUND_CAP} is the last the loop funds a fix "
+        f"Review round {REVIEW_ROUND_CAP - 1} is the last the loop funds a fix "
         f"phase from on its own, and round {round_}'s {names} "
         f"{'clears' if len(cleared) == 1 else 'clear'} the bar: "
         f"{REVIEW_BAR}." + raised_line(raised)))
@@ -5350,16 +5350,15 @@ def reviewer_round_line(round_: int) -> str:
 def writer_round_line(round_: int) -> str:
     """The fix phase's line on the review round it answers and what happens
     at the cap."""
-    if round_ >= REVIEW_ROUND_CAP:
-        past = (f", past round {REVIEW_ROUND_CAP}"
-                if round_ > REVIEW_ROUND_CAP else "")
+    last = REVIEW_ROUND_CAP - 1
+    if round_ > last:
         return (f"The operator funded this fix round after review round "
-                f"{round_}{past}, the last the loop funds one from on its "
-                f"own: {REVIEW_BAR} that the next review still finds goes to "
-                "them again.")
-    return (f"Review round {REVIEW_ROUND_CAP} is the last the loop funds a "
-            f"fix phase from on its own: {REVIEW_BAR} that it still finds "
-            "goes to the operator.")
+                f"{round_}, past round {last}, the last the loop funds one "
+                f"from on its own: {REVIEW_BAR} that the next review still "
+                "finds goes to them again.")
+    return (f"Review round {last} is the last the loop funds a fix phase "
+            f"from on its own: {REVIEW_BAR} that a later one finds goes to "
+            "the operator.")
 
 
 def writer_resolves(funded: Sequence[str]) -> str:
@@ -15917,8 +15916,8 @@ class RunLoop:
         """The bar for the NEXT append generation; exhausting it is the
         caller's bail. `pushes` says that the acceptance session makes the
         slice's push, which then carries the residue it fixes."""
-        bar = GENERATION_BARS[min(self.state["generation"] + 1,
-                                  GENERATION_CAP)].format(cap=GENERATION_CAP)
+        bar = GENERATION_BARS[min(self.state["generation"], GENERATION_CAP)
+                              + 1].format(cap=GENERATION_CAP)
         rider = GENERATION_RIDER if pushes else GENERATION_RIDER_DELIVERED
         return f"{bar}\n\n{rider}"
 
@@ -19310,17 +19309,18 @@ class RunLoop:
             out.append((root, self._base_branch(root)))
         return out
 
-    def _wrap_up_gate_text(self, root: Path) -> str:
+    def _wrap_up_gate_text(self, root: Path, fixes: bool = False) -> str:
         """What the wrap-up checks its fixes with in `root`: the targeted
         tests of what it changed, and the verbs that are cheap by nature,
         written for the component it changed; never the suites, which the
         driver's gate after its hand-back runs, once (AIWF-313: in 13 of 13
         wrap-ups that changed code the session ran a component's whole gate,
         13 to 21 minutes, and the driver ran the suites again behind it; no
-        red it met was a fix's). Where the gate behind it in the primary
-        repo runs a selection (AIWF-345), it says that no full run follows. A
-        repo whose gate a ruling waives, or with no manifest, has none of the
-        driver's behind it, and says so."""
+        red it met was a fix's). Where the gate behind it runs a selection
+        (AIWF-345), as in the fixes pass (`fixes`) any repo's can and else the
+        primary's alone, it says that no full run follows. A repo whose gate a
+        ruling waives, or with no manifest, has none of the driver's behind it,
+        and says so."""
         if not self._is_primary(root):
             target = self._repo_path_target(str(root), root)
             ruling = self._gate_ruling(target)
@@ -19333,7 +19333,7 @@ class RunLoop:
                         "manifest; check a fix per that repo's own "
                         "conventions")
         runs = "the driver runs the suites once, after your hand-back."
-        if self._is_primary(root) and self._doc_gate_selects(root):
+        if (fixes or self._is_primary(root)) and self._doc_gate_selects(root):
             runs = ("after your hand-back the driver runs a selection of the "
                     "suites, what the project selects from the paths changed, "
                     "and no full run follows before the push. So every "
@@ -20852,9 +20852,11 @@ class RunLoop:
         the spec repo may be of an attempt that a stop ended
         (`fixes_delivery.naming`): the session says which is."""
         rows = [f"  - {root} — branch {branch} — check: "
-                f"{self._wrap_up_gate_text(root)}" for root, _ in repos]
-        rows += [FIXES_SHARED_ROW.format(root=root, base=base,
-                                         check=self._wrap_up_gate_text(root))
+                f"{self._wrap_up_gate_text(root, fixes=True)}"
+                for root, _ in repos]
+        rows += [FIXES_SHARED_ROW.format(
+                     root=root, base=base,
+                     check=self._wrap_up_gate_text(root, fixes=True))
                  for root, base in shared]
         stands = [f"  - `{sha[:12]}` in {root}: {subject}"
                   for root, commits in made.items() for sha, subject in commits]
@@ -23164,7 +23166,6 @@ def cmd_status(args) -> None:
     if isinstance(rv, dict) and rv.get("runs"):
         print(f"  slice review: {rv['runs']} review(s), round "
               f"{rv.get('round')} of its cycle"
-              + (", fix phases open" if rv.get("open") else "")
               + (", a question open" if rv.get("question") else ""))
     for h in state.get("history", [])[-8:]:
         print(f"  {h['ts']}  {('P' + h['phase']) if h.get('phase') else '-'}"

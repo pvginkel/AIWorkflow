@@ -864,12 +864,12 @@ not `appended` gets its section.
   one of the two files does not read, as after a hand edit with one comma too many, the resume stops first
   and changes nothing in it.
 - **Doc phase.** At `writer` the round goes on in its session, or its verdict is taken; one whose history
-  row says that it was `done` is not made again, and its pages land. With neither, nothing on the doc branch
-  is kept, which is cut anew: the primary repo goes back on its base, and what is uncommitted there and in
-  the repos it `watched` is taken out, which a phase that runs first would commit. At `landing`
-  each repo, and the branch it `ended_on`, is looked at again, and the docs land with no second writer. With
-  the phase switched off over the stop, docs whose writer was over land, and those of a writer that was cut
-  short are put aside, since none will write them again.
+  row says that it was `done` is not made again, and its pages land. With neither, the doc branch is cut anew
+  and the primary repo goes back on its base. What is uncommitted there and in the repos it `watched` is put
+  aside, since a phase that runs first would commit it. At `landing` each repo, and the branch it `ended_on`,
+  is looked at again, and the docs land with no second writer. With the phase switched off over the stop, docs
+  whose writer was over land, and those of a writer that was cut short are put aside, since none will write
+  them again.
 - **Delivery.** An open round goes on, unless a phase merged since, which closes it as `back`. The answer to
   a red's question comes before anything runs. A gate's green stands on its tree and a check's pass on its
   range. Origin is asked whether a push went out, and one that did is not made again. A build whose end is

@@ -218,7 +218,8 @@ its ruling lands by what it answers. `Stop the slice`, wherever it is offered, i
 - **A check that holds the push** (`reason: delivery_hold`) — the resume runs the check again:
   - `Clear it`: what it names has to be put right first. What kept the check from running, you put
     right as the answer says. What has to come [out of a commit](#out-of-a-commit) is the operator's
-    to take out, unless their words hand it to you: then exactly what they name.
+    to take out, unless their words hand it to you: then exactly what they name. Words that the
+    check asks for in its output, the ids of hits that are none say, it reads as it does `Accept it`.
   - `Accept it`, or `Retire it` on a check that `.aiworkflowrc` no longer names: nothing to write.
     The check reads the first in the document itself, and the driver the second. Commit the document
     as Pilot wrote it back, and change neither it nor the check.
@@ -243,7 +244,8 @@ its ruling lands by what it answers. `Stop the slice`, wherever it is offered, i
   - `Go on`: `close_out.py note <slice> <id> --by run-slice --clears push --text "the operator:
     '<their words>'"`, and the same with `--clears test` for an entry owed before Acceptance;
     one owed before both takes both notes. Their words go in as they gave them, whatever stands in
-    them.
+    them. An answer `by: agent` goes in as `chosen by Pilot: '<its words>'; the operator did not
+    decide this`.
   - `Fix it first`: a phase at the end of `plan.md`, under `plan-template.md`'s rules, its
     `Target:` where the entry says the fix lives, its section the entry, by its id and as it
     stands in the report, and the operator's words. Its writer strikes the entry.

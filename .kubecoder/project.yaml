@@ -15,7 +15,8 @@ projects:
       close_slice, preflight) and its suites, plus the
       skills, agents and contract docs they are written against.
     cwd: .
-    # Four workers peak at about 560 MiB (one process: 390), so the command
-    # also holds in a `python` container of the catalog's 1Gi, PilotApp's.
+    # Four workers peak at about 560 MiB, but from a fresh clone they compile
+    # the test files at once, which kills a `python` container of the catalog's
+    # 1Gi, as PilotApp's is. This repo's own has 4Gi (config.yaml).
     test: cexec python uv run --with pytest --with pytest-xdist pytest -n 4
     lint: cexec python uv run --with ruff ruff check .

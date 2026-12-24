@@ -320,9 +320,9 @@ records the refutation; do not argue it in prose. Findings anchored by
 inspection — a requirement contradiction, a coverage gap — have no failure
 to witness: check the cited requirement and resolve them directly.
 Findings tagged advisory are not yours to fix: they stay in the review file
-and the close-out report, and the wrap-up mops up the mechanical ones.
-An advisory fixed here widens the next review to everything the fix touched
-and breeds its own findings — comment fixes especially. Leave them. The
+and the close-out report. An advisory fixed here widens the next review to
+everything the fix touched and breeds its own findings — comment fixes
+especially. Leave them. The
 plan's phases carry the slice's intent; earlier reviews sit next to this
 one — check them before re-deciding anything. For a finding about prose the
 default fix is deleting or narrowing the claim, not rewording it — a fix
@@ -465,7 +465,7 @@ command below holds them out too, with `-- . {excludes}` in place of
 REVIEW_OWN_COMMITS = """
 A repo's file may close with a section of the run's own commits: those a
 round outside every phase made on the base branch, named in its row as
-`test phase r<n>` or `test-fixer r<n>`, each block headed by
+`acceptance r<n>`, `test-fixer r<n>` or `wrap-up`, each block headed by
 the commit and its maker. No review has read them, and they are this review's
 to judge as the phases' work is. A test-fixer's commit changes what an
 existing test asserts: hold each such change against the plan line it rests
@@ -554,7 +554,8 @@ commands that print none of their content: the stat, counts, names.
 # The generation bar: what a finding of Acceptance has to be to become a
 # phase. That session alone appends work here, and the slice is reviewed,
 # documented and delivered by then, all of which a phase has made again.
-# `{cap}` is GENERATION_CAP (`_generation_bar`).
+# `{cap}` is GENERATION_CAP, and the last bar is for every round past it
+# (`_generation_bar`).
 GENERATION_BARS = {
     1: """\
 What you append now is the first of at most {cap} follow-up generations, and
@@ -574,6 +575,12 @@ append blocking work only — work without which the slice's acceptance criteria
 are not met or the product is harmed. Everything else goes in the close-out
 report. A generation after this one bails to the operator, so append
 nothing you would not stop the slice over.\
+""",
+    3: """\
+The {cap} follow-up generations are spent: a phase you append now stops the
+run for the operator. Append blocking work only — work without which the
+slice's acceptance criteria are not met or the product is harmed. Everything
+else goes in the close-out report.\
 """,
 }
 
@@ -1008,8 +1015,7 @@ criterion ruled `fail`. A clean pass reports `clean`. Commit what you write
 TEST_OPENING = """\
 The phases of slice {slice_name} are all merged on {base_branch}. Run the
 slice's test phase: read {test_plan_doc} and execute it for this slice — the
-procedure, the gate semantics, and how findings route all live in that doc,
-not in this prompt.\
+procedure and the gate semantics live in that doc, not in this prompt.\
 """
 TEST_OPENING_BARE = """\
 The phases of slice {slice_name} are all merged on {base_branch}. This project
@@ -1201,9 +1207,9 @@ DELIVERED_PART_BLOCK = """\
 """
 # Closes those rows where a build among them is red.
 DELIVERED_RED_LEFT = """\
-  Nothing you push has {repos} built again. The driver does that once you have
-  handed back, with a test round after it, and a criterion that needs it is
-  `owed` to that."""
+  Nothing you push has {repos} built again. The driver follows that build again
+  once you have handed back, with a test round after it, and a criterion that
+  needs it is `owed` to that."""
 # And one per push that is out of a repo the session pushes the rest of.
 DELIVERED_SO_FAR_BLOCK = """\
 - These went out of repos you push more of:
@@ -1218,7 +1224,8 @@ DELIVERED_FAILED = """\
   what the stage runs now, and why, before you check anything on it.
   {finding}
   What the slice caused clears the bar below and becomes a phase. Where another
-  cause keeps you from ruling the criteria, answer `blocked`.
+  cause keeps you from ruling the criteria, answer `action` where a step of a
+  person's mends it, and else `blocked`.
 {entry}"""
 DELIVERED_FAILED_TO_COME = """\
 It is a finding unless what the driver pushes or follows next, once you have
@@ -1588,8 +1595,8 @@ verdict to {verdict_path} as JSON ({{"outcome": "...", "summary": "..."}}{outcom
 COMMIT_NUDGE_PROMPT = """\
 Your session ended leaving uncommitted changes in the working tree {root}.
 Commit the work that belongs to this phase now (stage deliberately; drop
-anything that should not be kept). Do not start new work. Where your verdict
-file lists your `commits`, this one goes into the list as well.
+anything that should not be kept). Do not start new work. Where the `commits` of
+your verdict file take a commit on this branch, add this one.
 """
 
 REATTACH_PROMPT = """\

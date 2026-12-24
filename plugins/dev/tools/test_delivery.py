@@ -2996,7 +2996,7 @@ def test_what_the_session_of_an_acceptance_acts_on_is_in_its_dispatch():
         "what the stage runs now, and why, before you check anything on it",
         "the driver looks at that rollout again behind it",
         "clears the bar below and becomes a phase",
-        "keeps you from ruling the criteria, answer `blocked`",
+        "answer `action` where a step of a person's mends it, and else `blocked`",
         "`amend` it to what you found", "`strike` it with what shows that",
         "so is each wait for a build or a rollout",
         # of the repo to be pushed, and of the one to be followed

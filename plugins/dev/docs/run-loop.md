@@ -652,11 +652,12 @@ suites run whole again, they ran some five times a slice. It is made again only
 - after something was done about a red in it: a fix is in the tree, or its red phase has merged;
 - once a repo of the run has moved, where nothing in it ran: that is unverified, and proves nothing;
 - where the `gate` ruling that waived one of its rows was withdrawn;
-- before the push, in each repo that origin's commits came into since, one the run never covered
-  too: taken by the driver, merged in a phase's branch, or by a hand that brought the base onto its
-  origin, but in a shared repo, where every session's do. A red they brought is measured there
-  against origin's side, where the gate before the push would put it to the operator. The take is on
-  record before the base moves, so that no stop loses it. No review waits for that run;
+- before the push, in each repo that origin's commits came into since: taken by the driver or merged
+  in a phase's branch, in a shared repo and in one the run never covered too; or by a hand that
+  brought the base onto its origin, but only in a repo that the run covered, and not in a shared
+  one, where every session's do. A red they brought is measured there against origin's side, where
+  the gate before the push would put it to the operator. The take is on record before the base
+  moves, so that no stop loses it. No review waits for that run;
 - after the wrap-up, where its gate met a red of the base's and a repo has moved since (§ Wrap-up).
 
 In the last two it runs in those repos alone. Any other keeps its rows, the commit they are of and
@@ -947,9 +948,8 @@ against a green from hours before, with two verified fixes in it (AIWF-335).
 | a timeout | the base's where all three runs timed out |
 | anything these do not tell apart | the wrap-up's |
 
-A run without the commits that left no list, was cut short, timed out or ran no test shows nothing
-as the base's. **A red that is not the wrap-up's leaves nothing out**, which would hold the push on
-every entry it settled: the gate goes on to the commands behind it.
+**A red that is not the wrap-up's leaves nothing out**, which would hold the push on every entry it
+settled: the gate goes on to the commands behind it.
 
 - One the full test run noted, on the same tests or where nothing tells the two apart, has its
   entry. A red on another test of that suite is another red.
@@ -1038,8 +1038,9 @@ stood stopped has the branch rebased onto it first, and a conflict bails `blocke
   each of those that was clean and on its base as the session started, but a shared one. Uncommitted
   work gets the commit nudge, and after it stops the run (`protocol_failure`), as a commit left on
   another branch does: no push would take it out.
-- In the primary repo a commit that the writer left on a branch of another name or on a detached
-  head, and that neither the doc branch nor the base has, stops the run the same way.
+- In the primary repo the branch of another name, or the detached head, that the writer ended on
+  stops the run the same way where it holds a commit that neither the doc branch nor the base has.
+  A branch that the writer left again is looked at neither there nor in a sibling.
 
 **It runs again for what merges after it**: a phase of Acceptance's, a red phase of Delivery's, a
 review's fix phase, a phase the operator added. That run has its own number and files,
@@ -1111,22 +1112,22 @@ costs nothing: a green counts on its tree, and within the round a check on its r
    carry. With `push.enabled = false` the round ends here.
 4. **Origin** is taken in, below.
 5. **The devlock**, where the project names one and something is to be pushed or waited for
-   ([project-contract.md](project-contract.md), `devlock.lease`). Once it is held the round starts
-   over, so that an origin which moved during the wait is taken and tested under it. After four
-   hours the wait stops the run (`devlock_timeout`).
+   ([project-contract.md](project-contract.md), `devlock.lease`). Once it is held the steps are
+   gone over again, so that an origin which moved during the wait is taken and tested under it.
+   After four hours the wait stops the run (`devlock_timeout`).
 6. **The plan** is read once more. A phase it gained runs before anything goes out, but where the
    round has a push on record already, another hand's or a refused one among them. Then it runs
    after the round's last push.
 7. **The first repo that is owed something** has it done: its push, followed to its end, or the
-   follow alone of a commit that is out already. Then the round starts over for the next repo. Once
-   none is left the driver looks at each push that a later one overtook and at each rollout that
-   failed in an earlier round. A base that moved since the gate, as another session's commit moves a
-   shared repo's, is gated and checked before its push, and so is a repo whose origin moved since the
-   checks.
+   follow alone of a commit that is out already. Then the steps are gone over again for the next
+   repo. Once none is left the driver looks at each push that a later one overtook and at each
+   rollout that failed in an earlier round. A base that moved since the gate, as another session's
+   commit moves a shared repo's, is gated and checked before its push, and so is a repo whose origin
+   moved since the checks.
 
 **The order** is the plan's `## Push order` ([plan-template.md](plan-template.md)), and then by
-path. Each push has steps 2 to 5 gone over again, and the hold once a test-fixer has worked in the
-round, since the build of one repo can commit into the next: a green PilotApp build pins its images
+path. Each push has the steps before it gone over again, but for what the report owes (*The hold*,
+below), since the build of one repo can commit into the next: a green PilotApp build pins its images
 in PilotDeploy, whose push is then rejected until that commit is taken in. A repo under `## Push
 holds` is passed over and reported. One the plan came to hold once its push was out is still
 followed.
@@ -1140,7 +1141,8 @@ gives. An action whose checks hold is struck and asks nothing. It holds over a w
 out, over an entry the wrap-up could not settle and over one entered since: that a wrap-up never
 stops a run is about the wrap-up. What a left-out wrap-up had struck or cleared is asked too. A
 report that does not read stops the run (`protocol_failure`). The resume reads the report again, so
-the answer is what was written there.
+the answer is what was written there. An entry that comes in after a round's last look stops none of
+its pushes: a row under `## Push holds` does, which is read before each.
 
 - **A clearing note is about the code as it stood**, whoever wrote it. An amendment of the entry
   ends it, and so does a later change to a file the entry names. Three things a changed file does
@@ -1158,8 +1160,8 @@ the answer is what was written there.
   does an entry that a phase's role or a test-fixer enters after the push.
 - **An entry of the acceptance session's is written on what is deployed**, and reaches the operator
   as written. It holds a push only where it is about a repo that had something to go out and has it
-  still, or where another role has since written on it what asks above. What is owed before Acceptance
-  is asked before each round.
+  still, or where what asks above was written on it since: by another role or, once a hold has passed
+  over it, by the session itself. What is owed before Acceptance is asked before each round.
 - **A precondition an agent noted as met** is struck once the last acceptance round has run on it,
   so that it does not come to the operator as still to do. One they went on without stays open, and
   does.
@@ -1437,8 +1439,9 @@ it pushes in the driver's place, after steps 1 to 6:
 It rebases, gates, pushes and waits by its procedure doc, and the push check follows it (§
 Acceptance). Its dispatch says what the driver took in and tested, or what it left out and why.
 Where a build of the driver's is red behind that round, the driver follows it again once the session
-has handed back, and a criterion that needs it is `owed` to that. With `test_phase` off the session
-has no procedure to deliver by, and an origin the driver cannot take in bails `blocked`.
+has handed back, and a criterion that needs it is `owed` to that. Behind a delivery by hand nobody
+follows it, and the run can end over the red build. With `test_phase` off the session has no
+procedure to deliver by, and an origin the driver cannot take in bails `blocked`.
 
 **Everything is on record before it is acted on** (`delivery`). A resume goes on in the round that
 stands open, and a push that reached origin is not made again ([runner-state.md](runner-state.md) §
@@ -1489,9 +1492,10 @@ takes no devlock of its own, but behind a failed rollout, which sends it to the 
 verdict once the session answers `clean`, or `findings` that appended no phase: `pass` or `fail`
 with a rationale and at least one evidence entry, or `owed` with its `owed_after` and a rationale
 ([plan-template.md](plan-template.md)). While a repo still waits for its push or its build behind a
-failed rollout or a red build, `owed` needs no `owed_after`, but has to name that repo in its
-rationale, and the round after it is held to a verdict on it. A criterion with a gap goes back to
-that session once, under the role's own timeout, since recording a verdict can mean verifying the
+failed rollout or a red build, `owed` needs no `owed_after`, and its rationale is to name that repo.
+The driver does not check that it does: the round after it is held to a verdict on each that names
+it or has no `owed_after`, and any other stays `owed`. A criterion with a gap goes back to that
+session once, under the role's own timeout, since recording a verdict can mean verifying the
 criterion. Still without one, or with no session to nudge, the run bails `unverified`, and the
 resume runs the round again. This is a check of completeness: a `fail` is a verdict.
 
@@ -1677,11 +1681,11 @@ a run's in this:
 - **The driver delivers in every project**, by the commands it names or a plain push, also where the
   plan had the slice delivered by hand. There is no session behind the push to do it.
 - **A red is run once more on the same tree**, and one that comes back is held against the commit
-  the fixes stand on, live: red there too, it is entered with a card request and holds nothing up,
-  but one that the full test run noted, on tests known to be the same, which has its entry. One that
-  is the fixes' has one round of the test-fixer's where it is a suite's in a repo that is not
-  shared. So a red of the gate that passes again never reaches a fixer here, and a `blocked` stops
-  the pass.
+  the fixes stand on, live: red there too, it holds nothing up and is entered with a card request,
+  but in a suite that the full test run noted: that has its entry, and gets no other on whatever
+  tests it is red. One that is the fixes' has one round of the test-fixer's where it is a suite's in
+  a repo that is not shared. So a red of the gate that passes again never reaches a fixer here, and
+  a `blocked` stops the pass.
 - **An `accept` ruling of the plan's has no say here.** The operator let the slice go on to its push
   with that red. A red of the same suite behind it is another.
 - **A component whose files another repo holds** (§ The plan is the queue) is gated by itself where
@@ -1712,7 +1716,7 @@ where Pilot's halt kept that command from starting too, and with no words in it.
 | The stop | What the same command does |
 |---|---|
 | `delivery_hold` (4): a check of the project's exited other than 0 | runs the check again. As in a run nothing passes it but the check, or a person's `Retire it` on one that the file names no more; `--go-on` is refused |
-| `owed_hold` (4): an entry is due before the push | reads the report again: a strike, a clearing note, a ruling or an action's check that holds lets it go |
+| `owed_hold` (4): an entry is due before the push | reads the report again: a strike, a clearing note or an action's check that holds lets it go, and a ruling on an entry that came in since the pass began |
 | `delivery_red` (4): a red build that the test-fixer's round did not settle. No phase is appended | follows the same commit, and has it built again by an empty commit where it is still red |
 | `rollout_failed` (4): nobody looks at the stage behind the pass, so a failed rollout is the operator's. The repos behind it wait | follows the same push once more, which starts no build |
 | `service_oom_killed` (4) | runs the gate again |
