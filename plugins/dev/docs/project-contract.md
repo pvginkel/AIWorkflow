@@ -196,9 +196,10 @@ prevent.
   write it, so all three profiles require it and check the path is a directory.
 - **`design_philosophy`** — the project's change-discipline / design-philosophy doc
   (delete-don't-tombstone, no defensive caveats, testability). Named in every dispatch of the
-  `plan-writer`, the `plan-reviewer`, the `code-writer`, the `test-fixer`, the `code-reviewer` and the
-  `wrap-up`, and read by the `/dev:plan-slice` session before it commits the operator's rulings into
-  `plan.md`, since its rules bind that commit too. The run profile checks the file exists.
+  `plan-writer`, the `plan-reviewer`, the `code-writer`, the `test-fixer`, the `code-reviewer`, the
+  `test-agent` and the `wrap-up`, whose second dispatch is the fixes pass, and read by the
+  `/dev:plan-slice` session before it commits the operator's rulings into `plan.md`, since its rules bind
+  that commit too. The run profile checks the file exists.
 - **`test_phase.strategy`** — the project-owned doc describing the slice-level deploy-verification
   procedure: what it checks, how findings route, and the pushes and the waits its session makes where
   the driver does not deliver. The run loop's **Acceptance** is "read this doc and execute"; nothing

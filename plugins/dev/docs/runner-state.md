@@ -355,8 +355,9 @@ run's record.
   - `entries`, per entry its `state`, `pending`, `landed` or `carded`, whether it is a left-out wrap-up's
     `landing`, its `commit` and `repo`, the `reason` it was carded and whose `card` it is, `wrap-up` or
     `driver`, and `written`, once the store has its end.
-  - `repos`, below; `spec_commits`, its fixes in the spec repo; and `picked`, per landing entry and repo
-    each wrap-up commit with its pick.
+  - `repos`, below; `spec_commits`, its fixes in the spec repo; `unsure`, per repo that sessions share the
+    commits there that name an entry and of which no verdict says whose they are, each its sha and its
+    subject; and `picked`, per landing entry and repo each wrap-up commit with its pick.
   - `since`, where each repo that sessions share stood as the pass first began; `known`, the entries the
     report held then, and `noted`, how many notes each had.
   - `rounds_before` and `gates_before`, how many rounds and gate runs `delivery` held as its own delivery
@@ -509,7 +510,9 @@ to anything that parses them back.
 
 - **Before the tail redesign** there is no `tail`, `run_phase` and the steps are of the older order, with a
   `consult_complete` and history rows of the roles `consult`, `fixes-gate` and `fixes-doc-gate`. A fixes
-  pass at the stage `landing` is taken up as at its delivery.
+  pass at the stage `landing` is taken up as at its delivery. Its `spec_commits`, which that plugin took by
+  their subjects, are `unsure` from then on. One stopped before that starts over with its `store` as the
+  spec repo's `since`.
 - **Before 0.10.187** a test's outcome in `gate_projects` can be `covered`, `gate_cmd` is bare
   `kc project test` where a root phase's own ran nothing, and no `landed` has an `origin`. Before 0.9.145 no
   entry has a `lint` and a whole-repo Target has none, and before 0.9.125 there is no `gate_projects`.
@@ -553,7 +556,7 @@ for the two, is [close-out.md](close-out.md).
 | `doc_phase/` | `<repo>.diff`, a later run's under `r<N>/`, rewritten at every dispatch |
 | `delivery/r<N>/` | what the project's commands printed in the round, `<Repo>_before-<n>.log`, `<Repo>_push.log`, `<Repo>_follow.log`, a second run's `…_2.log`, and the folder of that name each was given |
 | `set-aside/` | what the driver put aside in a repo: `<step>-<Repo>.patch`, `…-staged.patch`, `…-untracked/` |
-| `setup/<repo>.log` | the run-start `kc project setup` of each Target repo, rewritten at every start |
+| `setup/<repo>.log` | the last `kc project setup` of each repo the run or the fixes pass works in |
 | `asks/`, `renders/P<id>/` | the questions' documents, and the images a code-writer's question lists |
 
 - **Beside the log of a `kc project test`**, by its name, are `…_<component>_failed-tests.txt`, the tests
@@ -741,7 +744,7 @@ the stop is on and what puts it right.
 | `missing_services` | ✓ | the host's own `.kubecoder/config.yaml` declares a service this environment does not run, at a start (§ Protocol invariants) |
 | `service_oom_killed` | ✓ | a command of any gate or of a full test run went red while `kc env describe` says a service the pod runs was `OOMKilled` since it began, or while cexec lost its tool container. No fix round is spent (§ Protocol invariants) |
 | `rollout_failed` | ✓ | in the fixes pass alone, the rollout of a push failed or did not come (§ The fixes pass) |
-| `fixes_setup` | – | the fixes pass could not set up a repo it works in, with nothing dispatched or carded (§ The fixes pass) |
+| `fixes_setup` | – | a repo the fixes pass works in is gone or cannot be set up, with nothing carded (§ The fixes pass) |
 | `target_not_cloned` | – | a pending phase's `Target:` is a repo path the environment's `.kubecoder/config.yaml` declares and the pod has not cloned (§ The plan is the queue) |
 | `blocked` | – | an agent reported `blocked`, or its protocol failed after the nudge; a merge or a rebase conflicts; a checkout stands on another run's branch, or off the one the run needs; a base was rewritten while a branch under way holds what was taken off it; a `rewrite` ruling stands over a history nobody rewrote, or names an id the review did not find. In Delivery: a push that did not reach origin in three tries, a `follow` command that could not tell twice how the push ended, either of them ended at the driver's three hours, commits that came in behind three deliveries in a row, commits, or a branch, that somebody took off origin and that the push would put back, an `aiworkflow-checks.json` that does not read, or with `test_phase` off an origin the driver could not take in |
 | `gate_red` | – | the gate stayed red through the gate-fix cap (three rounds, each a measurement, the test-fixer and, on its `issues`, a writer's round), or is red at the merge |

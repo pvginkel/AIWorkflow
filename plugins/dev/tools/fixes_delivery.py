@@ -202,7 +202,8 @@ def _read(loop, fx: dict) -> None:
         info["undone"] = {
             row[0]: by for row in info["commits"]
             if (at := there if row[0] in out else tip)
-            and (by := _taken_back(loop, fx, root, row, at))}
+            and (by := _taken_back(loop, fx, root, row, at,
+                                   bool(info.get("shared"))))}
         if not out:
             info["without"] = _upstream(loop, root, info) if tip else info["cut"]
         info.setdefault("without", info["cut"])
@@ -222,8 +223,12 @@ def _change_of(loop, fx: dict, root: Path, info: dict, was: tuple[str, str],
     into. Or the sha of one of origin's, which had the same change already: a
     rebase of the driver's own (`rebased`) drops a commit for nothing else. None
     where somebody took it out. Another slice's commit never stands for it by
-    what it is called: each slice has a B1."""
+    what it is called: each slice has a B1. So in a repo that sessions share,
+    where theirs stand beside the pass's, origin alone is asked, and by the
+    change alone."""
     sha, said = was
+    if info.get("shared"):
+        made, tip = [], there
     held = {c.sha for c in taken.values()}
     again = next((c for c in made if c.sha not in held for eid in fx["entries"]
                   if names_entry(said, eid) and names_entry(c.subject, eid)),
@@ -259,18 +264,18 @@ def _gained(loop, root: Path, sha: str, was: str, now: str) -> bool:
                for name in slice_commits.files(loop, root, sha))
 
 
-def _taken_back(loop, fx: dict, root: Path, was: list[str], tree: str
-                ) -> str | None:
+def _taken_back(loop, fx: dict, root: Path, was: list[str], tree: str,
+                shared: bool) -> str | None:
     """The commit that took back the change of `was`, [sha, subject], which
     `tree` holds and whose change is in it no more: a revert, or a test-fixer's.
     None where the change stands, and where a later commit for the same entry
-    has another in its place."""
+    has another in its place, which in a `shared` repo no subject says."""
     sha, said = was
     if slice_commits.stands(loop, root, sha, tree) is not False:
         return None
     last = next(reversed(slice_commits.changed_in(
         loop, root, sha, f"{sha}..{tree}")), None)
-    return None if last is None or any(
+    return None if last is None or not shared and any(
         names_entry(said, eid) and names_entry(last.subject, eid)
         for eid in fx["entries"]) else last.sha
 
@@ -329,6 +334,99 @@ def _pushes(loop, fx: dict) -> list[dict]:
             for row in rnd["pushes"]] if "rounds_before" in fx else []
 
 
+# -- in a tree that other sessions share ----------------------------------------
+
+def naming(loop, fx: dict, root: Path) -> list[list[str]]:
+    """The commits that came into the base of `root`, a repo that other sessions
+    share, the spec repo among them, since the pass first began (`since`), and
+    that have the id of one of its entries in their subject: each its sha and
+    that subject. It does not say whose they are, since each slice has a B1. In
+    the spec repo one that changes nothing outside `slices/` is no fix, but a
+    slice's record, this one's or another's."""
+    since = fx["since"].get(str(root))
+    return [[c.sha, c.subject] for c in slice_commits.log(
+        loop, root, f"{since}..{loop._base_branch(root)}")
+        if any(names_entry(c.subject, eid) for eid in fx["entries"])
+        and _is_a_fix(loop, root, c.sha)] if since else []
+
+
+def _is_a_fix(loop, root: Path, sha: str) -> bool:
+    return not loop._is_spec_root(root) or any(
+        not name.startswith("slices/")
+        for name in slice_commits.files(loop, root, sha))
+
+
+def read_shared(loop, fx: dict, verdict: dict | None) -> None:
+    """What the pass made in the trees that other sessions share. **A commit
+    there is the pass's where the verdict of its session reports it**
+    (`commits`), whatever sha it has by now, and no other is. A repo of code
+    that has one gets a record in `repos`, and goes out with the others. The
+    spec repo's are `spec_commits`: the driver pushes that one after each
+    session.
+
+    `verdict` is None where the session did not end well. Then nobody can say
+    whose a commit is that names an entry, and so it is where the list is
+    missing or has a line that names no commit. Such a one is neither pushed
+    nor lost: it stays where it is, on record as `unsure`, and its entry comes
+    back as a card that names it (`unsure`)."""
+    told = verdict.get("commits") if verdict else None
+    read = [loop._reported_commit(entry) for entry in told] \
+        if isinstance(told, list) else ["no list"]
+    fx["spec_commits"], fx["unsure"] = [], {}
+    for key, since in fx["since"].items():
+        root = Path(key)
+        if (fx["repos"].get(key) or {}).get("branch"):
+            continue                    # shared no more, as this attempt began
+        found = naming(loop, fx, root)
+        mine = slice_commits.same(
+            loop, root, [at[2] for at in read if not isinstance(at, str)
+                         and Path(at[0]).resolve() == root.resolve()],
+            [sha for sha, _ in found])
+        commits = [row for row in found if row[0] in mine]
+        if len(commits) < len(found) and any(isinstance(at, str)
+                                             for at in read):
+            fx["unsure"][key] = [row for row in found if row not in commits]
+        if loop._is_spec_root(root):
+            fx["spec_commits"] = commits
+        elif commits:
+            fx["repos"][key] = {
+                "branch": None, "base": loop._base_branch(root),
+                "shared": True, "cut": since, "commits": commits,
+                "landed": None, "pushed": False}
+        else:
+            fx["repos"].pop(key, None)
+    loop._save_state()
+
+
+def of_an_older_plugin(loop, fx: dict) -> None:
+    """A pass that a plugin up to 0.10.187 was stopped in, taken up behind its
+    session: that one took the spec repo's commits by their subjects alone, and
+    asked its session for no list. So nobody can say whose they are."""
+    if "unsure" not in fx:
+        spec = loop.spec_root
+        fx["unsure"] = {str(spec): [
+            row for row in fx.get("spec_commits") or ()
+            if _is_a_fix(loop, spec, row[0])]}
+        fx["spec_commits"] = []
+
+
+def unsure(fx: dict, eid: str) -> str:
+    """What the card of entry `eid` says of the commits on record as `unsure`
+    that name it, empty where there are none."""
+    said = []
+    for key, rows in (fx.get("unsure") or {}).items():
+        shas = [sha for sha, subject in rows if names_entry(subject, eid)]
+        if shas:
+            one = len(shas) == 1
+            said.append(
+                f"{_shas(shas)} in {Path(key).name}, which sessions share, "
+                f"{'has' if one else 'have'} this entry's id in the subject and "
+                f"{'stays' if one else 'stay'} there. Read whether "
+                f"{'it is' if one else 'they are'} the fix, a part of it or "
+                "another slice's work")
+    return ". ".join(said)
+
+
 # -- the record of an entry ----------------------------------------------------
 
 class Fate(NamedTuple):
@@ -376,11 +474,12 @@ def _fate(fx: dict, mine) -> Fate:
                     if mine(key, sha, subject))))
 
 
-def why_carded(loop, fx: dict, at: Fate, spec: list[tuple[str, str]] = ()
-               ) -> str:
+def why_carded(loop, fx: dict, at: Fate, spec: list[tuple[str, str]] = (),
+               back: list[tuple[str, str]] = (), beside: str = "") -> str:
     """Why an entry did not land, or landed in part, with where each commit
-    made for it is, `spec` those in the spec repo: nobody looks for a fix that
-    the card does not name."""
+    made for it is, `spec` those in the spec repo and `back` those of them whose
+    change is there no more, and what `unsure` says of others `beside` them:
+    nobody looks for a fix that the card does not name."""
     def named(rows, how) -> list[str]:
         return [f"{_shas(shas)} in {Path(key).name}, {how(key)}"
                 for key, shas in _by_repo(rows)]
@@ -390,12 +489,17 @@ def why_carded(loop, fx: dict, at: Fate, spec: list[tuple[str, str]] = ()
                                         "change"),
            *(named(spec, lambda key: "pushed with the spec repo")
              if not loop.state.get("spec_unpushed") else ())]
-    said = ["only a part of it is on origin, " + "; ".join(out)] if out else []
+    part = at.left or at.gone or at.undone or back
+    said = [("only a part of it is on origin, " if part else
+             "what is known of it is on origin, ") + "; ".join(out)] \
+        if out else []
     if spec and loop.state.get("spec_unpushed"):
         said += [part + " and not on its origin yet"
                  for part in named(spec, lambda key: "committed there")]
     if at.left:
         said.append(fx.get("reason") or "its repo's push did not happen")
+    elif not (any(at) or spec or back):
+        said.append(fx.get("reason") or UNSAID)
     for key, shas in _by_repo(at.left):
         info, name = fx["repos"][key], Path(key).name
         one = len(shas) == 1
@@ -412,8 +516,15 @@ def why_carded(loop, fx: dict, at: Fate, spec: list[tuple[str, str]] = ()
     said += [f"what `{sha[:12]}` changed in {Path(key).name} was taken back by "
              f"`{fx['repos'][key]['undone'][sha][:12]}`, and is not in what is "
              "there" for key, sha in at.undone]
+    said += [f"what `{sha[:12]}` changed in {Path(key).name} was taken back "
+             "since, and is not in what is there" for key, sha in back]
+    said += [beside] if beside else []
     return ". ".join(part[0].upper() + part[1:] if n else part
                      for n, part in enumerate(said))
+
+
+# Why nothing is known to be an entry's fix, where its session did not say.
+UNSAID = "the wrap-up's verdict does not say which commits it made"
 
 
 def _by_repo(at: list[tuple[str, str]]) -> list[tuple[str, list[str]]]:
@@ -698,6 +809,8 @@ def _take_up(loop, fx: dict) -> None:
                 over_a_stop.aside(loop, root)
         over_a_stop.fixer(loop, root, stood)
     _looked(loop)
+    if _fixing(loop):       # a session goes back to its work there
+        loop._fixes_setup()
     delivery.finish_open_round(loop)
     for root, info in _own_branches(loop, fx):
         if info["commits"] and loop._worktree_dirty(root):
@@ -885,6 +998,8 @@ def _round(loop, fx: dict) -> None:
             _hold(loop, fx)
         if going:
             _onto_branches(loop, fx)
+        loop._fixes_setup()     # what runs a suite from here on finds it so
+        if going:
             try:
                 if delivery._gate(loop, rnd, PASS) == delivery.FIXED:
                     continue

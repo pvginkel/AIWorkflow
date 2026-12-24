@@ -85,7 +85,7 @@ def in_run(loop, root: Path) -> str:
     """`told`, by what the run would have had read a push of its own there."""
     delivery._record(loop)      # what the table is held against goes on it
     return told(root, loop.repo_root, check_table.by_hand(loop, root),
-                check_table._tree(loop).unchecked(root))
+                check_table.config(loop).unchecked(root))
 
 
 def _brought(lines: list[str], said: str) -> str:

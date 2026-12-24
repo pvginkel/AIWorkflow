@@ -58,10 +58,11 @@ class Killed(BaseException):
 class PassLoop(d.BuildLoop):
     """BuildLoop for the fixes pass. `without` has, per run of a red command on
     the commit the fixes stand on, whether it is green there (green once
-    spent). It holds the driver to what is so of every push whatever the test:
+    spent). It holds the driver to what is so of every pass whatever the test:
     `broken` names a push of a commit no gate let through, or of a range that
-    the project's check did not pass, and a push made or followed without the
-    lease."""
+    the project's check did not pass, a push made or followed without the
+    lease, and a session or a gate in a repo that was last set up on another
+    tree than the one it works on."""
 
     gate_cmd = "kc project test --project app"
 
@@ -69,6 +70,25 @@ class PassLoop(d.BuildLoop):
         super().__init__(*args, **kw)
         self.without, self.ran_without = list(without), []
         self.gated, self.checked, self.broken = set(), set(), []
+        self.installed = {}     # repo -> the tree it was last set up on
+
+    def _setup_exec(self, argv, cwd, log_file):
+        self.installed[Path(cwd)] = t.run_loop.content_tree(cwd)
+        return super()._setup_exec(argv, cwd, log_file)
+
+    def _is_set_up(self, root, what):
+        if self.installed.get(Path(root).resolve()) \
+                != t.run_loop.content_tree(root):
+            self.broken.append(f"{what} in {root}, set up on another tree")
+
+    def _wrap_up_session(self, *args, **kw):
+        for root in self.state["fixes"]["repos"]:
+            self._is_set_up(root, "the session")
+        return super()._wrap_up_session(*args, **kw)
+
+    def _spawn(self, role, prompt, cwd, *args, **kw):
+        self._is_set_up(cwd, f"a {role}")
+        return super()._spawn(role, prompt, cwd, *args, **kw)
 
     def _base_run(self, phase_id, target, sha, red, log_path, *args, **kw):
         if phase_id != "without":
@@ -80,6 +100,7 @@ class PassLoop(d.BuildLoop):
         return dict.fromkeys(red, "green" if green else "red")
 
     def _run_doc_gate(self, ds, *args, root=None, **kw):
+        self._is_set_up(root, "a gate")
         green, log = super()._run_doc_gate(ds, *args, root=root, **kw)
         if not self._is_primary(root):      # as the real one's row names it
             self.state["history"][-1]["repo"] = str(root)
@@ -147,6 +168,7 @@ class Pass:
         self.start = {name: self.head(name) for name in self.repos}
         self.plan = (self.slice_dir / "plan.md").read_text()
         self.r = None
+        self.made = []      # what the session reports of a tree others share
 
     # -- git ---------------------------------------------------------------
 
@@ -214,7 +236,7 @@ class Pass:
 
     def session(self, *also):
         files = {APP: "a.txt", SIB: "chart.yaml"}
-        return (t.FIXES_DONE, t.doing(
+        return (t.reports(self.made), t.doing(
             *(t.fix_in(self.repos[repo], eid, files[repo])
               for eid, repo in self.fixes.items()), *also))
 
@@ -381,6 +403,16 @@ def fix(eid):
     return f"{eid}: the ruled change"
 
 
+def page(p, eid="B1", told=True, path="design.md"):
+    """A session's effect: a page of the spec repo for `eid`, which its verdict
+    reports where it is `told`."""
+    def effect(loop):
+        sha = t.commit_file(p.w.specs, path, f"{eid} says ready\n", fix(eid))
+        if told:
+            p.made.append((p.w.specs, sha))
+    return effect
+
+
 def labels(ask):
     return [option["label"] for option in ask["options"]]
 
@@ -487,14 +519,10 @@ def test_a_repo_the_plan_holds_is_neither_branched_nor_pushed():
 
 def test_a_fix_in_the_spec_repo_alone_makes_no_round():
     with fixing() as p:
-        made = []
-
-        def writes(loop):
-            made.append(t.commit_file(p.w.specs, "design.md", "it says ready\n",
-                                      fix("B1")))
-        assert p.delivers(wrap_ups=[(t.FIXES_DONE, writes)]) == {"B1": "landed"}
+        assert p.delivers(wrap_ups=[(t.reports(p.made), page(p))]) == {
+            "B1": "landed"}
         assert not p.r.did and not p.state["delivery"]["rounds"]
-        assert p.fx["entries"]["B1"]["commit"] == made[0]
+        assert p.fx["entries"]["B1"]["commit"] == p.made[0][1]
         assert "no gate of the fixes pass covers the spec repo" in p.did("B1")
         for repo in (APP, SIB):
             assert p.head(repo) == p.start[repo]
@@ -597,6 +625,62 @@ def test_what_the_first_repos_build_commits_in_the_next_is_taken_in():
         assert p.fx["entries"]["B2"]["commit"] == p.head(APP)
         assert [step for step in p.steps if step.startswith("push")] == [
             f"push {SIB}", f"push {APP}"]
+
+
+def setups(p):
+    """How often the last process ran `kc project setup`, per repo."""
+    ran = [cwd.name for _, cwd, _ in p.r.setup_runs]
+    return {name: ran.count(name) for name in (APP, SIB)}
+
+
+def test_a_session_and_a_gate_find_their_repo_set_up_on_what_is_checked_out():
+    """PassLoop holds each of these to it. An install of another tree reads as
+    a red of the fixes' (PilotApp's slices 057 and 069)."""
+    # origin has a new lock file since the run ended
+    with fixing() as p:
+        p.moves(APP, "lock")()
+        assert p.delivers() == {"B1": "landed"}
+        assert setups(p) == {APP: 2, SIB: 1}    # for the session, for the gate
+    # it comes while the session works, and the pass is taken up again
+    with fixing(CHECKED, commands={SCAN: [1]}) as p:
+        p.stops(4, "delivery_hold", also=[p.moves(APP, "lock")])
+        assert setups(p) == {APP: 2, SIB: 1}    # once for both, origin's and the fix
+        assert p.delivers() == {"B1": "landed"}
+        assert setups(p) == {APP: 1, SIB: 1}    # nothing changed there since
+    # in the middle of the test-fixer's round, whose session is taken up again
+    with fixing(delivery_gates=[False] * 2) as p:
+        p.ends_at(130, prep=cut_short())
+        assert p.delivers(script=[fixer("clean", effect=fixes())]) == {
+            "B1": "landed"}
+        assert setups(p) == {APP: 2, SIB: 1}    # for that session, for the gate
+
+
+def test_a_pass_cut_short_as_it_sets_a_repo_up_for_its_session_starts_over():
+    """Its branches are cut by then, and nothing is on them."""
+    for cut in (KeyboardInterrupt(), Killed()):
+        with fixing(fixes=TWO) as p:
+            given = {"wrap_ups": [], "setup_rcs": [0, cut]}
+            if isinstance(cut, Killed):
+                p.killed(**given)
+            else:
+                assert p.run(**given) == 130
+            assert p.fx["stage"] == "cut" and not p.r.wrap_up_sessions
+            assert p.delivers(wrap_ups=[p.session()]) == {
+                "B1": "landed", "B2": "landed"}
+
+
+def test_a_landings_commits_are_set_up_before_the_session():
+    """They are picked onto the branch first, and may change what a repo
+    installs."""
+    with tempfile.TemporaryDirectory() as tmp, t.plain_git():
+        w = t.left_out_world(tmp)
+        eid = t.ruled_fix(w.slice_dir, "the footer")
+        r = PassLoop(w.slice_dir, [], repo_root=w.repo, wrap_ups=[
+            (t.FIXES_DONE, t.fix_in(w.repo, eid))])
+        assert t.fixes_to_exit(r) == 0
+        assert not r.broken and len(r.wrap_up_sessions) == 1
+        assert {ent["state"] for ent in t.load_state(w.slice_dir)["fixes"][
+            "entries"].values()} == {"landed"}
 
 
 def test_an_origin_the_fixes_conflict_with_leaves_them_out():
@@ -1460,9 +1544,10 @@ def shares(p):
 
     def session(loop):
         t.fix_in(p.repos[APP], "B2")(loop)
-        t.commit_file(p.repos[SIB], "chart.yaml", "new\n", fix("B1"))
+        p.made.append((p.repos[SIB], t.commit_file(
+            p.repos[SIB], "chart.yaml", "new\n", fix("B1"))))
         t.commit_file(p.repos[SIB], "other.yaml", "o\n", "another session's")
-    return [(t.FIXES_DONE, session)]
+    return [(t.reports(p.made), session)]
 
 
 def test_a_fix_in_a_repo_that_sessions_share_goes_out_from_its_base():
@@ -1484,6 +1569,195 @@ def test_a_fix_in_a_repo_that_sessions_share_stays_there_though_left_out():
         assert f"`{made[:12]}` stays on main in {SIB}" in p.card("B1")
         assert "next push there" in p.card("B1")
         assert "next push" not in p.card("B2")
+
+
+# -- whose a commit is in a tree that other sessions share ---------------------
+
+def theirs(root, eid, path="theirs.txt", text="half done\n"):
+    """An effect, or a hand's act: the session of another slice, which has an
+    entry of the same id, commits its own work for it."""
+    def effect(*_):
+        (root / path).parent.mkdir(exist_ok=True)
+        return t.commit_file(root, path, text, f"{eid}: the export has a header")
+    return effect
+
+
+def names(p, eid, sha, where):
+    """Whether the card of `eid` has the commit, as one that may be the fix."""
+    return (f"`{sha[:12]}` in {where}, which sessions share, has this entry's id "
+            "in the subject and stays there") in p.card(eid)
+
+
+def test_a_page_of_a_session_that_did_not_end_well_settles_no_entry():
+    """The half in the code was not made yet, and is nowhere. The card has the
+    reason and that commit, also where the verdict reported it."""
+    for ended, said in ((None, "the session timed out"),
+                        ("blocked", "it answered blocked: no database"),
+                        ("done", f"it left uncommitted changes in {APP}")):
+        with fixing() as p:
+            def edits(loop, p=p, ended=ended):
+                if ended == "done":
+                    (p.repos[APP] / "a.txt").write_text("the other half\n")
+
+            assert p.delivers(wrap_ups=[(t.TIMED_OUT if ended is None else t.reports(
+                p.made, {"outcome": ended, "summary": "no database"}),
+                t.doing(page(p), edits))]) == {"B1": "carded"}
+            assert said in p.card("B1"), p.card("B1")
+            assert names(p, "B1", p.made[0][1], "specs")
+
+
+def test_another_slices_commit_for_its_own_entry_settles_none_of_the_passs():
+    """Each slice has a B1. In 3 of 18 slices with a pass such a one was taken
+    for the fix, each time what another close-out wrote in its slice's folder."""
+    for ended in (t.TIMED_OUT, t.reports([])):
+        for path in ("pages.md", "slices/081_x.json"):
+            with fixing() as p:
+                sha = []
+                assert p.delivers(wrap_ups=[(ended, lambda loop, p=p, path=path,
+                    sha=sha: sha.append(theirs(p.w.specs, "B1", path)()))]) == {
+                        "B1": "carded"}
+                # the session that ended well says that it is not its own
+                assert names(p, "B1", sha[0], "specs") is (
+                    ended is t.TIMED_OUT and path == "pages.md")
+
+
+def test_a_slices_record_in_the_spec_repo_is_no_fix_though_it_is_reported():
+    """The session lists the store's commit too, which can name an entry."""
+    with fixing() as p:
+        assert p.delivers(wrap_ups=[(t.reports(p.made), page(
+            p, path=f"{p.slice_dir.relative_to(p.w.specs)}/notes.md"))]) == {
+                "B1": "carded"}
+        assert p.fx["spec_commits"] == [] and p.fx["unsure"] == {}
+
+
+def test_another_slices_commit_in_a_shared_repo_of_code_is_not_pushed():
+    with fixing(fixes=(("B1", APP),)) as p:
+        shares(p)
+        assert p.delivers(also=[theirs(p.repos[SIB], "B1")]) == {"B1": "landed"}
+        assert p.out(SIB) == [] and p.pushes == [(APP, True, "delivered")]
+
+
+def test_a_fix_that_was_taken_out_of_a_shared_repo_is_no_commit_of_theirs():
+    """Over a stop, with one for their own entry of that id in its place: beside
+    it, on the same lines, and with all that the fix changed."""
+    for path, text in (("theirs.txt", "half done\n"), ("chart.yaml", "half\n"),
+                       ("chart.yaml", "new\nhalf done\n"),
+                       ("chart.yaml", "new\n")):
+        with fixing(CHECKED, fixes=TWO, commands={SCAN: [1]}) as p:
+            p.stops(4, "delivery_hold", wrap_ups=shares(p))
+            sh(p.repos[SIB], "reset", "-q", "--hard", p.start[SIB])
+            theirs(p.repos[SIB], "B1", path, text)()
+            assert p.delivers() == {"B1": "carded", "B2": "landed"}, (path, text)
+            assert p.out(SIB) == [] and "taken out by hand" in p.card("B1")
+            assert not p.entry("B1").get("strike")
+
+
+def test_a_fix_that_another_slices_commit_took_back_in_a_shared_repo_is_carded():
+    """For their own entry of that id: it is no other way to make this fix."""
+    with fixing(CHECKED, fixes=TWO, commands={SCAN: [1]}) as p:
+        p.stops(4, "delivery_hold", wrap_ups=shares(p))
+        theirs(p.repos[SIB], "B1", "chart.yaml", "chart\n")()
+        assert p.run() == 0
+        assert p.fx["entries"]["B1"]["state"] == "carded"
+        assert "was taken back by" in p.card("B1")
+
+
+def test_a_verdict_that_does_not_say_what_it_made_takes_no_commit_there():
+    """With no list, and with one that has a line which names no commit. By a
+    subject nothing is pushed, and nothing is struck."""
+    for told in ({}, {"commits": "one in Sibling"}, {"commits": ["HEAD"]},
+                 {"commits": [{"repo": "/nowhere", "sha": "abcdef0"}]}):
+        with fixing(fixes=TWO) as p:
+            [(_, session)] = shares(p)
+            assert p.delivers(wrap_ups=[(
+                lambda told=told: {**t.FIXES_DONE, **told}, session)]) == {
+                    "B1": "carded", "B2": "landed"}
+            assert p.out(SIB) == [] and names(p, "B1", p.made[0][1], SIB)
+            assert "does not say which commits it made" in p.card("B1")
+
+
+def test_half_a_fix_that_no_verdict_reports_is_on_the_card_of_the_other_half():
+    with fixing() as p:
+        assert p.run(wrap_ups=[(t.FIXES_DONE, t.doing(
+            t.fix_in(p.repos[APP], "B1"), page(p)))]) == 0
+        assert p.fx["entries"]["B1"]["state"] == "carded"
+        assert p.out(APP) == [fix("B1")]
+        assert (f"what is known of it is on origin, `{p.head(APP)[:12]}` in {APP}"
+                in p.card("B1"))
+        assert names(p, "B1", p.made[0][1], "specs")
+
+
+def test_a_reported_commit_is_known_under_the_sha_that_a_rewrite_gave_it():
+    """Another session rebases the shared tree's base onto its origin before
+    this one hands back."""
+    with fixing() as p:
+        def rewritten(loop):
+            sh(p.w.specs, "commit", "-q", "--amend", "-m", fix("B1"),
+               "-m", "Rebased.")
+        assert p.delivers(wrap_ups=[(t.reports(p.made), t.doing(
+            page(p), rewritten))]) == {"B1": "landed"}
+        now = sh(p.w.specs, "log", "-1", "--format=%H", "--", "design.md")
+        assert p.fx["entries"]["B1"]["commit"] == now != p.made[0][1]
+
+
+def test_a_fix_in_the_spec_repo_lands_though_another_entrys_code_is_red():
+    """PilotApp's slice 069. The session ended well, and the red is not this
+    entry's."""
+    with fixing(fixes=(("B1", APP), ("B2", APP)), delivery_gates=[False] * 2,
+                script=[fixer("issues", "in_slice")]) as p:
+        assert p.delivers(wrap_ups=[(t.reports(p.made), t.doing(
+            page(p), t.fix_in(p.repos[APP], "B2")))]) == {
+                "B1": "landed", "B2": "carded"}
+        assert p.fx["entries"]["B1"]["commit"] == p.made[0][1]
+
+
+def test_a_fix_in_the_spec_repo_that_was_taken_back_over_a_stop_is_carded():
+    """By a revert, and by a rewrite that drops it."""
+    for dropped in (False, True):
+        with fixing(CHECKED, fixes=(("B1", APP), ("B2", APP)),
+                    commands={SCAN: [1]}) as p:
+            p.stops(4, "delivery_hold", wrap_ups=[(t.reports(p.made), t.doing(
+                page(p), t.fix_in(p.repos[APP], "B2")))])
+            sha = p.made[0][1]
+            sh(p.w.specs, *(("rebase", "-q", "--autostash", "--onto", f"{sha}~1",
+                             sha) if dropped else ("revert", "--no-edit", sha)))
+            assert p.delivers() == {"B1": "carded", "B2": "landed"}
+            assert (f"what `{sha[:12]}` changed in specs was taken back since"
+                    in p.card("B1").lower())
+
+
+def test_an_older_plugins_pass_takes_no_commit_by_its_subject_either():
+    """0.10.187 did, and asked its session for no list. Stopped in its landing,
+    the entry comes back as a card that names the commit, and the others are
+    delivered. Stopped before it, the session of the pass that starts over is
+    told of the commit, and says whose it is."""
+    new = ("rounds_before", "gates_before", "branch", "noted", "known", "since",
+           "unsure")
+    with fixing(fixes=(("B1", APP), ("B2", APP), ("B3", APP))) as p:
+        with patched(fixes_delivery, _look=raises(KeyboardInterrupt())):
+            p.ends_at(130, wrap_ups=[(t.reports(p.made), t.doing(
+                t.fix_in(p.repos[APP], "B2"), page(p)))])
+        state = p.state
+        record = theirs(p.w.specs, "B3", "slices/081_x.json")()
+        state["fixes"]["stage"] = "landing"
+        state["fixes"]["entries"]["B1"].update(state="pending")
+        state["fixes"]["spec_commits"].append([record, "B3: theirs"])
+        for key in new:
+            state["fixes"].pop(key, None)
+        (p.slice_dir / "state.json").write_text(json.dumps(state))
+        assert p.delivers() == {"B1": "carded", "B2": "landed", "B3": "carded"}
+        assert names(p, "B1", p.made[0][1], "specs")
+        assert record[:12] not in p.card("B3")
+    with fixing() as p:
+        assert p.run(wrap_ups=[(t.FIXES_DONE, t.doing(
+            page(p), raises(KeyboardInterrupt())))]) == 130
+        state = p.state
+        for key in new:
+            state["fixes"].pop(key, None)
+        (p.slice_dir / "state.json").write_text(json.dumps(state))
+        assert p.delivers(wrap_ups=[(t.reports(p.made),)]) == {"B1": "landed"}
+        assert f"`{p.made[0][1][:12]}` in {p.w.specs}: {fix('B1')}" \
+            in p.r.wrap_up_sessions[0]["prompt"]
 
 
 def test_another_runs_checkout_is_not_moved():
@@ -2234,21 +2508,15 @@ def test_a_half_in_the_spec_repo_is_on_the_card_of_the_other_half():
     for red in (True, False):
         with fixing(CHECKED, commands={SCAN: [1]},
                     script=[fixer("issues", "in_slice")] * red) as p:
-            page = []
-
-            def writes(loop, p=p, page=page, red=red):
-                page.append(t.commit_file(p.w.specs, "design.md", "ready\n",
-                                          fix("B1")))
-                if red:
-                    loop.delivery_gates[:] = [False] * 2
             if red:
-                assert p.run(also=[writes]) == 0
+                assert p.run(also=[page(p), lambda loop: loop.delivery_gates
+                                   .extend([False] * 2)]) == 0
             else:
-                p.stops(4, "delivery_hold", also=[writes])
+                p.stops(4, "delivery_hold", also=[page(p)])
                 assert p.run(answer=("leave-out", "leave it")) == 0
             assert p.fx["entries"]["B1"]["state"] == "carded"
             card = p.card("B1")
-            assert f"`{page[0][:12]}` in {p.w.specs.name}" in card
+            assert f"`{p.made[0][1][:12]}` in {p.w.specs.name}" in card
             assert f"is on the branch `{t.FIXES}` in {APP}" in card
 
 

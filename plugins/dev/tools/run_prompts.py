@@ -48,10 +48,11 @@ When done:
 {pointers}"""
 
 # Carried by every dispatch to the code-writer and the code-reviewer, by the
-# plan loop's, and by the wrap-up's and both test-fixers' (GATE_FIXER_PROMPT,
-# SWEEP_FIXER_PROMPT), whose commits no review reads. The project's
-# change-discipline doc lives at a path only the config knows, and
-# code-writer's "delete, don't tombstone" rule defers to it by name.
+# plan loop's, and by those whose commits a review reads late or never: the
+# wrap-up's, the fixes pass's, Acceptance's and both test-fixers'
+# (GATE_FIXER_PROMPT, SWEEP_FIXER_PROMPT). The project's change-discipline doc
+# lives at a path only the config knows, and code-writer's "delete, don't
+# tombstone" rule defers to it by name.
 PHILOSOPHY_LINE = """
 This project's change-discipline doc is {philosophy} — its rules bind this
 work.
@@ -987,7 +988,7 @@ Deterministic facts from the driver:
 - {close_out_line}
 {starts_line}{met_block}{origin_line}{hold_block}{push_line}{delivered_block}{rulings_block}
 {sweep_block}
-
+{philosophy_line}
 Findings route through a generation bar, stated for this pass:
 
 {generation_bar}
@@ -1426,18 +1427,26 @@ Deterministic facts from the driver:
   hand-back the driver gates what you committed once over the stack,
   pushes it, follows its build and records each fix with its commit as the
   upstream holds it, or leaves it out and asks a card for every entry.
-
+{philosophy_line}
 Write your verdict to {verdict_path}: `fixed`, the entries you committed a
-fix for, and `cards`, those you took back.
+fix for, `cards`, those you took back, and `commits`, every commit you made, in
+any repo, oldest first, each as {{"repo": "<its path>", "sha": "<its full sha>"}}.
+In a tree that other sessions share nothing else tells your commits from
+theirs: one that is not on the list is no fix there, and its entry comes back
+as a card.
 """
 
-# FIXES_PROMPT's `{made_block}`: what a session of the pass that a stop ended
-# had committed in a repo other sessions share, where nothing takes it back.
+# FIXES_PROMPT's `{made_block}`: what may be of a session of the pass that a
+# stop ended, in a repo other sessions share, where nothing takes it back. Its
+# subject is all the driver goes by, so whose it is is for the session to say.
 # `{rows}` is a commit each.
 FIXES_MADE_BLOCK = """\
-- A session of this pass that a stop ended had committed these already, in a
-  tree other sessions share, so they stand. Read each: where its fix is whole,
-  its entry is done, and you list it as `fixed`; what it lacks you add.
+- These came into a tree that other sessions share since this pass first began,
+  and each names an entry of yours. A session of this pass that a stop ended may
+  have made it, or a session of another slice, whose entries have the same ids.
+  Read each. Where it is the ruled change, it stands: add what it lacks, and
+  list it in `commits` beside your own and its entry in `fixed`. Leave any other
+  as it is, and off the list.
 {rows}
 """
 

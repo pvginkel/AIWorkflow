@@ -153,9 +153,10 @@ branches of its own (`phase/<NNN>-fixes`), the driver delivers them as it
 delivers a slice (fixes_delivery.py: the gate, the project's checks, the push,
 the build and the rollout), and records each — `rule` with the commit as the
 upstream holds it, or a card request where it did not go out — and it lands a
-left-out wrap-up's branches where its event was ruled so. First it sets up
-each repo it works in as a run's start does, cloning again a scratch clone
-the run's end removed. It takes run.lock and records its exit as `run` does,
+left-out wrap-up's branches where its event was ruled so. First it clones
+again a scratch clone that the run's end removed, and each repo it works in is
+set up on what is checked out there before its session or its gate works in it.
+It takes run.lock and records its exit as `run` does,
 so `wait`, `status` and `stop` work on it; its record is state.json's
 `fixes`. It exits 0 whatever became of the fixes, 130 interrupted, 7 halted,
 2 or 3 refused at the start, and 3 or 4 where it stopped, bailout.json the
@@ -921,10 +922,11 @@ class WrapUpLeftOut(Exception):
 
 
 class FixesSetupFailed(Exception):
-    """The fixes pass could not set up a repo it works in
-    (`RunLoop._fixes_setup`): a stop, never a soft failure — `_fixes_pass`
-    lets it through, and `_fixes` bails `fixes_setup` with nothing carded
-    and every `fix now` mark left on. `details` holds a line per repo."""
+    """A repo the fixes pass works in is gone (`RunLoop._fixes_repos_there`)
+    or cannot be set up (`_fixes_setup`): a stop, never a soft failure —
+    `_fixes_pass` lets it through, and `_fixes` bails `fixes_setup` with
+    nothing carded and every `fix now` mark left on. `details` holds a line per
+    repo."""
 
     def __init__(self, details: str):
         super().__init__(details)
@@ -6554,6 +6556,10 @@ class RunLoop:
         # not try the same two again; this run's alone, as a resume may
         # follow what the operator put right.
         self._origin_refused: dict[str, tuple[str, str]] = {}
+        # repo → the tree this driver last ran `kc project setup` on there
+        # (`_setup_repos`). Never state: over a stop another run, or a person,
+        # may have set the same checkout up on another tree.
+        self._set_up: dict[Path, str | None] = {}
         # The repos the fixes pass delivers, {root: its record in `fixes`},
         # while it does (fixes_delivery.py): what the run touched is then these
         # alone. And the operator's answer its command carries, if any.
@@ -8023,13 +8029,20 @@ class RunLoop:
 
     def _setup_repos(self, roots: Iterable[Path]) -> None:
         """`kc project setup` in each of `roots` with a kc manifest, once
-        (`_setup_targets`)."""
+        (`_setup_targets`), and once a tree: a repo this driver last set up on
+        the tree that is checked out there now is passed over, whatever that
+        setup came to. So whoever is about to have a session or a gate work in
+        a repo can ask, with no word on what moved there."""
         seen: set[Path] = set()
         argv = ["kc", "project", "setup"]
         for root in [Path(r).resolve() for r in roots]:
             if root in seen or not (root / MANIFEST_REL).is_file():
                 continue
             seen.add(root)
+            tree = self._tree_now(root)
+            if tree is not None and self._set_up.get(root) == tree:
+                continue
+            self._set_up[root] = tree
             log_path = self.slice_dir / "setup" / f"{root.name}.log"
             goes_on = "the run goes on; the gate decides"
             t0 = time.monotonic()
@@ -16537,6 +16550,7 @@ class RunLoop:
                 self.state["gate_sweep"], SWEEP_STANCE_TEST_GREEN if pushes
                 else SWEEP_STANCE_REVIEW_GREEN),
             generation_bar=self._generation_bar(pushes),
+            philosophy_line=self._philosophy_line(),
             verdict_path=verdict_path)
 
     @staticmethod
@@ -20080,9 +20094,9 @@ class RunLoop:
     # it), and recorded by the driver — and a left-out wrap-up's branches,
     # where its event was ruled so, are picked onto those branches and go out
     # with them. Its record is state.json's `fixes`. What does not go out is
-    # carded, for the continuation to file. It stops for a repo it cannot set
-    # up (`fixes_setup`), before anything is dispatched or carded, every `fix
-    # now` mark left on, and in its delivery where only the operator can rule
+    # carded, for the continuation to file. It stops for a repo that is gone or
+    # that it cannot set up (`fixes_setup`), nothing carded and every `fix now`
+    # mark left on, and in its delivery where only the operator can rule
     # or something outside the code is in the way.
 
     def _fixes_branch(self) -> str:
@@ -20114,7 +20128,7 @@ class RunLoop:
         work on it as on a run. Exit 0 whatever became of the fixes — what
         did is in `fixes` and in `wait`'s end lines; 130 an interrupt, 7
         Pilot's halt, 2 or 3 a refusal at the start; 3 a repo it works in
-        that it cannot set up (`_fixes_setup`), nothing carded and every `fix
+        that is gone (`_fixes_repos_there`), nothing carded and every `fix
         now` mark left on, or an error in its delivery; 4 a question of its
         delivery's, with its document. After a 3 or a 4, whose bailout.json
         names the reason, the same command takes the pass up, `fixes_answer`
@@ -20346,9 +20360,10 @@ class RunLoop:
             fx["stage"] = ("record" if stage == "record"
                            else fixes_delivery.STAGE)
             self.log(f"[fixes] the pass is taken up at its {fx['stage']}")
+            fixes_delivery.of_an_older_plugin(self, fx)
             self._fixes_step_start()
             if fx["stage"] == fixes_delivery.STAGE:
-                self._fixes_setup()
+                self._fixes_repos_there()
         else:
             # what a stop before the delivery left is told by the session's own
             # record (`_fixes_clean_slate`)
@@ -20423,8 +20438,11 @@ class RunLoop:
                 "state": "pending", "landing": bool(entry.get("left_out")),
                 "commit": None, "repo": None, "reason": None, "card": None}
                 for entry, _ in items},
-            "repos": {}, "spec_commits": [], "picked": {},
-            "since": dict(before.get("since") or {}),
+            "repos": {}, "spec_commits": [], "unsure": {}, "picked": {},
+            # an older plugin's has the spec repo's alone, as its `store`
+            "since": dict(before.get("since") or (
+                {str(self.spec_root): before["store"]}
+                if before.get("store") else {})),
             "known": before.get("known") or [entry["id"] for entry in had],
             "noted": before.get("noted") or {
                 entry["id"]: len(entry.get("notes") or ()) for entry in had}}
@@ -20450,16 +20468,15 @@ class RunLoop:
         self._progress(begin)
 
     def _fixes_run(self, fx: dict, ctx: dict) -> None:
-        """The pass up to its delivery: its repos set up, the store
-        committed, the branches cut, a left-out wrap-up's commits picked,
-        the dispatch, the trees settled, the session's card requests read and
-        each entry's commits found. A soft failure raises; a repo the pass
-        cannot set up raises FixesSetupFailed, a stop, before anything else is
-        done."""
+        """The pass up to its delivery: its repos looked for, the store
+        committed, the branches cut, a left-out wrap-up's commits picked, the
+        repos set up, the dispatch, the trees settled, the session's card
+        requests read and each entry's commits found. A soft failure raises; a
+        repo that is gone raises FixesSetupFailed, a stop, before anything else
+        is done."""
         label, branch = "[fixes]", self._fixes_branch()
-        # 1. Each repo the pass works in, on disk and set up as a run's start
-        # sets it up, so a gate fails on the fix and not on install state.
-        self._fixes_setup()
+        # 1. Each repo the pass works in, on disk.
+        self._fixes_repos_there()
         # 2. The store as the pass found it, committed: what a clean slate
         # takes it back to, and what the session's writes are read against.
         fx["store"] = self._commit_report(
@@ -20473,10 +20490,8 @@ class RunLoop:
             # where an earlier attempt of the pass found it, if one did
             fx["since"].setdefault(str(root), self.git("rev-parse", base,
                                                        root=root))
-        made = {str(root): self._fixes_shared_commits(fx, root, base)
-                for root, base in ((self.spec_root,
-                                    self._base_branch(self.spec_root)),
-                                   *shared)}
+        made = {str(root): fixes_delivery.naming(self, fx, root)
+                for root in (self.spec_root, *(root for root, _ in shared))}
         self._save_state()
         before = _read_json(store_path(self.slice_dir)) or {}
         # 3. The branches, cut from each repo's current base, in the repos
@@ -20525,10 +20540,12 @@ class RunLoop:
         for eid, ent in fx["entries"].items():
             if ent["landing"]:
                 self._fixes_pick(fx, eid, branch)
-        # 5. The dispatch, over every other entry.
+        # 5. The dispatch, over every other entry, with the repos set up on
+        # what is checked out for it by now.
         ids = [eid for eid, ent in fx["entries"].items() if not ent["landing"]]
         reasons: list[str | None] = []
         if ids:
+            self._fixes_setup()
             fx["stage"] = "dispatch"
             self._save_state()
             verdict_path = self.slice_dir / "fixes_result.json"
@@ -20553,15 +20570,17 @@ class RunLoop:
         found = [r for r in reasons if r]
         if found:
             raise FixesLeftOut("; ".join(found))
-        # 7. What each branch carries, what a shared repo got, and an entry
-        # with nothing on any.
-        self._fixes_read_commits(fx, branch)
+        # 7. What each branch carries, what of a shared repo the session
+        # reports, and an entry with nothing in either.
+        self._fixes_read_commits(fx, branch, _read_json(verdict_path)
+                                 if ids else {"commits": []})
         for eid in ids:
             ent = fx["entries"][eid]
             if ent["state"] == "pending" and not self._fixes_entry_commits(fx, eid):
-                ent.update(state="carded", card="driver",
-                           reason="the wrap-up left it with no fix and no "
-                                  "card request")
+                beside = fixes_delivery.unsure(fx, eid)
+                ent.update(state="carded", card="driver", reason=(
+                    f"{fixes_delivery.UNSAID}. {beside}" if beside else
+                    "the wrap-up left it with no fix and no card request"))
         self._save_state()
         # 8. The rest is the pass's delivery (fixes_delivery.py).
         fx["stage"] = fixes_delivery.STAGE
@@ -20576,21 +20595,34 @@ class RunLoop:
         put_aside.report(self)
 
     def _fixes_setup(self) -> None:
-        """Each repo the pass works in, on disk and set up, before anything
-        else of the pass: the primary, every code repo of the run's `bases`
-        and every repo a merged phase landed in, each once. The pass runs
-        after the run's end, which removes a scratch clone once nothing in
-        it is the run's alone (`_remove_scratch_clones`): a clone the plan
-        names — a phase's `github:` Target, done or not, or a `## Push
-        holds` entry — that is gone is cloned again, unowned, and put on
-        the base the run recorded there. Then `kc project setup` in each, as
-        at a run's start (`_setup_targets`), whose red stays a warning.
+        """`kc project setup` in each repo the pass works in, as at a run's
+        start (`_setup_targets`), whose red stays a warning: called before a
+        session or a gate of the pass works in them, once what it is to work on
+        is checked out. A setup made earlier is on another tree, and a gate
+        then goes red on the install and leaves good fixes out. One that raises
+        is FixesSetupFailed."""
+        try:
+            self._setup_targets()
+        except Exception as e:
+            raise FixesSetupFailed(f"`kc project setup` could not be run: "
+                                   f"{_one_line(e)} — fix it, then run the "
+                                   "pass again") from e
+
+    def _fixes_repos_there(self) -> None:
+        """Each repo the pass works in, on disk, before anything else of the
+        pass: the primary, every code repo of the run's `bases` and every repo
+        a merged phase landed in, each once. The pass runs after the run's end,
+        which removes a scratch clone once nothing in it is the run's alone
+        (`_remove_scratch_clones`): a clone the plan names — a phase's
+        `github:` Target, done or not, or a `## Push holds` entry — that is
+        gone is cloned again, unowned, and put on the base the run recorded
+        there.
 
         The roots come from the run's record, never through
         `_resolve_target`: a gone clone the run recorded resolves owned, and
         `ensure_clone` refuses it. A repo that is gone and is no scratch
-        clone of the plan's, a clone or a checkout that fails, or a setup
-        that raises is FixesSetupFailed, a line per repo."""
+        clone of the plan's, or a clone or a checkout that fails, is
+        FixesSetupFailed, a line per repo."""
         bases = self.state.get("bases") or {}
         roots: list[Path] = []
         seen: set[Path] = set()
@@ -20639,12 +20671,6 @@ class RunLoop:
                      + " — the run's end removed it")
         if failed:
             raise FixesSetupFailed("\n".join(failed))
-        try:
-            self._setup_targets()
-        except Exception as e:
-            raise FixesSetupFailed(f"`kc project setup` could not be run: "
-                                   f"{_one_line(e)} — fix it, then run the "
-                                   "pass again") from e
 
     def _plan_clones(self) -> dict[Path, str]:
         """{the clone's path, resolved: its target} for every `github:`
@@ -20770,8 +20796,9 @@ class RunLoop:
                       shared: list[tuple[Path, str]],
                       made: dict[str, list[list[str]]], branch: str,
                       verdict_path: Path) -> str:
-        """FIXES_PROMPT. `made` is what an attempt a stop ended had committed
-        in the `shared` repos and the spec repo, by the root."""
+        """FIXES_PROMPT. `made` is, by the root, what in the `shared` repos and
+        the spec repo may be of an attempt that a stop ended
+        (`fixes_delivery.naming`): the session says which is."""
         rows = [f"  - {root} — branch {branch} — check: "
                 f"{self._wrap_up_gate_text(root)}" for root, _ in repos]
         rows += [FIXES_SHARED_ROW.format(root=root, base=base,
@@ -20795,6 +20822,7 @@ class RunLoop:
                         if stands else ""),
             hold_block=self._hold_block(WRAP_UP_HOLD_BLOCK),
             plan_path=self.plan_path, slice_dir=self.slice_dir,
+            philosophy_line=self._philosophy_line(),
             verdict_path=verdict_path)
 
     def _fixes_cards_asked(self, fx: dict, before: dict,
@@ -20823,11 +20851,12 @@ class RunLoop:
                              + (f": {said}" if said.strip() else ""), 240))
         self._save_state()
 
-    def _fixes_read_commits(self, fx: dict, branch: str) -> None:
+    def _fixes_read_commits(self, fx: dict, branch: str,
+                            verdict: dict | None = None) -> None:
         """What each fixes branch carries over its cut, `[sha, subject]` in
-        order, what the pass committed in a shared repo, a record of its own
-        in `repos`, and the spec repo's commits of the pass
-        (`spec_commits`)."""
+        order, and what the pass made in the repos that other sessions share,
+        by the `verdict` of a session that ended well
+        (`fixes_delivery.read_shared`)."""
         for key, info in fx["repos"].items():
             root = Path(key)
             if info.get("shared"):
@@ -20840,53 +20869,7 @@ class RunLoop:
                            f"{info['cut']}..{branch}", root=root)
             info["commits"] = [line.split("\x1f", 1) for line in out.splitlines()
                                if "\x1f" in line]
-        for key, since in fx["since"].items():
-            root = Path(key)
-            base = self._base_branch(root)
-            commits = self._fixes_shared_commits(fx, root, base)
-            if self._is_spec_root(root):
-                fx["spec_commits"] = commits
-            elif commits:
-                fx["repos"][key] = {
-                    "branch": None, "base": base, "shared": True, "cut": since,
-                    "commits": commits, "landed": None, "pushed": False}
-        self._save_state()
-
-    def _fixes_shared_commits(self, fx: dict, root: Path,
-                              base: str) -> list[list[str]]:
-        """The pass's fixes in a repo other sessions share, the spec repo
-        among them, which the wrap-up commits on the branch checked out there,
-        as every agent does: the commits on its base since the pass first
-        began (`since`) whose subject names an entry of the pass, a session's
-        that a stop ended included; and in the spec repo those that touch more
-        than this slice's folder — the store's own commits are not fixes. A
-        commit of another session's that names the id the same way is taken
-        too."""
-        start = fx["since"].get(str(root))
-        if not start:
-            return []
-        spec = self._is_spec_root(root)
-        try:
-            out = self.git("log", "--reverse", "--format=%H%x1f%s",
-                           f"{start}..{base}", root=root)
-            mine = (str(self.slice_dir.relative_to(self.spec_root)) + "/"
-                    if spec else None)
-        except (Bailout, ValueError) as e:
-            self.log(f"[fixes] {Path(root).name}'s commits not read ({e})")
-            return []
-        found: list[list[str]] = []
-        for line in out.splitlines():
-            sha, _, subject = line.partition("\x1f")
-            if not any(fixes_delivery.names_entry(subject, eid)
-                       for eid in fx["entries"]):
-                continue
-            files = [f for f in self.git("show", "--name-only", "--format=",
-                                         sha, root=root).splitlines()
-                     if f.strip()] if spec else []
-            if files and all(f.startswith(mine) for f in files):
-                continue
-            found.append([sha, subject])
-        return found
+        fixes_delivery.read_shared(self, fx, verdict)
 
     def _fixes_entry_commits(self, fx: dict,
                              eid: str) -> list[tuple[str, str]]:
@@ -21017,14 +21000,20 @@ class RunLoop:
     def _fixes_record_fix(self, fx: dict, eid: str, ent: dict) -> None:
         """An entry whose every commit is on origin, or on the base of a
         project that does not push, ruled carried out; any other carded, with
-        what became of each (`fixes_delivery.fate`)."""
-        at = fixes_delivery.fate(fx, eid)
+        what became of each (`fixes_delivery.fate`), and one that a commit
+        names of which nobody can say whose it is (`fixes_delivery.unsure`)."""
+        at, beside = fixes_delivery.fate(fx, eid), fixes_delivery.unsure(fx, eid)
         spec = [(str(self.spec_root), sha)
                 for sha, subject in fx.get("spec_commits") or []
                 if fixes_delivery.names_entry(subject, eid)]
-        if at.left or at.gone or at.undone:
+        back = [(key, sha) for key, sha in spec if slice_commits.stands(
+            self, self.spec_root, sha, self._base_branch(self.spec_root))
+            is False]
+        if at.left or at.gone or at.undone or back or beside:
             ent.update(state="carded", card="driver",
-                       reason=fixes_delivery.why_carded(self, fx, at, spec))
+                       reason=fixes_delivery.why_carded(
+                           self, fx, at, [row for row in spec if row not in back],
+                           back, beside))
             return
         mine = at.landed + at.there + spec
         if not mine:

@@ -305,9 +305,9 @@ def before(loop, root: Path) -> list[str]:
 def by_hand(loop, root: Path) -> list[str]:
     """The checks before a push of `root` that somebody makes by hand (by_hand.py):
     those of `before`. In a repo that is none of the run's, whose base the run
-    has nowhere, those of what other slices left there count whether or not it
-    still waits, and none where that does not read, since the run pushes nothing
-    there that it would have to be held for."""
+    has nowhere, those of what other slices left there by their own last word,
+    and none where that does not read, since the run pushes nothing there that
+    it would have to be held for."""
     if str(root) in loop.state["bases"]:
         return before(loop, root)
     try:
@@ -315,7 +315,7 @@ def by_hand(loop, root: Path) -> list[str]:
     except Bailout:
         left = {}
     return list(dict.fromkeys([
-        *(cmd for name, row in left.items() if name != _run_name(loop)
+        *(cmd for name, row in left.items() if row["commits"] and name != run_name(loop)
           for cmd in row["checks"]), *_of_the_slice(loop, root)]))
 
 
