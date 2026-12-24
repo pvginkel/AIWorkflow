@@ -340,8 +340,10 @@ compare after the push. It:
 - **says where a hit is and never what it is**: a document and an agent's dispatch have its output;
 - **clears a hit that is nothing by the operator's answer**, since the driver passes over no check that
   failed. The stop's document offers `Accept it`, and stands answered in the slice folder's `asks/`, three
-  folders up from `DEV_DELIVERY_DIR`. A check that can be wrong reads it there, and takes nothing the
-  slice commits as an answer;
+  folders up from `DEV_DELIVERY_DIR`. A check that can be wrong reads it there, in the lines Pilot wrote
+  into the `decision` block: `answer: Accept it`, and `by:`, who gave it. **`by: agent`, or no `by`, is
+  Pilot's own answer and clears nothing.** The block's `options` name `Accept it` too, answered or not.
+  Nor does the check take anything the slice commits as an answer;
 - **prints each hit that an answer lets out** on a line of its own that begins `ACCEPTED`, with where it is
   and which answer it went by. The driver enters those lines in the close-out report, by which the
   operator sees an answer that is not theirs.
