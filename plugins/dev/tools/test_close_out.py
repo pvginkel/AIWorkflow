@@ -5655,7 +5655,8 @@ def test_fix_now_word_is_refused_on_anything_but_a_persons_answer_in_an_asks_blo
         doc = "asks/1-record-corrections.md"
         refusals = (
             (f"{doc}#D2", "asks/1-record-corrections.md#D2 is answered with by: agent, "
-                          "which is Pilot's answer: --word takes the operator's own"),
+                          "which is Pilot's answer, and the entry asks for the operator's "
+                          "word"),
             (f"{doc}#D3", "#D3 is answered with no `by`, which is Pilot's answer"),
             (f"{doc}#D4", "#D4 holds no answer"),
             (f"{doc}#D9", "the document holds no block D9 (it holds D1, D2, D3, D4)"),
@@ -5751,11 +5752,44 @@ def test_fix_now_word_rules_an_entry_answered_in_a_later_document():
         assert close_out.entry_fate(b8) == "carded"
 
 
-def test_fix_now_word_rules_no_entry_on_an_answer_that_is_not_the_operators_to_a_fix():
+def test_pilots_answer_in_a_later_document_rules_a_fix_as_it_does_in_the_first():
+    """A ruling delegated to it, on an entry of the fixes pass's own: it was
+    refused, and nothing else could mark it (blocking 7 of the review of W6's
+    fixes). Everything it produces is said to be Pilot's. A request for the
+    operator's word is made on theirs alone still."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir = _fix_slice(tmp)
-        _word_document(slice_dir, D1=["answer: Agree", "by: pvginkel"],
-                       D2=["answer: Agree", "by: agent"], D3=["answer: Agree"])
+        _word_document(slice_dir, D1=["answer: Agree", "by: agent",
+                                      "at: 2026-11-21T10:00:00Z"],
+                       D2=["answer: Agree"])
+        doc = "asks/1-record-corrections.md"
+        for eid, block in (("B1", "D1"), ("B8", "D2")):
+            if eid == "B8":
+                run_cli("append", slice_dir, *with_flags(EASY, proposal="fix now: it"))
+            code, out, err = run_cli("fix-now", slice_dir, eid, "--by", "run-slice",
+                                     "--word", f"{doc}#{block}")
+            assert code == 0, err
+            assert f"on Pilot's answer to {doc}#{block}: Agree, by agent" in out
+            assert eid in [e["id"] for e, _ in close_out.fixes_worklist(slice_dir)]
+            assert "chosen by Pilot; the operator did not decide this" in \
+                close_out.show_view(slice_dir, [eid])
+            close_out.fixes_landed(slice_dir, eid, "fixed in the fixes pass")
+            assert entry_of(slice_dir, eid)["strike"]["by"] == close_out.PILOT_RULED_BY
+        # one the pass's session brought for the operator's word, unruled yet
+        run_cli("append", slice_dir, *EASY)                                      # B9
+        restated(slice_dir, "B9")
+        close_out.propose_entry(slice_dir, "B9", WU, WORD, mark="word")
+        before = _files(slice_dir)
+        code, _, err = run_cli("fix-now", slice_dir, "B9", "--by", "run-slice",
+                               "--word", f"{doc}#D1")
+        assert code == 2 and "the entry asks for the operator's word" in err, err
+        assert _files(slice_dir) == before
+
+
+def test_fix_now_word_rules_no_entry_on_an_answer_that_is_none_to_a_fix():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = _fix_slice(tmp)
+        _word_document(slice_dir, D1=["answer: Agree", "by: pvginkel"])
         asks = close_out.asks
         later = asks.create(slice_dir, "closed", "Closed in the document", summary="Two")
         with asks.editing(later) as data:
@@ -5772,8 +5806,6 @@ def test_fix_now_word_rules_no_entry_on_an_answer_that_is_not_the_operators_to_a
         close_out.strike_entry(slice_dir, "B8", "fixed by hand", by="op")
         doc = "asks/1-record-corrections.md"
         for eid, ref, needle in (
-                ("B1", f"{doc}#D2", "#D2 is answered with by: agent, which is Pilot's answer"),
-                ("B1", f"{doc}#D3", "#D3 is answered with no `by`, which is Pilot's answer"),
                 ("B1", f"{doc}#D4", "#D4 holds no answer"),
                 ("B1", "asks/2-closed.md#D1", "asks/2-closed.md#D1 is deferred to P-12 by "
                                               "pvginkel, which rules no fix"),
@@ -6007,6 +6039,23 @@ def test_a_store_from_before_the_creation_time_loads_renders_and_stays_without_o
         close_out.amend_entry(slice_dir, "A1", amended_by="w", note="n",
                               headline="controller: amended")
         assert not any("created_at" in e for e in store(slice_dir)["entries"])
+
+
+def test_an_entry_the_wrap_up_appended_is_live_where_its_fix_was_taken_out():
+    """It had struck its own entry by a commit that did not land with the
+    others: back with that strike, the defect counts as fixed."""
+    gone = "a" * 40
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = make_slice(tmp)
+        close_out.init_report(slice_dir)
+        before = store(slice_dir)
+        run_cli("append", slice_dir, *EASY)                       # B1
+        close_out.strike_entry(slice_dir, "B1", "fixed", by=WU, commit=gone)
+        left = store(slice_dir)
+        (slice_dir / "close-out.json").write_text(json.dumps(before))
+        assert close_out.restore_wrap_up_writes(
+            slice_dir, before, left, {}, "it landed", dropped=[gone]) == ["B1"]
+        assert not entry_of(slice_dir, "B1")["strike"]
 
 
 if __name__ == "__main__":

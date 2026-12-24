@@ -5,11 +5,20 @@
 
 Any session can edit `.aiworkflowrc`, and the driver reads it off the working
 tree, so a slice could take a check off its own pushes. The table before the
-slice is the one on the last commit the primary repo's base shared with origin
-as the driver first asked (`table_at`). Nothing nearer will do: the commit
-before the slice's first phase can hold an earlier slice's edit that never went
-out, or one that a session of this slice made ahead of that phase, and once the
-primary repo is pushed, origin has the slice's own table.
+slice is the one on the last commit that the primary repo's base shares with
+origin and that has nothing of the slice's in it (`table_at`, `_pinned`).
+Nothing nearer will do: the commit before the slice's first phase can hold an
+earlier slice's edit that never went out, or one that a session of this slice
+made ahead of that phase, and once somebody has pushed the primary repo, origin
+has the slice's own table. It is asked for as each step lands something, so the
+first time is before any push can take the slice's edit there.
+
+**What waits unpushed in a repo carries the checks it is to be read by**
+(`keep`). A slice can stop with commits on a base, held by a check among them,
+and the next slice's push there takes them along, by a table that need not have
+that check any more. So the checks of a slice's push stand beside the commits,
+in the repo's git folder, from the step that landed them until origin has them,
+and whoever pushes that repo runs them too.
 
 A slice may still retire a check on purpose, with the script it runs. That
 check then cannot run, so the stop on it offers `Retire it`, which the driver
@@ -25,12 +34,16 @@ pass has a `table_at` of its own in `fixes`. Everything here takes the
 alone (loop_errors.py says why). Stdlib only.
 """
 
+import json
+import os
 from dataclasses import replace
 from pathlib import Path
 
 import asks
 import project_config
+import slice_commits
 from close_out import PILOT, ReportError, _answered_by, _join, _read_store
+from loop_errors import Bailout
 from project_config import CONFIG_NAME, Checks, ConfigError
 
 # The answer that has a slice go out without a check. No check reads it, so it
@@ -45,6 +58,9 @@ READ_HERE = (" The driver reads a `Retire it` in the document itself, and takes 
 # is gone says nothing of what it would have found.
 LABELS = {"trigger": "fault", "impact": "severe", "signal": "silent"}
 OTHERS = "a repo that the file has no entry for"
+# In a repo's git folder: per run with commits that wait there, those commits and
+# the checks before their push.
+WAITING = "aiworkflow-checks.json"
 
 
 # -- the table, now and before the slice ----------------------------------------
@@ -152,21 +168,34 @@ def _named(loop, sha: str | None) -> Checks:
 
 def _pinned(loop) -> str | None:
     """The commit whose table is the one before the slice, or before the fixes
-    pass's own commits: pinned as the driver first asks, and kept, since the
-    slice's own push moves what the base shares with origin."""
+    pass's own commits: the last one that the base shares with origin, as the
+    driver first asks. It follows what comes in of origin, whoever brought it, so
+    that a check that somebody else's slice retired is retired here too, and one
+    that they added holds here though a conflict in the file was settled without
+    it. Not past a commit of the slice's own, whose table that may be."""
     held, home, base = _own(loop), loop.repo_root, _base(loop)
     at = held.get("table_at")
-    if "table_at" in held and (at is None or loop.git_ok(
-            "cat-file", "-e", f"{at}^{{commit}}", root=home)):
-        return at
-    held["table_at"] = now = loop.git(
+    if "table_at" in held and at is None:
+        return None
+    now = loop.git(
         "merge-base", f"refs/remotes/origin/{base}",
         f"refs/heads/{loop._line(home, base)}", root=home, check=False) or None
+    lost = at and not loop.git_ok("cat-file", "-e", f"{at}^{{commit}}",
+                                  root=home)
+    if at and not lost:
+        now = _came(loop, home, at, now) if now not in (None, at) else at
+        if now == at:
+            return at
+    elif now and (start := loop._slice_start(home)) and loop.git_ok(
+            "merge-base", "--is-ancestor", start, now, root=home):
+        # a run of an older record, some of whose commits are out by now
+        now = start
+    held["table_at"] = now
     loop._save_state()
-    if at:
+    if lost:
         loop.log(f"[delivery] {at[:12]}, whose table the checks before a push "
                  f"were held against, is not in {home} any more")
-    if at or now is None:
+    if lost or now is None:
         loop.log("[delivery] the checks before a push are held against "
                  + (f"the table at {now[:12]} from here on" if now else
                     f"no table: {base} in {home.name} shares no commit with "
@@ -174,20 +203,25 @@ def _pinned(loop) -> str | None:
     return now
 
 
-def origin_taken(loop, root: Path, was: str, tip: str) -> None:
-    """Origin's `tip` taken into the base of `root`, which stood at `was`. In
-    the primary repo the table before the slice is the one at `tip` from here
-    on, so that a check that somebody else's slice retired is retired here too.
-    Not once origin has a commit of the slice's own, whose table that may be:
-    then what the base shared with origin is past the commit that is pinned."""
-    held = _own(loop)
-    if not held.get("table_at") or not loop._is_primary(root):
-        return
-    fork = loop.git("merge-base", tip, was, root=root, check=False)
-    if fork and loop.git_ok("merge-base", "--is-ancestor", fork,
-                            held["table_at"], root=root):
-        held["table_at"] = tip
-        loop._save_state()
+def _came(loop, home: Path, at: str, now: str) -> str:
+    """The last commit of origin's over `at`, up to `now`, that has nothing of
+    the slice's below it, `at` where there is none. What the driver pushed is the
+    slice's, though no record may name each commit of it."""
+    came = loop.git("rev-list", f"{at}..{now}", root=home, check=False).split()
+    ours = slice_commits.mine(loop, home, came)
+    for rnd in loop.state["delivery"]["rounds"]:
+        for row in rnd["pushes"]:
+            if row["pushed"] and "by" not in row \
+                    and loop._is_primary(Path(row["repo"])):
+                ours |= set(loop.git(
+                    "rev-list", row["commit"],
+                    *([f"^{row['from']}"] if row["from"] else []), root=home,
+                    check=False).split())
+    for sha in came if ours else came[:1]:
+        if not ours or ours.isdisjoint(loop.git(
+                "rev-list", f"{at}..{sha}", root=home).split()):
+            return sha
+    return at
 
 
 def _taken_off(loop, root: Path) -> list[str]:
@@ -214,19 +248,131 @@ def _leaves(loop) -> None:
         loop._save_state()
 
 
-def before(loop, root: Path) -> list[str]:
-    """The checks before a push of `root`, each once: those the table had
-    before the slice, but what an answer retired, then what the file names now,
-    which nothing passes but the check itself."""
+def _names(loop, root: Path) -> list[str]:
+    """The checks that the file names for `root` now: as the tree has it, and as
+    the base's last commit does, which is what later slices go by."""
+    try:
+        held = _parsed(loop, loop.git("rev-parse", "refs/heads/" + loop._line(
+            loop.repo_root, _base(loop)), root=loop.repo_root)).of(root)
+    except ConfigError:
+        held = []
+    return [*_tree(loop).delivery_for(root).before, *held]
+
+
+def _retired(loop, root: Path) -> set[str]:
+    """The checks that a person's answer retired before the pushes of
+    `root`."""
+    return {row["cmd"] for row in loop.state["delivery"].get("retired") or ()
+            if row["repo"] == str(root)}
+
+
+def _of_the_slice(loop, root: Path) -> list[str]:
+    """The checks before a push of the slice's commits in `root`: those the
+    table had before the slice, but what an answer retired, then what the file
+    names now, which nothing passes but the check itself."""
     old = _named(loop, _pinned(loop)).of(root)
     if loop._pass_repos is None:
         _leaves(loop)
     else:
         old = [*_taken_off(loop, root), *old]
-    retired = loop.state["delivery"].get("retired") or {}
-    return list(dict.fromkeys(
-        [*(cmd for cmd in old if cmd not in retired),
-         *_tree(loop).delivery_for(root).before]))
+    gone = _retired(loop, root)
+    return list(dict.fromkeys([*(cmd for cmd in old if cmd not in gone),
+                               *_names(loop, root)]))
+
+
+def before(loop, root: Path) -> list[str]:
+    """The checks before a push of `root`, each once: those of what other slices
+    left waiting there (`keep`), then the slice's own."""
+    gone = _retired(loop, root)
+    return list(dict.fromkeys([
+        *(cmd for cmds in _waiting(loop, root).values() for cmd in cmds
+          if cmd not in gone), *_of_the_slice(loop, root)]))
+
+
+# -- what waits in a repo -------------------------------------------------------
+
+def _beside(loop, root: Path) -> Path:
+    return (Path(root) / loop.git("rev-parse", "--git-common-dir", root=root)
+            ).resolve() / WAITING
+
+
+def _read_waiting(loop, root: Path) -> dict[str, dict]:
+    """The file's rows: {a run, by its slice and when it began: the `commits` it
+    left on the base and the `checks` before their push}."""
+    at = _beside(loop, root)
+    try:
+        rows = json.loads(at.read_text(encoding="utf-8"))
+        if not all(isinstance(row[key], list) for row in rows.values()
+                   for key in ("commits", "checks")):
+            raise ValueError("its rows have no `commits` and `checks`")
+        return rows
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, AttributeError, KeyError, TypeError) as e:
+        raise Bailout("blocked", details=(
+            f"{at} does not read ({e}). It has the checks by which commits that "
+            f"wait in {root} are read before they go out, so nothing goes out "
+            "there without it. Put it right by hand, or delete it once nothing "
+            "on that base waits for a push, then resume.")) from None
+
+
+def _run_name(loop) -> str:
+    """This run in that file. A slice that is run anew is another run, which
+    has what the one before it left there to carry out as anybody's."""
+    return f"{loop.slice_name} {loop.state.get('created_at') or ''}".strip()
+
+
+def _on_base(loop, root: Path) -> list[str]:
+    """The commits that the base of `root` holds and origin lacks."""
+    base = loop._base_branch(root)
+    there = f"refs/remotes/origin/{base}"
+    return loop.git("rev-list", f"refs/heads/{base}", *(
+        [f"^{there}"] if loop.git_ok("rev-parse", "--verify", "--quiet", there,
+                                     root=root) else []), root=root).split()
+
+
+def _waiting(loop, root: Path) -> dict[str, list[str]]:
+    """{another run: the checks before a push of what it left waiting in
+    `root`}, while anything waits there that is not this run's own: what was
+    left can have been amended or squashed since, to clear a hold as a rule, and
+    is known by nothing then. In a repo that sessions share, where others'
+    commits wait the whole time, while one of its own does. The fixes pass takes
+    nothing of a base along (fixes_delivery.py), but in such a repo."""
+    if loop._pass_repos is not None and not loop._is_shared(root):
+        return {}
+    rows = {name: row for name, row in _read_waiting(loop, root).items()
+            if name != _run_name(loop)}
+    left = _on_base(loop, root) if rows else []
+    if not loop._is_shared(root):
+        return {name: row["checks"] for name, row in rows.items()
+                if set(left) - slice_commits.mine(loop, root, left)}
+    return {name: row["checks"] for name, row in rows.items()
+            if slice_commits.same(loop, root, row["commits"], left)}
+
+
+def keep(loop, root: Path, waits: bool) -> None:
+    """The checks before a push of what the slice has on the base of `root`
+    beside it, `waits` whether anything of it does; and what other runs left
+    there, for as long as that waits (`_waiting`)."""
+    if loop._pass_repos is not None or not _tree(loop).push:
+        return
+    held, others = _read_waiting(loop, root), _waiting(loop, root)
+    rows = {name: row for name, row in held.items() if name in others}
+    if waits and (mine := _of_the_slice(loop, root)):
+        left = _on_base(loop, root)
+        if loop._is_shared(root):
+            ours = slice_commits.mine(loop, root, left)
+            left = [sha for sha in left if sha in ours]
+        rows[_run_name(loop)] = {"commits": left, "checks": mine}
+    if rows == held:
+        return
+    at = _beside(loop, root)
+    if not rows:
+        at.unlink(missing_ok=True)
+        return
+    new = at.with_name(f"{at.name}.{os.getpid()}")
+    new.write_text(json.dumps(rows, indent=1) + "\n", encoding="utf-8")
+    new.replace(at)
 
 
 def unread(loop, root: Path) -> str | None:
@@ -242,16 +388,24 @@ def dropped(loop, root: Path, cmd: str) -> str:
     """What the stop on a check says of one that the file names no longer for
     `root`, with which answer fits what the check printed; empty for any
     other."""
-    if cmd in _tree(loop).delivery_for(root).before:
+    if cmd in _names(loop, root):
         return ""
     whose = ("the delivery of these fixes" if loop._pass_repos is not None
              and cmd in _named(loop, _pinned(loop)).of(root)
              else "this slice's delivery")
+    left = [name.split()[0] for name, cmds in _waiting(loop, root).items()
+            if cmd in cmds]
     return (
-        f"This check is no longer in `{CONFIG_NAME}`. It was in the file on "
-        f"origin as {whose} began, and a slice takes no check off its own "
-        "pushes, those of its fixes included, so the driver still runs it. "
-        "Later slices go by what the file says.\n\n"
+        f"This check is no longer in `{CONFIG_NAME}` for {root.name}. "
+        + ("It was in the file on "
+           f"origin as {whose} began, and a slice takes no check off its own "
+           "pushes, those of its fixes included, so the driver still runs it. "
+           if cmd in _of_the_slice(loop, root) else
+           f"{_join(list(dict.fromkeys(left)))} left commits there that never "
+           "went out, and they "
+           "were to be read by it. This push takes them along, so the driver "
+           "runs it for them. ")
+        + "Later slices go by what the file says.\n\n"
         + _said_before(loop, cmd)
         + "I recommend clearing it. Which answer fits is in the output "
         "below:\n\n"
@@ -259,7 +413,8 @@ def dropped(loop, root: Path, cmd: str) -> str:
         "come out of the commit that has it, since a later commit leaves it in "
         "the history, and the driver rewrites no merged history.\n"
         "- **It could not run, or found nothing that has to stay back, and it "
-        "was meant to go.** Retire it: nobody but you can.\n"
+        f"was meant to go.** Retire it for {root.name}: nobody but you can. "
+        "Where it holds another repo too, you are asked there.\n"
         "- **It was not meant to go.** Clear it: its line goes back into "
         f"`{CONFIG_NAME}`, and what it runs to where the check takes it from, "
         "this tree or origin.\n\n")
@@ -323,20 +478,23 @@ def _said_before(loop, cmd: str) -> str:
 
 def taken_up(loop) -> None:
     """What a stop on a check was answered, before any check runs: one that a
-    person retired is on record (`retired`) and runs no more for this slice,
-    in no repo whose entry does not name it. Then the operator is told."""
+    person retired is on record (`retired`) and runs no more for this slice in
+    the repo they were asked about. In any other it holds, and they are asked
+    there: what it would find in that one nobody has looked at. Then the
+    operator is told."""
     stop = _last_stop(loop)
     said, record = _retires(loop, stop), loop.state["delivery"]
     if said and said[0] != PILOT:
         (who, lines), of = said, stop["about"]
-        if of["cmd"] not in (record.get("retired") or {}):
-            record.setdefault("retired", {})[of["cmd"]] = {
-                "repo": of["repo"], "by": who, "at": lines.get("at"),
-                "document": Path(stop["document"]).name, "event": None}
+        if of["cmd"] not in _retired(loop, Path(of["repo"])):
+            record.setdefault("retired", []).append({
+                "cmd": of["cmd"], "repo": of["repo"], "by": who,
+                "at": lines.get("at"),
+                "document": Path(stop["document"]).name, "event": None})
             loop._save_state()
             loop.log(f"[delivery] `{of['cmd']}` is retired, on {who}'s answer "
                      f"in {Path(stop['document']).name}: it is not run again "
-                     "for this slice")
+                     f"before this slice's pushes of {Path(of['repo']).name}")
     tell(loop)
 
 
@@ -350,9 +508,9 @@ def tell(loop) -> None:
     the old check says nothing by itself, and the next one goes out unread."""
     if loop._pass_repos is None and "table_at" in _own(loop):
         _leaves(loop)
-    for cmd, row in (loop.state["delivery"].get("retired") or {}).items():
+    for row in loop.state["delivery"].get("retired") or ():
         if row["event"] is None:
-            _tell_retired(loop, cmd, row)
+            _tell_retired(loop, row["cmd"], row)
     out, at = _out(loop), _own(loop).get("table_at")
     if out and at:
         _tell_changed(loop, out, _named(loop, at), _named(loop, out))
@@ -387,8 +545,10 @@ def _tell_changed(loop, out: str, was: Checks, now: Checks) -> None:
             *((root.name, str(root), was.of(root), now.of(root))
               for root in roots),
             (OTHERS, "others", was.others, now.others)]:
+        # told by its own event, where an answer retired it there
         gone = [cmd for cmd in had if cmd not in has
-                and cmd not in (record.get("retired") or {})
+                and [key, cmd] not in [[row["repo"], row["cmd"]] for row in
+                                       record.get("retired") or ()]
                 and [key, cmd] not in told]
         if not gone:
             continue
@@ -439,8 +599,8 @@ def _tell_retired(loop, cmd: str, row: dict) -> None:
             f"`{CONFIG_NAME}` no longer names the check, and it held a push of "
             "this slice's all the same, since the file named it before:\n\n"
             + "\n".join(rows)
-            + "\n\nIt is not run again before any push of this slice's, those "
-            "of its fixes included, but in a repo whose entry still names it.",
+            + f"\n\nIt is not run again before this slice's pushes of {repo}, "
+            "those of its fixes included. Before one of another repo it is.",
             consequence="what it would have found in this slice's commits is "
                         "not looked for, and a push cannot be taken back.",
             proposal="close, where that answer is yours",

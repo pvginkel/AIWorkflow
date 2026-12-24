@@ -785,9 +785,11 @@ def note(loop) -> None:
     for root, base in loop._touched_roots():
         if loop._pass_repos is None:
             loop._note_origin_come(root, base)
-        if not _slices(loop, root, base):
-            continue
         unsettled = _record(loop)["unsettled"]
+        waits = _slices(loop, root, base)
+        check_table.keep(loop, root, waits)
+        if not waits:
+            continue
         ends = dict(zip(("from", "commit"), _ends(loop, root, base),
                         strict=True))
         if unsettled.get(str(root)) != ends:
@@ -878,8 +880,6 @@ class Road(NamedTuple):
     build_red: Callable     # a build's reds: whether phases were appended
     hold: Callable          # the stop on a check of the project's (`_hold`)
     ask_build: Callable     # the stop on a red build (`_ask_build`)
-    lent: Callable          # a base with what goes out on it, while one of the
-                            # project's commands or a push needs it (`_as_it_is`)
 
 
 def _round_why(loop, rnd: dict) -> str | None:
@@ -1256,7 +1256,8 @@ def _gate(loop, rnd: dict, road: Road) -> str | None:
     round of `only` some of them the others have it before their own push, but
     for the components whose files one of these holds (`_gated`)."""
     for root, within in _gated(loop, rnd):
-        while red := _gate_run(loop, rnd, root, within):
+        while red := _met(loop, rnd, root) or _gate_run(loop, rnd, root,
+                                                        within):
             way = road.gate_red(loop, rnd, root, *red)
             if way is not None:
                 return way
@@ -1323,6 +1324,31 @@ def _gate_run(loop, rnd: dict, root: Path, within: set[str] | None = None
     return None if green else (at["cmd"], Path(log), at.get("start", 0))
 
 
+def _meet(loop, rnd: dict, root: Path, cmd: str, log: Path | str,
+          start: int) -> None:
+    """The red of another command `cmd`, on which a second look at one red
+    ended: kept as `met`, one a repo, so that the gate takes it as a red of its
+    own (`_met`). Run once more first, a flake there would be green and nobody
+    told."""
+    rnd.setdefault("met", {})[str(root)] = {
+        "tree": loop._tree_now(root), "cmd": cmd, "log": str(log),
+        "start": start}
+    loop._save_state()
+
+
+def _met(loop, rnd: dict, root: Path) -> tuple[str, Path, int] | None:
+    """That red, as `_gate_run` gives one, once the gate comes to its repo:
+    while that is as it was, and no ruling of the plan's covers the red."""
+    met = rnd.get("met", {}).pop(str(root), None)
+    if met is None:
+        return None
+    log = Path(met["log"])
+    if met["tree"] != loop._tree_now(root) or _ruled(
+            loop, _gate_row(loop, rnd, root, met["cmd"], log)):
+        return None
+    return met["cmd"], log, met["start"]
+
+
 def _gate_red(loop, rnd: dict, root: Path, cmd: str, log: Path,
               start: int) -> str | None:
     """A red of the gate, sent its way. None where the gate goes on over it,
@@ -1336,7 +1362,8 @@ def _gate_red(loop, rnd: dict, root: Path, cmd: str, log: Path,
 
     A fixer that answers `blocked` stops the run, but on a red that the gate
     passes on the same tree (`_passes`): the gate goes on over that one, with
-    an event (AIWF-335)."""
+    an event (AIWF-335). Not where the fixer places it in the slice: then
+    nothing outside the slice is the cause, and it is the operator's."""
     row = _gate_row(loop, rnd, root, cmd, log)
     had = red_run.phases_for(loop.state, row)
     if _passed_over(loop, rnd, root, row, cmd, log, start, not had):
@@ -1346,7 +1373,8 @@ def _gate_red(loop, rnd: dict, root: Path, cmd: str, log: Path,
     if fixable and _fixer_settles(loop, run, row,
                                   lambda: _passes(loop, rnd, row)):
         return FIXED
-    if row.get("passed") and not had:
+    if row.get("passed") and not had and (
+            loop._suite_fixer(row)["placed"] != "in_slice"):
         _tell_blocked(loop, run, row)
         return None
     if (fixable or had) and not red_run.answered(loop, run, row):
@@ -1385,6 +1413,8 @@ def _passed_over(loop, rnd: dict, root: Path, row: dict, cmd: str, log: Path,
             measured = loop._measure_doc_red(
                 ds, log, **_gate_args(loop, rnd, root))
         row["second"] = _second_look(measured)
+        if measured and measured.get("met"):
+            _meet(loop, rnd, root, *measured["met"])
         if measured and measured["older"]:
             if older:
                 loop._report_older_doc_red(measured, root)
@@ -1404,20 +1434,21 @@ def _passed_over(loop, rnd: dict, root: Path, row: dict, cmd: str, log: Path,
 def _second_look(measured: dict | None) -> str | None:
     """What the measurement of a red of the gate saw of it on the same tree:
     `red` again, the failing tests alone or the gate's second run; `green`, that
-    second run; None where nothing ran the gate again."""
+    second run, also one that ended on another command's red behind it; None
+    where nothing ran the gate again."""
     if measured is None:
         return None
     if measured.get("regate") == "red" or any(
             test["tree"] == "red" for test in measured.get("tests") or ()):
         return "red"
-    return "green" if measured.get("passed") else None
+    return measured.get("regate")
 
 
 def _passes(loop, rnd: dict, row: dict) -> bool:
     """Whether the red suite `row` of the gate is green on the same tree, asked
     where its test-fixer answered `blocked`: by the measurement, or, where
     nothing ran the gate again, by one more run of it here. A red of another
-    command there is met again as the gate goes on. It is on the row as
+    command there is met as the gate goes on (`_meet`). It is on the row as
     `passed`."""
     if row.get("second") is None:
         root, cmd = Path(row["repo"]), red_run.command(row)
@@ -1425,6 +1456,8 @@ def _passes(loop, rnd: dict, row: dict) -> bool:
                  f"ran again: the gate runs once more in {root.name}, on the "
                  "same tree")
         red = _gate_run(loop, rnd, root)
+        if red and red[0] != cmd:
+            _meet(loop, rnd, root, *red)
         row["second"] = "green" if red is None or (
             red[0] != cmd and _green_now(loop, root, cmd)) else "red"
     row["passed"] = row["second"] == "green"
@@ -1606,9 +1639,7 @@ def _checks(loop, rnd: dict, road: Road) -> None:
                         == (str(root), cmd, over, 0)), None)
             if ran is None:
                 loop._halt_point(f"before the check of {root.name}'s push")
-                with road.lent(loop, root, base):
-                    ran = _command(loop, rnd, root, base, ends, f"before-{n}",
-                                   cmd)
+                ran = _command(loop, rnd, root, base, ends, f"before-{n}", cmd)
                 rnd["checks"].append({"repo": str(root), "range": over, **ran})
                 loop._save_state()
                 if ran["exit"] != 0:
@@ -2079,8 +2110,7 @@ def _send(loop, rnd: dict, root: Path, base: str, row: dict | None,
     it started followed to its end. None where the round goes on, else FIXED,
     PHASES or FAILED."""
     if row is None:
-        with road.lent(loop, root, base):
-            row = _push(loop, rnd, root, base)
+        row = _push(loop, rnd, root, base)
         if row is None:
             return None         # it did not go out: origin first, then again
     check_table.tell(loop)
@@ -2108,10 +2138,11 @@ def _ended(loop, row: dict, outcome: str) -> None:
 
 
 def _push(loop, rnd: dict, root: Path, base: str) -> dict | None:
-    """The push of `root`'s base, through the project's wrapper where it names
-    one: its row, or None where it did not go out, or nobody can say. Then the
-    round takes origin again, which most often moved, and pushes once more
-    (`_refused`)."""
+    """The push of what goes out to `root`'s base, through the project's wrapper
+    where it names one: its row, or None where it did not go out, or nobody can
+    say. Then the round takes origin again, which most often moved, and pushes
+    once more (`_refused`). It is of the commit that was gated and read, and of
+    no branch, which somebody may have committed on since."""
     tip, head = ends = _ends(loop, root, base)
     loop._halt_point(f"before pushing {base} in {root}")
     row = {"repo": str(root), "base": base, "from": tip, "commit": head,
@@ -2126,9 +2157,10 @@ def _push(loop, rnd: dict, root: Path, base: str) -> dict | None:
         said = f"`{wrapper}` ended with {_exited(row['push'])}"
         output = f"output in {row['push']['log']}"
     else:
-        code, printed = loop._git_attempt("push", "origin", base, root=root)
+        code, printed = loop._git_attempt(
+            "push", "origin", f"{head}:refs/heads/{base}", root=root)
         out = code == 0 or _on_origin(loop, root, row)
-        said, output = (f"`git push origin {base}` exited {code}",
+        said, output = (f"`git push origin {head[:12]}:{base}` exited {code}",
                         printed.strip())
     row["pushed"] = bool(out)
     if row["pushed"]:
@@ -2434,13 +2466,7 @@ def _ask_build(loop, name: str, root: Path, row: dict, rows: list[dict],
             else build}])
 
 
-@contextlib.contextmanager
-def _as_it_is(loop, root: Path, base: str):
-    """A run's base: every phase is merged on it."""
-    yield
-
-
-RUN = Road(_gate_red, red_run.route, _hold, _ask_build, _as_it_is)
+RUN = Road(_gate_red, red_run.route, _hold, _ask_build)
 
 
 # -- what the test phase's session is told -------------------------------------

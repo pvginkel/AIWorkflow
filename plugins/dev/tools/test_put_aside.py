@@ -125,6 +125,42 @@ def test_uncommitted_work_goes_only_where_it_is_as_the_round_left_it():
                 assert (aside / ".gitignore").read_text() == "*\n"
 
 
+def test_a_version_that_was_staged_and_then_edited_over_is_kept():
+    """No file has it any more, and the patch of the tree has the later one
+    alone: it was gone with the index (advisory 22 of the review of the driver's
+    fixes). What was staged and stands so has no second patch."""
+    staged, later = "app = 'staged'\n", "app = 'later'\n"
+    for on_top, kept in ((later, [staged, later]), (staged, [staged]),
+                         ("app = 1\n", [staged])):     # as HEAD has it
+        with on_a_branch() as (r, repo, _):
+            (repo / "app.py").write_text(staged)
+            t.sh(repo, "add", "app.py")
+            (repo / "app.py").write_text(on_top)
+            leave(r, repo, None)
+            put_aside.report(r)
+            [event], found = events(r), []
+            for patch in sorted((r.slice_dir / "set-aside").glob("*.patch")):
+                holds = bool(patch.stat().st_size)
+                assert (f"{patch.name}`" in event["body"][-1]) is holds
+                if holds:
+                    t.sh(repo, "apply", str(patch))
+                    found.append((repo / "app.py").read_text())
+                    t.sh(repo, "checkout", "-q", "app.py")
+            assert found == kept
+
+
+def test_an_event_over_new_files_alone_names_no_patch():
+    """`git apply` refuses the empty one that it told the operator to apply."""
+    with on_a_branch() as (r, repo, _):
+        (repo / "new.md").write_text("by hand\n")
+        leave(r, repo, None)
+        put_aside.report(r)
+        said = events(r)[0]["body"][-1]
+        assert ("1 new file(s), in the slice folder's "
+                "`set-aside/docs-repo-untracked`") in said
+        assert "apply" not in said and ".patch" not in said
+
+
 def test_a_save_that_fails_resets_nothing():
     with on_a_branch("by hand") as (r, repo, _):
         (repo / "app.py").write_text("by hand\n")

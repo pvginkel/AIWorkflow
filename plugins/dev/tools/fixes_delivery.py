@@ -4,13 +4,15 @@ fixes pass): what the operator ruled `fix now`, committed on branches of the
 pass's own, gated, checked, pushed and followed to the end of its build and its
 rollout, by the steps of a round of Delivery's (delivery.py).
 
-**The fixes stand on their branch until they are pushed.** A stop can stand for
-days, and other work goes on in the same checkouts: on the base, what a check
-held or the operator refused would go out with the next slice. So the base gets
-them for as long as a check of the project's or a push takes (`lent`), and is
-back where it was after, unless origin has them. At a stop each repo is on its
-base. What somebody commits on the branch meanwhile is the pass's; what they
-commit on the base is not, and is never pushed by it.
+**The fixes stand on their branch, and no base has them before origin does.** A
+stop can stand for days, and other work goes on in the same checkouts: on the
+base, what a check held or the operator refused would go out with the next
+slice. So the gate, the project's checks and the push all work on the branch,
+and what is pushed is its commit, to the branch of origin's that the base
+follows. At a stop each repo is on its base, but for one with a test-fixer's
+round open, where no other run works (`RunLoop._assert_own_checkouts`). What
+somebody commits on the branch meanwhile is the pass's. What they commit on the
+base is not: it stays there, and they are told so (`_tell_beside`).
 
 The run is over by then, so the round has no phase a red could go to and no
 session that looks at the stage after it. Two rules take their place:
@@ -29,7 +31,9 @@ session that looks at the stage after it. Two rules take their place:
   not on origin left out.
 
 What became of an entry is read off origin, commit by commit (`_read`): of two
-fixes in one repo, or of one fix in two, each half is recorded as it is.
+fixes in one repo, or of one fix in two, each half is recorded as it is. **A fix
+is where its change is**, whatever the commits are called
+(`slice_commits.stands`).
 
 `RunLoop._pass_repos` holds the repos with commits of the pass's while it
 delivers, and the driver's methods take those for the run's. Everything is on
@@ -47,6 +51,7 @@ from typing import NamedTuple
 import check_table
 import delivery
 import let_out
+import over_a_stop
 import owed
 import put_aside
 import red_run
@@ -93,9 +98,11 @@ def _hold_to(loop, fx: dict) -> None:
 def names_entry(subject: str, eid: str) -> bool:
     """Whether a commit's subject names close-out entry `eid` as a whole
     token — `B3:`, `(B3)`, `B3,` name B3; `B30` and `AB3` do not. The
-    wrap-up's commits carry their entry's id in the subject."""
-    return re.search(rf"(?<![A-Za-z0-9]){re.escape(eid)}(?![A-Za-z0-9])",
-                     subject or "") is not None
+    wrap-up's commits carry their entry's id in the subject. A revert names
+    what it takes back, and is no fix of it."""
+    return not (subject or "").startswith('Revert "') and re.search(
+        rf"(?<![A-Za-z0-9]){re.escape(eid)}(?![A-Za-z0-9])",
+        subject or "") is not None
 
 
 def _in(loop, root: Path, sha: str, *refs: str) -> bool:
@@ -129,10 +136,17 @@ def _read(loop, fx: dict) -> None:
     `commits`, its own under the shas they have now, with what the test-fixer,
     the driver or a person added on its branch; `out`, those of them that
     origin has, whoever pushed them; `gone`, those that somebody took out by
-    hand; `without`, the commit they stand on; and `tip`, the branch's. One
-    that was left out (`left`) and that somebody pushed since is the pass's
+    hand; `there`, those whose change origin had by a commit of its own, which
+    is named; `undone`, by which commit each that is there no more in effect was
+    taken back; `without`, the commit they stand on; and `tip`, the branch's.
+    One that was left out (`left`) and that somebody pushed since is the pass's
     again. What a test-fixer's open round made is not on record before the
-    driver ruled on it, since it can take that back."""
+    driver ruled on it, since it can take that back.
+
+    A commit that a rewrite left under another sha is known by who made it and
+    when (slice_commits.py), and on the pass's own part of the branch by its
+    subject too. One that is there under no name is looked for by its change
+    (`_change_of`)."""
     fixing = [] if fx.get("reason") else _fixing(loop)
     for key, info in fx["repos"].items():
         root = Path(key)
@@ -143,7 +157,9 @@ def _read(loop, fx: dict) -> None:
                        f"refs/heads/{branch}", root=root, check=False)
         if not tip and there is None:       # landed for good, and deleted
             tip = loop.git("rev-parse", info["base"], root=root)
-        made = slice_commits.log(loop, root, f"{info['cut']}..{tip}") if tip else []
+        # the pass's own part: what the branch holds of origin's is not its
+        made = slice_commits.log(loop, root, f"{info['cut']}..{tip}", *(
+            [f"^{there}"] if there else [])) if tip else []
         known = [(sha, said, part) for part in ("commits", "gone", "left")
                  for sha, said in info.get(part, ())]
         was = {part: [c for sha, _, of in known if of == part
@@ -152,12 +168,17 @@ def _read(loop, fx: dict) -> None:
         pushed = match([c for part in was.values() for c in part], origins,
                        SURE)
         here = _found(was, pushed, made, bool(info.get("shared")))
-        found: dict[str, list] = {"commits": [], "gone": [], "left": []}
+        rebased = info.pop("rebased", False)
+        found: dict[str, list] = {"commits": [], "gone": [], "left": [],
+                                  "there": info.get("there", [])}
         for sha, said, part in known:
             now = pushed.get(sha) or here.get(sha)
             if now is None and part == "commits":
-                now = (_same_entry(fx, said, made, {**pushed, **here})
-                       or _stands_in(loop, root, info, sha, tip))
+                now = _change_of(loop, fx, root, info, (sha, said), tip, there,
+                                 made, {**pushed, **here}, rebased)
+            if isinstance(now, str):
+                found["there"].append([sha, said, now])
+                continue
             if now is None:
                 found["left" if part == "left" else "gone"].append([sha, said])
                 continue
@@ -178,6 +199,10 @@ def _read(loop, fx: dict) -> None:
                if there and _in(loop, root, sha, there)]
         info["out"] = list(dict.fromkeys(out))
         info["pushed"] = bool(out) and len(out) == len(info["commits"])
+        info["undone"] = {
+            row[0]: by for row in info["commits"]
+            if (at := there if row[0] in out else tip)
+            and (by := _taken_back(loop, fx, root, row, at))}
         if not out:
             info["without"] = _upstream(loop, root, info) if tip else info["cut"]
         info.setdefault("without", info["cut"])
@@ -185,6 +210,69 @@ def _read(loop, fx: dict) -> None:
             _owe_follow(loop, fx, key, info)
     _hold_to(loop, fx)
     loop._save_state()
+
+
+def _change_of(loop, fx: dict, root: Path, info: dict, was: tuple[str, str],
+               tip: str, there: str | None, made: list[Commit],
+               taken: dict[str, Commit], rebased: bool
+               ) -> Commit | str | None:
+    """What stands for `was`, (sha, subject), a commit of the pass's that is
+    under no name on the branch nor on origin. The commit of the pass's own that
+    somebody made in its place for the same entry, or that they squashed it
+    into. Or the sha of one of origin's, which had the same change already: a
+    rebase of the driver's own (`rebased`) drops a commit for nothing else. None
+    where somebody took it out. Another slice's commit never stands for it by
+    what it is called: each slice has a B1."""
+    sha, said = was
+    held = {c.sha for c in taken.values()}
+    again = next((c for c in made if c.sha not in held for eid in fx["entries"]
+                  if names_entry(said, eid) and names_entry(c.subject, eid)),
+                 None)
+    if again or not tip:
+        return again
+    stands = rebased or slice_commits.stands(loop, root, sha, tip)
+    if stands is False:
+        return None
+    before = {c.sha: old for old, c in taken.items()}
+    own = {c.sha for c in made} | held
+    into = None if rebased else next(
+        (c for c in reversed(slice_commits.changed_in(
+            loop, root, sha, f"{info['cut']}..{tip}")) if c.sha in own
+         and (c.sha not in before or _gained(loop, root, sha, before[c.sha],
+                                             c.sha))), None)
+    if into or not stands:
+        return into
+    theirs = slice_commits.changed_in(loop, root, sha,
+                                      f"{info['cut']}..{there or tip}")
+    return next((c.sha for c in theirs if slice_commits.stands(
+        loop, root, sha, c.sha)), theirs[-1].sha if theirs else there or tip)
+
+
+def _gained(loop, root: Path, sha: str, was: str, now: str) -> bool:
+    """Whether the commit `was` came to have another content, as `now`, in a
+    file that `sha` changed: what somebody squashed into it."""
+    def held(at: str, name: str) -> str:
+        return loop.git("rev-parse", "--verify", "--quiet", f"{at}:{name}",
+                        root=root, check=False)
+
+    return any(held(was, name) != held(now, name)
+               for name in slice_commits.files(loop, root, sha))
+
+
+def _taken_back(loop, fx: dict, root: Path, was: list[str], tree: str
+                ) -> str | None:
+    """The commit that took back the change of `was`, [sha, subject], which
+    `tree` holds and whose change is in it no more: a revert, or a test-fixer's.
+    None where the change stands, and where a later commit for the same entry
+    has another in its place."""
+    sha, said = was
+    if slice_commits.stands(loop, root, sha, tree) is not False:
+        return None
+    last = next(reversed(slice_commits.changed_in(
+        loop, root, sha, f"{sha}..{tree}")), None)
+    return None if last is None or any(
+        names_entry(said, eid) and names_entry(last.subject, eid)
+        for eid in fx["entries"]) else last.sha
 
 
 def _fixing(loop) -> list[str]:
@@ -202,9 +290,17 @@ def _found(was: dict[str, list[Commit]], pushed: dict[str, Commit],
     out: dict[str, Commit] = {}
     for part, keys in (("commits", SURE), ("gone", SURE),
                        ("commits", () if shared else LIKELY)):
-        out |= match([c for c in was[part] if c.sha not in {**pushed, **out}],
-                     [c for c in free if c not in out.values()], keys)
+        found = match([c for c in was[part] if c.sha not in {**pushed, **out}],
+                      [c for c in free if c not in out.values()], keys)
+        said = {c.sha: _named_in(c.subject) for c in was[part]}
+        out |= {sha: c for sha, c in found.items()  # another entry's is not it
+                if _named_in(c.subject) <= said[sha]}
     return out
+
+
+def _named_in(subject: str) -> set[str]:
+    """The entries that a commit's subject names."""
+    return set(re.findall(r"(?<![A-Za-z0-9])[A-Z]\d+(?![A-Za-z0-9])", subject))
 
 
 def _subject(fx: dict, was: str, now: str) -> str:
@@ -212,32 +308,6 @@ def _subject(fx: dict, was: str, now: str) -> str:
     the id of the entry it is for."""
     return now if all(names_entry(now, eid) for eid in fx["entries"]
                       if names_entry(was, eid)) else was
-
-
-def _same_entry(fx: dict, subject: str, made: list[Commit],
-                taken: dict[str, Commit]) -> Commit | None:
-    """The commit on the branch that names the entry of one that is not there:
-    it was made again by hand under other words."""
-    held = {c.sha for c in taken.values()}
-    return next((c for c in made if c.sha not in held for eid in fx["entries"]
-                 if names_entry(subject, eid) and names_entry(c.subject, eid)),
-                None)
-
-
-def _stands_in(loop, root: Path, info: dict, sha: str, tip: str
-               ) -> Commit | None:
-    """The commit that has what `sha` changed, which is on the branch no more:
-    each file of it is as it was before somebody rewrote the branch, so it was
-    squashed into another and not taken out."""
-    was = info.get("tip")
-    files = [name for name in loop.git(
-        "show", "--name-only", "--no-renames", "--format=", "-z", sha,
-        root=root, check=False).split("\0") if name]
-    if not (was and tip and files and loop.git_ok(
-            "diff", "--quiet", was, tip, "--", *files, root=root)):
-        return None
-    return next(iter(slice_commits.log(loop, root, "-1", f"{info['cut']}..{tip}", "--",
-                          *files)), None)
 
 
 def _owe_follow(loop, fx: dict, key: str, info: dict) -> None:
@@ -266,6 +336,8 @@ class Fate(NamedTuple):
     landed: list[tuple[str, str]]   # on origin, or on the base for good
     left: list[tuple[str, str]]
     gone: list[tuple[str, str]]
+    undone: list[tuple[str, str]]   # there, and its change taken back
+    there: list[tuple[str, str]]    # origin's own, which had the same change
 
 
 def fate(fx: dict, eid: str) -> Fate:
@@ -285,25 +357,43 @@ def picks(fx: dict, eid: str) -> Fate:
 
 
 def _fate(fx: dict, mine) -> Fate:
-    def rows(parts):
+    def rows(parts, undone=False):
         return list(dict.fromkeys(
             (key, sha) for key, info in fx["repos"].items()
             for part in parts(info) for sha, subject in info.get(part) or ()
-            if mine(key, sha, subject)))
-    return Fate(rows(lambda i: ["commits"] if i.get("landed") else []),
+            if mine(key, sha, subject)
+            and (sha in info.get("undone", ())) is undone))
+    def commits(info):
+        return ["commits"] if info.get("landed") else []
+    return Fate(rows(commits),
                 rows(lambda i: ["left"] if i.get("landed")
                      else ["commits", "left"]),
-                rows(lambda i: ["gone"]))
+                rows(lambda i: ["gone"]),
+                rows(lambda i: ["commits", "left"], undone=True),
+                list(dict.fromkeys(
+                    (key, by) for key, info in fx["repos"].items()
+                    for sha, subject, by in info.get("there") or ()
+                    if mine(key, sha, subject))))
 
 
-def why_carded(loop, fx: dict, at: Fate) -> str:
+def why_carded(loop, fx: dict, at: Fate, spec: list[tuple[str, str]] = ()
+               ) -> str:
     """Why an entry did not land, or landed in part, with where each commit
-    made for it is: nobody looks for a fix that the card does not name."""
-    said = []
-    if at.landed:
-        said.append("only a part of it is on origin, " + "; ".join(
-            f"{_shas(shas)} in {Path(key).name}, {went(loop, fx, key)}"
-            for key, shas in _by_repo(at.landed)))
+    made for it is, `spec` those in the spec repo: nobody looks for a fix that
+    the card does not name."""
+    def named(rows, how) -> list[str]:
+        return [f"{_shas(shas)} in {Path(key).name}, {how(key)}"
+                for key, shas in _by_repo(rows)]
+
+    out = [*named(at.landed, lambda key: went(loop, fx, key)),
+           *named(at.there, lambda key: "a commit of origin's that has the same "
+                                        "change"),
+           *(named(spec, lambda key: "pushed with the spec repo")
+             if not loop.state.get("spec_unpushed") else ())]
+    said = ["only a part of it is on origin, " + "; ".join(out)] if out else []
+    if spec and loop.state.get("spec_unpushed"):
+        said += [part + " and not on its origin yet"
+                 for part in named(spec, lambda key: "committed there")]
     if at.left:
         said.append(fx.get("reason") or "its repo's push did not happen")
     for key, shas in _by_repo(at.left):
@@ -319,6 +409,9 @@ def why_carded(loop, fx: dict, at: Fate) -> str:
     said += [f"{_shas(shas)} {'was' if len(shas) == 1 else 'were'} taken out by "
              f"hand in {Path(key).name}, while the pass stood stopped"
              for key, shas in _by_repo(at.gone)]
+    said += [f"what `{sha[:12]}` changed in {Path(key).name} was taken back by "
+             f"`{fx['repos'][key]['undone'][sha][:12]}`, and is not in what is "
+             "there" for key, sha in at.undone]
     return ". ".join(part[0].upper() + part[1:] if n else part
                      for n, part in enumerate(said))
 
@@ -446,6 +539,7 @@ def deliver(loop, fx: dict) -> None:
             _stand_down(loop, fx)
             raise
         _settle(loop, fx)
+        _tell_beside(loop, fx)
         _tell_found(loop, fx)
         _close_events(loop, fx)
     put_aside.report(loop)
@@ -467,10 +561,11 @@ def take(loop, answer: tuple[str, str] | None) -> None:
     could tell how a push ended, the pass does not ask that once more."""
     if answer is None:
         return
-    fx, (what, words) = loop.state["fixes"], answer
+    fx, what = loop.state["fixes"], answer[0]
+    words = " ".join(answer[1].split()) or "no word beside it"
     stop = (fx.get("stops") or [{}])[-1].get("reason")
     if what == LEAVE_OUT:
-        fx["reason"] = " ".join(f"the operator left it out: {words}".split())
+        fx["reason"] = f"the operator left it out: {words}"
     rows = _pushes(loop, fx)
     if stop in GONE_OVER:
         at = fx.pop("asked_on", None)
@@ -507,78 +602,14 @@ def _is(loop, root: Path, branch: str) -> bool:
     return bool(loop.git("branch", "--list", branch, root=root))
 
 
-@contextlib.contextmanager
-def lent(loop, root: Path, base: str):
-    """The base of `root` with the fixes on it, checked out, for as long as a
-    command of the project's or a push takes: each finds the repo as a run's
-    does. After it the base is back where it was, unless origin has them."""
-    info = loop._pass_repos[str(root)]
-    if info.get("shared"):
-        yield
-        return
-    _alone(loop, root, info)
-    line = info["branch"]
-    info["lent"] = [loop.git("rev-parse", f"refs/heads/{ref}", root=root)
-                    for ref in (base, line)]
-    loop._save_state()
-    loop.git("update-ref", f"refs/heads/{base}", *reversed(info["lent"]),
-             root=root)
-    try:
-        loop.git("checkout", base, root=root)
-        yield
-    finally:
-        _give_back(loop, root, info)
-        if loop._current_branch(root) == base:
-            loop.git("checkout", line, root=root)
-
-
-def _give_back(loop, root: Path, info: dict) -> None:
-    """The end of `lent`, or of one that a kill cut short: the base back where
-    it was, unless origin has what it was lent, or somebody has committed on it
-    since."""
-    was, tip = info["lent"]
-    base, there = info["base"], _origins(loop, root, info)
-    if loop.git("rev-parse", f"refs/heads/{base}", root=root) == tip \
-            and not (there and _in(loop, root, tip, there)):
-        if loop._current_branch(root) == base:
-            # the same tree, so whatever a command left in it stays
-            loop.git("checkout", info["branch"], root=root)
-        loop.git("update-ref", f"refs/heads/{base}", was, tip, root=root)
-    del info["lent"]
-    loop._save_state()
-
-
-def _alone(loop, root: Path, info: dict) -> None:
-    """Stops the pass where the base holds commits that origin lacks and that
-    are not the pass's, a run's that stands stopped or a person's: a push of
-    the base would take them out unread, and the pass pushes its own alone."""
-    base, there = info["base"], _origins(loop, root, info)
-    theirs = slice_commits.log(loop, root, f"refs/heads/{base}",
-                  *(f"^{ref}" for ref in (info["branch"], there) if ref))
-    if not theirs:
-        return
-    said = (f"{base} in {root.name} holds {len(theirs)} commit(s) that are not "
-            "the fixes pass's: " + "; ".join(
-                f"`{c.sha[:12]}` {c.subject}" for c in theirs[-5:]))
-    if there is None:
-        raise FixesLeftOut(f"{said}. The fixes cannot go in as a fast-forward")
-    raise Bailout(
-        "blocked",
-        details=f"{said}. Origin lacks them, and the pass pushes its own "
-                "commits alone. Take it up once they are out, by the run that "
-                "made them or by whoever did, or leave the fixes out.")
-
-
 def _look(loop, fx: dict) -> None:
     """What became of the pass's repos over a stop, before anything is done:
-    a base that a kill left lent is given back, origin is fetched, a push that
+    a rebase that a kill cut short is ended, origin is fetched, a push that
     nobody saw the end of is asked about, and the commits are found again
     (`_read`)."""
     for root, info in _own_branches(loop, fx):
         _end_rebase(loop, root, info)
-        if info.get("lent"):
-            _give_back(loop, root, info)
-        elif "out" not in info:
+        if "out" not in info:
             _adopt(loop, root, info)
     for key in fx["repos"] if loop._push_on() else ():
         try:
@@ -620,14 +651,22 @@ def _adopt(loop, root: Path, info: dict) -> None:
 
 
 def _end_rebase(loop, root: Path, info: dict) -> None:
-    """The driver's rebase of the branch onto origin, which a kill cut short,
-    ended. One that somebody else has under way there is left, and stops the
-    pass (`_take_up`)."""
-    if not info.pop("taking", None) or not loop._merge_under_way(root):
+    """The driver's rebase of the branch onto origin, which stood at `taking`
+    before it, over: one that a kill cut short is taken back. One that moved the
+    branch is told to `_read` (`rebased`): what is on it no more is on origin.
+    A rebase that somebody else has under way there is left, and stops the pass
+    (`_take_up`)."""
+    was, line = info.pop("taking", None), info["branch"]
+    if not was:
         return
-    loop.git("rebase", "--abort", root=root, check=False)
-    loop.log(f"[fixes] the rebase of {info['branch']} in {root.name} that the "
-             "driver was killed in is taken back")
+    if loop._merge_under_way(root):
+        put_aside.tree(loop, "fixes", root)     # the abort throws an edit away
+        loop.git("rebase", "--abort", root=root, check=False)
+        loop.log(f"[fixes] the rebase of {line} in {root.name} that the "
+                 "driver was killed in is taken back")
+    elif loop.git("rev-parse", "--verify", "--quiet", f"refs/heads/{line}",
+                  root=root, check=False) != was:
+        info["rebased"] = True
 
 
 def _take_up(loop, fx: dict) -> None:
@@ -636,6 +675,7 @@ def _take_up(loop, fx: dict) -> None:
     is out is followed whatever is checked out, and nothing of that round is to
     go out."""
     if fx.get("reason"):
+        _looked(loop)
         loop._drop_reattach()
         return
     for root, info in _own_branches(loop, fx):
@@ -647,10 +687,29 @@ def _take_up(loop, fx: dict) -> None:
                 f"{base} in {root.name} held commits origin/{base} lacks when "
                 "the fixes branch was cut, and the pass pushes its own alone")
     _onto_branches(loop, fx)
+    was = loop.state.get("stood") or {}
+    for root in map(Path, _fixing(loop)):
+        # what came in beside the round's own work, or, after a kill, may have
+        stood = was.get(str(root))
+        if loop._worktree_dirty(root):
+            if stood and not over_a_stop.as_left(loop, root, stood):
+                raise _dirty(root)
+            if not stood:
+                over_a_stop.aside(loop, root)
+        over_a_stop.fixer(loop, root, stood)
+    _looked(loop)
     delivery.finish_open_round(loop)
     for root, info in _own_branches(loop, fx):
         if info["commits"] and loop._worktree_dirty(root):
             raise _dirty(root)
+
+
+def _looked(loop) -> None:
+    """What came in over the stop is seen to: how this driver leaves the repos
+    is its own to say from here on. Where it stops before that, what the one
+    before it took down stands."""
+    loop.state.pop("stood", None)
+    loop._looked = True
 
 
 def _onto_branches(loop, fx: dict) -> None:
@@ -686,7 +745,18 @@ def _stand_down(loop, fx: dict) -> None:
             if str(root) not in fixing \
                     and loop._current_branch(root) == info["branch"] \
                     and not loop._worktree_dirty(root):
+                _catch_up(loop, root, info)
                 loop.git("checkout", info["base"], root=root)
+
+
+def _catch_up(loop, root: Path, info: dict) -> None:
+    """The base brought up to what is on origin of the pass's, where it
+    fast-forwards: somebody who committed on it keeps it as it is."""
+    base, out = info["base"], info.get("out")
+    if out and _in(loop, root, base, out[-1]):
+        loop._git_attempt(*(("merge", "--ff-only", out[-1])
+                            if loop._current_branch(root) == base else
+                            ("branch", "-f", base, out[-1])), root=root)
 
 
 def _let_go(loop, fx: dict) -> None:
@@ -723,6 +793,13 @@ def _let_go(loop, fx: dict) -> None:
             if info["out"]:
                 info["kept_on"] = put_aside.name_tip(
                     loop, "fixes", root, [sha for sha, _ in rest], info["tip"])
+                # a fix has its card, and a test-fixer's commit its question
+                mine = slice_commits.same(loop, root, _reported(loop, root),
+                                          [sha for sha, _ in rest])
+                if theirs := [sha for sha, said in rest if sha not in mine
+                              and not any(names_entry(said, eid)
+                                          for eid in fx["entries"])]:
+                    put_aside.keep(loop, "fixes", root, theirs, info["tip"])
             else:
                 loop.state.setdefault("fixes_left", {})[key] = info["tip"]
         held = info.get("left", [])
@@ -747,6 +824,22 @@ def _let_go(loop, fx: dict) -> None:
         loop.log(f"[fixes] {len(rest)} commit(s) in {root.name} left out"
                  + ("" if info.get("shared") else f", on {kept_on(info)}"))
     _hold_to(loop, fx)
+
+
+def _reported(loop, root: Path) -> set[str]:
+    """The commits in `root` that test-fixers reported, and those by which the
+    driver had a build made again."""
+    out = {row["again"] for rnd in delivery._rounds(loop)
+           for row in rnd["pushes"] if row.get("again")
+           and row["repo"] == str(root)}
+    for rec in loop.state.get("base_dispatches") or ():
+        if isinstance(rec, dict) and rec.get("role") == "test-fixer":
+            for entry in rec.get("commits") or ():
+                at = loop._reported_commit(entry)
+                if not isinstance(at, str) and Path(
+                        at[0]).resolve() == Path(root).resolve():
+                    out.add(at[2])
+    return out
 
 
 def _seen_through(loop, fx: dict, key: str, info: dict) -> bool:
@@ -791,9 +884,6 @@ def _round(loop, fx: dict) -> None:
             _hold(loop, fx)
         if going:
             _onto_branches(loop, fx)
-            for root, info in _own_branches(loop, fx):
-                if info["commits"] and not info["pushed"]:
-                    _alone(loop, root, info)
             try:
                 if delivery._gate(loop, rnd, PASS) == delivery.FIXED:
                     continue
@@ -835,14 +925,14 @@ def _onto_origin(loop, fx: dict) -> bool:
     whether one was. One that cannot be leaves the fixes out. It is on record
     while it goes on: a rebase that a kill cuts short is the driver's to end
     (`_end_rebase`)."""
-    mine = [info for _, info in _own_branches(loop, fx)]
-    for info in mine:
-        info["taking"] = True
+    for root, info in _own_branches(loop, fx):
+        info["taking"] = loop.git("rev-parse", "--verify", "--quiet",
+                                  f"refs/heads/{info['branch']}", root=root,
+                                  check=False)
     loop._save_state()
     took = loop._take_test_origin()
-    for info in mine:
-        del info["taking"]
     for root, info in _own_branches(loop, fx):
+        _end_rebase(loop, root, info)
         _up_to_out(loop, root, info)
     loop._save_state()
     if behind := delivery._left(loop):
@@ -865,12 +955,23 @@ def _up_to_out(loop, root: Path, info: dict) -> None:
 
 
 def _land_here(loop, fx: dict) -> None:
-    """The fixes on each base, for good, in a project that does not push."""
+    """The fixes on each base, for good, in a project that does not push. One
+    that somebody else committed on since the branch was cut leaves them
+    out."""
     for root, info in _own_branches(loop, fx):
         if info["commits"]:
-            _alone(loop, root, info)
-            loop.git("checkout", info["base"], root=root)
-            loop.git("merge", "--ff-only", info["branch"], root=root)
+            base, line = info["base"], info["branch"]
+            if theirs := slice_commits.log(loop, root, f"{line}..{base}"):
+                raise FixesLeftOut(
+                    f"{base} in {root.name} holds {_not_ours(theirs)}. The "
+                    "fixes cannot go in as a fast-forward")
+            loop.git("checkout", base, root=root)
+            loop.git("merge", "--ff-only", line, root=root)
+
+
+def _not_ours(theirs: list[Commit]) -> str:
+    return (f"{len(theirs)} commit(s) that are not the fixes pass's: "
+            + "; ".join(f"`{c.sha[:12]}` {c.subject}" for c in theirs[-5:]))
 
 
 def _or_left_out(loop, fx: dict, stop: Bailout) -> Bailout:
@@ -1081,7 +1182,8 @@ def _where(fx: dict, keys: list[str]) -> str:
             "and what is committed there goes out with them.")
     if shared:
         said.append(f"In {_join(shared)}, a tree that sessions share, they "
-                    "stand on the branch that is checked out there.")
+                    "stand on the branch that is checked out there, and "
+                    "anybody's push there takes them out meanwhile.")
     return " ".join(said)
 
 
@@ -1290,6 +1392,36 @@ def _ask_rollout(loop, fx: dict, row: dict) -> None:
             "recommend": "Look again"}])
 
 
+def _tell_beside(loop, fx: dict) -> None:
+    """What somebody committed on a base while the pass was at work, in a repo
+    of which it has something out: an event for the operator, who may have meant
+    it to go out with the fixes. It went nowhere, and the base has parted from
+    origin there."""
+    for root, info in _own_branches(loop, fx):
+        base, there = info["base"], _origins(loop, root, info)
+        if not there or not info["out"]:
+            continue
+        theirs = slice_commits.log(loop, root, f"{there}..{base}",
+                                   f"^{info['cut']}", f"^{info['branch']}"
+                                   if _is(loop, root, info["branch"]) else
+                                   f"^{info['out'][-1]}")
+        headline = (f"{base} in {root.name} has commits that did not go out "
+                    "with the fixes")
+        if not theirs or find_by_headline(loop.slice_dir, "event", headline):
+            continue
+        loop._report(
+            "Notable events", headline,
+            f"It holds {_not_ours(theirs)}. They came there while the pass was "
+            "at work. The pass pushes its own commits alone, so origin has the "
+            f"fixes without them, and {base} has parted from origin there.",
+            consequence="what they change is in this checkout alone.",
+            proposal="close, where a run of another slice made them: it takes "
+                     "origin in and pushes them itself. Push them, where they "
+                     "are yours",
+            provenance=f"witnessed — `git log origin/{base}..{base}`",
+            labels=put_aside.LABELS)
+
+
 def _tell_found(loop, fx: dict) -> None:
     """What the project's push command found across a push of the pass's that
     went out, by an exit other than 0, or by none where a stop fell while it
@@ -1349,7 +1481,7 @@ def _close_events(loop, fx: dict) -> None:
             loop.log(f"[fixes] {eid} not struck ({e})")
 
 
-PASS = delivery.Road(_gate_red, _build_red, _check_hold, _ask_build, lent)
+PASS = delivery.Road(_gate_red, _build_red, _check_hold, _ask_build)
 
 
 # -- the end ----------------------------------------------------------------------
@@ -1389,8 +1521,4 @@ def _home(loop, root: Path, info: dict) -> None:
             and loop._git_attempt("checkout", base, root=root)[0]:
         put_aside.tree(loop, "fixes", root)
         loop.git("checkout", base, root=root)
-    there = _origins(loop, root, info)
-    if there and _in(loop, root, line, there):
-        loop._git_attempt(*(("merge", "--ff-only", line)
-                            if loop._current_branch(root) == base else
-                            ("fetch", ".", f"{line}:{base}")), root=root)
+    _catch_up(loop, root, info)

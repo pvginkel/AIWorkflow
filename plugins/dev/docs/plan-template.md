@@ -137,7 +137,7 @@ The mechanical rules the parser holds every author to:
   <why>`, which names a slice review and no target, has the slice go on with review
   n's findings recorded where the driver would otherwise ask the operator about them, and
   `- rewrite R<n> <finding ids> — <why>` says that those findings were taken out of the commits
-  that had them, so that none gets a fix phase
+  that had them, so that none gets a fix phase; both, that the slice goes on with the others
   ([run-loop.md](run-loop.md) § After the last phase, the slice review). A sibling path or a
   `github:` target covers every component of that repo; a component name covers that component, and
   so does `<repo path>:<component>`, for one whose name another repo has too. What each does in the
@@ -215,7 +215,9 @@ The mechanical rules the parser holds every author to:
 - **`Never print: <paths>` marks material that never reaches a transcript** — an optional line under
   `Target:` for a phase whose diff carries what the slice or a ruling says is never printed: a key
   file, an encrypted key, a Secret holding the password to one. The value is one or more paths
-  relative to the Target's root, comma- or space-separated. The driver holds them out of the diffs
+  relative to the Target's root, comma- or space-separated. One in another repo that the phase
+  commits in is written from that repo's root, never as `../<repo>/…`, which is refused. The driver
+  holds them out of the diffs
   it writes for the slice review, the gate's test-fixer and the doc phase (there, out of every
   section of the Target's file), the phase's commits outside its Target among them, and their
   dispatches, and the wrap-up's, which is handed no diff, give the command shape that prints none of

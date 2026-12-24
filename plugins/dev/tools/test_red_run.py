@@ -1227,6 +1227,88 @@ def test_a_noted_suite_red_again_with_nothing_measured_is_the_slices():
                 "answered" in (slice_dir / "plan.md").read_text()
 
 
+def noted_and_unread(tmp, *second, prep=lambda loop: None):
+    """A run whose `app` the test-fixer places before the slice, which is noted,
+    and whose lint has its red phase, so that the full run is made again. The
+    suite is red there too, and on the commit before the slice, and prints
+    nothing that tells the two reds apart. `second` is the sessions from there,
+    and `prep` is given the loop before them: (its slice folder, its loop)."""
+    slice_dir, repo = t.make_slice(tmp)
+    lint = ("app", "lint")
+    return slice_dir, RedLoop(slice_dir, [
+        V["exec_done"], fixer("issues", "before_slice"),
+        work("red2", fixed(lint), prep), *second], repo_root=repo,
+        sweep_reds={RED, lint}, base_gates=[False],
+        row_facts={RED: {"rerun": rerun()}})
+
+
+def test_a_noted_red_the_driver_cannot_read_is_measured_by_the_fixer_again():
+    """It was taken for the slice's: a phase that nothing could turn green, its
+    gate on that same suite, and the run ended there (blocking 14 of the review
+    of the driver's fixes). Where the round places it in the slice, a new red
+    beside the old one, it has that phase, whose brief is that round's."""
+    review = V["review_signoff"], *t.TAIL
+    for said, reds in (
+            (fixer("issues", "before_slice"), []),
+            (fixer("issues", "unplaced"), []),
+            (fixer("clean", "before_slice", effect=fixed(RED, head="fix2")),
+             []),
+            (fixer("issues", "in_slice", summary="test_total is new"),
+             ["test"])):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, r = noted_and_unread(tmp, said, *(
+                [work("red3", fixed(RED))] if reds else []), *review)
+            assert ran(r) == 0, said
+            state = t.load_state(slice_dir)
+            assert [row["verb"] for rec in state["red_phases"].values()
+                    for row in rec["rows"]] == ["lint", *reds], said
+            assert base_suites(r) == ["app"], "the driver looked first"
+            store = json.loads((slice_dir / "close-out.json").read_text())
+            [note] = state["noted_reds"]
+            assert [e["id"] for e in store["entries"]
+                    if e["kind"] == "defect"] == [note["entry"]]
+            assert (note["sweep"], note["head"]) == (
+                (2, "red2") if said[1]["outcome"] == "issues" and not reds
+                else (1, "abc123")), said
+            plan = t.flat((slice_dir / "plan.md").read_text())
+            assert ("The test-fixer's round (r2) answered `issues`: "
+                    "test_total is new" in plan) is bool(reds)
+
+
+def test_a_red_no_run_had_noted_has_no_second_round_of_the_fixers():
+    """A fix that did not last: the suite is the slice's, and has its phase."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = t.make_slice(tmp)
+        r = RedLoop(slice_dir, [
+            V["exec_done"],
+            fixer("clean", "in_slice", effect=fixed(head="fix1")),
+            work("red2", fixed(RED)), V["review_signoff"], *t.TAIL],
+            repo_root=repo, sweep_reds={RED}, base_gates=[False],
+            row_facts={RED: {"rerun": rerun()}})
+        assert ran(r) == 0
+        assert roles(r).count("test-fixer") == 1
+        assert list(t.load_state(slice_dir)["red_phases"]) == ["2"]
+
+
+def test_a_stop_in_a_fixers_second_round_has_the_resume_finish_it():
+    """The first one's record is the suite's too, and is over."""
+    def killed(*args, **kw):
+        raise KeyboardInterrupt
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, r = noted_and_unread(tmp, prep=lambda loop: setattr(
+            loop, "_spawn", killed))
+        assert ran(r) == 130
+        r2 = RedLoop(slice_dir, [
+            fixer("issues", "before_slice"), V["review_signoff"], *t.TAIL],
+            resume=True, repo_root=r.repo_root)
+        r2.fake_git.head = "red2"
+        assert ran(r2) == 0
+        rounds = [(rec["round"], rec["sweep"], rec["placed"]) for rec in
+                  t.load_state(slice_dir)["base_dispatches"]
+                  if rec["role"] == "test-fixer"]
+        assert rounds == [(1, 1, "before_slice"), (2, 2, "before_slice")]
+
+
 def two_suites(tmp, second, *then, other="web"):
     """A run whose `app` is noted as older than the slice and whose `other`
     gets a fixer's commit, `app`'s row being `second` from then on, and `then`

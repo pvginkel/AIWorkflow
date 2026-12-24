@@ -89,6 +89,47 @@ def same(loop, root: Path, old: Iterable[str], new: Iterable[str]) -> set[str]:
                    for one, other in ((sha, c.sha), (c.sha, sha)))}
 
 
+def stands(loop, root: Path, sha: str, tree: str) -> bool | None:
+    """Whether what the commit `sha` changed is in `tree`, by laying the change
+    on it once more: True where that changes nothing, and False where it brings
+    the whole of it back, so that nothing of it is there. None where it brings a
+    part, or does not go on: somebody has changed some of it since. A commit's
+    name says none of this: one that was reverted is on its branch still, and
+    one whose change origin had already is on none."""
+    if loop.git("rev-list", "--count", "--no-walk", "--max-parents=1",
+                "--min-parents=1", sha, root=root, check=False) != "1":
+        return True             # a merge, or a commit with nothing before it
+    code, out = loop._git_attempt(
+        "merge-tree", "--write-tree", "--no-messages",
+        f"--merge-base={sha}^", tree, sha, root=root)
+    if code == 0 and out == loop.git("rev-parse", f"{tree}^{{tree}}", root=root):
+        return True
+    return False if code == 0 and lines(loop, root, tree, out) == lines(
+        loop, root, f"{sha}^", sha) else None
+
+
+def lines(loop, root: Path, was: str, now: str) -> list[str]:
+    """The lines that differ between two trees, whatever stands around them."""
+    return [line for line in loop.git(
+        "diff", "-U0", "--binary", "--no-ext-diff", "--no-renames", was, now,
+        root=root
+    ).splitlines() if not line.startswith(("@@", "index "))]
+
+
+def files(loop, root: Path, sha: str) -> list[str]:
+    """The files that the commit `sha` changed."""
+    return [name for name in loop.git(
+        "show", "--name-only", "--no-renames", "--format=", "-z", sha,
+        root=root, check=False).split("\0") if name]
+
+
+def changed_in(loop, root: Path, sha: str, *what: str) -> list[Commit]:
+    """The commits of `what`, the oldest first, that touch a file which `sha`
+    changed."""
+    names = files(loop, root, sha)
+    return log(loop, root, *what, "--", *names) if names else []
+
+
 # -- the record ----------------------------------------------------------------
 
 class Made(NamedTuple):

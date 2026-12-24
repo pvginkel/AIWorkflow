@@ -323,6 +323,58 @@ def prompts(loop, role):
     return [p for r, p in loop.prompts if r == role]
 
 
+# -- whose checkout it is ------------------------------------------------------
+
+def test_no_run_works_in_a_checkout_that_stands_on_another_runs_branch():
+    """The slice stood at a question, and another one's fixes pass was stopped in
+    its test-fixer's round: its branch is checked out with that round's edits.
+    The run was resumed there, had its own fixer commit on it, took its base to
+    the other's red fix and pushed it (blocking 2 of the review of W6's
+    fixes)."""
+    for branch, whose in (("phase/075-fixes", "the fixes pass of slice 075"),
+                          ("phase/075-P2", "the run of slice 075")):
+        with door(ahead=("App",)) as d:
+            base = d.head(d.app)
+            sh(d.app, "checkout", "-q", "-b", branch)
+            t.local_commit(d.app, "src/theirs.py")
+            (d.app / "src" / "half.py").write_text("half\n")
+            assert d.runs() == 3
+            bail = json.loads((d.slice_dir / "bailout.json").read_text())
+            assert bail["reason"] == "blocked" and whose in bail["details"]
+            assert not d.r.did and d.head(d.app) == base
+            assert (d.app / "src" / "half.py").exists()
+            assert sh(d.app, "rev-parse", "--abbrev-ref", "HEAD") == branch
+            # and goes on once the checkout is back
+            (d.app / "src" / "half.py").unlink()
+            sh(d.app, "checkout", "-q", "main")
+            assert d.runs([V["test_clean"]]) == 0, logged(d, "")[-20:]
+            assert d.out(d.app) and d.head(d.app) == base
+
+
+def test_a_run_under_way_stops_where_another_takes_its_checkout():
+    """Both drivers alive: a pass takes its branch while this run's docs are
+    written in the primary repo, or its phases elsewhere."""
+    def taken(loop):
+        sh(d.deploy, "checkout", "-q", "-b", "phase/075-fixes")
+
+    with door(ahead=("App",)) as d:
+        d.r.state["phases"]["2"] = {"status": "pending", "target": "../Deploy"}
+        plan = d.slice_dir / "plan.md"
+        plan.write_text(plan.read_text().rstrip() + "\n\n### P2 — the chart\n"
+                        "Target: ../Deploy\n\nThe chart has it.\n")
+        taken(d.r)
+        d.r._save_state()
+        d.r.resume = True
+        try:
+            quiet(lambda: d.r._run_phase(next(
+                p for p in d.r._load_plan() if p.id == "2")))
+        except Bailout as bail:
+            assert bail.reason == "blocked"
+            assert "the fixes pass of slice 075" in bail.details
+        else:
+            raise AssertionError("the phase ran on the other's branch")
+
+
 # -- one repo at a time, each followed to its end ------------------------------
 
 def test_each_repo_is_pushed_and_followed_to_its_end_before_the_next():
@@ -1239,7 +1291,7 @@ def pushes(code=0):
     """A wrapper that makes the push and then exits `code`."""
     def makes(loop, env, log_path):
         sh(env["DEV_PUSH_REPO"], "push", "-q", "origin",
-           env["DEV_PUSH_BRANCH"])
+           f"{env['DEV_PUSH_COMMIT']}:refs/heads/{env['DEV_PUSH_BRANCH']}")
         return code
     return makes
 
@@ -3758,7 +3810,7 @@ def test_a_build_known_to_be_red_as_a_stop_fell_is_told_as_that():
 
 def test_a_take_of_origin_that_a_kill_cut_short_is_taken_back():
     """The rebase stood under way in the repo, and the next phase there could
-    not be begun."""
+    not be begun. An edit made on top of it went with the abort."""
     with door(ahead=("Deploy",)) as d:
         t.pushed(d.deploy_far, "src/slice.py", "theirs\n")
         real = d.r._git_attempt
@@ -3772,6 +3824,7 @@ def test_a_take_of_origin_that_a_kill_cut_short_is_taken_back():
         with contextlib.suppress(KeyboardInterrupt):
             d.deliver()
         assert d.r._merge_under_way(d.deploy)
+        (d.deploy / ".kubecoder" / "project.yaml").write_text("by hand\n")
         seen = []
         clean = (*V["test_clean"], lambda loop: (
             seen.append(loop._merge_under_way(d.deploy)),
@@ -3779,6 +3832,9 @@ def test_a_take_of_origin_that_a_kill_cut_short_is_taken_back():
             by_hand(d.deploy)))
         assert d.runs([clean]) == 0 and seen == [False]
         assert "taking" not in t.load_state(d.slice_dir)
+        patch = d.slice_dir / "set-aside" / "stop-Deploy.patch"
+        assert "+by hand" in patch.read_text()
+        assert patch.name in str(entries(d, "was put aside"))
 
 
 def test_a_shared_repos_commit_is_the_slices_under_another_sha():
@@ -4042,9 +4098,38 @@ def test_a_suite_that_had_its_phase_is_asked_about_though_its_fixer_was_blocked(
             "target": "app", "sweep": 1, "appended": True,
             "rows": [{"repo": str(d.app), "component": "app",
                       "verb": "test"}]}}
-        [ask] = d.stops("red_question").asks
+        bail = d.stops("red_question")
+        [ask] = bail.asks
         assert "P8 was appended for it" in ask["body"]
         assert entries(d, "was blocked on") == []
+        # and as what it is, red once and green on the gate's second run
+        assert ask["headline"].endswith("app test red now and then")
+        assert "passed when the gate ran again on the same tree" in ask["body"]
+        assert "fails on the slice's tree" not in ask["body"]
+        assert ask["recommend"] == "Go on"
+        assert "green on a second run of the same tree" in t.flat(bail.details)
+
+
+def test_a_red_its_blocked_fixer_places_in_the_slice_is_the_operators():
+    """The suite passed on the second run, and the slice went out: nothing
+    outside it was the cause (blocking 3 of the review of W6b)."""
+    said = "red 3 of 5 here, 0 of 5 before the slice: its new cache is shared"
+    with door(script=[fixer("blocked", "in_slice", summary=said)],
+              delivery_gates=[False, True], ahead=("App",)) as d:
+        [ask] = d.stops("red_question").asks
+        assert not d.rows and entries(d, "was blocked on") == []
+        assert ask["headline"].endswith("app test red now and then")
+        body = t.flat(ask["body"])
+        for words in ("passed when the gate ran again on the same tree",
+                      "was blocked, and places the red in the slice", said):
+            assert words in body, words
+        assert "fails on the slice's tree" not in body
+        assert ask["recommend"] == "Fix it in a phase"
+        # answered with no ruling: that phase, though the gate is green now
+        r = d.again()
+        assert d.deliver() is True and r.did == []
+        [rec] = r.state["red_phases"].values()
+        assert rec["target"] == "app" and rec["appended"]
 
 
 def test_a_kill_behind_a_blocked_fixer_loses_neither_its_second_run_nor_the_event():
@@ -4303,13 +4388,26 @@ class GatingLoop(DoorLoop):
 
 
 @contextlib.contextmanager
-def gating(suites=None, **kw):
-    """`door` over a GatingLoop, its Deploy with a component of its own,
-    `chart`, no other repo has."""
+def gating(suites=None, deploy=("chart",), **kw):
+    """`door` over a GatingLoop, its Deploy with components of its own, `deploy`,
+    that no other repo has."""
     with patched(t.run_loop,
-                 load_project_dirs=t.kc_lists(Deploy=["chart"])), \
+                 load_project_dirs=t.kc_lists(Deploy=list(deploy))), \
             door(loop=GatingLoop, suites=suites, **kw) as d:
         yield d
+
+
+def selects(d, *components):
+    """Deploy's gate selects over a commit of the slice's, each of its suites
+    whole and green on the one before: a red there is measured."""
+    t.edit(d.deploy, ".aiworkflowrc", t.DOC_SELECTING_RC)
+    tree, key = sh(d.deploy, "rev-parse", "HEAD^{tree}"), str(d.deploy)
+    d.r.state["gate_sweep"]["trees"] = {key: tree}
+    d.r.state["gate_greens"] = [{
+        "repo": key, "component": name, "verb": "test", "tree": tree,
+        "outcome": "green", "run": "sweep r1", "log": "/logs/Deploy",
+        "sweep": 1} for name in components]
+    t.local_commit(d.deploy, "src/slice.py")
 
 
 def test_each_repos_gate_runs_there_over_its_own_components_once_a_tree():
@@ -4340,14 +4438,7 @@ def test_a_siblings_red_over_a_selection_is_measured_in_the_sibling():
         with gating(suites, ahead=(),
                     script=[] if older else [fixer("issues", "in_slice")]
                     ) as d:
-            t.edit(d.deploy, ".aiworkflowrc", t.DOC_SELECTING_RC)
-            tree, key = sh(d.deploy, "rev-parse", "HEAD^{tree}"), str(d.deploy)
-            d.r.state["gate_sweep"]["trees"] = {key: tree}
-            d.r.state["gate_greens"] = [{
-                "repo": key, "component": "chart", "verb": "test",
-                "tree": tree, "outcome": "green", "run": "sweep r1",
-                "log": "/logs/Deploy", "sweep": 1}]
-            t.local_commit(d.deploy, "src/slice.py")
+            selects(d, "chart")
             if older:
                 assert d.deliver() is False and d.out(d.deploy)
                 entry, _ = t.the_one_entry(d.slice_dir)
@@ -4356,6 +4447,92 @@ def test_a_siblings_red_over_a_selection_is_measured_in_the_sibling():
                 d.stops("red_question")
                 assert not d.rows
             assert not suites["chart"], "each of the four was run"
+
+
+def test_another_suites_red_in_a_second_look_is_met_as_the_gates_own():
+    """The gate stops at its first red. The suite in question passed, the one
+    behind it went red there, and the slice went out with nobody told, or, red
+    twice, with an event that it had passed (blocking 2 of the review of W6b).
+    The second look is the driver's, or the measurement's, whose run of the
+    failing test alone is red on another."""
+    for measured, stands in itertools.product((False, True), repeat=2):
+        reds = {"chart": [[T1], [T2]][:1 + measured],
+                "web": [[T2]] * (1 + stands)}
+        with gating(reds, deploy=("chart", "web"),
+                    ahead=() if measured else ("Deploy",),
+                    script=[fixer("blocked")] * 2) as d:
+            if measured:
+                selects(d, "chart", "web")
+            if stands:
+                bail = d.stops("blocked", question=False)
+                assert "Deploy/web" in bail.details and not d.rows
+            else:
+                assert d.deliver() is False and d.out(d.deploy)
+            assert [rec["component"] for rec in d.r.state["base_dispatches"]
+                    if rec["role"] == "test-fixer"] == ["chart", "web"]
+            assert len(entries(d, "blocked on Deploy/chart's red")) == 1
+            assert len(entries(d, "blocked on Deploy/web's red")) == (
+                not stands)
+            assert not reds["web"], "each of its reds was met"
+
+
+def had_its_phase(d, root, component):
+    """The suite had its red phase: red again, it is the operator's to rule."""
+    d.r.state["red_phases"] = {"8": {
+        "target": component, "sweep": 1, "appended": True,
+        "rows": [{"repo": str(root), "component": component,
+                  "verb": "test"}]}}
+
+
+def lets_go_on(d, *components):
+    """The operator's `Go on`, for each of these suites."""
+    plan = d.slice_dir / "plan.md"
+    plan.write_text(plan.read_text().replace(
+        "## Phases\n", "## Driver rulings\n\n" + "".join(
+            f"- accept {name} test — go on\n" for name in components)
+        + "\n## Phases\n"))
+
+
+def test_a_red_met_in_a_second_look_outlives_the_stop_on_the_first():
+    """The operator is asked about the one suite, and lets it go on. The other
+    one's red is met by the resume, though its suite is green by then, once the
+    gate comes to its repo: behind App, a repo with nothing of its own to say,
+    it was dropped there. Not where they let that suite go on too."""
+    for repo, first, both in (("App", "app", False), ("Deploy", "chart", False),
+                              ("Deploy", "chart", True)):
+        with patched(t.run_loop, load_project_dirs=t.kc_lists(
+                **{repo: [first, "web"]})), door(
+                    loop=GatingLoop, ahead=(repo,),
+                    suites={first: [[T1]], "web": [[T2]]},
+                    script=[fixer("blocked")]) as d:
+            root = d.app if repo == "App" else d.deploy
+            had_its_phase(d, root, first)
+            [ask] = d.stops("red_question").asks
+            assert f"{repo}/{first}" in ask["headline"]
+            lets_go_on(d, *(first, "web")[:1 + both])
+            d.again([] if both else [fixer("clean", effect=fixes(root=root))])
+            assert d.deliver() is False and d.out(root)
+            asked = prompts(d.r, "test-fixer")
+            assert ["--project web" in said for said in asked] == [True] * (
+                not both)
+
+
+def test_a_red_met_in_one_repo_waits_out_another_that_is_met_before_it():
+    """Somebody committed in App over the stop, and a second look there ended on
+    another suite's red too: that took the place of Deploy's, which then went
+    out green and unsaid."""
+    with patched(t.run_loop, load_project_dirs=t.kc_lists(
+            App=["app", "ui"], Deploy=["chart", "web"])), door(
+                loop=GatingLoop, suites={"chart": [[T1]], "web": [[T2]]},
+                script=[fixer("blocked")]) as d:
+        had_its_phase(d, d.deploy, "chart")
+        d.stops("red_question")
+        lets_go_on(d, "chart")
+        t.local_commit(d.app, "src/by_hand.py")
+        d.again([fixer("blocked")] * 3, suites={"app": [[T1]], "ui": [[T2]]})
+        assert d.deliver() is False and d.out(d.app) and d.out(d.deploy)
+        for suite in ("App/app", "App/ui", "Deploy/web"):
+            assert len(entries(d, f"blocked on {suite}'s red")) == 1, suite
 
 
 def test_a_fixer_is_told_who_has_what_it_hands_back():
@@ -5140,6 +5317,72 @@ def test_no_text_of_a_run_is_read_as_a_full_test_run():
     row = {"repo": "/work/App", "component": None, "verb": "test"}
     assert red_run.suite(row) == "App"
     assert red_run.command(row) == "kc project test"
+
+
+def test_a_ruling_that_accepts_a_red_build_has_none_started():
+    """The resume went over the same commit, found it red still, and pushed an
+    empty one to have it built: the answer to another question."""
+    with door(loop=BuildLoop, here=[[T1]], there=[[T1]], ahead=("App",),
+                script=[fixer("issues", "unplaced")],
+                commands={FOLLOW: [lists_red(T1)]}) as x:
+        x.stops("delivery_red")
+        plan = x.slice_dir / "plan.md"
+        plan.write_text(plan.read_text().replace(
+            "## Phases\n", "## Driver rulings\n\n- accept app test — go on\n\n"
+                           "## Phases\n"))
+        x.again(here=[[T1]], commands={FOLLOW: [lists_red(T1)]})
+        assert x.deliver() is False
+        assert "push App" not in steps(x)
+        assert [row["outcome"] for row in x.rows] == ["build_red",
+                                                      "red_accepted"]
+
+
+def test_a_red_build_is_not_built_again_behind_a_stop_on_something_else():
+    """The driver was killed before the question on it was on record, and the
+    next one stopped on a command that could not tell. That stop is no question
+    on the build, and what resumes it no answer."""
+    with door(loop=BuildLoop, here=[[]], ahead=("App",),
+                script=[fixer("issues", "unplaced")],
+                commands={FOLLOW: [lists_red(T1)]}) as x:
+        dies_unasked("asks")(x.r)
+        with contextlib.suppress(KeyboardInterrupt, Bailout):
+            x.deliver()
+        x.again(commands={FOLLOW: [4, 4]})
+        x.stops("blocked", question=False)
+        x.again(here=[[]], commands={FOLLOW: [lists_red(T1)]})
+        x.stops("delivery_red")
+        assert "push App" not in steps(x)
+
+
+def test_what_a_failed_rollout_holds_back_waits_out_a_round_that_went_back():
+    """Nobody has looked at the rollout. An answer to it is committed, whose gate
+    is red and has its phase: the round after that one sent Deploy out."""
+    with door() as x:
+        site = third(x)
+        x.r.commands[FOLLOW] = [2]
+        assert x.deliver() is False
+        t.local_commit(site, "src/answer.py")
+        with patched(delivery, _gate=lambda *a: delivery.PHASES):
+            assert x.deliver() is True
+        x.merges("9", site, "src/fix9.py")
+        x.r.did.clear()
+        x.r.commands[FOLLOW] = [2]
+        assert x.deliver() is False
+        assert steps(x) == ["push Site", f"{FOLLOW} App"]
+        assert not x.out(x.deploy)
+
+
+def test_a_page_of_an_earlier_run_of_the_docs_goes_out_of_a_shared_repo():
+    """A phase came behind it, and the docs of that one had nothing to say
+    there: taken for another session's, it was never pushed, and the run ended
+    clean."""
+    with door(ahead=("App",)) as x:
+        x.r._is_shared = lambda root: Path(root) == x.deploy
+        page = t.local_commit(x.deploy, "docs/slice.md")
+        x.r.state["doc_phase"] = {"commits": [], "earlier": [
+            {"commits": [{"repo": str(x.deploy), "sha": page}]}]}
+        assert x.deliver() is False
+        assert x.r._all_out() and x.out(x.deploy)
 
 
 if __name__ == "__main__":

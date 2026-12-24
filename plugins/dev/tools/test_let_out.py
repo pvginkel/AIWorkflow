@@ -469,6 +469,21 @@ def test_the_module_reaches_the_driver_through_the_loop_alone():
     assert imported == {"close_out", "pathlib", "re", "slice_commits"}
 
 
+def test_commits_written_anew_with_nothing_pushed_let_nothing_out():
+    """Somebody made one commit of the slice's two over a stop. Origin has
+    neither, and the entry that a change since is about is still asked about."""
+    with d.door(ahead=()) as x:
+        changes(x.app, "src/other.py")
+        changes(x.app)
+        x.r.state["phases"]["1"]["landed"]["head"] = x.head(x.app)
+        eid = enter(x)
+        cleared(x, eid)
+        d.quiet(x.r._owed_hold)
+        t.sh(x.app, "reset", "-q", "--soft", "origin/main")
+        changes(x.app, text="changed = 'again'\n", subject="all of it")
+        assert asked(x) == [eid] and not x.out(x.app)
+
+
 if __name__ == "__main__":
     _tests = [v for k, v in sorted(globals().items())
               if k.startswith("test_") and callable(v)]

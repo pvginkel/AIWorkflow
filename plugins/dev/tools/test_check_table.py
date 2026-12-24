@@ -10,6 +10,7 @@ Stdlib only; runs standalone and under pytest.
 Run: `python3 ${CLAUDE_PLUGIN_ROOT}/tools/test_check_table.py` or via pytest.
 """
 
+import copy
 import json
 import re
 import sys
@@ -19,6 +20,7 @@ TOOLS = Path(__file__).resolve().parent
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
+import check_table  # noqa: E402
 import close_out  # noqa: E402
 import delivery  # noqa: E402
 import test_fixes_delivery as f  # noqa: E402
@@ -43,6 +45,7 @@ BARE = conf()
 GONE = "This check is no longer in `.aiworkflowrc`"
 BROKEN = SCANNED + "\n[delivery\n"
 HOLD = "## Push holds\n\n- app — waits for a word"
+WAITING = ".git/aiworkflow-checks.json"
 
 
 def checks(loop):
@@ -69,6 +72,37 @@ def lands(d, pid, root, base):
         "status": "merged", "target": t.PROJECT,
         "landed": {"root": str(root), "base": base, "head": d.head(root)}}
     d.r._save_state()
+
+
+def beside(d):
+    """Another slice in the clones of `d`, with a record of its own and nothing
+    made yet."""
+    two = copy.copy(d)
+    two.slice_dir = d.slice_dir.with_name("075_another_slice")
+    two.slice_dir.mkdir()
+    for name in ("plan.md", "verification.json"):
+        (two.slice_dir / name).write_text((d.slice_dir / name).read_text())
+    two.r = two.loop()
+    two.r.state = {**copy.deepcopy(d.r.state), "slice": two.slice_dir.name,
+                   "phases": {}}
+    two.r._owned = two.r._owns_state = True
+    two.r._ensure_report()
+    return two
+
+
+def makes(d, pid, root, path="src/another.py"):
+    """Phase `pid`'s one commit in `root`, landed there."""
+    was = d.head(root)
+    t.local_commit(root, path)
+    lands(d, pid, root, was)
+
+
+def delivers(d):
+    """Delivery to its end, and the slice over: the checks it ran."""
+    assert d.deliver() is False
+    delivery.tested(d.r)
+    d.r.devlock.release(lambda *_: None)
+    return checks(d.r)
 
 
 def document(d):
@@ -187,7 +221,206 @@ def test_a_phases_start_that_brings_the_base_up_to_origin_moves_it_too():
             sh(d.app, "fetch", "-q")
             quiet(lambda d=d: d.r._sync_base("2", d.app, "main"))
             assert d.head(d.app) == tip
+            check_table.before(d.r, d.app)
             assert (d.r.state["delivery"]["table_at"] == tip) is moves, ahead
+
+
+def test_another_slices_push_takes_no_check_off_the_one_that_goes_on():
+    """It stood at a question, the table edited in its first phase, and the push
+    of another slice took that edit to origin before it ever delivered. What it
+    committed then went out unread, in either repo (blocking 9 of the review of
+    W6's fixes)."""
+    for target, name in ((t.PROJECT, "App"), ("../Deploy", "Deploy")):
+        with door(SCANNED, ahead=()) as d:
+            two, root = beside(d), d.app.with_name(name)
+            t.append_phase("2", "The table")(d.r)
+            t.append_phase("3", "The key", target)(d.r)
+            assert d.runs([
+                (*V["exec_done"], lambda loop, d=d: edits(d.app, BARE)),
+                ("code-writer", {"outcome": "question", "summary": "Which?"})],
+                at="phases") == 4
+            makes(two, "1", d.app)
+            assert delivers(two) == [f"{SCAN} App"] and d.out(d.app)
+            assert SCAN not in sh(d.app, "show", "origin/main:.aiworkflowrc")
+            assert d.runs([
+                (*V["exec_done"], lambda loop, root=root: t.local_commit(
+                    root, "src/key.py")), V["review_signoff"],
+                V["test_clean"]], at="phases", commands={SCAN: [1]}) == 4
+            assert checks(d.r) == [f"{SCAN} {name}"] and not d.out(root)
+
+
+def test_the_table_of_before_is_origins_up_to_the_first_of_the_slices_own():
+    """What another slice put there under it counts, and what came in behind
+    it does not: by then it can be the slice's own table that they went by."""
+    with door(SCANNED, ahead=("App",), commands={SCAN: [1]}) as d:
+        d.stops("delivery_hold")
+        sh(d.app, "reset", "-q", "--hard", "origin/main")
+        was = d.head(d.app)
+        edits(d.app, SCANNED + "# the slice's\n")
+        lands(d, "1", d.app, was)
+        under = t.pushed(d.app_far, ".aiworkflowrc", "# theirs\n" + TWO)
+        sh(d.app, "pull", "-q", "--rebase", "origin", "main")
+        edits(d.app, BARE, "the slice's, by hand")
+        sh(d.app, "push", "-q", "origin", "main")
+        sh(d.app_far, "pull", "-q")
+        t.pushed(d.app_far, "src/behind.py", "x = 1\n")
+        sh(d.app, "pull", "-q", "--rebase", "origin", "main")
+        makes(d, "2", d.app)
+        d.again(commands={LICENCES: [1]})
+        d.stops("delivery_hold")
+        assert checks(d.r) == [f"{SCAN} App", f"{LICENCES} App"]
+        assert d.r.state["delivery"]["table_at"] == under
+
+
+def test_what_somebody_brought_in_of_origins_table_by_hand_holds():
+    """The table of before stood where the driver had first asked, but for what
+    it took in itself. A check that another slice had added was gone, once the
+    conflict in the file was settled with this one's text, and one that another
+    slice had retired ran on (advisory 19 of the review of W6's fixes)."""
+    one = TWO.replace(f'"{SCAN}", ', "")
+    mine = one.replace(f'"{LICENCES}"]', f'"{LICENCES}", "mine"]')
+    for was, theirs, edited, held in ((one, TWO, mine, [f"{SCAN} App"]),
+                                      (TWO, one, TWO + "# mine\n", [])):
+        with door(was, ahead=("App",), commands={LICENCES: [1]}) as d:
+            at = d.head(d.app)
+            edits(d.app, edited)
+            lands(d, "1", d.app, at)
+            d.again(commands={LICENCES: [1]})
+            d.stops("delivery_hold")
+            t.pushed(d.app_far, ".aiworkflowrc", theirs)
+            sh(d.app, "fetch", "-q")
+            sh(d.app, "rebase", "-q", "-X", "theirs", "origin/main")
+            d.again(commands={SCAN: [1]})
+            if held:
+                assert SCAN not in (d.app / ".aiworkflowrc").read_text()
+                d.stops("delivery_hold")
+            else:
+                assert d.deliver() is False and d.out(d.app)
+            assert [step for step in checks(d.r) if SCAN in step] == held
+
+
+# -- what another slice left waiting ----------------------------------------------
+
+def leaves(d, over=lambda: None):
+    """The slice took Deploy's scan off, which holds what it committed there
+    since: the next slice, with a commit there too, made once `over` was."""
+    two = beside(d)
+    rewrites_the_table(d, conf(app=("before", "follow")))
+    assert delivers(d) == [f"{SCAN} App"] and d.out(d.app)
+    d.merges("2", d.deploy, "src/key.py")
+    d.again(commands={SCAN: [1]})
+    d.stops("delivery_hold")
+    over()
+    makes(two, "1", d.deploy)
+    two.again(commands={SCAN: [1]})
+    return two
+
+
+def test_what_a_slice_left_behind_is_read_by_its_checks_before_the_next_push():
+    """The push of the next slice took it along, by the table that no longer had
+    the scan which held it (blocking 10 of the review of W6's fixes). A rebase
+    since makes it no other."""
+    def rebased():
+        t.pushed(d.deploy_far, "pins.yaml", "dev-7\n")
+        sh(d.deploy, "pull", "-q", "--rebase", "origin", "main")
+
+    with door(SCANNED, ahead=("App",)) as d:
+        two = leaves(d, rebased)
+        [ask] = two.stops("delivery_hold").asks
+        assert checks(two.r) == [f"{SCAN} Deploy"] and not d.out(d.deploy)
+        assert f"{d.slice_dir.name} left commits there that never went out" \
+            in ask["body"]
+        assert labels(ask)[1] == "Retire it"
+        two.again()
+        assert delivers(two) == [f"{SCAN} Deploy"] and d.out(d.deploy)
+        assert not (d.deploy / WAITING).exists()
+        two.merges("2", d.deploy)
+        two.again()
+        assert delivers(two) == [] and d.out(d.deploy)
+
+
+def test_what_a_slice_left_and_somebody_took_away_holds_no_later_one():
+    """Pushed by hand over the stop, or thrown away. The check ran for as long as
+    anything at all waited there, and the stop said that the other's did."""
+    for does in (("push", "-q", "origin", "main"),
+                 ("reset", "-q", "--hard", "origin/main")):
+        with door(SCANNED, ahead=("App",)) as d:
+            two = leaves(d, lambda d=d, does=does: sh(d.deploy, *does))
+            assert delivers(two) == [] and d.out(d.deploy), does
+
+
+def test_a_held_commit_amended_under_a_message_of_its_own_is_still_read():
+    """As one is that somebody cleared: by its subject it was no other's any
+    more, and it went out unread. Taken off the base it holds nothing."""
+    with door(SCANNED, ahead=("App",)) as d:
+        two = leaves(d, lambda: sh(d.deploy, "commit", "-q", "--amend", "-m",
+                                   "the key, said another way"))
+        two.stops("delivery_hold")
+        assert checks(two.r) == [f"{SCAN} Deploy"] and not d.out(d.deploy)
+        sh(d.deploy, "rebase", "-q", "--onto", "origin/main", "main~1")
+        two.again(commands={SCAN: [1]})
+        assert delivers(two) == [] and d.out(d.deploy)
+
+
+def test_a_slice_run_anew_is_held_by_what_its_last_run_left():
+    """Its record was deleted. The table of before had the slice's own edit by
+    then, and that wrote over what stood beside the commits: the word went
+    out."""
+    with door(SCANNED, ahead=("App",)) as d:
+        d.r.state["created_at"] = "2026-12-23T09:00:00+01:00"
+        leaves(d)
+        d.r.state.update(created_at="2026-12-24T09:00:00+01:00", phases={})
+        del d.r.state["delivery"]
+        makes(d, "1", d.deploy, "src/more.py")
+        d.again(commands={SCAN: [1]})
+        [ask] = d.stops("delivery_hold").asks
+        assert checks(d.r) == [f"{SCAN} Deploy"] and not d.out(d.deploy)
+        assert f"{d.slice_dir.name} left commits there" in ask["body"]
+
+
+def test_a_persons_answer_retires_a_check_of_what_another_slice_left_too():
+    with door(SCANNED, ahead=("App",)) as d:
+        two = leaves(d)
+        stopped(two, "Retire it")
+        assert delivers(two) == [] and d.out(d.deploy)
+
+
+def test_the_fixes_pass_runs_no_check_for_what_waits_on_the_base():
+    """It pushes its own branch, and takes nothing of the base along."""
+    with fixing(of(SCANNED), commands={SCAN: [1]}) as p:
+        p.stops(4, "delivery_hold")
+        waits = t.local_commit(p.repos[APP], "src/waits.py")
+        (p.repos[APP] / WAITING).write_text(json.dumps(
+            {"073_left": {"commits": [waits], "checks": [LICENCES]}}))
+        assert p.delivers() == {"B1": "landed"}
+        assert checks(p.r) == [f"{SCAN} {APP}"]
+
+
+def test_a_check_retired_on_purpose_runs_before_no_later_slices_push():
+    """The slice that took it off left nothing there, whether it had something
+    to push from that repo or not."""
+    for ahead in (("App", "Deploy"), ("App",)):
+        with door(SCANNED, ahead=ahead) as d:
+            two = beside(d)
+            rewrites_the_table(d, conf(app=("before", "follow")))
+            assert delivers(d) == [f"{SCAN} {name}" for name in ahead]
+            makes(two, "1", d.deploy)
+            two.again()
+            assert delivers(two) == [] and d.out(d.deploy), ahead
+
+
+def test_a_file_of_waiting_checks_that_does_not_read_holds_the_push():
+    """Whatever is wrong with it: one of another shape was a traceback."""
+    with door(SCANNED, ahead=("Deploy",)) as d:
+        for text in ('{"073_left": [', "[]", '{"073_left": ["scan"]}',
+                     '{"073_left": {"checks": ["scan"]}}'):
+            (d.deploy / WAITING).write_text(text)
+            bail = d.stops("blocked", question=False)
+            assert f"{d.deploy / WAITING} does not read" in bail.details, text
+            d.again()
+        (d.deploy / WAITING).unlink()
+        assert not d.out(d.deploy)
+        assert delivers(d) == [f"{SCAN} Deploy"] and d.out(d.deploy)
 
 
 # -- a table that does not read --------------------------------------------------
@@ -209,16 +442,16 @@ def test_a_broken_table_of_origins_ends_no_run_for_good():
         with door(SCANNED) as d:
             tip = t.pushed(d.app_far, ".aiworkflowrc", BROKEN)
             d.stops("protocol_failure", question=False)
-            assert d.r.state["delivery"]["table_at"] == tip
             for mend in mends:
                 mend(d)
             r = d.again()
             assert d.deliver() is False and d.out(d.app) and d.out(d.deploy)
-            if there in mends:      # taken in, with the table it retires in
+            if here in mends[:1] and there not in mends:
+                assert d.r.state["delivery"]["table_at"] == tip
+                assert f"{SCAN} App" in r.did, "the last that read has the scan"
+            else:           # come in, by whoever's hand, with what it retires
                 assert d.r.state["delivery"]["table_at"] == \
                     d.head(d.app_far)
-            else:                   # the last that read has the scan
-                assert f"{SCAN} App" in r.did
 
 
 def test_the_last_table_that_read_is_taken_and_that_is_said_once():
@@ -274,6 +507,16 @@ def test_a_pinned_commit_that_is_not_in_the_clone_is_pinned_anew():
         assert d.r.state["delivery"]["table_at"] == d.start[d.app]
         assert log(d.slice_dir, f"{lost[:12]}, whose table")
         assert log(d.slice_dir, f"the table at {d.start[d.app][:12]} from here")
+
+
+def test_a_run_whose_commits_are_out_with_no_table_on_record_has_the_one_before():
+    """An older plugin delivered them, and the resume is this one's first."""
+    with door(SCANNED, ahead=("App",)) as d:
+        rewrites_the_table(d, BARE)
+        assert delivers(d) == [f"{SCAN} App"] and d.out(d.app)
+        del d.r.state["delivery"]["table_at"]
+        d.merges("2", d.app)
+        assert holds(d)
 
 
 def test_a_base_that_shares_nothing_with_origin_has_no_table_and_says_so():
@@ -392,7 +635,9 @@ def test_the_pass_has_a_table_of_its_own_and_its_stop_says_whose():
 
 def test_a_check_that_left_the_file_is_retired_by_a_persons_answer():
     """It went with its script, so neither the check nor its answer can clear
-    it. The answer is for the slice, whatever the repo."""
+    it. The answer is for the slice, and for the repo it was given on: what the
+    check would find in another, nobody has looked at (advisory 17 of the review
+    of W6's fixes)."""
     with door(SCANNED) as d:
         rewrites_the_table(d, BARE)
         d.r.commands[SCAN] = [127]
@@ -407,9 +652,14 @@ def test_a_check_that_left_the_file_is_retired_by_a_persons_answer():
         assert "It could not run, or found nothing that has to stay back, and "\
             "it was meant to go.** Retire it" in body
         assert "in the document itself" in d.r.state["bailouts"][-1]["details"]
+        d.r.commands[SCAN] = [127]
+        ask = stopped(d, "Retire it")
+        assert "Deploy" in ask["headline"] and not d.out(d.app)
         assert d.deliver() is False and d.out(d.app) and d.out(d.deploy)
         assert checks(d.r) == []
-        assert d.r.state["delivery"]["retired"][SCAN]["by"] == "ada"
+        assert [(Path(row["repo"]).name, row["cmd"], row["by"]) for row in
+                d.r.state["delivery"]["retired"]] == [
+                    ("App", SCAN, "ada"), ("Deploy", SCAN, "ada")]
         assert SCAN not in delivery.told(d.r), "its run found nothing it says"
         # nor before a later push, whatever stops in between
         delivery.tested(d.r)
@@ -441,7 +691,8 @@ def test_no_other_answer_and_no_other_check_retires_one():
         stopped(d, "Retire it", **both)
         [ask] = d.stops("delivery_hold").asks
         assert checks(d.r) == [f"{LICENCES} App"] and LICENCES in ask["body"]
-        assert list(d.r.state["delivery"]["retired"]) == [SCAN]
+        assert [row["cmd"] for row in
+                d.r.state["delivery"]["retired"]] == [SCAN]
     with door(TWO, ahead=("App",)) as d:
         rewrites_the_table(d, BARE)
         d.r.commands[SCAN] = [127]
@@ -467,6 +718,20 @@ def test_a_check_that_the_file_names_is_retired_by_nobody():
         [ask] = d.stops("delivery_hold").asks
         assert checks(d.r) == [f"{SCAN} Deploy"]
         assert labels(ask)[1] == "Accept it" and GONE not in ask["body"]
+
+
+def test_an_edit_that_nobody_committed_retires_no_check():
+    """It took a check off that the slice's own commit had put there, and was
+    enough for `Retire it` (advisory 20 of the review of W6's fixes)."""
+    for before in (SCANNED, BARE):
+        with door(before, ahead=("App",)) as d:
+            if before == BARE:
+                edits(d.app, SCANNED, "the slice's: a scan")
+            rewrites_the_table(d, BARE, commit=False)
+            d.r.commands[SCAN] = [1]
+            [ask] = d.stops("delivery_hold").asks
+            assert checks(d.r) == [f"{SCAN} App"]
+            assert labels(ask)[1] == "Accept it" and GONE not in ask["body"]
 
 
 def test_a_document_that_does_not_read_retires_nothing_and_that_is_said():
@@ -643,22 +908,38 @@ def test_a_push_that_the_driver_did_not_make_is_told_of_too():
 
 
 def test_a_retired_check_has_an_event_of_its_own():
-    with door(SCANNED, ahead=("App",)) as d:
+    with door(conf(app=("before", "follow")), ahead=("App",)) as d:
         rewrites_the_table(d, BARE)
         d.r.commands[SCAN] = [127]
         stopped(d, "Retire it")
         assert d.deliver() is False and d.out(d.app)
-        assert not changed(d), "it did not run before the push that is out"
+        assert not changed(d), "it has the one event"
         [entry] = entries(d, "was retired on an answer")
         assert close_out.route(entry)[0] == "operator:risk"
         assert f"- the check: `{SCAN}`" in entry["body"]
         assert "- the answer: `Retire it`, by ada, 2026-12-24T09:00:00Z, in "\
             "asks/1-push-check.md" in entry["body"]
         # killed behind the entry, before the record of it
-        d.r.state["delivery"]["retired"][SCAN]["event"] = None
+        [row] = d.r.state["delivery"]["retired"]
+        row["event"] = None
         delivery.tested(d.r)
-        assert d.r.state["delivery"]["retired"][SCAN]["event"] == entry["id"]
+        assert row["event"] == entry["id"]
         assert len(entries(d, "was retired on an answer")) == 1
+
+
+def test_a_check_retired_for_one_repo_is_told_as_gone_from_the_other():
+    """The answer let the other repo's push out unread as well, and neither event
+    named it (advisory 17 of the review of W6's fixes)."""
+    with door(SCANNED) as d:
+        rewrites_the_table(d, BARE)
+        d.r.commands[SCAN] = [127]
+        stopped(d, "Retire it")
+        assert delivers(d) == [f"{SCAN} Deploy"] and d.out(d.app)
+        [retired] = entries(d, "was retired on an answer")
+        assert "App's push" in retired["headline"]
+        [gone] = changed(d)
+        assert gone["headline"] == ("From the next slice on, pushes of Deploy go "
+                                    "out without a check they had")
 
 
 def test_a_fix_that_takes_a_check_off_is_told_of_and_the_slices_is_not_again():
@@ -674,6 +955,26 @@ def test_a_fix_that_takes_a_check_off_is_told_of_and_the_slices_is_not_again():
         _, second = changed(d)
         assert f"- before a push of App: `{SCAN}`, taken out" in second["body"]
         assert LICENCES not in " ".join(second["body"])
+
+
+def test_a_check_that_a_later_phase_took_off_is_run_for_the_fixes_too():
+    """The slice's first push had the old table, and its last one took the scan
+    off: the fixes went out unread, as if nothing of the table had changed."""
+    with door(SCANNED, ahead=("App",)) as x:
+        assert x.deliver() is False and x.out(x.app)
+        delivery.tested(x.r)
+        was = x.head(x.app)
+        edits(x.app, BARE, "a finding's phase: no scan")
+        lands(x, "2", x.app, was)
+        x.again()
+        assert x.deliver() is False and x.out(x.app)
+        x.r.state.update(run_phase="done",
+                         exit={"code": 0, "ts": "2026-12-24T09:00:00Z"})
+        x.r._save_state()
+        x.r.devlock.release(lambda *_: None)
+        r, code = fixes_of(x, commands={SCAN: [1]})
+        assert (code, checks(r)) == (4, [f"{SCAN} App"])
+        assert x.out(x.app), "the slice's push, and nothing of the fixes"
 
 
 if __name__ == "__main__":

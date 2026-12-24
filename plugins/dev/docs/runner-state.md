@@ -81,6 +81,10 @@ and before any of the slice was on origin, the commit its work follows since: wh
 against in place of the first landing's base; absent where it took none),
 `taking` (the repo whose base the driver is taking origin into, there for as long as its rebase or merge
 runs: a resume takes back one that a kill cut short),
+`stood` (how the driver before this one left each code repo as it ended, but for a shared one: the
+`branch` and `head` checked out, the commit its `base` stood at, and the `tree` with what was uncommitted
+in it, null where git could not say; what a resume holds the repos against before anything else, and
+absent once it has, after a driver that was killed, and at exit 0),
 `base_seen` (per repo that a phase targets and no other session shares, its base branch and the commit
 that stood at as the driver last looked for commits that no session reported, as each phase merges),
 `delivery` (Delivery's record, [run-loop.md](run-loop.md) § After the last phase, *Delivery*:
@@ -134,15 +138,18 @@ each step lands something, and there until the repo's last push was followed to 
 many rounds in a row carried what a test round had committed behind the one before, -1 once that stopped
 the run, whose resume counts for none; `let_through`, per repo the lines by
 which a check said that an answer let a hit out, each entered in the close-out report once; `table_at`,
-the commit whose `[delivery]` table is taken for the one before the slice, `fixes` having one of its own;
+the commit whose `[delivery]` table is taken for the one before the slice, written as the first step lands
+something and moved with origin's commits that come in, `fixes` having one of its own;
 `table_left`, where the primary repo's base stood as the run last asked, by which the fixes pass knows what
 the slice took off its pushes; `table_read`, per commit whose file does not read the one that was read in
-its place, null for none; `retired`, per check that an answer retired the `repo` it held, whose answer it
-was, `by` and `at`, the `document` and the id of its `event`; and `table_told`, the changes of the table
+its place, null for none; `retired`, a row per check and repo that an answer retired it for, its `cmd`
+and `repo`, whose answer it was, `by` and `at`, the `document` and the id of its `event`; and `table_told`,
+the changes of the table
 that the close-out report has, each a repo, or `others`, and a command. A round of the fixes pass's has
 `pass`, `fixes`; `again`, the reds it ran once more, each
 its repo, command and tree, and `late`, where its branches stood under a gate past its time; and a push the
-operator went on over has their words as `went_on`),
+operator went on over has their words as `went_on`. `met` is, per repo, another command's red on which a
+second look at one red ended, there until the gate takes it up),
 `test_origin` (every origin that had
 moved when the driver looked before a full test run or a push, or in the wait for the devlock,
 [run-loop.md](run-loop.md) § After the last phase, a row each in the order met: the `round`, the
@@ -221,10 +228,12 @@ round's or `test_fixer_rounds`', written before the
 spawn, and the `commits` its verdict reported, or the wrap-up's branches carried, each `{repo, sha}`, set once a verdict is read
 and, for a test round, again once its push check is over; a reattached round keeps its record,
 and a round that handed back no verdict has no `commits`. A `test-fixer` record is one suite's one
-round ([run-loop.md](run-loop.md) § After the
+round, and another where a red that was noted is measured again ([run-loop.md](run-loop.md) § After the
 last phase): from before the spawn also the `sweep`'s number, or the name of Delivery's run with
 `delivery`, `r<N> gate` or `r<N> build`, which gives the suite a round of its own there, the `repo` and `component`, null for a build no component's tests showed red, the
-`tests` the sweep's run listed and `head_before`; once the round is over what a measurement's
+`tests` the sweep's run listed and `head_before`; for one that answered `blocked`, `settled`, what the
+driver made of it before the gate ran once more, with the `tree` it left; once the round is over what a
+measurement's
 `fixer` holds, its `verdict` file, `outcome` as answered and `as` the driver took it, `summary` and
 `taken_back`, with `commits` empty for any `as` but `clean`; `placed`, where its measurement put the
 red, `before_slice`, `in_slice` or `unplaced`; and `target`, the Target it says the fix belongs in,
@@ -316,10 +325,11 @@ and how many `pushes` had gone out of the checkout),
 `let_out` (per entry that the slice's pushes took out, how many notes it had: what came after
 them is what the next push can still be held on), `put_aside` (what a resume, or a round taken back,
 found in a repo and could not tell for the run's own (§ Resume and crash recovery), a row each: the
-`step`, `docs`, `wrap-up`, `test-fixer` or `fixes`, the
-`repo`, and either the `branch` and its `commits`, `{sha, subject}`, or the `patch`, the folder of
-`untracked` copies, null with none, and how many `files` it holds; and the close-out `entry` that tells
-of it, null until it is written; absent where there is none), `doc_phase` (the doc phase's run for the
+`step`, `stop` for what a resume finds before anything runs, `docs`, `wrap-up`, `test-fixer` or `fixes`,
+the `repo`, and either the `branch` and its `commits`, `{sha, subject}`, or the `patch`, `empty` where
+nothing tracked was changed, the folder of `untracked` copies, null with none, how many `files` it holds,
+and `staged`, a second patch, where a version that was staged had been edited over; and the close-out
+`entry` that tells of it, null until it is written; absent where there is none), `doc_phase` (the doc phase's run for the
 slice, the first or the one a later merge owed: its number as `run`; its `stage` — `writer` |
 `landing` | `done`; the
 writer's `session`; the `phases` it was handed; `rounds`, how many of the rounds in
@@ -327,8 +337,7 @@ writer's `session`; the `phases` it was handed; `rounds`, how many of the rounds
 its writer's last session found clean and on their base as it started, the primary and a shared one
 left out, empty once the driver has seen that it left them so; until its writer is over `own`, what its
 last session left in the primary repo as it ended, the `commits` it made on the doc branch and the id
-of the `tree` it left uncommitted, null for a clean one, itself null while a session runs, and `clean`,
-the repos it left with nothing uncommitted; then `ended_on`, the branch other than its own and the base
+of the `tree` it left uncommitted, null for a clean one, itself null while a session runs; then `ended_on`, the branch other than its own and the base
 that it left the primary repo on, null for none; the `commits` it is credited with, each `{repo, sha}`;
 `spec_base`, the spec repo's HEAD at the writer's first dispatch, the base its spec check of its own
 edits there runs against; and `earlier`, the runs before it, each with its `run`, `phases`, `rounds`
@@ -342,10 +351,12 @@ its `state` — `pending` | `landed` | `carded` — whether it is a left-out wra
 repo the `branch`, null in a repo other sessions share, which is `shared`, the `base`, the `cut` sha,
 the `head`, its `commits` as the branch or origin has them by now, a test-fixer's and a person's among
 them, each its sha and the subject it is known by, of those `out`, the ones origin has, `pushed` where that
-is all of them, those `gone`, taken out by hand over a stop, and those `left`, left out; `own`, what its
+is all of them, and `undone`, per sha the commit that took its change back; those `gone`, taken out by hand
+over a stop, those `left`, left out, and those `there`, whose change origin had already, each with the
+commit of origin's that has it; `own`, what its
 session left, as `wrap_up` has it, `without`, the commit the fixes stand on there, `tip`, where the pass
-last saw its branch, `lent`, while the base has the fixes for a check or a push, the two commits it is
-moved between, `taking`, while the driver takes origin in there, `landed`, the sha the base stood at at
+last saw its branch, `taking`, while the driver takes origin in there, where the branch stood before,
+`rebased`, that this moved it, until the commits are looked for again, `landed`, the sha the base stood at at
 the end, null where nothing of it is out, `kept_on`, the branch beside the pass's own that has what was
 left behind a push, and `stands` where the base holds what was left out all the same; `spec_commits`, its
 fixes in the spec repo; `picked`, per landing entry and repo each wrap-up commit with its pick; `since`, where
@@ -807,8 +818,8 @@ that). Resume skips preflight entirely — the caller owns the state it resumes 
 When a run dies mid-agent (host restart, quota stop, Ctrl-C) or a usage limit halts it there, the `in_flight` record — phase,
 role, round, verdict path, session id, start time, the phases the `plan` then had, and the model,
 effort and kind its history row will carry, with the record of an interrupted round it was dispatched
-ahead of as `behind` — lets `--resume` **reattach**: the worktree is
-left exactly as the crash left it, and the interrupted session is resumed with a recovery prompt
+ahead of as `behind`, and `aside`, what the resume put aside before it — lets `--resume` **reattach**: the
+interrupted session is resumed with a recovery prompt
 instead of a fresh dispatch — one that says the interruption came from outside and is no outcome
 of its own: Ansible 034's doc-writer, reattached after a kill, read its cut transcript as one and
 handed back `blocked` within 18 seconds. It names each phase the plan has gained since the session was
@@ -836,7 +847,12 @@ up again over work it never saw, and that work would count as reviewed or tested
 the lease first, as any does. A round with neither a session nor a verdict is dispatched afresh when
 the run gets to it, behind such a phase. Of a doc-writer's, nothing on the doc branch is kept: it is
 cut anew then, and the resume first puts the primary repo back on its base and clears what the round
-left uncommitted, there and in the siblings, which that phase would else commit.
+left uncommitted, there and in the siblings, which that phase would else commit. One whose history row says
+that it was `done` when the driver was killed is not made again: its pages land.
+
+**The answer to a slice review's question is carried out before all of these**, and before a phase that
+the operator added with it: that phase gets a review of its own then, and the driver's own rebase at its
+start passes for no rewrite of the history.
 
 **A run that an older plugin took past its coding phases is not resumed here** (`tools/run_tail.py`).
 Before the tail redesign the docs and the wrap-up came after the push and a completion consult before the test
@@ -848,37 +864,57 @@ round, a run of the docs, a wrap-up, or the list for Pilot with one of them begu
 run stops between two writes.
 - It stops before it looks at anything. No repo is touched and what the state had on record stands, the
   interrupted session among it, so the older plugin takes the run up as if this stop had not been.
-- The bail names the plugin that ran the last round, which has to be installed again to finish the run.
+- The bail names the plugin that ran the last round and says how the run is finished: with a copy of that
+  plugin beside the installed one, or by hand where the project has a `[delivery]` table, which that plugin
+  cannot read. It is never installed again for it, since the plugin home is one for every run.
 - A run whose old tail appended a phase and codes it now is past its coding all the same, by what it has
   on record. One in the phases that refactoring appended is not: that step is what it was.
 - A run still in its coding phases is resumed as any, and takes the steps after them here. So is the
   fixes pass over a run that an older plugin finished.
 
-**What a resume cannot tell for the run's own it puts aside** (`tools/put_aside.py`). A run stands
-stopped for hours, each repo on the branch it had, and people work there. The doc phase and the wrap-up
-start over from their base, as the fixes pass does before its delivery, and a test-fixer's commits are
-taken back. Before a branch is deleted, a
-base reset or a tree cleaned for that, the driver holds what is there against what its own round is
-known to have left, which it reads as the round ends, at an interrupt, a halt or a timeout too. After a
-driver that was killed with the session nothing is known, and all of it counts as somebody else's.
+**What came in over a stop is told in one place, before anything runs** (`tools/over_a_stop.py`). A run
+stands stopped for hours, each repo on the branch it had, and people work there. So a driver takes down how
+it leaves each repo as it ends (`stood`), at a bail, an interrupt and a halt alike, and the first work of the
+next one is to hold what it finds against that. After it each session, gate and install finds the repo as the
+run left it.
+- **An edit** is put aside (`tools/put_aside.py`), into the slice folder's `set-aside/`: a patch `git apply`
+  takes, and copies of the new files. What the stopped session had left uncommitted stays for that session,
+  and the edit alone goes. No later writer is told of it.
+- **A commit** stays where it was made, and goes out with the slice. It is no part of a test-fixer's round
+  that was open: the round is counted from behind it, where its session had committed nothing yet.
+- **A commit on a detached head**, which no branch has, gets one, `aside/<slice>-stop`.
+- **Another branch that is checked out** is somebody's own: the one the driver left checked out is again,
+  and theirs stays as it is.
+- **A base that somebody rewrote** has the driver's record of the slice's commits follow, with a ruling for
+  it or without. Where the branch of a phase, a wrap-up or docs under way still holds a commit that they took
+  off that base, the run stops (`blocked`) until the branch is taken along: its merge would bring it back.
+- **After a driver that was killed nobody can tell** a session's half-done work from an edit. All of it is
+  put aside, and the session that is taken up again is told where, since it knows its own.
+- A phase's own branch is looked at for an edit alone, and not after a kill: what a dead round left there
+  goes into the phase's `set-aside/` and its next writer is told of it, and a commit there is the phase's. A
+  shared repo is passed over, whose tree and base are every session's.
+
+**What a round is taken back for, and what it is not known to have made, is put aside too.** The wrap-up
+starts over from its base, as the fixes pass does before its delivery, and a test-fixer's commits are taken
+back. Before a branch is deleted, a base reset or a tree cleaned for that, the driver holds what is there
+against what its own round is known to have left, which it reads as the round ends.
 - **Commits** keep a branch, `aside/<slice>-<step>`, which nothing of the run's deletes. Where the
   round had committed nothing on the branch, one made there by hand is taken into the base instead, if
   that fast-forwards, and goes out with the slice; but on the branch of a fixes pass that starts over,
   which pushes its own alone. Once the pass is in its delivery, what is on that branch is the pass's.
-- **Uncommitted work** goes into the slice folder's `set-aside/`, as a dead round's of a phase goes
-  into the phase's: a patch `git apply` takes, and copies of the new files. In a sibling that goes for a
-  doc-writer's half page too. No later writer is told of it. A session that is taken up again keeps
-  what it had left uncommitted, and is not given an edit made in a repo it had left clean.
 - The log names each, and one event of the close-out report says what was put aside, from which repo
   and where it is. It comes to the operator, who alone knows whether it is theirs. A commit the wrap-up
   is taken off a base with is named in the event that it was left out.
-- A shared repo is passed over: its tree and its base are every session's.
 
-**A question nobody was asked is asked by the resume.** A driver that died with one on record, in
-`bailouts` and in `bailout.json`, and with no `exit` after it, exits 4 with it at its next start: a
-resume would else take the plan as it stands for the answer. One that was interrupted there, or that was the
-fixes pass's, marks the stop `untold` at its next start, so that a red build is asked about once more and
-not built again.
+**No run works in a checkout that stands on another run's branch.** A slice's fixes pass takes its branch in
+the same checkouts, and stands on it while a test-fixer's round is open. A run stops there (`blocked`) at its
+start, at a resume, before a phase and as often as its steps go round, with whose turn it is.
+
+**A question nobody was asked is asked by the resume.** Where a driver was killed or interrupted with one on
+record, in `bailouts`, before an exit 4 put it, the next start writes it to `bailout.json` again and exits 4
+with it: a resume would else take the plan as it stands for the answer. It is `untold` until an exit 4 puts it,
+over any number of starts that end before they come to it. One of the fixes pass's is marked the same at its
+next start, so that a red build is asked about once more and not built again.
 
 Some sessions are deliberately never reattached: **timed-out sessions**, whose `in_flight` record is cleared as soon as
 the timeout fires — a stuck agent is a problem to surface, not to continue; **a phase gate's

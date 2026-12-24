@@ -767,7 +767,8 @@ review, not a cost. Then:
 
   **The test-fixer's round** is one session in the row's repo, on the base branch the run was on,
   one row after the other, before any phase is appended: one round per suite per run, Delivery's
-  reds counted apart (*Delivery*, below). Mechanical
+  reds counted apart (*Delivery*, below), and another on a red that was noted and that nothing places
+  now (*Where a red belongs*, below). Mechanical
   work goes there first: a test that still pins what the slice changed on purpose was seven of the
   eight real reds of 22 PilotApp slices, for each of which a phase takes about half an hour. Its
   dispatch carries the command, the runs' logs, lists and copies, the tests the run listed, what
@@ -794,7 +795,9 @@ review, not a cost. Then:
     suite's fix among them, is a tree nobody judged: a red there is measured and routed again, and
     noted again under the same entry only where that places it before the slice, or it passed on its
     rerun. A note covers the suite's tests and never a container's death.
-  - `blocked`: the run bails with its summary. What blocked it is outside the tree, so the record is
+  - `blocked`: what it left in the tree is taken back first, and that goes on record (`settled`), so that
+    whatever comes into the tree over a stop behind it stays. Then the run bails with its summary. What
+    blocked it is outside the tree, so the record is
     dropped and the resume makes the run again on the same commits; a suite still red there has its
     round then. On a red that passed on its rerun a `blocked` stops nothing, as at a phase gate (§ The
     per-phase round): its placement routes the red, and an event in the close-out report has the
@@ -813,7 +816,11 @@ review, not a cost. Then:
   nothing that tells the two reds apart (`unread`), leaves it the slice's, so that none goes out
   unlooked at: the suite may have been red before the slice for another reason, a checkout beside
   the repo that the worktree lacks. A red that passed again and that nobody placed is
-  noted. A pass is no measurement: PilotApp slice 038's P7 put a deadlock in
+  noted. **A suite that was noted before and that neither places now has one more round of the
+  test-fixer's, on this red.** The run is made again whenever another suite's fix or origin's commits move
+  the repo, and the older red comes back each time: a phase bought for it is gated on that same suite,
+  which it cannot make pass, and noted by what was found earlier it may hide a new red beside it.
+  A pass is no measurement: PilotApp slice 038's P7 put a deadlock in
   the database pool, red in 7 of 14 full runs after it and in none of 5 before, that was called a
   flake under load and hidden by a raised timeout until someone counted the reds per phase, about
   three hours of a 9.5-hour run; slice 039's product regression was called a flake on one pass and
@@ -966,7 +973,8 @@ review, not a cost. Then:
   executor's flaky-test phase, an operator's edit — gets a cycle of its own at the next tail,
   from round 1, on that work's own gates; the cap of 3 rounds is per cycle. `state.json`'s `review`
   records which phases a review has read ([runner-state.md](runner-state.md)). The question
-  names the findings and offers three courses, a fourth after a `critical`:
+  names the findings and offers three courses, a fourth after a `critical`. The answer is the resume's first
+  work, ahead of a phase that the operator added with it, which gets a review of its own then:
   - **fix once more**: the ruling lands in the plan's rulings section, and the resume appends
     the fix phases for the findings the question named, without reviewing again; the review
     after them is ruled by its round's rule, so past round 3 a finding that still clears the bar
@@ -982,9 +990,13 @@ review, not a cost. Then:
     `- rewrite R<N> <finding ids> — <why>`. The resume funds no fix phase for those findings and one
     for each other the question named, and an event in the close-out report says what was done. The
     driver's record of the slice's commits follows them to what they became, by author and author date
-    (`tools/history_rewrite.py`), so that the doc phase is not handed the old diff with the text in it.
-    A range it cannot find again goes off the record, and the dispatch says that the phase has none. A
-    ruling over bases that all still hold what the review read stops the run (`blocked`);
+    (`tools/history_rewrite.py`), so that the doc phase is not handed the old diff with the text in it: at
+    any resume, whether or not a ruling says that the history was rewritten.
+    A range it cannot find again goes off the record, and the dispatch says that the phase has none. **The
+    ruling is held against what the commits say**: where each commit that the review read in the finding's
+    repo is still there with its message and its lines, moved by a rebase or not, the run stops
+    (`blocked`), and so it does over an id that the review did not find. It is read before a `proceed` for
+    the same review: the two together have the slice go on with the findings the first does not name;
   - **stop the slice**: the run stays stopped.
 
   Findings the slice goes on with unresolved are never lost: they stay in the review file, and
@@ -1185,13 +1197,15 @@ review, not a cost. Then:
   slice touched is committed on the base checked out there, and goes out with that repo's push. So
   before it lands anything the driver looks at each of those repos that was clean and on its base as
   the writer's session started, but for a shared one, whose tree is every session's. Uncommitted work
-  there gets the commit nudge. What is uncommitted after it stops the run (`protocol_failure`), and so
+  there gets the commit nudge: it is the writer's own, since an edit that came there over a stop is put
+  aside before anything runs ([runner-state.md](runner-state.md) § Resume and crash recovery). What is uncommitted after it stops the run (`protocol_failure`), and so
   does a commit the writer left on another branch there, which would go out with no push. In the
   primary repo the driver lands the doc branch and no other. So a commit on the branch the writer
   ended on, or on a detached head, that neither the doc branch nor the base has stops the run the same
   way, and one that ends elsewhere with all of it on either stops nothing. The branch goes on record
   (`ended_on`; a detached head is given one), and the resume looks at it again: it lands the docs, with
-  no second writer, once the commit is on the doc branch or that branch is gone.
+  no second writer, once the commit is on the doc branch or no branch of that name is there. The stop
+  says to give it another name, never to delete it: it can be somebody's own.
 
   **Switched off over a stop**, the phase takes nothing up: docs whose writer was over land, and those
   of a writer the stop cut short are put aside, since none will write them again
@@ -1291,16 +1305,28 @@ review, not a cost. Then:
      that delivers rebases or commits after the checks they have not read. With `push.enabled = false` the
      round ends here.
      - **The table before the slice** is the one on the last commit that the primary repo's base shares
-       with origin as the driver first asks, and that commit is kept, since the slice's first push takes its
-       own table to origin. It follows origin's commits that the driver takes in before that push, so a
-       check that another slice retired is retired here too. A file that does not read there is read at the
+       with origin and that has nothing of the slice's in it. The driver first asks as a step lands
+       something, before any push can take the slice's own table to origin, another slice's among them. It
+       follows origin's commits that come in, whoever brings them, up to the first of the slice's: so a
+       check that another slice retired is retired here too, and one that it added holds here though a
+       conflict in the file was settled without it. A file that does not read there is read at the
        last commit before it where it did, and the log says so.
+     - **What waits unpushed in a repo carries the checks it is to be read by.** A slice can stop with
+       commits on a base, held by one of them, and the next slice's push there takes those along, by a
+       table that need not name that check any more. So the driver keeps the checks of the slice's push
+       beside the commits, in the repo's git folder (`aiworkflow-checks.json`), from the step that landed
+       them for as long as anything waits there that is not the pushing run's own, and whoever pushes that
+       base runs them too: what was left may have been amended since, to clear the hold.
+       The stop on one says whose commits it is run for. A file there that does not read stops the push
+       (`blocked`).
      - **The slice's fixes pass** goes by the table origin has as it first asks, and beside it by what this
        slice took off its own pushes.
      - **A check retired on purpose** cannot run any more where the script went with it. So the stop on a
        check that the file no longer names offers `Retire it` in the place of `Accept it`. The driver reads
        that answer in the document itself and takes it from a person alone. The slice and its fixes pass then
-       go out without the check. One that the file still names is passed by nothing but the check.
+       go out from that repo without the check. Another repo it holds is asked about by itself: nobody has
+       looked at what it would find there. One that the file still names, on the base's last commit or in the
+       tree, is passed by nothing but the check.
      - **The operator is told** in the close-out report, by an event that comes to them: which checks the
        file lost or has otherwise since the push of the primary repo, and which one an answer retired.
   4. **Origin** is taken in, below.
@@ -1405,7 +1431,10 @@ review, not a cost. Then:
   again but the failing tests, and none was red, or measured nothing, as for a suite that ran whole, the
   gate runs once more for it. Green, the slice goes out past the red, and the event asks for a card, since
   nobody works the report by then. A suite that has had its red phase is the operator's question all the
-  same. **Behind a red build a `blocked` never goes on**: the build deployed nothing. Where the tests it
+  same, and so is one whose red the fixer places in the slice: nothing outside it is the cause then. The
+  question says that the second run passed. **A red of another command in any second look** is a red of the
+  gate's own: it is measured and goes to the test-fixer as any, and is not run once more first, where a
+  flake would be green and nobody told. **Behind a red build a `blocked` never goes on**: the build deployed nothing. Where the tests it
   listed pass here, what the fixer said is in the operator's question, and else the run bails with it.
 
   **A red build** goes the way of a red full test run (above), and lets the devlock go first: it left
@@ -1790,19 +1819,27 @@ pass's own command as `next:`.
   back it restates as a card request. It is told of the redactor and of the paths never to print, as
   the first wrap-up is. When the session has ended, the trees are settled as after the first
   wrap-up's.
-- **The fixes stand on their branch until they are pushed.** A stop can stand for days, and other work
-  goes on in the same checkouts meanwhile: on the base, what a check held or the operator refused would
-  go out with the next slice. So the gate, the test-fixer and origin's commits all work on the branch, and
-  the base has the fixes for as long as a check of the project's or a push takes, checked out, so that
-  each finds the repo as in a run. After it the base is back where it was, unless origin has them. At a stop
-  each repo is on its base, but for one with a test-fixer's round open or edits in its tree.
+- **The fixes stand on their branch, and no base has them before origin does.** A stop can stand for days,
+  and other work goes on in the same checkouts meanwhile: on the base, what a check held or the operator
+  refused would go out with the next slice. So the gate, the test-fixer, origin's commits, the project's
+  checks and its push command all work with the branch checked out, and what is pushed is its commit, onto
+  origin's base. The base is brought up to that once it is out. At a stop each repo is on its base, but for
+  one with a test-fixer's round open or edits in its tree, where no run of another slice works meanwhile
+  ([runner-state.md](runner-state.md) § Resume and crash recovery).
   - **What somebody commits on the branch over a stop goes out with the fixes**, or stays there with
-    them: it is where the documents say that something is put right.
-  - **What somebody commits on the base is not the pass's**, and it is never pushed by it. While the base
-    holds commits that origin lacks, a run's that stands stopped or a person's, the pass stops
-    (`blocked`): it goes on once they are out.
-  - **What became of a fix is read off origin**, commit by commit, whoever pushed it. A commit that was
-    rebased, amended, reworded or squashed by hand is found again, and one that is nowhere was taken out.
+    them: it is where the documents say that something is put right. Where it stays behind a push it has a
+    branch of its own, and an event says which.
+  - **What somebody commits on the base is not the pass's.** It is not pushed and holds nothing up. Where
+    fixes went out beside it an event names it, since whoever made it may have meant it to go with them.
+  - **An edit nobody committed stops the pass** (`blocked`), on the base or on the branch. After a kill in a
+    test-fixer's round it may be that session's own: it is put aside, and the session told where.
+  - **What became of a fix is read off origin**, commit by commit, whoever pushed it. A commit is known by
+    its author, second and subject, on the pass's own part of the branch by less, and **a fix is where its
+    change is**: laid on what is there once more, a change that is in it adds nothing, and one that comes
+    back whole was taken out, dropped or reverted. So a commit that was rebased, amended, reworded or
+    squashed by hand is found again, one whose change origin had already landed by origin's commit, and one
+    that a later commit took back did not land. Another slice's commit for an entry of the same id is
+    never taken for it.
     A repo that sessions share has no branch: a fix is committed on its base there, and stays.
 - **Its delivery** (`tools/fixes_delivery.py`). The driver makes a round of *Delivery* (§ After the last
   phase) over the repos the pass has commits in, and no other repo of the run: the gate, the project's
@@ -1845,7 +1882,8 @@ pass's own command as `next:`.
   code is in the way. The devlock is let go, and **the same command takes the pass up where it stood**.
   With nothing it tries again. `--go-on "<words>"` goes on over a red build or a failed rollout.
   `--leave-out "<words>"` leaves out what is not on origin, carded with those words, and answers for the
-  push the pass stopped on. It holds from the moment its command has started, over any stop behind it.
+  push the pass stopped on. Either is the answer with no words in it too, and holds from the moment its
+  command was given, over any stop behind it and where Pilot's halt kept that command from starting.
 
   | The stop | What the same command does |
   |---|---|
@@ -1854,7 +1892,7 @@ pass's own command as `next:`.
   | `delivery_red` (4): a red build, after the test-fixer's round. No phase is appended | follows the same commit, and has it built again by an empty commit where it is still red |
   | `rollout_failed` (4): nobody looks at the stage behind the pass, so a failed rollout is the operator's. The repos behind it wait | follows the same push once more, which starts no build |
   | `service_oom_killed` (4) | runs the gate again |
-  | `blocked`, `devlock_timeout` and the other errors (3): a push refused three times, a command that cannot tell, a test-fixer that answers `blocked`, edits, another run's branch or commits on a base that are not the pass's, and with `--leave-out` a push of which nobody can say whether it went out while origin is out of reach | goes on from there |
+  | `blocked`, `devlock_timeout` and the other errors (3): a push refused three times, a command that cannot tell, a test-fixer that answers `blocked`, edits, another run's branch, and with `--leave-out` a push of which nobody can say whether it went out while origin is out of reach | goes on from there |
 
   A stop of the pass is in `fixes`' `stops`, not in the run's `bailouts`, and `run_phase` stays `done`.
 - **The record is the driver's.** A fix that landed is ruled carried out (`rule --did
@@ -1863,8 +1901,10 @@ pass's own command as `next:`.
   wrap-up also brings back what that wrap-up wrote to the store, over no ruling the operator has made
   since, and no strike by a commit that somebody took out over a stop. An entry that did not land is
   carded: with the session's card request where it wrote one, else with the driver's, its
-  section restated as the card with the reason it did not land, whole: an agreed section of a
-  workflow document is filed verbatim, at the length it has.
+  section restated as the card with the reason it did not land and what of it is out, in the spec repo
+  among them, whole: an agreed section of a
+  workflow document is filed verbatim, at the length it has. No later pass makes that fix before its card is
+  filed, but on a new `fix-now` mark.
   Then the report is rendered and committed.
 - **A soft failure before its delivery lands nothing.** It is any of a first wrap-up's soft failures:
   its session timed out, or left a tree dirty. The fixes branches stay, unmerged, for whoever wants to

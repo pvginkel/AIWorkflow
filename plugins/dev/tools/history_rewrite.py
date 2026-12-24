@@ -32,11 +32,48 @@ def heads(loop) -> dict[str, str]:
             for root, base in loop._touched_roots()}
 
 
-def happened(loop, was: dict[str, str]) -> bool:
-    """Whether any base lacks the commit it stood at then. A commit added on
-    top leaves what is under it in the history, and is no rewrite."""
-    return any(not loop._work_is_in(base, was[str(root)], root)
-               for root, base in loop._touched_roots() if str(root) in was)
+def happened(loop, was: dict[str, str]) -> list[Path]:
+    """The repos whose base lost what a commit of it said when it stood at
+    `was`: no commit there has its author and date, its message and the lines it
+    changed. One added on top leaves what is under it, and a rebase, the
+    driver's own among them, moves commits and changes none: neither took
+    anything out."""
+    out = []
+    for root, base in loop._touched_roots():
+        old = was.get(str(root))
+        if old is None:
+            continue
+        if not loop.git_ok("cat-file", "-e", f"{old}^{{commit}}", root=root):
+            out.append(root)    # cleared out of the clone with what it held
+            continue
+        if lost(loop, root, old, base):
+            out.append(root)
+    return out
+
+
+def lost(loop, root: Path, old: str, base: str) -> list[str]:
+    """The commits of `old` that nothing on `base` says any more, whatever sha a
+    rebase gave the others."""
+    gone, now = ({sha: _said(loop, root, sha) for sha in loop.git(
+        "rev-list", "--no-merges", one, f"^{other}", root=root,
+        check=False).split()} for one, other in ((old, base), (base, old)))
+    return [sha for sha, said in gone.items() if said not in now.values()]
+
+
+def _said(loop, root: Path, sha: str) -> str:
+    return "\n".join(line for line in loop.git(
+        "show", "-U0", "--binary", "--format=%an <%ae> %at%n%B", sha, root=root,
+        check=False).splitlines() if not line.startswith(("index ", "@@ ")))
+
+
+def over_a_stop(loop, was: dict[str, str]) -> None:
+    """The record follows what somebody rewrote by hand over any stop, whether
+    or not a ruling says so, `was` where the driver before this one left each
+    base (over_a_stop.py). Else the docs are written from the old commits, with
+    what was taken out of them."""
+    if any(not loop._work_is_in(base, was[str(root)], root)
+           for root, base in loop._touched_roots() if str(root) in was):
+        follow(loop, was)
 
 
 def follow(loop, was: dict[str, str]) -> None:
@@ -120,16 +157,15 @@ def _move_range(loop, pid: str, landed: dict, new: "_Commits") -> None:
 
 
 class _Commits:
-    """The commits a base holds and its origin does not, found by who wrote
-    them and when. The subject tells two of one second apart. A commit whose
-    message was rewritten is found without it, among those that no old commit
-    has the subject of."""
+    """The commits a base holds since before the slice, what is on origin of
+    them too, found by who wrote them and when. The subject tells two of one
+    second apart. A commit whose message was rewritten is found without it,
+    among those that no old commit has the subject of."""
 
     def __init__(self, loop, root: Path, base: str, was: str):
         self.loop, self.root, self.base = loop, root, base
-        tip = loop.git("rev-parse", "--verify", "--quiet",
-                       f"refs/remotes/origin/{base}", root=root, check=False)
-        self.old, self.new = (self._read(f"{tip}..{end}" if tip else end)
+        start = loop._slice_start(root)
+        self.old, self.new = (self._read(end, *([f"^{start}"] if start else []))
                               for end in (was, base))
 
     def _read(self, *what: str) -> dict[str, tuple[str, str]]:
@@ -147,9 +183,11 @@ class _Commits:
         return self.loop._work_is_in(self.base, sha, self.root)
 
     def became(self, sha: str) -> str | None:
-        """The one commit that `sha` is now, None where none or several can
-        be."""
-        [stamp] = self._read("-1", sha).values()
+        """The one commit that `sha` is now, itself where git cannot say, None
+        where none or several can be."""
+        stamp = next(iter(self._read("-1", sha).values()), None)
+        if stamp is None:
+            return sha
         found = ([new for new, its in self.new.items() if its == stamp]
                  or [new for new, its in self.new.items()
                      if its[0] == stamp[0] and its not in self.old.values()])

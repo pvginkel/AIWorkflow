@@ -164,4 +164,5 @@ and the fix phases address findings by id):
   operator. One kind puts the slice or its premise in question. The other is in a commit that must
   not go out as it is and that no later commit mends, a secret or what the project's rule for a
   public repository forbids: tag that finding `blocking`, and have its summary name the commit and
-  the path and say nothing of what stands there.
+  the path and say nothing of what stands there. The review file says no more of it either: it is
+  attached to the operator's question, and goes to origin with the spec repo.

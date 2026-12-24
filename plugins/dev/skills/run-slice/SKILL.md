@@ -166,9 +166,10 @@ plan wins and the operator decides. Then the root cause:
   wait, as above. A hunk the plan does not resolve aborts the merge
   (`git merge --abort`), and the bail is the next case's.
 - **A run that another plugin has to finish** — the `protocol_failure` whose details say that the run
-  was past its coding phases on an older plugin: an `action` document, the operator's to install the
-  version it names again, with the details as its body. No resume, no fresh run and no edit of
-  `state.json` takes such a run on here.
+  was past its coding phases on an older plugin: an `action` document, the operator's, with the details
+  as its body, which say how it is finished with a `[delivery]` table in the project's `.aiworkflowrc`
+  and without one. Never install the older plugin again, which would put it under every other run of the
+  fleet. No resume, no fresh run and no edit of `state.json` takes such a run on here.
 - **Anything else** — a `decision` store: the diagnosis, and of retry (the resume, once what the
   diagnosis names is done), change the plan and stop here the options that are live, with a
   recommendation. Render and register it, attach `bailout.json` and the files it names, commit
@@ -205,7 +206,8 @@ ask is read back with `asks.py absorb <document>`, and its ruling lands by what 
   Rewrite by an amend and a rebase, which keep each commit's author and date, since the driver finds
   the slice's commits again by those. Then their words into the plan, and the bullet `- rewrite R<n>
   <the ids so settled> — <their words>` under `## Driver rulings`: every other finding of the question
-  gets its fix phase. `Stop the slice`: as stop here, below.
+  gets its fix phase, unless they said to go on with the rest, which is a `- proceed R<n>` bullet beside
+  it. The driver reads the commits, and a rebase alone takes nothing out. `Stop the slice`: as stop here, below.
 - **The driver's question on a red** (`reason: red_question`), one decision per red command —
   `Fix once more`, or `Fix it in a phase` for a red no phase was made for yet: their words into
   `plan.md`'s requirements and rulings section, and the resume
@@ -316,8 +318,8 @@ which lists the step and starts it.
 1. Read the answers in and mark the fixes, as close-out.md § The continuation says:
    `close_out.py absorb`, then `fix-now` on each ruling that is a `fix now`, and nothing else
    carried out yet. A document the close-out's continuation registered is read back with
-   `asks.py absorb <document>` instead, and a `fix now` the operator answered there is marked on
-   each entry it rules (`fix-now --word`).
+   `asks.py absorb <document>` instead, and a `fix now` answered there, by the operator or by Pilot, is
+   marked on each entry it rules (`fix-now --word`).
 2. With any marked, launch the fixes pass, `run_loop.py fixes <slice> --detach --spec-push`, and
    wait on it as on the run, at the `timeout:` the wait prints. Exit 0's lines say what landed,
    what was carded and what `asks:` for the operator. Exit 4 is [a stop of the
@@ -364,7 +366,8 @@ Go on from step 2's wait.
 - An action done where a container ran out of memory: nothing. The gate runs again.
 - `Leave the fixes out`: `--leave-out "<their words>"`. What is not on origin comes back as a card that
   names the branch with it. What is on origin the pass still follows to its end, so it can stop once more,
-  on a red build or a failed rollout.
+  on a red build or a failed rollout. Where they gave no word beside the option, its label stands for
+  their words, here and in `--go-on`.
 - An answer that asks for more than these: the pass takes no new work, so it is `Go on` or `Leave the
   fixes out`, whichever their words fit, and the work they ask for a card.
 

@@ -205,13 +205,13 @@ def store(before: dict, now: dict,
           owed: Callable[[list[dict]], set[str]] = lambda entries: set()
           ) -> dict:
     """The store `now` less what the wrap-up wrote in it since `before`: every
-    entry it had as `_entry` takes it back, one appended since kept unless the
-    wrap-up appended it and nobody else wrote on it, one no longer there not
-    brought back. `owed` picks the ids of what is owed before the slice goes
-    out. Each entry that is, once the wrap-up's strike and its clearing notes
-    are off it, comes back so: with what has it owed, live, whoever appended
-    it. The ids of the entries that go are spent: a stopped run's report has
-    shown them."""
+    entry it had as `_entry` takes it back, one appended since kept without the
+    wrap-up's strike and clearing notes, unless the wrap-up appended it and
+    nobody else wrote on it, one no longer there not brought back. `owed` picks
+    the ids of what is owed before the slice goes out. Each entry that is, once
+    the wrap-up's strike and its clearing notes are off it, comes back so: with
+    what has it owed, live, whoever appended it. The ids of the entries that go
+    are spent: a stopped run's report has shown them."""
     stood = {entry["id"]: entry for entry in before["entries"]}
     live = {entry["id"]: _entry(stood[entry["id"]], entry, True)
             if entry["id"] in stood else _unsettled(entry)
@@ -225,7 +225,7 @@ def store(before: dict, now: dict,
         elif eid in stood:
             entries.append(_entry(stood[eid], entry))
         elif not _of_the_stage(entry) or _others_on(entry):
-            entries.append(copy.deepcopy(entry))
+            entries.append(live[eid])   # the fix behind the strike did not land
         else:
             gone.append(eid)
     return spend_ids({**now, "entries": entries}, gone)

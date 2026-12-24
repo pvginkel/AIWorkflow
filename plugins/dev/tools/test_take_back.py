@@ -354,6 +354,22 @@ def test_an_entry_the_wrap_up_appended_stays_once_someone_wrote_on_it():
         assert list(back(slice_dir, before)) == ["B1", "B2", "B3", "B5"]
 
 
+def test_what_another_entered_and_the_wrap_up_struck_is_live_again():
+    """While it worked. The fix behind the strike goes with the wrap-up, and the
+    entry stayed struck, so nobody met it again (advisory 24 of the review of
+    the driver's fixes). What its author wrote on it stays, a strike too."""
+    with report() as (slice_dir, before):
+        for n in (2, 3):
+            assert close_out.append_entry(
+                slice_dir, "defect", f"by hand {n}", "b", by=OP, labels=LABELS,
+                consequence="it breaks") == f"B{n}"
+        close_out.add_note(slice_dir, "B2", OP, "seen on dev")
+        close_out.strike_entry(slice_dir, "B3", "not worth it", by=OP)
+        was = read(slice_dir)["entries"]
+        close_out.strike_entry(slice_dir, "B2", "fixed in abc123", by=WU)
+        assert list(back(slice_dir, before).values()) == was
+
+
 def test_what_a_leave_out_a_stop_cut_short_wrote_goes_with_it():
     """The run loop's notes that the wrap-up was left out, its event and the ask
     to land the branches on it: the stage starts over, and none holds. A stop

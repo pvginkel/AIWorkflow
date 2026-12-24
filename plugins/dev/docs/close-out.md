@@ -609,11 +609,13 @@ there is one), which closes the entry, and closes the report.
   each, `close_out.py fix-now <id> --by run-slice`, with `--change "<their words>"` where their
   words say the change and the proposal does not. It refuses an entry with no ruling, and one
   struck or carried out. An entry that a later document put to them, as one the fixes pass entered,
-  takes their answer there as its ruling with the mark (`--word`, below). A request for the operator's word whose ruling Pilot chose is made on
+  takes the answer there as its ruling with the mark (`--word`, below), Pilot's too, which is marked as
+  Pilot's as any it gives in the close-out. A request for the operator's word whose ruling Pilot chose is made on
   their word alone: Pilot's ruling is marked only where its note says the operator's standing
   word lets it accept the edit, those words quoted (`--standing "<Pilot's words>"`); else it goes
   to them in a new document (below), and their answer there is marked (`--word
-  asks/<n>-<slug>.md#<block>`, refused unless the block's `by` is a person's handle). Then
+  asks/<n>-<slug>.md#<block>`, refused for such a request unless the block's `by` is a person's
+  handle). Then
   `run_loop.py fixes` ([run-loop.md](run-loop.md) § The fixes
   pass): the wrap-up makes every marked entry on branches of its own, and the driver delivers them as
   it delivered the slice, and records each. It can stop on a question of its own

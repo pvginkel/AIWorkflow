@@ -180,7 +180,13 @@ def test_a_tail_an_older_plugin_began_is_refused_before_anything_is_touched():
         assert ("on plugin 0.10.186, and has on record from there: the full "
                 "test run, the slice review, the completion consult, the test "
                 "phase, the doc phase.") in bail["details"]
-        assert "Finish the run on plugin 0.10.186" in bail["details"]
+        # neither way out goes through a door that is shut by then: the home is
+        # every run's, and the old plugin cannot read a file with the table
+        said = t.flat(bail["details"])
+        assert "Do not install plugin 0.10.186 again" in said
+        assert "has no `[delivery]` table, with a copy of plugin 0.10.186" in said
+        assert "Where it has one, which plugin 0.10.186 cannot read, by hand" \
+            in said
         state = load_state(slice_dir)
         for key in ("run_phase", "doc_phase", "gate_sweep", "history",
                     "in_flight", "bases", "sweep_runs", "test_rounds"):
@@ -211,7 +217,7 @@ def test_the_plugin_named_is_the_runs_first_where_no_row_names_one():
     run_tail.refuse(Loop, ["the full test run"])
     assert "on plugin 0.10.187," in said[0]
     assert "on an older plugin," in said[1]
-    assert "Finish the run on an older plugin: install" in said[1]
+    assert "Do not install an older plugin again" in said[1]
 
 
 # -- a run that comes over in its coding phases --------------------------------

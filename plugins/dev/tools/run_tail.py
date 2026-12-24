@@ -115,7 +115,12 @@ def refuse(loop, began: list[str]) -> None:
     """The run stopped (`protocol_failure`, exit 3) over a tail that an older
     plugin began, before anything of it was looked at: no repo is touched, the
     session it stopped in stays on record, and that plugin finds the run as it
-    left it but for this stop."""
+    left it but for this stop.
+
+    That plugin is not to be installed again for it. The home is one for every
+    environment, so it would come under every other run, whose records it does
+    not know, and it cannot read an `.aiworkflowrc` that has the `[delivery]`
+    table by now."""
     plugin = _version(loop.state)
     loop._bail(Bailout(
         "protocol_failure",
@@ -124,10 +129,25 @@ def refuse(loop, began: list[str]) -> None:
                 f"{', '.join(began)}. This plugin takes the steps after the "
                 "coding in another order, with the docs and the wrap-up "
                 "before the push and no consult, so what is on record would "
-                "be read for something else. Nothing of the slice was "
-                f"touched. Finish the run on {plugin}: install it "
-                "again, resume there, and install this one once the run has "
-                "ended. No edit of state.json carries it over."))
+                "be read for something else, and no edit of state.json "
+                "carries it over. Nothing of the slice was touched.\n\n"
+                f"Do not install {plugin} again: the plugin home is one for "
+                "every environment, so it would come under every other run. "
+                "There are two ways to finish this one:\n\n"
+                "- Where the project's `.aiworkflowrc` has no `[delivery]` "
+                f"table, with a copy of {plugin}: its folder out of the plugin "
+                "cache, or its commit out of the marketplace's clone, copied "
+                "to a folder outside `~/.claude/plugins`, and that copy's "
+                "`tools/run_loop.py run <slice> --resume --detach`. The "
+                "sessions it starts load the installed plugin's agents.\n"
+                f"- Where it has one, which {plugin} cannot read, by hand. A "
+                "step named above was begun and may not be over: log.txt says. "
+                "What is missing of these is to be done: green suites, the "
+                "slice review and its fixes, the docs, the table's checks over "
+                "what is to be pushed, the push and its build, a verdict on "
+                "each criterion in verification.json, and the report's open "
+                "entries. Then `close_slice.py <slice>` closes it, whatever "
+                "state.json says."))
 
 
 # -- what Pilot is shown ahead -------------------------------------------------

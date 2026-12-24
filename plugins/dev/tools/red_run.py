@@ -184,6 +184,13 @@ def noted(state: dict, row: dict, commits: dict | None) -> dict | None:
                  == (row["repo"], row["component"])), None)
 
 
+def noted_before(state: dict, row: dict) -> bool:
+    """Whether a full test run noted a red of this suite, on any commit."""
+    return any((rec.get("repo"), rec.get("component"))
+               == (row["repo"], row["component"])
+               for rec in full_run_notes(state))
+
+
 def full_run_notes(state: dict) -> list[dict]:
     """The reds a full test run noted. A build's red is noted for its card
     alone: the operator is asked how the slice goes on with it, and a note
@@ -355,7 +362,8 @@ def course(loop, sweep: dict, row: dict) -> str:
 
     A red that reproduced and that nobody put anywhere is measured before it
     buys a phase: one older than the slice would keep that phase's gate red
-    whatever its writer did."""
+    whatever its writer did. Where that says nothing either, a suite that was
+    noted before has one more round of the test-fixer's, on this red."""
     if row["verb"] != "test":
         return PHASE
     n, root = sweep["run"], Path(row["repo"])
@@ -369,6 +377,16 @@ def course(loop, sweep: dict, row: dict) -> str:
     if placed(row, rec, n) is None and rerun.get("outcome") == "red" \
             and "whole_base" not in rerun:
         loop._place_red_whole(n, row)
+    if placed(row, rec, n) is None and rerun.get("outcome") == "red" \
+            and rec is not None and rec["sweep"] != n \
+            and noted_before(loop.state, row):
+        # Noted by what a fixer measured then, and its runner names nothing the
+        # driver could hold this red against. Taken for the slice's it buys a
+        # phase whose gate it keeps red; taken for the noted one it may hide a
+        # new red beside it. So it is measured.
+        rec = loop._fix_sweep_red(n, row, None)
+        if fixed(loop, sweep, row, rec):
+            return FIXED
     if rec is None:
         return NOTED if placed_by_driver(row) == "before_slice" else PHASE
     return PHASE if placing(row, rec, n) == "in_slice" else NOTED
@@ -687,12 +705,14 @@ def ask(loop, sweep: dict, rows: list[dict]) -> None:
         ruled = loop._row_ruled(row)
         # red before what the slice wrote last, and green on a second run
         older = bool(ids and row.get("older"))
+        passed = bool(row.get("passed")) and not older
         evidence, measured = loop._red_facts(row)
         rec = loop._suite_fixer(row) if row["verb"] == "test" else None
         asks.append({
             "kind": "decision",
             "headline": f"How the slice goes on with {name} "
-                        + ("red now and then" if older else "still red"),
+                        + ("red now and then" if older or passed else
+                           "still red"),
             "body": "\n\n".join(part for part in (
                 f"`{command(row)}` went red at the gate before the push and "
                 "passed when the gate ran again on the same tree, and it is "
@@ -701,6 +721,14 @@ def ask(loop, sweep: dict, rows: list[dict]) -> None:
                 f"had its phase: {had}. I recommend going on: a further phase "
                 "would look for a fault that no commit since made. The "
                 "close-out report asks for a card on those tests." if older else
+                f"`{command(row)}` went red at the gate before the push and "
+                f"passed when the gate ran again on the same tree. {had}, and "
+                + ("it is red now and then all the same. I recommend going "
+                   "on: that phase found nothing more to change" if ids else
+                   "was blocked, and places the red in the slice. I recommend "
+                   "one phase: a test that the slice made red now and then "
+                   "goes on failing for everybody after it")
+                + "." if passed else
                 f"`{command(row)}` fails on the slice's tree. {had}, and "
                 + (f"{'the run after it' if full else run_said(n)} is red on "
                    "it again" if ids else "it is not settled")
@@ -726,12 +754,14 @@ def ask(loop, sweep: dict, rows: list[dict]) -> None:
                          + _reach(row, ruled)},
                 {"label": "Stop the slice",
                  "line": "The run stays stopped here."}],
-            "recommend": "Go on" if older else
+            "recommend": "Go on" if older or (passed and ids) else
                          "Fix once more" if ids else "Fix it in a phase"})
         details.append(
             f"- {name}: {had}, and it is "
             + (f"red in {run_said(n)}, on something older than what the slice "
                "wrote since, and green on a second run" if older else
+               f"red in {run_said(n)}, and green on a second run of the same "
+               "tree" if passed else
                f"red again in {run_said(n)}" if ids
                else f"still red in {run_said(n)}")
             + (f". {measured}" if measured else "")

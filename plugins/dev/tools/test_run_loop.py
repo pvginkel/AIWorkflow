@@ -440,7 +440,9 @@ class FakeGit:
                 sha = self.parents.get(sha)
             return "\n".join(reversed(listed))
         if args[:2] == ("push", "origin"):
-            refs[f"origin/{args[2]}"] = resolve(args[2])
+            what, _, to = args[2].rpartition(":refs/heads/")
+            refs[f"origin/{to}"] = resolve(
+                what.removeprefix("refs/heads/") or to)
             return ""
         if args[0] in ("rebase", "fetch"):
             return ""
@@ -2179,6 +2181,35 @@ def test_a_review_range_with_secret_data_is_handed_over_redacted():
         assert "never to print" not in prompt
         assert (f"slice review 1: P1 in {repo} — 3 Secret data line(s) "
                 "stubbed") in (slice_dir / "log.txt").read_text()
+
+
+def test_a_never_print_path_that_leads_out_of_the_targets_repo_is_refused():
+    """Git takes no such path, and a diff that it refuses reads as no change:
+    the whole phase was missing from the review's files and the docs' (blocking
+    7 of the review of W6b). Every form that git takes is taken."""
+    def refused(path, done):
+        head = "### P1 — Keys" + " ✅ DONE 2026-12-24" * done
+        _, errors = parse_plan(f"{head}\n\nTarget: app\nNever print: {path}\n")
+        if errors:
+            assert f"P1's `Never print:` names `{path}`" in errors[0]
+        return bool(errors)
+
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        repo = Path(tmp) / "App"
+        repo.mkdir()
+        sh(repo, "init", "-q")
+        sh(repo, "commit", "-q", "--allow-empty", "-m", "init")
+        for path, out in (("../specs/golden/private.md", True), ("..", True),
+                          ("keys/../../specs/x.md", True), ("/etc/keys", True),
+                          ("./keys/x.pem", False), ("keys/", False),
+                          ("web/../keys/x.pem", False), ("*.pem", False),
+                          ("..keys/x.pem", False), ("keys..pem", False)):
+            assert [refused(path, done) for done in (False, True)] == [
+                out, out], path
+            with (contextlib.suppress(subprocess.CalledProcessError) if out
+                  else contextlib.nullcontext()):
+                sh(repo, "diff", "HEAD", "--", ".", f":(exclude){path}")
+                assert not out, f"git takes {path}"
 
 
 def test_never_print_paths_are_parsed_held_out_and_given_the_safe_shape():
@@ -11799,7 +11830,8 @@ def test_another_runs_phase_branch_is_never_adopted_as_a_base():
         assert run_to_exit(r) == 3
         bail = json.loads((slice_dir / "bailout.json").read_text())
         assert bail["reason"] == "blocked"
-        assert "phase/073-P2, a phase branch" in bail["details"]
+        assert "is on phase/073-P2, another run's branch" in bail["details"]
+        assert "the run of slice 073 left it there" in bail["details"]
         assert not r.spawned
         assert load_state(slice_dir)["bases"] == {}
 
@@ -21861,18 +21893,18 @@ def test_what_was_done_by_hand_over_a_halt_before_the_docs_is_kept():
             assert not sh(root, "status", "--porcelain")
         rows, [event] = put_asides(slice_dir)
         assert [(row["step"], row["repo"], row["files"]) for row in rows] == [
-            ("docs", str(repo), 1), ("docs", str(sib), 0)]
+            ("stop", str(sib), 0), ("stop", str(repo), 1)]
         aside = slice_dir / "set-aside"
-        assert "+by = 'hand'" in (aside / "docs-repo.patch").read_text()
-        assert (aside / "docs-repo-untracked" / "new.py").exists()
+        assert "+by = 'hand'" in (aside / "stop-repo.patch").read_text()
+        assert (aside / "stop-repo-untracked" / "new.py").exists()
         assert "+chart: 2 # by hand" in (
-            aside / "docs-Sibling.patch").read_text()
+            aside / "stop-Sibling.patch").read_text()
         body = "\n".join(event["body"])
         assert event["headline"] == (
-            "Work in repo and Sibling that the run cannot tell for its own "
+            "Work in Sibling and repo that the run cannot tell for its own "
             "was put aside")
-        for said in (str(repo), "`set-aside/docs-repo.patch`", str(sib),
-                     "`set-aside/docs-Sibling.patch`"):
+        for said in (str(repo), "`set-aside/stop-repo.patch`", str(sib),
+                     "`set-aside/stop-Sibling.patch`"):
             assert said in body
         assert event["headline"] in (slice_dir / "close-out.md").read_text()
         writer = next(p for role, p in r.prompts if role == "doc-writer")
@@ -22072,6 +22104,8 @@ def fixer_in(sib, slice_dir, works, rec=None):
                "base_dispatches": [rec] if rec else [],
                "gate_sweep": {"run": 1}, "test_fixer_rounds": 1}
     r._sweep_fixer_prompt = lambda *args: "fix it"
+    if rec:
+        run_loop.over_a_stop.look(r)        # a resume's first work
     return r._fix_sweep_red(1, {
         "repo": str(sib), "component": "chart", "verb": "test",
         "outcome": "red", "log": str(slice_dir / "a.log")}, rec)
@@ -22191,7 +22225,7 @@ def test_a_commit_made_by_hand_over_a_stop_is_never_undone_with_the_wrap_up():
     """The operator's, on the sibling's base while the run stood between the
     two merges: the wrap-up's branch no longer fast-forwards there, so all of
     it is left out, its merge in the other repo undone, and that commit
-    stays, with what lay uncommitted beside it."""
+    stays. What lay uncommitted beside it is put aside."""
     with tempfile.TemporaryDirectory() as tmp, plain_git():
         slice_dir, repo, sib, _ = tail_world(tmp)
         killed_between_merges(slice_dir, repo, sib)
@@ -22205,7 +22239,11 @@ def test_a_commit_made_by_hand_over_a_stop_is_never_undone_with_the_wrap_up():
         assert load_state(slice_dir)["wrap_up"]["outcome"] == "left_out"
         assert real_log(repo) == ["P1: the app", "init"]
         assert real_log(sib) == ["the operator's", "P2: the chart", "init"]
-        assert (sib / "notes.txt").exists()
+        # what lay uncommitted beside it is no session's to commit
+        assert not sh(sib, "status", "--porcelain")
+        [row], [_] = put_asides(slice_dir)
+        assert (Path(row["untracked"]) / "notes.txt").read_text() == \
+            "the operator's, uncommitted\n"
         assert left_out_event(slice_dir)
 
 
@@ -22767,7 +22805,8 @@ def test_the_wrap_up_is_a_required_agent_refused_when_missing():
 
 def pushes(loop):
     """Every `git push` the driver made, as (root, branch)."""
-    return [(str(root), args[2]) for root, args in loop.fake_git.calls
+    return [(str(root), args[2].rpartition("refs/heads/")[2])
+            for root, args in loop.fake_git.calls
             if args and args[0] == "push"]
 
 
@@ -29350,7 +29389,8 @@ def test_status_names_a_recorded_driver_still_running_on_a_free_lock():
 
 
 def test_the_reattach_prompt_says_the_stop_is_not_an_outcome():
-    text = run_loop.REATTACH_PROMPT.format(verdict_path="/v.json")
+    text = run_loop.REATTACH_PROMPT.format(
+        verdict_path="/v.json", tree=run_loop.REATTACH_TREE)
     assert "is not an outcome of your work" in text
     assert "never report `blocked`" in text
     assert text.rstrip().endswith("write your verdict to /v.json.")
@@ -33089,6 +33129,9 @@ def test_a_shared_repos_fix_that_is_left_out_is_said_to_stand_there():
             assert b1["state"] == "carded"
             assert f"`{sha[:12]}` stays on main in Sibling" in b1["reason"]
             assert "goes out with the next push there" in b1["reason"]
+            # it is a card by now: another pass makes it on a new mark alone
+            close_out.fix_now_entry(w.slice_dir, "B1", "run-slice",
+                                    change="once more")
 
 
 def test_the_fixes_session_is_told_what_never_to_print():
@@ -35399,6 +35442,50 @@ def test_a_dry_run_of_a_plan_with_no_phases_and_nothing_to_split_fails():
                                       dry_run_repo(tmp))
         assert code == 0, err
         assert check.calls == [] and "split" not in out
+
+
+def test_a_crash_before_the_first_test_is_not_the_red_the_base_counts():
+    """The base's runner says how many of its tests failed, and names none.
+    Taken for the same red, the crash is entered as older than the phase and
+    goes out with it."""
+    exits = kc_said(PROJECT, "FAILED", *GOLDEN_EXIT)
+    green = kc_said(PROJECT, "  OK  ", "==== 88 passed in 80.1s ====")
+    counts = kc_said(PROJECT, "FAILED",
+                       "==== 1 failed, 87 passed in 80.1s ====")
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, r, code = listing_run(
+            tmp, FIXED, loop=PrintingLoop,
+            suites=one_suite([(1, None), (0, None)], whole_base=[(1, None)]),
+            prints={(PROJECT, "gate"): [exits, green],
+                    (PROJECT, "whole base"): [counts]})
+        assert code == 0 and not r.script
+        measured = measurement(slice_dir)
+        assert measured["base"] == {APP_TEST: "other_red"}
+        assert not measured["older"] and len(fixer_rows(slice_dir)) == 1
+
+
+def test_the_pages_of_a_doc_writer_that_was_taken_up_again_are_still_its_own():
+    """It had committed one before the stop and none after, and then hands back
+    `blocked`. Taken for a commit by hand, the page went into the base, and out,
+    beside those of the writer that starts afresh."""
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        slice_dir, repo, sib, _ = tail_world(tmp)
+        stopped_in_the_docs(slice_dir, repo, sib, "sess-crashed")
+        r = RealGitLoop(slice_dir, [("doc-writer", {
+            "outcome": "blocked", "summary": "the guide is down"})],
+            resume=True, repo_root=repo)
+        assert run_to_exit(r) == 3
+        r = RealGitLoop(slice_dir, [
+            (*V["exec_done"], committing_in(repo, "gap.py", "gap = 0\n",
+                                              "P3: the gap")),
+            V["review_signoff"],
+            (*V["doc_done"], committing_in(repo, "docs/all.md", "all\n",
+                                             "docs: all of it")),
+            (*V["test_clean"], pushes_the_slice(repo, sib))],
+            resume=True, repo_root=repo)
+        assert run_to_exit(r) == 0 and not r.script
+        assert real_log(repo) == ["docs: all of it", "P3: the gap",
+                                    "P1: the app", "init"]
 
 
 if __name__ == "__main__":

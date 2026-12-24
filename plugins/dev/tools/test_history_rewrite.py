@@ -9,6 +9,7 @@ pytest.
 """
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -16,9 +17,11 @@ TOOLS = Path(__file__).resolve().parent
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
+import asks  # noqa: E402
 import history_rewrite  # noqa: E402
 import test_run_loop as t  # noqa: E402
-from test_delivery import conf, door, prompts  # noqa: E402
+from test_delivery import conf, door, entries, prompts  # noqa: E402
+from test_over_a_stop import CONF, gone  # noqa: E402
 from test_run_loop import V, sh  # noqa: E402
 
 PRIVATE = "what the invented customer wrote"
@@ -26,6 +29,9 @@ LEAK = {"id": "F1", "target": t.PROJECT, "severity": "Blocker",
         "impact": "blocking", "category": "functional",
         "anchor": "contradiction", "summary": "notes.md quotes a private chat"}
 BUG = dict(LEAK, id="F2", anchor="failing-test", summary="the row is lost")
+TAKEN = "rewrite R1 F1 — take it out"
+GO_ON = "proceed R1 — go on with the rest"
+ASKS = ("code-writer", {"outcome": "question", "summary": "Which one?"})
 
 
 def write(repo, path, text):
@@ -47,7 +53,8 @@ def leaks(d):
         "root": str(d.app), "base": base, "head": d.head(d.app)}
     d.r.state["gate_sweep"]["commits"][str(d.app)] = d.head(d.app)
     d.r.state["review"] = {
-        "runs": 0, "cycle": 0, "round": 0, "reviewed": [], "fix_phases": {},
+        "runs": 0, "cycle": 0, "round": 0, "fix_phases": {},
+        "reviewed": [pid for pid in d.r.state["phases"] if pid != "1"],
         "unfunded": [], "question": None}
     d.r._save_state()
 
@@ -85,7 +92,8 @@ def asked(d, *findings):
 
 def handed(d, loop):
     """Every file the doc phase would write from, as text."""
-    ds = {"run": 1, "phases": ["1"], "rounds": 0, "commits": [], "earlier": []}
+    ds = {"run": 1, "phases": list(loop.state["phases"]), "rounds": 0,
+          "commits": [], "earlier": []}
     loop._write_doc_diffs(ds)
     return "".join(path.read_text()
                    for path in (d.slice_dir / "doc_phase").glob("*.diff"))
@@ -100,7 +108,7 @@ def test_what_was_taken_out_of_its_commit_gets_no_fix_phase():
         assert PRIVATE in handed(d, d.r)
         first = d.head(d.app)
         take_out(d)
-        rules(d, "rewrite R1 F1 — take it out")
+        rules(d, TAKEN)
         assert d.runs([V["test_clean"]], at="review") == 0
         assert not d.r.script and not prompts(d.r, "code-writer")
         assert "Resolve slice review" not in (
@@ -125,7 +133,7 @@ def test_what_else_the_review_asked_for_still_gets_its_fix_phase():
     with door(conf()) as d:
         asked(d, LEAK, BUG)
         take_out(d)
-        rules(d, "rewrite R1 F1 — take it out")
+        rules(d, TAKEN)
         code = d.runs([(*V["exec_done"], lambda loop: t.local_commit(
             loop.repo_root, "src/fix.py")), V["review_signoff"],
             V["test_clean"]], at="review")
@@ -133,6 +141,54 @@ def test_what_else_the_review_asked_for_still_gets_its_fix_phase():
         [(_, fix)] = t.load_state(
             d.slice_dir)["review"]["fix_phases"].items()
         assert fix["ids"] == ["F2"]
+
+
+def test_one_is_taken_out_and_the_slice_goes_on_with_the_rest():
+    """The `proceed` answered the question before the `rewrite` beside it was
+    read: the docs were written from the old commits, the text in them, and the
+    report had it among the unresolved (blocking 1 of the review of the driver's
+    fixes). A rest that nobody was asked about is recorded as well."""
+    for rest in (BUG, dict(BUG, severity="Minor", impact="advisory")):
+        with door(conf()) as d:
+            asked(d, LEAK, rest)
+            take_out(d)
+            rules(d, TAKEN, GO_ON)
+            assert d.runs([V["test_clean"]], at="review") == 0
+            assert not prompts(d.r, "code-writer") and d.out(d.app)
+            text = handed(d, d.r)
+            assert "ONE = 1" in text and PRIVATE not in text
+            assert entries(d, "review 1's F1 was taken out of the history")
+            [left] = entries(d, "findings unresolved")
+            said = " ".join(left["body"])
+            assert BUG["summary"] in said and LEAK["summary"] not in said
+
+
+def test_nothing_is_said_to_be_unresolved_where_all_of_it_was_taken_out():
+    with door(conf()) as d:
+        asked(d, LEAK)
+        take_out(d)
+        rules(d, TAKEN, GO_ON)
+        assert d.runs([V["test_clean"]], at="review") == 0 and d.out(d.app)
+        assert entries(d, "review 1's F1 was taken out of the history")
+        assert not entries(d, "findings unresolved")
+
+
+def test_a_phase_that_comes_with_the_answer_is_reviewed_before_it_goes_out():
+    """It ran first, and the answer then closed the cycle with it among what was
+    read (blocking 2 of the review of the driver's fixes)."""
+    for ruling in (TAKEN, GO_ON):
+        with door(conf()) as d:
+            asked(d, LEAK)
+            take_out(d)
+            t.append_phase("2", "Read it from the environment")(d.r)
+            rules(d, ruling)
+            assert d.runs([
+                (*V["exec_done"], lambda loop: t.local_commit(
+                    loop.repo_root, "src/env.py")),
+                V["review_signoff"], V["test_clean"]], at="review") == 0
+            assert not d.r.script and d.out(d.app)
+            assert d.r.did.index("code-reviewer") < d.r.did.index("push App")
+            assert t.load_state(d.slice_dir)["review"]["reviewed"] == ["1", "2"]
 
 
 def test_a_commit_outside_a_target_follows_the_rewrite_too():
@@ -154,16 +210,67 @@ def test_a_commit_outside_a_target_follows_the_rewrite_too():
 
 
 def test_a_ruling_over_a_history_nobody_rewrote_stops_the_run():
-    """The text would go out on the word that it is gone."""
-    with door(conf()) as d:
-        asked(d, LEAK)
+    """The text would go out on the word that it is gone. A `proceed` beside it
+    answered first, and any base that had moved passed for the rewrite: one
+    rebased with all it says, and one in another repo than the finding's
+    (blocking 1 and advisory 1 of the review of the driver's fixes)."""
+    def adds(d):
         t.local_commit(d.app, "src/more.py")
-        rules(d, "rewrite R1 F1 — take it out")
+
+    def rebases(d):
+        t.pushed(d.app_far, "src/theirs.py", "x = 1\n")
+        sh(d.app, "pull", "-q", "--rebase", "origin", "main")
+
+    def amends_another(d):
+        sh(d.deploy, "commit", "-q", "--amend", "-m", "said another way")
+
+    for does, *also in ((adds,), (adds, GO_ON), (rebases,), (amends_another,)):
+        with door(conf()) as d:
+            asked(d, LEAK, BUG)
+            does(d)
+            rules(d, TAKEN, *also)
+            assert d.runs([], at="review") == 3, (does, also)
+            bail = json.loads((d.slice_dir / "bailout.json").read_text())
+            assert bail["reason"] == "blocked"
+            assert "base of App still holds what that review read" in \
+                bail["details"]
+            assert not d.out(d.app)
+
+
+def test_a_finding_is_taken_out_where_a_phase_committed_outside_its_target():
+    """No finding can name that repo: its Target is the phase's, whatever an
+    earlier phase landed there, which this review did not read."""
+    with door(conf()) as d:
+        d.r.state["phases"]["0"] = {
+            "status": "merged", "target": "../Deploy", "landed": {
+                "root": str(d.deploy), "base": d.start[d.deploy],
+                "head": d.head(d.deploy)}}
+        write(d.deploy, "chart.md", f"{PRIVATE}\n")
+        sh(d.deploy, "commit", "-qm", "The chart")
+        d.r.state["phases"]["1"]["outside_commits"] = [
+            {"repo": str(d.deploy), "sha": d.head(d.deploy)}]
+        asked(d, LEAK)
+        write(d.deploy, "chart.md", "an example\n")
+        sh(d.deploy, "commit", "-q", "--amend", "-m", "The chart")
+        rules(d, TAKEN)
+        assert d.runs([V["test_clean"]], at="review") == 0
+        assert d.out(d.deploy)
+        [made] = d.r.state["phases"]["1"]["outside_commits"]
+        assert made["sha"] == d.head(d.deploy)
+
+
+def test_a_ruling_on_a_finding_the_review_did_not_make_stops_the_run():
+    """A slip in an id had the report say that what nobody found was taken out,
+    and what was found went on as it stood (advisory 5 of that review)."""
+    with door(conf()) as d:
+        asked(d, LEAK, BUG)
+        take_out(d)
+        rules(d, "rewrite R1 F1, F9 — take both out")
         assert d.runs([], at="review") == 3
         bail = json.loads((d.slice_dir / "bailout.json").read_text())
-        assert bail["reason"] == "blocked"
-        assert "still holds the commits that review read" in bail["details"]
-        assert not d.out(d.app)
+        assert bail["reason"] == "blocked" and not d.out(d.app)
+        assert "names F9, which slice review 1 did not find (F1 and F2)" in \
+            bail["details"]
 
 
 def test_the_stop_offers_it_for_a_critical_alone():
@@ -221,6 +328,122 @@ def test_what_the_rounds_reported_follows_and_a_lost_commit_goes_off_record():
         assert state["slice_starts"] == {str(d.app): start}
 
 
+def test_a_history_rewritten_over_any_stop_has_the_record_follow():
+    """Here at a writer's question, with no ruling to say so: the review and the
+    docs were handed the old commits (advisory 3 of the review of the driver's
+    fixes)."""
+    with door(conf()) as d:
+        leaks(d)
+        t.append_phase("2", "The chart has it", "../Deploy")(d.r)
+        assert d.runs([ASKS], at="phases") == 4
+        take_out(d)
+        assert d.runs([(*V["exec_done"], lambda loop: t.local_commit(
+            d.deploy, "values.yaml")), V["review_signoff"], V["test_clean"]],
+            at="phases") == 0
+        read = "".join(path.read_text() for path in
+                       (d.slice_dir / "review").rglob("*.diff"))
+        for text in (read, handed(d, d.r)):
+            assert "ONE = 1" in text and PRIVATE not in text
+
+
+def stands(d):
+    """Phase 2's writer has asked something, behind what `leaks` landed."""
+    leaks(d)
+    t.append_phase("2", "The rest of it")(d.r)
+    assert d.runs([ASKS], at="phases") == 4
+
+
+def test_an_open_phases_branch_brings_no_commit_back_that_was_taken_out():
+    """It was cut from the base before, so the merge fast-forwarded the base to
+    where the commit still was, and it went out."""
+    with door(conf()) as d:
+        stands(d)
+        sh(d.app, "reset", "-q", "--hard", "main~1")
+        for _ in range(2):          # and nothing was done about it
+            assert d.runs([], at="phases") == 3
+            bail = json.loads((d.slice_dir / "bailout.json").read_text())
+            assert (bail["reason"], bail["phase"]) == ("blocked", "2")
+        [said] = re.findall(r"`git (rebase [^`]+)`", bail["details"])
+        sh(d.app, *said.split())
+        assert d.runs([(*V["exec_done"], lambda loop: t.local_commit(
+            d.app, "src/rest.py")), V["review_signoff"], V["test_clean"]],
+            at="phases") == 0 and d.out(d.app)
+        assert "More of it" not in sh(d.app, "log", "--format=%s", "origin/main")
+        assert (d.app / "src" / "rest.py").exists()
+
+
+def test_nor_does_the_branch_of_the_docs_or_of_the_wrap_up():
+    """What stood on it was taken for a commit that somebody had made there, and
+    the base took it."""
+    done = {"outcome": "done", "summary": "nothing to do"}
+    for step, code, script, wrap_ups in (
+            ("docs", 4, [("doc-writer", ASKS[1])], []),
+            ("wrap-up", 130, [], [(done, gone())])):
+        with door(CONF) as d:
+            leaks(d)
+            t.plant_waiting(d.slice_dir)
+            assert d.runs([V["review_signoff"], *script], at="review",
+                          wrap_ups=wrap_ups or [(done,)]) == code, step
+            assert sh(d.app, "branch", "--list", f"phase/074-{step}")
+            sh(d.app, "checkout", "-q", "main")
+            sh(d.app, "reset", "-q", "--hard", "main~1")
+            assert d.runs([], at=step) == 3, step
+            bail = json.loads((d.slice_dir / "bailout.json").read_text())
+            assert (bail["reason"], bail["phase"]) == ("blocked", None)
+            assert f"phase/074-{step}, cut from it before" in bail["details"]
+            assert "More of it" not in sh(d.app, "log", "--format=%s", "main")
+
+
+def test_a_base_rebased_onto_its_origin_stops_no_open_phase():
+    """Every commit of it is another by then, and none was taken out."""
+    with door(conf()) as d:
+        stands(d)
+        t.pushed(d.app_far, "src/theirs.py", "x = 1\n")
+        sh(d.app, "pull", "-q", "--rebase", "origin", "main")
+        assert d.runs([ASKS], at="phases") == 4 and not d.r.script
+
+
+def test_a_picture_replaced_in_its_commit_is_a_rewrite_and_a_rebased_one_is_not():
+    """Git says of either picture that it differs, and no more."""
+    with door(conf()) as d:
+        picture = d.app / "shot.png"
+        picture.write_bytes(b"\0a name")
+        sh(d.app, "add", "shot.png")
+        sh(d.app, "commit", "-qm", "The picture")
+        was = history_rewrite.heads(d.r)
+        t.pushed(d.app_far, "src/theirs.py", "x = 1\n")
+        sh(d.app, "pull", "-q", "--rebase", "origin", "main")
+        assert history_rewrite.happened(d.r, was) == []
+        picture.write_bytes(b"\0no name")
+        sh(d.app, "commit", "-q", "-a", "--amend", "--no-edit")
+        assert history_rewrite.happened(d.r, was) == [d.app]
+
+
+def test_a_never_print_path_is_held_out_though_its_phases_range_is_gone():
+    """A later phase touched the file too, and the docs were handed what it has
+    (blocking 3 of the review of the driver's fixes)."""
+    with door(conf()) as d:
+        plan = d.slice_dir / "plan.md"
+        plan.write_text(plan.read_text().replace(
+            f"Target: {t.PROJECT}\n",
+            f"Target: {t.PROJECT}\nNever print: conf/keys.env\n"))
+        leaks(d)
+        t.append_phase("2", "The keys")(d.r)
+        was, gone = d.head(d.app), d.head(d.app, "main~1")
+        write(d.app, "conf/keys.env", f"{PRIVATE}\n")
+        write(d.app, "src/keys.py", "THREE = 3\n")
+        sh(d.app, "commit", "-qm", "The keys")
+        d.r.state["phases"]["2"] = {
+            "status": "merged", "target": t.PROJECT, "landed": {
+                "root": str(d.app), "base": was, "head": d.head(d.app)}}
+        stood = history_rewrite.heads(d.r)
+        sh(d.app, "rebase", "-q", "--onto", f"{gone}~1", gone)
+        history_rewrite.follow(d.r, stood)
+        assert "landed" not in d.r.state["phases"]["1"]
+        text = handed(d, d.r)
+        assert "THREE = 3" in text and PRIVATE not in text
+
+
 def test_a_commit_that_git_cannot_read_ends_no_resume():
     """A session named one that never was, or cleared what the old commits
     carried out of the clone with them: each resume stopped on git's error. The
@@ -239,11 +462,27 @@ def test_a_commit_that_git_cannot_read_ends_no_resume():
                 sh(d.app, "reflog", "expire", "--expire=now", "--all")
                 sh(d.app, "gc", "-q", "--prune=now")
                 assert not d.r.git_ok("cat-file", "-e", gone, root=d.app)
+            assert history_rewrite.happened(d.r, was) == [d.app]
             history_rewrite.follow(d.r, was)
             phase = d.r.state["phases"]["1"]
             assert [made["sha"] for made in phase["outside_commits"]] == [
                 "f" * 40, ["a", "list"]]
             assert ("landed" in phase) is not pruned
+
+
+def test_a_range_that_is_on_origin_by_now_is_found_too():
+    """The driver had rebased it since it landed, and it was pushed. A take-out in
+    a later round put it off the record, though nobody had touched it."""
+    with door(conf()) as d:
+        leaks(d)
+        t.pushed(d.app_far, "src/theirs.py", "x = 1\n")
+        sh(d.app, "pull", "-q", "--rebase", "origin", "main")
+        sh(d.app, "push", "-q", "origin", "main")
+        t.local_commit(d.app, "src/late.py")
+        was, out = history_rewrite.heads(d.r), d.head(d.app, "origin/main")
+        sh(d.app, "commit", "-q", "--amend", "-m", "said another way")
+        history_rewrite.follow(d.r, was)
+        assert d.r.state["phases"]["1"]["landed"]["head"] == out
 
 
 def test_a_shared_repo_keeps_its_record():
@@ -255,6 +494,33 @@ def test_a_shared_repo_keeps_its_record():
         take_out(d)
         history_rewrite.follow(d.r, was)
         assert d.r.state["phases"]["1"]["landed"] == landed
+
+
+def test_the_stop_itself_offers_to_take_a_critical_out():
+    """No other option of it keeps the text out of the history: a fix phase
+    leaves the commit that has it, which then goes out."""
+    with door(conf()) as x:
+        [ask] = asks.load(asked(x, LEAK)["document"])["entries"]
+        assert "Take it out" in [option["label"] for option in ask["options"]]
+
+
+def test_a_range_behind_the_rewritten_commit_starts_on_the_new_one():
+    """The docs are handed the difference from where a phase's range starts: from
+    the old commit it has the private text, as a line taken out."""
+    with door(conf()) as x:
+        leaks(x)
+        phases, last = x.r.state["phases"], x.head(x.app)
+        phases["1"]["landed"]["head"] = first = x.head(x.app, "main~1")
+        phases["2"] = {"status": "merged", "target": t.PROJECT, "landed": {
+            "root": str(x.app), "base": first, "head": last}}
+        was = history_rewrite.heads(x.r)
+        take_out(x)
+        history_rewrite.follow(x.r, was)
+        x.r._write_doc_diffs({"run": 1, "phases": ["1", "2"], "rounds": 0,
+                              "commits": [], "earlier": []})
+        said = "".join(path.read_text() for path in
+                       (x.slice_dir / "doc_phase").glob("*.diff"))
+        assert "TWO = 2" in said and PRIVATE not in said
 
 
 if __name__ == "__main__":

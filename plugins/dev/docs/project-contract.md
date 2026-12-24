@@ -319,7 +319,10 @@ for the sibling repo at its `path`, which has no table of its own:
   Where the test phase's session delivers, the checks run before it starts: what it rebases or commits
   after that, its procedure doc has it check itself.
 - **`push`**: a wrapper that makes the push itself, for a project that measures something across it.
-  Without one the driver runs `git push`. The driver asks origin whether the commit arrived and does
+  Without one the driver runs `git push`. **It pushes the commit `DEV_PUSH_COMMIT` to `DEV_PUSH_BRANCH`,
+  and never the branch**, `git push origin "$DEV_PUSH_COMMIT:refs/heads/$DEV_PUSH_BRANCH"`: in the fixes
+  pass the base has none of what goes out, and anywhere else somebody may have committed on it since the
+  commit was gated and read. The driver asks origin whether the commit arrived and does
   not go by the wrapper's exit, which goes to the test phase with its output. The fixes pass has no test
   phase, so there an exit other than 0 after a push that went out goes to the operator, in the close-out
   report. A wrapper that did not push is run again, three times in all, unless it ran into the cap below.
@@ -366,7 +369,9 @@ session pushes and waits, by its procedure doc, and the `before` checks still ru
 has migrations declares `[migrations]` with it. The spec repo has no entry: the driver pushes it after
 each session.
 
-Each command runs through `sh -c` from the root of the repo that is pushed, with these variables:
+Each command runs through `sh -c` from the root of the repo that is pushed, with `DEV_PUSH_COMMIT` checked
+out. In the fixes pass that is on a branch of the pass's own, so a command goes by these variables and never
+by the branch that is checked out:
 
 | Variable | What it holds |
 |---|---|
@@ -405,9 +410,10 @@ up, and the log says so. Only where `take_origin`, `lease` or `[test_phase] enab
 beside it does it wait for the next start, and the log and the dispatch of the session that delivers
 meanwhile say that. A `before` or an `others` that a slice takes out or changes still
 runs as it was before each push of that slice's and of its fixes pass's, beside what the table says now
-([run-loop.md](run-loop.md) § After the last phase, *Delivery*). So a slice that retires a check on purpose
+([run-loop.md](run-loop.md) § After the last phase, *Delivery*), and before a later slice's push that takes
+along what this one left on a base. So a slice that retires a check on purpose
 leaves what the check runs in place, for the slice after it to remove. Where it is gone too, the push is
-held, and the operator can answer `Retire it`. The run profile of preflight checks that each `path`
+held, and the operator can answer `Retire it`, for each repo it holds. The run profile of preflight checks that each `path`
 is a git checkout.
 
 The order of the pushes is the slice's, in its plan ([plan-template.md](plan-template.md), `## Push

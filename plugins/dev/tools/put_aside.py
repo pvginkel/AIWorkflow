@@ -22,7 +22,7 @@ methods alone (loop_errors.py says why). Stdlib only.
 """
 
 import shutil
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Sequence
 from pathlib import Path
 
 from close_out import ReportError, _read_store
@@ -30,6 +30,7 @@ from loop_errors import Bailout
 
 # What each step was doing when it met the work, as its event says it.
 STEPS = {
+    "stop": "as the run was taken up after a stop",
     "docs": "as the doc phase started over after a stop",
     "wrap-up": "as the wrap-up was undone or started over",
     "test-fixer": "as the test-fixer's round was started over or taken back",
@@ -61,17 +62,6 @@ def own(loop, root: Path, branch: str, since: str,
         loop.log(f"[aside] what the round left in {Path(root).name} was not "
                  f"read ({_why(e)})")
         return None
-
-
-def clean(loop, roots: Iterable[Path | str]) -> list[str]:
-    """Those of `roots` that hold no uncommitted work as a round ends: what is
-    there when its session is taken up again is somebody else's."""
-    try:
-        return [str(root) for root in roots
-                if not loop._worktree_dirty(Path(root))]
-    except Exception as e:
-        loop.log(f"[aside] the repos were not looked at ({_why(e)})")
-        return []
 
 
 def over(loop, root: Path, since: str, tip: str,
@@ -138,6 +128,24 @@ def tree(loop, step: str, root: Path, mine: dict | None = None) -> None:
     loop._discard_uncommitted(root)
 
 
+def beside(loop, step: str, root: Path, left: str, now: str) -> None:
+    """What came into the checkout at `root` beside the uncommitted work that
+    is to stay there: the tree is `now`, and goes back to `left`, both as
+    `content_tree` names them. The difference goes aside, as a patch on
+    `left`."""
+    out = loop.slice_dir / "set-aside"
+    patch, _ = _place(out, f"{step}-{root.name}")
+    loop.git("diff", *_WHOLE, f"--output={patch}", left, now, root=root)
+    _row(loop, step, root, patch=str(patch), untracked=None, files=0,
+         **_staged(loop, root, patch))
+    loop.log(f"[aside] what came into {root.name} beside the uncommitted work "
+             f"that a session had left there is set aside: {patch}")
+    loop._put_tree(root, now, left)
+    # nobody can say who staged what: all of it is in the tree, and nothing that
+    # was put aside goes along with the session's next commit
+    loop.git("reset", "-q", root=root)
+
+
 def keep(loop, step: str, root: Path, shas: Sequence[str], tip: str) -> None:
     """The commits `shas` of `root`, which are about to lose the branch they
     are on, put aside."""
@@ -178,33 +186,58 @@ def branch_name(loop, step: str, root: Path) -> str:
     return name
 
 
+# A diff that `git apply` takes whatever the repo's own configuration makes of
+# one.
+_WHOLE = ("--binary", "--no-ext-diff", "--no-textconv", "--no-color")
+
+
+def _place(out: Path, first: str) -> tuple[Path, Path]:
+    """The patch file and the folder of copies that are free in `out`, by the
+    name `first`, or `first-2` where that is taken. The folder ignores itself,
+    as `doc_phase/` does: a patch is git's raw answer, Secret data and all."""
+    out.mkdir(parents=True, exist_ok=True)
+    (out / ".gitignore").write_text("*\n")
+    stem, n = first, 1
+    while ((out / f"{stem}.patch").exists()
+           or (out / f"{stem}-untracked").exists()):
+        n += 1
+        stem = f"{first}-{n}"
+    return out / f"{stem}.patch", out / f"{stem}-untracked"
+
+
+def _staged(loop, root: Path, patch: Path, spec: Sequence[str] = ()
+            ) -> dict[str, str]:
+    """A version that was staged and then edited over, which is in no file any
+    more, kept beside `patch` as a patch of its own: `staged`, or nothing where
+    there is none."""
+    over, cached = (set(filter(None, loop.git(
+        "diff", *how, "--name-only", *spec, root=root).split("\n")))
+        for how in ((), ("--cached",)))
+    if not over & cached:
+        return {}
+    at = patch.with_name(f"{patch.stem}-staged.patch")
+    loop.git("diff", *_WHOLE, "--cached", f"--output={at}", "HEAD", *spec,
+             root=root)
+    return {"staged": str(at)}
+
+
 def save(loop, root: Path, out: Path, first: str,
          phase: str | None = None) -> dict:
-    """What `root` holds uncommitted, copied under `out` as `first`, or
-    `first-2` where that is taken: its `git diff HEAD` as a `patch` `git apply`
-    takes (an external diff driver, textconv and colour held off), and its
-    untracked `files`, how many, as copies in `untracked`, None with none.
-    Nothing in the tree changes. The folder ignores itself, as `doc_phase/`
-    does: the patch is git's raw answer, Secret data and all. A save that fails
-    stops the run, before anything is reset. `phase` is the one whose dead
-    round left it (`RunLoop._set_aside`)."""
+    """What `root` holds uncommitted, copied under `out` by the name `first`
+    (`_place`): its `git diff HEAD` as a `patch`, and its untracked `files`, how
+    many, as copies in `untracked`, None with none. Nothing in the tree
+    changes. A save that fails stops the run, before anything is reset. `phase`
+    is the one whose dead round left it (`RunLoop._set_aside`)."""
     pathspec = loop._bookkeeping_pathspec(root)
     spec = ["--", *pathspec] if pathspec else []
     try:
-        out.mkdir(parents=True, exist_ok=True)
-        (out / ".gitignore").write_text("*\n")
-        stem, n = first, 1
-        while ((out / f"{stem}.patch").exists()
-               or (out / f"{stem}-untracked").exists()):
-            n += 1
-            stem = f"{first}-{n}"
-        patch = out / f"{stem}.patch"
-        loop.git("diff", "--binary", "--no-ext-diff", "--no-textconv",
-                 "--no-color", f"--output={patch}", "HEAD", *spec, root=root)
+        patch, copies = _place(out, first)
+        loop.git("diff", *_WHOLE, f"--output={patch}", "HEAD", *spec, root=root)
+        staged = _staged(loop, root, patch, spec)
         files = [f for f in loop.git_raw(
             "ls-files", "--others", "--exclude-standard", "-z", *spec,
             root=root).split("\0") if f]
-        untracked = out / f"{stem}-untracked" if files else None
+        untracked = copies if files else None
         for rel in files:
             src, dst = Path(root) / rel, untracked / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
@@ -222,7 +255,9 @@ def save(loop, root: Path, out: Path, first: str,
                       "still in the tree") from None
     return {"patch": str(patch),
             "untracked": str(untracked) if untracked else None,
-            "files": len(files)}
+            "files": len(files), **staged,
+            **({"empty": True} if patch.exists() and not patch.stat().st_size
+               else {})}
 
 
 # -- the record, and its event --------------------------------------------------
@@ -285,11 +320,15 @@ def _told(row: dict) -> str:
         return f"{lead}on the branch `{row['branch']}`, " + "; ".join(said)
     # by its place in the slice's folder, which moves when the slice closes
     held = Path(row["patch"])
-    where = f"{held.parent.name}/{held.name}"
-    return (f"{lead}uncommitted edits, in the slice folder's `{where}`, which "
-            "`git apply` takes"
-            + (f", and {row['files']} new file(s), beside it in "
-               f"`{Path(row['untracked']).name}`" if row["untracked"] else ""))
+    folder = f"the slice folder's `{held.parent.name}/"
+    return lead + "; ".join(
+        [*([] if row.get("empty") else      # `git apply` refuses a patch of none
+           [f"uncommitted edits, in {folder}{held.name}`, which `git apply` "
+            "takes"]),
+         *([f"{row['files']} new file(s), in {folder}"
+            f"{Path(row['untracked']).name}`"] if row["untracked"] else []),
+         *([f"what was staged and then edited over, in {folder}"
+            f"{Path(row['staged']).name}`"] if row.get("staged") else [])])
 
 
 def _why(e: Exception) -> str:

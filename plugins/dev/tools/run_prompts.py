@@ -1577,9 +1577,20 @@ Your session was interrupted mid-run (the driver process died — host
 restart, quota stop, or similar). The interruption came from outside and
 is not an outcome of your work: what your transcript and the working tree
 already hold stands — carry on from it, and never report `blocked` for
-having been stopped. The working tree is exactly as you left it. Reassess
+having been stopped. {tree} Reassess
 where you were (git status, git log, the plan), finish your work, commit
 it, then write your verdict to {verdict_path}.
+"""
+
+# Its `{tree}`: as the driver finds it, or without what it put aside, since a
+# driver that was killed could not tell the session's own from somebody's edit.
+REATTACH_TREE = "The working tree is exactly as you left it."
+REATTACH_ASIDE = """\
+What was uncommitted in the working tree is out of it now, since nobody could
+tell whether it was your own half-done work or an edit that somebody made while
+you were stopped:{rows}
+Bring back what your transcript shows to be yours, and leave the rest where it
+is: it is another's.
 """
 
 # Behind it where the plan holds phases it did not when the session was
