@@ -228,7 +228,8 @@ ask is read back with `asks.py absorb <document>`, and its ruling lands by what 
   committed by name before the resume; an entry left as it was is asked again.
   - `Go on`: `close_out.py note <slice> <id> --by run-slice --clears push --text "the operator:
     '<their words>'"`, and the same with `--clears test` for an entry owed before the test phase;
-    one owed before both takes both notes.
+    one owed before both takes both notes. Their words go in as they gave them, whatever stands in
+    them.
   - `Fix it first`: a phase at the end of `plan.md`, under `plan-template.md`'s rules, its
     `Target:` where the entry says the fix lives, its section the entry, by its id and as it
     stands in the report, and the operator's words. Its writer strikes the entry.
@@ -239,11 +240,14 @@ ask is read back with `asks.py absorb <document>`, and its ruling lands by what 
     that is what the ask offers, with the option written as the operator's choice; the option in
     effect is `Go on`.
   - An action, done: as a pre-run action is, below. One they go on without: the note of `Go on`.
-  - `Stop the slice`: as stop here, below. An entry put with no fix to pick is one an unpushed
-    commit holds, and it is still owed when the slice is started again. Read then, printing
-    nothing of it, whether a commit its repo has not pushed still holds it. Where none does,
-    strike it before the resume: `close_out.py strike <slice> <id> --reason "checked: <what you
-    read>" --by run-slice`.
+  - `Stop the slice`: as stop here, below. The entry is still owed when the slice is started
+    again, whichever options it was put with. Read then what became of it, printing nothing of a
+    secret, and where it is settled strike it before the resume: `close_out.py strike <slice>
+    <id> --reason "checked: <what you read>" --by run-slice`. One put with no fix to pick is
+    settled where no commit its repo has not pushed holds it any more. One put with the fix is
+    settled where the code no longer has what it describes and, for a secret or a text that must
+    not go out, no such commit holds it either; a criterion, where it reads as the plan and its
+    rulings require. One that is not settled is left as it is, and the run asks again.
 - **A run's action, done** — what was pasted back with its Done, the block's `note`, into
   `plan.md`'s requirements and rulings section, under the action's headline, as a question's
   ruling lands and committed the same way before the resume: the role the run resumes reads it

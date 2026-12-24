@@ -104,7 +104,7 @@ The loop-tail gate sweep, with these changes.
   this change a green full run is recorded with the commit of each swept repo, and what is
   written after it is covered by the gates of §2.3 to §2.6, never by another full run. It runs
   again only for origin taken in since (§2.6), and for a red the wrap-up's gate finds in the base
-  on a commit that run was not made on (§2.4).
+  once a repo has moved since that run (§2.4), in that red's repo and those that moved.
 - **Until green, it runs again after each fix of a red**, as today.
 - **The review waits for green** (§9, R4). A red goes the way of §2.2.1 first. A run in which
   nothing ran is unverified, and the review is told so, as today.
@@ -182,7 +182,10 @@ It runs after the review and before the doc phase.
   entries get the run loop's note, and the run goes on. Three changes:
   - A criterion the wrap-up reworded in `verification.json` is put back too. In that file and in
     the store what is taken back is what the wrap-up wrote: what anyone else wrote there since
-    stays.
+    stays. One exception: where the driver died with the session, it cannot tell whose a wording is, so
+    every criterion worded otherwise goes back, and an event of the report has both wordings.
+  - What has an entry owed before the slice goes out stays in the store, since that is about the slice's
+    commits and not the wrap-up's.
   - The run "without them", which decides whether a red is the wrap-up's, is a live run of the same
     suite on the same base, never a green standing from an earlier run (the operator's ruling on
     AIWF-335).
@@ -190,9 +193,9 @@ It runs after the review and before the doc phase.
     the wrap-up's commits is not the wrap-up's. With no test red in both, the red is reported as a
     flake and the commits stay, whatever the run without them came to (Pilot's decision on the
     review of W3).
-- **A red the base has too leaves nothing out.** On the commit the full test run was made on, it is
-  a flake or a suite that run noted, and has its entry. On any other, a phase that merged since may
-  have made it: the full test run is made again, before the docs, and its red goes by §2.2.1.
+- **A red the base has too leaves nothing out.** One the full test run noted has its entry. With every
+  repo where that run was made, it is a flake, and gets one. Once a repo has moved, a phase that merged
+  since may have made it: the full test run is made again, before the docs, and its red goes by §2.2.1.
 - **It is dispatched whenever the report holds a live entry**, since reconciling is now its job.
 
 Its four jobs from the consult, in `wrap-up.md`:
@@ -229,6 +232,11 @@ wrap-up is told to leave: the stop, where an unpushed commit already holds what 
 carry, and going on, where the criterion is worded right and the slice falls short of it. The rule
 that a wrap-up never stops a run stays. The hold is the driver's, on
 the entry, and it holds over a wrap-up that was left out too.
+
+It asks about what the push to come would carry. Once a push of the slice's is on origin, what the hold
+let through before it is not asked about again unless it is amended, and an entry of Acceptance's holds
+no push (§9, R2). A test-fixer's commit to a file an entry names ends no clearing: the driver notes the
+commit on the entry.
 
 ### 2.5 Doc phase
 
@@ -410,7 +418,8 @@ Delivery round with no Acceptance after it.
   at the repo whose row has no outcome, and a push that already reached origin is not made
   again. A follow command is started again on the same commit, which it must bear (§4). The review,
   the doc phase or the test round a stop interrupted is finished before the plan is read, and a
-  phase added over the stop runs after it.
+  phase added over the stop runs after it. What a resume finds in a repo and cannot tell for the run's
+  own is put aside, and the report says where.
 - **Gone with the consult:** `consult_complete`, `consult_seq`, and the consult's share of
   `generation`. The generation bar stays for Acceptance's findings alone.
 
@@ -1242,8 +1251,8 @@ parallel to other work? I think that would gain more."
     run's own rounds made.
   - **Advisory 11**: fixed. The event names the entries the run stops on.
   - **Advisory 12**: fixed by the same rule: an interrupted doc-writer finishes and lands first. Where its
-    round left neither a session nor a verdict, what it had uncommitted in the primary repo is
-    discarded. In a sibling it is not, since it cannot be told from an edit made by hand.
+    round left neither a session nor a verdict, what it had uncommitted is put aside, in a sibling
+    too, since the fixes of the review below.
   - **Advisory 13**: fixed. The doc-writer's verdict lists its `commits`, as the test agent's does, and
     in the primary repo they are what the doc branch held.
   - **Advisory 14**: fixed. A later phase whose ledger gained a line gets a run of the doc phase, or is
@@ -1520,11 +1529,21 @@ parallel to other work? I think that would gain more."
 
   **For the later items:**
 
-  - **W6**: advisory 19, and the fixes pass's half of blocking 3.
-  - **W8**: the line for W3 under *For the changelog* says that "only a test red in both runs" leaves the
-    wrap-up out. A `lint` or a `build` does too.
-  - **E2**: a halt at the doc-writer's dispatch with a commit made by hand over it, and a project whose tests
-    name nothing.
+  - **W6**: advisory 19, and the fixes pass's half of blocking 3. The store's taking back has a `left_out`
+    switch that keeps what has an entry owed, which the fixes pass does not set. Its delivery calling the
+    hold gets `let_out.py` with it. For blocking 3 the pass calls `put_aside.leave` where it cuts its
+    branches anew, with what `put_aside.own` read as its session ended, and then `put_aside.report`.
+  - **W7**: new to the readers are `unread`, an outcome of a run on the base; `noted` and `moved` in
+    `base_reds`; `since` and `heads` on a full run made before the docs; `owed_passed`, `let_out` and
+    `owed_asked` in the state, `added` and `removed` in `wrap_up`; and in the store `spent`, `cleared` and
+    `labels` on a note, and the verb `unstrike`. Of the stops: `put_aside`;
+    `own`, `clean` and `ended_on` in `doc_phase`, `own` per repo in `wrap_up`; `plan` and `behind` in
+    `in_flight`, which an exit 3 can now leave set; and `landing` on a phase.
+  - **W8**: this repo's `CLAUDE.md` lists neither `owed.py`, `take_back.py`, `let_out.py`,
+    `put_aside.py`, `history_rewrite.py` nor `delivery.py` and the modules beside it.
+  - **E2**: a halt at the doc-writer's dispatch with a commit made by hand over it; a project whose tests
+    name nothing and that has an old red suite; a wrap-up left out after it marked a secret; and a finding's
+    phase after a push that the session made.
   - **AIWF-360**, older than this project and on `main`: a `Never print:` path that a phase without that line
     edits is printed in the slice review's diff.
 
@@ -1537,6 +1556,68 @@ parallel to other work? I think that would gain more."
   runs lands unless the base shows it. Some 840 random red runs, and 1,946 kills over ten more, let nothing
   out but by blocking 1. The redactor's command in the wrap-up's dispatch works as written. W2's blocking 1,
   3, 4 and 5 hold.
+
+  **What became of the findings of the review of W3's fixes.** Each one fixed has a test that was red
+  before the fix, but where its line says otherwise, and its replay shows the fault no more.
+
+  - **Blocking 1**: fixed. `red_on_base` has a third answer, `unread`, for a red that nothing tells from
+    the base's. It places nothing, so a red nobody placed is the slice's again. Delivery's gate and the
+    wrap-up's still take it for the noted one, and a phase gate wants its second, green gate.
+  - **Blocking 2**: fixed. Where one run names its reds and the other counted its tests and names none, it
+    is another red, for a phase gate too.
+  - **Blocking 3**: fixed, but for the fixes pass, which is W6's (`put_aside.py`). Before a branch is
+    deleted, a base reset or a tree cleaned, what the round is not known to have left is kept: commits on a
+    branch `aside/<slice>-<step>`, edits in the slice folder's `set-aside/`. One event of the report brings
+    it to the operator. A commit made by hand on a branch where the round had made none lands with the
+    slice.
+  - **What was left open, the sibling**: closed with it. What stands uncommitted there at a resume is put
+    aside, whoever left it, and no later writer is told of it.
+  - **Blocking 4**: fixed. The run stops only for a commit that neither the doc branch nor the base has, and
+    each resume stops on it again until one of them has it or its branch is gone (`ended_on`).
+  - **Blocking 5**: fixed. A wrap-up that is left out leaves behind what has an entry owed: the relabel or
+    the due date, and an entry of its own whole.
+  - **Blocking 6**: fixed (`let_out.py`). What the hold let through is let out with the next push, the
+    driver's or, read off origin, the session's or a person's. An amendment, or a note that an unpushed
+    commit holds it, asks again.
+  - **Blocking 7**: fixed. A test-fixer's commit ends no clearing, and is noted on the entry.
+  - **Advisory 1**: fixed. No full run is made for a red the full run noted, and one that is made runs in
+    the red's repo and in those that moved.
+  - **Advisory 2**: fixed. A repo that moved counts, whichever it is.
+  - **Advisory 3**: fixed. A test the full run noted is nobody's in the wrap-up's gate.
+  - **Advisory 4**: fixed. The answer is acted on before a run that is owed for another session's commit in
+    a shared repo.
+  - **Advisory 5**: fixed. The resume puts a question that nobody was asked, and a kill right behind a
+    review or behind the operator's answer loses no finding any more.
+  - **Advisory 6**: left. A phase looks at a red that nobody placed, which is the safe side, and no short
+    rule tells a red older by the tree from one a sibling's commit made.
+  - **Advisory 7**: fixed. Such a red has an entry of its own, and the log names the run a green is of.
+  - **Advisory 8 and 14**: fixed. A phase's writer and its reviewer mark with `--unsettled push` what no later
+    commit takes back, a secret or a text that must not go out, in the same words as the wrap-up.
+  - **Advisory 9**: fixed. Only the run-slice session's clearing, or one signed as the operator's, is their
+    word.
+  - **Advisory 10**: fixed. The reviewer reads the strikes of the phases it reviews and puts back one that
+    does not hold (`unstrike`), and a strike on a commit that no repository has is refused.
+  - **Advisory 11**: fixed. The ask says that the commits stay local, and why.
+  - **Advisory 12**: fixed, all four.
+  - **Advisory 13**: fixed. A note takes the operator's words as they are.
+  - **Advisory 15**: fixed. An event has both wordings (§2.4).
+  - **Advisory 16**: fixed. A file that does not read stops the resume, and nothing is put back over it.
+  - **Advisory 17**: fixed. After a hard kill a criterion that came since stays, and the log says that nobody
+    knows whose it is.
+  - **Advisory 18**: fixed.
+  - **Advisory 19**: W6's.
+  - **Advisory 20**: fixed. The id that was given out twice is older than this project, on `main` too.
+  - **Advisory 21**: fixed. `in_flight` stays on disk until its round is taken up or dropped on purpose.
+  - **Advisory 22**: fixed. The repos are looked at as each session of the writer's starts. A shared code
+    repo is still passed over, which is older than this project: AIWF-361.
+  - **Advisory 23**: fixed. Docs that wait land, those of an interrupted writer are put aside, and the
+    primary goes back to its base.
+  - **Advisory 24**: fixed. The message that takes a session up names the phases the plan gained.
+  - **Advisory 25**: fixed in the dispatch's words.
+  - **Advisory 26**: fixed. A phase's range is on record before its merge (`landing`).
+  - **Advisory 27, 30, 31 and 32**: each rule has its test, seen red with the rule broken.
+  - **Advisory 28**: the test measures what it was there for again.
+  - **Advisory 29**: each rule has its test. Breaking the first alone loses nothing any more.
 - [x] **W4. Delivery.** §2.6, §3, §4. The module, the round and its record; the gate; the
   `before` checks; origin and the lease; push and follow in the plan's order; the red build; the
   three cases where the agent delivers; the contract's table in `project_config.py` and
@@ -1996,6 +2077,14 @@ parallel to other work? I think that would gain more."
     told that nobody waited.
   - **P1's advisory 19**: fixed. A `critical` stop offers `Take it out` (§2.3, `history_rewrite.py`). A ruling
     over a history nobody rewrote stops the run.
+
+  **What PilotApp's pages still say otherwise**, for P1's fixes or, where those are over, for G:
+
+  - `docs/slice-delivery.md`, § A red build: a run that stopped on a red build goes on once the operator has it
+    built again. The driver does that now, by an empty commit, and nobody starts a build by hand.
+  - The same page, § The order of the pushes: a slice that reaches a repo with no entry is delivered by hand.
+    With `others` in the table the driver scans such a push and makes it.
+  - `docs/change-discipline.md`: a breach the review finds is `critical`, and `Take it out` is the answer to it.
 - [x] **W5. Acceptance.** §2.7. The dispatch from Delivery's record; `test-agent.md` without the
   rebase, the push and the wait where the driver delivered; the lease released while the run
   writes; the session where `test_phase` is off; the generation bar reworded for Acceptance
@@ -2463,9 +2552,10 @@ Each item appends a line here for what it changed, in the changelog's own voice.
   changes, and one the operator answered until it is amended. The wrap-up is handed the files the slice
   changed and no diff. Its commits are gated on branches cut from each base, lint, build and tests in a
   sibling repo too, and merged locally. A red there is held against a live run on the base without
-  them: only a test red in both runs with the commits, and not shown red without them, leaves the
-  wrap-up out; a red no test had twice is entered as a flake; and a red of the base's on a commit the
-  full test run was not made on has that run made again before the docs. Left out, or started over
+  them: a `lint`, a `build` or a test red in both runs with the commits, and not shown red without them,
+  leaves the wrap-up out; a red no test had twice is entered as a flake, one the full test run noted is
+  passed over; and a red of the base's has that run made again before the docs once a repo has moved since
+  it. Left out, or started over
   after a stop, a wrap-up has what it wrote in the store and `verification.json` taken back, and
   nothing anyone else wrote (`take_back.py`); a shared repo is left alone, by the fixes pass too. What
   is still owed when the slice would go out stops the run for the operator (`owed_hold`, `owed.py`),
@@ -2519,6 +2609,15 @@ Each item appends a line here for what it changed, in the changelog's own voice.
   `rewrite R<n> <finding ids>` ruling funds no fix phase for it, and the driver's record of the slice's
   commits follows the rewrite (`history_rewrite.py`). `[delivery]` has `others`, the checks before a push of
   a repo it has no entry for, and a push that no check reads is said to be one.
+- **The fixes of the review of W3's fixes.** A resume throws away nothing it cannot tell for the run's own:
+  commits get a branch `aside/<slice>-<step>`, edits go into the slice folder's `set-aside/`, and an event
+  tells the operator (`put_aside.py`). A red that no run names a test of is no longer called older than the
+  slice, and the wrap-up's gate knows the reds the full test run noted. The hold asks about what the next
+  push carries: what a push took out is asked about once (`let_out.py`), a test-fixer's commit ends no
+  clearing, and what the wrap-up found owed outlives its being left out. The report's tool has `unstrike`,
+  and refuses a strike on a commit no repository has. A doc-writer that ends off its branch stops the run
+  only where a commit would be lost. An interrupted round is taken up again over any number of stops, and a
+  question the driver died with is put by the resume.
 
 ## 9. Rulings
 

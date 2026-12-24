@@ -41,7 +41,13 @@ the agents and the skills:
                refused on a struck entry, on one not owed before that, and
                beside the others.
   strike       strike one entry, with the reason and the commit; a second
-               strike replaces the first, kept as a note.
+               strike replaces the first, kept as a note. `--commit` is
+               refused where no repository of the slice's, nor one beside
+               them, has it (`_check_commit`).
+  unstrike     put an entry back whose strike does not hold: it is live
+               again, and the strike stays as a history note, with who took
+               it off and what shows that it does not hold. Refused on one
+               the operator's ruling closed, and once the report is closed.
   amend        correct a live entry: each field given replaces the entry's,
                or `--replace OLD NEW` one passage of a field, checked as
                `append` checks it. A history note says who amended it
@@ -241,7 +247,8 @@ never from a note;"""
 # before it resolved, has run: who strikes what is in their definitions.
 DISPATCH_WRAPPED = """
 The slice's wrap-up is over: an entry a phase resolves is struck by that phase's own
-roles."""
+roles. `unstrike <id> --by <who> --reason <what shows it>` puts back one whose strike
+does not hold."""
 
 # -- the vocabulary (close-out.md § The labels) -------------------------------
 
@@ -663,10 +670,23 @@ def _find(store: dict, eid: str) -> dict:
 
 def _next_id(store: dict, letter: str) -> str:
     """The letter and the next number under it — every entry that carries
-    the letter counts, struck ones included; ids are never reused."""
+    the letter counts, struck ones included, and those taken out of the store
+    since (`spend_ids`); ids are never reused."""
     nums = [int(m.group(2)) for e in store["entries"]
             if (m := _ID_RE.fullmatch(e["id"])) and m.group(1) == letter]
-    return f"{letter}{max(nums, default=0) + 1}"
+    spent = (store.get("spent") or {}).get(letter, 0)
+    return f"{letter}{max([spent, *nums]) + 1}"
+
+
+def spend_ids(store: dict, ids) -> dict:
+    """`store` with `ids`, of entries that are taken out of it, never to be
+    given out again: `spent`, the highest number of each letter. As it is
+    where there are none."""
+    spent = dict(store.get("spent") or {})
+    for eid in ids:
+        m = _ID_RE.fullmatch(eid)
+        spent[m.group(1)] = max(spent.get(m.group(1), 0), int(m.group(2)))
+    return {**store, "spent": spent} if spent else store
 
 
 def _split_provenance(provenance: str | None) -> tuple[str | None, str | None]:
@@ -1102,6 +1122,33 @@ def _strike(entry: dict, reason: str, by: str | None, commit: str | None,
     entry["strike"] = _strike_record(reason, by, commit, date)
 
 
+def unstrike_entry(slice_dir: Path | str, eid: str, by: str, reason: str,
+                   date: str | None = None) -> str:
+    """Take an entry's strike off, one that does not hold: a commit it names
+    that does not do what the reason says, say. The strike stays as a history
+    note of `by`'s that opens with their `reason`. Refused where nothing
+    struck it, where the operator's ruling or its execution did, and on a
+    closed report. Returns the entry's heading."""
+    who, why, day = _collapse(by), _collapse(reason).rstrip("."), _date(date)
+    if not who or not why:
+        raise ReportError("unstrike needs --by and a --reason: what shows that the "
+                          "strike does not hold")
+    with _writing(slice_dir) as store:
+        entry = _find(store, eid)
+        old = entry.get("strike")
+        if not old:
+            raise ReportError(f"{entry['id']} is not struck")
+        if store.get("closed") or _ruled(entry) or old.get("by") in (
+                RULED_BY, PILOT, PILOT_RULED_BY):
+            raise ReportError(f"{entry['id']} was closed with the report or on the "
+                              "operator's ruling, which stands")
+        entry["strike"] = None
+        entry["notes"].append({"by": who, "date": day, "history": "strike",
+                               "text": [f"strike taken off: {why} — was: "
+                                        + _strike_tail(old)]})
+        return _heading(entry)
+
+
 def _strike_note(who: str, day: str, old: dict) -> dict:
     """The history note a strike becomes when a later one replaces it."""
     return {"by": who, "date": day, "text": [f"strike replaced — was: {_strike_tail(old)}"],
@@ -1373,6 +1420,7 @@ def _amend_note(who: str, day: str, why: list[str], old: dict, new: dict,
         names.append("labels")
         was += ["", "labels — " + _changes_text(changes)]
     return {"by": who, "date": day, "history": "amend",
+            **({"labels": changes} if changes else {}),
             "text": [f"amended ({', '.join(names)}): {why[0]}", *why[1:], *was]}
 
 
@@ -1693,7 +1741,10 @@ def wrap_up_dropped(slice_dir: Path | str, ids: list[str], left: dict, reason: s
     stood before it; why it was left out (`reason`); and, where it fixed
     the entry in a commit, that the commit stays on `branch`, unmerged. An
     entry it left `unsettled` stays so: what it read is about the slice's
-    commits, which stand, and not about its own.
+    commits, which stand, and not about its own. For the same reason what has
+    an entry owed stays on it (take_back.py), and the text says so. What it
+    had `cleared` an entry for is on the note too, and clears nothing: that
+    may rest on its own commits, which the hold looks at (owed.py).
     The run loop's, after it takes the store back. The note is a history
     note (`DROPPED`), so it is nobody's finding, and the document's section
     opens with it in place of the lead that says no wrap-up reached the
@@ -1712,16 +1763,22 @@ def wrap_up_dropped(slice_dir: Path | str, ids: list[str], left: dict, reason: s
             entry = by_id.get(eid)
             if entry is None or eid not in after:
                 continue
-            did, words, committed = _wrap_up_did(entry, after[eid])
+            stay = [note for note in entry["notes"] if _WRAP_UP_BY_RE.match(note["by"])
+                    and not _WRAP_UP_BY_RE.match(entry.get("by") or "")]
+            did, words, committed = _wrap_up_did(
+                {**entry, "notes": [n for n in entry["notes"] if n not in stay]},
+                after[eid])
             if not did and eid not in ids:
                 continue
             if did:
                 kept = ("What it committed stays on "
                         f"`{branch}`, unmerged, and the entry" if committed and branch
                         else "The entry")
+                but = (", but for what has it owed before the slice goes out: that is about "
+                       "the slice's own commits, which stand" if stay else "")
                 text = [f"The wrap-up reached this entry and {_join(did)}, and was left "
                         f"out of the landing: {reason} {kept} is back as it stood "
-                        "before the wrap-up."]
+                        f"before the wrap-up{but}."]
                 for lines in words:
                     text += ["", f"In its words: {lines[0]}", *lines[1:]]
             else:
@@ -1729,9 +1786,13 @@ def wrap_up_dropped(slice_dir: Path | str, ids: list[str], left: dict, reason: s
                         f"of the landing: {reason}"]
             unsettled = next((before for before in CLEARABLE
                               if standing_unsettled(after[eid], before)), None)
+            cleared = [before for before in CLEARABLE
+                       if (note := standing_clear(after[eid], before))
+                       and _WRAP_UP_BY_RE.match(note["by"])]
             entry["notes"].append({"by": "the run loop", "date": day, "text": text,
                                    "history": DROPPED, "reached": bool(did),
-                                   **({"unsettled": unsettled} if unsettled else {})})
+                                   **({"unsettled": unsettled} if unsettled else {}),
+                                   **({"cleared": cleared} if cleared else {})})
             noted.append(eid)
     return noted
 
@@ -3399,9 +3460,16 @@ def owed_before_test(slice_dir: Path | str, touched: Touched | None = None
     return _owed(slice_dir, "test", touched)
 
 
+def operators_word(note: dict) -> bool:
+    """Whether a clearing note is the operator's answer, which the run-slice
+    session writes, or a person's own. Any other author's is an agent's
+    reading of the code as it stood."""
+    return bool(_OPERATORS_BY_RE.match(note["by"]))
+
+
 def preconditions(slice_dir: Path | str) -> list[tuple[dict, str]]:
     """The actions the test phase ran on, in id order, each with how it came
-    to be met: struck, or live with the wrap-up's note that it is. One the
+    to be met: struck, or live with an agent's note that it is. One the
     operator went on without is no precondition anybody met, and is left
     out."""
     out = []
@@ -3411,7 +3479,7 @@ def preconditions(slice_dir: Path | str) -> list[tuple[dict, str]]:
         struck, note = entry.get("strike"), standing_clear(entry, "test")
         if struck:
             out.append((entry, _collapse(struck["reason"])))
-        elif note is not None and _WRAP_UP_BY_RE.match(note["by"]):
+        elif note is not None and not operators_word(note):
             out.append((entry, _collapse(" ".join(note["text"]))))
     return sorted(out, key=lambda item: _id_key(item[0]))
 
@@ -3449,6 +3517,9 @@ def names_file(entry: dict, path: str, repo: str) -> bool:
 # The --by the wrap-up signs with: its dispatch names none, and it writes
 # `wrap-up`, at times with the slice after it (`wrap-up, slice 022`).
 _WRAP_UP_BY_RE = re.compile(r"(the )?wrap[- ]up\b", re.I)
+# The run-slice session signs what the operator answered (its skill gives the
+# command), and a person who writes in the report by hand is the operator.
+_OPERATORS_BY_RE = re.compile(r"(the )?(run-slice|operator)\b", re.I)
 
 
 def _asked(entry: dict, touched: set[str] | None,
@@ -4908,12 +4979,13 @@ def build_parser() -> tuple[argparse.ArgumentParser,
                       help="the wrap-up: you looked at the entry and changed nothing — "
                            "the note says why, and is the entry's mark")
     p.add_argument("--clears", choices=CLEARABLE, type=_label_value,
-                   help="the wrap-up, or the session carrying out the operator's answer: "
+                   help="the wrap-up, or the run-slice session with the operator's answer: "
                         "the entry holds the push, or the test phase, up no longer, for "
                         "the reason the note gives — a note of its own, without "
                         "--replaces or --left")
     p.add_argument("--unsettled", choices=CLEARABLE, type=_label_value,
-                   help="the wrap-up: the entry holds that up, and is not one to fix "
+                   help="the wrap-up, or once that is over a phase's own role: the entry "
+                        "holds that up, and is not one to fix "
                         "first: a commit of the slice holds what the push must not carry, "
                         "which none after it takes out, or the slice falls short of a "
                         "criterion worded right, which the test phase fails — a note of "
@@ -4926,6 +4998,13 @@ def build_parser() -> tuple[argparse.ArgumentParser,
                    help="why — resolved/refuted names the commit and the re-run")
     p.add_argument("--by", help="who strikes, e.g. `wrap-up`")
     p.add_argument("--commit", help="the commit that resolved the entry")
+    p.add_argument("--date", help="YYYY-MM-DD; today when omitted")
+
+    p = verb("unstrike", "put an entry back whose strike does not hold; prints its heading",
+             entry=True)
+    p.add_argument("--by", required=True, help="who puts it back — role and round")
+    p.add_argument("--reason", required=True,
+                   help="what shows that the strike does not hold")
     p.add_argument("--date", help="YYYY-MM-DD; today when omitted")
 
     p = verb("amend", "correct a live entry: each field given replaces the entry's, "
@@ -5193,6 +5272,32 @@ def _check_repos(slice_dir: Path | str, check: str | None) -> list[str]:
                                     for fault in checks.repo_problems(check, root)]
 
 
+def _check_commit(slice_dir: Path | str, commit: str | None) -> None:
+    """Refuse a `strike --commit` that no repository has: it would close an
+    entry on work nobody did. The repositories are those of the run
+    (state.json's `bases`), the spec repo, and every checkout beside one of
+    them, since a slice elsewhere may have resolved the entry; without a run
+    nothing says where to look. A commit a rebase has rewritten since passes,
+    its object being there still, and so does one not written as a hash."""
+    if not re.fullmatch(r"[0-9a-fA-F]{7,40}", _collapse(commit)):
+        return
+    try:
+        bases = json.loads((Path(slice_dir) / "state.json").read_text())["bases"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return
+    mine = [Path(root) for root in bases or () if (Path(root) / ".git").exists()]
+    if not mine:
+        return
+    beside = [folder for where in dict.fromkeys(root.parent for root in mine)
+              for folder in sorted(where.iterdir()) if (folder / ".git").exists()]
+    if not any(_git_check(root, "cat-file", "-e", f"{commit}^{{commit}}").returncode == 0
+               for root in dict.fromkeys([*mine, slice_dir, *beside])):
+        raise ReportError(
+            f"--commit {commit}: no commit of {_join([root.name for root in mine])} or of a "
+            "repository beside them — name the one that resolved the entry as `git log` has "
+            "it, or strike without --commit where no commit did")
+
+
 def _stdin_or(value: str) -> str:
     return sys.stdin.read() if value == "-" else value
 
@@ -5334,7 +5439,10 @@ def _replace_citations(entry: dict, fields: dict) -> list[str]:
 
 
 def _note_cli(slice_dir: Path, args) -> str:
-    text = _refuse_citations("the note", _stdin_or(args.text))
+    text = _stdin_or(args.text)
+    # The operator's answer is theirs, whatever stands in it.
+    if not operators_word({"by": args.by}):
+        _refuse_citations("the note", text)
     flag = "--clears" if args.clears else "--unsettled" if args.unsettled else None
     if flag and (args.left or args.replaces is not None):
         raise ReportError(
@@ -5432,8 +5540,12 @@ def main(argv=None) -> int:
         elif command == "note":
             print(_note_cli(slice_dir, args))
         elif command == "strike":
+            _check_commit(slice_dir, args.commit)
             print(strike_entry(slice_dir, args.id, args.reason, by=args.by,
                                commit=args.commit, date=args.date))
+        elif command == "unstrike":
+            print(unstrike_entry(slice_dir, args.id, args.by, args.reason,
+                                 date=args.date))
         elif command == "amend":
             print(_amend_cli(slice_dir, args))
         elif command == "relabel":

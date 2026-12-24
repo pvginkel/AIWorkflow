@@ -1338,7 +1338,8 @@ def _ask_build(loop, name: str, root: Path, row: dict, rows: list[dict],
                         f"{root.name}",
             "body": "\n\n".join([
                 f"The build of `{row['commit'][:12]}` is red on {suites}, so "
-                f"the stage does not run the slice. {done}. {why}", *body]),
+                f"nothing says that the stage runs the slice. {done}. {why}",
+                *body]),
             "options": [
                 {"label": build,
                  "line": "The driver pushes an empty commit on top of it, "

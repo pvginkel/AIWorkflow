@@ -60,7 +60,9 @@ The lists also decide what a full run on the older commit says. Its red is the s
 it lists every test the gate listed, and a run there that leaves no list, in a project whose runs
 leave one, measured nothing. So a suite that stops before its first test must leave no file, never
 an empty one. For a project that lists nothing the driver goes by what the runner prints, where it
-can read it ([run-loop.md](run-loop.md) § The per-phase round).
+can read it ([run-loop.md](run-loop.md) § The per-phase round). Where it reads no name either, it
+cannot tell an old red from the slice's own: one the full test run meets costs a phase, unless the
+test-fixer's verdict puts it before the slice or says that nobody can tell.
 
 ### A selection at the phase gate (optional)
 

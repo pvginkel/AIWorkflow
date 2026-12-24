@@ -28,7 +28,7 @@ them. Strike, wherever the table sent it, an entry bound for the operator among 
 
 - **what a later phase or commit resolved or absorbed**, the reason naming both (`resolved by
   P4 (<commit>): <what you ran or read that shows it>`). A done-record's word is not the
-  evidence; the code is. What the push would still send in an earlier commit is not resolved
+  evidence; the code is. What no later commit takes back is not resolved
   ([below](#what-is-owed-before-the-slice-goes-out));
 - **a duplicate you are sure of** (`duplicate of B3`). The one that stays says everything the
   struck one did: `amend` it where it does not.
@@ -56,9 +56,10 @@ other, one beyond your bar say, the note is a plain one.
 - **Before the push.** Judge what the push would carry: a secret, production data, anything a
   push exposes or cannot take back.
   - It carries it: fix it within your bar, and strike the entry, naming the commit.
-  - It carries it in what an unpushed commit says, a secret or production data: a push sends
-    every commit it has, so none made since takes it out, yours or another's. `note --unsettled
-    push`, the text naming the commit that holds it.
+  - It carries what no later commit takes back, a secret or a text that must not go out
+    (production data in a public repository), in an unpushed commit: a push sends every commit it
+    has, so none made since takes it out, yours or another's. `note --unsettled push`, the text
+    naming the commit that holds it.
   - It does not, since the content is on origin already, or nothing in it is exposed or made
     worse by going out: clear it, `note --clears push`, the text saying why the push does not
     carry it.
@@ -74,8 +75,8 @@ other, one beyond your bar say, the note is a plain one.
   theirs, never yours. Where it holds, clear it (`note --clears test`), the text saying what you
   read; where it does not, a plain note says that.
 
-An entry a commit resolved already is struck here too, naming that commit, but for one an
-unpushed commit still holds.
+An entry a commit resolved already is struck here too, naming that commit, but for what no later
+commit takes back, a secret or a text that must not go out that an unpushed commit still holds.
 
 ## The work list
 

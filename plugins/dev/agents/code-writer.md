@@ -27,8 +27,10 @@ failure first, a finding you cannot make fail refuted in your verdict.
    entry; `note` one your phase's commit resolved, naming the commit, which is how the wrap-up
    knows to strike it; `amend` one whose text you can show is wrong; `strike` none, since
    striking what a phase resolved is the wrap-up's job — until your dispatch says the wrap-up is
-   over: then you `strike` the one your phase resolved, naming the commit, unless an unpushed
-   commit under yours still holds what it describes. Never act on what is already there: an
+   over: then you `strike` the one your phase resolved, naming the commit, but for what no later
+   commit takes back, a secret or a text that must not go out that an unpushed commit still
+   holds: that you `note --unsettled push`, naming the commit that holds it, and the operator is
+   asked to stop the slice. Never act on what is already there: an
    entry you note or strike is one your phase's own work resolved. Label what you enter — the
    facts
    `${CLAUDE_PLUGIN_ROOT}/docs/close-out.md` § The labels asks for (`close_out.py labels` prints

@@ -243,6 +243,7 @@ import long_run  # noqa: E402
 import owed  # noqa: E402
 import pilot_progress  # noqa: E402
 import project_config  # noqa: E402
+import put_aside  # noqa: E402
 import red_run  # noqa: E402
 import refactor_check  # noqa: E402
 import take_back  # noqa: E402
@@ -338,6 +339,7 @@ from run_prompts import (  # noqa: E402
     PRD_RULINGS_LINE,
     PUSH_CHECK_LINE,
     PUSH_NUDGE_PROMPT,
+    REATTACH_GAINED,
     REATTACH_PROMPT,
     REFUTATION_TAG,
     RERUN_LIST_LINE,
@@ -3451,12 +3453,13 @@ def rerun_mark(row: dict, short: bool = False) -> str | None:
 
 # A red command's outcome on the merge base, as the measurement of a red
 # phase gate records it (`RunLoop._base_run`) and its log and narration name
-# it: kc's three; a red there that is not the tree's (`red_on_base`), on other
-# tests or before a test ran; and four that are no measurement of the suite at
-# all, as a red that ran no test is none. So `red` alone says that the tree's
-# red is the base's too.
+# it: kc's three; a red there that nothing tells from the tree's, and one that
+# is not the tree's, on other tests or before a test ran (`red_on_base`); and
+# four that are no measurement of the suite at all, as a red that ran no test
+# is none. So `red` alone says that the tree's red is the base's too.
 BASE_OUTCOME_LABELS = {"green": "GREEN", "red": "RED",
                        "nothing_ran": "nothing ran",
+                       "unread": "RED, its tests not named",
                        "other_red": "RED, on other tests",
                        "no_test_ran": "RED with no test run, no measurement",
                        "not_run": "not run",
@@ -3471,6 +3474,8 @@ BASE_OUTCOME_PHRASES = {
     "green": "green on the merge base {sha}",
     "red": "red on the merge base {sha} too",
     "nothing_ran": "ran nothing on the merge base {sha}",
+    "unread": ("red on the merge base {sha} too, and nothing there or here "
+               "names a test that went red"),
     "other_red": ("went red on the merge base {sha} on other tests, not on "
                   "every one that went red here"),
     "no_test_ran": ("went red on the merge base {sha} without a sign that it "
@@ -3489,9 +3494,10 @@ def measurement_sentence(cmd: str, regate: str | None, base: str | None,
     of its two runs on the tree — the gate and its re-gate — went red, how
     it fared on the merge base (`base`, None for a check that has no run
     there: the spec check, the migration check), and whose red that makes
-    it. Red on the base as well is older than the phase; green there, or
-    red on other tests, is the phase's, a red the re-gate passed included —
-    a red that passes once more is no measurement."""
+    it. Red on the base as well is older than the phase; where nothing tells
+    the two reds apart it is taken as older only once the re-gate passed it.
+    Green there, or red on other tests, is the phase's, a red the re-gate
+    passed included — a red that passes once more is no measurement."""
     runs = 2 if regate == "red" else 1
     tree = (f"`{cmd}` went red in {runs} of 2 runs on the tree (the gate and "
             "its re-gate)")
@@ -3504,6 +3510,10 @@ def measurement_sentence(cmd: str, regate: str | None, base: str | None,
     if base == "red":
         return (f"{tree} and {said}: older than the phase by this "
                 "measurement.")
+    if base == "unread":
+        return (f"{tree} and {said}: "
+                + ("taken as older than the phase." if runs == 1 else
+                   "nothing here says whether it is older than the phase."))
     if base == "green" and runs == 2:
         return (f"{tree} and {said}: the phase's red. A test the phase added "
                 "has no run on the base to compare, and is the phase's by "
@@ -3635,6 +3645,13 @@ def tree_run(cmd: str, logs: Sequence[Path | None],
                    any(names is not None for names in lists))
 
 
+# A whole run's red on the base that says nothing against the tree's being
+# older: the same one, or one that nothing tells apart from it (`red_on_base`).
+# For a caller with something else to go by, a gate that went green again or a
+# red already noted; by itself the second places nothing.
+MAYBE_OLDER = ("red", "unread")
+
+
 def red_on_base(tree: TreeRun, listed: list[str] | None,
                 named: Iterable[str], counted: Iterable[str]) -> str:
     """What a red whole run on the base says of the tree's red, by the list
@@ -3652,21 +3669,28 @@ def red_on_base(tree: TreeRun, listed: list[str] | None,
     `other_red` is a red on other tests: one that went red on the tree did
     not there, by the two lists, or by the two summaries where a run left no
     list. Two whole runs go red on different tests often enough: 5 of 36 in
-    PilotApp.
+    PilotApp. So is one where one of the two names its reds and the other ran
+    its tests and names none, a suite red on its coverage bar alone.
 
-    `red` is the same red, or one that nothing here tells apart, as in a
-    project that lists no tests and whose runner's summary is not one the
-    labeller reads."""
+    `red` is the same red. `unread` is one that nothing here tells from the
+    tree's: no run names a test, as in a project that lists none and whose
+    runner's summary is not one the labeller reads, or the two name theirs in
+    two ways, one by its list and one by its summary. The number of tests that
+    failed says nothing of which. What it is taken for is the caller's
+    (MAYBE_OLDER)."""
     named, counted = frozenset(named), frozenset(counted)
     if not listed and (tree.counted - counted or (
             tree.lists and listed is None and not counted)):
         return "no_test_ran"
     for ours, theirs in ((tree.listed, listed),
                          (tree.named or None, named or None)):
-        if ours is not None and theirs is not None:
-            same = set(ours) <= set(theirs) if ours else not theirs
-            return "red" if same else "other_red"
-    return "other_red" if (listed or counted) and not tree.ran else "red"
+        if ours is not None and theirs is not None and (ours or theirs):
+            return ("red" if ours and set(ours) <= set(theirs)
+                    else "other_red")
+    ours, theirs = tree.listed or tree.named, listed or named
+    other = (not theirs and (listed is not None or counted) if ours else
+             theirs or counted and not tree.ran)
+    return "other_red" if other else "unread"
 
 
 def rerun_reds(cmd: str, outcome: str | None, log_path: Path,
@@ -3782,6 +3806,8 @@ SWEEP_RUNS_PHRASES = {"both": "{tests} red in both whole runs",
 # And by the whole suite's run on the commit before the slice
 # (`RunLoop._place_red_whole`): whose red that makes it, by its outcome there.
 SWEEP_WHOLE_SAID = {"red": ": older than the slice by this measurement",
+                    "unread": ": nothing says whether it is this red, or "
+                              "older than the slice",
                     "other_red": ": the slice's red",
                     "green": ": the slice's red"}
 
@@ -3948,6 +3974,8 @@ def doc_measurement_text(m: dict, selection: dict) -> str:
                 f"{BASE_OUTCOME_LABELS.get(m['regate'], m['regate'])} on the "
                 f"tree, {BASE_OUTCOME_LABELS.get(base, base)} {there}. "
                 + {"red": "The red is older than the commits since.",
+                   "unread": "Nothing tells the two reds apart: taken as "
+                             "older than the commits since.",
                    "other_red": "The red is the commits' since.",
                    "green": "The red is the commits' since."}.get(
                        base, "Nothing there weighs it: take it as the "
@@ -6545,9 +6573,8 @@ class RunLoop:
         """The run's exit code, on disk — written last, after bailout.json,
         whatever the exit. A detached driver's code reaches nobody else.
         Added to state.json as the run last saved it rather than to memory:
-        what the run never saved, a resume must not find either (an
-        interrupted resume's cleared `in_flight` is the reattach it still
-        owes). Nothing is written for a fresh run refused before it wrote a
+        what the run never saved, a resume must not find either. Nothing is
+        written for a fresh run refused before it wrote a
         state.json — that would make the next attempt a --resume — and
         nothing here may mask the exit. `extra` goes in the record beside
         the code: the fixes pass's `pass`, which `wait` reads its end lines
@@ -6855,62 +6882,26 @@ class RunLoop:
         Under the phase's `set-aside/`, named for the phase's last
         code-writer round — the one whose work the tree holds, or the gate's
         test-fixer, `fixer-r<N>` for its gate-fix round, where it was the one
-        that died (`_drop_fixer_reattach`) — go its `git diff HEAD` as a
-        patch `git apply` takes (an external diff driver, textconv and
-        colour held off) and copies of its untracked files, which stay in
-        the tree: `reset --hard` leaves them, and so does
-        this. The folder ignores itself, as `doc_phase/` does: the patch is
-        git's raw answer, Secret data and all. The record in `set_aside`
-        reaches the phase's next code-writer (`set_aside_line`). A save
-        that fails stops the resume before anything is reset."""
+        that died (`_drop_fixer_reattach`) — go its patch and copies of its
+        untracked files (put_aside.py, `save`), which stay in the tree:
+        `reset --hard` leaves them, and so does this. The record in
+        `set_aside` reaches the phase's next code-writer
+        (`set_aside_line`)."""
         if not self._worktree_dirty(root):
             return
         fixer = (self._dead_fixer[1] if self._dead_fixer
                  and self._dead_fixer[0] == phase_id else None)
         k = ps["executor_rounds"] if fixer is None else fixer
-        out = self.slice_dir / "phases" / f"P{phase_id}" / "set-aside"
-        pathspec = self._bookkeeping_pathspec(root)
-        spec = ["--", *pathspec] if pathspec else []
-        try:
-            out.mkdir(parents=True, exist_ok=True)
-            (out / ".gitignore").write_text("*\n")
-            stem = first = f"r{k}" if fixer is None else f"fixer-r{k}"
-            n = 1
-            while ((out / f"{stem}.patch").exists()
-                   or (out / f"{stem}-untracked").exists()):
-                n += 1
-                stem = f"{first}-{n}"
-            patch = out / f"{stem}.patch"
-            self.git("diff", "--binary", "--no-ext-diff", "--no-textconv",
-                     "--no-color", f"--output={patch}", "HEAD", *spec,
-                     root=root)
-            files = [f for f in self.git_raw(
-                "ls-files", "--others", "--exclude-standard", "-z", *spec,
-                root=root).split("\0") if f]
-            untracked = out / f"{stem}-untracked" if files else None
-            for rel in files:
-                src, dst = Path(root) / rel, untracked / rel
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                if src.is_dir() and not src.is_symlink():
-                    shutil.copytree(src, dst, symlinks=True)   # a nested repo
-                else:
-                    shutil.copy2(src, dst, follow_symlinks=False)
-        except (Bailout, OSError) as e:
-            why = e.details if isinstance(e, Bailout) else str(e)
-            raise Bailout(
-                "protocol_failure", phase=phase_id,
-                details="the resume could not set the dead round's "
-                        f"uncommitted work in {root} aside under {out} "
-                        f"({why}) — nothing was reset, and the work is still "
-                        "in the tree") from None
+        kept = put_aside.save(
+            self, root, self.slice_dir / "phases" / f"P{phase_id}" / "set-aside",
+            f"r{k}" if fixer is None else f"fixer-r{k}", phase_id)
         self.log(f"[P{phase_id}] the dead round's uncommitted work set aside "
-                 f"before the reset: {patch}"
-                 + (f"; {len(files)} untracked file(s) copied to {untracked} "
-                    "(still in the tree)" if files else ""))
+                 f"before the reset: {kept['patch']}"
+                 + (f"; {kept['files']} untracked file(s) copied to "
+                    f"{kept['untracked']} (still in the tree)"
+                    if kept["files"] else ""))
         ps.setdefault("set_aside", []).append({
-            "round": k, "patch": str(patch),
-            "untracked": str(untracked) if untracked else None,
-            "files": len(files),
+            "round": k, **kept,
             **({"by": "test-fixer"} if fixer is not None else {})})
         self._save_state()
 
@@ -7501,9 +7492,8 @@ class RunLoop:
         bail leaves for the resume, and the shared checkout never left its
         base. A repo with uncommitted work is left alone: a checkout would
         carry or drop it, and the resume sets it aside before it resets the
-        branch (`_set_aside`), or discards it with a doc-writer's
-        (`_leave_doc_branch`). So is a branch this run did not create — the
-        only branches it checks out are its own `phase/<slice>-…`, and
+        branch (`_set_aside`, put_aside.py). So is a branch this run did not
+        create — the only branches it checks out are its own `phase/<slice>-…`, and
         anything else under it is a parallel session's business, not a tree
         state to undo. Nothing here may mask the bail, so a git failure is
         logged and swallowed — naming the branch the tree stays on, since
@@ -8631,7 +8621,8 @@ class RunLoop:
             self.state["in_flight"] = {
                 "phase": phase_id, "role": role, "round": round_,
                 "verdict_path": str(verdict_path), "session": resume_session,
-                **facts,
+                "plan": [p.id for p in self._plan_phases()], **facts,
+                **({"behind": self._reattach} if self._reattach else {}),
             }
             self._save_state()
             # Pilot's halt stops the round before its session, with the
@@ -8669,7 +8660,7 @@ class RunLoop:
                 # Its id was learned during the turn, so the salvaged round
                 # still names the conversation its transcript is under.
                 stuck = (self.state.get("in_flight") or {}).get("session")
-                self.state["in_flight"] = None
+                self.state["in_flight"] = self._reattach
                 self._save_state()
                 # The verdict file is unlinked at every dispatch, so one
                 # present now was written by this round — the agent finished
@@ -8697,7 +8688,7 @@ class RunLoop:
             if notice is not None:
                 # The account's window, not this agent's failure: record it,
                 # wait it out, and dispatch the same round again.
-                self.state["in_flight"] = None
+                self.state["in_flight"] = self._reattach
                 self._record(phase_id, role, round_, "session_limit",
                              notice.replace("\n", " ")[:200], session_id,
                              duration_s,
@@ -8783,7 +8774,7 @@ class RunLoop:
             self.log(f"{label} session ended rc={returncode} but had written "
                      f"{verdict_path.name} — salvaged")
         outcome = verdict.get("outcome", "blocked")
-        self.state["in_flight"] = None
+        self.state["in_flight"] = self._reattach
         self.log(f"{label} → {outcome}: {verdict.get('summary', '')[:160]}")
         # Per-finding telemetry rides the history row: the reviewer's
         # `findings` (severity/impact/category/anchor per finding) and a fix
@@ -8801,6 +8792,17 @@ class RunLoop:
             self.log(f"{label} verdict carried a `cards` list — ignored; "
                      f"out-of-scope findings go in {self.report_path.name}")
         return verdict, session_id
+
+    def _take_reattach(self) -> None:
+        """The interrupted round is taken up: the next dispatch puts its own
+        record on disk over it, or the ruling on its verdict clears it. One it
+        was dispatched ahead of (`behind`) is pending again."""
+        self._reattach = (self._reattach or {}).get("behind")
+
+    def _drop_reattach(self) -> None:
+        """The interrupted round let go on purpose: nothing takes it up."""
+        self._take_reattach()
+        self.state["in_flight"] = self._reattach
 
     def _pending_reattach(self, role: str, phase_id: str | None) -> dict | None:
         """The in-flight record a crashed run left for this role and phase,
@@ -8840,8 +8842,9 @@ class RunLoop:
         would count as the review, the docs or the test of work its session
         never saw.
 
-        Docs whose writer was over are landed. Of a doc-writer's round with
-        nothing to finish, the branch is left (`_leave_doc_branch`).
+        Docs whose writer was over are landed. A doc-writer's round with
+        nothing to finish leaves nothing to a phase that runs first
+        (`_leave_doc_branch`).
 
         True where a test round ended the loop: clean, and no phase left to
         run. It takes the devlock as any round does, and no origin before it,
@@ -8884,7 +8887,7 @@ class RunLoop:
         verdict = _read_json(verdict_path)
         if not _verdict_valid(role, verdict):
             return None
-        self._reattach = None
+        self._take_reattach()
         self.log(f"{label} the interrupted round had already written "
                  f"{verdict_path.name} — salvaged, no session dispatched")
         return verdict, r.get("session")
@@ -8900,12 +8903,25 @@ class RunLoop:
         r = self._pending_reattach(role, phase_id)
         if r is None:
             return prompt, None
-        self._reattach = None
+        self._take_reattach()
         if not r.get("session"):
             return prompt, None
         self.log(f"{label} reattaching to the interrupted session "
                  f"{r['session']}")
-        return REATTACH_PROMPT.format(verdict_path=verdict_path), r["session"]
+        knew = r.get("plan") or self.state.get("known_phases") or ()
+        gained = [f"P{p.id} — {p.title}" for p in self._plan_phases()
+                  if p.id not in knew]
+        return (REATTACH_PROMPT.format(verdict_path=verdict_path)
+                + (REATTACH_GAINED.format(phases="; ".join(gained))
+                   if gained else "")), r["session"]
+
+    def _plan_phases(self) -> list[Phase]:
+        """The plan's phases as the file has them now, none where it cannot be
+        read: `_load_plan` is what rules on it."""
+        try:
+            return parse_plan(self.plan_path.read_text())[0]
+        except OSError:
+            return []
 
     def _wait_out_session_limit(self, notice: str, label: str) -> None:
         reset = parse_session_limit_reset(notice)
@@ -10893,11 +10909,15 @@ class RunLoop:
             for sha in recorded:
                 if not self._work_is_in(base, sha, root):
                     raise self._lost_work(phase_id, sha, branch, root)
-        # The merge landed and the record did not: finish the bookkeeping.
-        # No landed range is recorded: after the merge the base branch's
-        # pre-merge sha is not the driver's to reconstruct, so this phase
-        # reads as merged with no range on record (_landed's second list).
+        # The merge landed and the record did not: finish the bookkeeping,
+        # with the range the merge was about to land. Where that is not on
+        # record, or something else was merged by hand, the base's pre-merge
+        # sha is not the driver's to reconstruct, and the phase reads as
+        # merged with no range (_landed's second list).
         if ps["status"] != "merged":
+            landing = ps.pop("landing", None)
+            if landing and self._work_is_in(base, landing["head"], root):
+                ps["landed"] = landing
             ps.update(status="merged", stage=None)
             self._save_state()
         self._clear_merged_branch(phase_id, ps, root, base, branch)
@@ -11161,8 +11181,8 @@ class RunLoop:
             # origin's commits came in by.
             origin = self._origin_merged(root, base, merge_base, branch)
             if work != root:
-                head = self._merge_shared(phase_id, ps, outputs, target, base,
-                                          branch, merge_base)
+                self._merge_shared(phase_id, ps, outputs, target, base,
+                                   branch, merge_base, origin)
             else:
                 if self._worktree_dirty(root):
                     raise Bailout(
@@ -11178,14 +11198,12 @@ class RunLoop:
                 head = self.git("rev-parse", "HEAD", root=root)
                 self._regate_for_merge(phase_id, ps, outputs, target, head,
                                        merge_base)
+                self._about_to_land(ps, root, merge_base, head, origin)
                 self.git("checkout", base, root=root)
                 self.git("merge", "--ff-only", branch, root=root)
                 self.git("branch", "-D", branch, root=root)
             ps.pop("rebase_requested", None)
-            ps.update(status="merged", stage=None,
-                      landed={"root": str(root), "base": merge_base,
-                              "head": head,
-                              **({"origin": origin} if origin else {})})
+            ps.update(status="merged", stage=None, landed=ps.pop("landing"))
             self._save_state()
             merged_at = _now_iso()
             self._progress(lambda steps: pilot_progress.finish_phase(
@@ -11194,6 +11212,16 @@ class RunLoop:
             self.log(f"[P{phase_id}] merged into {base}")
             self.announce(f"P{phase_id} merged")
             self._stamp_done(phase_id)
+
+    def _about_to_land(self, ps: dict, root: Path, base: str, head: str,
+                       origin: str | None) -> None:
+        """The range a merge is about to land, on record as `landing`: once it
+        is in, the base no longer says where it stood, and a kill before the
+        merge's own record would leave the review and the docs without the
+        phase's diff (`_reconcile_branch`)."""
+        ps["landing"] = {"root": str(root), "base": base, "head": head,
+                         **({"origin": origin} if origin else {})}
+        self._save_state()
 
     def _drop_fixer_reattach(self, phase_id: str) -> None:
         """A test-fixer of this phase's gate a crash interrupted is never
@@ -11206,7 +11234,7 @@ class RunLoop:
             self.log(f"[P{phase_id}] the interrupted test-fixer (gate-fix "
                      f"round {r.get('round')}) is not reattached — the gate "
                      "runs again first")
-            self._reattach = None
+            self._drop_reattach()
             if isinstance(r.get("round"), int):
                 self._dead_fixer = (phase_id, r["round"])
 
@@ -11417,9 +11445,9 @@ class RunLoop:
 
     def _merge_shared(self, phase_id: str, ps: dict, outputs: Path,
                       target: ResolvedTarget, base: str, branch: str,
-                      merge_base: str) -> str:
+                      merge_base: str, origin: str | None = None) -> None:
         """Merge a shared repo's phase branch into its base, in the shared
-        checkout, and clear its worktree; return the head that merged.
+        checkout, and clear its worktree.
 
         The worktree clean, as at any merge. Then, where the shared repo
         holds the slice folder, the slice tree taken back out of the branch
@@ -11452,6 +11480,7 @@ class RunLoop:
         head = self.git("rev-parse", "HEAD", root=work)
         self._regate_for_merge(phase_id, ps, outputs, target, head,
                                merge_base)
+        self._about_to_land(ps, root, merge_base, head, origin)
         message = f"slice {self.slice_num}: merge {branch} (P{phase_id})"
         last = ""
         for _ in range(MERGE_ATTEMPTS):
@@ -11504,7 +11533,6 @@ class RunLoop:
         self.git("branch", "-D", branch, root=root)
         ps.pop("worktree", None)
         self._save_state()
-        return head
 
     def _revert_slice_tree(self, phase_id: str, work: Path, base: str,
                            branch: str) -> None:
@@ -11822,8 +11850,9 @@ class RunLoop:
         the gate's red as well, by the tests both runs list or name, and never
         where it ran no test (`red_on_base`, AIWF-340).
 
-        Older than the phase is every red command red on the base too and the
-        whole gate green on the tree again. Full runs give that green as they
+        Older than the phase is every red command red on the base too, on
+        tests that nothing says are others (MAYBE_OLDER), and the whole gate
+        green on the tree again. Full runs give that green as they
         measure. The failing tests alone never do, on two counts: the rest of
         the suite did not run with them, and a fail-fast command's red kept
         what stands behind it from running at all. So where they place every
@@ -11899,7 +11928,7 @@ class RunLoop:
              **({"lists": lists} if lists else {}), "full_runs": full,
              "regate": regate, "base": base,
              "base_sha": merge_base, "logs": logs, "copied": copied,
-             "older": passed and (older or all(base.get(c) == "red"
+             "older": passed and (older or all(base.get(c) in MAYBE_OLDER
                                                for c in red)),
              "text": measurement_text(
                  red, regate, base, merge_base, logs, reruns,
@@ -12075,8 +12104,9 @@ class RunLoop:
         or a named test the base has not got is the project's to skip. A
         whole run's red is held against what the tree's runs of the command
         show of its tests, in `tree` (`red_on_base`): it is `red` only where
-        it is the tree's red too, `other_red` where it is on other tests, and
-        `no_test_ran`, which is no measurement, where it ran none. The
+        it is the tree's red too, `unread` where nothing says, `other_red`
+        where it is on other tests, and `no_test_ran`, which is no
+        measurement, where it ran none. The
         spec check and the migration check are never run there: what they
         check is the phase's diff, so their red is the phase's. Nothing here
         is recorded in `gate_greens` — no later gate runs on the base.
@@ -12440,7 +12470,9 @@ class RunLoop:
         committed nothing is `issues`: a re-run to green is no fix. Whatever
         is not `clean` leaves no commit and no edit: what it committed is
         taken back (`reset --hard` to `head_before`) and what it left
-        uncommitted is discarded."""
+        uncommitted is discarded. On a base, a commit its verdict does not
+        report may be anybody's, and has a branch first
+        (`_keep_unreported`)."""
         label = (f"[P{phase_id}] [test-fixer]" if phase_id
                  else "[test-fixer]")
         whose = ("the phase's branch" if phase_id
@@ -12488,6 +12520,8 @@ class RunLoop:
                                  root=work, check=False)
                 taken = int(count) if count.isdigit() else 0
             dirty = self._worktree_dirty(work)
+            if taken and not phase_id:
+                self._keep_unreported(work, head_before, head, verdict)
             if head != head_before or dirty:
                 self.git("reset", "--hard", head_before, root=work)
                 self._discard_uncommitted(work)
@@ -12502,6 +12536,20 @@ class RunLoop:
         return {"verdict": str(verdict_path), "outcome": answered,
                 "as": outcome, "summary": summary, "head_before": head_before,
                 "taken_back": taken}
+
+    def _keep_unreported(self, root: Path, since: str, head: str,
+                         verdict: dict) -> None:
+        """The commits `since..head` of a base about to go back to `since`,
+        put aside but for those the test-fixer's `verdict` reports."""
+        listed = verdict.get("commits")
+        mine = {found[2] for entry in (listed if isinstance(listed, list)
+                                       else ())
+                if not isinstance(found := self._reported_commit(entry), str)}
+        theirs = [sha for sha in put_aside.over(self, root, since, head)
+                  if sha not in mine]
+        if theirs:
+            put_aside.keep(self, "test-fixer", root, theirs, head)
+            put_aside.report(self)
 
     def _discard_uncommitted(self, root: Path) -> None:
         """Whatever `root` holds uncommitted, gone: tracked edits reset to
@@ -12870,7 +12918,7 @@ class RunLoop:
         ps["stage"] = "merging"
         r = self._reattach
         if r and r.get("phase") == phase_id:
-            self._reattach = None
+            self._drop_reattach()
         self._save_state()
         self.log(f"[P{phase_id}] left in its per-phase review by an older "
                  "plugin — it merges at its gate, and the slice review reads "
@@ -12930,9 +12978,10 @@ class RunLoop:
             rv["cycle"] += 1
         rv.update(runs=n, round=k)
         rv["reviewed"] = list(dict.fromkeys([*rv["reviewed"], *subject]))
+        # Saved with what the round's call comes to, below: a kill between the
+        # two would have the phases reviewed and their findings nobody's.
         call = review_call(k, verdict)
         self._record_raised(n, call.raised)
-        self._save_state()
         routes, unroutable = self._route(verdict, call, subject)
         if call.course == "fix" and unroutable:
             # every finding the round funded is asked, so the answer funds
@@ -12966,8 +13015,8 @@ class RunLoop:
         if call.funded:
             self.log(f"slice review {n} funds fix phases for "
                      f"{_join(list(call.funded))} alone")
-        self._why_next("review", review_why(verdict, call.funded))
         self._append_fix_phases(rv, n, k, routes)
+        self._why_next("review", review_why(verdict, call.funded))
         return True
 
     def _dispatch_review(self, rv: dict, n: int, k: int, subject: list[str],
@@ -13761,14 +13810,14 @@ class RunLoop:
         before they are appended: the ids they are funded for (`funded`,
         for the delta review that follows), and the review's findings they
         were not, which the close-out report receives when the cycle closes
-        (`_close_cycle`)."""
+        (`_close_cycle`). Saved with the phases (`_append_fix_phases`): a kill
+        between the two would have the review over and nothing funded."""
         rv["funded"] = {"review": n, "ids": list(funded)}
         if unfunded:
             rv["unfunded"] = [u for u in rv.get("unfunded") or []
                               if isinstance(u, dict) and u.get("review") != n]
             rv["unfunded"].append({"review": n, "outcome": outcome,
                                    "findings": list(unfunded), "why": why})
-        self._save_state()
 
     def _close_cycle(self, rv: dict) -> None:
         """The review cycle over: the findings its reviews left unfunded
@@ -13842,7 +13891,9 @@ class RunLoop:
         review attached, and the courses — fix once more, go on, stop the
         slice, and after a `critical` take it out of the history. The review
         and its call stay on record (`question`), so the resume acts on the
-        answer without reviewing again (`_answer_review_question`)."""
+        answer without reviewing again (`_answer_review_question`). They are
+        saved with the bail's own record (`_bail`): a run killed before that
+        asked nobody."""
         listed = verdict.get("findings")
         rv["question"] = {
             "review": n, "round": k, "outcome": verdict.get("outcome"),
@@ -13850,7 +13901,6 @@ class RunLoop:
             "asked": [str(f.get("id") or "").strip() for f in call.asked],
             "unfunded": list(call.unfunded), "why": call.why,
             "subject": list(subject), "heads": history_rewrite.heads(self)}
-        self._save_state()
         review = self.review_dir / f"code_review_r{n}.md"
         rel = review.relative_to(self.slice_dir).as_posix()
         attached = review.exists()
@@ -13885,17 +13935,20 @@ class RunLoop:
                 "then resume."))
         history_rewrite.follow(self, was)
         ids = _join(list(ruling.findings))
-        self._report(
-            "Notable events",
-            f"Slice review {n}'s {ids} was taken out of the history",
-            f"The operator ruled it, as `{ruling.text}` under plan.md's "
-            "`## Driver rulings` says, and the commits that had it were "
-            "rewritten by hand before anything of them was pushed.\n\n"
-            f"The review is {self.review_dir / f'code_review_r{n}.md'}.",
-            consequence="none — the commits that go out are the rewritten "
-                        "ones, gated and checked before the push as any.",
-            provenance="witnessed — a base of the slice's no longer holds the "
-                       f"commit it stood at when review {n} asked")
+        if not asked.get("told"):       # a kill can fall before the answer ends
+            self._report(
+                "Notable events",
+                f"Slice review {n}'s {ids} was taken out of the history",
+                f"The operator ruled it, as `{ruling.text}` under plan.md's "
+                "`## Driver rulings` says, and the commits that had it were "
+                "rewritten by hand before anything of them was pushed.\n\n"
+                f"The review is {self.review_dir / f'code_review_r{n}.md'}.",
+                consequence="none — the commits that go out are the rewritten "
+                            "ones, gated and checked before the push as any.",
+                provenance="witnessed — a base of the slice's no longer holds the "
+                           f"commit it stood at when review {n} asked")
+            asked["told"] = True
+            self._save_state()
         self.log(f"slice review {n}: {ids} taken out of the history, as "
                  f"`{ruling.text}` rules")
         return ruling.findings
@@ -13949,7 +14002,6 @@ class RunLoop:
                                    + REVIEW_QUESTION_TAG.format(
                                        review=n, why=call.why))
         rv["question"] = None
-        self._save_state()
         self.log(f"the operator funded one further fix round after slice "
                  f"review {n}; appending its fix phases")
         # the review after them opens with the resume's own why — it
@@ -13990,15 +14042,31 @@ class RunLoop:
         for every one. One made for origin's commits ran in the repos they
         came into alone (`_full_run_for_push`), and so does the run after its
         red is seen to: there, in a repo origin has come into since, and in
-        any whose own rows are red. The others' rows stand as they did."""
+        any whose own rows are red. One made for a red the wrap-up's gate met
+        (`_owe_full_run`) runs in that red's repo and in each that moved since
+        the run before it, the only ones it could tell anything new of. The
+        others' rows stand as they did."""
         sweep = self.state.get("gate_sweep") or {}
-        if not sweep.get("since") or sweep.get("red_since") \
-                or self._unruled_waivers(sweep):
+        if self._unruled_waivers(sweep):
             return None
-        return ({repo for repo in sweep["commits"]
-                 if str(Path(repo).resolve()) not in sweep["since"]}
-                | set(sweep.get("origin_since") or ())
+        if reds := sweep.get("red_since"):
+            again = {red["repo"] for red in reds} | set(
+                self._moved_since_sweep(
+                    self._sweep_heads(self._sweep_targets())))
+        elif sweep.get("since"):
+            again = {repo for repo in sweep["commits"]
+                     if str(Path(repo).resolve()) not in sweep["since"]}
+        else:
+            return None
+        return (again | set(sweep.get("origin_since") or ())
                 | {row["repo"] for row in self._sweep_reds(sweep)})
+
+    def _moved_since_sweep(self, heads: dict[str, str]) -> list[str]:
+        """The repos of `heads` that stood elsewhere as the full test run on
+        record was made, one it never swept among them."""
+        sweep = self.state.get("gate_sweep") or {}
+        was = sweep.get("heads") or sweep.get("commits") or {}
+        return [repo for repo, sha in heads.items() if was.get(repo) != sha]
 
     def _full_run_owed(self) -> bool:
         """Whether the full test run has to be made: none is on record, or a
@@ -14010,8 +14078,8 @@ class RunLoop:
         re-running it for every commit had the suites run whole some five
         times a slice. One in which nothing ran is no green run and stands for
         nothing: it is made again once a HEAD moved, in case something runs
-        now. And one is made again for a red the wrap-up's gate met on a
-        commit it was not made on (`_owe_full_run`)."""
+        now. And one is made again for a red the wrap-up's gate met once a
+        base had moved since it (`_owe_full_run`)."""
         sweep = self.state.get("gate_sweep")
         if not sweep or self._unruled_waivers(sweep) \
                 or sweep.get("red_since"):
@@ -14073,15 +14141,13 @@ class RunLoop:
             names = [f"{name} {verb}" for name, verb in
                      map(self._base_red_name, reds)]
             return (f"The wrap-up's gate met {_join(names)} red without the "
-                    "wrap-up's commits, on a tree gate sweep "
+                    "wrap-up's commits, on bases gate sweep "
                     f"{prev.get('run')} never ran on")
         if took := prev.get("origin_since"):
             return ("Origin was taken in "
                     f"{', '.join(Path(repo).name for repo in took)} since "
                     f"gate sweep {prev.get('run')}")
-        commits = prev.get("heads") or prev.get("commits") or {}
-        moved = [Path(repo).name for repo, sha in heads.items()
-                 if commits.get(repo) != sha]
+        moved = [Path(repo).name for repo in self._moved_since_sweep(heads)]
         if moved:
             return (f"The tree moved in {', '.join(moved)} since gate sweep "
                     f"{prev.get('run')}")
@@ -14117,7 +14183,8 @@ class RunLoop:
         what the record before it says: its rows, the commit they were run on,
         and the run they are of (`since`), `heads` then saying where every
         repo stood as it was made. That is a run made again for
-        origin's commits, which came into those repos. What another repo's
+        origin's commits, which came into those repos, or for a red of the
+        wrap-up's gate (`_owed_again_in`). What another repo's
         commits do to a suite is not told apart by any green here: one on the
         same tree stands whatever its siblings hold (`_earlier_green`)."""
         n = self.state["sweep_runs"] = self.state.get("sweep_runs", 0) + 1
@@ -14192,10 +14259,10 @@ class RunLoop:
         # slice's behind it; red here, the row's own road says whose it is.
         for red in (self.state.get("gate_sweep") or {}).get("red_since") or ():
             key = (red["repo"], *gate_cmd_key(red["cmd"].split()))
-            if any((r["repo"], r["component"], r["verb"]) == key
-                   and o == "green"
-                   for r, o in zip(results, outcomes, strict=True)):
-                self._report_base_red(red, after=n)
+            for row, o in zip(results, outcomes, strict=True):
+                if (row["repo"], row["component"], row["verb"]) == key \
+                        and o == "green":
+                    self._report_base_red(red, after=(n, row.get("reused")))
         self.state["gate_sweep"] = {
             "run": n, "commits": commits, "outcome": outcome,
             "green": outcome == "green", "ran_at": _now_iso(),
@@ -14730,32 +14797,39 @@ class RunLoop:
                      start: int) -> bool:
         """Whether a red `test` of Delivery's gate, its output in `log` from
         byte `start` on, is the red the full test run noted for that suite
-        (`red_run.note`), on another commit: no test red now that was not red
-        then, by the lists the runs left or by their runners' summaries
-        (`red_on_base`). It has its close-out entry, and a red the run went on
-        over once is no news on the next commit. A build's red is not one of
-        these (`red_run.full_run_notes`)."""
+        (`_noted_red`), on another commit: no test red now that was not red
+        then, or nothing that tells the two apart (`red_on_base`): asking
+        about that one each time would stop every such run."""
+        noted = self._noted_red(root, component)
+        cmd = " ".join(component_gate_argv(component))
+        return noted is not None and red_on_base(tree_run(cmd, [log], [
+            _test_counts(log, start, None, component, Path(root).name) or []],
+            tests_named(log, start)), *noted) in MAYBE_OLDER
+
+    def _noted_red(self, root: Path, component: str
+                   ) -> tuple[list[str] | None, set[str], set[str]] | None:
+        """What the runs of the red the full test run noted for a suite
+        (`red_run.note`) show of its tests, for another red of it to be held
+        against (`red_on_base`): the tests they listed, None where none left a
+        list, those their runner's summaries name and the components they
+        counted tests of. It has its close-out entry, and a red the run went
+        on over once is no news on the next commit. None where that run noted
+        none; a build's red is not one of these (`red_run.full_run_notes`)."""
         rec = next((rec for rec in red_run.full_run_notes(self.state)
                     if Path(rec["repo"]).resolve() == Path(root).resolve()
                     and rec["component"] == component), None)
         logs = [Path(at) for at in (rec or {}).get("logs") or ()]
         if not logs:
-            return False
-        cmd = " ".join(component_gate_argv(component))
-        tree = tree_run(cmd, [log], [
-            _test_counts(log, start, None, component, Path(root).name) or []],
-            tests_named(log, start))
+            return None
         lists = [read_failed_tests(failed_tests_path(at, component))
                  for at in logs]
-        listed = (None if all(names is None for names in lists) else
-                  [name for names in lists for name in names or ()])
-        counted = {count["component"] for at in logs
-                   for count in _test_counts(at, component=component,
-                                             repo=Path(root).name) or ()
-                   if count["tests"]}
-        return red_on_base(tree, listed,
-                           set().union(*(tests_named(at) for at in logs)),
-                           counted) == "red"
+        return (None if all(names is None for names in lists) else
+                [name for names in lists for name in names or ()],
+                set().union(*(tests_named(at) for at in logs)),
+                {count["component"] for at in logs
+                 for count in _test_counts(at, component=component,
+                                           repo=Path(root).name) or ()
+                 if count["tests"]})
 
     @staticmethod
     def _results_snapshot(root: Path, component_dir: Path | None) -> dict:
@@ -15099,7 +15173,7 @@ class RunLoop:
         if rec is None:
             if self._reattach_round("test-fixer", None) is not None:
                 # another red's: its session knows nothing of this one
-                self._reattach = None
+                self._drop_reattach()
             r = self.state["test_fixer_rounds"] = \
                 self.state.get("test_fixer_rounds", 0) + 1
             rec = self._base_dispatch(
@@ -15110,6 +15184,13 @@ class RunLoop:
         else:
             r = rec["round"]
             ruled = self._ruled_fixer(r)
+            if ruled is None and not self._to_finish("test-fixer"):
+                # No session of the round got to work: what stands there by
+                # now is somebody else's, and no part of what an `issues`
+                # takes back.
+                put_aside.tree(self, "test-fixer", root)
+                put_aside.report(self)
+                rec["head_before"] = self.git("rev-parse", "HEAD", root=root)
         verdict_path = self._sweep_fixer_verdict(r)
         base = (self.state.get("bases") or {}).get(row["repo"]) \
             or self._current_branch(root)
@@ -15150,6 +15231,9 @@ class RunLoop:
         rec.update(fixer, target=given.get("target"),
                    placed=red_run.placement(given.get("placed")))
         if fixer["as"] == "clean":
+            # before the round is on record as over: a kill in between has it
+            # taken up here again
+            owed.fixed(self, given.get("commits"), root, rec["head_before"])
             self._record_commits(rec, given)
         else:
             rec["commits"] = []
@@ -15993,6 +16077,7 @@ class RunLoop:
         added runs (`_finish_interrupted`)."""
         if not self.cfg.doc_phase:
             self.log(f"doc phase disabled in {self.cfg.path.name} — skipped")
+            self._docs_switched_off()
             return
         ds = self._doc_run()
         if ds["stage"] == "done":
@@ -16012,13 +16097,14 @@ class RunLoop:
 
         if ds["stage"] == "writer":
             reattach = self._to_finish("doc-writer")
-            existing = self.git("branch", "--list", branch, root=root)
-            if existing and reattach:
+            if reattach and self.git("branch", "--list", branch, root=root):
                 self.git("checkout", branch, root=root)
+                # clean as it stopped, so what is there now is not its own
+                for repo in ds.get("clean") or ():
+                    put_aside.tree(self, "docs", Path(repo))
+                put_aside.report(self)
             else:
-                if existing:
-                    self.git("checkout", base, root=root)
-                    self.git("branch", "-D", branch, root=root)
+                self._leave_doc_branch()
                 self.git("checkout", "-b", branch, base, root=root)
             if not reattach:
                 ds["phases"] = self._undocumented(ds)
@@ -16032,17 +16118,21 @@ class RunLoop:
             # The code repos the writer has to leave as it found them, clean
             # and on their base (`_settle_doc_siblings`): one that was not
             # both before it started is not its doing, a shared one is every
-            # session's, and the primary stands on the doc branch. The spec
-            # repo's HEAD: AIWF-249, the writer edits the spec repo on its
-            # base branch in the shared tree, so its spec check runs over its
-            # own files against the tree as the writer found it. Both taken at
-            # the first dispatch, so a resume or a reattach keeps them.
-            if "spec_base" not in ds:
+            # session's, and the primary stands on the doc branch. Looked at
+            # as each session starts, since a phase that ran after the last
+            # one's may have brought a repo in; one that is taken up again
+            # keeps its own.
+            if not reattach or "watched" not in ds:
                 ds["watched"] = [
                     str(repo) for repo, at in self._touched_roots()
                     if not self._is_shared(repo)
                     and self._current_branch(repo) == at
                     and not self._worktree_dirty(repo)]
+            # The spec repo's HEAD at the first dispatch: AIWF-249, the writer
+            # edits the spec repo on its base branch in the shared tree, so
+            # its spec check runs over its own files against the tree as the
+            # writer found it.
+            if "spec_base" not in ds:
                 ds["spec_base"] = self.git("rev-parse", "HEAD",
                                            root=self.spec_root)
             self._save_state()
@@ -16052,69 +16142,163 @@ class RunLoop:
             self._progress_start(
                 "docs", n, "Doc phase" + (f" {n}" if n > 1 else ""),
                 why="Follows " + ", ".join(f"P{pid}" for pid in ds["phases"]))
-            verdict, session = self._spawn(
-                "doc-writer",
-                DOC_PHASE_PROMPT.format(
-                    opening=(DOC_OPENING_AGAIN if ds["earlier"]
-                             else DOC_OPENING).format(
-                        slice_name=self.slice_name),
-                    doc_plan_doc=doc_plan_doc,
-                    again=self._doc_again(ds),
-                    diff_rows="\n".join(diff_rows) or "  (no merged phase on record)",
-                    slice_dir=self.slice_dir, plan_path=self.plan_path,
-                    close_out_line=dispatch_line(self.report_path),
-                    starts_line=self._starts_line(),
-                    branch=branch, root=root, base_branch=base,
-                    spec_root=self.spec_root,
-                    spec_check=TOOLS_DIR / "spec_check.py",
-                    spec_base=ds["spec_base"], verdict_path=verdict_path)
-                + build_slice_digest(plan_text),
-                self.repo_root, verdict_path, None, n, agent="doc-writer",
-                display="doc-phase",
-            )
-            verdict = self._ensure_committed(None, "doc-writer", session,
-                                             root, verdict, verdict_path)
+            since = self.git("rev-parse", branch, root=root)
+            before = (ds.get("own") or {}).get("commits") or []
+            try:
+                # What the round leaves is known as it ends, at a stop too,
+                # and not while it runs (put_aside.py).
+                ds.update(own=None, clean=[])
+                self._save_state()
+                verdict, session = self._spawn(
+                    "doc-writer",
+                    DOC_PHASE_PROMPT.format(
+                        opening=(DOC_OPENING_AGAIN if ds["earlier"]
+                                 else DOC_OPENING).format(
+                            slice_name=self.slice_name),
+                        doc_plan_doc=doc_plan_doc,
+                        again=self._doc_again(ds),
+                        diff_rows="\n".join(diff_rows) or "  (no merged phase on record)",
+                        slice_dir=self.slice_dir, plan_path=self.plan_path,
+                        close_out_line=dispatch_line(self.report_path),
+                        starts_line=self._starts_line(),
+                        branch=branch, root=root, base_branch=base,
+                        spec_root=self.spec_root,
+                        spec_check=TOOLS_DIR / "spec_check.py",
+                        spec_base=ds["spec_base"], verdict_path=verdict_path)
+                    + build_slice_digest(plan_text),
+                    self.repo_root, verdict_path, None, n, agent="doc-writer",
+                    display="doc-phase",
+                )
+                verdict = self._ensure_committed(None, "doc-writer", session,
+                                                 root, verdict, verdict_path)
+            finally:
+                ds.update(
+                    own=put_aside.own(self, root, branch, since,
+                                      before if reattach else ()),
+                    clean=put_aside.clean(self, (root, *ds["watched"])))
+                self._save_state()
             # Before a question stops the run: what it committed on another
             # repo's base stands there, whoever writes the docs after it.
             self._credit_docs(ds, verdict)
             self._handle_executor_terminals(verdict, None)
-            ds.update(stage="landing", session=session)
+            del ds["own"], ds["clean"]
+            ds.update(stage="landing", session=session,
+                      ended_on=self._docs_ended_on(root, branch, base))
             self._save_state()
-            left_on = self._current_branch(root)
-            if left_on != branch:
-                raise Bailout(
-                    "protocol_failure",
-                    details=f"the doc-writer left {root} on {left_on}, not "
-                            f"{branch} — take what it committed there into "
-                            f"{branch}, then resume")
 
-        # Its own stage, so a stop or a crash on either side of the merge
-        # resumes into it: a branch that is gone was merged.
+        self._land_docs(ds)
+
+    def _land_docs(self, ds: dict) -> None:
+        """The run of the docs `ds` from its writer's end to its own. A stage
+        of its own, so a stop or a crash on either side of the merge resumes
+        into it: a branch that is gone was merged."""
+        root, branch = self.repo_root, self._doc_branch()
+        base = self._base_branch(root)
+        self._assert_docs_whole(ds, root, branch, base)
         self._settle_doc_siblings(ds)
         self._land_doc_branch(ds, branch, base)
         ds["stage"] = "done"
         self._save_state()
         self._progress_done()
 
+    def _docs_switched_off(self) -> None:
+        """What a run of the docs that a stop cut short leaves, in a project
+        that switched the phase off meanwhile. Docs whose writer was over
+        land. Of a writer's round nothing is taken up, and since none will
+        write its pages again they are put aside with whatever else is on the
+        branch; the primary repo goes back to its base, which is what is gated
+        and pushed."""
+        ds = self.state.get("doc_phase") or {}
+        if ds.get("stage") == "landing":
+            self._land_docs(ds)
+        elif ds.get("stage") == "writer":
+            if self._pending_reattach("doc-writer", None):
+                self._drop_reattach()
+            if (ds.get("own") or {}).get("commits"):
+                ds["own"] = None
+            self._leave_doc_branch()
+
     def _doc_branch(self) -> str:
         return f"phase/{self.slice_num}-docs"
 
     def _leave_doc_branch(self) -> None:
-        """The primary repo off the doc branch and on its base, after a
-        doc-writer's round that is dispatched afresh. That dispatch cuts the
-        branch anew, so what the round committed there goes, and what it left
-        uncommitted goes here with it: a phase that runs first would commit
-        it, and would be gated and reviewed on the doc branch where its Target
-        is another repo."""
+        """The primary repo off the doc branch and on its base, for a
+        doc-writer's round that is dispatched afresh: its branch is cut anew
+        then, so what the last one committed there goes, and what it left
+        uncommitted. A phase that runs first would commit that, and would be
+        gated and reviewed on the doc branch where its Target is another repo.
+
+        What the round is not known to have left is put aside (put_aside.py),
+        or the base takes it. At a resume that goes for an edit on the base
+        too, and in the siblings the last writer had found clean: whoever left
+        it, neither that phase's writer nor the next doc-writer is to commit
+        it as its own."""
+        ds = self.state["doc_phase"]
         root = self.repo_root
-        if self._current_branch(root) != self._doc_branch():
+        put_aside.leave(self, "docs", root, self._doc_branch(),
+                        self._base_branch(root), ds.get("own"))
+        if self.resume:
+            for repo in (root, *map(Path, ds.get("watched") or ())):
+                # a phase's own tree, whose round may be taken up, stays
+                if not self._current_branch(repo).startswith(
+                        f"phase/{self.slice_num}-P"):
+                    put_aside.tree(self, "docs", repo)
+        put_aside.report(self)
+
+    def _docs_ended_on(self, root: Path, branch: str,
+                       base: str) -> str | None:
+        """The branch the doc-writer left the primary repo on, None for its
+        own and for the base, which both go out. A detached head that holds a
+        commit neither has gets a branch: nothing else would name it."""
+        on = self._current_branch(root)
+        if on != "HEAD":
+            return on if on not in (branch, base) else None
+        if not self._docs_missing(root, "HEAD", base, branch):
+            return None
+        on = put_aside.branch_name(self, "docs", root)
+        self.git("branch", on, "HEAD", root=root)
+        return on
+
+    def _docs_missing(self, root: Path, on: str, base: str,
+                      branch: str | None = None) -> list[str]:
+        """The commits `on` holds that neither `base` nor `branch`, where it
+        is there, does, oldest first. One that was picked onto either is
+        there, under another sha."""
+        refs = [base, *([branch] if branch and self.git(
+            "branch", "--list", branch, root=root) else [])]
+        first, *others = [self.git(
+            "rev-list", "--reverse", "--cherry-pick", "--right-only",
+            f"{ref}...{on}", root=root).split() for ref in refs]
+        return [sha for sha in first if all(sha in lacks for lacks in others)]
+
+    def _assert_docs_whole(self, ds: dict, root: Path, branch: str,
+                           base: str) -> None:
+        """Before the docs land: nothing the doc-writer committed in the
+        primary repo is on another branch alone, the one it ended on
+        (`ended_on`), since the driver lands the doc branch and no other. The
+        resume looks again. A branch that is gone by then was renamed back or
+        dropped by hand."""
+        on = ds.get("ended_on")
+        if not on or not self.git("branch", "--list", on, root=root):
             return
-        if self._worktree_dirty(root):
-            self._wrap_up_discard(root)
-            self.log("[doc-phase] what the interrupted writer left "
-                     f"uncommitted in {root.name} is discarded — its round "
-                     "starts afresh")
-        self.git("checkout", self._base_branch(root), root=root)
+        missing = self._docs_missing(root, on, base, branch)
+        if not missing:
+            return
+        there = self.git("branch", "--list", branch, root=root)
+        raise Bailout(
+            "protocol_failure",
+            details=f"the doc-writer left {root} on "
+                    + (f"a detached head, now the branch {on}"
+                       if on.startswith("aside/") else on)
+                    + f", not {branch}"
+                    + ("" if there else ", which is gone")
+                    + f", and {len(missing)} commit(s) there are on neither "
+                      f"{branch} nor {base}: "
+                    + ", ".join(sha[:12] for sha in missing)
+                    + (f". Take them into {branch}" if there
+                       else f". Name {on} {branch} again")
+                    + f", or delete {on} to land the docs without them, then "
+                      "resume")
 
     def _doc_run(self) -> dict:
         """The run of the doc phase to be in: the one on record, the next one
@@ -16217,7 +16401,9 @@ class RunLoop:
                 if isinstance(given, dict) and "commits" in given:
                     self._credit_docs(ds, given)
             cur = self._current_branch(repo)
-            if cur != base:
+            if cur != base and not self._docs_missing(repo, "HEAD", base):
+                self.git("checkout", base, root=repo)
+            elif cur != base:
                 raise Bailout(
                     "protocol_failure",
                     details=f"the doc-writer left {repo} on {cur}, not {base} "
@@ -17273,7 +17459,7 @@ class RunLoop:
              "list": str(path) if "tree" in on else None,
              "regate": regate, "base": base, "passed": passed, "logs": logs,
              "copied": found.get("copied") or [],
-             "older": passed and (placed == "older" or base == "red")}
+             "older": passed and (placed == "older" or base in MAYBE_OLDER)}
         m["text"] = doc_measurement_text(m, selection)
         kept.append(m)
         self._save_state()
@@ -17440,6 +17626,7 @@ class RunLoop:
         wu = self.state.get("wrap_up")
         if not isinstance(wu, dict) or wu.get("outcome") or "store" not in wu:
             return
+        self._assert_readable()
         if wu.get("green"):
             self.log("[wrap-up] its gates were green when the run stopped — "
                      "it lands")
@@ -17459,6 +17646,21 @@ class RunLoop:
         self._wrap_up_clean_slate(wu)
         self.state["wrap_up"] = {"gate_runs": wu.get("gate_runs", 0)}
         self._save_state()
+
+    def _assert_readable(self) -> None:
+        """Stops a resume that would take back what an interrupted wrap-up
+        wrote where the report's store or verification.json does not read. A
+        hand edit over the stop does that with one comma, and to put the file
+        back whole, as a broken one a wrap-up left at its own end is
+        (`take_back`), would lose everything written there since."""
+        broken = take_back.unreadable(self.slice_dir)
+        if broken:
+            raise Bailout(
+                "protocol_failure",
+                details=f"{broken}. An interrupted wrap-up wrote there too, "
+                        "and its part cannot be told from what was written "
+                        "over the stop until the file reads. Put it right by "
+                        "hand, then resume: nothing in it was changed.")
 
     def _wrap_up_stage(self, wu: dict, ctx: dict) -> None:
         """The stage from where its record `wu` stands to its outcome
@@ -17549,11 +17751,9 @@ class RunLoop:
             raise WrapUpLeftOut("uncommitted changes in " + ", ".join(dirty)
                                 + " before its dispatch")
         for root, base in repos:
+            # one the clean slate could not undo
+            put_aside.leave(self, "wrap-up", root, branch, base, None)
             sha = self.git("rev-parse", base, root=root)
-            if self.git("branch", "--list", branch, root=root):
-                if self._current_branch(root) == branch:
-                    self.git("checkout", base, root=root)
-                self.git("branch", "-D", branch, root=root)
             self.git("checkout", "-b", branch, sha, root=root)
             wu["repos"][str(root)] = {"branch": branch, "base": sha,
                                       "head": None}
@@ -17569,8 +17769,12 @@ class RunLoop:
                 self._wrap_up_prompt(repos, branch, verdict_path),
                 verdict_path, wu)
         finally:
-            # At a stop too: a criterion changed after this is not its own.
-            self._note_reworded(wu)
+            # At a stop too: a criterion changed after this is not its own,
+            # nor is a commit or an edit in a repo.
+            for key, info in wu["repos"].items():
+                info["own"] = put_aside.own(self, Path(key), branch,
+                                            info["base"])
+            self._note_criteria(wu)
 
         # 5. After the session, whatever its outcome.
         reasons = [r for r in (why, *self._wrap_up_settle(wu, ctx)) if r]
@@ -17718,12 +17922,17 @@ class RunLoop:
 
         Two runs that listed other tests each time are nobody's red, whatever
         the run without the commits came to: slice 084's two flakes again.
-        Any other is the commits' unless that run shows it as the base's
-        (`_wrap_up_theirs`). What is not theirs does not leave the wrap-up
-        out: with the jobs it has, that would hold the push on every entry
-        owed. It goes on record in `base_reds`, to be settled with the stage
-        (`_wrap_up_decide`). Returns the log of the run without them."""
+        Any other is the commits' unless that run shows it as the base's, or
+        the full test run noted it (`_wrap_up_theirs`). What is not theirs
+        does not leave the wrap-up out: with the jobs it has, that would hold
+        the push on every entry owed. It goes on record in `base_reds`, to be
+        settled with the stage (`_wrap_up_decide`), as `noted` where the full
+        run noted every test of it, and with the repos that `moved` since that
+        run, any of which can have made it. Returns the log of the run without
+        them."""
         cmd, name = runs[-1]["cmd"], root.name
+        component, verb = gate_cmd_key(cmd.split())
+        noted = self._noted_red(root, component) if verb == "test" else None
         lates = [run["late"] for run in runs]
         went = ("timed out with its commits on two runs" if all(lates) else
                 "is red with its commits on two runs" if not any(lates) else
@@ -17733,7 +17942,8 @@ class RunLoop:
         bare = self._wrap_up_base_run(wu, root, base, cmd)
         lists = [run["tests"] for run in runs]
         flaky = all(lists) and not set(lists[0]) & set(lists[1])
-        if not flaky and (theirs := self._wrap_up_theirs(cmd, runs, bare)):
+        if not flaky and (theirs := self._wrap_up_theirs(cmd, runs, bare,
+                                                         noted)):
             raise WrapUpLeftOut(
                 f"`{cmd}` in {name} {went}, and {theirs} (output in "
                 f"{runs[-1]['log']}"
@@ -17743,43 +17953,74 @@ class RunLoop:
                     f"on none twice ({bare['log']} is the run without them) — "
                     "nobody's red" if flaky else
                     f"is red without its commits too ({bare['log']}) — the "
-                    "base's red")
+                    "base's red" if bare["red"] else
+                    "is red with its commits on tests the full test run noted, "
+                    f"and green without them ({bare['log']}) — nobody's red")
                  + ", and the wrap-up is not left out over it")
+        # What both runs with the commits had is red on the base or noted.
+        reds = [*(runs if flaky else ()), *([bare] if bare["red"] else ())]
+        known = noted and not any(
+            run.get("late") for run in (*runs, bare)) and all(
+            red_on_base(self._wrap_up_tree(cmd, run), *noted) in MAYBE_OLDER
+            for run in reds)
+        head = self.git("rev-parse", base, root=root)
+        moved = self._moved_since_sweep({
+            **self._sweep_heads(self._sweep_targets()), str(root): head})
         wu.setdefault("base_reds", []).append({
-            "repo": str(root), "cmd": cmd,
-            "head": self.git("rev-parse", base, root=root),
-            "tests": bare["tests"],
+            "repo": str(root), "cmd": cmd, "head": head,
+            "tests": bare["tests"] or sorted(bare.get("named", ())) or None,
             **({"flaky": lists} if flaky else {}),
+            **({"noted": True} if known else {}),
+            **({"moved": moved} if moved else {}),
             "logs": [*(run["log"] for run in runs), bare["log"]]})
         self._save_state()
         return bare["log"]
 
     @staticmethod
-    def _wrap_up_theirs(cmd: str, runs: list[dict], bare: dict) -> str | None:
+    def _wrap_up_tree(cmd: str, *runs: dict) -> TreeRun:
+        """What `runs` of `cmd`, the red one first, show of its tests, for a
+        run elsewhere to be held against (`tree_run`)."""
+        return tree_run(cmd, [Path(run["log"]) for run in runs],
+                        [run["counts"] for run in runs], runs[0]["named"])
+
+    @staticmethod
+    def _wrap_up_theirs(cmd: str, runs: list[dict], bare: dict,
+                        noted: tuple | None) -> str | None:
         """What `bare`, the run without the wrap-up's commits, says of the red
         of `runs`, the two with them, where that leaves the red theirs, as the
-        reason they are left out ends; None where it shows it as the base's.
+        reason they are left out ends; None where it shows it as the base's,
+        or it is on no test but those the full test run `noted`
+        (`_noted_red`): a flake that run saw can be red twice with the commits
+        and green once without them.
 
         A test red in both runs is theirs unless it is red there too. A run
         there that left no list, or timed out, measured nothing. Where a run
         with the commits left no list, each is held against the run there by a
         phase gate's rules for the merge base (`red_on_base`): red there on
-        other tests, or before a first one, the red is theirs. A timeout is
-        the base's where all three runs timed out, and a `lint` or a `build`,
-        which lists nothing, where it is red there."""
+        other tests, or before a first one, the red is theirs. Where no run
+        names a test it stays the base's. A timeout is the base's where all
+        three runs timed out, and a `lint` or a `build`, which lists nothing,
+        where it is red there."""
+        lists = [run["tests"] for run in runs]
+        trees = [RunLoop._wrap_up_tree(cmd, *pair)
+                 for pair in (runs, runs[::-1])]
+        if all(lists):
+            theirs = [test for test in lists[1] if test in lists[0]
+                      and test not in (bare["tests"] or ())
+                      and not (noted and test in (noted[0] or ()))]
+            if not theirs:
+                return None
+        elif noted and not any(run["late"] for run in runs) and all(
+                red_on_base(tree, *noted) == "red" for tree in trees):
+            return None
         if not bare["red"]:
             return "is green without them"
-        lists = [run["tests"] for run in runs]
         lates = [run["late"] for run in (*runs, bare)]
         if all(lates):
             return None
         if any(lates):
             said = "timed out" if bare["late"] else "went red in its time"
         elif all(lists):
-            theirs = [test for test in lists[1] if test in lists[0]
-                      and test not in (bare["tests"] or ())]
-            if not theirs:
-                return None
             if bare["tests"]:
                 return ("without them "
                         f"{_ticked(theirs[:RERUN_TESTS_CAP])} passed")
@@ -17788,13 +18029,10 @@ class RunLoop:
             return None
         else:
             base = {red_on_base(
-                        tree_run(cmd, [Path(run["log"]) for run in pair],
-                                 [run["counts"] for run in pair],
-                                 pair[0]["named"]),
-                        bare["tests"], bare["named"],
+                        tree, bare["tests"], bare["named"],
                         [c["component"] for c in bare["counts"] if c["tests"]])
-                    for pair in (runs, runs[::-1])}
-            if base == {"red"}:
+                    for tree in trees}
+            if base <= set(MAYBE_OLDER):
                 return None
             said = ("went red without a sign that it ran a test"
                     if "no_test_ran" in base else "went red on other tests")
@@ -17853,9 +18091,10 @@ class RunLoop:
                 "red": True}
 
     def _owe_full_run(self, red: dict) -> None:
-        """A red of the base's on a commit the full test run was not made on:
-        the slice's own later phase can have made it, and nothing has run the
-        suites whole on that tree. So it goes on that run's record
+        """A red of the base's once a base has moved since the full test run,
+        the red's own or another's its suite reads: the slice's own later
+        phase can have made it, and nothing has run the
+        suites whole on those trees. So it goes on that run's record
         (`red_since`), which has the run made again, on the base as the
         wrap-up leaves it, before the docs are written, and what that run
         finds is routed as any red of it is (red_run.py)."""
@@ -17865,8 +18104,10 @@ class RunLoop:
             since.append(red)
             name, verb = self._base_red_name(red)
             self.log(f"[wrap-up] {name}'s {verb} is red on {red['head'][:12]},"
-                     " which no full test run was made on — the run is made "
-                     "again before the docs")
+                     " with "
+                     + _join([Path(repo).name for repo in red["moved"]])
+                     + " not as the full test run had it — the run is made "
+                       "again before the docs")
 
     @staticmethod
     def _base_red_name(red: dict) -> tuple[str, str]:
@@ -17874,22 +18115,26 @@ class RunLoop:
         component, verb = gate_cmd_key(red["cmd"].split())
         return f"{Path(red['repo']).name}/{component}", verb
 
-    def _report_base_red(self, red: dict, after: int | None = None) -> None:
+    def _report_base_red(self, red: dict,
+                         after: tuple[int, str | None] | None = None) -> None:
         """The close-out entry of a red the wrap-up's gate met that is neither
         its commits' nor another phase's, one per command: a defect of the
         suite, a card request, as the full test run's noted reds are
-        (red_run.py). A suite that run noted has its entry already. `after` is
-        the full run made again for this red, green on it."""
+        (red_run.py). One that run noted has its entry already; one on
+        another test of the same suite gets its own, for that test alone.
+        `after` is the full run made again for this red, green on it, and the
+        earlier run whose green it took, None where it ran the command."""
         root = Path(red["repo"])
         component, verb = gate_cmd_key(red["cmd"].split())
         name = f"{root.name}/{component}"
-        if verb == "test" and any(
-                Path(rec["repo"]).resolve() == root.resolve()
-                and rec["component"] == component
-                for rec in self.state.get("noted_reds") or ()):
+        if red.get("noted"):
             self.log(f"[wrap-up] {name}'s red is the one the full test run "
                      "noted — no second entry")
             return
+        noted = self._noted_red(root, component) if verb == "test" else None
+        listed, named, _ = noted or ((), (), ())
+        tests = [test for test in red["tests"] or ()
+                 if test not in (listed or ()) and test not in named]
         flaky = red.get("flaky")
         headline = (f"{name}'s {verb} was red under the wrap-up's gate, "
                     + ("on other tests each time" if flaky else
@@ -17909,13 +18154,18 @@ class RunLoop:
                     "the wrap-up's commits. "
                     + ("The full test run before it did not leave this red"
                        if after is None else
-                       f"Full test run r{after}, made again after it, was "
-                       "green on it")
+                       f"Full test run r{after[0]}, made again after it, "
+                       + ("was green on it" if after[1] is None else
+                          f"took the green {after[1]} had left on the same "
+                          "tree"))
                     + ", so it is a flake, or something in the environment "
                       "went wrong since."]
-        if red["tests"]:
+        if tests:
             body.append("Red without the commits: "
-                        f"{_ticked(red['tests'][:RERUN_TESTS_CAP])}.")
+                        f"{_ticked(tests[:RERUN_TESTS_CAP])}.")
+        if noted:
+            body.append("What the full test run noted of this suite has an "
+                        "entry of its own.")
         body.append("\n".join(
             f"- {what}: {log}" for what, log in zip(
                 ("the first run with the commits", "the second",
@@ -17956,12 +18206,11 @@ class RunLoop:
     def _wrap_up_decide(self, wu: dict, outcome: str) -> None:
         """The stage's outcome, on disk once the reds its gate met that are
         not its commits' are settled: an entry for one that is nobody's, or
-        that is the base's on the very commit the full test run was made on,
-        which did not leave it red; that run made again for one on any other
-        commit."""
-        swept = (self.state.get("gate_sweep") or {}).get("commits") or {}
+        that is the base's with every base where the full test run was made
+        on, which did not leave it red; none for one that run noted; that run
+        made again for any other, once a base moved since."""
         for red in wu.get("base_reds") or ():
-            if "flaky" in red or swept.get(red["repo"]) == red["head"]:
+            if "flaky" in red or red.get("noted") or not red.get("moved"):
                 self._report_base_red(red)
             else:
                 self._owe_full_run(red)
@@ -18168,6 +18417,7 @@ class RunLoop:
                 "phase": None, "role": role, "round": round_,
                 "verdict_path": str(verdict_path), "session": None,
                 **facts,
+                **({"behind": self._reattach} if self._reattach else {}),
             }
             self._save_state()
             t0 = time.monotonic()
@@ -18184,7 +18434,7 @@ class RunLoop:
                 )
             except subprocess.TimeoutExpired:
                 sid = (self.state.get("in_flight") or {}).get("session")
-                self.state["in_flight"] = None
+                self.state["in_flight"] = self._reattach
                 why = f"the session timed out after {TIMEOUTS[role]}s"
                 self._record(None, role, round_, "timeout", why, sid,
                              TIMEOUTS[role],
@@ -18195,7 +18445,7 @@ class RunLoop:
                 return why
             except Exception:
                 # Never a session to reattach to: the resume starts over.
-                self.state["in_flight"] = None
+                self.state["in_flight"] = self._reattach
                 self._save_state()
                 raise
             duration_s = int(time.monotonic() - t0)
@@ -18206,19 +18456,19 @@ class RunLoop:
             limit = None if valid else usage_limit_notice(result)
             if notice is None and limit is not None:
                 # Never a session to reattach to: the resume starts over.
-                self.state["in_flight"] = None
+                self.state["in_flight"] = self._reattach
                 self._save_state()
                 raise UsageLimitHalt(f"in the {label} session", limit)
             if notice is None:
                 break
-            self.state["in_flight"] = None
+            self.state["in_flight"] = self._reattach
             self._record(None, role, round_, "session_limit",
                          notice.replace("\n", " ")[:200], session_id,
                          duration_s, transcript=_transcript_path(cwd, session_id),
                          dispatch=facts)
             self._wait_out_session_limit(notice, label)
 
-        self.state["in_flight"] = None
+        self.state["in_flight"] = self._reattach
         transcript = _transcript_path(cwd, session_id)
         if not valid:
             if verdict is None:
@@ -18284,6 +18534,13 @@ class RunLoop:
             now = self.git("rev-parse", ref, root=root)
             if now == sha:
                 continue
+            kept = ""
+            # its own merge is on the branch, which stays
+            if branch == self._wrap_up_branch() and (loose := put_aside.over(
+                    self, root, sha, now, [branch] if self.git(
+                        "branch", "--list", branch, root=root) else ())):
+                kept = (", kept on `" + put_aside.name_tip(
+                    self, "wrap-up", root, loose, now) + "`")
             if self._current_branch(root) == ref:
                 self.git("reset", "--hard", sha, root=root)
             else:
@@ -18291,7 +18548,7 @@ class RunLoop:
             self.log(f"{label} {ref} in {root.name} was at {now[:12]} — put "
                      f"back to {sha[:12]}")
             problems.append(f"it committed outside its branches ({ref} in "
-                            f"{root.name} moved to {now[:12]})")
+                            f"{root.name} moved to {now[:12]}{kept})")
         self._save_state()
         return problems
 
@@ -18521,15 +18778,16 @@ class RunLoop:
             return None
         return doc if isinstance(doc, dict) else None
 
-    def _note_reworded(self, wu: dict) -> None:
-        """The criteria the wrap-up's session left reworded, on its record as
-        the session ends: what one changed by hand after it is told from
-        (`take_back.criteria`). Never a failure: without the record, the
-        driver takes back every one worded otherwise."""
+    def _note_criteria(self, wu: dict) -> None:
+        """What the wrap-up's session left of the criteria, on its record as
+        the session ends: `reworded`, `added` and `removed`, which one changed
+        by hand after it is told from (`take_back.criteria`). Never a failure:
+        without the record, as where the file does not read, the driver takes
+        back every one worded otherwise."""
         try:
-            wu["reworded"] = take_back.reworded(
-                self._criteria_at(wu["store"]),
-                _read_json(self.verification_path))
+            now = _read_json(self.verification_path)
+            if now is not None or not self.verification_path.exists():
+                wu.update(take_back.left(self._criteria_at(wu["store"]), now))
         except Exception as e:
             why = e.details if isinstance(e, Bailout) else str(e)
             self.log("[wrap-up] the criteria its session left were not read "
@@ -18538,12 +18796,13 @@ class RunLoop:
 
     def _wrap_up_restore_store(self, rec: dict, what: str = "the wrap-up",
                                label: str = "[wrap-up]",
-                               criteria: bool = True
+                               criteria: bool = True, left_out: bool = False
                                ) -> tuple[str | None, str]:
         """What the wrap-up wrote in the store since `rec["store"]`, the spec
         repo's commit it stood at before the session, taken back, and with
-        `criteria` each criterion it reworded; what anyone else wrote there
-        since stays (take_back.py). Both files are committed as they stand
+        `criteria` what it made of the acceptance criteria; what anyone else
+        wrote there since stays (take_back.py), and `left_out`, what has an
+        entry owed. Both files are committed as they stand
         first, so that what goes is in the history, then rendered and
         committed as they are after it. Returns the two commits, the first
         None where it could not be made. The fixes pass takes its session's
@@ -18560,14 +18819,11 @@ class RunLoop:
             self.log(f"{label} the store as {what} left it was not committed "
                      f"({why})")
         stay = take_back.take_store(self.slice_dir, json.loads(self.specs_git(
-            "show", f"{sha}:./{store_path(self.slice_dir).name}")))
+            "show", f"{sha}:./{store_path(self.slice_dir).name}")), left_out)
         before = self._criteria_at(sha) if criteria else None
-        for vid in (take_back.take_criteria(self.slice_dir, before,
-                                            rec.get("reworded"))
-                    if before else ()):
-            self.log(f"{label} criterion {vid} is worded as it was before "
-                     f"{what} again; what that replaced is in "
-                     f"{left_at[:12] if left_at else 'no commit'}")
+        if before:
+            self._take_criteria(rec, before, what, label,
+                                left_at[:12] if left_at else "no commit")
         self._render_report()
         back_at = self._commit_report(
             f"slice {self.slice_num}: close-out report back to "
@@ -18577,6 +18833,72 @@ class RunLoop:
                  + (f", with what others wrote since on {_join(stay)}"
                     if stay else ""))
         return left_at, back_at
+
+    def _take_criteria(self, rec: dict, before: dict, what: str, label: str,
+                       held: str) -> None:
+        """What `what` made of the criteria since `before` taken back
+        (`take_back.take_criteria`), a line of the log each, `held` the spec
+        repo's commit with the file as it stood until then. Where the driver
+        died with the session, one the operator changed over the stop goes
+        back with the session's own, and the slice is ruled on words they had
+        replaced: an event of the report says so, entered first, so that no
+        kill in between leaves the file changed and nothing said."""
+        session = rec if "reworded" in rec else None
+        now = _read_json(self.verification_path)
+        if session is None and isinstance(now, dict) and isinstance(
+                now.get("items"), list):
+            self._report_criteria_back(
+                take_back.criteria(before, now)[1], what, held)
+        taken = take_back.take_criteria(self.slice_dir, before, session)
+        for vid in taken.reworded:
+            self.log(f"{label} criterion {vid} is worded as it was before "
+                     f"{what} again; what that replaced is in {held}")
+        for vid in taken.returned:
+            self.log(f"{label} criterion {vid} is there again as it was before "
+                     f"{what}; the file without it is in {held}")
+        for vid in taken.gone:
+            self.log(f"{label} criterion {vid}, which {what} added, is taken "
+                     f"out; it is in {held}")
+        for vid in taken.unknown:
+            self.log(f"{label} criterion {vid} came since {what} began, and "
+                     "nothing says who added it: it stays")
+
+    def _report_criteria_back(self, taken: take_back.Taken, what: str,
+                              held: str) -> None:
+        """The event of a report on criteria that went back over a driver's
+        death, with each one's two wordings (`_take_criteria`). Of the record,
+        as the left-out wrap-up's is: the stage starts over behind it, and
+        would settle an entry of its own list."""
+        def words(item: dict) -> str:
+            return textwrap.indent(str(item.get("description") or "(no words)"),
+                                   "> ", lambda line: True)
+
+        rows = {vid: f"**{vid}** read:\n\n{words(now)}\n\nand reads again:\n\n"
+                     f"{words(was)}"
+                for vid, (now, was) in taken.reworded.items()}
+        rows |= {vid: f"**{vid}** was gone, and reads again:\n\n{words(was)}"
+                 for vid, was in taken.returned.items()}
+        if not rows:
+            return
+        headline = ("Acceptance criteria went back to what they were before "
+                    f"{what}: {_join(list(rows))}")
+        said = "\n\n".join(rows.values())
+        if any(entry.get("headline") == headline
+               and said in "\n".join(entry.get("body") or ())
+               for entry in (_read_json(store_path(self.slice_dir)) or {}).get(
+                   "entries") or ()):
+            return      # a kill fell between this and the file
+        self._report(
+            "Notable events", headline,
+            f"The driver died while {what} worked, so nothing says which of "
+            "them its session had changed and which were changed by hand since. "
+            "All went back, whoever changed them. The file as it stood until "
+            f"then is in the spec repo's `{held}`.\n\n{said}",
+            consequence="acceptance rules the slice on them as they read again: "
+                        "what you had worded, taken out or put in their place "
+                        "over that stop is yours to write once more",
+            provenance="witnessed — the driver's wrap-up stage",
+            labels=tool_labels("event", "none"))
 
     def _wrap_up_leave_out(self, wu: dict, ctx: dict, reason: str) -> None:
         """A soft failure, every time the same: the trees put back and every
@@ -18617,7 +18939,8 @@ class RunLoop:
                 self.log(f"[wrap-up] the store as it left it could not be "
                          f"read ({e}) — its entries are not noted")
             try:
-                left_at, back_at = self._wrap_up_restore_store(wu)
+                left_at, back_at = self._wrap_up_restore_store(
+                    wu, left_out=True)
             except Exception as e:
                 left = None
                 why = e.details if isinstance(e, Bailout) else str(e)
@@ -18662,16 +18985,13 @@ class RunLoop:
         back: what the run stops on before anything goes out, where an entry
         is still owed before the push or the test phase, then what becomes of
         the rest."""
-        owed_ids = [entry["id"] for entry, _ in (
-            *owed_before_push(self.slice_dir),
-            *owed_before_test(self.slice_dir))]
+        owed_ids = owed.stops_on(self)
         rest = (WRAP_UP_LANDING_CONSEQUENCE if landing
                 else WRAP_UP_LEFT_OUT_CONSEQUENCE)
         if not owed_ids:
             return rest
-        return (WRAP_UP_LEFT_OUT_OWED.format(
-            ids=_join(list(dict.fromkeys(owed_ids))))
-            + rest.removeprefix("none in this run — "))
+        return (WRAP_UP_LEFT_OUT_OWED.format(ids=_join(owed_ids))
+                + rest.removeprefix("none in this run — "))
 
     def _wrap_up_landing(self, wu: dict, left_at: str | None,
                          back_at: str | None) -> dict | None:
@@ -18726,30 +19046,28 @@ class RunLoop:
         if wu.get("store"):
             paras.append("What the wrap-up wrote in the store and the criteria "
                          "is taken back to where it stood in the spec repo's "
-                         f"`{wu['store'][:12]}`, and is in the history after "
-                         "that commit.")
+                         f"`{wu['store'][:12]}`, but for what has an entry "
+                         "owed before the slice goes out, and is in the "
+                         "history after that commit.")
         return "\n\n".join(paras)
 
     def _wrap_up_clean_slate(self, wu: dict) -> None:
         """An interrupted wrap-up undone: each tree it left on its branch put
-        back on its base (what it held uncommitted discarded), the wrap-up
-        branches deleted, and what it wrote in the store and the criteria
-        taken back; what was written there over the stop stays
-        (`_wrap_up_restore_store`). Never a failure: what cannot be undone
-        is logged, and the stage's own steps meet it again."""
+        back on its base, the wrap-up branches deleted, and what it wrote in
+        the store and the criteria taken back; what was written there over the
+        stop stays (`_wrap_up_restore_store`), and what was made in a repo is
+        put aside, or its base takes it (put_aside.py). Never a failure: what
+        cannot be undone is logged, and the stage's own steps meet it
+        again."""
         if self._reattach and self._reattach.get("role") == "wrap-up":
-            self._reattach = None
+            self._drop_reattach()
         branch = self._wrap_up_branch()
         self.log("[wrap-up] the stage starts again from a clean slate")
         for key, info in (wu.get("repos") or {}).items():
             root = Path(key)
             try:
-                if self._current_branch(root) == info.get("branch", branch):
-                    if self._worktree_dirty(root):
-                        self._wrap_up_discard(root)
-                    self.git("checkout", self._base_branch(root), root=root)
-                if self.git("branch", "--list", branch, root=root):
-                    self.git("branch", "-D", branch, root=root)
+                put_aside.leave(self, "wrap-up", root, branch,
+                                self._base_branch(root), info.get("own"))
             except Exception as e:
                 why = e.details if isinstance(e, Bailout) else str(e)
                 self.log(f"[wrap-up] {root.name} not put back ({why})")
@@ -18759,6 +19077,7 @@ class RunLoop:
             except Exception as e:
                 why = e.details if isinstance(e, Bailout) else str(e)
                 self.log(f"[wrap-up] the store could not be taken back ({why})")
+        put_aside.report(self)
 
     # -- the fixes pass --------------------------------------------------------
     #
@@ -18946,6 +19265,13 @@ class RunLoop:
             self._fixes_step_start()
         else:
             if isinstance(fx, dict) and fx.get("stage") not in (None, "done"):
+                broken = take_back.unreadable(self.slice_dir)
+                if broken:
+                    raise FixesSetupFailed(
+                        f"{broken}. The pass was interrupted, and what its "
+                        "session wrote there cannot be told from what was "
+                        "written since until the file reads: put it right by "
+                        "hand, nothing in it was changed")
                 self._fixes_clean_slate(fx)
             fx = self._fixes_begin()
             if fx is None:
@@ -19971,6 +20297,7 @@ class RunLoop:
             self._slice_lock.release()
 
     def _run(self) -> None:
+        unasked = False
         # Before anything is read or written: a halt at the start is not a
         # run, so nothing records it, and the start after it is the same
         # command again.
@@ -19995,23 +20322,24 @@ class RunLoop:
                 self.log(f"the previous driver (pid {previous.get('pid', '?')}"
                          f", started {previous.get('started', '?')}) left no "
                          "exit record: killed from outside")
-            # Cleared on disk before anything else, `in_flight` still in it:
-            # a stale exit under a live run would read as the run's end, and
-            # this one may yet be killed before it reattaches. The same write
+            # Cleared on disk before anything else: a stale exit under a live
+            # run would read as the run's end. The same write
             # puts this driver's record over the previous one's — the run is
             # wherever this driver runs now. The step the run stopped in is
             # timed from here on, the time it ran before kept: banked at the
             # exit on record, or, for a driver killed with none, up to its
             # last sign of life. The time it stood stopped is not its own.
             killed = self.state.get("exit") is None
+            unasked = self._unasked()
             self.state.pop("exit", None)
             self.state["driver"] = dict(self._slice_lock.driver)
             if isinstance(self.state.get("progress"), list):
                 self.state["progress"] = self._restart_clock(
                     self.state["progress"], last_seen if killed else None)
             self._save_state()
+            # It stays on disk until its round is taken up again or dropped
+            # on purpose, over any number of stops.
             self._reattach = self.state.get("in_flight") or None
-            self.state["in_flight"] = None
         self._owns_state = True
         if not self.state:
             self.state = {
@@ -20038,7 +20366,8 @@ class RunLoop:
             }
         if self.step:
             self.state["step"] = self.step
-        (self.slice_dir / "bailout.json").unlink(missing_ok=True)
+        if not unasked:
+            (self.slice_dir / "bailout.json").unlink(missing_ok=True)
 
         # A resume re-enters the stage the bail left off in rather than
         # replaying the ladder after the phases from the top.
@@ -20076,6 +20405,11 @@ class RunLoop:
             # reports here, and its parent hands the caller back the run.
             if self.on_start is not None:
                 self.on_start()
+            if unasked:
+                self.log("the driver before this one died with its question "
+                         f"({self.state['bailouts'][-1]['reason']}) on record "
+                         "and nobody asked — bailout.json puts it now")
+                sys.exit(4)
             if not self.resume:
                 self._base_branch(self.repo_root)
             # After preflight and the base, so the relaunch this bail asks
@@ -20168,6 +20502,7 @@ class RunLoop:
             self._halt(halt)
 
         self.state["run_phase"] = "done"
+        self.state["in_flight"] = None      # one no round was left to take up
         self._save_state()
         self._progress_done()
         # A resume that completed without dispatching anything enters its
@@ -20526,18 +20861,6 @@ class RunLoop:
                 self.log(f"the question's document: {document}")
             except Exception as e:
                 self.log(f"the question's document was not written: {e}")
-        self.state.setdefault("bailouts", []).append(
-            {"reason": bail.reason, "phase": bail.phase,
-             "question": bail.question, "ts": _now_iso(),
-             "run_phase": self.state.get("run_phase"),
-             "details": _clip(bail.details, BAIL_DETAILS_CAP),
-             "document": document, "attach": bail.attach})
-        self._save_state()
-        # The round the resume starts follows this stop.
-        track = (f"P{bail.phase}" if bail.phase
-                 else BAIL_TRACKS.get(self.state.get("run_phase")))
-        if track is not None:
-            self._why_next(track, resume_why(bail))
         payload = {
             "reason": bail.reason,
             "phase": bail.phase,
@@ -20548,9 +20871,23 @@ class RunLoop:
             "attach": bail.attach,
             "ts": _now_iso(),
         }
+        # Before the state's record: a resume that finds that, and no exit
+        # after it, puts the question from this file (`_unasked`).
         with open(self.slice_dir / "bailout.json", "w") as f:
             json.dump(payload, f, indent=2)
             f.write("\n")
+        self.state.setdefault("bailouts", []).append(
+            {"reason": bail.reason, "phase": bail.phase,
+             "question": bail.question, "ts": payload["ts"],
+             "run_phase": self.state.get("run_phase"),
+             "details": _clip(bail.details, BAIL_DETAILS_CAP),
+             "document": document, "attach": bail.attach})
+        self._save_state()
+        # The round the resume starts follows this stop.
+        track = (f"P{bail.phase}" if bail.phase
+                 else BAIL_TRACKS.get(self.state.get("run_phase")))
+        if track is not None:
+            self._why_next(track, resume_why(bail))
         # After bailout.json, so the header names the stage the run stopped
         # in. The rendered files are left as they are — a bail commits
         # nothing — and nothing here may mask the bail or change its code.
@@ -20566,6 +20903,19 @@ class RunLoop:
         print(f"{kind} ({bail.reason}) — see "
               f"{self.slice_dir / 'bailout.json'}", file=sys.stderr)
         sys.exit(4 if bail.question else 3)
+
+    def _unasked(self) -> bool:
+        """Whether the driver before this one died with a question on record,
+        in `bailouts` and in bailout.json, and nobody was asked: an exit 4 is
+        what has it asked, and no exit followed. A resume would take what it
+        finds in the plan for the answer."""
+        row = (self.state.get("bailouts") or [{}])[-1]
+        started = (self.state.get("driver") or {}).get("started")
+        return bool(
+            self.state.get("exit") is None and started and row.get("question")
+            and datetime.fromisoformat(row["ts"])
+            >= datetime.fromisoformat(started)
+            and (self.slice_dir / "bailout.json").exists())
 
     def _halt(self, halt: Halted) -> None:
         """Pilot's halt, met at a safe point, or the account's usage limit,

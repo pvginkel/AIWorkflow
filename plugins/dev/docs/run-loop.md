@@ -449,19 +449,25 @@ review, not a cost. Then:
   driver holds the base's whole run against what the runs on the tree show of their tests: the
   `DEV_FAILED_TESTS` list, which the base's run is asked for as well, and for a project that lists
   none what its runner prints, read as the suites' `test_counts` are (pytest, Playwright, vitest,
-  `go test`, `node --test`). Two outcomes come of it that are not the gate's red:
+  `go test`, `node --test`). Three outcomes come of it that are not `red`:
 
   - `no_test_ran`: no sign that a test ran there, where the tree's runs have one. The run listed no
     red, and either its output counts no test of a component that went red on the tree, or it counts
     none and the list this project's runs leave is missing. It is no measurement.
   - `other_red`: it went red, and a test that went red on the gate did not there: a flaky test
-    elsewhere in the suite, or a file that could not be collected. The red is the phase's.
+    elsewhere in the suite, or a file that could not be collected. So it is where one of the two runs
+    names its reds and the other ran its tests and names none, red on its coverage bar alone. The red
+    is the phase's.
+  - `unread`: it went red, and nothing tells the two reds apart. No run names a test, as where the
+    project lists nothing and its runner's output is not one of those (Gradle's, `unittest`'s,
+    `dotnet test`'s), or names no more than how many failed. What it is taken for is left to whoever
+    asked. Here the exit code decides, as for a `red`: an older red, where the re-gate is green.
 
-  Neither is an older red, so both go to the test-fixer. RecipeImportServer's `golden` suite reads a
-  checkout beside its repo, which the base's worktree has not got, and exits before its first test.
+  Neither of the first two is an older red, so both go to the test-fixer. RecipeImportServer's
+  `golden` suite reads a checkout beside its repo, which the base's worktree has not got, and exits
+  before its first test.
   Slices 003 and 004 each had a close-out entry that called a new defect older than the phase for
-  it. Where the project lists nothing and its runner's output is not one of those, as Gradle's is
-  not, the exit code alone decides, as it did before.
+  it.
 
   **A red gate run keeps what its failing tests left.** Every later run empties a component's
   `test-results/`: the measurement's runs on the tree, then the test-fixer's own. So right after a
@@ -643,8 +649,9 @@ review, not a cost. Then:
     stands whatever a sibling repo holds: PilotDeploy's origin moves with every green build of
     PilotApp's, and would have PilotApp's suites run whole again under the devlock for a line of
     image tags;
-  - after the wrap-up, where its gate met a red of the base's on a commit the run was not made on
-    (below, *Whose a red is*).
+  - after the wrap-up, where its gate met a red of the base's and a repo has moved since the run
+    (below, *Whose a red is*): in the red's repo and in each that moved, the others' rows kept in
+    the same way.
 
   A run made again takes, row by row, a green an earlier gate recorded that stands on the row's
   tree (§ The per-phase round, *A green the driver ran*). A command kc says ran nothing (exit 3, no
@@ -745,6 +752,8 @@ review, not a cost. Then:
     while it is in the tree: with the repo back on the commit the red was found on, by hand over a
     stop, the red is routed as one with no fix.
   - Not settled, and the slice's own: what it committed is taken back, and the red is a red phase's.
+    That is what its verdict reports. Any other commit made on the base meanwhile is put aside before
+    the base goes back ([runner-state.md](runner-state.md) § Resume and crash recovery).
   - Not settled, and older than the slice or placed nowhere: the red is **noted**. The close-out
     report gets a defect entry with a `card:` proposal, one per suite, so it comes to the operator
     as a card request. The row reads `RED …, noted (close-out <id>)` on the commit that run was
@@ -765,9 +774,11 @@ review, not a cost. Then:
   or for a suite red again since its round, in a project whose tests list no names or where the list
   was no use, the driver measures it before it buys a phase: the suite whole, once, on the commit
   before the slice, into `…_test_base.log`, and held against the runs on the tree as a red gate's is
-  (`other_red` and `no_test_ran`, § The per-phase round). Red there on the same tests, it is older;
-  green or red on others, it is the slice's. A run there that measured nothing leaves it the
-  slice's, so that none goes out unlooked at. A red that passed again and that nobody placed is
+  (§ The per-phase round, *A test command's red on the base*). Red there on the same tests, it is
+  older; green or red on others, it is the slice's. A run there that measured nothing, or is red with
+  nothing that tells the two reds apart (`unread`), leaves it the slice's, so that none goes out
+  unlooked at: the suite may have been red before the slice for another reason, a checkout beside
+  the repo that the worktree lacks. A red that passed again and that nobody placed is
   noted. A pass is no measurement: PilotApp slice 038's P7 put a deadlock in
   the database pool, red in 7 of 14 full runs after it and in none of 5 before, that was called a
   flake under load and hidden by a raised timeout until someone counted the reds per phase, about
@@ -801,7 +812,8 @@ review, not a cost. Then:
   - **fix once more**: the resume appends one further red phase, and red after that asks again. The
     phase is on record before another suite's fixer commits. The answer is for the tree the question
     was asked on: with a commit since in a repo that is not shared, the operator's own fix or a phase
-    they added to the plan, a red asks again too;
+    they added to the plan, a red asks again too. Where another session's commit in a shared repo has
+    the full run owed again, the phase is appended first, since that run could pass by chance;
   - **go on**: the answer lands as a `- accept <target> <verb> — <why>` bullet under `## Driver
     rulings`, which the bail's details give, and the row is accepted, that component alone. An answer
     of go on with no bullet written costs one phase, and the question comes back;
@@ -812,7 +824,8 @@ review, not a cost. Then:
   reattached or its verdict taken, and one already ruled on is not run again. A red that round found
   to be a phase's goes on record then too, since the next full run would not know what it measured.
   A round that runs out of time has its leftovers taken back before the run bails `timeout`, and the
-  resume routes the red.
+  resume routes the red. One stopped before it had a session starts from the base as the resume finds
+  it, so that a commit made there by hand is no part of what is taken back.
 - **The slice review** (AIWF-290) — one fresh **code-reviewer** over every merged phase no review
   has read: the whole slice, the first time, after the full test run. It replaced
   a review of each phase before its merge: a phase is the gate, merge and rollback unit, and the
@@ -976,30 +989,36 @@ review, not a cost. Then:
     nobody's, whatever the run without them came to. Slice 084's two runs were so, on one test and
     then on another. It is a flake.
   - **A test in both lists** is the wrap-up's, and it is left out (below), unless the run without the
-    commits shows that very test red as well. A run there that left no list, was cut short, timed
-    out or ran no test measured nothing, so it shows nothing as the base's.
+    commits shows that very test red as well, or the full test run noted it: a flake that run saw is
+    red twice in a row now and then, and green once without the commits. A run there that left no list,
+    was cut short, timed out or ran no test measured nothing, so it shows nothing as the base's.
   - **One of the two left no list**: each is held against the run without the commits as a phase
     gate's red is against the merge base's (§ The per-phase round, *A test command's red on the
-    base*). `no_test_ran` and `other_red` are the wrap-up's, `red` is the base's.
+    base*), and against what the full test run noted, by the tests it named. `no_test_ran` and
+    `other_red` are the wrap-up's, `red` is the base's, and so is `unread`, where no run names a test.
   - A `lint` or a `build` is the base's where it is red there, and a timeout where all three runs
     timed out. Green without the commits, or anything these do not tell apart, is the wrap-up's.
 
   A red that is not the wrap-up's leaves nothing out, which would hold the push on every entry it
   settled: the gate passes over that command and goes on to those behind it. What becomes of it is
   settled with the stage, left out or not:
-  - A flake, and a red of the base's on the very commit the full test run was made on, are entered
-    as a defect with its `card:` proposal, but for a suite that run noted, which has its entry.
-  - A red of the base's **on any other commit** has no entry. A phase that merged since can have made
-    it, a review's fix phase that breaks a build no phase gate runs, and no full run has seen that
-    tree. So the full test run is made again at once, before the docs, on the base as the wrap-up
-    leaves it (`red_since`), and a red there goes the way of any (*A red full test run*, above). A
-    command green there was a flake after all, and is entered as one. A repo that run never covered
-    is such a base, and a red noted on an earlier commit is such a red. The wrap-up is over by then
-    and does not run again.
+  - A red the full test run noted has its entry, and no run is made again for it, whatever moved
+    since. It is that one by its tests, or where nothing tells the two apart (`noted`), as before the
+    push (*Delivery*, below). A red on another test of the same suite is another red: the entry it
+    comes to leaves out the noted tests.
+  - A flake, and a red of the base's with every repo where the full test run was made, are entered as
+    a defect with its `card:` proposal.
+  - A red of the base's **once a repo has moved** since that run has no entry. A phase that merged
+    since can have made it, a review's fix phase that breaks a build no phase gate runs, or one in the
+    repo beside, which the suite reads, and no full run has seen those trees (`moved`). So the full
+    test run is made again at once, before the docs, on the base as the wrap-up leaves it
+    (`red_since`), and a red there goes the way of any (*A red full test run*, above). A command green
+    there was a flake after all, and is entered as one. A repo that run never covered counts as moved.
+    The wrap-up is over by then and does not run again.
 
   **The wrap-up is never a reason to stop a run.** A timeout — whatever the session had
   written by then — a missing or invalid verdict, a `blocked`, changes it left uncommitted, a
-  commit it made outside its branches, a red of its own, or any error the
+  commit it made outside its branches, which keeps a branch of its own, a red of its own, or any error the
   driver itself meets in the stage is a *soft failure*: all of its commits are left out, in
   every code repo, the repos whose gate was green included — the branches stay, unmerged, for
   whoever wants to read them — what it wrote in the store and `verification.json` is taken back
@@ -1027,20 +1046,32 @@ review, not a cost. Then:
   same two files, over a stop above all: the operator adds a phase with its criterion, enters an
   entry, strikes one.
   - In the store the signature tells. What is signed `wrap-up` goes: its entries, notes, marks,
-    strikes, restatements, and the fields it was the last to change. What anyone else signed, or
-    nobody, stays, also on an entry both wrote on.
-  - In `verification.json` nothing is signed. The wrap-up rewords a criterion and never adds or
-    removes one, so one that came or went stays so. One reworded goes back, unless it says
-    something else than when the session ended (`wrap_up.reworded`), which is by hand. Where the
-    driver died with the session, that is not on record, and every one worded otherwise goes back.
-    The log names each criterion put back and the spec repo's commit that holds what it replaced.
+    strikes, restatements, and the fields and the labels it was the last to change, each on its
+    own. What anyone else signed, or nobody, stays, also on an entry both wrote on. The id of an
+    entry that goes is not given out again.
+  - **What has an entry owed stays, where the wrap-up is left out**: on one that is still owed
+    before the push or the test phase as it left it, neither struck nor cleared, the relabel or the
+    amendment that makes it so, and such an entry of its own whole. That is about the slice's
+    commits, which stand, and nobody else reads them for it before the hold does.
+  - In `verification.json` nothing is signed. One reworded goes back, one the wrap-up took out comes
+    back and one it added goes, unless it is otherwise than when the session ended
+    (`wrap_up.reworded`, `added` and `removed`), which is by hand. Where the driver died with the
+    session, that is not on record: every one worded otherwise goes back, every one that is missing
+    comes back, and one that came since stays. The operator's own rewording can be among them, so an
+    event of the report has each criterion's two wordings and the spec repo's commit that holds the
+    file as it stood until then. The log names each in any case.
 
   An account session limit is waited out and the session redispatched, as for every role. A gate's
   `service_oom_killed` (§ Protocol invariants) is the one bail the stage lets past: the memory is
   the operator's. After that bail, an interrupt or a crash, the resume's first work, before any
   phase runs, is the wrap-up's: one whose gates were green is landed, and any other is undone — its
   branches deleted, what it wrote in the store and `verification.json` taken back — for the stage to
-  start over when the run gets to it. The session leaves its `history` row whatever its outcome.
+  start over when the run gets to it. Where either file does not read by then, as after a hand edit
+  with one comma too many, the resume stops first (`protocol_failure`, the file and the parser's
+  word) and leaves it as it is; one that a wrap-up left broken at its own end is put back whole. What
+  was made on a branch or in a tree by another hand is put aside, or its base takes it
+  ([runner-state.md](runner-state.md) § Resume and crash recovery). The
+  session leaves its `history` row whatever its outcome.
 - **Doc phase** — after the wrap-up, so that the docs are written once, from the code as it goes
   out. Auto docs: one `doc-writer` session told to read the
   slice-doc-plan doc (`.aiworkflowrc`'s `doc_phase.plan`) and execute it — the doc surfaces that
@@ -1106,17 +1137,25 @@ review, not a cost. Then:
   a commit made by hand, has the branch rebased onto it first, and a rebase that conflicts bails
   `blocked`. **The doc branch exists in the primary repo only**: a doc edit in another code repo the
   slice touched is committed on the base checked out there, and goes out with that repo's push. So
-  before it lands anything the driver looks at each of those repos the writer found clean and on its
-  base, but for a shared one, whose tree is every session's. Uncommitted work there gets the commit
-  nudge. What is uncommitted after it stops the run (`protocol_failure`), and so does a checkout off
-  its base, whose commits would go out with no push. A writer that ends on a branch of its own in the
-  primary repo stops it the same way, since what it committed there is on no branch the driver lands.
-  The resume looks again, then lands the docs with no second writer.
+  before it lands anything the driver looks at each of those repos that was clean and on its base as
+  the writer's session started, but for a shared one, whose tree is every session's. Uncommitted work
+  there gets the commit nudge. What is uncommitted after it stops the run (`protocol_failure`), and so
+  does a commit the writer left on another branch there, which would go out with no push. In the
+  primary repo the driver lands the doc branch and no other. So a commit on the branch the writer
+  ended on, or on a detached head, that neither the doc branch nor the base has stops the run the same
+  way, and one that ends elsewhere with all of it on either stops nothing. The branch goes on record
+  (`ended_on`; a detached head is given one), and the resume looks at it again: it lands the docs, with
+  no second writer, once the commit is on the doc branch or that branch is gone.
+
+  **Switched off over a stop**, the phase takes nothing up: docs whose writer was over land, and those
+  of a writer the stop cut short are put aside, since none will write them again
+  ([runner-state.md](runner-state.md) § Resume and crash recovery).
 
   **It runs again for what merges after it**: a finding of the test phase that became a phase, or a
   phase the operator added. That run is one of its own, with its number: its files, under
   `<slice>/doc_phase/r<N>/`, hold those phases alone, with the commits of the rounds no run was
-  handed yet, and its dispatch lists what the earlier runs committed, as context. A run is credited
+  handed yet, and its dispatch lists what the earlier runs committed, which it may bring up to date in
+  any of those repos. A run is credited
   as a role is above, with the commits its writer's verdict reports; the primary repo's come off the
   doc branch as it lands. A phase that made no commit, neither in its Target nor in its `Review:`
   ledger, is owed none.
@@ -1126,18 +1165,38 @@ review, not a cost. Then:
   ([close-out.md](close-out.md#the-labels), *What must land first*). One that is neither struck
   nor cleared stops the run (`owed_hold`, exit 4): an action is put as the operator's to do, any
   other as a decision between fixing it first (a criterion's: rewording it), which is recommended,
-  going on and the stop. One the wrap-up noted unsettled is not one to fix first: where an unpushed
+  going on and the stop. One noted unsettled, by the wrap-up or by a phase's own role once that is
+  over, is not one to fix first: where an unpushed
   commit holds it, it is put without the fix and the stop is recommended; where the slice falls
   short of a criterion worded right, going on is, since the test phase then fails it and the finding
   becomes a phase. An action's check is evaluated first, as before the run (§ Protocol invariants):
   the driver strikes an action whose checks hold, and puts one whose check fails with what it
   showed. The hold stands over a wrap-up that
   was left out, over an entry the wrap-up could not settle, and over one entered since; the rule
-  that a wrap-up never stops a run is about the wrap-up. **The wrap-up's clearing note is about the
-  code as it stood**: an amendment of the entry ends it, and so does a later change to a file the
-  entry names, read off each base's tree since the driver first saw the note (`owed_cleared`). The
-  operator's answer, cleared by the session, stands over such a change. The resume reads
-  the report again, so the answer is what was written there. A precondition the wrap-up noted as
+  that a wrap-up never stops a run is about the wrap-up. What a left-out wrap-up had cleared is
+  asked too, with going on recommended, unless its own commits or later ones changed a file the
+  entry names. An ask on commits that this run does not push, in a project that pushes nothing or
+  a repo under `## Push holds`, says so and names no push. One asked again names the phases that
+  merged since the first time where nobody wrote on the entry.
+
+  **A clearing note is about the code as it stood**, whichever agent wrote it: an amendment of the
+  entry ends it, and so does a later change to a file the
+  entry names, read off each base's tree since the driver first saw the note (`owed_cleared`).
+  Three things a changed file does not end: the operator's answer, which the run-slice session
+  writes; a precondition noted as met, since what they set up is in no file of the slice's; and,
+  where the change is a test-fixer's commit alone, any. That commit is mechanical and gated green,
+  and the driver notes on the entry which one it was.
+
+  **What a push took out is not asked about before the next.** Once a push of the slice's is on
+  origin, by Delivery's record or, where the session pushes, by origin's, every entry that was live
+  when the hold let it through is let out (`tools/let_out.py`), whatever changes in a file it
+  names. An amendment since makes it another fact, and a note that an unpushed commit holds it is
+  about the next push: either asks. So does an entry that a phase's role or a test-fixer enters
+  after the push. One the test phase's session enters holds no push: it reaches the operator as
+  written. What is owed before the test phase is asked before each round as ever.
+
+  The resume reads
+  the report again, so the answer is what was written there. A precondition an agent noted as
   met is struck by the driver once the last test round has run on it, so that it does not come to the
   operator as something still to do; one they went on without stays open, and does. A round may use a
   precondition up, so the dispatch of each round after the first lists those that were met, with what
@@ -1207,9 +1266,11 @@ review, not a cost. Then:
   | none within 3 hours | the bail `blocked` |
 
   **A red of the gate** is held against what is known of the suite. One the full test run noted, on
-  the same tests, has its entry and holds nothing up. A `test` over a selection is measured against
-  the suite's last full green (§ The doc gate), and one older than the commits since is entered with a
-  card request, but for a suite that has had its red phase, which is the operator's. In a shared repo
+  the same tests, has its entry and holds nothing up. Nor does one that nothing tells from it, as in a
+  project whose tests are named nowhere, since asking each time would stop its every run. A `test`
+  over a selection is measured against the suite's last full green (§ The doc gate), and one older
+  than the commits since is entered with a card request, but for a suite that has had its red phase,
+  which is the operator's. In a shared repo
   with uncommitted edits the red command runs again on the commit alone, in a worktree: green there, it
   is of another session's edit. On any of the three the gate goes on, on that tree alone. Any other red
   is taken as the slice's: a suite's goes to the test-fixer, one round per suite per round of Delivery

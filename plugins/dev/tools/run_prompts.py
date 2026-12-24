@@ -862,7 +862,8 @@ Write your verdict to {verdict_path} as JSON, with your debrief as its
 project list` component, or a sibling repo's path (`../Repo`). It is
 `{target}` where the fault is in the suite's own component. `commits` is `[]`
 where you committed nothing; the review and the doc phase credit you with
-these commits and no other.
+these commits and no other. That goes for one you leave behind an `issues`
+too: the driver takes it back as yours, and keeps any other as somebody else's.
 """
 
 # SWEEP_FIXER_PROMPT's `{again}`, by what the driver's re-run of the red suite
@@ -1069,7 +1070,8 @@ DOC_AGAIN_BLOCK = """\
 - The slice's docs were written before: this run is for {phases}, merged
   since. The files below carry that work, and the slice's own commits since
   the docs were last written. What an earlier run of this phase wrote stands,
-  but where the new work changed what it says. It committed:
+  but where the new work changed what it says, and you may bring it up to date
+  in every repo it committed in, as in one a diff row names. It committed:
 {rows}
 """
 
@@ -1481,4 +1483,13 @@ already hold stands — carry on from it, and never report `blocked` for
 having been stopped. The working tree is exactly as you left it. Reassess
 where you were (git status, git log, the plan), finish your work, commit
 it, then write your verdict to {verdict_path}.
+"""
+
+# Behind it where the plan holds phases it did not when the session was
+# dispatched: a test agent that is not told finds the same gap and appends it
+# once more.
+REATTACH_GAINED = """
+The plan holds phases it did not hold when you were dispatched: {phases}.
+But for what you appended yourself, they were added while you were stopped.
+The driver runs each of them: append none of it again.
 """

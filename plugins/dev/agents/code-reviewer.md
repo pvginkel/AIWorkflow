@@ -109,7 +109,11 @@ yours.
     text you can show is wrong, and `relabel` one whose labels you can show are wrong; `strike`
     none, since striking what a phase resolved is the wrap-up's job — until your dispatch says
     the wrap-up is over: then you `strike` one a phase you read resolved and its writer left
-    open, naming the commit, unless an unpushed commit still holds what it describes.
+    open, naming the commit, but for what no later commit takes back, a secret or a text that
+    must not go out that an unpushed commit still holds: that you `note --unsettled push`, naming
+    the commit that holds it. Read the strikes of the phases you review with their diff: nobody
+    else does, and one lifts the hold on the push. One whose commit does not do what it says you
+    put back (`unstrike`), saying what shows it.
 11. **Batch independent tool calls into one message.** Every extra turn replays your whole
     context: read the plan section, the diff, and the cited code together, not one file per turn.
 12. **An experiment is bounded and leaves nothing behind.** A mutation run, a probe, a server you

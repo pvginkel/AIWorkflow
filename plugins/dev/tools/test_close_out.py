@@ -1072,6 +1072,23 @@ def test_a_clearing_note_is_refused_where_there_is_nothing_to_clear():
         assert _files(slice_dir) == before
 
 
+def test_the_operators_words_are_noted_whatever_stands_in_them():
+    """The run-slice session writes their answer down as they gave it, and the
+    tool refused it over a line number. Another author's text is held to the
+    rule as ever."""
+    said = "the operator: 'go on, src/app.py:12 is a test address'"
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = _owing_report(tmp)
+        code, out, err = run_cli("note", slice_dir, "B1", "--by", "run-slice",
+                                 "--clears", "push", "--text", said)
+        assert (code, out) == (0, "B1 noted, cleared for the push\n"), err
+        assert entry_of(slice_dir, "B1")["notes"][-1]["text"] == [said]
+        for by in (WU, "code-writer P2 r1"):
+            code, _, err = run_cli("note", slice_dir, "B2", "--by", by, "--clears",
+                                   "push", "--text", said)
+            assert code == 2 and "cites a line by its number" in err, err
+
+
 def test_a_clearing_note_replaced_is_history_and_clears_nothing():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir = _owing_report(tmp)
@@ -1957,6 +1974,74 @@ def test_strike_stores_the_reason_and_commit_and_shows_them_in_the_heading():
         assert code == 2 and "no entry B9" in err
 
 
+def _committed(root, text):
+    """A repository at `root` with one commit: its hash."""
+    root.mkdir(parents=True, exist_ok=True)
+    git = ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t"]
+    (root / "a").write_text(text)
+    for args in (["init", "-q"], ["add", "a"], ["commit", "-qm", text]):
+        subprocess.run([*git, *args], check=True, capture_output=True)
+    return subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True,
+                          text=True).stdout.strip()
+
+
+def test_a_strike_on_a_commit_no_repository_has_is_refused():
+    """It lifts the hold on the push, and named a commit nobody made. One of
+    the slice's repositories, of one beside them or of the spec repo counts;
+    and with no run on record nothing says where to look."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = make_slice(tmp)
+        close_out.init_report(slice_dir)
+        run_cli("append", slice_dir, *DEFECT)                                       # B1
+        work = Path(tmp) / "work"
+        shas = [_committed(where, name) for where, name in (
+            (work / "App", "the slice's"), (work / "Other", "beside it"),
+            (slice_dir, "the spec repo's"))]
+        strike = ("strike", slice_dir, "B1", "--reason", "fixed", "--commit")
+        (slice_dir / "state.json").write_text(json.dumps(
+            {"bases": {str(work / "App"): "main", str(work / "gone"): "main"}}))
+        before = _files(slice_dir)
+        code, out, err = run_cli(*strike, "deadbee")
+        assert code == 2 and not out, out
+        assert "--commit deadbee: no commit of App or of a repository beside them" in err
+        assert _files(slice_dir) == before
+        for commit in (*shas, shas[0][:7], "see P2"):
+            assert run_cli(*strike, commit)[0] == 0, commit
+        (slice_dir / "state.json").unlink()
+        assert run_cli(*strike, "deadbee")[0] == 0
+
+
+def test_an_entry_whose_strike_does_not_hold_is_put_back():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = make_slice(tmp)
+        close_out.init_report(slice_dir)
+        for _ in range(3):
+            run_cli("append", slice_dir, *DEFECT)                                   # B1-B3
+        back = ("unstrike", slice_dir, "B1", "--by", "code-reviewer R2", "--reason",
+                "abc1234 changes  another file.", "--date", "2026-12-24")
+        code, _, err = run_cli(*back)
+        assert code == 2 and "B1 is not struck" in err
+        close_out.strike_entry(slice_dir, "B1", "fixed", by="code-writer P2",
+                               commit="abc1234")
+        assert "B1" not in close_out.live_ids(slice_dir)
+        code, out, err = run_cli(*back)
+        assert (code, out) == (0, "### B1 — controller: the status line is wrong\n"), err
+        b1 = entry_of(slice_dir, "B1")
+        assert b1["strike"] is None and b1["notes"] == [{
+            "by": "code-reviewer R2", "date": "2026-12-24", "history": "strike",
+            "text": ["strike taken off: abc1234 changes another file — was: fixed "
+                     "(abc1234); struck by code-writer P2"]}]
+        assert "B1" in close_out.live_ids(slice_dir)
+        # what the operator ruled, or the report's close, is no role's to undo
+        close_out.strike_entry(slice_dir, "B2", "carded", by=close_out.RULED_BY)
+        close_out.strike_entry(slice_dir, "B3", "fixed", by="code-writer P2")
+        for eid in ("B2", "B3"):
+            if eid == "B3":
+                close_out.close_report(slice_dir)
+            code, _, err = run_cli("unstrike", slice_dir, eid, "--by", "x", "--reason", "y")
+            assert code == 2 and "which stands" in err, (eid, err)
+
+
 # -- relabel ---------------------------------------------------------------------
 
 def test_relabel_merges_the_labels_and_leaves_a_note_saying_what_changed():
@@ -2441,6 +2526,37 @@ def test_a_note_of_anothers_is_neither_the_left_out_wrap_ups_nor_brought_back_tw
             close_out.LANDED]
         words = [line for line in notes[2]["text"] if line.startswith("In its words")]
         assert words == ["In its words: not resolved", "In its words: it is the page"]
+
+
+def test_a_landing_leaves_another_note_where_it_stands():
+    """The left-out wrap-up wrote its own note again, and another's stands
+    where that one was by now: it is not the note that was replaced. Nor is
+    one somebody has written again since themselves."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = make_slice(tmp)
+        close_out.init_report(slice_dir)
+        run_cli("append", slice_dir, *DEFECT)                                       # B1
+        close_out.add_note(slice_dir, "B1", WU, "first words")
+        close_out.add_note(slice_dir, "B1", "the operator", "seen on dev")
+        close_out.replace_note(slice_dir, "B1", WU, "better words", "first")
+        left = store(slice_dir)
+        before = json.loads(json.dumps(left))
+        before["entries"][0]["notes"] = [left["entries"][0]["notes"][1]]
+        (slice_dir / "close-out.json").write_text(json.dumps(before))
+        close_out.restore_wrap_up_writes(slice_dir, before, left, {}, "it landed")
+        assert [n.get("history") or n["text"][0] for n in entry_of(slice_dir, "B1")["notes"]
+                ] == ["seen on dev", "note", "better words", close_out.LANDED]
+
+        run_cli("append", slice_dir, *DEFECT)                                       # B2
+        close_out.add_note(slice_dir, "B2", "consult 1", "resolved by P3")
+        before = store(slice_dir)
+        close_out.replace_note(slice_dir, "B2", WU, "not resolved", "by P3")
+        left = store(slice_dir)
+        (slice_dir / "close-out.json").write_text(json.dumps(before))
+        close_out.replace_note(slice_dir, "B2", "the operator", "by hand", "by P3")
+        theirs = entry_of(slice_dir, "B2")["notes"]
+        close_out.restore_wrap_up_writes(slice_dir, before, left, {}, "it landed")
+        assert entry_of(slice_dir, "B2")["notes"][:2] == theirs
 
 
 def test_amend_runs_appends_checks_on_the_entry_as_it_would_be():
@@ -4836,7 +4952,9 @@ def test_a_left_out_wrap_up_is_noted_on_every_entry_it_changed_given_it_or_not()
                                               "was left out"), (eid, note["text"])
         assert "In its words: nothing of it is new" in notes["B2"][0]["text"]
         assert not notes["B4"][0]["reached"] and not notes["B1"][0]["reached"]
-        # what it cleared is owed again
+        # what it cleared is owed again, and the note says that it had
+        assert notes["B2"][0]["cleared"] == ["push"]
+        assert not any("cleared" in notes[eid][0] for eid in ("B4", "B5", "B6", "A1"))
         assert "B2" in _ids(close_out.owed_before_push(slice_dir))
 
 

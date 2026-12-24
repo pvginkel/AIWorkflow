@@ -14,8 +14,8 @@ the document Pilot reads, and `close-out-record.md`, the record attached to it**
 ([close-out-template.md](close-out-template.md) has the three shapes). An entry is data for its
 whole life, from the plan loop's first append to the continuation's last ruling.
 `${CLAUDE_PLUGIN_ROOT}/tools/close_out.py` is the one pen: it writes every author's entries
-(`append`), notes (`note`) and strikes (`strike`); the corrections of an entry (`amend`), of its
-labels (`relabel`), of its proposal (`propose`) and of a note (`note --replaces`); the section the
+(`append`), notes (`note`) and strikes (`strike`, and `unstrike` for one that does not hold); the
+corrections of an entry (`amend`), of its labels (`relabel`), of its proposal (`propose`) and of a note (`note --replaces`); the section the
 document shows for an entry
 (`restate`); the wrap-up's marks (`propose --card`, `propose --word`, `note --left`); the fold of an entry into a later slice's `slice.md`, or
 its `incoming_rulings.md` once its requirements are put (`fold`, which stages that file and
@@ -37,7 +37,8 @@ corrects any live entry, `relabel` its labels, `propose` its proposal, `note --r
 someone wrote on it, and nothing is taken back — what was written wrong is written again, and the
 entry's notes keep what it replaced. So are a strike, what `rule --did` recorded and a criterion
 `settle` gave `pass` or `fail`: the same verb on the same id replaces the first, on a closed report
-too; one that would change nothing is refused.
+too; one that would change nothing is refused. A strike that should not be there at all is the one
+exception: `unstrike` puts the entry back, and keeps what the strike said as a note.
 
 An `amend` gives a field whole, or with `--replace OLD NEW` one passage of a field, refused unless
 OLD stands exactly once in the entry's fields; the result is checked as `append` checks it. Every
@@ -238,13 +239,15 @@ one that says a criterion is worded wrong, or an action, a precondition the oper
 entry leaves either list struck, or on a note that clears it (`note --clears push`, `note --clears
 test`): the push does not carry what it describes, the criterion's wording stands, the
 precondition holds. A plain note clears nothing, since it may as well say that the push carries
-it. The wrap-up clears an entry, and the run-slice session on the operator's answer. Either note
-stands until it is replaced or the entry is amended, and the wrap-up's until a commit touches a
-file the entry's author names in it, too. A note `--unsettled push` or `--unsettled test` is the
-wrap-up's on an entry that is not one to fix first: an unpushed commit holds what the push must not
-carry, and none after it takes that out, or the slice falls short of a criterion worded right, which
-the test phase fails. It clears nothing, and decides what the operator is recommended. The driver
-holds the delivery on what is left ([run-loop.md](run-loop.md) § After the last phase, *The hold*).
+it. The wrap-up clears an entry, and the run-slice session on the operator's answer. A note
+stands until it is replaced or the entry is amended, and any but the operator's answer until a
+commit touches a file the entry's author names in it, too; what a push took out is not asked about
+before the next. A note `--unsettled push` or `--unsettled test` is the wrap-up's, or once that is
+over a phase's own role's, on an entry that is not one to fix first: an unpushed commit holds what
+the push must not carry, and none after it takes that out, or the slice falls short of a criterion
+worded right, which the test phase fails. It clears nothing, and decides what the operator is
+recommended. The driver holds the delivery on what is left ([run-loop.md](run-loop.md) § After the
+last phase, *The hold*).
 
 **An action's check.** An action whose being done shows in the tree or the pod says so as a fact
 (`--check`, repeated for each): `env <NAME>` set in the pod
@@ -449,7 +452,9 @@ invariants).
   resume that follows it) each become an event, as does each `## Driver rulings` bullet, once, the
   first time it takes effect ([run-loop.md](run-loop.md)), a rollout of the slice's that failed, on
   which the test phase notes what it found, and a scratch clone the driver left for a
-  `github:` Target. Three are defects, each a suite's, with labels the driver fixes and a `card:`
+  `github:` Target. One more event has labels the driver fixes, which bring it to the operator as a
+  risk: work found in a repo that the run could not tell for its own and put aside
+  ([runner-state.md](runner-state.md) § Resume and crash recovery). Three are defects, each a suite's, with labels the driver fixes and a `card:`
   proposal: a red of the full test run the driver noted, older than the slice or placed nowhere, a
   red the wrap-up's gate met that is neither its commits' nor another phase's
   ([run-loop.md](run-loop.md) § After the last phase), and a phase gate's red older than the
@@ -532,7 +537,7 @@ per entry — each can be read and taken back on its own.
 
 **Two dispatches.** The driver dispatches it once the slice review is over, before the docs are
 written and anything is pushed, and lands what it committed; it never fails a run, and what it
-signed in the store is taken back where its landing is left out
+signed in the store is taken back where its landing is left out, but for what has an entry owed
 ([run-loop.md](run-loop.md) § After the last phase). What the doc-writer and the test agent enter
 after it, and an entry it did not reach, comes to the operator in the document, said as what
 it is — an entry nobody looked at. Where its landing was left out over commits it had made, the

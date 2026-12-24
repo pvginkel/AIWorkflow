@@ -24,6 +24,7 @@ TOOLS = Path(__file__).resolve().parent
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
+import close_out  # noqa: E402
 import delivery  # noqa: E402
 import red_run  # noqa: E402
 import test_run_loop as t  # noqa: E402
@@ -936,6 +937,26 @@ def test_the_hold_is_the_first_step_and_a_fixers_round_has_it_read_again():
         assert d.deliver() is False
         assert d.r.did[:4] == ["hold", "gate App", "test-fixer", "hold"]
         assert d.r.did.count("hold") == 2
+
+
+def test_a_fixers_commit_in_the_gate_leaves_what_was_cleared_for_the_push():
+    """The hold is read again behind it, and passes: the entry names the very
+    test it mended (review of W3's fixes, blocking 7)."""
+    with door(ahead=("App",), delivery_gates=[False], script=[fixer(
+            "clean", "before_slice", fixes("tests/test_race.py"))]) as d:
+        eid = close_out.append_entry(
+            d.slice_dir, "defect", "A timing-dependent test went red once",
+            "`tests/test_race.py` waits 50 ms.", by="code-reviewer R1",
+            labels={"area": "sensitive", "repo": "App"})
+        close_out.add_note(d.slice_dir, eid, "wrap-up", "A flake.",
+                           clears="push")
+        d.r.state["wrap_up"] = {"outcome": "landed", "store": "s",
+                                "entries": [eid]}
+        assert d.deliver() is False and d.out(d.app)
+        assert d.r.did[:2] == ["gate App", "test-fixer"]
+        [entry] = close_out._read_store(d.slice_dir)["entries"]
+        assert f"commit `{d.head(d.app)[:12]}` changed" in \
+            entry["notes"][-1]["text"][0]
 
 
 def test_the_hold_is_read_again_after_a_red_builds_fixer():

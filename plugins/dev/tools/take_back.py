@@ -8,9 +8,12 @@ stop the operator adds a phase with its criterion, enters an entry, strikes
 another. So neither file goes back whole to where it stood before the session.
 
 In the store the signature says whose a write is: the wrap-up signs `--by
-wrap-up`, and whatever is signed otherwise, or by nobody, stays.
-verification.json carries no signature, so the driver keeps which criteria the
-session left reworded (`reworded`), and one that says something else since was
+wrap-up`, and whatever is signed otherwise, or by nobody, stays. So does one
+thing it signed itself, where its landing is left out: what has an entry owed
+before the slice goes out. That is about the slice's commits, which stand, and
+the hold reads it (owed.py).
+verification.json carries no signature, so the driver keeps what the session
+left of the criteria (`left`), and one that says something else since was
 changed by hand.
 
 `store` and `criteria` are pure functions of a file before and now;
@@ -21,10 +24,14 @@ import copy
 import json
 import re
 from pathlib import Path
+from typing import NamedTuple
 
 from close_out import (
     _WRAP_UP_BY_RE,
+    CARRIES,
     DROPPED,
+    LABELS,
+    REQUIRED,
     VERIFICATION_NAME,
     ReportError,
     _collapse,
@@ -34,7 +41,12 @@ from close_out import (
     _save,
     _verification_doc,
     _write_atomic,
+    owed_before_push,
+    owed_before_test,
+    spend_ids,
+    store_path,
 )
+from run_prompts import WRAP_UP_LEFT_OUT_HEADLINE
 
 # -- the store -----------------------------------------------------------------
 
@@ -51,6 +63,9 @@ _AMENDED_AS = {"provenance": ("evidence", "author"), "severity": ("grade",),
 # A note someone wrote again keeps its writer; its text opens with who did it.
 _REPLACED_RE = re.compile(r"note replaced by (.+?), \d{4}-\d{2}-\d{2} — was: ")
 
+# The ids of a store that no longer reads.
+_ID_IN_TEXT_RE = re.compile(r'"id":\s*"([A-Z]\d+)"')
+
 
 def _ours(who: str | None) -> bool:
     return bool(_WRAP_UP_BY_RE.match(_collapse(who)))
@@ -62,39 +77,81 @@ def _ours_note(note: dict) -> bool:
     return _ours(note.get("by")) or note.get("history") in ("wrap-up", DROPPED)
 
 
-def _changed_with(note: dict) -> list[str]:
-    """The entry's unsigned fields the note says its writer changed."""
-    if note.get("relabel"):
-        return ["kind", "labels"]
-    if note.get("history") == "proposal":
-        return list(_PROPOSED)
+def _labels_of(note: dict) -> dict:
+    """What the note says became of the labels, `[old, new]` each, the kind
+    among them: a relabel's, or an amend's."""
+    return note.get("relabel") or note.get("labels") or {}
+
+
+def _changed_with(note: dict) -> list[str | tuple[str, str]]:
+    """The entry's unsigned fields the note says its writer changed, a label
+    as `("labels", <its name>)`."""
     named = note.get("history") == "amend" and _AMENDED_RE.match(note["text"][0])
-    return [field for name in named.group(1).split(", ")
-            for field in _AMENDED_AS.get(name, (name,))] if named else []
+    fields = [field for name in named.group(1).split(", ") if name != "labels"
+              for field in _AMENDED_AS.get(name, (name,))] if named else []
+    if note.get("history") == "proposal":
+        fields += _PROPOSED
+    return fields + ["kind" if name == "kind" else ("labels", name)
+                     for name in _labels_of(note)]
 
 
-def _entry(was: dict, now: dict) -> dict:
+def _has_it_owed(note: dict) -> bool:
+    """Whether the note changed one of the facts an entry is owed on before
+    the push or the test phase (`close_out._push_reasons`, `_test_reasons`)."""
+    return bool({"kind", "area", "repo"} & _labels_of(note).keys()
+                or "due" in _changed_with(note))
+
+
+def _labels_back(was: dict, now: dict, last: dict) -> tuple:
+    """(the kind, the labels) an entry goes back to, label by label: what the
+    wrap-up was the last to set as it `was`, and what anyone else has set
+    since as it is. Where the two make no entry of one kind, a label set by
+    hand under a kind the wrap-up gave it, both stay as they are."""
+    ours = {key: mine for key, mine in last.items()
+            if key == "kind" or isinstance(key, tuple)}
+    if not any(ours.values()):
+        return now["kind"], copy.deepcopy(now.get("labels"))
+    if all(ours.values()):
+        return was["kind"], copy.deepcopy(was.get("labels"))
+    kind = was["kind"] if ours.get("kind") else now["kind"]
+    had, have = was.get("labels") or {}, now.get("labels") or {}
+    labels = {name: value for name in LABELS if (value := (
+        had if ours.get(("labels", name)) else have).get(name)) is not None}
+    if set(REQUIRED[kind]) <= labels.keys() <= set(CARRIES[kind]):
+        return kind, labels
+    return now["kind"], copy.deepcopy(now.get("labels"))
+
+
+def _entry(was: dict, now: dict, owed: bool = False) -> dict:
     """An entry the store held already, `now`, less what the wrap-up wrote on
     it: each field it was the last to write as it `was`, and none of its
-    notes."""
+    notes. Given `owed`, the relabel or the amendment that has the entry owed
+    stays, whole."""
     held, notes = was["notes"], now["notes"]
     gained = notes[len(held):]
-    last = {key: _ours((now.get(key) or {}).get("by")) for key in _SIGNED
-            if now.get(key) != was.get(key)}
+    goes = [_ours_note(note) and not (owed and _has_it_owed(note))
+            for note in gained]
+    last: dict = {key: _ours((now.get(key) or {}).get("by")) for key in _SIGNED
+                  if now.get(key) != was.get(key)}
     if now.get("proposal") != was.get("proposal"):
         last.update(dict.fromkeys(_PROPOSED, _ours(now.get("proposal_by"))))
-    for note in gained:
-        last.update(dict.fromkeys(_changed_with(note), _ours_note(note)))
+    for note, mine in zip(gained, goes, strict=True):
+        last.update(dict.fromkeys(_changed_with(note), mine))
+        if note.get("history") == "strike" and not now.get("strike"):
+            last["strike"] = mine       # the note is all a strike taken off leaves
     back = copy.deepcopy(now)
-    for key in (key for key, ours in last.items() if ours):
+    for key in (key for key, ours in last.items()
+                if ours and key != "kind" and isinstance(key, str)):
         back.pop(key, None)
         if key in was:
             back[key] = copy.deepcopy(was[key])
+    back["kind"], back["labels"] = _labels_back(was, now, last)
     back["notes"] = [
         copy.deepcopy(old if (m := _REPLACED_RE.match(new["text"][0]))
                       and _ours(m.group(1)) else new)
         for old, new in zip(held, notes, strict=False)
-    ] + [copy.deepcopy(note) for note in gained if not _ours_note(note)]
+    ] + [copy.deepcopy(note) for note, mine in zip(gained, goes, strict=True)
+         if not mine]
     return back
 
 
@@ -105,32 +162,55 @@ def _others_on(entry: dict) -> bool:
                 or not all(map(_ours_note, entry["notes"])))
 
 
-def store(before: dict, now: dict) -> dict:
+def _of_the_stage(entry: dict) -> bool:
+    """Whether the entry, appended since, goes with the wrap-up: its own, and
+    the run loop's event that it was left out, which is there only where a
+    stop cut that leave-out short of its end."""
+    return bool(_ours(entry.get("by")) or entry.get("left_out")
+                or (entry["kind"] == "event" and entry["headline"].startswith(
+                    WRAP_UP_LEFT_OUT_HEADLINE.partition("{")[0])))
+
+
+def store(before: dict, now: dict, owed: set | frozenset = frozenset()) -> dict:
     """The store `now` less what the wrap-up wrote in it since `before`: every
     entry it had as `_entry` takes it back, one appended since kept unless the
     wrap-up appended it and nobody else wrote on it, one no longer there not
-    brought back. The run loop's ask to land a left-out wrap-up goes too: it
-    is there only where a stop cut that leave-out short."""
+    brought back. An entry in `owed` keeps what has it owed, and one of those
+    that the wrap-up appended stays whole. The ids of the entries that go are
+    spent: a stopped run's report has shown them."""
     stood = {entry["id"]: entry for entry in before["entries"]}
-    entries = []
+    entries, gone = [], []
     for entry in now["entries"]:
-        if entry["id"] in stood:
-            entries.append(_entry(stood[entry["id"]], entry))
-        elif not (_ours(entry.get("by")) or entry.get("left_out")) or _others_on(entry):
+        eid = entry["id"]
+        if eid in stood:
+            entries.append(_entry(stood[eid], entry, eid in owed))
+        elif eid in owed or not _of_the_stage(entry) or _others_on(entry):
             entries.append(copy.deepcopy(entry))
-    return {**now, "entries": entries}
+        else:
+            gone.append(eid)
+    return spend_ids({**now, "entries": entries}, gone)
 
 
-def take_store(slice_dir: Path | str, before: dict) -> list[str]:
+def take_store(slice_dir: Path | str, before: dict,
+               left_out: bool = False) -> list[str]:
     """The slice's store less what the wrap-up wrote in it since `before`
     (`store`), written. Returns the entries on which something others wrote
-    since stays. A store that no longer reads tells nothing apart, and is
+    since stays. `left_out`, the wrap-up is over and none of it lands: an
+    entry still owed before the push or the test phase as it left it, neither
+    struck nor cleared, stays owed, since no other session reads the slice's
+    commits for that. A store that no longer reads tells nothing apart, and is
     `before` again."""
     with _locked(slice_dir):
         try:
-            back = store(before, _load(slice_dir))
+            now = _load(slice_dir)
+            back = store(before, now, {
+                entry["id"] for entry, _ in (*owed_before_push(slice_dir),
+                                             *owed_before_test(slice_dir))
+            } if left_out else frozenset())
         except ReportError:
-            back = before
+            back = spend_ids(dict(before), _ID_IN_TEXT_RE.findall(
+                store_path(slice_dir).read_text(errors="replace")
+                if store_path(slice_dir).exists() else ""))
         _save(slice_dir, back)
     stood = {entry["id"]: entry for entry in before["entries"]}
     return [entry["id"] for entry in back["entries"]
@@ -152,38 +232,94 @@ def reworded(before: dict | None, now: dict | None) -> dict[str, dict]:
             if vid in was and item != was[vid]}
 
 
-def criteria(before: dict, now: dict,
-             left: dict[str, dict] | None = None) -> tuple[dict, list[str]]:
-    """verification.json `now` with each criterion the wrap-up reworded as
-    `before` has it, and the ids of those. It rewords and never adds or takes
-    one out, so a criterion that only one of the two holds is by hand, and
-    stays so. `left` is what the session left reworded (`reworded`): one that
-    says something else since was changed by hand after it, and stays. Without
-    it, where the driver died with the session, nothing tells the two apart,
-    and every one worded otherwise goes back."""
-    was = _items(before)
-    changed = reworded(before, now)
-    ids = [vid for vid, item in changed.items()
-           if left is None or left.get(vid) == item]
-    items = [was[item["id"]] if isinstance(item, dict) and item.get("id") in ids
-             else item for item in now["items"]]
-    return {**now, "items": items}, ids
+def left(before: dict | None, now: dict) -> dict:
+    """What the wrap-up's session made of the criteria, read as it ends: those
+    it `reworded`, those it `added`, each as it left it, and the ids of those
+    it `removed`."""
+    was, have = _items(before), _items(now)
+    return {"reworded": reworded(before, now),
+            "added": {vid: item for vid, item in have.items() if vid not in was},
+            "removed": [vid for vid in was if vid not in have]}
+
+
+class Taken(NamedTuple):
+    """What became of the criteria as the wrap-up's were taken back: those
+    `reworded`, by id, each as it stood until then and as it stands again;
+    those that had been taken out and are `returned`; those it had added,
+    which are `gone`; and the ids of those that came since and that nothing
+    says whose are, which stay (`unknown`)."""
+    reworded: dict[str, tuple[dict, dict]]
+    returned: dict[str, dict]
+    gone: dict[str, dict]
+    unknown: list[str]
+
+
+def criteria(before: dict, now: dict, session: dict | None = None
+             ) -> tuple[dict, Taken]:
+    """verification.json `now` less what the wrap-up made of the criteria
+    since `before`, and what became of each. `session` is what its session
+    left (`left`): a criterion that says something else since was changed by
+    hand after it, and stays; so does one taken out or put back by hand.
+
+    Without it, where the driver died with the session, nothing tells the two
+    apart. Then every criterion worded otherwise goes back and every one that
+    is missing comes back, since a slice ruled on fewer or other words than
+    the plan's is the worse of the two errors; and one that came since stays."""
+    was, have = _items(before), _items(now)
+    if session is None:
+        mine, out = reworded(before, now), [v for v in was if v not in have]
+        gone, unknown = {}, [vid for vid in have if vid not in was]
+    else:
+        mine = {vid: item for vid, item in reworded(before, now).items()
+                if session["reworded"].get(vid) == item}
+        out = [vid for vid in session["removed"] if vid in was and vid not in have]
+        gone = {vid: item for vid, item in have.items()
+                if vid not in was and session["added"].get(vid) == item}
+        unknown = []
+    ids = [item.get("id") if isinstance(item, dict) else None
+           for item in now["items"]]
+    items = [was[vid] if vid in mine else item
+             for vid, item in zip(ids, now["items"], strict=True) if vid not in gone]
+    order = list(was)
+    for vid in out:         # behind the nearest one before it that is there
+        there = [item.get("id") if isinstance(item, dict) else None for item in items]
+        at = next((there.index(other) + 1
+                   for other in reversed(order[:order.index(vid)]) if other in there), 0)
+        items.insert(at, was[vid])
+    return {**now, "items": items}, Taken(
+        {vid: (item, was[vid]) for vid, item in mine.items()},
+        {vid: was[vid] for vid in out}, gone, unknown)
 
 
 def take_criteria(slice_dir: Path | str, before: dict,
-                  left: dict[str, dict] | None = None) -> list[str]:
-    """The slice's verification.json with what the wrap-up reworded since
-    `before` taken back (`criteria`), written the way the file is. Returns the
-    ids put back. A file that no longer reads is `before` again, every
-    criterion of it put back."""
+                  session: dict | None = None) -> Taken:
+    """The slice's verification.json with what the wrap-up made of the
+    criteria since `before` taken back (`criteria`), written the way the file
+    is. Returns what became of each. A file that no longer reads is `before`
+    again, every criterion of it `returned`."""
     with _locked(slice_dir):
         try:
             path, raw, now = _verification_doc(slice_dir)
         except ReportError:
             _write_atomic(Path(slice_dir) / VERIFICATION_NAME,
                           json.dumps(before, indent=2, ensure_ascii=False) + "\n")
-            return list(_items(before))
-        back, ids = criteria(before, now, left)
-        if ids:
+            return Taken({}, _items(before), {}, [])
+        back, taken = criteria(before, now, session)
+        if back != now:
             _write_atomic(path, _dump_like(raw, back))
-    return ids
+    return taken
+
+
+# -- a file nobody can tell apart ----------------------------------------------
+
+def unreadable(slice_dir: Path | str) -> str | None:
+    """Why the store or verification.json, where it is there, cannot be read:
+    the file and the parser's word. None where both can."""
+    for path, read in ((store_path(slice_dir), _load),
+                       (Path(slice_dir) / VERIFICATION_NAME, _verification_doc)):
+        if path.exists():
+            try:
+                read(slice_dir)
+            except ReportError as e:
+                return str(e)
+    return None

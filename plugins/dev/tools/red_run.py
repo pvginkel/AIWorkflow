@@ -98,7 +98,8 @@ def placed_by_driver(row: dict) -> str | None:
     slice's, `before_slice` where each is older. By the whole suite there
     (`RunLoop._place_red_whole`): `before_slice` where that is the same red,
     `in_slice` where it is green or red on other tests. None where no such
-    run was made or it does not say."""
+    run was made or it does not say, as one red with nothing that tells the
+    two reds apart (`unread`)."""
     rerun = row.get("rerun") or {}
     placed = ({t.get("placed") for t in rerun.get("tests") or ()}
               if rerun.get("base") else set())
@@ -219,6 +220,8 @@ def full_test_run(loop) -> bool:
     take it (`[devlock] take_origin`), so that what is run is what goes out."""
     loop.state["run_phase"] = "sweep"
     loop._save_state()
+    if loop._full_run_owed() and answer(loop):
+        return True
     while True:
         if loop._full_run_owed() and loop._takes_origin():
             loop._take_test_origin()
@@ -235,6 +238,27 @@ def full_test_run(loop) -> bool:
             return False
         if route(loop, sweep, reds):
             return True
+
+
+def answer(loop) -> bool:
+    """The operator's answer to a question on the run on record, acted on
+    before that run is made again for another session's commit in a shared
+    repo: one that happens to pass now would drop the phase they asked for
+    (`delivery._answered` is the same for the gate's). True where one was
+    appended. What else was red then is met again in the run after it. A
+    commit in any other repo may be their own fix, which the run made again
+    looks at first."""
+    sweep = loop.state.get("gate_sweep") or {}
+    asked = loop.state.get("red_question") or {}
+    if not sweep or asked.get("sweep") != sweep["run"]:
+        return False
+    rows = [row for row in loop._sweep_reds(sweep)
+            if list(key(row)) in asked["rows"]]
+    moved = loop._moved_since_sweep(loop._sweep_heads(loop._sweep_targets()))
+    if not rows or not all(loop._is_shared(Path(repo)) for repo in moved):
+        return False
+    plan(loop, sweep["run"], rows)
+    return append(loop)
 
 
 def finish_open_round(loop) -> None:

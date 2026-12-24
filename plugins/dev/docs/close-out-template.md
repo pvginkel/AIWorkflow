@@ -43,7 +43,9 @@ an entry's words are `/dev:writing`'s; this doc is the shape.
 ```
 
 - **Entries stand in order of arrival**, and an id is never reused: the next number under a
-  kind's letter counts every entry that carries the letter, struck ones included.
+  kind's letter counts every entry that carries the letter, struck ones included, and `spent`,
+  there only where a wrap-up's own entries were taken out of the store again: the highest number of
+  each letter that went.
 - **Text is kept as lines** — `body`, and the `text` of a note — so that a diff of the store
   reads like a diff of text.
 - **`labels`** holds the labels of the entry's kind, by the names and values of
@@ -71,13 +73,16 @@ an entry's words are `/dev:writing`'s; this doc is the shape.
   `text` holding what was replaced: `amend`, one per `amend`, by who amended it, opening
   `amended (<the fields>): <why>`; `note`, a note someone replaced, in its own place under its
   first writer and date, the note that replaced it standing last; and `proposal`, `restated`,
-  `wrap-up`, `strike` and the rest, each what a later write took the place of. So an entry was
-  amended after a given note where a note with `"history": "amend"` stands after it. A relabel's
-  note has `relabel`, each label it changed as `[old, new]`; one with neither key is what somebody
+  `wrap-up`, `strike` and the rest, each what a later write took the place of, or took off. So an
+  entry was amended after a given note where a note with `"history": "amend"` stands after it. A
+  relabel's
+  note has `relabel`, each label it changed as `[old, new]`, and an amend's that changed some has
+  `labels`, the same; one with neither `history` nor `relabel` is what somebody
   wrote. Such a note has `clears`, `push` or `test`, where it clears the entry for that
   ([close-out.md](close-out.md#the-labels), *What is owed before the push*), or `unsettled`,
   with the same values, where it says that the entry is not one to fix first, which the run loop's
-  note on an entry of a left-out wrap-up carries on: of the two, the
+  note on an entry of a left-out wrap-up carries on (that one's `cleared` lists what the wrap-up had
+  cleared it for, and clears nothing): of the two, the
   last one counts, while no `amend` note stands after it, and a replaced one loses the key. It is
   shown opening `clears it for the push:` or `leaves it unsettled for the push:`.
 - **`created_at`** is when the entry was appended, the process's wall clock, offset-aware; no
@@ -259,7 +264,8 @@ Every verb but `labels` takes the slice directory or the report's path as its fi
 | `list` | an author | ids, headlines and Consequence lines by kind, struck entries marked |
 | `show` | the wrap-up, the continuation | one or more entries in full — a restatement, then the author's body, notes, fields, labels, marks, ruling; without an id, every live entry; `--card`, the card each named entry files: the section's heading, then its body |
 | `note` | anyone | adds a dated paragraph to one entry; `--replaces`, a passage of the one note it takes the place of, whose text stays as a history note — refused where no note somebody wrote holds the passage, or several do; `--left` is the wrap-up's mark that it looked and changed nothing; `--clears push` or `--clears test` says that the entry holds that up no longer, for the reason the note gives, `--unsettled push` or `--unsettled test` that it does and is not one to fix first — either refused on a struck entry, on one not owed before it, and beside `--replaces` or `--left`, the second on an action too |
-| `strike` | whoever resolved the entry | strikes it, with the reason and the commit |
+| `strike` | whoever resolved the entry | strikes it, with the reason and the commit, which is refused where neither a repository of the slice's nor one beside them has it |
+| `unstrike` | a reviewer, whoever finds a strike that does not hold | puts the entry back, the strike kept as a history note with who took it off and what shows that it does not hold; refused on one the operator's ruling closed and on a closed report |
 | `amend` | anyone, until the render | corrects a live entry: each field given replaces the entry's, or `--replace OLD NEW` one passage that stands exactly once in its headline, body, consequence, proposal, provenance, options and check, checked as `append` checks it; leaves a history note of who amended it (`--amended-by`), why (`--note`) and what stood there, the option lines and the author (`--by`) among it; the id and the kind stay |
 | `relabel` | the wrap-up, a role offered it | gives an entry its labels or corrects them, with a note of what it found; `--for none` clears a `for`; `--dry-run` prints the note and the route, and writes nothing |
 | `restate` | the wrap-up | gives an entry the section the document shows for it — the heading, the body, and the consequence and the provenance where given — in place of the author's text, which stays; the one before is kept as a note |
