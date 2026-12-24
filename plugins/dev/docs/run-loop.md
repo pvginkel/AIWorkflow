@@ -1165,6 +1165,13 @@ close-out report that comes to the operator, since nobody else would see an answ
 theirs. A range that origin or a fix changed is checked again, so the driver pushes no commit
 unread. What a session rebases or commits after the checks they have not read.
 
+**A push that is the operator's to make is read by none of them** (`tools/by_hand.py`): that of a
+repo the plan holds, and that of a commit the run cannot push. Its action in the close-out report
+ends in a paragraph that says so, *Before you push*, with the checks as lines to paste, or that the
+project names none for that repo. The plan loop writes it into a hold's action by the table as it is
+then. Each time the driver reports the hold it brings the paragraph to what it would run itself, in
+the text the operator reads: the wrap-up's where that restated the entry.
+
 **A slice can add a check to its own pushes and take none off** (`tools/check_table.py`), since any
 session can edit the file. Beside the checks the table names now run those it named before the
 slice.
@@ -1481,7 +1488,8 @@ leave the machine" then deadlocked against that same ruling.
 
 **A repo the plan holds** (`## Push holds`) is pushed by nobody. It is left out of the push check,
 named in Acceptance's dispatch, whose procedure doc says *push*, and has an outstanding action in
-the report where it holds commits origin lacks. Before the driver knew of a hold the run had two
+the report where it holds commits origin lacks, with the checks that have not read them (§ Delivery,
+*The checks before a push*). Before the driver knew of a hold the run had two
 exits, violate the ruling or bail: one slice held `../HelmCharts`, whose push deploys dev and prd
 together, the session honoured it, the driver bailed `unpushed`, and the run session pushed 38
 seconds later, crash-looping prd.

@@ -80,7 +80,7 @@ run's record.
   prints it.
 - `holds_reported`, `rulings_reported`, `scratch_clones_reported`: the repos under `## Push holds`, the
   `## Driver rulings` and the `github:` clones that the driver has entered in the close-out report, each
-  once a run.
+  once a run. What a hold's action says of the project's checks is brought up to date after that too.
 
 ### The steps for Pilot
 

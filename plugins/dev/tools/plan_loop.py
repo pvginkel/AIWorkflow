@@ -131,6 +131,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 # --show-toplevel` in the process cwd — not from `__file__`, which locates the
 # plugin these tools ship in, never the repo being planned.
 import asks  # noqa: E402
+import by_hand  # noqa: E402
 import debrief  # noqa: E402
 import github_target  # noqa: E402
 import pilot_progress  # noqa: E402
@@ -2009,21 +2010,27 @@ class PlanLoop:
 
     def _held_repo_name(self, target: str) -> str:
         """The held repo's directory name as the run loop's push check names
-        it (`root.name` of `_resolve_target(target).git_root`): a sibling
-        path's own, resolved against the code repo; a GitHub target's clone's
-        (the path alone — nothing is cloned here); a component's, the code
-        repo's. The seeded headline is then the one that check would write,
-        so it finds this entry instead of adding its own."""
+        it: that of `_held_root`. The seeded headline is then the one that
+        check would write, so it finds this entry instead of adding its own."""
+        root = self._held_root(target)
+        return target if root is None else root.name
+
+    def _held_root(self, target: str) -> Path | None:
+        """Where the held repo is, as the run loop has it
+        (`_resolve_target(target).git_root`): a sibling path, resolved against
+        the code repo; a GitHub target's clone (the path alone — nothing is
+        cloned here), None for one that does not read; a component's, the code
+        repo."""
         if github_target.is_github(target):
             try:
-                return github_target.clone_path(target).name
+                return github_target.clone_path(target)
             except ValueError:
-                return target
+                return None
         if target.startswith("/"):
-            return Path(target).name
+            return Path(target)
         if target.startswith("../"):
-            return (self.repo_root / target).resolve().name
-        return self.repo_root.name
+            return (self.repo_root / target).resolve()
+        return self.repo_root
 
     def _criteria(self) -> list[dict]:
         """verification.json's items, as far as they read — the seed is a
@@ -2064,11 +2071,11 @@ class PlanLoop:
             *(self._act_action(group) for after, group in groups.items()
               if after not in held)]
 
-    @staticmethod
-    def _push_action(name: str, holds: list[tuple[str, str]],
+    def _push_action(self, name: str, holds: list[tuple[str, str]],
                      owed: list[dict]) -> dict:
         """The action of a held repo: the push is the act, and its headline
-        the one the run loop's push check looks for."""
+        the one the run loop's push check looks for. Its last paragraph is on
+        the project's checks, which that one brings up to date (by_hand.py)."""
         def row(item: dict) -> str:
             desc = " ".join(_owed_text(item, "description").split())
             short = textwrap.shorten(desc, SEED_CRITERION_WIDTH,
@@ -2094,6 +2101,10 @@ class PlanLoop:
             proposal = _owed_proposal(
                 owed, "Push it when the hold lifts, then say so: the session "
                       f"settles {ids} after the push.", proposal)
+        root = self._held_root(holds[0][0])
+        if root is not None and (
+                said := by_hand.at_planning(self.repo_root, root)):
+            body.append(said)
         return {"headline": f"Push {name} by hand when its hold lifts",
                 "body": "\n\n".join(body), "consequence": consequence + ".",
                 "provenance": f"{provenance}, {SEEDED}", "proposal": proposal,

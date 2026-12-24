@@ -337,6 +337,9 @@ of the output. A check reads the range to be pushed, a scan for credentials say,
 compare after the push. It:
 
 - **bears being run again**, as it is whenever the range changed and once it held a push;
+- **bears being run by hand**, where a push is the operator's to make ([run-loop.md](run-loop.md)
+  § Delivery): over `origin/<base>..<base>`, in a temporary `DEV_DELIVERY_DIR` that has no `asks/` above
+  it;
 - **says where a hit is and never what it is**: a document and an agent's dispatch have its output;
 - **clears a hit that is nothing by the operator's answer**, since the driver passes over no check that
   failed. The stop's document offers `Accept it`, and stands answered in the slice folder's `asks/`, three
