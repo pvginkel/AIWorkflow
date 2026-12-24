@@ -542,7 +542,6 @@ def deliver(loop, fx: dict) -> None:
         _tell_beside(loop, fx)
         _tell_found(loop, fx)
         _close_events(loop, fx)
-    put_aside.report(loop)
 
 
 def _over_already(loop, fx: dict) -> bool:

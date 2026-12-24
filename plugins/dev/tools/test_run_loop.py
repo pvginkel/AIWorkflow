@@ -20012,11 +20012,12 @@ def test_a_wrap_up_that_leaves_changes_uncommitted_is_left_out():
                 wrap_up_fixes(repo, sib, then=dirt)(loop)
             return WRAP_DONE, effect
         r, slice_dir, repo, sib = left_out_run(
-            tmp, step, "it left uncommitted changes in Sibling (discarded on "
+            tmp, step, "it left uncommitted changes in Sibling, or somebody "
+                       "made them there meanwhile (put aside, on "
                        f"{WRAP})", "done")
-        # discarded where it left them, tracked and untracked
+        # taken off where it left them
         assert [c for root, c in r.fake_git.calls
-                if str(root) == str(sib) and c[0] == "clean"]
+                if str(root) == str(sib) and c[:2] == ("reset", "--hard")]
         assert r.fake_git.dirty_roots[str(sib)] == ""
 
 
@@ -21882,8 +21883,12 @@ def test_a_doc_writer_with_nothing_to_finish_leaves_nothing_to_a_phase():
                 "P1: the app", "init"]
             ds = load_state(slice_dir)["doc_phase"]
             assert (ds["run"], ds["phases"]) == (1, ["1", "2", "3"])
-            assert ("what the interrupted round left uncommitted in repo is "
-                    "discarded") in (slice_dir / "log.txt").read_text()
+            rows, [event] = put_asides(slice_dir)       # and asks nobody
+            assert all(row["cut"] for row in rows)
+            assert any("half" in "".join(
+                path.read_text() for path in (slice_dir / "set-aside").rglob("*")
+                if path.is_file()) for _ in rows)
+            assert close_out.route(event)[0] == "record"
 
 
 def put_asides(slice_dir):
@@ -21963,9 +21968,9 @@ def test_what_was_done_by_hand_over_a_halt_before_the_docs_is_kept():
 
 
 def test_what_was_committed_by_hand_over_a_stop_in_the_docs_is_kept():
-    """On top of the interrupted writer's page, which goes: the branch the
-    commit keeps is named in the log and in the report, for the operator, and
-    it is no loss of the run's own."""
+    """On top of the interrupted writer's page, which no verdict lists: the
+    branch the two keep is named in the log and in the report, for the operator,
+    and it is no loss of the run's own."""
     with tempfile.TemporaryDirectory() as tmp, plain_git():
         slice_dir, repo, sib, _ = tail_world(tmp)
         stopped_in_the_docs(slice_dir, repo, sib, None, target="../Sibling")
@@ -21980,10 +21985,11 @@ def test_what_was_committed_by_hand_over_a_stop_in_the_docs_is_kept():
         assert real_log(repo) == ["P1: the app", "init"]
         assert real_log(repo, "aside/074-docs")[0] == "by hand"
         [row], [event] = put_asides(slice_dir)
-        assert row["commits"] == [{"sha": sha, "subject": "by hand"}]
+        assert [c["subject"] for c in row["commits"]] == [
+            "docs: the app", "by hand"]
+        assert close_out.route(event)[0] == "operator:risk"
         said = "\n".join(event["body"])
         assert "`aside/074-docs`" in said and f"`{sha[:12]}` by hand" in said
-        assert "docs: the app" not in said, "the writer's own is not"
         assert "aside/074-docs" in (slice_dir / "log.txt").read_text()
 
 
@@ -22008,7 +22014,10 @@ def test_work_on_the_base_over_a_stop_in_the_docs_stays_off_the_doc_branch():
         assert run_to_exit(r) == 0 and not r.script
         assert real_log(repo) == ["docs: all of it", "by hand", "P1: the app",
                                   "init"]
-        [row], _ = put_asides(slice_dir)
+        rows, _ = put_asides(slice_dir)
+        [page] = [row for row in rows if "branch" in row]
+        assert page["cut"] and page["branch"] == "aside/074-docs"
+        [row] = [row for row in rows if "patch" in row]
         assert "an experiment" in Path(row["patch"]).read_text()
 
 
@@ -22044,7 +22053,8 @@ def test_a_phase_stopped_behind_the_docs_keeps_its_tree():
         assert run_to_exit(r) == 0 and not r.script
         assert r.spawned[0][4] == "sess-crashed"
         assert found == ["half = 'done'\n"]
-        assert put_asides(slice_dir) == ([], [])
+        [page], _ = put_asides(slice_dir)       # its commit, and no edit
+        assert page["cut"] and page["branch"] == "aside/074-docs"
 
 
 def test_a_doc_writers_half_page_in_a_sibling_is_set_aside():
@@ -22069,14 +22079,16 @@ def test_a_doc_writers_half_page_in_a_sibling_is_set_aside():
         assert run_to_exit(r) == 0 and not r.script
         assert found == [""]
         assert real_log(sib) == ["P3: the gap", "P2: the chart", "init"]
-        [row], [event] = put_asides(slice_dir)
+        [page, row], [event] = put_asides(slice_dir)
+        assert (page["repo"], page["cut"]) == (str(repo), True)
         assert (row["repo"], row["step"]) == (str(sib), "docs")
         assert "half a page" in Path(row["patch"]).read_text()
 
 
 def test_what_was_done_by_hand_over_a_stop_in_the_wrap_up_is_kept():
-    """In each repo it had branched. Its own commit and its own half edit go,
-    as the stage starts over, and nobody is asked about those."""
+    """In each repo it had branched. Its own commit and its own half edit are
+    kept too, as the stage starts over, and nobody is asked about a repo that
+    holds those alone."""
     with tempfile.TemporaryDirectory() as tmp, plain_git():
         slice_dir, repo, sib, _ = tail_world(tmp)
 
@@ -22097,12 +22109,15 @@ def test_what_was_done_by_hand_over_a_stop_in_the_wrap_up_is_kept():
         assert real_log(sib) == ["B1: the chart", "P2: the chart", "init"]
         assert real_log(repo, "aside/074-wrap-up")[0] == "by hand"
         rows, [event] = put_asides(slice_dir)
-        assert {row["repo"] for row in rows} == {str(repo)}
-        assert [row.get("commits") for row in rows if "commits" in row] == [
-            [{"sha": sha, "subject": "by hand"}]]
+        assert close_out.route(event)[0] == "operator:risk"
+        theirs = [row for row in rows if not row.get("cut")]
+        assert {row["repo"] for row in theirs} == {str(repo)}
+        [made] = [row["commits"] for row in theirs if "commits" in row]
+        assert [c["subject"] for c in made] == ["B1: the page", "by hand"]
+        assert made[-1]["sha"] == sha
         assert ["an experiment" in Path(row["patch"]).read_text()
-                for row in rows if "patch" in row] == [True]
-        assert not sh(sib, "branch", "--list", "aside/*")
+                for row in theirs if "patch" in row] == [True]
+        assert {row["repo"] for row in rows if row.get("cut")} == {str(sib)}
 
     # none of its session's on the branch: the base takes the commit
     with tempfile.TemporaryDirectory() as tmp, plain_git():
@@ -22214,7 +22229,8 @@ def test_a_test_fixers_round_takes_nobody_elses_commit_back():
             assert [c["subject"] for c in row["commits"]] == [
                 *([] if lists else ["a try"]), "by hand"]
             assert real_log(sib, "aside/074-test-fixer")[0] == "by hand"
-            assert "`aside/074-test-fixer`" in "\n".join(event["body"])
+            # for whatever reports the round to say
+            assert event is None and "`aside/074-test-fixer`" in rec["summary"]
 
 
 def test_a_test_fixers_round_starts_from_what_was_done_by_hand_over_a_stop():
@@ -22442,7 +22458,9 @@ def test_what_was_written_over_a_wrap_ups_stop_stays_when_it_starts_over():
 
             def finds(loop, slice_dir=slice_dir, theirs=theirs):
                 assert wording(slice_dir) == theirs
-                assert close_out.live_ids(slice_dir) == {"B1", "B3", "B5"}
+                assert close_out.live_ids(slice_dir) == {"B1", "B3", "B5", "E1"}
+                assert "had left in repo and Sibling as it was cut short" in \
+                    entry_of_store(slice_dir, "E1")["headline"]
                 assert entry_of_store(slice_dir, "B2")["strike"]["reason"] \
                     == "not worth it"
                 b3 = entry_of_store(slice_dir, "B3")

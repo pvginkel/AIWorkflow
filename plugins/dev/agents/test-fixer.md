@@ -77,7 +77,9 @@ failures the suite already found.
    the named command green once. On a red the driver sends you, it runs the rest after you: the
    failing tests alone, or a red lint or check over what it flagged, are enough. A hand-back that is
    not `clean` leaves no commit of yours and no edit: revert your work before you hand back. The
-   driver takes back what you leave, and a `clean` with nothing committed goes on as `issues`.
+   driver takes back what you leave. A commit that your verdict lists goes, and any other, like every
+   edit, is kept for the operator as what may be somebody else's. A `clean` with nothing committed
+   goes on as `issues`.
 9. **Batch independent tool calls into one message.** Read the failure output and the files it
    implicates together; read command output directly from the call that produced it.
 

@@ -511,8 +511,10 @@ review, not a cost. Then:
   against its commits. A `clean` that committed nothing is `issues` — a re-run to green is no fix —
   and so is a `clean` that left the tree dirty after the commit nudge, one that left the phase's
   branch (which is checked back out), and a session with no valid verdict. Whatever is not `clean`
-  leaves no commit and no edit: what it committed is reset away (`taken_back` on its row) and what
-  it left uncommitted is discarded, ignored files kept. A `clean` is gated again, and spends no
+  leaves no commit and no edit: the branch goes back to where the round found it (`taken_back` on
+  its row), and what its verdict does not list as its own is put aside for the operator
+  ([runner-state.md](runner-state.md) § What the driver takes out of a repo). A `clean` is gated
+  again, and spends no
   executor round; an `issues` is the round's executor fix round, which reads the measurement and the
   fixer's summary; a `blocked` bails `blocked` with its summary, but on a red its gate passes
   (below). The fixer belongs to the gate: it is no step of Pilot's of its own, and only the executor
@@ -728,8 +730,8 @@ answers, its verdict says where the red belongs (`placed`) and which Target the 
 - `clean`, its fix committed: the full run is made again. No phase, no generation. The fix counts
   while it is in the tree: taken out by hand over a stop, the red has none.
 - Not settled, and the slice's own: what it committed is taken back, and a red phase follows. Any
-  other commit made on the base meanwhile is put aside before the base goes back
-  ([runner-state.md](runner-state.md) § Resume and crash recovery).
+  other commit made on the base meanwhile, and any edit, is put aside before the base goes back
+  ([runner-state.md](runner-state.md) § What the driver takes out of a repo).
 - Not settled, and older than the slice or placed nowhere: the red is **noted**. The report gets a
   defect entry with a card request, one per suite, the row reads `noted (close-out <id>)` on that
   commit, the push is not held, and no phase is appended. A later commit in that repo is a tree
@@ -963,12 +965,14 @@ it left uncommitted, a commit outside its branches, a red of its own, a repo wit
 as it would start, or an error of the driver's in the stage is a *soft failure*:
 
 - All of its commits are left out, in every code repo, green ones included. The branches stay,
-  unmerged. What it left uncommitted is discarded.
+  unmerged. What is uncommitted in a tree is put aside, since somebody may have made it there
+  beside the session, and so is a commit on a base
+  ([runner-state.md](runner-state.md) § What the driver takes out of a repo).
 - What it wrote in the store and in `verification.json` is taken back (below). What else it
   committed in the spec repo, a fold or prose, stays, since that tree has no branch of the
   wrap-up's.
-- An event of the report names the branches, and what is still owed before the push or Acceptance,
-  since the run stops on that (§ Delivery, *The hold*). Where commits stand on the branches it asks
+- An event of the report names the branches, where each thing that was put aside is, and what is
+  still owed before the push or Acceptance, since the run stops on that (§ Delivery, *The hold*). Where commits stand on the branches it asks
   to land them, which is a `fix now` of the fixes pass's.
 - Each entry it was given, or changed, gets the run loop's note on what became of it.
 
@@ -1560,8 +1564,8 @@ What the pass does, in order:
   entry's picks back, and the entry is carded.
 - **One `dev:wrap-up` session makes every other fix** ([wrap-up.md](../agents/wrap-up.md) § The
   fixes pass). When it has ended, the trees are settled as after the first wrap-up. A session that
-  timed out or left a tree dirty is a soft failure: no fix in a code repo lands, the branches stay,
-  and each entry is carded with the reason.
+  timed out, or a tree that is dirty as it ends, is a soft failure: no fix in a code repo lands, the
+  branches stay, and each entry is carded with the reason and with where what was uncommitted is.
 - **Its delivery**, below, and then **the record**.
 
 **The fixes stand on their branch, and no base has them before origin does.** A stop can stand for
