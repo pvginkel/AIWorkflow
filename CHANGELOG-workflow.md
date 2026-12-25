@@ -4,6 +4,126 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-25 — The run after its coding, redesigned: one green suite, one push the driver follows to its end, one session that rules the criteria (v0.11.0, AIWF-346)
+
+After its last coding phase a run took 160 minutes at the median over PilotApp's 78 slices, ran the
+test suites whole about five times and pushed twice, the second time with nothing reading the build.
+Now everything that writes comes first, on a suite that was green before the review read it, and the
+driver delivers alone. The order: Refactoring, Full test run, Slice review, Wrap-up, Doc phase,
+Delivery, Acceptance, close-out. The rule under all of it: what a command and its exit code decide is
+the driver's, and a session is dispatched only for a judgment. The account of the run is
+`run-loop.md`, what a project writes is `project-contract.md`, and the specification with its rulings,
+its reviews and the 17 runs of its rehearsal is `docs/research/tail-redesign-plan-2026-12-23.md`.
+
+**A run that an older plugin took past its coding phases is refused** (`protocol_failure`,
+`run_tail.py`), with nothing of it touched. The stop says how it is finished, and that is never by
+installing the older plugin again. One still in its coding goes on, with the new steps after it.
+
+**What a project changes:**
+
+- **`[delivery]` in `.aiworkflowrc`** names the commands that check a push, make it and follow its
+  build. Without a `follow` the acceptance session pushes and waits as the test phase did. The table
+  needs `[devlock] take_origin = true`, which needs no lease and no test phase any more.
+- **A component whose `cwd` lies outside its repo is no `Target:` any more** (AIWF-337). Take it out
+  of the manifest, give the other repo a manifest with its commands, and target `../<Repo>`.
+  Preflight warns, the dry run says what to write, and `/dev:onboard` puts none there. Until it has
+  moved, its suites and its greens stand with the repo that holds its files (`held_elsewhere.py`).
+- **A plan can give the order of the pushes, or a delivery by hand** (`## Push order`), which the dry
+  run validates.
+
+**The full test run** is the gate sweep, and the completion consult behind it is gone.
+
+- **The driver routes a red itself** (`red_run.py`). A red suite goes to the test-fixer, whose verdict
+  says where it belongs. The slice's own red, a red lint and a red build become a phase, one a command
+  at most, which spends no generation. What is older than the slice is noted with a card request, and
+  the run goes on. A command red again after its phase is the operator's question (`red_question`).
+- **The slice review starts on a full run with no red, and that run stands.** No later commit has the
+  suites run whole again, only origin's commits taken in since, in the repos they came into. The
+  reviewer also holds the done-records, and what each phase depends on, against the diff.
+- **A test-fixer that is `blocked` on a red which passes on the same tree stops no run** (AIWF-335).
+- **What a phase commits outside its Target is the slice's in every way** (AIWF-342): tested, gated,
+  pushed, and handed to the review and the doc phase.
+
+**The wrap-up and the docs come before the push.**
+
+- **The wrap-up has the consult's jobs**: it reconciles the close-out report, fixes mechanical residue,
+  and settles what is owed before the push, each entry fixed, cleared (`close_out.py note --clears`)
+  or left to the operator (`--unsettled`). Its commits are gated on branches of their own, tests in a
+  sibling repo too. A red there is held against a run on the base without them, and leaves the wrap-up
+  out where it is theirs.
+- **What is still owed when the slice would go out stops the run** (`owed_hold`, `owed.py`), but for
+  an action whose check holds. That is an entry due before the push or in a sensitive area, and no
+  longer every `severe` one.
+- **The doc phase** writes from the wrap-up's commits too and is merged locally, with no gate, push or
+  lease of its own. It runs again for every phase that merges later.
+
+**Delivery** (`delivery.py`) gates every repo of the run over what was written since the full test run,
+runs the project's checks over the range to be pushed, takes origin in, takes the dev lease, and pushes
+one repo at a time, following each build and rollout to its end with no agent waiting.
+
+- **A check that fails holds the push** (`delivery_hold`). `Accept it` answers a hit that is none, and
+  the check itself reads the answer. A commit that must not go out is taken out of the history
+  (`history_rewrite.py`), and the driver's record follows the rewrite.
+- **A slice cannot take a check off its own pushes** (`check_table.py`). The checks are those of
+  origin's last commit beside today's, and what a slice leaves unpushed keeps its own. `others` are the
+  checks of a repo with no entry, and a push that no check reads is said to be one.
+- **A red build is routed as a red full run is**, and one nobody settles is the operator's question
+  (`delivery_red`). A build is made again by an empty commit that the driver pushes, never by hand.
+- **After a failed rollout only what answers it goes out**, until acceptance has looked at it. One that
+  is still broken as the run ends is an action of the operator's in the close-out.
+- **Every commit that reaches origin is followed to the end of its build**, whoever pushed it, but for
+  what an acceptance session pushes itself.
+- **Asked before anything goes out**: commits that another run left on a base (`another_run`), and, in a
+  run started with `--ask-push`, each repo whose push deploys and that nobody was asked about
+  (`push_ask`). `/dev:run-slice` passes it with auto pilot off.
+- **Never put back**: a commit or a branch that somebody took off origin. An action to push by hand
+  has the checks that have not read those commits, as lines to paste (`by_hand.py`).
+
+**Acceptance** is the test phase without its push and its wait, and every project has it.
+
+- **A project with no test phase has its criteria ruled too**, from the code and the suites, in the
+  consult's place. Nothing of a slice ends without a verdict.
+- **It is told what was delivered and by whom**, a failed rollout first. A criterion that needs a repo
+  still held back is `owed` to its push.
+- **The dev lease is let go while a phase that acceptance found is written**, reviewed and documented.
+  Such a phase goes through the review, the docs and a delivery of its own, and `run_phase` says
+  `acceptance` where it said `test`.
+
+**The fixes pass delivers as a run does** (`fixes_delivery.py`): one gate, the same checks, one push a
+repo, followed to its end. What cannot go out is left out and carded, with the branch that keeps it. It
+stops with exit 4 and a document on a check, an owed entry, a red build and a failed rollout, and the
+same command takes it up. The fixes stand on `phase/<slice>-fixes` until they are out.
+
+**Stops, resumes and what is not the run's.**
+
+- **Nothing is thrown away.** What a driver takes out of a repo that no verdict lists gets a branch
+  `aside/<slice>-<step>` or a copy in the slice folder's `set-aside/`, and the report says where
+  (`put_aside.py`). A wrap-up that is left out has only its own writes taken back (`take_back.py`).
+- **What came in over a stop is told in one place** (`over_a_stop.py`), before anything runs: an edit is
+  put aside, a commit stays, a detached one gets a branch, and a base that was rewritten is a stop.
+- **A commit is known by its author, second and subject** (`slice_commits.py`), so a rebase makes none
+  of the slice's a stranger's.
+- **A question nobody was asked is put by the next start that can**, and a round that a stop interrupted
+  is finished before a phase added over the stop runs.
+- **A project's command ends with every process it started** (`project_command.py`), one that a killed
+  driver left behind included. The contract's `trap` exits 143 and no longer 1, by which a `follow` that
+  somebody killed read as a red build.
+- **A stage pushes no code repo's commits to a topic branch.** What is not out when a turn ends is kept
+  as a git bundle in the folder Pilot's brief names, and the slice's next start takes it back in
+  (`pilot.md` § Commits that are not out).
+
+**Beside it.** The steps have the operator's names in Pilot's list, the log, the stops and the report,
+and Delivery and Acceptance are new kinds whose estimates start empty. The labeller is 1.2.0: it reads
+the new order, and an older run's labels stay as they are. The prompts are a module of their own
+(`run_prompts.py`), `Bailout` and `Halted` another (`loop_errors.py`). The report's tool has `unstrike`,
+and refuses a strike on a commit no repository has. A secret that a writer meets comes out of its own
+commit, or stops the run where a base has it. The wrap-up, the test-fixers, the fixes pass and
+Acceptance are told of the project's change-discipline doc, since no review reads what they commit.
+
+**Cards**: AIWF-322, AIWF-329, AIWF-335, AIWF-337, AIWF-342, AIWF-347.
+
+**Not yet read:** the first real slice through it.
+
 ## 2026-12-23 — A phase that merges origin is gated and reviewed on the slice's own work (v0.10.187, AIWF-358)
 
 PilotApp slice 091's last phase merged 60 commits of origin's. Its gate selected 5,491 backend and

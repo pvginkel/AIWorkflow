@@ -24,7 +24,7 @@ the frozen July 2026 investigation that started the rebuild.
 | Two projects in production | 08-31 → 09-01 | v0.9.10 → v0.9.13 | Facts the driver held reach every dispatch; the manifest is re-read; preflight pulls | — |
 | The unpushed tail | 09-01 → | 0.9.14 → 0.9.20 | Done-records in two parts; a written refinement doc replaces the planning dialog | **Not in this checkout** — see below |
 | Pilot runs the stages | 10-30 → 10-31 | 0.10.0 → 0.10.14 | Planning and the run are Pilot work items; every ask a document answered in the app; the close-out the run's continuation | The first slices through Pilot |
-| The tail, redesigned | 12-23 → | the release after 0.10.187 | Everything that writes comes before anything goes out; the driver delivers, one push followed to its end; a short session rules the criteria | — |
+| The tail, redesigned | 12-23 → | 0.11.0 | Everything that writes comes before anything goes out; the driver delivers, one push followed to its end; a short session rules the criteria | — |
 
 ## The template (2026-04-11 → 2026-07-09)
 
