@@ -5597,7 +5597,19 @@ parallel to other work? I think that would gain more."
 
   **The sweeps** are up to date with the new stops: `t6/w6b-review/stops/` has five scenarios more (`LAST_REVIEW` in its
   `harness.py`: another run's commits let out by a person, and by Pilot first; a repo nobody was asked about; a person who
-  edits in both repos while the review or the acceptance session works), and a rule for each. SWEEPS_SAID
+  edits in both repos while the review or the acceptance session works), and a rule for each.
+  - *The run*: 1,532 stops, kills and halts over those five scenarios, one at every step, and 3,630 over the 87 others, one at each
+    ninth. No rule broke that held before: the two that did are known (`repair_3`, under W7's review). With a person's edit or
+    branch over the stop, 710 more: what broke is on AIWF-383 (a new file on a phase's branch, killed in the gate) and AIWF-369
+    (an event entered twice), or is told to a fresh writer as a dead one's work, as L15 has it.
+  - *The fixes pass*: 3,378 stops over 25 scenarios and acts. What differs from the unstopped pass is the event on what a cut-short
+    session had left, which is new with L14, and what the tip before the fixes shows as well.
+  - *A run that 0.10.187 began*, stopped at each step of the released driver and taken up by this one (`t7/w7/handover/`): 458
+    stops. The one new line is the event on what a writer's session that was cut short had not committed.
+  - *At random*: 240 runs of `delivery/player.py`, 224 of them clean. The other 16 are the cases of AIWF-380: a held repo with a red
+    build or a commit nobody is told of, an entry on a rollout that stays open, a push that nobody followed, and looks without end.
+    None sent anything out unread, and none put back on origin what was taken off it, a rule that the player has since. 15 of
+    these seeds were played on the tip before the fixes as well, and each broke there too, three of them by L7 alone.
 
   **For E1 and E2: what a stopped slice does to the next one in the same environment.**
   - **One that this plugin ran and that stands stopped or halted, with commits on a base**, has the next one stop before its first
