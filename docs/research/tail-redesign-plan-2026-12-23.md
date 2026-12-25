@@ -5585,6 +5585,17 @@ parallel to other work? I think that would gain more."
     not on origin, an agreed repo's fix among it, as at its other stops.
   - **An edit while the full test run or Delivery's gate runs on the base is as it was**: a test-fixer's session there can still
     commit it. It is the same case one step on, was not asked for here, and is on AIWF-383.
+  - **A kill in the instant between git's merge and the driver's next write is as it was**: what somebody takes off the base then
+    is merged once more, since the record says that it is still to be. It is on AIWF-383.
+
+  **Their sweeps.** `t6/w6b-review/stops/` has the act (`rewrite`) and two scenarios of a gate that somebody edits in, and
+  `t6/w6-review/passstops/` four of the new question, each with a rule for it.
+  - *The run*: 12,764 stops over 21 scenarios, at every step. What broke is that instant, at each landing and nowhere else; the
+    new file after a kill that L15 leaves; a second event on what a suite had left, where the kill fell between the copy and its
+    record; and five that the code before these fixes shows as well, by the same stops played there. One of those five is new
+    to the record: a writer interrupted with work that already turns the gate green stops each resume (AIWF-383).
+  - *The fixes pass*: 5,279 stops over 24 scenarios, and no rule broke.
+  - The replays of L6 and of L13 to L18 all say `NO LONGER` still.
 
   **What became of the cards**, each played once more on the tip:
   - *Delivery's rounds*, with W8's 8 and 10: AIWF-380. "The gate tests what is checked out" is closed by L13.
