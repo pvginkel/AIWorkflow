@@ -377,6 +377,8 @@ git -C <repo> bundle create <folder>/<NNN_slug>.<repo's name>.bundle <base> --br
 - `Refusing to create empty bundle` says that everything is out. The slice's file for that repo is deleted
   then, in whichever task's folder it lies. The same holds where the one branch left is a landed
   wrap-up's whose commits went out under other hashes: `git cherry origin/<base> <branch>` prints no `+`.
+- What a stopped session left uncommitted in the repo, new files among it, goes into a patch beside the file
+  and is deleted with it.
 - The slice's folder is committed by name and pushed with it, `state.json`, `log.txt` and `phases/` among
   it, since a resume goes by them.
 - The turn's last line names each file and says how its commits come back in: the slice's next start takes
@@ -388,10 +390,10 @@ resume does not see that merged commits are missing: it goes on, and delivers wi
 looks, whatever its brief says, and by the slice's name, since another task has another folder:
 
 ```bash
-ls /home/ubuntu/.pilot-xfer/*/*/<NNN_slug>.*.bundle
+ls /home/ubuntu/.pilot-xfer/*/*/<NNN_slug>.*
 ```
 
-For each file, a `github:` clone that is gone cloned to its path first:
+For each bundle, a `github:` clone that is gone cloned to its path first:
 
 ```bash
 cd <repo> && git merge-base --is-ancestor <base> origin/<base> && git switch --detach &&
@@ -402,8 +404,10 @@ Every branch then stands as the turn left it, under the same hashes. An origin t
 driver's to take in, so nothing is merged or rebased here. Where `git merge-base` refuses, the base has
 commits of its own and nothing was touched. With the file's among them, this is the environment that the
 turn left, and the start goes on. With others alone, taking the file in would drop them: no loop is
-launched, and the turn ends on a `question` that names both. The file stays until a turn ends with its
-commits out.
+launched, and the turn ends on a `question` that names both.
+
+A patch goes back, uncommitted, onto the branch it was made on, since the driver tells the session it goes on
+with that its tree is as it left it. Each file stays until a turn ends with its commits out.
 
 ## Cards
 
