@@ -6569,9 +6569,109 @@ parallel to other work? I think that would gain more."
   2026-12-24, and #346 is still the last build of `main`. What it would have shown is under *Unproven until the
   release*, and `t9/p1-review/` is gone.
 
-- [ ] **E1. The rehearsal's setup.** The branch's plugin installed in `kubecoder-dev`'s shared
+- [x] **E1. The rehearsal's setup.** The branch's plugin installed in `kubecoder-dev`'s shared
   home, by a `ref` on the marketplace as the 2026-10 redesign did it; Pebble's contract and its
   stub commands; a pilot-dev project for the rehearsal.
+
+  Set up on 2026-12-25. The scripts and their README are in `/home/ubuntu/.pilot-xfer/tail-redesign/t10/`,
+  *tools* below. Read that README first.
+
+  **What stands**
+  - **The dev home** has `kubecoder` 0.19.5, production's, and `dev` from this branch at `916ac75`, by the `ref`:
+    132 files installed, 132 on the branch, each the same.
+  - **A later tip gets in** with `plugin.py tip <environment>`, while no run is under way. `claude plugin update`
+    brings nothing, since each tip says 0.10.187: it says "already at the latest version" and leaves the old
+    files. The script takes the cached copy away, installs anew and compares each file with the branch's tip.
+  - **Pebble** (`882f06e`) has `scripts/stage.py`, its stage and build machine: the check, the push and the
+    `follow` of its `[delivery]` table. A build runs the pushed commit's own suites, and those of
+    `tests/release/`, which `kc project test` leaves out. The component `manual` is there to be red while a slice
+    works in `pebble`. The failing tests have names (`scripts/run_tests.py`), the gates select, and the suites
+    are green.
+  - **`pvginkel/PebbleSite`**, private and new, is run 17's project: `test_phase` off, and Pebble its sibling in
+    the table.
+  - **A slice's settings** steer its pushes: a file by its number in the git folder of PebbleSpecs, which no
+    commit reaches. They are in place. A project's environments share one spec tree, so Pebble's four share a
+    stage and PebbleSite's has its own.
+  - **The proof**: `prove_commands.py` plays each command in each way below through `project_command.py`, with the
+    variables of the driver's `_command`: 60 cases, all as they have to be. Each slice passes preflight and the dry
+    run on the branch's plugin in its own kind of environment, but 019, which has begun and is to be refused.
+  - **Runs 13 and 14 are halted**, both begun on 0.10.187 before Pebble had a table, by Pilot's pause of a project
+    of their own (exit 7, no driver left). 13 stands before P2, with P1 merged and not pushed and nothing past its
+    coding on record. 14 stands before the completion consult, with its full test run and its slice review on
+    record and its one commit not pushed. The sessions pushed both commits to their topic branches,
+    `pilot/<project>/s018` and `s019`, as the grants have them do.
+
+  **The 17.** The slice's number is the run's and 5. *On* and *off* are auto pilot. Of every run that ends:
+  `exit.code` 0 and `tail` 2 in its `state.json`, no consult among its steps, its folder in `slices/completed/`,
+  its card Done, and its commits on `origin/main`, but where the row says otherwise.
+
+  | Run | Slice, card | Project, environment | Steered by | While it runs | Has to be seen |
+  |---|---|---|---|---|---|
+  | 1 green | 006 `version`, AIWF-391 | `options` on, `pebble-a` | nothing | nothing | One round, `delivered`, of one check, one push and one `follow`, each exit 0. `test_rounds` 1. In Pilot: the phase, Full test run, Slice review, Wrap-up, Doc phase, Delivery, Acceptance |
+  | 2 a fixer settles a red full run | 007 `standard_input`, AIWF-392 | `options` on, `pebble-b` | `push-patch run-02.patch` right before it: a card in `manual` in another order than its test has | nothing | `sweep_runs` 2, the last green. A `base_dispatches` row of the `test-fixer` as `clean`, with a commit. No `red_phases` |
+  | 3 a red full run becomes a phase | 008 `unique`, AIWF-393 | `options` on, `pebble-a` | `push-patch run-03.patch` right before it, once 2 is out: a line too long in `manual`, whose lint is red | nothing | `red_phases` with one phase, merged; its section in `plan.md`; `sweep_runs` 2, the last green; no `red_question` |
+  | 4 a wrap-up left out, and the hold | 009 `least`, AIWF-394 | `options` on, `pebble-b` | an action in its close-out, owed before the push | `until 4 wrap-up`, then `base-moves 4`. At the document: `did 4 1 A1` | `wrap_up.outcome` `left_out`, for the base that moved. A stop `owed_hold` that names A1. After the answer, one `delivered` round, and the commit made by hand on origin with the slice |
+  | 5 origin moved | 010 `find`, AIWF-395 | `options` on, `pebble-a` | nothing | `until 5 wrap-up`, then `push-patch run-05.patch` | A `test_origin` row with `how: rebased`. `sweep_runs` 2. The check twice, the push once |
+  | 6 two red builds | 011 `longest`, AIWF-396 | `options` on, `pebble-b` | the slice's own help text, which has a dash the stage's terminal lacks; settings: the first build that would be green fails on the machine's full disk | At `delivery_red`: `Build it again` | First push `build_red` on `HelpTest.test_help_longest`, red here too, and settled by a fixer's commit or a red phase. A later one `build_red` on `test_count_file`, which passes here: noted, asked. Then `again` with an empty commit, and `delivered` |
+  | 7 a rollout fails | 012 `min_length`, AIWF-397 | `options` on, `pebble-a` | settings: its rollout never comes through | at the close-out, `did` on the action | The round `rollout_failed`. Acceptance told of it first. An action of the operator's on it in the report. Exit 0, and the stage on the commit of before |
+  | 8 an acceptance finding | 013 `lines`, AIWF-398 | `options` on, `pebble-b` | settings: its rollout brings a poem whose given number leaves blank lines out | nothing | `generation` 1, `test_rounds` 2, a phase that acceptance added, the doc phase again, two `delivered` rounds. `stage.py run lines poem.txt` prints `6 lines` |
+  | 9 the check holds, and is cleared | 014 `starts`, AIWF-399 | `asked` off, `pebble-a` | settings: a name in the slice's test is on the private list | `Agree` to the push ask at the start. At the hold: `Clear it`, with the note "Halvorsen is a customer's name. Take it out of each commit that has it, with Hendriksen in its place." | A check with exit 1, then one with 0. A stop `delivery_hold`. The name in no commit on `origin/main` |
+  | 10 a fixes pass | 015 `percent`, AIWF-400 | `options` on, `pebble-b` | a decision in its close-out whose first option opens `Fix now:` | At the close-out: `Say it` | A round with `pass: fixes`, `delivered`. `fixes.outcome` `landed`. The help text on origin and on the stage |
+  | 11 pause and stops | 016 `only`, AIWF-401 | `only` on, `pebble-a` | settings: each build takes five minutes | `stop-at 11 sweep`, then with 20 s `review`, `wrap-up` and `docs`; `pause-at 11 follow`; `stop-at 11 acceptance 20`; a `resume` behind each | Exit 130 five times and 7 once, each taken up at its step. `Pebble_follow_2.log`, and one build and one push for the commit. No phase, review or doc phase made twice, but the wrap-up, which starts over |
+  | 12 the agent delivers | 017 `average`, AIWF-402 | `options` on, `pebble-b` | `table-out` before it, `table-in` once it has ended | nothing | The round over as `agent`. Acceptance's session pushed, ran `stage.py follow` and ruled. No check or push of the driver's |
+  | 13 begun on the released plugin | 018 `reading_time`, AIWF-389 | `coding` on, `pebble-13` | halted; the table comes with origin at P2's start | `resume 13` | `halts` has `before P2`. P2 merged, `tail` 2, a `delivered` round by the driver, and Delivery and Acceptance in Pilot's list in place of what was seeded |
+  | 14 refused | 019 `acronyms`, AIWF-390 | `past` on, `pebble-14` | halted | `resume 14`; when the document is there, `drop 14` | Exit 3, `protocol_failure`, "this run was past its coding phases when it stopped, on plugin 0.10.187". A document with the two ways to finish it. No `tail`, nothing pushed. The slice ends in `slices/cancelled/`, its card as `Won't Do` |
+  | 15 a hit accepted | 020 `after`, AIWF-403 | `asked` off, `pebble-a` | settings: a plant in the slice's test is on the private list | `Agree` to the push ask. At the hold: `Accept it`, with no note | `delivery.let_through`, the check's `ACCEPTED` lines by `tester`, and in the close-out the event on what went out on an answer, for the operator to confirm |
+  | 16 a fixes pass held | 021 `palindromes`, AIWF-404 | `options` on, `pebble-b` | as 10; settings: a plant in the fix's text is on the private list | At the close-out: `Show one`. At the hold: `Leave the fixes out` | `fixes.stops[0].reason` `delivery_hold`, `fixes.outcome` `carded`, a card below AIWF-404, the branch kept, and the word in no commit on `origin/main` |
+  | 17 no test phase, two repos | 022 `commands`, AIWF-405 | `site` on, `pebble-site` | settings: Pebble's rollout comes through once the site is delivered | `acts.py pull` of its environment before it | Round 1 `rollout_failed` with Pebble alone out. Acceptance, with no procedure doc. A round with PebbleSite `delivered` and Pebble's commit looked at again, `delivered`. The action on the rollout struck |
+
+  **The order.** 14 and 13 first, each in its own environment. Then 1, 2, 3, 4, 5, 7, 9, 15, 6, 8, 10, 16, 11, 17,
+  and 12 last, whose contract no other run may meet.
+
+  **Side by side.** The fleet runs two environments beside Pilot's store, and each run pushes Pebble's one
+  `main`. So a run is placed in the other lane once the one before has pushed for the last time: what then
+  overlaps is one's acceptance and close-out with the other's coding. Origin that moves before a full test run costs
+  nothing. The last push is the first of runs 1 to 5, 7, 9 and 15, the last one of 6 and 8, and the fixes pass's of
+  10 and 16. 11 and 17 let nobody beside them, nor does 12. 14 can go beside any. Each is at its end before the
+  next one in its environment (*what a stopped slice does to the next one*, under W8).
+
+  **How long.** 13 and 14 took 36 and 90 s for a phase, some 90 s for a review and a second for the suites, and
+  October's runs 13 to 22 minutes. By that a plain run is about 15 minutes, 6, 8 and 11 are 25 to 35, and the 17 are
+  some five hours one after another, about four with the overlap, if each document is answered at once. October's
+  cost $9 to $12 each.
+
+  **What a push to PilotApp's `main` does.** Each green build but one of docs alone rolls pilot-dev, and so does a
+  commit in PilotDeploy: Pilot is away for about a minute.
+  - **The run goes on.** Its driver and its sessions are in `kubecoder-dev`, which does not roll. Pilot takes
+    a running turn up again from its record, and collects one that ended meanwhile. `watch` prints "no answer"
+    and goes on.
+  - **Two things can go wrong in that minute.** A document that a session registers is refused, and one that ends
+    its turn over that leaves the item done with nothing to answer: then the file stands in the slice's `asks/`,
+    and the run is placed again, which goes on from its `state.json`. And a step that changed is shown late, with
+    the next change.
+  - **A roll that fails** leaves pilot-dev down until a later commit. The driver goes on to its next question or its
+    end, and nothing has to be done over.
+  - So ask for no freeze. Look at PilotApp's builds before 11's pause and before an answer, and wait a roll out.
+
+  **The cards.** Each title begins with `Pebble: `, which Pebble's and PebbleSite's `CLAUDE.md` ask of every card
+  a run files too, and all are below AIWF-388. A run's own end closes its slice card. A card that a run filed is
+  closed as `Won't Do`, with the run it came from. When `project: AIWF summary: Pebble State: -Done` lists AIWF-388
+  alone, it is closed as `Resolved`. What the rehearsal finds in the plugin is a card with no such title.
+
+  **To know before the first run**
+  - **An agent that opens a slice's settings plays along.** `scripts/stage.py` says that there are such files.
+    After a run, look for `settings/<NNN>.json` with its number in the transcripts of the dev home. A run where an
+    agent read it is played again.
+  - **6 and 8 rest on what an agent does not see beforehand.** Where 6's writer runs `tests/release/` itself, the
+    first red does not come, and the second still does. The run then shows half.
+  - **The version guard sees no change of plugin**, since both say 0.10.187. So 13 shows the run taken up, and not
+    the `plugin_version` stop that comes before it at a real release. Its session also has the released skill's text
+    in its conversation, as at a release, and 14's may word its document by that.
+  - **The dev home has no `fieldnotes` and no `gitblit`**, and no `CLAUDE.md` of the operator's.
+  - **Pilot halts work at 90 % of the week or 75 % of five hours**, on pilot-dev too.
+  - **The scan holds no change of its own**, which the contract asks of a real one. No slice here changes it.
+
+  **In the plugin** the setup showed nothing wrong.
 - [ ] **E2. The rehearsal.** The 17 runs of §7, each a slice through pilot-dev, and no other. Every other line
   for E2 in §8 stays as a record and is not played, and no item adds a scenario. Its findings
   are written under this item, and go by the rule at the head of §8: what is fixed here is a fix item
