@@ -6785,11 +6785,26 @@ parallel to other work? I think that would gain more."
       repo's commit goes to a topic branch. Before a turn that ends with no document open, what `origin/<base>` lacks of the base
       and of the slice's own branches is kept as a git bundle, `<NNN_slug>.<repo>.bundle` in `/home/ubuntu/.pilot-xfer/<project>/<task>/`, which no
       check is asked about, and which so holds a commit that a check held and somebody else's too. The slice's folder is pushed with
-      it, and the turn's last line names the file. The slice's next start finds it by the slice's name, whatever its task, and a turn
-      that ends with everything out deletes it.
+      it, uncommitted edits lie in a patch beside it, and the turn's last line names the file. The slice's next start finds it by the
+      slice's name, whatever its task, and a turn that ends with everything out deletes it. The spec repo's push is as it was.
     - *Why the start has to look.* A resume in a fresh clone does not see that merged commits are missing. It goes on, ends with
       exit 0 and calls the slice delivered without them. The one trace is a line in the log, `P1's commits … are not to be found after
-      the rewrite: its range is off the record`. Played over real git with the driver's scripted loop; nothing in the driver was changed.
+      the rewrite: its range is off the record`. Played over real git with the driver's scripted loop, `t11/f1/fresh_clone.py`. Nothing
+      in the driver was changed: that it checks neither this nor what another run left on such a base is AIWF-419.
+    - *Shown on 2026-12-25*, by run 11 played again twice on pilot-dev, on slices of its own, 026 (AIWF-418) and 027 (AIWF-420). Pilot's brief
+      had its sentence on the topic branch as it stands. Read from `git ls-remote` on Pebble and from the files themselves: **in three stops no
+      ref was added or moved on Pebble's origin**, and each time P1 was in the bundle.
+      - *026* was stopped 20 s into the slice review (exit 130, the project paused) and, after the nudge, in the doc phase. A new work item
+        then took it up in the other environment, whose Pebble did not have P1. Its session found the file, took P1 back under the same hash
+        `4e39918`, and went on at the docs. Exit 0, one round `delivered` at `2cda3ee`, both criteria `pass`, its card Done.
+      - *What it changed.* The first text kept every local branch, and with them slice 014's old `phase/014-wrap-up`, for which the
+        file was then not deleted. So only the base and the slice's own branches are kept now. The doc writer's uncommitted edits went along
+        as a patch by the sessions' own judgement, and the page says so now.
+      - *027*, on the text as it is now: stopped in the doc phase, P1 `9ee28cf` kept, taken up in the other environment, exit 0, `delivered` at
+        `6184d02`, both criteria `pass`, its card Done, and the file deleted in the last turn. Its writer had left nothing uncommitted, so
+        the patch was seen in 026 alone.
+      - *Not played:* a halt by the pause itself (exit 7), a commit that a check held or the driver put aside, and two repos. The page has one
+        rule for all of them, and run 16's session had kept a held commit the same way on its own.
   - **F2. A fix that landed with a left-out wrap-up is carded as not landed.** Run 4: the close-out's `Agree` on the event
     and on T1, which that wrap-up had fixed. The pass picked the commit, and then entered T1 as "the wrap-up left it
     with no fix and no card request", `fixes.outcome` `partial`. In each pass that lands a left-out wrap-up beside an entry
@@ -6813,8 +6828,9 @@ parallel to other work? I think that would gain more."
 
   **What stands after it.** The four environments of Pebble's and the site's are stopped. The dev home stays on this
   branch's plugin until G. Pebble has its `[delivery]` table back (`0494430`). The scripts, with those this item added
-  (`lanes.py`, `evidence.py`, `doc.py`, `peeked.py`, `stops.py`), are in `t10/tools/`. The cards of the runs are closed. The folders
-  of the sweeps stand, since F1 is still to be fixed here.
+  (`lanes.py`, `evidence.py`, `doc.py`, `peeked.py`, `stops.py`), are in `t10/tools/`. The cards of the runs are closed. With F1 fixed,
+  the reviews' folders in `t5/` to `t8/` are cleared but for what an open card names and what that stands on: 502 of `t6/w6b-review/`'s
+  files, and `t5/w5-review/merge/` among them.
 - [ ] **G. The deploy gate. The operator's word starts it.** With no run past its last coding
   phase anywhere in the fleet: `origin/main` merged into this branch once more, the suites green,
   and the branch merged into `main`; the version
@@ -7044,7 +7060,7 @@ Each item appends a line here for what it changed, in the changelog's own voice.
 - **F1 of the rehearsal.** A stage no longer pushes a code repo's commits to a topic branch. What is not out when a turn ends
   with no document open is kept as a git bundle in the folder that Pilot's brief names for files between sessions, and the slice's next
   `/dev:run-slice` takes it back in before it launches the loop (`pilot.md` § Commits that are not out). A stopped run's folder is
-  committed and pushed with it.
+  committed and pushed with it, and what a session left uncommitted lies in a patch beside it.
 
 ## 9. Rulings
 
