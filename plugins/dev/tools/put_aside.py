@@ -43,11 +43,15 @@ from loop_errors import Bailout
 STEPS = {
     "stop": "as the run was taken up after a stop",
     "found": "as the run came to work there",
+    "gate": "while a phase's gate ran, whose tests may have left it there",
     "docs": "as the doc phase started over after a stop",
     "wrap-up": "as the wrap-up was left out or started over",
     "test-fixer": "as the test-fixer's round was started over or taken back",
     "fixes": "as the fixes pass was started over or left out",
 }
+# The `entry` of a row that the project's tests left, as an earlier one that the
+# operator was told of (over_a_stop.py, `in_a_gate`).
+TESTS = "tests"
 # An event of the driver's describes no problem and goes to the record, which
 # is opened when something is in doubt, and so does this one over what a round
 # that was cut short had left. Over anything else it comes to the operator: a
@@ -399,8 +403,8 @@ def report(loop) -> None:
             "The run came to work there, or took a repo back to where a round "
             "or a step began, and found work that nothing says is its own: made "
             "by hand, beside a session or while the run stood stopped, or left "
-            "by a session. The slice goes out without it, and the run deletes none "
-            f"of it.\n\n{told}",
+            "by a session or by the project's tests. The slice goes out without "
+            f"it, and the run deletes none of it.\n\n{told}",
             consequence="what was made there by hand is not in what this slice "
                         "delivers.",
             provenance="witnessed — the driver, before it reset each repo",

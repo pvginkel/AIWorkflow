@@ -47,10 +47,10 @@ takes, `<task>` the brief's plan task, and a tool is
   Your push at the stage's end, after its last commit, is the backstop for your own commits: a
   refused push is named in the last message.
 - **A push that deploys needs the grant or the operator's word.** Where the brief carries grants that
-  do not pre-approve one, every launch of the run, the start's and every resume, ends on `--ask-push`
-  and behind it the repos they agreed to, each named as a phase names its `Target:`: those of the
-  start's push ask, and each one agreed to since. With none agreed to it stands alone. The run then
-  asks before the first push of any other. A resume whose brief pre-approves it by now carries
+  do not pre-approve one, every launch, the start's, every resume and the fixes pass's, ends on
+  `--ask-push` and behind it the repos they agreed to, each named as a phase names its `Target:`: those
+  of the start's push ask, and each one agreed to since. With none agreed to it stands alone. The driver
+  then asks before the first push of any other. A launch whose brief pre-approves it by now carries
   `--no-ask-push` in its place.
 
 ## The start
@@ -376,6 +376,7 @@ Go on from step 2's wait.
 - `Clear it`, `Accept it`, `Retire it`: as on a run's check that holds the push ([the
   continuation](#the-continuation)). What has to come out of a commit comes out on the branch the
   document names, where the fixes stand. Leave the repo on its base again.
+- `Push them`: `--ask-push` names that repo beside the others.
 - `Go on` over a red build or a failed rollout: `--go-on "<their words>"`. For a red build, file the red
   as a card first, as a `card` ruling is: its title says which repo's build is red and on what, and its
   body is the facts of the document's section, the commit, the tests and the logs, with neither the

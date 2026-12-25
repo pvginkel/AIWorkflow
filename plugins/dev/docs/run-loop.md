@@ -1187,7 +1187,8 @@ to). A run comes to others on its way: by a commit outside a phase's Target, by 
 red or the operator added, and by one that switches `push.enabled` on. The driver stops (`push_ask`, exit
 4) with the question that the start puts. The resume names the repo they agreed to, or the plan's `## Push
 holds` has it. What a launch said stays on record for a resume that says nothing, and `--no-ask-push`
-lifts it. A run whose launch had the grant is asked nothing.
+lifts it. A run whose launch had the grant is asked nothing. The fixes pass asks the same way (§ The fixes
+pass).
 
 **The checks before a push** are the table's `before`, and `others` in a repo the table has no entry
 for. One that exits other than 0 stops the run (`delivery_hold`, exit 4) with its output in the
@@ -1591,8 +1592,8 @@ stage's session registers it with Pilot ([pilot.md](pilot.md) § The documents).
 
 ## The fixes pass
 
-`run_loop.py fixes <slice> [--detach] [--spec-push] [--go-on|--leave-out "<words>"]` is the run's
-continuation's: it runs once the close-out is answered and the rulings that are a `fix now` are
+`run_loop.py fixes <slice> [--detach] [--spec-push] [--ask-push [<repo> …]|--no-ask-push]
+[--go-on|--leave-out "<words>"]` is the run's continuation's: it runs once the close-out is answered and the rulings that are a `fix now` are
 marked ([close-out.md](close-out.md) § The continuation).
 
 - It works on a slice folder wherever it stands, `slices/completed/` included. It takes `run.lock`
@@ -1694,6 +1695,10 @@ a run's in this:
 - **What the project's push command found is the operator's.** A run hands it to Acceptance. Here a
   push that went out by a command that then exited other than 0, or that a stop cut off, has an
   event with the end of its output.
+- **A repo nobody was asked about is asked about before the pass's first push**, as in a run, where its
+  launch or an earlier one had no grant for a push that deploys (`--ask-push`). Agreed to in the run
+  is agreed to here, and a repo that the run pushed is not asked about. The answers are the pass's own,
+  `Push them` and `Leave the fixes out`.
 - **The hold asks only about what is new in the pass**: an entry that came in since it began, and
   what was written on an older one since that holds the push up. The operator was asked about the
   rest before the slice went out, or has answered it.
@@ -1717,6 +1722,7 @@ where Pilot's halt kept that command from starting too, and with no words in it.
 |---|---|
 | `delivery_hold` (4): a check of the project's exited other than 0 | runs the check again. As in a run nothing passes it but the check, or a person's `Retire it` on one that the file names no more; `--go-on` is refused |
 | `owed_hold` (4): an entry is due before the push | reads the report again: a strike, a clearing note or an action's check that holds lets it go, and a ruling on an entry that came in since the pass began |
+| `push_ask` (4): a fix is to go out in a repo that nobody was asked about, with no grant for a push that deploys | asks again, unless it names that repo with `--ask-push` or has `--no-ask-push` |
 | `delivery_red` (4): a red build that the test-fixer's round did not settle. No phase is appended | follows the same commit, and has it built again by an empty commit where it is still red |
 | `rollout_failed` (4): nobody looks at the stage behind the pass, so a failed rollout is the operator's. The repos behind it wait | follows the same push once more, which starts no build |
 | `service_oom_killed` (4) | runs the gate again |

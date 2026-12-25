@@ -77,7 +77,7 @@ kc project lint        # cexec python uv run --with ruff ruff check .
     out, on what the close-out report still owes) with `let_out.py` (what a push took out, which it
     asks nothing about again), `another_run.py` (what another run left on a base that this one is
     about to push) and `push_ask.py` (a repo that nobody was asked about, with no grant for a push
-    that deploys), `delivery.py` (the slice's push by the driver: the gate before it, the
+    that deploys, in a run and in its fixes pass), `delivery.py` (the slice's push by the driver: the gate before it, the
     project's own commands, each build followed to its end), `check_table.py` (which of the project's
     checks run before a push, a slice's own edit of them held against it, and the row each run has
     beside its repos), `by_hand.py` (the checks that have not read a push which is the operator's),
@@ -86,7 +86,7 @@ kc project lint        # cexec python uv run --with ruff ruff check .
   - **What several steps ask:** `slice_commits.py` (whose a commit is, and which push took it out),
     `held_elsewhere.py` (a component whose files another repo holds), `history_rewrite.py` (the
     record moved onto commits that somebody rewrote), `over_a_stop.py` (what somebody else
-    did in the repos, over a stop and as the run comes to work there) and `put_aside.py` (what the
+    did in the repos, over a stop, as the run comes to work there and while a phase's gate runs) and `put_aside.py` (what the
     driver takes out of a repo, kept).
   - **The stores and the contract:** `asks.py` (the store of a stage's asks, rendered as the
     document Pilot reads, and the read-back of the answers Pilot writes into it), `close_out.py` (the

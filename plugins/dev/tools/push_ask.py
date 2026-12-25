@@ -15,6 +15,10 @@ says nothing: a switch that was forgotten may not open what it holds. One whose
 brief has the grant by then lifts it (`--no-ask-push`). A run that was launched
 with the grant has no such record, and nothing here speaks.
 
+The slice's fixes pass goes by the same record and says the same as it is
+launched. It asks in words and with answers of its own (fixes_delivery.py,
+`_ask_push`), and not about a repo that the run pushed (`went_out`).
+
 Everything here takes the `RunLoop` it works for as `loop`, and reaches the
 driver through its methods alone (loop_errors.py says why). Stdlib only.
 """
@@ -52,18 +56,34 @@ def _agreed(loop) -> set[Path]:
     return out
 
 
+def unasked(loop, repos: list[tuple[Path, str]]) -> list[tuple[Path, str]]:
+    """Those of `repos` whose push needs the operator's word and has none."""
+    if "push_ask" not in loop.state \
+            or not check_table.config(loop).push_deploys:
+        return []
+    agreed = _agreed(loop)
+    return [(root, base) for root, base in repos if root.resolve() not in agreed]
+
+
+def went_out(loop) -> list[str]:
+    """The repos that the run pushed, as its fixes pass begins to deliver, by
+    their paths. The driver's pushes are on record, and one of a session's, which
+    delivers where the project names no command to follow a build, is in git's
+    own log."""
+    rows = {row["repo"] for rnd in (loop.state.get("delivery") or {}).get(
+        "rounds") or () for row in rnd["pushes"] if row["pushed"]}
+    return [str(root) for root, base in loop._touched_roots()
+            if str(root) in rows or slice_commits.mine(
+                loop, root, slice_commits.sent(loop, root, base))]
+
+
 def hold(loop, repos: list[tuple[Path, str]]) -> None:
     """Stop the run before the first push of one of `repos` that the operator
     was not asked about."""
-    if "push_ask" not in loop.state or loop._pass_repos is not None \
-            or not check_table.config(loop).push_deploys:
-        return
-    agreed = _agreed(loop)
-    new = [(root, base) for root, base in repos if root.resolve() not in agreed]
-    if not new:
+    if not (new := unasked(loop, repos)):
         return
     names = _join([root.name for root, _ in new])
-    asked = sorted(root.name for root in agreed)
+    asked = sorted(root.name for root in _agreed(loop))
     raise Bailout(
         "push_ask", question=True,
         details=f"nobody was asked about a push of {names}, which this slice has "
@@ -82,13 +102,13 @@ def hold(loop, repos: list[tuple[Path, str]]) -> None:
                        f"{'this' if len(new) == 1 else 'these'} on its way. "
                        if asked else "Before the run started there was no push "
                        "to ask you about. ")
-                    + _deploys(loop) + "\n\nWhat goes out:\n\n" + "\n".join(
+                    + deploys(loop) + "\n\nWhat goes out:\n\n" + "\n".join(
                         _named(loop, root, base) for root, base in new),
             "proposal": f"Push this slice's commits in {names}, and deploy "
                         f"{'them' if len(new) > 1 else 'it'}"}])
 
 
-def _deploys(loop) -> str:
+def deploys(loop) -> str:
     """Why such a push counts as one that deploys, and where it says what it
     reaches. By the project's file as it stands: a phase may have switched the
     pushes on."""

@@ -22,8 +22,23 @@ import history_rewrite  # noqa: E402
 import owed  # noqa: E402
 import slice_commits  # noqa: E402
 import test_run_loop as t  # noqa: E402
-from test_delivery import conf, door, entries, logged, prompts  # noqa: E402
-from test_over_a_stop import CONF, at_work, gone, resumed, the_run  # noqa: E402
+from test_delivery import (  # noqa: E402
+    conf,
+    door,
+    entries,
+    fixer,
+    logged,
+    prompts,
+)
+from test_over_a_stop import (  # noqa: E402
+    CONF,
+    at_work,
+    cut,
+    gone,
+    resumed,
+    stopped_at,
+    the_run,
+)
 from test_run_loop import V, sh  # noqa: E402
 
 PRIVATE = "what the invented customer wrote"
@@ -408,13 +423,17 @@ def test_a_base_rebased_onto_its_origin_stops_no_open_phase():
 def test_a_history_rewritten_over_a_kill_is_seen_as_over_any_stop():
     """The driver had taken nothing down, so nobody saw it: the merge of the phase
     under way put the text back in the base, and the docs were handed the old
-    commits. Where the run last saw the base stands in for it."""
-    for role in ("code-writer", "code-reviewer"):
+    commits. Where the run last had the base in hand stands in for it, which is
+    behind the rebase where the phase's start took a moved origin."""
+    for role, moved in (("code-writer", False), ("code-writer", True),
+                        ("code-reviewer", False)):
         with the_run() as d:
             leaks(d)
             writes = role == "code-writer"
             if writes:
                 t.append_phase("2", "The rest of it")(d.r)
+            if moved:
+                t.pushed(d.app_far, "src/theirs.py", "x = 1\n")
             at = "phases" if writes else "review"
             assert d.runs([at_work(role, killed=True)], at=at) == 130
             assert "stood" not in t.load_state(d.slice_dir)
@@ -439,26 +458,114 @@ def test_a_history_rewritten_over_a_kill_is_seen_as_over_any_stop():
             assert "ONE = 1" in text and PRIVATE not in text
 
 
+def tidies(loop):
+    """A session behind the last phase, two commits on what it works on, and the
+    text in the first."""
+    write(loop.repo_root, "src/tidy.py", f"{PRIVATE}\n")
+    sh(loop.repo_root, "commit", "-qm", "B1: tidied")
+    write(loop.repo_root, "src/more.py", "TWO = 2\n")
+    sh(loop.repo_root, "commit", "-qm", "B2: more of it")
+    loop.sweep_reds.clear()
+
+
+def tidied(d, by, script=(), **kw):
+    """The run from its full test run on, `by` the wrap-up or a test-fixer, whose
+    commits `tidies` makes, killed in `script` or in `prep`."""
+    t.plant_waiting(d.slice_dir)
+    first = [] if by == "wrap-up" else [fixer("clean", "in_slice", tidies)]
+    kw |= {"sweep_reds": set(), "wrap_ups": [
+        ({"outcome": "done", "summary": "tidied"}, tidies)]} if not first else {}
+    assert stopped_at(d, "sweep", [*first, *script], **kw) == 130
+    assert "stood" not in t.load_state(d.slice_dir)
+    assert t.real_log(d.app, "main")[:2] == ["B2: more of it", "B1: tidied"]
+    sh(d.app, "checkout", "-q", "main")
+
+
+def test_so_is_what_came_into_the_base_behind_the_last_phase():
+    """What the wrap-up or a test-fixer had committed was taken off the base, the
+    driver killed while the docs were written: their branch brought it back, and the
+    push took it out. The run went by where the last phase had left the base."""
+    def page(loop):
+        write(loop.repo_root, "docs/app.md", "how it works\n")
+        sh(loop.repo_root, "commit", "-qm", "docs: the page")
+
+    def stops_until_taken_along():
+        for _ in range(2):              # the first time nothing is done about it
+            assert resumed(d) == 3, by
+            bail = json.loads((d.slice_dir / "bailout.json").read_text())
+            assert "phase/074-docs, cut from it before" in bail["details"]
+        [said] = re.findall(r"`git (rebase [^`]+)`", bail["details"])
+        sh(d.app, *said.split())
+
+    for by in ("wrap-up", "test-fixer"):
+        with the_run() as d:
+            tidied(d, by, [at_work("doc-writer", page, killed=True)])
+            seen = t.load_state(d.slice_dir)["base_seen"][str(d.app)]
+            sh(d.app, "rebase", "-q", "--onto", "main~2", "main~1", "main")
+            stops_until_taken_along()
+            # killed once more, and what the rewrite made of the second goes too
+            assert resumed(d, [at_work("doc-writer", killed=True)]) == 130
+            sh(d.app, "checkout", "-q", "main")
+            sh(d.app, "reset", "-q", "--hard", "main~1")
+            stops_until_taken_along()
+            assert resumed(d, [V["doc_done"], V["test_clean"]]) == 0 \
+                and not d.r.script
+            assert t.real_log(d.app, "origin/main") == [
+                "docs: the page", "local: src/slice.py", "init"]
+            # what no session reported is told by where the last phase left it
+            assert t.load_state(d.slice_dir)["base_seen"][str(d.app)] == seen
+
+
+def test_the_docs_are_not_handed_what_was_taken_out_before_they_began():
+    """The driver was killed between the wrap-up's landing and the docs."""
+    with the_run() as d:
+        tidied(d, "wrap-up", prep=cut("_leave_doc_branch", killed=True))
+        sh(d.app, "rebase", "-q", "--onto", "main~2", "main~1", "main")
+        assert resumed(d, [V["doc_done"], V["test_clean"]]) == 0
+        text = "".join(path.read_text() for path in
+                       (d.slice_dir / "doc_phase").glob("*.diff"))
+        assert "TWO = 2" in text and PRIVATE not in text
+
+
+def test_a_phases_landing_is_where_a_kill_right_behind_it_is_held_against():
+    """Before the run comes to the next step, which can be a session's: the split
+    of what the slice grew."""
+    with the_run() as d:
+        t.append_phase("2", "The rest of it")(d.r)
+        assert d.runs([(*V["exec_done"], lambda loop: t.local_commit(
+            d.app, "src/rest.py"))], at="phases",
+            prep=cut("_split_step", killed=True)) == 130
+        assert t.load_state(d.slice_dir)["base_left"][str(d.app)] \
+            == d.head(d.app, "main")
+
+
 def test_the_drivers_own_rebase_before_a_kill_is_no_rewrite():
     """The base is not what the run last saw, and nobody took anything off it. The
     record stands: a range that holds origin's commits would go off it, and an open
-    phase would stop the run."""
-    with the_run() as d:
-        leaks(d)
-        landed = d.r.state["phases"]["1"]["landed"]
-        landed["origin"] = d.start[d.app]
-        t.append_phase("2", "The rest of it")(d.r)
-        was = d.head(d.app)
-        t.pushed(d.app_far, "src/theirs.py", "x = 1\n")
-        assert d.runs([at_work("code-writer", killed=True)], at="phases") == 130
-        state = t.load_state(d.slice_dir)
-        assert state["base_seen"][str(d.app)] == ["main", was]
-        assert d.head(d.app) != was and state["phases"]["2"]["origin_taken"]
-        assert resumed(d, [(*V["exec_done"], lambda loop: t.local_commit(
-            d.app, "src/rest.py")), V["review_signoff"], V["doc_done"],
-            V["test_clean"]]) == 0 and not d.r.script
-        assert t.load_state(d.slice_dir)["phases"]["1"]["landed"] == landed
-        assert not logged(d, "[rewrite]")
+    phase would stop the run. Where an older plugin ran it, the state has the base
+    of before that rebase alone."""
+    for older in (False, True):
+        with the_run() as d:
+            leaks(d)
+            landed = d.r.state["phases"]["1"]["landed"]
+            landed["origin"] = d.start[d.app]
+            t.append_phase("2", "The rest of it")(d.r)
+            was = d.head(d.app)
+            t.pushed(d.app_far, "src/theirs.py", "x = 1\n")
+            assert d.runs([at_work("code-writer", killed=True)],
+                          at="phases") == 130
+            state = t.load_state(d.slice_dir)
+            assert state["base_seen"][str(d.app)] == ["main", was]
+            assert state["base_left"][str(d.app)] == d.head(d.app, "main") != was
+            assert state["phases"]["2"]["origin_taken"]
+            if older:
+                del state["base_left"]
+                (d.slice_dir / "state.json").write_text(json.dumps(state))
+            assert resumed(d, [(*V["exec_done"], lambda loop, d=d: t.local_commit(
+                d.app, "src/rest.py")), V["review_signoff"], V["doc_done"],
+                V["test_clean"]]) == 0 and not d.r.script
+            assert t.load_state(d.slice_dir)["phases"]["1"]["landed"] == landed
+            assert not logged(d, "[rewrite]")
 
 
 def test_a_picture_replaced_in_its_commit_is_a_rewrite_and_a_rebased_one_is_not():

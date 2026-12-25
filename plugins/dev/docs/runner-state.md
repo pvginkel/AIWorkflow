@@ -55,9 +55,11 @@ run's record.
 - `taking`: the repo whose base the driver is taking origin into, for as long as that rebase or merge runs.
 - `put_aside`: what the driver took out of a repo (§ What the driver takes out of a repo), a row each: the
   `step`, `stop` for what a resume finds before anything runs, `found` for what lies there as the run
-  comes to work in the repo, `docs`, `wrap-up`, `test-fixer` or `fixes`;
+  comes to work in the repo, `gate` for what came into it while a phase's gate ran, `docs`, `wrap-up`,
+  `test-fixer` or `fixes`;
   the `repo`; `entry`, the id of the close-out entry that told the operator of it, or the stop that did,
-  null until one has; `cut` where all of it stood there as a round was cut short; and either the `branch`
+  null until one has, and `tests` for what the project's tests left there again; at a gate `new`, the files
+  and folders that were not there before; `cut` where all of it stood there as a round was cut short; and either the `branch`
   with its `commits`, `{sha, subject}`, or the `patch`, `empty` where nothing tracked was changed, the
   folder of `untracked` copies, null with none, how many `files` it holds, and `staged`, a second patch,
   where a version that was staged had been edited over.
@@ -78,14 +80,18 @@ run's record.
   rewrote, where that commit is by now. A red is measured against it in place of the first landing's base.
 - `base_seen`: per repo that a phase targets and no other session shares, from the first plan load that names
   it, the branch it stood on then and the commit that branch stood at as the driver last looked, as each
-  phase merges. Commits that no session reported are told by it, and after a kill whether the base was
-  rewritten. A repo that stands on no base (§ What came in over a stop) is not in it.
+  phase merges. Commits that no session reported are told by it. A repo that stands on no base (§ What
+  came in over a stop) is not in it.
+- `base_left`: per repo of the run's that no other session shares, the commit its base stood at as the run
+  last had it in hand: as it came to work there, as a phase's or the wrap-up's commits landed, as the
+  driver rebased it onto origin, and once a resume had looked. After a kill a rewrite of the base is told
+  by it.
 - `spec_unpushed`: there while the spec repo's branch holds commits that the driver could not push, or was
   not permitted to: `tip`, `ahead`, null with no upstream, `environment`, `since` and `error`. `status`
   prints it.
-- `push_ask`: there where a launch had no grant for a push that deploys (`--ask-push`): the repos the
-  operator agreed to, by the names the launches gave. The driver pushes no other before it asked
-  ([run-loop.md](run-loop.md) § Delivery).
+- `push_ask`: there where a launch had no grant for a push that deploys (`--ask-push`), the run's or its
+  fixes pass's: the repos the operator agreed to, by the names the launches gave. The driver pushes no
+  other before it asked ([run-loop.md](run-loop.md) § Delivery, § The fixes pass).
 - `holds_reported`, `rulings_reported`, `scratch_clones_reported`: the repos under `## Push holds`, the
   `## Driver rulings` and the `github:` clones that the driver has entered in the close-out report, each
   once a run. What a hold's action says of the project's checks is brought up to date after that too.
@@ -365,7 +371,7 @@ run's record.
   - `since`, where each repo that sessions share stood as the pass first began; `known`, the entries the
     report held then, and `noted`, how many notes each had.
   - `rounds_before` and `gates_before`, how many rounds and gate runs `delivery` held as its own delivery
-    began, and a `table_at` of its own.
+    began, `run_pushed`, the repos that had been pushed by then, and a `table_at` of its own.
   - `stops`, its stops as `bailouts` has a run's, less `phase`, `run_phase` and `attach`; `asked_on`, the
     repo and commit of the push one asked about, until the operator went on over it; and `asks`, the `id`
     and `headline` of each entry it leaves for them.
@@ -741,7 +747,7 @@ the stop is on and what puts it right.
 | `delivery_red` | ✓ | the build of a commit the driver followed is red, and nobody made it the slice's, or its red phase left nothing to push in that repo and it is red again; or its fix is in another repo, beside commits that the plan's `## Push order` has go out after the red one (§ Delivery) |
 | `owed_hold` | ✓ | a live close-out entry owed before the push or Acceptance is neither struck nor cleared as the slice is to go out. The resume reads the report again (§ Delivery) |
 | `another_run` | ✓ | a push of this slice's would take out commits that another run left on the same base, one that is not over or whose plan holds that repo. A person's `Let them out` lets them go, and the resume looks again (§ Delivery) |
-| `push_ask` | ✓ | the launch had no grant for a push that deploys, and a repo is to go out that the operator was not asked about. The resume names it with `--ask-push`, or the plan holds it (§ Delivery) |
+| `push_ask` | ✓ | the launch had no grant for a push that deploys, and a repo is to go out that the operator was not asked about. The resume names it with `--ask-push`, or the plan holds it (§ Delivery). In the fixes pass its command names it, or leaves the fixes out (§ The fixes pass) |
 | `plan_doc` | ✓ | the plan doc is broken and no session could fix it on a nudge |
 | `plan_unreadable` | – | `plan.md` cannot be read at all (the details give the OS error) |
 | `generation_exhausted` | ✓ | a third follow-up generation of appended work is pending (§ The generation bar) |
@@ -934,9 +940,10 @@ the repo as the run left it.
   has them, the run stops (`blocked`), and the operator names it as the round's `head_before` in `state.json`.
 - **After a driver that was killed nobody can tell** a session's half-done work from an edit. All of it is
   put aside, and the session that is taken up again is told where, since it knows its own. That a base was
-  rewritten is told by `base_seen`: it was where something of what the run last saw there is gone, and a
-  rebase of the driver's own takes nothing off it. A rewrite of what came into the base after the last phase
-  had merged is not seen. A record with no `stood`, as an older plugin leaves, is read as a killed driver's.
+  rewritten is told by `base_left`, at every step alike: it was where something is gone of what stood there
+  as the run last had it in hand, and a rebase, the driver's or a session's, takes nothing off it. A record
+  with no `stood`, as an older plugin leaves, is read as a killed driver's, and one with no `base_left` by
+  `base_seen`.
 - **A phase's own branch** is looked at for an edit alone, and a commit there is the phase's. With no writer's
   session to go back to, what is uncommitted goes into the phase's `set-aside/`, and its next writer is told
   of it. Where the phase merges with no writer after that, the operator is, by the event below. The wrap-up's
@@ -948,6 +955,13 @@ a phase's, the wrap-up's or the docs', before a full test run, and as each pass 
 only a later phase takes up is first looked at then. No session of the run's is at work in it, so whatever is
 uncommitted there is put aside and any branch but the base gives way, as over a stop. The suites read what is
 checked out, and what goes out is the base.
+
+**And before a red phase gate is fixed.** Nobody of the run's works on the phase's branch while its gate
+runs, so what came in there since the gate began is put aside before the test-fixer's session or the
+writer's starts, or as the driver stops in that gate, and the operator is told. What lay there before stays, a dead round's new files among it.
+The project's own tests can leave files too, round after round, and nothing in a tree says whose one is. So
+new files that an earlier gate of the run had left in that checkout as well are put aside with no word to
+anybody. An edit of a file that git has is always told of, and so is anything new beside theirs.
 
 **A repo's base is the branch it stood on as the run first saw it**, whatever somebody has checked out there
 since. A `phase/…` branch, a detached head and a branch with no upstream are none. A phase that comes to a

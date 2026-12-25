@@ -299,6 +299,24 @@ def watch(loop, roots: Iterable[Path]) -> None:
         loop._save_state()
 
 
+def leave_base(loop, root: Path, base: str | None = None) -> None:
+    """Where the base of `root` stands as the run last had it in hand, on record
+    (`base_left` in state.json) as the run comes to work there and as something
+    lands there. After a kill a base is held against that (over_a_stop.py): a
+    branch is cut from it as it stands here. It is a mark beside `base_seen`,
+    which stays where the last phase left it: `find` tells by that one what came
+    in since. A fixes pass works on a branch of its own and has none."""
+    if loop._pass_repos is not None or not _watched(loop, root):
+        return
+    left, key = loop.state.setdefault("base_left", {}), str(root)
+    now = loop.git("rev-parse", "--verify", "--quiet",
+                   f"refs/heads/{base or loop._base_branch(root)}", root=root,
+                   check=False)
+    if now and left.get(key) != now:
+        left[key] = now
+        loop._save_state()
+
+
 def seen_base(loop, root: Path) -> str | None:
     """The branch that `root` stood on as the run first saw it (`watch`): its
     base, whatever somebody has checked out there since."""
@@ -363,6 +381,7 @@ def find(loop, pid: str, ps: dict) -> None:
     seen = loop.state.get("base_seen") or {}
     for key, (base, was) in list(seen.items()):
         root = Path(key)
+        leave_base(loop, root, base)
         now = loop.git("rev-parse", "--verify", "--quiet", f"refs/heads/{base}",
                        root=root, check=False)
         if not now or now == was:

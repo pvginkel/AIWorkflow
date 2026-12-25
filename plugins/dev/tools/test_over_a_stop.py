@@ -530,6 +530,170 @@ def test_what_no_writer_of_a_phase_was_given_is_in_the_report():
                     "\n".join(event["body"])
 
 
+# -- while a phase's gate runs --------------------------------------------------
+
+def beside_gates(*effects):
+    """A `prep`: what goes on in the phase's checkout while its nth gate runs, a
+    measurement's too."""
+    left = list(effects)
+
+    def prep(loop):
+        real = loop._run_gate
+
+        def gate(*args, **kw):
+            does = left.pop(0) if left else None
+            if does:
+                does(loop.repo_root)
+            return real(*args, **kw)
+        loop._run_gate = gate
+    return prep
+
+
+def by_hand(root):
+    (root / "philosophy.md").write_text("by hand\n")
+    (root / "mine.md").write_text("my notes\n")
+
+
+def leaves(n):
+    """The suite's own, in a folder of its own that git does not ignore."""
+    def effect(root):
+        (root / "out" / f"run-{n}").mkdir(parents=True)
+        (root / "out" / f"run-{n}" / "report.txt").write_text(f"red, run {n}\n")
+    return effect
+
+
+def fixes(d, *names, outcome="clean"):
+    return [fixer(outcome, "in_slice", commits_all(d.app, f"src/{name}.py"))
+            for name in names]
+
+
+REST = [V["review_signoff"], V["doc_done"], V["test_clean"]]
+
+
+def test_an_edit_during_a_phases_gate_is_not_the_fix_rounds_to_commit():
+    """Nobody stopped the driver: somebody edits on the phase's branch while its
+    suite runs, or while the red is measured, and the session that fixes the red
+    committed it as the phase's (left of L15)."""
+    for at in (0, 1):
+        with the_run() as d:
+            phase_two(d)
+            assert d.runs([
+                (*V["exec_done"], commits_all(d.app, "src/two.py")),
+                *fixes(d, "fix"), *REST], at="phases", gates=[False],
+                prep=beside_gates(*[None] * at, by_hand)) == 0
+            assert not d.r.script
+            [row], [event] = t.put_asides(d.slice_dir)
+            assert "+by hand" in Path(row["patch"]).read_text()
+            assert (Path(row["untracked"]) / "mine.md").read_text() == "my notes\n"
+            assert Path(row["patch"]).name in (body := "\n".join(event["body"]))
+            assert "while a phase's gate" in body, body
+            assert close_out.route(event)[0] == "operator:risk"
+            assert sorted(sh(d.app, "ls-files", "src", "mine.md").split()) == [
+                "src/fix.py", "src/slice.py", "src/two.py"]
+            assert not sh(d.app, "log", "--all", "-Sby hand", "--format=%s")
+
+
+def test_nor_where_the_driver_is_stopped_in_that_gate():
+    """It took the edit down as how it had left the tree, so the next driver found
+    nothing new there, and handed it to the phase's writer. In the gate, in the
+    measurement of its red, and as the edit is put aside."""
+    def interrupts(root):
+        by_hand(root)
+        raise KeyboardInterrupt
+
+    def stops(loop):
+        beside_gates(by_hand)(loop)
+        real = loop._reset_tracked
+
+        def once(root):
+            loop._reset_tracked = real
+            raise KeyboardInterrupt
+        loop._reset_tracked = once
+
+    for prep in (beside_gates(interrupts), beside_gates(None, interrupts), stops):
+        with the_run() as d:
+            phase_two(d)
+            assert d.runs([(*V["exec_done"], commits_all(d.app, "src/two.py"))],
+                          at="phases", gates=[False], prep=prep) == 130
+            assert resumed(d, [*fixes(d, "fix"), *REST], gates=[False]) == 0
+            assert not d.r.script
+            rows, events = t.put_asides(d.slice_dir)
+            assert {row["step"] for row in rows} == {"gate"}
+            assert "+by hand" in Path(rows[-1]["patch"]).read_text()
+            assert Path(rows[-1]["patch"]).name in "\n".join(events[0]["body"])
+            assert "mine.md" not in sh(d.app, "ls-files")
+            assert not sh(d.app, "log", "--all", "-Sby hand", "--format=%s")
+            assert not list(d.slice_dir.glob("phases/P2/set-aside/*"))
+
+
+def test_what_the_suite_leaves_each_time_is_told_of_once_and_hides_no_edit():
+    """A red suite leaves its reports in the tree, others each time. An event a
+    round over those would bury the one over an edit."""
+    def both(root):
+        leaves(3)(root)
+        (root / "philosophy.md").write_text("by hand\n")
+
+    for edited in (False, True):
+        with the_run() as d:
+            phase_two(d)
+            assert d.runs([
+                (*V["exec_done"], commits_all(d.app, "src/two.py")),
+                *fixes(d, "f1", "f2", "f3"), *REST],
+                at="phases", gates=[False] * 3, prep=beside_gates(
+                    leaves(1), None, both if edited else leaves(3), None,
+                    leaves(5))) == 0
+            assert not d.r.script
+            rows, events = t.put_asides(d.slice_dir)
+            assert [row["new"] for row in rows] == [["out"]] * 3
+            assert [row["entry"] for row in rows] == [
+                "E1", "E2" if edited else "tests", "tests"]
+            events = [event for event in events if event]
+            assert len(events) == 1 + edited
+            assert "out/" not in sh(d.app, "log", "--all", "--name-only",
+                                    "--format=")
+            if edited:
+                assert Path(rows[1]["patch"]).name in "\n".join(events[1]["body"])
+                assert "+by hand" in Path(rows[1]["patch"]).read_text()
+
+
+def test_what_a_stopped_round_left_there_stays_for_whoever_is_told_of_it():
+    """Both are in the tree as the gate begins: the new file of a dead round, which
+    the phase's next writer is told of, and the half of a fix round's writer that
+    goes on."""
+    def half(root):
+        (root / "half.md").write_text("half a page\n")
+
+    found = []
+
+    def finds(loop):
+        found.append(stands(loop.repo_root)[0])
+        commits_all(loop.repo_root, "src/end.py")(loop)
+
+    with the_run() as d:
+        phase_two(d)
+        assert d.runs([(*V["exec_done"], commits_all(d.app, "src/two.py"))],
+                      at="phases", prep=cut("_run_gate", killed=True)) == 130
+        half(d.app)
+        assert resumed(d, [fixer("clean", "in_slice", finds), *REST],
+                       gates=[False], prep=beside_gates(by_hand)) == 0
+        assert found == ["?? half.md"]
+        [row] = [r for r in t.put_asides(d.slice_dir)[0] if r["step"] == "gate"]
+        assert "+by hand" in (said := Path(row["patch"]).read_text())
+        assert "+my notes" in said and "half a page" not in said
+    with the_run() as d:
+        phase_two(d)
+        assert d.runs([
+            (*V["exec_done"], commits_all(d.app, "src/two.py")), fixer("issues"),
+            at_work("code-writer", lambda loop: half(d.app))],
+            at="phases", gates=[False]) == 130
+        found.clear()
+        assert resumed(d, [(*V["exec_done"], finds), *REST], gates=[False],
+                       prep=beside_gates(by_hand)) == 0 and not d.r.script
+        assert found == ["?? half.md"]
+        [row], [_] = t.put_asides(d.slice_dir)
+        assert "+by hand" in Path(row["patch"]).read_text()
+
+
 # -- as the run comes to work in a repo ----------------------------------------
 
 BY_HAND = "by hand\n"

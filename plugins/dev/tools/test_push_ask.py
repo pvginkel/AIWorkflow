@@ -11,6 +11,7 @@ Run: `python3 ${CLAUDE_PLUGIN_ROOT}/tools/test_push_ask.py` or via pytest.
 
 import contextlib
 import io
+import json
 import sys
 from pathlib import Path
 
@@ -19,6 +20,7 @@ if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
 import push_ask  # noqa: E402
+import test_fixes_delivery as tf  # noqa: E402
 import test_run_loop as t  # noqa: E402
 from test_delivery import conf, door  # noqa: E402
 from test_run_loop import V, sh  # noqa: E402
@@ -123,16 +125,107 @@ def test_the_answer_reaches_the_run_over_its_launch():
         assert d.out(d.deploy)
 
 
+# -- the fixes pass ------------------------------------------------------------
+
+BOTH = (("B1", tf.APP), ("B2", tf.SIB))
+
+
+def said(what):
+    """What the pass's launch says of the grant."""
+    def prep(loop):
+        loop.ask_push = what
+    return prep
+
+
+def test_the_pass_asks_before_its_first_push_of_a_repo_nobody_was_asked_about():
+    """Auto pilot was off, or was switched off since the run: a fix in a repo that
+    the run had pushed nothing in went out, and deployed, with no question (left of
+    L6)."""
+    with tf.fixing(fixes=BOTH) as p:
+        # agreed to in the run, by the name that its launch gave
+        p.stops(4, "push_ask", prep=said([t.PROJECT]))
+        assert not p.steps and p.out(tf.APP) == p.out(tf.SIB) == []
+        assert "Sibling, which deploys" in p.ask["headline"]
+        assert '"B2 reads wrong" (B2) `fix now`' in p.ask["body"]
+        assert "B1" not in p.ask["body"]
+        assert tf.labels(p.ask) == ["Push them", tf.LEAVE]
+        assert p.ask["recommend"] == "Push them"
+        # a launch that says nothing opens nothing
+        p.stops(4, "push_ask")
+        assert p.delivers(prep=said(["../Sibling"])) == {
+            "B1": "landed", "B2": "landed"}
+        assert p.state["push_ask"] == [t.PROJECT, "../Sibling"]
+
+
+def test_the_pass_takes_a_no_as_the_fixes_left_out():
+    with tf.fixing() as p:
+        p.stops(4, "push_ask", prep=said([]))
+        assert p.delivers(answer=("leave-out", "not now")) == {"B1": "carded"}
+        assert p.out(tf.APP) == [] and "not now" in p.card("B1")
+        assert p.kept_on_its_branch(tf.APP, tf.fix("B1"))
+
+
+def test_the_pass_does_not_ask_about_a_repo_that_the_run_pushed():
+    """Nor about one that its acceptance session pushed, where the project names no
+    command to follow a build: git's own log has that. A push that somebody else
+    made there is none of the run's."""
+    def pushed(by_the_run):
+        def plant(slice_dir):
+            state = t.load_state(slice_dir)
+            landed = state["phases"]["1"]["landed"]
+            root = Path(landed["root"])
+            sha = t.commit_file(root, "p1.py", "ONE = 1\n", "P1: the code")
+            sh(root, "push", "-q")
+            if by_the_run:
+                landed["head"] = sha
+            (slice_dir / "state.json").write_text(json.dumps(state))
+        return plant
+
+    with tf.fixing(plant=pushed(True)) as p:
+        assert p.delivers(prep=said([])) == {"B1": "landed"}
+        assert "push_ask" in p.state
+    with tf.fixing(plant=pushed(False)) as p:
+        p.stops(4, "push_ask", prep=said([]))
+
+
+def test_what_the_driver_pushed_is_known_by_its_own_record_too():
+    """A push wrapper that names a URL leaves no line in git's log."""
+    with door(ahead=("App",)) as d:
+        assert push_ask.went_out(d.r) == []
+        assert d.deliver() is False and d.out(d.app)
+        sh(d.app, "reflog", "expire", "--expire=now", "--all")
+        assert push_ask.went_out(d.r) == [str(d.app)]
+
+
+def test_a_pass_with_the_grant_is_asked_nothing():
+    with tf.fixing(fixes=BOTH) as p:
+        assert p.delivers() == {"B1": "landed", "B2": "landed"}
+        assert "push_ask" not in p.state
+    with tf.fixing(fixes=BOTH) as p:        # its brief has it by now
+        p.stops(4, "push_ask", prep=said([t.PROJECT]))
+        assert p.delivers(prep=said(False)) == {"B1": "landed", "B2": "landed"}
+        assert "push_ask" not in p.state
+
+
+def test_a_pass_of_a_project_that_does_not_push_is_asked_nothing():
+    with tf.fixing(tf.conf(push=False)) as p:
+        assert p.delivers(prep=said([])) == {"B1": "landed"}
+
+
+# -- the command line ----------------------------------------------------------
+
 def test_the_launch_names_the_repos_on_its_command_line():
-    for argv, said in (([], None), (["--ask-push"], []),
+    for argv, what in (([], None), (["--ask-push"], []),
                        (["--ask-push", "app", "../Lib"], ["app", "../Lib"]),
                        (["--no-ask-push"], False)):
-        given = []
-        with t.patched(t.run_loop, cmd_run=given.append), t.patched(
-                sys, argv=["run_loop.py", "run", "slices/074_x", "--resume",
-                           "--spec-push", *argv]):
-            t.run_loop.main()
-        assert given[0].ask_push == said and given[0].slice_dir == "slices/074_x"
+        for command, more in (("run", ["--resume"]), ("fixes", ["--detach"])):
+            given = []
+            with t.patched(t.run_loop, **{f"cmd_{command}": given.append}), \
+                    t.patched(sys, argv=["run_loop.py", command, "slices/074_x",
+                                         *more, "--spec-push", *argv]):
+                t.run_loop.main()
+            assert given[0].ask_push == what, command
+            assert given[0].slice_dir == "slices/074_x"
     with contextlib.redirect_stderr(io.StringIO()), t.patched(
             sys, argv=["run_loop.py", "run", "x", "--ask-push", "--no-ask-push"]):
         try:

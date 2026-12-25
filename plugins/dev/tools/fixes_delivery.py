@@ -22,13 +22,13 @@ session that looks at the stage after it. Two rules take their place:
   driver cannot take in: a branch keeps what did not go out, and its entries
   come back as cards (`FixesLeftOut`). Nobody is asked. What is out is followed
   to its end all the same.
-- **What only the operator can rule on stops the pass** (exit 4, a document):
-  a check of the project's that holds the push, an entry owed before it, a red
-  build and a failed rollout. So does an error outside the code (exit 3), a push
-  that is refused or a command that cannot tell. The pass's own command takes it
-  up where it stood: with nothing it tries again, with `--go-on` it goes on over
-  the red build or the failed rollout, and with `--leave-out` it ends, what is
-  not on origin left out.
+- **What only the operator can rule on stops the pass** (exit 4, a document): a
+  check of the project's that holds the push, an entry owed before it, a push
+  that needs their word and has none, a red build and a failed rollout. So does
+  an error outside the code (exit 3), a push that is refused or a command that
+  cannot tell. The pass's own command takes it up where it stood: with nothing
+  it tries again, with `--go-on` it goes on over the red build or the failed
+  rollout, and with `--leave-out` it ends, what is not on origin left out.
 
 What became of an entry is read off origin, commit by commit (`_read`): of two
 fixes in one repo, or of one fix in two, each half is recorded as it is. **A fix
@@ -53,6 +53,7 @@ import delivery
 import let_out
 import over_a_stop
 import owed
+import push_ask
 import put_aside
 import red_run
 import slice_commits
@@ -622,6 +623,7 @@ def deliver(loop, fx: dict) -> None:
     if "rounds_before" not in fx:
         fx["rounds_before"] = len(delivery._rounds(loop))
         fx["gates_before"] = delivery._record(loop)["gate_runs"]
+        fx["run_pushed"] = push_ask.went_out(loop)
         for rnd in delivery._rounds(loop)[-1:]:
             if rnd["outcome"] is None:
                 delivery._over(loop, rnd, delivery.BACK, "the run ended")
@@ -998,6 +1000,7 @@ def _round(loop, fx: dict) -> None:
         read: dict[str, str] = {}
         if not left:
             _hold(loop, fx)
+            _ask_push(loop, fx)
         if going:
             _onto_branches(loop, fx)
         loop._fixes_setup()     # what runs a suite from here on finds it so
@@ -1099,6 +1102,7 @@ def _or_left_out(loop, fx: dict, stop: Bailout) -> Bailout:
     return stop
 
 
+PUSH = "Push them"
 DONE = {"label": "Done", "line": "The pass goes on from where it stopped."}
 
 
@@ -1371,6 +1375,38 @@ def _hold(loop, fx: dict) -> None:
         "owed_hold", question=True, asks=asks,
         details="owed before the push of the fixes, neither struck nor "
                 "cleared: " + ", ".join(entry["id"] for entry, _ in due))
+
+
+def _ask_push(loop, fx: dict) -> None:
+    """Stops the pass (`push_ask`) before its first push where a fix would go out
+    in a repo that the operator agreed to no push of, and that the run did not
+    push either: a push that deploys wants their word where no grant has it
+    (push_ask.py)."""
+    new = [root for root, _ in push_ask.unasked(loop, delivery._going(loop))
+           if str(root) not in (fx.get("run_pushed") or ())]
+    if not new:
+        return
+    names, keys = _join([root.name for root in new]), list(map(str, new))
+    raise Bailout(
+        "push_ask", question=True,
+        details=f"nobody was asked about a push of {names}. A fix is to go out "
+                "there, the run pushed nothing in it, and no grant covers a push "
+                "that deploys. The pass taken up again names it with "
+                "`--ask-push`, or ends with `--leave-out`.",
+        asks=[{
+            "kind": "decision",
+            "headline": f"Push the fixes in {names}, which deploys",
+            "body": "I recommend it: you ruled "
+                    f"{_named(loop, fx, keys, waiting=True)} `fix now`, and "
+                    "nothing of that is on a stage before this push. The driver "
+                    "gates it first and has the project's checks read it. The "
+                    f"slice's run pushed nothing in {names}, so no push there was "
+                    f"put to you. {push_ask.deploys(loop)}\n\n"
+                    f"{_where(fx, keys)}",
+            "options": [{"label": PUSH,
+                         "line": f"The fixes in {names} go out once their gate "
+                                 "is green, and deploy."}, _leave(loop, fx)],
+            "recommend": PUSH}])
 
 
 def _check_hold(loop, root: Path, base: str, ran: dict, over: str) -> None:

@@ -5561,6 +5561,31 @@ parallel to other work? I think that would gain more."
   One more was found by the second play of the cards, and is fixed: an edit that lay in a held repo before the pass was
   dropped where its base was put back (`_wrap_up_settle`).
 
+  **Three gaps that these fixes left**, closed after them (2026-12-25). Each has a test that was red before it, and a replay
+  in the same folder that says `STILL SO` at `916ac752` and `NO LONGER` since.
+
+  | Left of | What was still so | Closed |
+  |---|---|---|
+  | L17 | Behind the last phase a rewrite after a kill was held against where that phase had left the base. So a commit of the wrap-up's or of a test-fixer's that somebody took off came back with the docs' branch, or a red phase's, and went out. `loop/killed_tail_rewrite.py` | `base_left`, a mark beside `base_seen`, moved on as the run comes to work in a repo, as something lands there and as the driver rebases it. The same stop at each step, and the same way out |
+  | L15 | What somebody edited on a phase's branch while its gate ran, with no stop, was committed by the test-fixer's round, or was gone with one that was taken back. `stop/edit_in_a_gate.py` | `over_a_stop.in_a_gate`: put aside before that session starts, or as the driver is stopped in that gate, with its event. What the suite leaves again, round after round, is told of once |
+  | L6 | The fixes pass pushed, and deployed, a fix in a repo that nobody was asked about. `pass/push_unasked.py` | The pass stops before its first push (`push_ask`): `Push them` or `Leave the fixes out`. `fixes` takes `--ask-push` and `--no-ask-push` as `run` does |
+
+  The fourth of that report stays as it is, by L15's own words: a new file that somebody adds on a phase's branch after a kill
+  goes to the next writer as the dead one's. It is on AIWF-383.
+
+  **The calls of these three.**
+  - **`base_seen` does not move**, since `slice_commits.find` tells by it which commits no session reported. The new mark stands
+    beside it. It also stands behind the rebase that a phase's start makes, which hid a rewrite of a phase's own commits too.
+  - **A new file is the suite's where an earlier gate had left it in that checkout as well**, a new folder counted as one. So the
+    first time it has an event, whose words say that the tests may have left it. An edit of a file that git has always has one.
+    A person's new file under the very name of one that was put aside before has a copy and no event.
+  - **A repo counts as pushed by the run where its record or git's own log of this checkout has a push of the run's commits.** One
+    that went out of another clone alone is asked about once more.
+  - **The pass asks about all its unasked repos at once**, before its first gate, and `Leave the fixes out` holds for all that is
+    not on origin, an agreed repo's fix among it, as at its other stops.
+  - **An edit while the full test run or Delivery's gate runs on the base is as it was**: a test-fixer's session there can still
+    commit it. It is the same case one step on, was not asked for here, and is on AIWF-383.
+
   **What became of the cards**, each played once more on the tip:
   - *Delivery's rounds*, with W8's 8 and 10: AIWF-380. "The gate tests what is checked out" is closed by L13.
   - *What became of a fix*: AIWF-381. Its case `reverted` is closed by L21.
@@ -6796,6 +6821,12 @@ Each item appends a line here for what it changed, in the changelog's own voice.
   commit that it pushes. A phase's commit in a repo where something older waits unpushed is the operator's action. No
   rewrite by hand takes a phase off the record. The fixes pass sets a repo up again wherever its tree changed, and in a
   tree that sessions share only a commit its session reports is pushed or settles an entry.
+- **What the fixes of the last review left.** After a kill a base that somebody rewrote is seen at every step, what the
+  wrap-up and the test-fixers had committed among it (`base_left`). What somebody edits on a phase's branch while its gate
+  runs is put aside before the fix round's session starts, and the report says where; what the project's tests leave there
+  each time is told of once. And the fixes pass asks before its first push of a repo that the operator was not asked about
+  and the run did not push (`push_ask`): `/dev:run-slice` passes `fixes` the same `--ask-push` as the run, or
+  `--no-ask-push`.
 
 ## 9. Rulings
 

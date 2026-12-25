@@ -7,7 +7,7 @@ there is theirs, wherever the stop fell. No step can tell that by itself: each
 finds a commit or an edit and takes it for its session's, or throws it away with
 what that session is taken back for.
 
-So it is told in one place, at two moments.
+So it is told in one place, at three moments.
 
 **As the run comes to work in a repo** (`clear`): before it cuts a phase's branch
 or the docs' there, and as each pass of Delivery begins, which gates what is
@@ -21,7 +21,14 @@ short. A driver that ends takes down how it leaves each repo (`take_down`, `stoo
 in state.json): the branch and the commit that are checked out, where the base
 stands, and the tree with what is uncommitted in it. The next driver's first work
 is to hold what it finds against that, before a session, a gate or an install
-runs. At both moments:
+runs.
+
+**While a phase's gate runs** (`in_a_gate`): no session is at work on the phase's
+branch, so an edit that came in there is put aside before the one that fixes the
+red, or as the driver stops there. The branch is the phase's, so a commit there is
+too.
+
+At the first two:
 
 - **An edit** is put aside (put_aside.py), and the operator is told. What the
   stopped session had left uncommitted stays as it was, for that session.
@@ -42,7 +49,7 @@ runs. At both moments:
 **A driver that was killed took nothing down.** Then nobody can tell a session's
 half-done work from an edit, and all of it is put aside. The session that is
 taken up again is told where, since it knows its own (`told`). Whether a base was
-rewritten is told by where the run last saw it (`base_seen`).
+rewritten is told by where the run last had it in hand (`base_left`).
 
 A phase's own branch is looked at for an edit alone, and what is committed on it is
 the phase's, and reviewed. With no session to go back to, its next writer is told
@@ -63,7 +70,7 @@ import put_aside
 import slice_commits
 from loop_errors import Bailout
 
-STEP, FOUND = "stop", "found"       # of put_aside.STEPS
+STEP, FOUND, GATE = "stop", "found", "gate"     # of put_aside.STEPS
 
 
 def _roots(loop) -> list[tuple[Path, str]]:
@@ -86,17 +93,75 @@ def take_down(loop) -> dict[str, dict]:
     for root, base in _roots(loop):
         with contextlib.suppress(Bailout, OSError):
             out[str(root)] = {
-                "branch": loop._current_branch(root),
-                "head": loop.git("rev-parse", "HEAD", root=root),
-                "base": loop.git("rev-parse", f"refs/heads/{base}", root=root),
-                "tree": loop._tree_now(root)}
+                **stands(loop, root),
+                "base": loop.git("rev-parse", f"refs/heads/{base}", root=root)}
     return out
+
+
+def stands(loop, root: Path) -> dict:
+    """What is checked out in `root`, with what is uncommitted there."""
+    return {"branch": loop._current_branch(root),
+            "head": loop.git("rev-parse", "HEAD", root=root),
+            "tree": loop._tree_now(root)}
+
+
+def in_a_gate(loop, root: Path, stood: dict) -> None:
+    """What came into a phase's checkout at `root` while its gate ran, which had
+    begun on `stood` (`stands`), put aside before the session that fixes the red:
+    nobody of the run's was at work there, and that session would commit it as
+    its own. What a dead round had left there stays, as its next writer is told.
+
+    The gate's own tests can have left it, and they do so round after round. So
+    of new files alone, which an earlier gate had left there too, nobody is told
+    once more: an event a round would hide the one over an edit."""
+    now, before = loop._tree_now(root), len(loop.state.get("put_aside") or ())
+    if not stood["tree"] or not now:
+        return
+    known = {path for row in loop.state.get("put_aside") or ()
+             if (row["step"], row["repo"]) == (GATE, str(root))
+             for path in row.get("new") or ()}
+    _edits(loop, root, stood, loop._current_branch(root), GATE)
+    for row in (loop.state.get("put_aside") or [])[before:]:
+        new, alone = _new(loop, root, stood["tree"], now)
+        row["new"] = sorted(new)
+        if alone and known.issuperset(new):
+            row["entry"] = put_aside.TESTS
+            loop.log(f"[aside] {', '.join(row['new'])} in {root.name} was left "
+                     "by an earlier gate too: the tests do that")
+        loop._save_state()
+
+
+@contextlib.contextmanager
+def gate(loop, root: Path):
+    """A phase's gate, or the measurement of its red, at `root`. A stop in the
+    middle of it puts aside what came in (`in_a_gate`) before the driver takes
+    down how it leaves the tree: the next one would find an edit there as this
+    one had left it, and hand it to the phase's writer. Yields how the tree
+    stood."""
+    stood = stands(loop, root)
+    try:
+        yield stood
+    except BaseException:
+        with contextlib.suppress(Bailout, OSError):
+            in_a_gate(loop, root, stood)
+        raise
+
+
+def _new(loop, root: Path, was: str, now: str) -> tuple[set[str], bool]:
+    """What the tree `now` has and `was` has not, a new folder by its own name,
+    and whether that is all that differs."""
+    def differ(*how):
+        return loop.git("diff-tree", "-r", "--no-renames", "--name-only", *how,
+                        was, now, root=root).splitlines()
+    new = set(differ("-t", "--diff-filter=A"))
+    return ({path for path in new if path.rpartition("/")[0] not in new},
+            not differ("--diff-filter=a"))
 
 
 def clear(loop, roots: Iterable[Path] | None = None) -> None:
     """Each of the run's repos, or of `roots`, as the run comes to work in it:
-    its base checked out and nothing uncommitted there. A repo that sessions
-    share is every session's, and is left."""
+    its base checked out and nothing uncommitted there, and where that base stands
+    on record. A repo that sessions share is every session's, and is left."""
     for root in roots or [root for root, _ in loop._touched_roots()]:
         loop._assert_own_checkouts([root])
         if loop._works_in_worktree(root) or not (root / ".git").exists():
@@ -105,6 +170,7 @@ def clear(loop, roots: Iterable[Path] | None = None) -> None:
         put_aside.head(loop, FOUND, root)
         aside(loop, root, step=FOUND)
         _back(loop, root, on, loop._base_branch(root), "[aside]")
+        slice_commits.leave_base(loop, root)
     put_aside.report(loop)
 
 
@@ -132,6 +198,9 @@ def look(loop) -> None:
         _back(loop, root, on, _left_on(loop, root, base, stood, on), "[resume]")
     put_aside.report(loop)
     history_rewrite.over_a_stop(loop, stood_at)
+    for root, base in _roots(loop):
+        if not _open_rounds(loop, root):    # whose commits may be taken back
+            slice_commits.leave_base(loop, root, base)
 
 
 def _back(loop, root: Path, on: str, back: str, label: str) -> None:
@@ -153,17 +222,21 @@ def _writer_waits(loop, branch: str) -> bool:
 
 def _bases(loop, was: dict[str, dict]) -> dict[str, str]:
     """Where the base of each repo stood before the stop, {root: sha}. Of a
-    driver that was killed only `base_seen` is left. The driver may have rebased
-    the base onto origin since, which takes nothing off it: so that commit is one
-    to go by only where something of it is gone."""
-    out, seen = {}, loop.state.get("base_seen") or {}
+    driver that was killed there is where the run last had it in hand,
+    `base_left`, or `base_seen` in a state that an older plugin wrote. The
+    driver, or a session, may have rebased the base onto origin since, which
+    takes nothing off it: so that commit is one to go by only where something of
+    it is gone."""
+    out, state = {}, loop.state
+    left = {**{key: sha for key, (_, sha) in (
+        state.get("base_seen") or {}).items()}, **(state.get("base_left") or {})}
     for root, base in _roots(loop):
         key = str(root)
         if key in was:
             out[key] = was[key]["base"]
-        elif key in seen and not loop._work_is_in(base, seen[key][1], root) \
-                and history_rewrite.took_out(loop, root, seen[key][1], base):
-            out[key] = seen[key][1]
+        elif key in left and not loop._work_is_in(base, left[key], root) \
+                and history_rewrite.took_out(loop, root, left[key], base):
+            out[key] = left[key]
     return out
 
 
@@ -214,9 +287,10 @@ def _left_on(loop, root: Path, base: str, stood: dict | None, on: str) -> str:
     return base
 
 
-def _edits(loop, root: Path, stood: dict | None, on: str) -> None:
+def _edits(loop, root: Path, stood: dict | None, on: str,
+           step: str = STEP) -> None:
     """What is uncommitted in `root` and was not as the driver before this one
-    ended, put aside."""
+    ended, or as a gate began, put aside."""
     if not loop._worktree_dirty(root) or stood and as_left(loop, root, stood):
         return
     now, left = loop._tree_now(root), stood and stood["tree"]
@@ -224,9 +298,9 @@ def _edits(loop, root: Path, stood: dict | None, on: str) -> None:
             stood["branch"], stood["head"]] and left != loop.git(
                 "rev-parse", "HEAD^{tree}", root=root):
         # beside what the session had left there
-        put_aside.beside(loop, STEP, root, left, now)
+        put_aside.beside(loop, step, root, left, now)
     else:
-        aside(loop, root, known=bool(left) and left == loop.git(
+        aside(loop, root, step=step, known=bool(left) and left == loop.git(
             "rev-parse", f"{stood['head']}^{{tree}}", root=root, check=False))
 
 

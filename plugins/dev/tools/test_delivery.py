@@ -76,7 +76,7 @@ class DoorLoop(t.FetchingLoop):
         n = len(self.delivery_gate_calls) + 1
         if n in self.gate_at:
             self.gate_at[n](self)
-        self.did.append(f"gate {Path(root).name}")
+        self.did.append(f"gate {Path(root or self.repo_root).name}")
         if self.gate_cmd in (older or {}):      # what it is told to pass over
             ds["gate_runs"] += 1
             self.delivery_gate_calls.append((Path(root).name, "older"))

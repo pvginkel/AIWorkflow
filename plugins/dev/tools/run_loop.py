@@ -1756,6 +1756,10 @@ FIXES_DOCS = {
         "before-the-push", "what its fixes owe before their push",
         f"{_PASS_GOES_ON}: it reads the close-out report again, or ends with "
         "the fixes left out."),
+    "push_ask": (
+        "push", "a push of its fixes nobody asked you about",
+        f"{_PASS_GOES_ON}: with that push, or to its end with the fixes left "
+        "out."),
     "service_oom_killed": (
         "service-oom-killed", "a container killed for memory",
         f"{_PASS_GOES_ON}, in the environment once the container has the "
@@ -7296,6 +7300,7 @@ class RunLoop:
         self.state.pop("taking", None)
         now = self.git("rev-parse", f"refs/heads/{line}", root=root)
         self._move_start(root, was, tip, now, shared)
+        slice_commits.leave_base(self, root, base)
         self.log(f"{self._origin_label(phase_id)} {line} and origin/{base} "
                  f"had diverged in {root.name} ({own} commit(s) local, "
                  f"{behind} on origin) — "
@@ -12243,46 +12248,51 @@ class RunLoop:
         executor round is reattached (`_reattach_round`); a round that died
         in its measurement or its fixer — `gate_fix_open` still names it —
         is measured again and its fixer dispatched afresh, a fixer's
-        session never reattached (`_drop_fixer_reattach`)."""
+        session never reattached (`_drop_fixer_reattach`). What came into
+        the tree while the gate ran is put aside before either session
+        (`over_a_stop.in_a_gate`)."""
         while True:
             merge_base = self._merge_base(phase.id, target.git_root, base,
                                           branch)
-            passed, gate_log = self._phase_gate(phase.id, ps, outputs,
-                                                target, merge_base)
-            if passed:
-                if ps.pop("gate_fix_open", None) is not None:
-                    self._save_state()
-                return
-            writer = self._reattach_round("code-writer", phase.id) is not None
-            reopened = (not writer and ps["gate_fix_rounds"] > 0
-                        and ps.get("gate_fix_open") == ps["gate_fix_rounds"])
-            if ps["gate_fix_rounds"] >= GATE_FIX_CAP \
-                    and not (writer or reopened):
-                raise Bailout(
-                    "gate_red", phase=phase.id,
-                    details=f"gate still red after {GATE_FIX_CAP} gate-fix "
-                            f"rounds (latest output: {gate_log})",
-                )
-            if not (writer or reopened):
-                ps["gate_fix_rounds"] += 1
-                ps["gate_fix_open"] = ps["gate_fix_rounds"]
-            r = ps["gate_fix_rounds"]
-            self._save_state()
-            if writer:
-                m = self._measurement_of(ps, r)
-            else:
-                if reopened:
-                    self.log(f"[P{phase.id}] gate-fix round {r} died before "
-                             "its fix — measured again, its test-fixer "
-                             "dispatched afresh")
-                m = self._measure_red(
-                    phase.id, ps, outputs, target,
-                    self._red_base(phase.id, target, merge_base), r, gate_log)
-                if m["older"]:
-                    ps.pop("gate_fix_open", None)
-                    self._save_state()
-                    self._report_older_red(phase.id, target, m)
+            with over_a_stop.gate(self, target.work_root) as stood:
+                passed, gate_log = self._phase_gate(phase.id, ps, outputs,
+                                                    target, merge_base)
+                if passed:
+                    if ps.pop("gate_fix_open", None) is not None:
+                        self._save_state()
                     return
+                writer = self._reattach_round("code-writer", phase.id) is not None
+                reopened = (not writer and ps["gate_fix_rounds"] > 0
+                            and ps.get("gate_fix_open") == ps["gate_fix_rounds"])
+                if ps["gate_fix_rounds"] >= GATE_FIX_CAP \
+                        and not (writer or reopened):
+                    raise Bailout(
+                        "gate_red", phase=phase.id,
+                        details=f"gate still red after {GATE_FIX_CAP} gate-fix "
+                                f"rounds (latest output: {gate_log})",
+                    )
+                if not (writer or reopened):
+                    ps["gate_fix_rounds"] += 1
+                    ps["gate_fix_open"] = ps["gate_fix_rounds"]
+                r = ps["gate_fix_rounds"]
+                self._save_state()
+                if writer:
+                    m = self._measurement_of(ps, r)
+                else:
+                    if reopened:
+                        self.log(f"[P{phase.id}] gate-fix round {r} died before "
+                                 "its fix — measured again, its test-fixer "
+                                 "dispatched afresh")
+                    m = self._measure_red(
+                        phase.id, ps, outputs, target,
+                        self._red_base(phase.id, target, merge_base), r, gate_log)
+                    if m["older"]:
+                        ps.pop("gate_fix_open", None)
+                        self._save_state()
+                        self._report_older_red(phase.id, target, m)
+                        return
+                over_a_stop.in_a_gate(self, target.work_root, stood)
+            if not writer:
                 fixer = self._gate_fixer(phase, ps, outputs, target,
                                          merge_base, branch, where, r, m)
                 passes = (fixer["as"] == "blocked" and self._passes_again(
@@ -18877,6 +18887,7 @@ class RunLoop:
             made += [{"repo": key, "sha": sha} for sha in shas]
             self.log(f"[wrap-up] {len(shas)} commit(s) of {info['branch']} "
                      f"taken into {base} in {root.name}")
+            slice_commits.leave_base(self, root, base)
         if made:
             self._base_dispatch("wrap-up", 1)["commits"] = made
         self._wrap_up_decide(wu, "landed")
@@ -20272,6 +20283,7 @@ class RunLoop:
         # after this pass is this pass's.
         (self.slice_dir / "bailout.json").unlink(missing_ok=True)
         self.state["driver"] = {**self._slice_lock.driver, "pass": "fixes"}
+        push_ask.launched(self)
         # A test-fixer's round in its delivery is taken up again. The wrap-up's
         # session never is: the pass starts over from a clean slate.
         cut_short = self.state.get("in_flight") or {}
@@ -22228,7 +22240,8 @@ def cmd_fixes(args) -> None:
               file=sys.stderr)
         sys.exit(2)
     loop = RunLoop(slice_dir, resume=True, verbose=args.verbose,
-                   spec_push=bool(args.spec_push))
+                   spec_push=bool(args.spec_push),
+                   ask_push=getattr(args, "ask_push", None))
     # an option given with no words is the answer all the same
     loop.fixes_answer = next(
         ((what, words) for what, words in (
@@ -23175,6 +23188,23 @@ def cmd_status(args) -> None:
               f"  {h['role']} r{h['round']} → {h['outcome']}")
 
 
+def _ask_push_options(parser: argparse.ArgumentParser) -> None:
+    """What a launch of a run or of its fixes pass says of the grant for a push
+    that deploys (push_ask.py)."""
+    granted = parser.add_mutually_exclusive_group()
+    granted.add_argument("--ask-push", metavar="REPO", nargs="*", default=None,
+                         help="the brief's grants hold back a push that deploys: "
+                              "the driver pushes these repos, the ones the "
+                              "operator agreed to, each named as a phase names "
+                              "its Target, and stops before the first push of "
+                              "any other; kept for the launches after it that "
+                              "do not give it")
+    granted.add_argument("--no-ask-push", dest="ask_push",
+                         action="store_const", const=False,
+                         help="the brief's grants pre-approve a push that "
+                              "deploys by now: lifts an earlier --ask-push")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -23197,18 +23227,7 @@ def main() -> None:
                             "`step`; kept for the resumes that do not give it")
     run_p.add_argument("--spec-push", action="store_true",
                        help=SPEC_PUSH_HELP)
-    granted = run_p.add_mutually_exclusive_group()
-    granted.add_argument("--ask-push", metavar="REPO", nargs="*", default=None,
-                         help="the brief's grants hold back a push that deploys: "
-                              "the driver pushes these repos, the ones the "
-                              "operator agreed to, each named as a phase names "
-                              "its Target, and stops before the first push of "
-                              "any other; kept for the resumes that do not give "
-                              "it")
-    granted.add_argument("--no-ask-push", dest="ask_push",
-                         action="store_const", const=False,
-                         help="the brief's grants pre-approve a push that "
-                              "deploys by now: lifts an earlier --ask-push")
+    _ask_push_options(run_p)
     run_p.set_defaults(func=cmd_run)
 
     fixes_p = sub.add_parser(
@@ -23231,6 +23250,7 @@ def main() -> None:
                               "`wait` command to follow it with")
     fixes_p.add_argument("--spec-push", action="store_true",
                          help=SPEC_PUSH_HELP)
+    _ask_push_options(fixes_p)
     answer = fixes_p.add_mutually_exclusive_group()
     answer.add_argument(f"--{fixes_delivery.GO_ON}", metavar="WORDS",
                         help="the operator's answer to a red build or a failed "
