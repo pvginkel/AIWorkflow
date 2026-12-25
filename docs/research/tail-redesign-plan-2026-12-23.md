@@ -1,10 +1,10 @@
 # The run after its coding, redesigned — the specification and the plan (AIWF-346)
 
-**Status:** written 2026-12-23 from the operator's rulings of that day, to be worked as a Pilot
-project on the branch `tail-redesign` of this repo. Nothing on `main` changes until the operator's
-word at the deploy gate (§8, item G), and the installed plugin stays at 0.10.x until then. §1 to
-§7 are the specification, §8 the items in their order, §9 the rulings, §10 a map of the driver's
-code as it stood when this was written.
+**Status:** released on 2026-12-25 as `dev` 0.11.0, on the operator's word at the deploy gate (§8,
+item G, which stays open until the first real slice has been through). Written 2026-12-23 from the
+operator's rulings of that day, and worked as a Pilot project on the branch `tail-redesign` of this
+repo and of PilotApp, which `main` has whole and which is gone. §1 to §7 are the specification, §8 the
+items in their order, §9 the rulings, §10 a map of the driver's code as it stood when this was written.
 
 **Where it comes from.** The design was put to the operator in PilotAppSpecs
 `handovers/post-coding-structure_2026-12-22.md`, and the measurements behind it are in that repo's
@@ -5750,12 +5750,23 @@ parallel to other work? I think that would gain more."
   707 tests hold the six scripts, `scripts/roll-check.py` among them. A `--build <n>` of the follow's reads one
   build of the past, for the review.
 
-  **Unproven until the release** (brought up to date with the fixes of the review of the last fixes):
+  **Shown by the release's push**, `4392cf90` on 2026-12-25, whose build is #354, each held against `track_build.py`,
+  `kubectl` and Jenkins read beside it:
 
-  - a real roll watched by the wrapper to its end, and the follow waiting on a real build that still runs. The ride of a
-    build was to show both and was never made, since no build of `main` started after #346. The release's own push shows
-    them first, and the first real slice after it the same under the driver;
-  - the scan run from `origin/main`'s own copy: `origin/main` has none before that push;
+  - **A real roll watched by the wrapper to its end.** It pushed at 13:50:58, took the build's pins in at 14:13, saw the
+    old pod go and the new one get ready, and ended at 14:14:44 with exit 0: 25.7 s down, 5,474 reads, 27 of them failed,
+    all in the gap. The new pod runs four containers of `dev-354`, the editors' proxy's among them, which the wrapper
+    had not met before.
+  - **The follow behind it**: exit 0 in two seconds, "delivered: PilotApp/Build-Main #354 is green, and pilot-dev runs it".
+    `AaC/PilotApp` #328 is green too.
+  - **Production unmoved**: `production-record.py --compare` exit 0, on the pod and the release of before the push.
+  - **The scan run from `origin/main`'s own copy**, by the table's command, now that `origin/main` has one: exit 0.
+
+  **Unproven still:**
+
+  - the follow waiting on a real build that still runs. Over PilotApp the wrapper stays until the roll is over, so the
+    follow finds the build ended. It waits by itself only behind a wrapper that ended early, as one whose listings failed;
+  - all of it under the driver, which the first real slice shows;
   - a rollout that fails on the real stage, and a real eviction or lost node. What the tests feed of a pod has the
     columns and the values of a real one;
   - the three hours of a wait that runs out: played with the clock faked, or cut short;
@@ -6840,6 +6851,35 @@ parallel to other work? I think that would gain more."
   closed, and with them the cards taken from the Fieldnotes round (AIWF-322, AIWF-329,
   AIWF-335, AIWF-337, AIWF-342, and AIWF-332 if it moved), each in the form Fieldnotes reads:
   Done, Resolved, and a comment whose first line is `Resolved: pvginkel/AIWorkflow@<sha>`.
+
+  **The release, 2026-12-25**, on the operator's Done in https://pilot.ginbov.nl/projects/tail-redesign/items/3. The box is
+  ticked once the first real slice has been through its new tail, and AIWF-346, P-665 and EPIC-19 are closed with it.
+
+  - **Before it.** `begun_before.py` refused no run, at 13:37, 13:47 and 13:50 UTC. Two runs were not over, slices 055 and 104, both
+    halted in their coding. No fixes pass was under way. RecipeImportServer's manifest lost its `client` at 13:39 (`0c8efdf3` there).
+    0.10.187 is kept in the shared home, `t12/dev-0.10.187`.
+  - **The plugin**, 0.11.0, `db8a19b` on `main` at 13:48: the suite green, 3,032 passed, the linter clean, and PilotApp's scan over
+    the 91 commits with nothing found. In production's shared home at 13:49 and in `kubecoder-dev`'s at the same minute, its `ref`
+    taken out: 132 files in each, every one the release's.
+  - **Why 0.11.0** and not 0.10.188: a run that a 0.10 plugin took past its coding is refused, as the two minors before it each
+    changed what a project or a stage has to do. No rule names the case.
+  - **PilotApp**, `4392cf90` on `main` at 13:51, with its `main` merged in (`f796b5c8`). What slices 089 and 091 had changed in the two
+    old pages is carried to the new ones, and the pages know the editors' proxy and the status-matrix glue (`12b9120f`). The scan
+    had its eight hits, all accepted by the operator's answer, and no other. Build-Main #354 is green, 15,356 backend tests and
+    1,478 of the browser's, and `pilot-dev` runs `dev-354` since 14:14. What the push showed is under P1, *Shown by the release's push*.
+  - **One gap found on the way, and fixed** (`0afbad99`): `production-record.py` did not know the image of the editors' proxy, which
+    production's pod has run since release-83. A promotion between the record and the comparison would have read as somebody's
+    change by hand. The follow, the wrapper and the roll check needed nothing for slice 091.
+  - **The roll check's tests** were over the 1,000 lines a plan is refused on once `main` was in. Their stage is a module of its own
+    now, `rolled.py` (`4392cf90`).
+  - **PilotAppSpecs**: the pointers and what still told the old run, `bb5a8c47` and `69341133`.
+  - **PilotApp's public topic branches**, ten `pilot/*` and `unit-layer`: the nine with commits that `main` lacks were read over all of
+    those, with the test account's name and password among what was looked for. Nothing found.
+  - **Closed**: AIWF-322, AIWF-329, AIWF-335, AIWF-337, AIWF-342 and AIWF-347. P-662 was closed before.
+  - **Cleared**: `tail-redesign` on origin in both repositories, and in the shared home `t7/w7`, `t9`, `t10` and `t11` but for
+    `t11/f1/fresh_clone.py`, which AIWF-419 names. So the scripts and the evidence that E1, E2 and W7 cite there are gone.
+  - **Not seen**: a run that was coding as the plugin changed. There was none, so the `plugin_version` stop at a real release is as
+    unrehearsed as before.
 - [ ] **After G: the driver split.** A card, not an item of this project: `run_loop.py` cut into
   modules by step, behaviour unchanged, the suite as its proof (§9, C1).
 
