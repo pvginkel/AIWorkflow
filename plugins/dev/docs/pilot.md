@@ -367,12 +367,13 @@ but the spec repo's:
 
 ```bash
 mkdir -p <folder>
-git -C <repo> bundle create <folder>/<NNN_slug>.<repo's name>.bundle --branches --not origin/<base>
+git -C <repo> bundle create <folder>/<NNN_slug>.<repo's name>.bundle <base> --branches='*/<NNN>-*' \
+  --not origin/<base>
 ```
 
-- It holds what origin's base lacks of every local branch, the base, `phase/…` and `aside/…` alike, and
-  takes the place of the file an earlier turn wrote. A commit that is on a topic branch alone, where an
-  older plugin pushed it, is kept like any other.
+- It holds what origin's base lacks of the base here and of the slice's own branches, `phase/<NNN>-…` and
+  `aside/<NNN>-…`, and takes the place of the file an earlier turn wrote. A commit that is on a topic branch
+  alone, where an older plugin pushed it, is kept like any other.
 - `Refusing to create empty bundle` says that everything is out. The slice's file for that repo is deleted
   then, in whichever task's folder it lies. The same holds where the one branch left is a landed
   wrap-up's whose commits went out under other hashes: `git cherry origin/<base> <branch>` prints no `+`.

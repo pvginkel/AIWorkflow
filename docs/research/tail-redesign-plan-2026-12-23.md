@@ -6782,8 +6782,8 @@ parallel to other work? I think that would gain more."
       operator's to rule. What the skill and the pages say to a session needs no ruling.
     - *Built, in prose alone.* `pilot.md` § Commits that are not out has the rule for every stage, with the commands, and
       `run-slice`'s `SKILL.md` says it where a turn ends (its rows for 7 and 130, its bounds) and at the start's launch. No code
-      repo's commit goes to a topic branch. Before a turn that ends with no document open, what `origin/<base>` lacks of every local
-      branch is kept as a git bundle, `<NNN_slug>.<repo>.bundle` in `/home/ubuntu/.pilot-xfer/<project>/<task>/`, which no
+      repo's commit goes to a topic branch. Before a turn that ends with no document open, what `origin/<base>` lacks of the base
+      and of the slice's own branches is kept as a git bundle, `<NNN_slug>.<repo>.bundle` in `/home/ubuntu/.pilot-xfer/<project>/<task>/`, which no
       check is asked about, and which so holds a commit that a check held and somebody else's too. The slice's folder is pushed with
       it, and the turn's last line names the file. The slice's next start finds it by the slice's name, whatever its task, and a turn
       that ends with everything out deletes it.
