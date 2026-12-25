@@ -52,6 +52,12 @@ takes, `<task>` the brief's plan task, and a tool is
   of the start's push ask, and each one agreed to since. With none agreed to it stands alone. The driver
   then asks before the first push of any other. A launch whose brief pre-approves it by now carries
   `--no-ask-push` in its place.
+- **You push no commit of a code repo to a topic branch**, though the brief's grants allow it and ask
+  that no work stays committed here alone. What stands here unpushed has not passed the project's checks,
+  and a check may have held it or the driver put it aside, while a topic branch is as public as the base.
+  Before each turn that ends with none of your documents open, a halt's and a stop's among them, keep
+  those commits in a bundle instead, in the brief's folder for files between sessions, as pilot.md
+  § Commits that are not out says. The turn's last line names the file.
 
 ## The start
 
@@ -82,7 +88,9 @@ takes, `<task>` the brief's plan task, and a tool is
    turn. It is asked once a run: a start that finds it answered goes on as the continuation says,
    and with every such repo held there is nothing to ask.
 4. **Move the slice card** from planned to in progress, unless an earlier run moved it.
-5. **Launch, detached**: `run_loop.py run <slice> --detach --step <task> --spec-push`, with
+5. **Launch, detached.** First look for commits that an earlier turn of this slice kept, and take them
+   in (pilot.md § Commits that are not out): the loop does not see that they are missing, and delivers
+   without them. Then `run_loop.py run <slice> --detach --step <task> --spec-push`, with
    `--resume` where `<slice>/state.json` exists. Where that run was stopped on what the slice owes
    (`bailout.json`'s `reason: owed_hold`), what is settled since is struck first, as
    [the continuation](#the-continuation) says. The launch returns once the run holds the slice, its
@@ -120,8 +128,8 @@ stands, with no `--for` and no shorter `timeout`, however often a reminder comes
 | **0**, complete | [the close-out](#the-close-out) |
 | **4**, a question | `reason: prerun_action` goes to [the actions owed before the run](#the-actions-owed-before-the-run) first. Otherwise, register the `document:` line's file; attach `plan.md` and every file an `attach:` line names; commit `asks/` and those files; end the turn. With no `document:` line, put `bailout.json`'s details as a `question` document first. |
 | **3**, an error, or **1** | [the diagnosis](#an-error) |
-| **7**, halted | end the turn, its last message the `halted:` line |
-| **130**, interrupted | someone stopped the driver: end the turn saying where; a nudge resumes it |
+| **7**, halted | keep what is not out (pilot.md § Commits that are not out); end the turn, its last message the `halted:` line and the file kept |
+| **130**, interrupted | someone stopped the driver: keep what is not out, as at 7; end the turn saying where, and the file kept; a nudge resumes it |
 
 A `plugin_version` bail is relaunched from the installed `tools/` path `bailout.json` names, not
 from `${CLAUDE_PLUGIN_ROOT}`: this session's copy is the stale one.
@@ -415,9 +423,9 @@ as the continuation reads it.
 - **Notify nobody, and tell nothing outside a document.** Pilot puts what the operator needs in
   front of them. The turn's last message is one line, the one this skill names where the turn
   ends, else where the stage stands with the path of each document the turn registered or
-  printed (pilot.md § The turns). Nothing comes before it in that message: no retelling of a
-  document, no summary of the work, no finding, no offer and no question — an ask is a document,
-  and a finding is the close-out's.
+  printed (pilot.md § The turns), and behind either each file of commits it kept. Nothing comes
+  before it in that message: no retelling of a document, no summary of the work, no finding, no
+  offer and no question — an ask is a document, and a finding is the close-out's.
 - **The loop outlives this session.** A later session meets the `run.lock` refusal while the run
   lives, and waits on it. `run_loop.py stop <slice>` interrupts the run as Ctrl-C would —
   `state.json` current, the in-flight session left for `--resume` to reattach. A loop is dead

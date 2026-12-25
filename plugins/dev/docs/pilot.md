@@ -345,6 +345,65 @@ does not wait out, ended a session before Pilot's reading of the quota had come 
 `halted:` line names the limit and when it resets. The skill does as at any halt: it ends its turn on
 that line, diagnoses nothing, and resumes the loop at the nudge.
 
+## Commits that are not out
+
+**A stage never pushes a code repo's commits to a topic branch.** Its pushes of code are those its
+skill names, and no others. A topic branch is on origin as the base is, and whoever can read the
+repository reads it there. The checks a project runs before a push
+([project-contract.md](project-contract.md) § Delivery) run where the driver pushes, so nothing has
+read a commit that stopped short of that. Some stopped because a check held them, or because the driver
+put them aside as perhaps somebody else's.
+
+Both of Pilot's grants texts ask that a turn which ends with none of the stage's documents open leaves
+no work committed in its environment alone, since the environment may be reset after it, and they name
+the topic branch for that. **A stage does what they ask with a git bundle** in the folder the same texts
+name for files between sessions, `/home/ubuntu/.pilot-xfer/<project>/<task>/`. It lies in the home every
+environment shares and in no repository. The grant allows the topic branch and does not require it, so
+nothing is left to choose. The spec repo is not part of this: it is pushed as § The brief says.
+
+**Kept, before each turn that ends with none of the stage's documents open**: a halt, a stop, a run given
+up, the stage's end. In each code repo the stage worked in, for a run the paths in `state.json`'s `bases`
+but the spec repo's:
+
+```bash
+mkdir -p <folder>
+git -C <repo> bundle create <folder>/<NNN_slug>.<repo's name>.bundle --branches --not origin/<base>
+```
+
+- It holds what origin's base lacks of every local branch, the base, `phase/…` and `aside/…` alike, and
+  takes the place of the file an earlier turn wrote. A commit that is on a topic branch alone, where an
+  older plugin pushed it, is kept like any other.
+- `Refusing to create empty bundle` says that everything is out. The slice's file for that repo is deleted
+  then, in whichever task's folder it lies. The same holds where the one branch left is a landed
+  wrap-up's whose commits went out under other hashes: `git cherry origin/<base> <branch>` prints no `+`.
+- The slice's folder is committed by name and pushed with it, `state.json`, `log.txt` and `phases/` among
+  it, since a resume goes by them.
+- The turn's last line names each file and says how its commits come back in: the slice's next start takes
+  them, or, where the stage is over, `git fetch <file> <branch>`. A card filed for such commits names the
+  file too, since the branch it names may be gone with the environment.
+
+**Taken back in, at a stage's start on a slice**, after preflight and before the loop is launched. **A
+resume does not see that merged commits are missing: it goes on, and delivers without them.** So the start
+looks, whatever its brief says, and by the slice's name, since another task has another folder:
+
+```bash
+ls /home/ubuntu/.pilot-xfer/*/*/<NNN_slug>.*.bundle
+```
+
+For each file, a `github:` clone that is gone cloned to its path first:
+
+```bash
+cd <repo> && git merge-base --is-ancestor <base> origin/<base> && git switch --detach &&
+  git fetch <file> '+refs/heads/*:refs/heads/*' && git switch <base>
+```
+
+Every branch then stands as the turn left it, under the same hashes. An origin that moved meanwhile is the
+driver's to take in, so nothing is merged or rebased here. Where `git merge-base` refuses, the base has
+commits of its own and nothing was touched. With the file's among them, this is the environment that the
+turn left, and the start goes on. With others alone, taking the file in would drop them: no loop is
+launched, and the turn ends on a `question` that names both. The file stays until a turn ends with its
+commits out.
+
 ## Cards
 
 The tracker is spoken of in the workflow's vocabulary

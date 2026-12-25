@@ -6780,6 +6780,16 @@ parallel to other work? I think that would gain more."
       stand on Pebble's origin: `s009`, `s015`, `s016`, `s017`, `s018`. A session can run PilotApp's scan by hand over a
       range, as its own text says. The grants text is Pilot's (`PilotProjects/rules/grants.md`), and a change of it is the
       operator's to rule. What the skill and the pages say to a session needs no ruling.
+    - *Built, in prose alone.* `pilot.md` § Commits that are not out has the rule for every stage, with the commands, and
+      `run-slice`'s `SKILL.md` says it where a turn ends (its rows for 7 and 130, its bounds) and at the start's launch. No code
+      repo's commit goes to a topic branch. Before a turn that ends with no document open, what `origin/<base>` lacks of every local
+      branch is kept as a git bundle, `<NNN_slug>.<repo>.bundle` in `/home/ubuntu/.pilot-xfer/<project>/<task>/`, which no
+      check is asked about, and which so holds a commit that a check held and somebody else's too. The slice's folder is pushed with
+      it, and the turn's last line names the file. The slice's next start finds it by the slice's name, whatever its task, and a turn
+      that ends with everything out deletes it.
+    - *Why the start has to look.* A resume in a fresh clone does not see that merged commits are missing. It goes on, ends with
+      exit 0 and calls the slice delivered without them. The one trace is a line in the log, `P1's commits … are not to be found after
+      the rewrite: its range is off the record`. Played over real git with the driver's scripted loop; nothing in the driver was changed.
   - **F2. A fix that landed with a left-out wrap-up is carded as not landed.** Run 4: the close-out's `Agree` on the event
     and on T1, which that wrap-up had fixed. The pass picked the commit, and then entered T1 as "the wrap-up left it
     with no fix and no card request", `fixes.outcome` `partial`. In each pass that lands a left-out wrap-up beside an entry
@@ -7031,6 +7041,10 @@ Each item appends a line here for what it changed, in the changelog's own voice.
   each time is told of once. And the fixes pass asks before its first push of a repo that the operator was not asked about
   and the run did not push (`push_ask`): `/dev:run-slice` passes `fixes` the same `--ask-push` as the run, or
   `--no-ask-push`.
+- **F1 of the rehearsal.** A stage no longer pushes a code repo's commits to a topic branch. What is not out when a turn ends
+  with no document open is kept as a git bundle in the folder that Pilot's brief names for files between sessions, and the slice's next
+  `/dev:run-slice` takes it back in before it launches the loop (`pilot.md` § Commits that are not out). A stopped run's folder is
+  committed and pushed with it.
 
 ## 9. Rulings
 
