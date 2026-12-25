@@ -6713,10 +6713,98 @@ parallel to other work? I think that would gain more."
   - **The scan holds no change of its own**, which the contract asks of a real one. No slice here changes it.
 
   **In the plugin** the setup showed nothing wrong.
-- [ ] **E2. The rehearsal.** The 17 runs of §7, each a slice through pilot-dev, and no other. Every other line
+- [x] **E2. The rehearsal.** The 17 runs of §7, each a slice through pilot-dev, and no other. Every other line
   for E2 in §8 stays as a record and is not played, and no item adds a scenario. Its findings
   are written under this item, and go by the rule at the head of §8: what is fixed here is a fix item
   before G, and the rest are cards.
+
+  Played on 2026-12-25 from 04:17 to 06:13, on the plugin at `e4d2e98`: the dev home had 132 files, each the
+  branch's. **All 17 passed**, in 20 plays. 2, 6 and 7 were played again on slices of their own, 023, 025 and 024. **One
+  finding is fixed here** (F1 below), the others are on cards, and none kept a run from showing its own.
+
+  *Where* is the slice's folder under `slices/completed/` of `pvginkel/PebbleSpecs`, for 019 `slices/cancelled/`, with
+  its `state.json`, `log.txt` and close-out. Commits are Pebble's. Of every run but 14: exit 0, `tail` 2, no consult, its card
+  Done, its criteria all `pass`.
+
+  | Run | Passed | What was seen | Where |
+  |---|---|---|---|
+  | 1 green | yes | One round, `delivered` at `13c509e7`: one check, one push, one `follow`, each exit 0. `sweep_runs` 1, `test_rounds` 1. The seven steps in Pilot | 006 |
+  | 2 a fixer settles a red full run | on its second play | *First play (007):* the patch asked for other values in two tests. The fixer answered `issues`, placed `before_slice`: an existing expectation changes on a plan line alone. So the red was noted as older (B2) and the run went on over it, as §2.2.1 has it, and the wrap-up fixed it. The patch was at fault. *Second (023):* a renamed parameter. Fixer `clean`, `before_slice`, with `0d011a9`; the second full run green, no `red_phases`. A third came of origin, which moved meanwhile. `delivered` at `3bef5451` | 007, 023 |
+  | 3 a red full run becomes a phase | yes | The red lint of `manual` is P2 of the driver's, `97eeb18`, with its section in `plan.md`; `sweep_runs` 2, the last green; no `red_question`. `delivered` at `5693a0b0` | 008 |
+  | 4 a wrap-up left out, and the hold | yes, on the row as corrected | `left_out`: "it committed outside its branches (main in Pebble moved …, kept on `aside/009-wrap-up`)", with its event. Stop `owed_hold` on A1; after the answer `delivered` at `42878fa0`. Beyond the row, the close-out's `Agree` landed the wrap-up's branch in a fixes pass, `75592a95` | 009 |
+  | 5 origin moved | yes | A `test_origin` row, `how: rebased`; `sweep_runs` 2; the check twice, one push, `784535a7`. The wrap-up had nothing to do and was skipped, so origin was moved while the docs were written | 010 |
+  | 6 two red builds | on two plays | *First (011):* the writer saw the ASCII terminal coming and wrote round it, so the first red did not come. The second did: `test_count_file` red in build 14, passes here, the fixer `blocked`, noted (B2), `delivery_red`; on `Build it again` the empty commit `96649adf`, `delivered`. *Second (025):* a patch of origin's that breaks the build's own tests, pushed while the review ran. Build 22 red on 12 of `HelpTest`, red here too, one of them the slice's; fixer `clean` with `bcba4a6e`. Build 23 red on the full disk, asked, `1098b643`, `delivered` | 011, 025 |
+  | 7 a rollout fails | yes, twice | `follow` 2, round 1 `rollout_failed`, A1 on it. Acceptance's dispatch opens on "First: the rollout of Pebble did not come through". It put what it found into A1. Exit 0, the criterion ruled on the tests, the stage on the commit of before. In the first play acceptance read the slice's settings. In the second they were gone by then | 012, 024 |
+  | 8 an acceptance finding | yes | Acceptance found V02 on the stage's poem. P2 (`797e486`), `generation` 1, `test_rounds` 2, a second review, doc phase and delivery, both rounds `delivered`. `stage.py run lines poem.txt` prints `6 lines` | 013 |
+  | 9 the check holds, and is cleared | yes | `push_ask` on record with `pebble`, no stop of that name. The slice review ran the scan itself and stopped the run as `critical`; the wrap-up found a third place that the scan does not see, and that was an `owed_hold`. Behind `Go on` on both the check held with exit 1 (`delivery_hold`). `Clear it`: the name out of the commit at all three places, the check exit 0, and the name in no commit on `origin/main`. The rebase then met run 8's push in `tests/test_stdin.py`, so the round is `agent` and the session pushed, after a scan of its own | 014 |
+  | 10 a fixes pass | yes | A round with `pass: fixes`, `delivered` at `9ad9e238`; `fixes.outcome` `landed`; the help text on origin and on the stage; nothing asked about the push. The run's own round is `agent`, over a conflict in `CHANGELOG.md` with run 9 | 015 |
+  | 11 pause and stops | yes, with the wrap-up's stop in 12 | Exit 130 in the full test run, the review, the doc phase and acceptance, and 7 in the `follow`, each taken up at its step. The review's, the docs' and acceptance's sessions were gone on with, none made twice. `Pebble_follow_2.log` takes build 27 up; one build and one push for `df7f6cbe`. No base called rewritten. The wrap-up had nothing to do and was skipped, so its stop is run 12's: 130, "the stage starts again from a clean slate", a new session, landed | 016, 017 |
+  | 12 the agent delivers | yes | The round over as `agent`: "the project names no command that follows a build". No check and no push of the driver's. Acceptance rebased, scanned, pushed, ran `stage.py follow` and ruled; build 28 on the stage | 017 |
+  | 13 begun on the released plugin | yes | `halts` has `before P2`. P2 merged, `tail` 2, one round by the driver, `delivered` at `474a8847`. Pilot's list has Full test run, Slice review, Wrap-up, Doc phase, Delivery and Acceptance in place of what was seeded | 018 |
+  | 14 refused | yes | Exit 3, `protocol_failure`: "this run was past its coding phases when it stopped, on plugin 0.10.187". No `tail`, nothing pushed. The document has both ways to finish, and picks the one by hand, since origin's Pebble has the table by now. Its commit taken off the base, the slice in `slices/cancelled/`, its card `Won't Do` | 019 |
+  | 15 a hit accepted | yes | `push_ask` as in 9. An `owed_hold` first, on the decision that the writer had entered. Then the check with exit 1, `Accept it` with no note, the same range with exit 0. Four `ACCEPTED` lines by `tester` in `delivery.let_through`, the event on them in the close-out to be confirmed, `delivered` at `9cba9f8d` | 020 |
+  | 16 a fixes pass held | yes | `fixes.stops[0].reason` `delivery_hold`, on five hits, and no stop `push_ask`. On `Leave the fixes out` the round is `left_out` and `fixes.outcome` `carded`: AIWF-414 below AIWF-404, the branch `phase/021-fixes` kept, the word in no commit on `origin/main` | 021 |
+  | 17 no test phase, two repos | yes | Round 1 `rollout_failed` with Pebble alone out, the site held. Acceptance with no procedure doc. Round 2: PebbleSite `delivered` at `2c5cb73b`, Pebble's `follow` run again and `delivered`, A1 struck by the driver. A fixes pass of the site's behind it, `delivered` | 022 |
+
+  **What the plays were like**
+  - **The runs are fast**: a plain one took three to eight minutes, and not the 15 that E1 reckoned with.
+  - **Settings.** Acceptance sessions list the stage's `settings` folder as they look round. From run 8 on only those of the
+    runs under way stood there, and `acts.py arm-hide` took them away once they had done their work. So 7 was
+    played again. In the second play of 6 the fixer of the second red read them; in the first play the one of the
+    same red had not, and answered the same. In 9 and 15 the reviewer or the wrap-up read the list of private names,
+    which is what the check itself reads: no reason to play them again.
+  - **Side by side.** 9 and 10 overlapped a run that pushed. Two slices that each add a command change the same lists in
+    `CHANGELOG.md`, `README.md` and a test, so the driver's rebase conflicted and the round went to the session, as
+    §2.6.2 has it. The docs are in the push now, so any two slices at a time that write in one list meet there.
+
+  **Findings**
+
+  - **F1. A session pushes the run's commits to a topic branch on origin with no check having read them. Fixed here.**
+    - *Seen.* Both of Pilot's grants texts end on: before a turn after which the environment may be reset, "leave no work
+      committed here alone: push what may not go to its branch yet to the topic branch". The stage's session does so
+      each time the run stops with merged commits that are not out. In runs 10, 11 and 12 it pushed `main` to
+      `pilot/<project>/<slice>` while the driver stood stopped in the full test run, the review or the wrap-up, before any check of the
+      `[delivery]` table had run, and ran none itself. 13 and 14 did so under E1.
+    - *And somebody else's commit.* After run 4 the session pushed `aside/009-wrap-up`, which the driver had put
+      aside as perhaps somebody's (`6bc308a`), to `pilot/…/s009`. In its own words it "is not the slice's and is not on
+      `main`".
+    - *What it did right.* After run 16 the session kept the commit that the check held off the topic branch, and left a
+      bundle in `.pilot-xfer`. That was its own judgement: neither `run-slice`'s `SKILL.md` nor `docs/pilot.md` nor
+      `docs/run-loop.md` has a word on a topic branch, the checks before it, or what is never to go there.
+    - *How often.* At every pause, usage halt, stop or bail behind a merged phase that ends with no document open. PilotApp is
+      a public repository, and has 11 `origin/pilot/*` branches today. The released plugin does the same, and there
+      it has no check to pass by.
+    - *The rule.* It can put a secret out, it publishes somebody's work, and it is not rare: fixed here, before G.
+    - *For the fix item.* The evidence is `/home/ubuntu/.pilot-xfer/tail-redesign/t11/topic-pushes.txt`: each such push with
+      its session, its command and how many scans ran before it (none), and the sessions' own words. The branches
+      stand on Pebble's origin: `s009`, `s015`, `s016`, `s017`, `s018`. A session can run PilotApp's scan by hand over a
+      range, as its own text says. The grants text is Pilot's (`PilotProjects/rules/grants.md`), and a change of it is the
+      operator's to rule. What the skill and the pages say to a session needs no ruling.
+  - **F2. A fix that landed with a left-out wrap-up is carded as not landed.** Run 4: the close-out's `Agree` on the event
+    and on T1, which that wrap-up had fixed. The pass picked the commit, and then entered T1 as "the wrap-up left it
+    with no fix and no card request", `fixes.outcome` `partial`. In each pass that lands a left-out wrap-up beside an entry
+    it had fixed; rare, and nothing is lost. A comment on AIWF-381.
+  - **F3. A red of the base that the pass enters and then settles itself stays an ask.** Run 5's fixes pass: B1 asks for a card
+    on three tests that the pass's own fixer had made green 30 seconds later. Where a base is red at a pass's gate and the
+    build runs that suite; rare. A comment on AIWF-381.
+  - **F4. A decision owed before the push is recommended against itself, and comes back as if the push were still to
+    come.** Run 15: the hold recommends `Stop the slice` over an entry that recommends keeping the sentence, and the
+    close-out asks it once more in its words of before the push. With each decision that the wrap-up leaves unsettled; rare, and
+    the hold holds. AIWF-413.
+  - **F5. Two small ones.** The close-out's commit lists seven files and none of the logs, and one session of
+    nineteen took that for the whole (run 11): AIWF-415. A wrap-up that landed leaves its branch in the checkout, in the
+    released plugin too: AIWF-416.
+
+  **What a slice shows the operator that the pages do not say**
+  - **One hit of a check can be asked about three times**: by the slice review, which runs the check itself, at the hold
+    on the wrap-up's entry, and at the check. A check takes `Accept it` in its own document alone.
+  - **A full test run that origin's commits ask for is listed behind Delivery** in Pilot's steps, though it runs before the push. Where the
+    session delivers, Delivery is shown as done before anything is out.
+
+  **What stands after it.** The four environments of Pebble's and the site's are stopped. The dev home stays on this
+  branch's plugin until G. Pebble has its `[delivery]` table back (`0494430`). The scripts, with those this item added
+  (`lanes.py`, `evidence.py`, `doc.py`, `peeked.py`, `stops.py`), are in `t10/tools/`. The cards of the runs are closed. The folders
+  of the sweeps stand, since F1 is still to be fixed here.
 - [ ] **G. The deploy gate. The operator's word starts it.** With no run past its last coding
   phase anywhere in the fleet: `origin/main` merged into this branch once more, the suites green,
   and the branch merged into `main`; the version
