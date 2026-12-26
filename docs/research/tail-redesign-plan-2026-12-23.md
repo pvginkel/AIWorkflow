@@ -1,7 +1,7 @@
 # The run after its coding, redesigned — the specification and the plan (AIWF-346)
 
-**Status:** released on 2026-12-25 as `dev` 0.11.0, on the operator's word at the deploy gate (§8,
-item G, which stays open until the first real slice has been through). Written 2026-12-23 from the
+**Status:** released on 2026-12-25 as `dev` 0.11.0, on the operator's word at the deploy gate, and
+closed on 2026-12-26, with the first two real slices read (§8, item G). Written 2026-12-23 from the
 operator's rulings of that day, and worked as a Pilot project on the branch `tail-redesign` of this
 repo and of PilotApp, which `main` has whole and which is gone. §1 to §7 are the specification, §8 the
 items in their order, §9 the rulings, §10 a map of the driver's code as it stood when this was written.
@@ -5762,11 +5762,14 @@ parallel to other work? I think that would gain more."
   - **Production unmoved**: `production-record.py --compare` exit 0, on the pod and the release of before the push.
   - **The scan run from `origin/main`'s own copy**, by the table's command, now that `origin/main` has one: exit 0.
 
+  **Shown under the driver** since, in slices 055 and 104 (under G, *The first real slices*): the two checks before the
+  push, the wrapper through #356 and #357 and the rollout of each, and the follow behind it.
+
   **Unproven still:**
 
   - the follow waiting on a real build that still runs. Over PilotApp the wrapper stays until the roll is over, so the
-    follow finds the build ended. It waits by itself only behind a wrapper that ended early, as one whose listings failed;
-  - all of it under the driver, which the first real slice shows;
+    follow finds the build ended, as it did in slices 055 and 104. It waits by itself only behind a wrapper that ended
+    early, as one whose listings failed;
   - a rollout that fails on the real stage, and a real eviction or lost node. What the tests feed of a pod has the
     columns and the values of a real one;
   - the three hours of a wait that runs out: played with the clock faked, or cut short;
@@ -6842,7 +6845,7 @@ parallel to other work? I think that would gain more."
   (`lanes.py`, `evidence.py`, `doc.py`, `peeked.py`, `stops.py`), are in `t10/tools/`. The cards of the runs are closed. With F1 fixed,
   the reviews' folders in `t5/` to `t8/` are cleared but for what an open card names and what that stands on: 502 of `t6/w6b-review/`'s
   files, and `t5/w5-review/merge/` among them.
-- [ ] **G. The deploy gate. The operator's word starts it.** With no run past its last coding
+- [x] **G. The deploy gate. The operator's word starts it.** With no run past its last coding
   phase anywhere in the fleet: `origin/main` merged into this branch once more, the suites green,
   and the branch merged into `main`; the version
   from `origin/main` and one changelog entry from the list below; pushed; the plugin updated in
@@ -6852,12 +6855,12 @@ parallel to other work? I think that would gain more."
   AIWF-335, AIWF-337, AIWF-342, and AIWF-332 if it moved), each in the form Fieldnotes reads:
   Done, Resolved, and a comment whose first line is `Resolved: pvginkel/AIWorkflow@<sha>`.
 
-  **The release, 2026-12-25**, on the operator's Done in https://pilot.ginbov.nl/projects/tail-redesign/items/3. The box is
-  ticked once the first real slice has been through its new tail, and AIWF-346, P-665 and EPIC-19 are closed with it.
+  **The release, 2026-12-25**, on the operator's Done in https://pilot.ginbov.nl/projects/tail-redesign/items/3. The box was
+  ticked on 2026-12-26, after the first real slices, below.
 
   - **Before it.** `begun_before.py` refused no run, at 13:37, 13:47 and 13:50 UTC. Two runs were not over, slices 055 and 104, both
     halted in their coding. No fixes pass was under way. RecipeImportServer's manifest lost its `client` at 13:39 (`0c8efdf3` there).
-    0.10.187 is kept in the shared home, `t12/dev-0.10.187`.
+    A copy of 0.10.187 was kept in the shared home, `t12/dev-0.10.187`, until both had ended.
   - **The plugin**, 0.11.0, `db8a19b` on `main` at 13:48: the suite green, 3,032 passed, the linter clean, and PilotApp's scan over
     the 91 commits with nothing found. In production's shared home at 13:49 and in `kubecoder-dev`'s at the same minute, its `ref`
     taken out: 132 files in each, every one the release's.
@@ -6880,8 +6883,57 @@ parallel to other work? I think that would gain more."
     `t11/f1/fresh_clone.py`, which AIWF-419 names. So the scripts and the evidence that E1, E2 and W7 cite there are gone.
   - **Not seen**: a run that was coding as the plugin changed. There was none, so the `plugin_version` stop at a real release is as
     unrehearsed as before.
-- [ ] **After G: the driver split.** A card, not an item of this project: `run_loop.py` cut into
-  modules by step, behaviour unchanged, the suite as its proof (§9, C1).
+
+  **The first real slices**, 055 and 104 of PilotApp, read on 2026-12-26 in PilotAppSpecs, `slices/completed/055_*` and
+  `slices/completed/104_*`: `log.txt`, `state.json` and `delivery/`. Times are UTC.
+
+  **Slice 055's whole tail ran as designed, in 2h15m**: on 2026-12-26 from 02:03:48, its last coding phase merged, to 04:18:38.
+  It has 22 phases and 40 criteria. It was begun on 0.10.158 and resumed under 0.11.0 inside its coding phases, on 2026-12-25 at
+  14:32, with no repair.
+
+  | Step | Time | What it showed |
+  |---|---|---|
+  | Full test run | 24m | Green at once, the only whole run of the suites here |
+  | Slice review | 9m | Signoff |
+  | Wrap-up | 41m, and 4m for its gate | 25 entries: 8 fixed in 8 commits, 9 asked for as cards |
+  | Docs | 10m | One commit, merged with no push of its own |
+  | Delivery | 36m | One round, `delivered` |
+  | Acceptance | 11m | 40 of 40 pass, one session |
+
+  - **Delivery**: a gate of selected tests in 2m23s, the two checks before the push in 5s, then one push, `ef265517`. The push
+    command stayed 33m12s, through Build-Main #357 (31m34s, green) and the rollout, and the site was down for 26.5s. The follow
+    confirmed it in 3s. No agent waited.
+  - **The table arrived while the run was open**: the driver took up `[delivery]` when Delivery began, and says so in its log.
+
+  **Slice 104** ended on 2026-12-25, resumed between P4 and P5 the same way.
+
+  - **In its tail the session delivered by hand**, in 2h02m, with build #355: `main` was 52 commits behind origin, with a conflict
+    in a test file. That is §2.6.2 and no fault. The log's reason is that the project names no command that follows a build,
+    since the `[delivery]` table was among those 52 commits. All 23 criteria pass. From the last coding phase to the end it took
+    3h23m, which measures the hand delivery and not the new tail.
+  - **Its full test run was red once**, on one test that passed on its re-run. The test-fixer mended the test and the suites ran
+    again, green: 55m in all.
+  - **In its fixes pass the driver delivered**: PilotApp once, `7fb456da`, with build #356 (26m48s) and the rollout followed to the
+    end, 25s down, and then PilotProjects, `2a06d72`.
+
+  **Set against the old run**, from the design's measurements: everything after the last coding phase took 160 minutes at the
+  median in the last 25 slices, and 209 in the 13 that had a slice review. Every slice pushed at least twice there, and nothing
+  read the second build. Two slices are too few for a median.
+
+  **The wrap-up's minutes** (§9, R14): 41 for 055's 25 entries, and about 5 with its gate for 104's 3. Before, it was 23 at the
+  median, on 11 entries a slice. So it is longer with more entries, and no longer for each of them. Nothing in these two asks for
+  a split.
+
+  **Not seen on a real run:**
+
+  - the `plugin_version` stop. Both runs were halted when the release came, and their sessions started them again from the
+    installed plugin;
+  - a red build, or a rollout that fails, after the driver's push.
+
+  **Closed on 2026-12-26**: AIWF-346, P-665 and EPIC-19, and AIWF-378 as `Won't Do`, since no run that a 0.10 plugin began is
+  open any more. The copy of 0.10.187 in the shared home is deleted.
+- [x] **After G: the driver split.** A card, not an item of this project: `run_loop.py` cut into
+  modules by step, behaviour unchanged, the suite as its proof (§9, C1). The card is AIWF-421.
 
 ### For the changelog
 
