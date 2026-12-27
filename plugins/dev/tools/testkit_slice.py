@@ -11,7 +11,11 @@ import close_out_document
 import close_out_routes
 import close_out_slices
 import close_out_store
-from testkit_driver import PROJECT, Bailout
+import debrief
+import kc_environment
+import plugin_install
+import run_records
+from testkit_driver import PROJECT, Bailout, patched
 from testkit_git import sh, with_origin
 
 
@@ -309,3 +313,83 @@ GITHUB = "github:acme/Widget"
 
 def rows_of(slice_dir, role):
     return [h for h in load_state(slice_dir)["history"] if h["role"] == role]
+
+
+def load_report(slice_dir):
+    """What the run's render wrote: the document Pilot reads, where there is
+    an ask, then the record."""
+    return "".join((slice_dir / name).read_text()
+                   for name in ("close-out.md", "close-out-record.md")
+                   if (slice_dir / name).exists())
+
+
+def creating_plan(*sections):
+    return "# plan\n\n" + "\n".join(sections)
+
+
+def adds_manifest(repo):
+    """A script step's effect: the session wrote `repo`'s kc manifest."""
+    def effect(loop):
+        (Path(repo) / kc_environment.MANIFEST_REL).parent.mkdir(exist_ok=True)
+        (Path(repo) / kc_environment.MANIFEST_REL).write_text("projects: []\n")
+    return effect
+
+
+def resume_state(target, stage="review"):
+    return {
+        "slice": "074_test_slice", "created_at": "t", "orchestrator": None,
+        "run_phase": "phases", "bases": {}, "known_phases": ["1"],
+        "phases": {"1": {"status": "in_progress", "stage": stage,
+                         "branch": "phase/074-P1", "target": target,
+                         "executor_rounds": 1, "gate_fix_rounds": 0,
+                         "review_rounds": 0, "gate_runs": 0,
+                         "gate_green_commit": None, "gate_green_log": None,
+                         "reviewed_head": None}},
+        "generation": 0, "test_rounds": 0,
+        "in_flight": None, "history": [],
+    }
+
+
+def held_sibling_slice(tmp, why="a push deploys dev and prd together"):
+    slice_dir, repo, sib = sibling_phase_slice(tmp)
+    (slice_dir / "plan.md").write_text(
+        f"# plan\n\n## Push holds\n\n- ../Sibling — {why}\n\n"
+        + phase_section("1", "Chart change", "../Sibling"))
+    return slice_dir, repo, sib
+
+
+def ruled_plan(slice_dir, *rulings, body=None):
+    """plan.md with a `## Driver rulings` section holding `rulings` — the
+    one-phase plan make_slice writes, unless `body` says otherwise."""
+    (slice_dir / "plan.md").write_text(
+        "# plan\n\n## Driver rulings\n\n"
+        + "".join(f"- {r}\n" for r in rulings) + "\n"
+        + (body if body is not None else phase_section("1", "First phase")))
+
+
+SETUP_ARGV = ["kc", "project", "setup"]
+
+DEBRIEF_ASK = ("Before you hand back, add a debrief: a few lines, in your own "
+               "words, on how you feel this went for you.")
+
+
+def debrief_rows(slice_dir):
+    """The run's debrief entries, as (section, round, role, words, passed,
+    why)."""
+    data = json.loads((slice_dir / debrief.RUN_FILE).read_text())
+    return [(e["section"], e["round"], e["role"], e.get("words"),
+             e.get("passed"), e.get("why")) for e in data["entries"]]
+
+
+class records_in(patched):
+    """The run records pointed into `tmp`: `plugin_data_dir` answers a folder
+    there, as the installed plugin's would."""
+
+    def __init__(self, tmp):
+        self.data = Path(tmp) / "plugin-data"
+        super().__init__(plugin_install,
+                         plugin_data_dir=lambda tools_dir=None: self.data)
+
+    def of(self, slice_dir):
+        """The slice's records folder, as the loop names it."""
+        return run_records.run_records_dir(slice_dir, data_dir=self.data)

@@ -2,12 +2,12 @@
 """The run loop's bail, what the wrap-up and the fixes pass are left out or
 stopped by, and Pilot's halt, which both loops raise.
 
-A leaf, so that a step in a module of its own raises the class the driver
-catches. run_loop.py runs as `__main__`, and its suite loads it by path, so
-a module that imports it loads a second copy; a class defined there would be
-another one in each copy, and one copy's `except Bailout` would miss the
-other's. run_loop.py re-exports them. The plan loop's bail is a class of its
-own (plan_loop.py). Stdlib only, and it imports nothing of the plugin's.
+A leaf, so that whatever raises one of them raises the class the driver
+catches. No module imports run_loop.py: it runs as `__main__`, so an import
+would load a second copy, and a class defined there would be another one in
+that copy, which the running driver's `except Bailout` would miss. The plan
+loop's bail is a class of its own (plan_loop.py). Stdlib only, and it imports
+nothing of the plugin's.
 """
 
 

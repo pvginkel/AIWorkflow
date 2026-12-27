@@ -1,5 +1,5 @@
-"""The Pilot that a run's steps are published to, a clock that stands still, and the
-close-out's own step. Stdlib only.
+"""The Pilot that a run's steps are published to, a clock that stands still or is moved on by
+a session, the close-out's own step, and what a list of steps says. Stdlib only.
 """
 
 import contextlib
@@ -7,7 +7,7 @@ import io
 import json
 import os
 import urllib.error
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import loop_basics
 import pilot_client
@@ -102,3 +102,21 @@ def sent_step(code, state, duration=None, conversations=(), label=None):
     if duration is not None:
         step["duration"] = duration
     return dict(step, marked=False, conversations=list(conversations))
+
+
+def progress_of(state):
+    return [(s["code"], s["state"]) for s in state["progress"]]
+
+
+def whys(state):
+    """The steps that carry a why, and the why each carries."""
+    return {s["code"]: s["why"] for s in state["progress"] if "why" in s}
+
+
+def advancing(clock, seconds, then=None):
+    """A script step's effect: the session took `seconds` of the clock."""
+    def effect(loop):
+        clock[0] += timedelta(seconds=seconds)
+        if then is not None:
+            then(loop)
+    return effect

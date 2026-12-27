@@ -41,8 +41,9 @@ import pilot_steps  # noqa: E402
 import plan_loop  # noqa: E402
 import plugin_install  # noqa: E402
 import role_verdicts  # noqa: E402
+import run_needs  # noqa: E402
 import run_records  # noqa: E402
-from testkit_driver import REAL_KC_SESSION, run_loop  # noqa: E402
+from testkit_driver import REAL_KC_SESSION  # noqa: E402
 from testkit_plan_loop import PHASE_BLOCK, PLAN_HEADER, PlanLoop, ScriptedLoop, make_slice  # noqa: E402
 
 
@@ -1851,17 +1852,17 @@ def test_go_takes_a_merge_ruling_for_no_repos_waiver():
         loop = ScriptedLoop(slice_dir, [tool_plan(tmp, "merge P1 — ship it"),
                                         R_GO])
         seen = []
-        real = run_loop.tools_check
+        real = run_needs.tools_check
 
         def tools_check(roots, rulings, *a, **kw):
             seen.append([r.kind for r, _ in rulings])
             return real(roots, rulings, *a, **kw)
 
-        run_loop.tools_check = tools_check
+        run_needs.tools_check = tools_check
         try:
             assert run_to_exit(loop) == 3
         finally:
-            run_loop.tools_check = real
+            run_needs.tools_check = real
         assert seen == [[]]
         bail = json.loads((slice_dir / "plan_bailout.json").read_text())
         assert bail["reason"] == "missing_tools"

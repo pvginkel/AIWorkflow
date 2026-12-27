@@ -507,3 +507,24 @@ def halt_file(tmp):
     path = Path(tmp) / "quota-limit-halt-requested"
     with patched(loop_halts, HALT_FILE=path):
         yield path
+
+
+def dry_run_repo(tmp):
+    """The code repo a dry run resolves in — one with a kc manifest, as the
+    repo a slice runs from always has."""
+    root = Path(tmp) / "repo"
+    (root / ".kubecoder").mkdir(parents=True)
+    (root / ".kubecoder" / "project.yaml").write_text("projects: {}\n")
+    return root
+
+
+def dry_run_from(loop, repo_root):
+    """(exit code, stdout, stderr) of a dry run started in `repo_root`."""
+    loop.repo_root = Path(repo_root)
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            run_loop.cmd_dry_run(loop)
+        except SystemExit as e:
+            return e.code, out.getvalue(), err.getvalue()
+    return 0, out.getvalue(), err.getvalue()

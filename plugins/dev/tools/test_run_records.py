@@ -1,5 +1,5 @@
 """Tests for run_records — where a slice's records are, and what slice.md says of the slice.
-What a run writes there is in test_run_loop.py.
+What a run writes there is in test_run_state.py.
 
 Stdlib only; runs standalone and under pytest.
 

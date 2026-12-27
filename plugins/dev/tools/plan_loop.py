@@ -145,7 +145,7 @@ import loop_locks  # noqa: E402
 import pilot_progress  # noqa: E402
 import pilot_steps  # noqa: E402
 import project_config  # noqa: E402
-import run_loop  # noqa: E402
+import run_needs  # noqa: E402
 import run_records  # noqa: E402
 import spec_repo_push  # noqa: E402
 from close_out import dispatch_line  # noqa: E402
@@ -329,7 +329,7 @@ def secrets_check(rulings: list, host_root: Path, relaunch: str) -> str | None:
     for services: its config is the pod's. It is held whatever the plan
     targets, since a secret reaches every command the pod runs and nothing
     says which of them needs it, unless the rulings waive the host whole
-    (`run_loop.tools_waived`). A variable set to an empty value counts as set:
+    (`run_needs.tools_waived`). A variable set to an empty value counts as set:
     a restart, the fix this names, would not change it."""
     host = Path(host_root).resolve()
     config = host / kc_environment.ENV_CONFIG_REL
@@ -340,7 +340,7 @@ def secrets_check(rulings: list, host_root: Path, relaunch: str) -> str | None:
                 "not in this pod"
                 for key in sorted(files)
                 if not (SECRET_FILES_DIR / key).exists()]
-    if not missing or run_loop.tools_waived(host, rulings):
+    if not missing or run_needs.tools_waived(host, rulings):
         return None
     return "\n".join([
         f"{config} declares secrets this pod does not have (it predates those "
@@ -1800,7 +1800,7 @@ class PlanLoop:
         """The GO'd plan's Target repos must not call a tool container this
         pod does not run, nor the host declare a service it does not run
         (another Target repo's are named to the fix round of a gate gone
-        red there) (`run_loop.tools_check` and `run_loop.services_check`,
+        red there) (`run_needs.tools_check` and `run_needs.services_check`,
         the run loop's own startup checks), nor a secret it does not have
         (`secrets_check`, this loop's alone) — asked now, while the slice is
         with the operator, rather than when the run loop starts it. A Target maps to
@@ -1821,12 +1821,12 @@ class PlanLoop:
                 resolved.append((ruling, ResolvedTarget(
                     ruling.target, kind, root, None, root)))
         relaunch = "rerun the plan loop once the environment runs them"
-        details = run_loop.tools_check(roots, resolved, self.repo_root,
-                                       self.log, relaunch=relaunch)
+        details = run_needs.tools_check(roots, resolved, self.repo_root,
+                                        self.log, relaunch=relaunch)
         if details:
             raise Bailout("missing_tools", details=details)
-        details = run_loop.services_check(roots, resolved, self.repo_root,
-                                          self.log, relaunch=relaunch)
+        details = run_needs.services_check(roots, resolved, self.repo_root,
+                                           self.log, relaunch=relaunch)
         if details:
             raise Bailout("missing_services", details=details)
         details = secrets_check(resolved, self.repo_root, "rerun the plan "

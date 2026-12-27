@@ -15,7 +15,7 @@ from close_out_text import _FENCE_LINE_RE
 # plan_phases.PHASE_RE).
 PHASE_RE = re.compile(r"^###\s+P([A-Za-z0-9]+)\s+—\s+(.+?)\s*$")
 # The heading of plan.md's `## Requirements / rulings` section as the plan
-# loop reads it (plan_loop.RULINGS_HEADING_RE; plan_loop imports run_loop,
+# loop reads it (plan_loop.RULINGS_HEADING_RE; plan_loop imports close_out,
 # which imports this file, so it is not imported from there). The
 # plan-preparer seeds it.
 RULINGS_HEADING_RE = re.compile(r"^## +requirements\b", re.I)

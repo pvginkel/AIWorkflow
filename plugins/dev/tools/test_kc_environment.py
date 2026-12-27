@@ -1,7 +1,7 @@
 """Tests for kc_environment — the checkouts, tools and services `kc env describe` names, the
 scans of a manifest and a config, and a container killed or lost while a gate ran.
 
-`kc` is faked. The checks made of these at a run's start are in test_run_loop.py. Stdlib only; runs
+`kc` is faked. The checks made of these at a run's start are in test_run_needs.py. Stdlib only; runs
 standalone and under pytest.
 
 Run: `python3 ${CLAUDE_PLUGIN_ROOT}/tools/test_kc_environment.py` or via pytest.
