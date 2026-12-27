@@ -10,7 +10,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import pilot_progress  # noqa: E402
+import pilot_steps  # noqa: E402
 import run_tail  # noqa: E402
 from testkit_driver import PROJECT, patched, run_loop  # noqa: E402
 from testkit_loop import TAIL, ScriptedLoop, V, run_to_exit  # noqa: E402
@@ -18,7 +18,7 @@ from testkit_slice import flat, load_state, make_slice, rc  # noqa: E402
 
 
 def step(code, state="pending", label=None):
-    return pilot_progress.make_step(code, label or code, state)
+    return pilot_steps.make_step(code, label or code, state)
 
 
 # The closing steps as plugin 0.10.187 lists them, the last before the tail
@@ -242,7 +242,7 @@ def test_a_run_begun_on_an_older_plugin_goes_on_from_its_coding_phases():
         steps = load_state(slice_dir)["progress"]
         assert [s["code"] for s in steps] == ["P1.code", "P2.code", *CLOSING]
         assert all(s["state"] == "done"
-                   and s["kind"] == pilot_progress.kind_of(s["code"])
+                   and s["kind"] == pilot_steps.kind_of(s["code"])
                    for s in steps)
 
 
@@ -328,7 +328,7 @@ def test_the_labels_are_the_operators_names():
     assert run_tail.label("delivery", 3) == "Delivery 3"
     assert [s["label"] for s in run_tail.closing_steps(True)] == list(
         run_tail.STEPS.values())
-    assert set(run_tail.STEPS) <= set(pilot_progress.RUN_KINDS)
+    assert set(run_tail.STEPS) <= set(pilot_steps.RUN_KINDS)
 
 
 if __name__ == "__main__":

@@ -24,6 +24,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import asks_document  # noqa: E402
+import pilot_client  # noqa: E402
+import pilot_steps  # noqa: E402
 import plan_loop  # noqa: E402
 from testkit_driver import run_loop  # noqa: E402
 from testkit_plan_loop import PHASE_BLOCK, PLAN_HEADER, PlanLoop, ScriptedLoop, make_slice  # noqa: E402
@@ -438,7 +441,7 @@ def test_writer_questions_exit_with_a_document_for_the_session_to_register():
                 for e in store["entries"]] == [
             ("D1", "decision", QUESTION["headline"], "Postgres")]
         assert {bid: (b["kind"], b["lines"]) for bid, b in
-                asks.read_back(document.read_text()).items()} == {
+                asks_document.read_back(document.read_text()).items()} == {
             "D1": ("decision", {})}
         assert commits(loop) == [("commit", "-m", "slice 099: close-out report")]
 
@@ -3223,7 +3226,7 @@ def test_each_pass_carries_the_time_the_loop_started_it():
         real = loop._spawn
 
         def spawn(role, prompt, verdict_path, round_, **kw):
-            said.append(run_loop.pilot_progress.active_summary(
+            said.append(pilot_steps.active_summary(
                 load_state(slice_dir)["progress"]))
             return real(role, prompt, verdict_path, round_, **kw)
         loop._spawn = spawn
@@ -3357,7 +3360,7 @@ def test_wait_publishes_the_plan_loops_steps_and_logs_to_plan_log():
         fake = FakePilot()
         with patched(os, environ=dict(env, PILOT_TOKEN="t",
                                       PILOT_MCP_URL="http://pilot.invalid/mcp")), \
-                patched(run_loop.pilot_progress, OPENER=fake):
+                patched(pilot_client, OPENER=fake):
             code, out, _ = wait(slice_dir)
         assert (code, out.splitlines()[0]) == (0, "ended: exit 4")
         assert fake.sent == [sent, sent]
@@ -3415,7 +3418,7 @@ def test_progress_publishes_the_grounding_steps_and_nothing_else():
         fake = FakePilot()
         with patched(os, environ=no_pilot_env(PILOT_TOKEN="t",
                                               PILOT_MCP_URL=PILOT_URL)), \
-                patched(plan_loop.pilot_progress, OPENER=fake):
+                patched(pilot_client, OPENER=fake):
             assert progress(slice_dir, "active") == (0, "", "")
             assert progress(slice_dir, "done") == (0, "", "")
         assert fake.sent == [grounding("active"), grounding("done")]
@@ -3433,7 +3436,7 @@ def test_progress_leaves_a_running_loops_state_and_lock_alone():
         try:
             with patched(os, environ=no_pilot_env(PILOT_TOKEN="t",
                                                   PILOT_MCP_URL=PILOT_URL)), \
-                    patched(plan_loop.pilot_progress, OPENER=fake):
+                    patched(pilot_client, OPENER=fake):
                 assert progress(slice_dir, "done") == (0, "", "")
         finally:
             os.close(fd)
@@ -3446,7 +3449,7 @@ def test_progress_with_no_credentials_logs_once_and_exits_0():
         slice_dir = make_slice(tmp)
         fake = FakePilot()
         with patched(os, environ=no_pilot_env()), \
-                patched(plan_loop.pilot_progress, OPENER=fake):
+                patched(pilot_client, OPENER=fake):
             assert progress(slice_dir, "active") == (0, "", "")
         assert fake.sent == []
         [line] = plan_log_lines(slice_dir)
@@ -3472,7 +3475,7 @@ def test_progress_logs_a_refusal_or_no_answer_and_exits_0():
         env = no_pilot_env(PILOT_TOKEN="t0k", PILOT_MCP_URL=PILOT_URL)
         for opener in (refusing, unreachable):
             with patched(os, environ=env), \
-                    patched(plan_loop.pilot_progress, OPENER=opener):
+                    patched(pilot_client, OPENER=opener):
                 assert progress(slice_dir, "done") == (0, "", "")
         lines = [line.split("] ", 1)[1] for line in plan_log_lines(slice_dir)]
         assert lines == [
@@ -4186,7 +4189,7 @@ def fake_clock(start=None):
     moves it on (`clock[0] += ...`)."""
     clock = [start or datetime(2026, 11, 20, 9, 0).astimezone()]
     with patched(plan_loop, _now_iso=lambda: clock[0].isoformat()), \
-            patched(plan_loop.pilot_progress, _now=lambda: clock[0]):
+            patched(pilot_steps, _now=lambda: clock[0]):
         yield clock
 
 
@@ -4345,7 +4348,7 @@ def test_the_grounding_goes_pending_then_active_then_done_with_its_seconds():
         fake = FakePilot()
         with patch, patched(os, environ=no_pilot_env(
                 PILOT_TOKEN="t", PILOT_MCP_URL=PILOT_URL)), \
-                patched(plan_loop.pilot_progress, OPENER=fake):
+                patched(pilot_client, OPENER=fake):
             assert progress(slice_dir, "pending") == (0, "", "")
             assert progress(slice_dir, "active") == (0, "", "")
             assert json.loads(held.read_text()) == {
@@ -4370,7 +4373,7 @@ def test_the_grounding_goes_pending_then_active_then_done_with_its_seconds():
         fake = FakePilot()
         with patched(os, environ=no_pilot_env(PILOT_TOKEN="t",
                                               PILOT_MCP_URL=PILOT_URL)), \
-                patched(plan_loop.pilot_progress, OPENER=fake):
+                patched(pilot_client, OPENER=fake):
             progress(slice_dir, "active")
             progress(slice_dir, "done")
         assert fake.sent == [grounding("active"), grounding("done")]
@@ -4393,7 +4396,7 @@ def test_ground_start_and_done_time_the_grounding_and_the_preparer():
         with patch, patched(plan_loop.debrief, _now=lambda: clock[0]), \
                 patched(os, environ=no_pilot_env(
                     PILOT_TOKEN="t", PILOT_MCP_URL=PILOT_URL)), \
-                patched(plan_loop.pilot_progress, OPENER=fake):
+                patched(pilot_client, OPENER=fake):
             assert progress(slice_dir, "start") == (0, "", "")
             assert fake.sent == [grounding("pending"), grounding("active")]
             assert json.loads(held.read_text()) == {
@@ -4431,7 +4434,7 @@ def test_ground_done_after_the_old_skills_debrief_end_makes_no_second_entry():
         fake = FakePilot()
         with patched(os, environ=no_pilot_env(PILOT_TOKEN="t",
                                               PILOT_MCP_URL=PILOT_URL)), \
-                patched(plan_loop.pilot_progress, OPENER=fake):
+                patched(pilot_client, OPENER=fake):
             assert progress(slice_dir, "pending") == (0, "", "")
             assert progress(slice_dir, "active") == (0, "", "")
             assert not debrief_path.exists()
@@ -4473,7 +4476,7 @@ def launch_plan(slice_dir, driver_list, mode="ok"):
     out = io.StringIO()
     with patched(os, environ=no_pilot_env(PILOT_TOKEN="t",
                                           PILOT_MCP_URL=PILOT_URL)), \
-            patched(plan_loop.pilot_progress, OPENER=opener), \
+            patched(pilot_client, OPENER=opener), \
             patched(run_loop, detach=detach), contextlib.redirect_stdout(out):
         plan_loop.cmd_run(type("Args", (), {
             "slice_dir": str(slice_dir), "verbose": False, "step": None,

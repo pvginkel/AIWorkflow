@@ -1883,7 +1883,7 @@ def test_it_never_imports_the_driver():
                              [n.module] if isinstance(n, ast.ImportFrom)
                              else [])}
     assert imported == {"pathlib", "close_out", "loop_errors", "over_a_stop",
-                        "project_command", "run_prompts"}
+                        "project_command", "sweep_prompts"}
 
 
 if __name__ == "__main__":

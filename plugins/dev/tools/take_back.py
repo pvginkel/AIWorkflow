@@ -50,7 +50,7 @@ from close_out import (
     standing_unsettled,
     store_path,
 )
-from run_prompts import WRAP_UP_LEFT_OUT_HEADLINE
+from tail_prompts import WRAP_UP_LEFT_OUT_HEADLINE
 
 # -- the store -----------------------------------------------------------------
 

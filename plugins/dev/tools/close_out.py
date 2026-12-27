@@ -6,11 +6,11 @@ out-of-scope observations to (${CLAUDE_PLUGIN_ROOT}/docs/close-out.md is the
 contract — the labels, the routes, who writes what; docs/close-out-template.md
 the shapes). At the run's end it is rendered, once, into two files:
 `close-out.md`, the document Pilot reads — one ask per entry that comes to
-the operator, rendered by `asks.py` in the format of `/dev:document-format` —
-and `close-out-record.md`, the record attached to it. Pilot writes the
-answers back into close-out.md; `absorb` reads them into the store, where
-the run's continuation finds each ruling, carries it out and records what it
-did. Every writer goes through this tool — the shape is mechanical, the
+the operator, rendered by `asks_document.py` in the format of
+`/dev:document-format` — and `close-out-record.md`, the record attached to
+it. Pilot writes the answers back into close-out.md; `absorb` reads them into
+the store, where the run's continuation finds each ruling, carries it out and
+records what it did. Every writer goes through this tool — the shape is mechanical, the
 content is judgment — and nobody edits any of the three files by hand;
 importable by both loops (the way plan_loop imports run_loop) and a CLI for
 the agents and the skills:
@@ -95,10 +95,10 @@ the agents and the skills:
   show         one or more entries in full — what the document and the
                record cut short; `--card`, the card an agreed card request
                files: the section's heading, then its body.
-  render       write close-out-record.md, and close-out.md through asks.py
-               — unless Pilot wrote that one back, its answers in it;
-               `--step`, `--summary` and `--context` set the document's own
-               fields.
+  render       write close-out-record.md, and close-out.md through
+               asks_document.py — unless Pilot wrote that one back, its
+               answers in it; `--step`, `--summary` and `--context` set the
+               document's own fields.
   absorb      read close-out.md, as Pilot wrote it back, into the store:
                each block's answer lines into its entry's ruling; a
                `deferred` closes the entry as Pilot's, an action's `done`
@@ -132,10 +132,10 @@ card requests, and the driver's record of what landed (`fixes_landed`,
 `propose` refuse an author's text that cites a line by its number outside a
 fenced block, or holds there, outside a backtick span, a quote with an
 escaped double quote or ending in an opening parenthesis or quote mark
-(`asks.citation_problems`; the rule is `docs/spec-tree.md` § Citing a
+(`asks_checks.citation_problems`; the rule is `docs/spec-tree.md` § Citing a
 line), and `restate` does too; `append`, `amend` and `propose`
-refuse a proposal longer than `asks.PROPOSAL_MAX` once its lines are
-joined (`asks.proposal_problems`). `append`, `amend` and `propose` refuse a
+refuse a proposal longer than `asks_checks.PROPOSAL_MAX` once its lines are
+joined (`asks_checks.proposal_problems`). `append`, `amend` and `propose` refuse a
 proposal that names a phase of the running slice — one with a state.json —
 that has not run yet (`pending` there, or not yet in it, and not stamped
 `✅ DONE` in plan.md), unless the entry is `for` another slice: a fix wanted
@@ -191,6 +191,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import asks  # noqa: E402
+import asks_checks  # noqa: E402
+import asks_document  # noqa: E402
 import checks  # noqa: E402
 import project_config  # noqa: E402
 
@@ -409,7 +411,7 @@ PROPOSAL_HELP = "what you would do about it and why, in a sentence or two"
 
 # What must land before a step of the run (`--due`): the store keeps it for
 # the driver, and the document never shows it.
-DUES = asks.DUES
+DUES = asks_checks.DUES
 # The dues that hold the delivery until the entry is struck or cleared, and
 # so what a note can clear an entry for (`note --clears`), or leave it
 # unsettled for (`note --unsettled`).
@@ -734,7 +736,7 @@ _ASK_TAKES = {"options": ("decision", "action"), "recommend": ("decision",),
 def _ask_problems(entry: dict) -> list[str]:
     """What keeps an entry's options, recommendation, check or due from the
     block it renders to: a field its kind does not take, an option list
-    `asks.py` would refuse, a recommendation naming no option, a due that is
+    `asks_checks.py` would refuse, a recommendation naming no option, a due that is
     no step of the run."""
     kind = entry.get("kind")
     found: list[str] = []
@@ -746,7 +748,7 @@ def _ask_problems(entry: dict) -> list[str]:
     options = entry.get("options")
     if options is not None:
         found += [f.removeprefix("the ask: ") for f in
-                  asks._options_problems(options, "the ask")]
+                  asks_checks._options_problems(options, "the ask")]
         if kind == "decision" and len(options) < 2:
             found.append("a decision puts two options or more (--option, repeated)")
     recommend = entry.get("recommend")
@@ -1823,8 +1825,8 @@ def _pending(entry: dict) -> bool:
 def _answered_by(lines: dict) -> str:
     """Who the answer lines say answered: a handle, or Pilot, whose `by` is
     `agent` or absent."""
-    by = lines.get("by", asks.AGENT)
-    return PILOT if by == asks.AGENT else by
+    by = lines.get("by", asks_checks.AGENT)
+    return PILOT if by == asks_checks.AGENT else by
 
 
 def _striker(entry: dict) -> str:
@@ -1863,7 +1865,7 @@ def _absorb(store: dict, blocks: dict[str, dict], day: str) -> list[str]:
                                         "date": day}
         who = _answered_by(lines)
         if not entry.get("strike"):
-            if lines.get("answer") == asks.DEFERRED:
+            if lines.get("answer") == asks_checks.DEFERRED:
                 _strike(entry, f"deferred to {lines.get('to')} by {who}", PILOT, None, day)
             elif "done" in lines:
                 ruling["did"] = _collapse(lines.get("note")) or f"done {lines['done']}"
@@ -1886,8 +1888,8 @@ def absorb_report(slice_dir: Path | str, date: str | None = None) -> list[str]:
         except OSError as e:
             raise ReportError(f"{path} cannot be read: {e}") from None
         try:
-            blocks = asks.read_back(text)
-        except asks.AskError as e:
+            blocks = asks_document.read_back(text)
+        except asks_checks.AskError as e:
             raise ReportError(f"{path} cannot be read back: {e}") from None
         if not blocks:
             raise ReportError(f"{path} holds no block: there is nothing to read back")
@@ -2101,8 +2103,8 @@ def _word_answer(slice_dir: Path | str, ref: str, own: bool) -> tuple[dict, dict
     except OSError as e:
         raise ReportError(f"{ask}: the document cannot be read: {e}") from None
     try:
-        blocks = asks.read_back(text)
-    except asks.AskError as e:
+        blocks = asks_document.read_back(text)
+    except asks_checks.AskError as e:
         raise ReportError(f"{ask}: the document cannot be read back: {e}") from None
     if bid not in blocks:
         held = ", ".join(blocks) or "none"
@@ -2115,7 +2117,7 @@ def _word_answer(slice_dir: Path | str, ref: str, own: bool) -> tuple[dict, dict
         raise ReportError(f"{ask} is answered with {by}, which is Pilot's answer, and the "
                           "entry asks for the operator's word: --word takes their own there, "
                           "a `by` that is a person's handle")
-    word = {"ask": ask, "answer": lines["answer"], "by": lines.get("by", asks.AGENT)}
+    word = {"ask": ask, "answer": lines["answer"], "by": lines.get("by", asks_checks.AGENT)}
     if lines.get("at"):
         word["at"] = lines["at"]
     return word, lines
@@ -2214,7 +2216,7 @@ def fix_now_entry(slice_dir: Path | str, eid: str, by: str, change: str | None =
                 "else put the edit to the operator and mark their answer with --word "
                 f"{WORD_REF}")
         if not _ruled(entry):
-            if "done" in said_there or said_there["answer"] == asks.DEFERRED:
+            if "done" in said_there or said_there["answer"] == asks_checks.DEFERRED:
                 raise ReportError(f"{answered['ask']} is "
                                   f"{asks.state({'answer_lines': said_there})}, which "
                                   "rules no fix")
@@ -4114,8 +4116,8 @@ def _render_entry(entry: dict, form: str, route_words: str | None) -> str:
     proposes its own — and its trail), `ruled` (that heading, the ruling,
     the Route where given and the trail) and
     `record` (the heading alone, a struck one's reason cut short). All of it
-    is Markdown, so every `<` outside code is escaped (`asks.escape_tags`)."""
-    return asks.escape_tags(_entry_markdown(entry, form, route_words))
+    is Markdown, so every `<` outside code is escaped (`asks_document.escape_tags`)."""
+    return asks_document.escape_tags(_entry_markdown(entry, form, route_words))
 
 
 def _asked_heading(entry: dict) -> str:
@@ -4265,7 +4267,7 @@ def _placed(store: dict, slice_dir: Path | str, live_only: bool = False
     return out
 
 
-# -- the document: what Pilot reads (asks.py renders it) --------------------------
+# -- the document: what Pilot reads (asks_document.py renders it) -----------------
 
 _FENCE_LINE_RE = re.compile(r" {0,3}(`{3,}|~{3,})")
 _HEADING_LINE_RE = re.compile(r" {0,3}#{1,6}(?:[ \t]|$)")
@@ -4432,7 +4434,7 @@ def card_view(slice_dir: Path | str, ids: list[str]) -> str:
     vmap = _verification(slice_dir)
     cards = []
     for eid in ids:
-        cards.append(asks.escape_tags(_card_text(_find(store, eid), vmap)))
+        cards.append(asks_document.escape_tags(_card_text(_find(store, eid), vmap)))
     return "\n\n---\n\n".join(cards)
 
 
@@ -4536,13 +4538,13 @@ def _record(store: dict, slice_dir: Path | str) -> str:
     num, name = _slice_title(store, slice_dir)
     out = [f"# Close-out record — slice {num} — {name}" if name
            else f"# Close-out record — slice {num}", "",
-           *_wrap(asks.escape_tags(_header(slice_dir)))]
+           *_wrap(asks_document.escape_tags(_header(slice_dir)))]
     for para in _account(store, slice_dir):
-        out += ["", *_wrap(asks.escape_tags(para))]
+        out += ["", *_wrap(asks_document.escape_tags(para))]
     closed = store.get("closed")
     if closed:
         said = closed.get("words") or (f"by {closed['by']}" if closed.get("by") else "")
-        out += ["", *_wrap(asks.escape_tags(
+        out += ["", *_wrap(asks_document.escape_tags(
             f"Closed: {closed['date']}" + (f" — {_collapse(said)}" if said else "")))]
     placed = dict(_placed(store, slice_dir))
     # the table's reason for a card its author proposes: its section carries no note
@@ -4782,8 +4784,8 @@ def _answered(path: Path) -> list[str]:
     Pilot wrote back, which is never rendered over. None of them in a file
     that is missing or is no document Pilot reads."""
     try:
-        blocks = asks.read_back(path.read_text(encoding="utf-8"))
-    except (OSError, asks.AskError):
+        blocks = asks_document.read_back(path.read_text(encoding="utf-8"))
+    except (OSError, asks_checks.AskError):
         return []
     return [bid for bid, block in blocks.items() if block["lines"]]
 
@@ -4792,7 +4794,7 @@ def render_report(slice_dir: Path | str, *, step: str | None = None,
                   summary: str | None = None,
                   context: list[str] | None = None) -> str:
     """Write the record, close-out-record.md, and the document,
-    close-out.md, through asks.py (`_document`): the asks, or — with none —
+    close-out.md, through asks_document.py (`_document`): the asks, or — with none —
     no document, an unanswered one left from an earlier render removed. A
     document Pilot wrote back, its answers in it, is never rendered over:
     the record alone is written. `step`, `summary` and `context` set the
@@ -4830,8 +4832,8 @@ def render_report(slice_dir: Path | str, *, step: str | None = None,
                 report.unlink()
             return f"{RECORD_NAME} written; nothing to ask, so no {REPORT_NAME}"
         try:
-            text = asks.render(doc)
-        except asks.AskError as e:
+            text = asks_document.render(doc)
+        except asks_checks.AskError as e:
             raise ReportError(f"{REPORT_NAME} cannot be rendered: {e}\nCorrect each entry "
                               "it names (`amend`), then render again.") from None
         _write_if_changed(report, text)
@@ -5109,7 +5111,7 @@ def build_parser() -> tuple[argparse.ArgumentParser,
                         "or none — the line the operator triages on")
     proposal_help = (f"{PROPOSAL_HELP}, in a ruling's words (card: … · fix now · "
                      "fold into <slice> · close · do it), one line of at most "
-                     f"{asks.PROPOSAL_MAX} characters — the operator reads it "
+                     f"{asks_checks.PROPOSAL_MAX} characters — the operator reads it "
                      "with the headline and the Consequence; one that opens `card:` "
                      "makes a card request where the table would close the entry; "
                      "required for an action and an improvement, refused on a decision")
@@ -5234,7 +5236,7 @@ def build_parser() -> tuple[argparse.ArgumentParser,
     p.add_argument("--by", required=True, help="who proposes")
     p.add_argument("--text", required=True,
                    help="what Agree does, in a ruling's words, one line of at most "
-                        f"{asks.PROPOSAL_MAX} characters, or - for stdin")
+                        f"{asks_checks.PROPOSAL_MAX} characters, or - for stdin")
     mark = p.add_mutually_exclusive_group()
     mark.add_argument("--card", dest="mark", action="store_const", const="card",
                       help="the wrap-up asks for a card, the entry restated as the card; "
@@ -5569,7 +5571,7 @@ def _append_cli(slice_dir: Path, args) -> str:
     errors += author_problems(candidate)
     errors += _check_repos(slice_dir, _check_of(args))
     errors += _citations(args, body)
-    errors += asks.proposal_problems(_collapse(args.proposal), "--proposal")
+    errors += asks_checks.proposal_problems(_collapse(args.proposal), "--proposal")
     errors += unrun_phase_problems(slice_dir, args.proposal, "--proposal",
                                    labels.get("for"))
     if errors:
@@ -5584,17 +5586,17 @@ def _append_cli(slice_dir: Path, args) -> str:
 
 def _citations(args, body: str | None) -> list[str]:
     """An author's text, as `append` and `amend` take it, where it cites a
-    line by its number (`asks.citation_problems`, the rule
+    line by its number (`asks_checks.citation_problems`, the rule
     `docs/spec-tree.md` § Citing a line); a field not given is not checked.
     The loops' path is not checked: a driver's text quotes tool output."""
-    return asks._cli_citations({
+    return asks_checks._cli_citations({
         "--headline": args.headline, "--body": body, "--consequence": args.consequence,
         "--proposal": args.proposal, "an --option": args.option})
 
 
 def _refuse_citations(what: str, text: str) -> str:
     """`text` as given, refused where it cites a line by its number."""
-    found = asks.citation_problems(text, what)
+    found = asks_checks.citation_problems(text, what)
     if found:
         raise ReportError("\n".join(found))
     return text
@@ -5613,8 +5615,8 @@ def _replace_citations(entry: dict, fields: dict) -> list[str]:
     found: list[str] = []
     for key, text in _passage_texts(changed).items():
         if key != ("check",):
-            had = asks.citation_problems(was.get(key), "--replace")
-            found += [f for f in asks.citation_problems(text, "--replace") if f not in had]
+            had = asks_checks.citation_problems(was.get(key), "--replace")
+            found += [f for f in asks_checks.citation_problems(text, "--replace") if f not in had]
     return found
 
 
@@ -5650,7 +5652,7 @@ def _amend_cli(slice_dir: Path, args) -> str:
     body = None if args.body is None else _stdin_or(args.body)
     note = _stdin_or(args.note)
     proposal, check = args.proposal, _check_of(args)
-    errors = _citations(args, body) + asks.citation_problems(note, "--note")
+    errors = _citations(args, body) + asks_checks.citation_problems(note, "--note")
     if args.replace:
         entry = _find(_read_store(slice_dir), args.id)
         fields, _ = _replaced(entry, args.replace)
@@ -5658,7 +5660,7 @@ def _amend_cli(slice_dir: Path, args) -> str:
         proposal, check = fields.get("proposal", proposal), fields.get("check", check)
     errors += _check_repos(slice_dir, check)
     if proposal is not None:
-        errors += asks.proposal_problems(_collapse(proposal), "--proposal")
+        errors += asks_checks.proposal_problems(_collapse(proposal), "--proposal")
         given = _labels_from(args).get("for")
         found, target = ((True, given) if given is not None
                          else _stored_for(slice_dir, args.id))
@@ -5678,8 +5680,8 @@ def _amend_cli(slice_dir: Path, args) -> str:
 
 def _restate_cli(slice_dir: Path, args) -> str:
     body = _stdin_or(args.body)
-    errors = asks._cli_citations({"--headline": args.headline, "--body": body,
-                                  "--consequence": args.consequence})
+    errors = asks_checks._cli_citations({"--headline": args.headline, "--body": body,
+                                         "--consequence": args.consequence})
     if errors:
         raise ReportError("\n".join(errors))
     return restate_entry(slice_dir, args.id, args.by, args.headline, body,
@@ -5689,7 +5691,7 @@ def _restate_cli(slice_dir: Path, args) -> str:
 
 def _propose_cli(slice_dir: Path, args) -> str:
     text = _refuse_citations("the proposal", _stdin_or(args.text))
-    errors = asks.proposal_problems(_collapse(text), "the proposal")
+    errors = asks_checks.proposal_problems(_collapse(text), "the proposal")
     found, target = _stored_for(slice_dir, args.id)
     if found:
         errors += unrun_phase_problems(slice_dir, text, "the proposal", target)

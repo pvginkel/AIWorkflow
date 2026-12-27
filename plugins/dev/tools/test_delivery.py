@@ -24,7 +24,7 @@ if str(TOOLS) not in sys.path:
 
 import close_out  # noqa: E402
 import delivery  # noqa: E402
-import pilot_progress  # noqa: E402
+import pilot_steps  # noqa: E402
 import project_command  # noqa: E402
 import red_run  # noqa: E402
 import run_tail  # noqa: E402
@@ -4956,9 +4956,9 @@ def test_a_red_build_after_the_phase_that_fixes_it_is_not_swept_again():
 
 def listed(d):
     """The run's list for Pilot as it stands before Delivery."""
-    d.r.state["progress"] = pilot_progress.phase_steps(
+    d.r.state["progress"] = pilot_steps.phase_steps(
         "1", "First phase", True) + [
-        pilot_progress.finish_step([s], s["code"])[0]
+        pilot_steps.finish_step([s], s["code"])[0]
         if s["code"] not in ("delivery", "acceptance") else s
         for s in run_tail.closing_steps(True)]
     d.r._save_state()
@@ -4970,7 +4970,7 @@ def shown(d, *names):
     whether its clock stands still."""
     steps = load_state(d.slice_dir)["progress"]
     return [(s["code"], s["state"], s.get("why"), "paused" in s)
-            for s in steps if pilot_progress.split_code(s["code"])[1]
+            for s in steps if pilot_steps.split_code(s["code"])[1]
             in (names or ("delivery", "acceptance"))]
 
 

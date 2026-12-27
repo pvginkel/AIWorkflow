@@ -1758,7 +1758,7 @@ list and calls nothing. A step is a `code`, a `label` short enough for a phone a
 `[<phase>.]<name>[-<round>]`, its name from a fixed set, and a round past the first is a step of its
 own, never a reused one, so the tile shows the work growing. A code once used is never given another
 meaning, since the debrief, the labeller and Pilot's history read it. Each name has its `kind`, by
-which Pilot estimates a step's length, from the one map in `pilot_progress.py`:
+which Pilot estimates a step's length, from the one map in `pilot_steps.py`:
 
 | Name and kind | Codes and labels | Active from, to its end |
 |---|---|---|

@@ -22,6 +22,7 @@ if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
 import asks  # noqa: E402
+import asks_document  # noqa: E402
 import close_out  # noqa: E402
 import owed  # noqa: E402
 from testkit_driver import patched  # noqa: E402
@@ -141,7 +142,7 @@ def put(loop):
     bail = stop(loop)
     document = Path(bail["document"])
     store = asks.load(asks.store_of(document))
-    assert list(asks.read_back(document.read_text())) == [
+    assert list(asks_document.read_back(document.read_text())) == [
         ask["id"] for ask in store["entries"]]
     return {ask["id"]: ask for ask in store["entries"]}
 
@@ -1420,7 +1421,7 @@ def test_every_ask_renders_as_the_kind_it_was_given():
             assert ("check" if action else "recommend") in ask
             assert ask["headline"].endswith(long)
         [document] = documents(slice_dir)
-        blocks = asks.read_back(document.read_text())
+        blocks = asks_document.read_back(document.read_text())
         assert set(blocks) == set(ids)
         headings = [line for line in document.read_text().splitlines()
                     if line.startswith("## ")]
@@ -1722,8 +1723,8 @@ def test_the_module_reaches_the_driver_through_the_loop_alone():
                              if isinstance(n, ast.Import) else
                              [n.module] if isinstance(n, ast.ImportFrom)
                              else [])}
-    assert imported == {"pathlib", "asks", "close_out", "let_out",
-                        "loop_errors", "run_prompts", "slice_commits"}
+    assert imported == {"pathlib", "asks_checks", "close_out", "let_out",
+                        "loop_errors", "slice_commits", "tail_prompts"}
 
 
 if __name__ == "__main__":

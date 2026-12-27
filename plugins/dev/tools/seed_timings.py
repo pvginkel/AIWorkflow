@@ -7,7 +7,7 @@ with its kind and its duration (pilot_progress.py). A slice run before the
 loops published either has its record only in its spec repo's committed
 state files. This command reads them and hands Pilot one timing per finished
 step, as the first release that timed its steps would have published it,
-through Pilot's `seed_step_timings` tool (pilot_progress.seed_step_timings).
+through Pilot's `seed_step_timings` tool (pilot_client.seed_step_timings).
 Every such run took the tail in its old order, with a completion consult and a
 test phase, and its steps are seeded under those names: their history is no
 estimate of the steps that took their place.
@@ -34,7 +34,7 @@ that does not read is named on stderr and skipped, and the rest go on.
 What a timing is, by the rulings it follows (t24, AIWF-196):
 
 - One per step the live loops would have published, by the codes and rounds
-  they give (pilot_progress `step_code`): a phase's `code` round per
+  they give (pilot_steps `step_code`): a phase's `code` round per
   code-writer round and, on a run before 0.10.145, its `review` round per
   reviewer round; the slice review's `review` per slice review (from
   0.10.145, a reviewer row of no phase), `sweep` per sweep run, `consult`
@@ -49,7 +49,7 @@ What a timing is, by the rulings it follows (t24, AIWF-196):
   completion consult whose `flake` dispatched it (run-loop.md § The steps
   Pilot shows), the doc gate and the wrap-up's gates into `wrap-up` (into `docs` on a run from
   before the wrap-up), the fixes pass's rows into `fixes`.
-- `kind` from the one map (D1, pilot_progress `kind_of`), the plan's review
+- `kind` from the one map (D1, pilot_steps `kind_of`), the plan's review
   apart from the run's.
 - `duration` the sum of the step's rows' `duration_s`, whole seconds (D4):
   the run's own measure, which leaves out a usage halt and a wait on the
@@ -88,9 +88,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import pilot_progress  # noqa: E402
+import pilot_client  # noqa: E402
+import pilot_steps  # noqa: E402
 import project_config  # noqa: E402
-from pilot_progress import PLAN, RUN, kind_of, split_code, step_code  # noqa: E402
+from pilot_steps import PLAN, RUN, kind_of, split_code, step_code  # noqa: E402
 
 KEY_MAX = 200
 STATE_FILES = (("state.json", RUN), ("plan_state.json", PLAN))
@@ -312,7 +313,7 @@ def timings_of(steps: dict[str, dict], loop: str, spec: str,
     duration, an end time and a kind."""
     out = []
     for code, step in steps.items():
-        duration = min(int(step["seconds"]), pilot_progress.DURATION_MAX)
+        duration = min(int(step["seconds"]), pilot_steps.DURATION_MAX)
         kind = kind_of(code, loop)
         if duration <= 0 or step["ended"] is None or kind is None:
             continue
@@ -364,7 +365,7 @@ def collect(spec_repo: Path, warn: Callable[[str], None]) -> Collected:
 
 # -- sending -------------------------------------------------------------------
 
-def batches(timings: list[dict], size: int = pilot_progress.SEED_MAX):
+def batches(timings: list[dict], size: int = pilot_client.SEED_MAX):
     return [timings[i:i + size] for i in range(0, len(timings), size)]
 
 
@@ -435,26 +436,26 @@ def main(argv: list[str] | None = None, environ=None,
         _report(_summary(got, 0, 0), args.json, sys.stdout)
         return 0
 
-    url, token = pilot_progress.credentials(environ)
+    url, token = pilot_client.credentials(environ)
     if not url or not token:
         return fail("no Pilot to send to: PILOT_MCP_URL and PILOT_TOKEN are "
                     "not both set (a Pilot work item's session has them; "
                     "--dry-run needs neither)", 2)
-    listed = pilot_progress.discover(url, token, opener,
-                                     timeout=pilot_progress.SEED_TIMEOUT)
-    if listed.kind != pilot_progress.OK:
+    listed = pilot_client.discover(url, token, opener,
+                                   timeout=pilot_client.SEED_TIMEOUT)
+    if listed.kind != pilot_client.OK:
         return fail(f"Pilot's tools could not be listed ({listed.kind}): "
                     f"{listed.reason}", 1)
     if not listed.takes.seed:
-        return fail(f"this Pilot does not list {pilot_progress.SEED_TOOL}; "
+        return fail(f"this Pilot does not list {pilot_client.SEED_TOOL}; "
                     "nothing sent", 2)
 
     sent, written = 0, 0
     for batch in batches(got.timings):
-        answer = pilot_progress.seed_step_timings(batch, url, token, opener)
-        if answer.kind != pilot_progress.OK:
+        answer = pilot_client.seed_step_timings(batch, url, token, opener)
+        if answer.kind != pilot_client.OK:
             _report(_summary(got, sent, written), args.json, sys.stdout)
-            word = "refused" if answer.kind == pilot_progress.REFUSED \
+            word = "refused" if answer.kind == pilot_client.REFUSED \
                 else "gave no answer to"
             return fail(f"Pilot {word} timings {sent + 1}-{sent + len(batch)} "
                         f"of {len(got.timings)}: {answer.reason}", 1)

@@ -19,7 +19,7 @@ An entry is
 `section` and `round` say where it stands in the full debrief Pilot shows,
 which groups consecutive entries of one section and counts their rounds:
 both are read off `step`, the code of the step in Progress the dispatch ran
-under (`pilot_progress`), so the sections and their rounds read as Progress
+under (`pilot_steps`), so the sections and their rounds read as Progress
 has them — a phase, named as its first step is labelled, holds its code
 rounds; the slice review its reviews; the full test run its runs and their
 test-fixers; the wrap-up, the doc phase, Delivery, with the test-fixers of its
@@ -74,7 +74,9 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+import pilot_client
 import pilot_progress
+import pilot_steps
 import run_tail
 
 RUN_FILE = "debrief.json"
@@ -135,7 +137,7 @@ STAGE_PROMPT = (
 
 # Pilot refuses the whole call over any one of these (its register_debrief),
 # so they are kept on this side (`for_pilot`); a why's is
-# pilot_progress.WHY_MAX.
+# pilot_steps.WHY_MAX.
 DEBRIEF_MAX = 16_000
 ENTRIES_MAX = 500
 SECTION_MAX = 120
@@ -154,11 +156,11 @@ def step_of(steps, role: str, round_: int, phase: str | None = None) -> str:
     """The code of the step a dispatch of `role` ran under: the list's
     active step — every dispatch runs inside one — or, on a list with none,
     the step of the role's kind and the dispatch's round."""
-    step = pilot_progress.active_step(steps)
+    step = pilot_steps.active_step(steps)
     if step is not None and isinstance(step.get("code"), str) and step["code"]:
         return step["code"]
-    return pilot_progress.step_code(ROLE_KINDS.get(role, "code"), round_,
-                                    phase)
+    return pilot_steps.step_code(ROLE_KINDS.get(role, "code"), round_,
+                                 phase)
 
 
 def words_of(verdict) -> str | None:
@@ -189,11 +191,11 @@ def make_entry(entries: list[dict], steps, code: str, role: str,
     `steps`, after the file's `entries`: its section — `section` where the
     caller names it — and round off the step, and the step's why where no
     entry before it ran under that step."""
-    phase, kind, round_ = pilot_progress.split_code(code)
+    phase, kind, round_ = pilot_steps.split_code(code)
     listed = {s.get("code"): s for s in steps if isinstance(s, dict)} \
         if isinstance(steps, list) else {}
     if section is None and phase is not None:
-        first = listed.get(pilot_progress.step_code("code", 1, phase)) or {}
+        first = listed.get(pilot_steps.step_code("code", 1, phase)) or {}
         section = first.get("label") or f"P{phase}"
     elif section is None:
         section = SECTIONS.get(kind) or (listed.get(code) or {}).get("label") \
@@ -204,7 +206,7 @@ def make_entry(entries: list[dict], steps, code: str, role: str,
         entry["words"] = words
     elif passed is not None:
         entry["passed"] = passed
-    why = pilot_progress.clip_why((listed.get(code) or {}).get("why"))
+    why = pilot_steps.clip_why((listed.get(code) or {}).get("why"))
     if why is not None and not any(e.get("step") == code for e in entries):
         entry["why"] = why
     entry["step"] = code
@@ -352,7 +354,7 @@ def for_pilot(data: dict) -> tuple[str | None, list[dict], str | None]:
             entry["words"] = _clip(e["words"], WORDS_MAX)
         elif isinstance(e.get("passed"), bool):
             entry["passed"] = e["passed"]
-        why = pilot_progress.clip_why(e.get("why"))
+        why = pilot_steps.clip_why(e.get("why"))
         if why is not None:
             entry["why"] = why
         entries.append(entry)
@@ -396,7 +398,7 @@ def subject_of(slice_dir: Path) -> str | None:
 
 
 def hand_off(path: Path, log_line, subject: str | None = None,
-             completes: bool = True) -> pilot_progress.Answer | None:
+             completes: bool = True) -> pilot_client.Answer | None:
     """The file handed to Pilot whole, as `for_pilot` holds it, where the
     Pilot of this process's environment takes it, with `subject` and
     `completes` and with the figures `input` kept where it takes them; what
@@ -459,7 +461,7 @@ def _delivery_figures(state: dict, fixers: int) -> str | None:
               for p in r["pushes"] if p["pushed"]}
     took = [s for s in state.get("progress") or [] if isinstance(s, dict)
             and s.get("code")
-            and pilot_progress.split_code(s["code"])[1] == "delivery"]
+            and pilot_steps.split_code(s["code"])[1] == "delivery"]
     return (f"Delivery: {_n(len(rounds), 'round')} (" + ", ".join(
                 DELIVERY_ENDS.get(r["outcome"], "not over") for r in rounds)
             + f"), {_n(len(pushed), 'push', 'pushes')} followed, "
@@ -583,7 +585,7 @@ def plan_figures(state: dict, entries: list[dict]) -> list[str]:
 def _entry_lines(i: int, entry: dict) -> list[str]:
     head = [entry.get("section"), f"round {entry.get('round')}",
             entry.get("role"), span(entry.get("duration"))]
-    kind = pilot_progress.split_code(entry["step"])[1] \
+    kind = pilot_steps.split_code(entry["step"])[1] \
         if entry.get("step") else None
     if isinstance(entry.get("passed"), bool):
         head.append("passed" if entry["passed"] else "failed")

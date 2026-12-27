@@ -95,7 +95,7 @@ publication, and a step that spans a halt includes the halt.
 
 - **The kind** is named to be read, since the work item's line shows it, and two steps have one
   kind when their lengths are comparable, so the plan's review and the run's are apart. One map
-  in `pilot_progress.py` gives it from the step's code, for the live publications and the seed
+  in `pilot_steps.py` gives it from the step's code, for the live publications and the seed
   alike (the operator, 2026-11-20): the run's `code-writer`, `sweep`, `review`, `wrap-up`, `docs`,
   `delivery`, `acceptance`, `fixes` and `close-out`; the plan's `plan-grounding`,
   `plan-writer` and `plan-review`. A kind once published is history, so it is never renamed: an older

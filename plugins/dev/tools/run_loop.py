@@ -237,6 +237,7 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import asks  # noqa: E402
+import asks_checks  # noqa: E402
 import by_hand  # noqa: E402
 import checks  # noqa: E402
 import debrief  # noqa: E402
@@ -250,6 +251,7 @@ import long_run  # noqa: E402
 import over_a_stop  # noqa: E402
 import owed  # noqa: E402
 import pilot_progress  # noqa: E402
+import pilot_steps  # noqa: E402
 import project_config  # noqa: E402
 import push_ask  # noqa: E402
 import put_aside  # noqa: E402
@@ -297,20 +299,55 @@ from close_out import (  # noqa: E402
 from loop_errors import Bailout, FixesLeftOut, Halted  # noqa: E402
 from redact_secrets import RedactionError, is_examined, redact  # noqa: E402
 from run_prompts import (  # noqa: E402
-    BEFORE_FIXES,
-    BEFORE_KNOWN,
-    BEFORE_UNKNOWN,
     CLOSE_OUT_LINE,
     COMMIT_NUDGE_PROMPT,
-    DOC_AGAIN_BLOCK,
-    DOC_HELD_OUT,
-    DOC_OPENING,
-    DOC_OPENING_AGAIN,
-    DOC_PHASE_PROMPT,
     EXECUTOR_GATE_FIX_PROMPT,
     EXECUTOR_PROMPT,
     EXECUTOR_REVIEW_FIX_PROMPT,
-    FAILED_CRITERIA_NUDGE_PROMPT,
+    GATE_COPIED_LINE,
+    GATE_FIXER_LINE,
+    GATE_FIXER_PROMPT,
+    GATE_MEASUREMENT_LINE,
+    GATE_WAIVED_NOTE,
+    HELD_WHOLE_ROW,
+    LIMIT_LINE,
+    LOST_WAIT_PROMPT,
+    NEVER_PRINT_NOTE,
+    NO_HANDOVER,
+    ORIGIN_AHEAD_LINE,
+    ORIGIN_TAKEN_HOW,
+    ORIGIN_TAKEN_LINE,
+    ORIGIN_TAKEN_MIGRATIONS,
+    PHILOSOPHY_LINE,
+    PLAN_DOC_NUDGE_PROMPT,
+    REATTACH_ASIDE,
+    REATTACH_GAINED,
+    REATTACH_PROMPT,
+    REATTACH_TREE,
+    REFUTATION_TAG,
+    RERUN_LIST_LINE,
+    REVIEW_CONTEXT_LINE,
+    REVIEW_DIFF_BLOCK,
+    REVIEW_EMPTY_ROW,
+    REVIEW_HELD_OUT,
+    REVIEW_OWN_COMMITS,
+    REVIEW_QUESTION_TAG,
+    REVIEW_RED_EMPTY_ROW,
+    REVIEW_SECRETS_NOTE,
+    REVIEW_TARGET_LINE,
+    REVIEW_TARGET_NUDGE,
+    REVIEW_UNSWEPT_LINE,
+    REVIEWER_DELTA_PROMPT,
+    REVIEWER_PROMPT,
+    VERDICT_NUDGE_PROMPT,
+    set_aside_line,
+    skill_line,
+    skills_named,
+)
+from sweep_prompts import (  # noqa: E402
+    BEFORE_FIXES,
+    BEFORE_KNOWN,
+    BEFORE_UNKNOWN,
     FIXER_BUILD_AFTER,
     FIXER_BUILD_AGAIN_GREEN,
     FIXER_BUILD_AGAIN_RED,
@@ -332,59 +369,7 @@ from run_prompts import (  # noqa: E402
     FIXER_RUN_OPENING,
     FIXER_RUN_UNSETTLED,
     FIXER_RUN_WENT,
-    FIXES_MADE_BLOCK,
-    FIXES_PROMPT,
-    FIXES_SHARED_ROW,
     FIXES_WORK_LINE,
-    GATE_COPIED_LINE,
-    GATE_FIXER_LINE,
-    GATE_FIXER_PROMPT,
-    GATE_MEASUREMENT_LINE,
-    GATE_WAIVED_NOTE,
-    GENERATION_BARS,
-    GENERATION_RIDER,
-    GENERATION_RIDER_DELIVERED,
-    HELD_WHOLE_ROW,
-    HOLD_BLOCK,
-    LIMIT_LINE,
-    LOST_WAIT_PROMPT,
-    MECHANICAL_RESIDUE,
-    NEVER_PRINT_NOTE,
-    NO_HANDOVER,
-    ORIGIN_AHEAD_LINE,
-    ORIGIN_TAKEN_HOW,
-    ORIGIN_TAKEN_LINE,
-    ORIGIN_TAKEN_MIGRATIONS,
-    OWN_COMMITS_HEADER,
-    PHILOSOPHY_LINE,
-    PLAN_DOC_NUDGE_PROMPT,
-    PRD_LINE,
-    PRD_RULINGS_LINE,
-    PUSH_CHECK_LINE,
-    PUSH_NUDGE_PROMPT,
-    REATTACH_ASIDE,
-    REATTACH_GAINED,
-    REATTACH_PROMPT,
-    REATTACH_TREE,
-    REFUTATION_TAG,
-    RERUN_LIST_LINE,
-    REVIEW_CONTEXT_LINE,
-    REVIEW_DIFF_BLOCK,
-    REVIEW_EMPTY_ROW,
-    REVIEW_HELD_OUT,
-    REVIEW_OWN_COMMITS,
-    REVIEW_QUESTION_TAG,
-    REVIEW_RED_EMPTY_ROW,
-    REVIEW_SECRETS_NOTE,
-    REVIEW_TARGET_LINE,
-    REVIEW_TARGET_NUDGE,
-    REVIEW_UNSWEPT_LINE,
-    REVIEWER_DELTA_PROMPT,
-    REVIEWER_PROMPT,
-    RULINGS_BLOCK,
-    RULINGS_PUSH,
-    STARTS_LINE,
-    STARTS_ROW,
     SWEEP_AGAIN_LISTED,
     SWEEP_AGAIN_ONCE,
     SWEEP_AGAIN_PASSED,
@@ -409,6 +394,31 @@ from run_prompts import (  # noqa: E402
     SWEEP_SUITE_ONLY,
     SWEEP_UNLISTED,
     SWEEP_UNRUNNABLE_NOTE,
+)
+from tail_prompts import (  # noqa: E402
+    DOC_AGAIN_BLOCK,
+    DOC_HELD_OUT,
+    DOC_OPENING,
+    DOC_OPENING_AGAIN,
+    DOC_PHASE_PROMPT,
+    FAILED_CRITERIA_NUDGE_PROMPT,
+    FIXES_MADE_BLOCK,
+    FIXES_PROMPT,
+    FIXES_SHARED_ROW,
+    GENERATION_BARS,
+    GENERATION_RIDER,
+    GENERATION_RIDER_DELIVERED,
+    HOLD_BLOCK,
+    MECHANICAL_RESIDUE,
+    OWN_COMMITS_HEADER,
+    PRD_LINE,
+    PRD_RULINGS_LINE,
+    PUSH_CHECK_LINE,
+    PUSH_NUDGE_PROMPT,
+    RULINGS_BLOCK,
+    RULINGS_PUSH,
+    STARTS_LINE,
+    STARTS_ROW,
     TEST_LEASE,
     TEST_OPENING,
     TEST_OPENING_BARE,
@@ -419,7 +429,6 @@ from run_prompts import (  # noqa: E402
     TEST_PHASE_PROMPT,
     TEST_STAGE_DELIVERED,
     TEST_STAGE_PUSHES,
-    VERDICT_NUDGE_PROMPT,
     VERDICTS_NUDGE_PROMPT,
     WRAP_UP_DIFF_BLOCK,
     WRAP_UP_HOLD_BLOCK,
@@ -432,9 +441,6 @@ from run_prompts import (  # noqa: E402
     WRAP_UP_NEVER_PRINT_BLOCK,
     WRAP_UP_NEVER_PRINT_ROW,
     WRAP_UP_PROMPT,
-    set_aside_line,
-    skill_line,
-    skills_named,
 )
 
 # ---------------------------------------------------------------------------
@@ -1951,12 +1957,12 @@ def _append_ask(store: dict, ask: dict) -> None:
     """One ask into the store; where its block's fields are refused — a
     writer's options asks.py will not take — the ask goes as a plain
     question with the options said in its body, never dropped."""
-    fields = {k: ask[k] for k in asks.BLOCK_KEYS if ask.get(k) not in (None, "", [])}
+    fields = {k: ask[k] for k in asks_checks.BLOCK_KEYS if ask.get(k) not in (None, "", [])}
     try:
         asks.append(store, ask["kind"], ask["headline"], ask["body"],
                     id=ask.get("id"), **fields)
         return
-    except asks.AskError:
+    except asks_checks.AskError:
         if not fields:
             raise
     said = [f"- {o.get('label') if isinstance(o, dict) else o}"
@@ -5394,7 +5400,7 @@ def delta_verify(prev: int, funded: Sequence[str],
 
 # ---------------------------------------------------------------------------
 # The step lists Pilot shows — the close-out continuation's, which are none of
-# the run's own, and the marks both lists carry (pilot_progress.py).
+# the run's own, and the marks both lists carry (pilot_steps.py).
 # ---------------------------------------------------------------------------
 
 # The close-out continuation's steps on its own work item's tile (D2):
@@ -5403,10 +5409,10 @@ def delta_verify(prev: int, funded: Sequence[str],
 # --close-out`), and the fixes pass's, whose clock runs while the close-out's
 # stands paused for FIXES_PAUSE.
 CLOSE_OUT_STEPS = "close_out_progress"
-CLOSE_OUT_STEP = pilot_progress.step_code("close-out")
+CLOSE_OUT_STEP = pilot_steps.step_code("close-out")
 CLOSE_OUT_LABEL = "Close-out"
 FIXES_PAUSE = "fixes"
-FIXES_STEP = pilot_progress.step_code("fixes")
+FIXES_STEP = pilot_steps.step_code("fixes")
 # Why a step's clock stands paused through the session-limit sleep
 # (`_wait_out_session_limit`), which a resume lifts as well.
 USAGE_HALT = "usage halt"
@@ -6097,7 +6103,7 @@ def _ticked(cmds: Sequence[str]) -> str:
     return ", ".join(f"`{cmd}`" for cmd in cmds)
 
 
-# A repeat round's why (pilot_progress): what ended the round before
+# A repeat round's why (pilot_steps): what ended the round before
 # unsettled, on the step that opens the round. The words are the role's
 # where one ruled — a reviewer's findings, the test agent's line — and the
 # loop's own where none did.
@@ -6753,8 +6759,8 @@ class RunLoop:
         for held in (state, self.state):
             with contextlib.suppress(Exception):
                 if isinstance(held.get("progress"), list):
-                    held["progress"] = pilot_progress.bank(held["progress"],
-                                                           at)
+                    held["progress"] = pilot_steps.bank(held["progress"],
+                                                        at)
             with contextlib.suppress(Exception):
                 if fixes and isinstance(held.get(CLOSE_OUT_STEPS), list):
                     held[CLOSE_OUT_STEPS] = fixes_ended(
@@ -8157,7 +8163,7 @@ class RunLoop:
             self.state["target_roots"] = roots
             self._save_state()
 
-    # -- the steps Pilot shows (`progress`, pilot_progress) --------------------
+    # -- the steps Pilot shows (`progress`, pilot_steps) -----------------------
 
     def _progress(self, edit) -> None:
         """`edit` applied to state.json's `progress` — the steps `wait`
@@ -8186,19 +8192,19 @@ class RunLoop:
         `track` (`_why_next`), else `why`, the caller's own words, and
         carries it from round 2 on. A step started again — a round dispatched
         again under its number — takes none and keeps the why it has."""
-        code = pilot_progress.step_code(kind, round_, phase_id)
+        code = pilot_steps.step_code(kind, round_, phase_id)
         started = _now_iso()
         steps = self.state.get(self._steps_key)
         steps = steps if isinstance(steps, list) else []
-        if pilot_progress.taken(steps, code):
+        if pilot_steps.taken(steps, code):
             why = None
         elif track is not None:
             why = self._take_why(track) or why
         if round_ < 2:
             why = None
         self._progress(
-            lambda steps: pilot_progress.start(steps, code, label, started,
-                                               why))
+            lambda steps: pilot_steps.start(steps, code, label, started,
+                                            why))
 
     def _why_next(self, track: str, why: str) -> None:
         """`why` as the line the next round of `track` opens with — a
@@ -8207,7 +8213,7 @@ class RunLoop:
         `why_next` until a step of that track first starts (`_progress_start`).
         Set where a round ends unsettled and the loop goes on to another, or
         stops before it; the last one set stands."""
-        line = pilot_progress.clip_why(why)
+        line = pilot_steps.clip_why(why)
         if line is None:
             return
         self.state.setdefault("why_next", {})[track] = line
@@ -8230,25 +8236,25 @@ class RunLoop:
         paused meanwhile (`_step_aside`)."""
         at = _now_iso()
         self._progress(lambda steps: (
-            pilot_progress.finish_active(steps, at) if code is None
-            else pilot_progress.finish_step(steps, code, at)))
+            pilot_steps.finish_active(steps, at) if code is None
+            else pilot_steps.finish_step(steps, code, at)))
 
     @contextlib.contextmanager
     def _step_aside(self):
         """The active step's clock stopped while a step of its own runs inside
         it, and running again after: the full test run that Delivery makes for
         origin's commits. A stop in between leaves it paused, for the start of
-        its next round to take up (`pilot_progress.start`)."""
-        step = pilot_progress.active_step(self.state.get(self._steps_key))
+        its next round to take up (`pilot_steps.start`)."""
+        step = pilot_steps.active_step(self.state.get(self._steps_key))
         code = step.get("code") if step else None
         if code is not None:
             at = _now_iso()
-            self._progress(lambda steps: pilot_progress.pause(
+            self._progress(lambda steps: pilot_steps.pause(
                 steps, at, code, STEP_ASIDE))
         yield
         if code is not None:
             back = _now_iso()
-            self._progress(lambda steps: pilot_progress.resume(
+            self._progress(lambda steps: pilot_steps.resume(
                 steps, back, code, STEP_ASIDE))
 
     def _add_conversation(self, sid: str) -> bool:
@@ -8262,7 +8268,7 @@ class RunLoop:
         steps = self.state.get(self._steps_key)
         if not isinstance(steps, list):
             return False
-        edited = pilot_progress.add_conversation(steps, None, sid)
+        edited = pilot_steps.add_conversation(steps, None, sid)
         if edited == steps:
             return False
         self.state[self._steps_key] = edited
@@ -8287,22 +8293,22 @@ class RunLoop:
         repo's `gate_mark_minutes`. A gate run under any other step (the
         merge's re-gate, in the review's) is no code round's and is not
         timed."""
-        step = pilot_progress.active_step(self.state.get(self._steps_key))
+        step = pilot_steps.active_step(self.state.get(self._steps_key))
         code = step.get("code") if step else None
         if not isinstance(code, str) or not code \
-                or pilot_progress.split_code(code)[:2] != (phase_id, "code"):
+                or pilot_steps.split_code(code)[:2] != (phase_id, "code"):
             yield
             return
         began = _now_iso()
-        self._progress(lambda steps: pilot_progress.edit_step(
-            steps, code, lambda s: pilot_progress.gate_started(s, began)))
+        self._progress(lambda steps: pilot_steps.edit_step(
+            steps, code, lambda s: pilot_steps.gate_started(s, began)))
         try:
             yield
         finally:
             ended, minutes = _now_iso(), self._gate_mark_minutes()
-            self._progress(lambda steps: pilot_progress.edit_step(
+            self._progress(lambda steps: pilot_steps.edit_step(
                 steps, code,
-                lambda s: pilot_progress.gate_ended(s, ended, minutes)))
+                lambda s: pilot_steps.gate_ended(s, ended, minutes)))
 
     def _finish_unrun(self, *names: str) -> None:
         """Every step of no phase named one of `names` still pending, done
@@ -8313,14 +8319,14 @@ class RunLoop:
 
         def unrun(step: dict) -> bool:
             code = step.get("code")
-            return step.get("state") == pilot_progress.PENDING \
+            return step.get("state") == pilot_steps.PENDING \
                 and isinstance(code, str) and bool(code) \
-                and pilot_progress.split_code(code)[0] is None \
-                and pilot_progress.split_code(code)[1] in names
+                and pilot_steps.split_code(code)[0] is None \
+                and pilot_steps.split_code(code)[1] in names
 
         def finish(steps: list[dict]) -> list[dict]:
             for code in [s["code"] for s in steps if unrun(s)]:
-                steps = pilot_progress.finish_step(steps, code, at)
+                steps = pilot_steps.finish_step(steps, code, at)
             return steps
 
         self._progress(finish)
@@ -8337,26 +8343,26 @@ class RunLoop:
                        last_seen: str | None) -> list[dict]:
         """A resumed run's list, its clocks running from now: the active
         step's clock restarted, the stretch a killed driver left banked up to
-        `last_seen`, where given (`pilot_progress.restart_clock`); a gate
+        `last_seen`, where given (`pilot_steps.restart_clock`); a gate
         run it left open ended there too, or dropped with no `last_seen`;
         and a step paused for a session-limit sleep the kill cut short
         running again — the round it paused is dispatched afresh."""
         now = _now_iso()
         minutes = self._gate_mark_minutes()
-        steps = pilot_progress.restart_clock(steps, now, last_seen)
+        steps = pilot_steps.restart_clock(steps, now, last_seen)
 
         def close_gate(step: dict) -> dict:
             if step.get("gate_started") is None \
-                    or step.get("state") == pilot_progress.DONE:
+                    or step.get("state") == pilot_steps.DONE:
                 return step
             if last_seen is not None:
-                return pilot_progress.gate_ended(step, last_seen, minutes)
+                return pilot_steps.gate_ended(step, last_seen, minutes)
             step.pop("gate_started")
             return step
 
         steps = [close_gate(dict(s)) if isinstance(s, dict) else s
                  for s in steps]
-        return pilot_progress.resume(steps, now, reason=USAGE_HALT)
+        return pilot_steps.resume(steps, now, reason=USAGE_HALT)
 
     @staticmethod
     def _plain_title(phase: Phase) -> str:
@@ -8375,7 +8381,7 @@ class RunLoop:
             return
         steps = []
         for phase in phases:
-            steps += pilot_progress.phase_steps(
+            steps += pilot_steps.phase_steps(
                 phase.id, self._plain_title(phase), phase.done)
         self.state["progress"] = steps + run_tail.closing_steps(
             self.cfg.doc_phase)
@@ -8412,12 +8418,12 @@ class RunLoop:
 
         def sync(steps: list[dict]) -> list[dict]:
             for phase in phases:
-                if not pilot_progress.has_phase(steps, phase.id):
-                    steps = pilot_progress.insert_phase(
+                if not pilot_steps.has_phase(steps, phase.id):
+                    steps = pilot_steps.insert_phase(
                         steps, phase.id, self._plain_title(phase), order,
                         phase.done)
                 if phase.done:
-                    steps = pilot_progress.finish_phase(steps, phase.id, at)
+                    steps = pilot_steps.finish_phase(steps, phase.id, at)
             return steps
 
         self._progress(sync)
@@ -9301,7 +9307,7 @@ class RunLoop:
         # The sleep is no time of the step it falls in (AIWF-198): its clock
         # stands paused through it, and runs again however the sleep ends.
         paused_at = _now_iso()
-        self._progress(lambda steps: pilot_progress.pause(
+        self._progress(lambda steps: pilot_steps.pause(
             steps, paused_at, reason=USAGE_HALT))
         try:
             remaining = seconds
@@ -9315,7 +9321,7 @@ class RunLoop:
                 remaining -= step
         finally:
             resumed_at = _now_iso()
-            self._progress(lambda steps: pilot_progress.resume(
+            self._progress(lambda steps: pilot_steps.resume(
                 steps, resumed_at, reason=USAGE_HALT))
 
     def _sleep(self, seconds: float) -> None:
@@ -11729,7 +11735,7 @@ class RunLoop:
             put_aside.unseen(self, root, ps)
             delivery.note(self)
             merged_at = _now_iso()
-            self._progress(lambda steps: pilot_progress.finish_phase(
+            self._progress(lambda steps: pilot_steps.finish_phase(
                 steps, phase_id, merged_at))
             self._take_why(f"P{phase_id}")
             self.log(f"[P{phase_id}] merged into {base}")
@@ -15111,7 +15117,7 @@ class RunLoop:
                      started_at=started)
         self._debrief("sweep", None, n, duration_s,
                       passed={"green": True, "red": False}.get(outcome))
-        self._progress_done(pilot_progress.step_code("sweep", n))
+        self._progress_done(pilot_steps.step_code("sweep", n))
         self.announce(f"full test run r{n} → "
                       + ("RED (" + ", ".join(reds) + ")" if reds
                          else GATE_OUTCOME_LABELS[outcome].lower())
@@ -16541,7 +16547,7 @@ class RunLoop:
                 return False
         if found:
             self._why_next(
-                "acceptance", pilot_progress.clip_why(verdict.get("why"))
+                "acceptance", pilot_steps.clip_why(verdict.get("why"))
                 or f"Acceptance appended {self._unfinished_ids()}")
             self._spend_generation("acceptance")
         else:
@@ -20080,7 +20086,7 @@ class RunLoop:
                           for row in rows)
         return {
             "proposal": _clip(WRAP_UP_LANDING_PROPOSAL.format(branches=names),
-                              asks.PROPOSAL_MAX),
+                              asks_checks.PROPOSAL_MAX),
             "record": {"branches": rows, "store": left_at,
                        "before": back_at,
                        "path": f"{prefix}{store_path(self.slice_dir).name}",
@@ -20296,7 +20302,7 @@ class RunLoop:
         # The step its launcher listed pending, on record from here on: the
         # pass starts it, or ends without running and finishes it unrun.
         if not any(s.get("code") == FIXES_STEP for s in steps):
-            steps.append(pilot_progress.make_step(FIXES_STEP, FIXES_LABEL))
+            steps.append(pilot_steps.make_step(FIXES_STEP, FIXES_LABEL))
         self.state[CLOSE_OUT_STEPS] = steps
         self._steps_key = CLOSE_OUT_STEPS
         self._save_state()
@@ -20524,10 +20530,10 @@ class RunLoop:
         started = _now_iso()
 
         def begin(steps: list[dict]) -> list[dict]:
-            steps = pilot_progress.pause(steps, started, CLOSE_OUT_STEP,
-                                         reason=FIXES_PAUSE)
-            return pilot_progress.start(steps, FIXES_STEP, FIXES_LABEL,
-                                        started)
+            steps = pilot_steps.pause(steps, started, CLOSE_OUT_STEP,
+                                      reason=FIXES_PAUSE)
+            return pilot_steps.start(steps, FIXES_STEP, FIXES_LABEL,
+                                     started)
 
         self._progress(begin)
 
@@ -21197,8 +21203,8 @@ class RunLoop:
         at = _now_iso()
 
         def end(steps: list[dict]) -> list[dict]:
-            steps = fixes_ended(pilot_progress.finish_step(steps, FIXES_STEP,
-                                                           at), at)
+            steps = fixes_ended(pilot_steps.finish_step(steps, FIXES_STEP,
+                                                        at), at)
             return [dict(s, label=label) if s.get("code") == FIXES_STEP
                     else s for s in steps]
 
@@ -22301,7 +22307,7 @@ def cmd_run(args) -> None:
 def gate_mark_minutes(root: Path | None = None) -> int:
     """The `[progress] gate_mark_minutes` of the repo at `root` — of the
     repo this process's cwd is in, where None — as the publishers mark a
-    code round's step against it; pilot_progress.GATE_MARK_MINUTES where
+    code round's step against it; pilot_steps.GATE_MARK_MINUTES where
     there is no repo, no `.aiworkflowrc`, or one that does not read: a
     publication is never refused over the setting."""
     try:
@@ -22310,11 +22316,11 @@ def gate_mark_minutes(root: Path | None = None) -> int:
                 ["git", "rev-parse", "--show-toplevel"],
                 capture_output=True, text=True, timeout=30)
             if found.returncode != 0 or not found.stdout.strip():
-                return pilot_progress.GATE_MARK_MINUTES
+                return pilot_steps.GATE_MARK_MINUTES
             root = Path(found.stdout.strip())
         return project_config.load(Path(root)).gate_mark_minutes
     except (OSError, subprocess.SubprocessError, project_config.ConfigError):
-        return pilot_progress.GATE_MARK_MINUTES
+        return pilot_steps.GATE_MARK_MINUTES
 
 
 def publish_pending_first(state_path: Path, log_path: Path,
@@ -22322,7 +22328,7 @@ def publish_pending_first(state_path: Path, log_path: Path,
     """A fresh run's first publication, from the launcher — a process of
     the session's own, with its live Pilot credentials: the list the driver
     seeded, every step pending and none with a duration
-    (pilot_progress.pending_first), whatever the driver has started since,
+    (pilot_steps.pending_first), whatever the driver has started since,
     so that each step stands listed ahead on Pilot's side when it starts.
     The first `wait` then publishes it as it stands. Best-effort as every
     publication is: no list sends nothing, and a send that fails is a line
@@ -22332,7 +22338,7 @@ def publish_pending_first(state_path: Path, log_path: Path,
     if not isinstance(steps, list) or not steps:
         return
     pilot_progress.publish_steps(
-        pilot_progress.pending_first(steps),
+        pilot_steps.pending_first(steps),
         lambda text: _append_wait_line(log_path, text, tag="launch"),
         gate_mark_minutes=gate_mark_minutes(root))
 
@@ -22374,7 +22380,7 @@ def _active_fixes(state: dict) -> list[dict]:
     progress = state.get("progress")
     return [s for s in progress if isinstance(s, dict)
             and s.get("code") == FIXES_STEP
-            and s.get("state") == pilot_progress.ACTIVE] \
+            and s.get("state") == pilot_steps.ACTIVE] \
         if isinstance(progress, list) else []
 
 
@@ -22407,7 +22413,7 @@ def take_close_out_steps(state: dict) -> list[dict]:
                              if not (isinstance(s, dict)
                                      and s.get("code") == FIXES_STEP
                                      and s.get("state")
-                                     == pilot_progress.ACTIVE)]
+                                     == pilot_steps.ACTIVE)]
     return steps
 
 
@@ -22422,12 +22428,12 @@ def fixes_ended(steps: list[dict], at) -> list[dict]:
     end."""
     if at is None:
         for step in [s for s in steps if s.get("code") == FIXES_STEP
-                     and s.get("state") == pilot_progress.ACTIVE
+                     and s.get("state") == pilot_steps.ACTIVE
                      and not s.get("paused") and s.get("started")]:
-            steps = pilot_progress.bank(steps, step["started"], FIXES_STEP)
+            steps = pilot_steps.bank(steps, step["started"], FIXES_STEP)
         return steps
-    steps = pilot_progress.bank(steps, at, FIXES_STEP)
-    return pilot_progress.resume(steps, at, CLOSE_OUT_STEP, reason=FIXES_PAUSE)
+    steps = pilot_steps.bank(steps, at, FIXES_STEP)
+    return pilot_steps.resume(steps, at, CLOSE_OUT_STEP, reason=FIXES_PAUSE)
 
 
 def fixes_unrun(steps: list[dict], at) -> list[dict]:
@@ -22437,9 +22443,9 @@ def fixes_unrun(steps: list[dict], at) -> list[dict]:
     duration, so the list is whole and no estimate counts a step that never
     runs. A `fixes` step that ran is left as it is."""
     if not any(s.get("code") == FIXES_STEP
-               and s.get("state") == pilot_progress.PENDING for s in steps):
+               and s.get("state") == pilot_steps.PENDING for s in steps):
         return steps
-    return pilot_progress.finish_step(steps, FIXES_STEP, at)
+    return pilot_steps.finish_step(steps, FIXES_STEP, at)
 
 
 def fixes_launch_steps(state) -> list[dict] | None:
@@ -22453,7 +22459,7 @@ def fixes_launch_steps(state) -> list[dict] | None:
         return None
     steps = close_out_steps(state)
     if not any(s.get("code") == FIXES_STEP for s in steps):
-        steps.append(pilot_progress.make_step(FIXES_STEP, FIXES_LABEL))
+        steps.append(pilot_steps.make_step(FIXES_STEP, FIXES_LABEL))
     return steps
 
 
@@ -22483,7 +22489,7 @@ class StatePublisher(pilot_progress.Publisher):
         steps = steps_shown(state)
         if steps is None:
             return None
-        return pilot_progress.sanitize(
+        return pilot_steps.sanitize(
             steps, why=True, gate_mark_minutes=self.gate_mark_minutes,
             loop=self.loop)
 
@@ -22496,14 +22502,14 @@ def close_out_progress(steps: list[dict], state: str, at: str) -> list[dict]:
     the list where the pending was skipped. `done`: `close-out` finished,
     with the seconds its clock ran — none where it never started — and the
     rest as it stood, `fixes` done with its own."""
-    if state == pilot_progress.PENDING:
-        return [pilot_progress.make_step(CLOSE_OUT_STEP, CLOSE_OUT_LABEL)]
-    if state == pilot_progress.ACTIVE:
-        return pilot_progress.start(steps, CLOSE_OUT_STEP, CLOSE_OUT_LABEL, at)
+    if state == pilot_steps.PENDING:
+        return [pilot_steps.make_step(CLOSE_OUT_STEP, CLOSE_OUT_LABEL)]
+    if state == pilot_steps.ACTIVE:
+        return pilot_steps.start(steps, CLOSE_OUT_STEP, CLOSE_OUT_LABEL, at)
     if not any(s.get("code") == CLOSE_OUT_STEP for s in steps):
-        steps = [pilot_progress.make_step(CLOSE_OUT_STEP, CLOSE_OUT_LABEL),
+        steps = [pilot_steps.make_step(CLOSE_OUT_STEP, CLOSE_OUT_LABEL),
                  *steps]
-    return pilot_progress.finish_step(steps, CLOSE_OUT_STEP, at)
+    return pilot_steps.finish_step(steps, CLOSE_OUT_STEP, at)
 
 
 def cmd_progress(args) -> None:
@@ -22545,7 +22551,7 @@ def cmd_progress(args) -> None:
     held = state.get(CLOSE_OUT_STEPS)
     steps = ([dict(s) for s in held if isinstance(s, dict)]
              if isinstance(held, list) else [])
-    moves = ((pilot_progress.PENDING, pilot_progress.ACTIVE)
+    moves = ((pilot_steps.PENDING, pilot_steps.ACTIVE)
              if args.close_out == PROGRESS_START else (args.close_out,))
     for move in moves:
         steps = close_out_progress(steps, move, _now_iso())
@@ -22732,7 +22738,7 @@ def wait_on_driver(slice_dir: Path, state_name: str, lock_name: str,
     exit with its code —
     `running`, with the step the driver's state file holds active and how
     long it has run in it (`running: P4 code, 12m`,
-    pilot_progress.active_summary; bare where no step is active), and the
+    pilot_steps.active_summary; bare where no step is active), and the
     wait to re-arm with its `timeout:` line (5), `ended(record, slice_dir)`'s lines
     for the exit recorded in `state_name` (0), or `gone` and the relaunch
     with `relaunch`'s flags (6) — or, `relaunch` a callable, the command
@@ -22798,7 +22804,7 @@ def wait_on_driver(slice_dir: Path, state_name: str, lock_name: str,
     state = _read_json(state_path) or {}
     record = state.get("exit")
     if running(state):
-        stands = pilot_progress.active_summary(steps_shown(state))
+        stands = pilot_steps.active_summary(steps_shown(state))
         code, lines = WAIT_RUNNING, [
             f"running: {stands}" if stands else "running", again]
     elif record is not None:
@@ -23269,7 +23275,7 @@ def main() -> None:
     progress_p.add_argument("slice_dir", help="path to the slice folder, "
                                               "slices/completed/ included")
     progress_p.add_argument("--close-out", dest="close_out", required=True,
-                            choices=(PROGRESS_START, *pilot_progress.STATES),
+                            choices=(PROGRESS_START, *pilot_steps.STATES),
                             help="start before the close-out's first step, "
                                  "which lists it and starts it; done after "
                                  "its last, with its seconds; pending or "

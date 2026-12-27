@@ -20,7 +20,7 @@ TOOLS = Path(__file__).resolve().parent
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
-import asks  # noqa: E402
+import asks_checks  # noqa: E402
 import by_hand  # noqa: E402
 import close_out  # noqa: E402
 import plan_loop  # noqa: E402
@@ -111,7 +111,7 @@ def test_a_held_repos_action_names_the_checks_that_have_not_read_it():
                 quiet(lambda d=d: d.r._assert_pushed("s", Path("v.json")))
             text = read(held(d))
             assert opens in text and lines(text) == cmds
-            assert not asks._markdown_problems(text, "the text")
+            assert not asks_checks._markdown_problems(text, "the text")
 
 
 def seeded(d, home=None):

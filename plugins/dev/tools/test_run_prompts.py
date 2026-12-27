@@ -1,5 +1,5 @@
-"""Tests for run_prompts — the run loop's text, apart from the driver. What a
-filled prompt says is test_run_loop.py's.
+"""Tests for run_prompts, sweep_prompts and tail_prompts — the run loop's text,
+apart from the driver. What a filled prompt says is test_run_loop.py's.
 
 Stdlib only; runs standalone and under pytest.
 
@@ -11,7 +11,10 @@ import sys
 from pathlib import Path
 
 TOOLS = Path(__file__).resolve().parent
-TREE = ast.parse((TOOLS / "run_prompts.py").read_text())
+MODULES = ("run_prompts", "sweep_prompts", "tail_prompts")
+# The three as one, since none of them takes a name from another.
+TREE = ast.Module([n for name in MODULES
+                   for n in ast.parse((TOOLS / f"{name}.py").read_text()).body], [])
 
 
 def test_it_is_a_leaf():
@@ -29,7 +32,7 @@ def taken_from_here():
     return {a.name for path in TOOLS.glob("*.py")
             if not path.name.startswith("test_")
             for n in ast.parse(path.read_text()).body
-            if isinstance(n, ast.ImportFrom) and n.module == "run_prompts"
+            if isinstance(n, ast.ImportFrom) and n.module in MODULES
             for a in n.names}
 
 

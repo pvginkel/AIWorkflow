@@ -28,7 +28,7 @@ import over_a_stop
 import project_command
 from close_out import ReportError, find_by_headline
 from loop_errors import Bailout
-from run_prompts import (
+from sweep_prompts import (
     EXECUTOR_RED_FIX_PROMPT,
     PLACEMENTS,
     RED_FIX_AFTER_DELIVERY,

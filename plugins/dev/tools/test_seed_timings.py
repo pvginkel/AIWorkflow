@@ -2,7 +2,7 @@
 
 The project repo and its spec repo are invented under a temp dir: an
 `.aiworkflowrc` naming the spec repo, and state files in the old shapes with
-invented rows. HTTP is faked at the opener seam, as test_pilot_progress.py
+invented rows. HTTP is faked at the opener seam, as test_pilot_client.py
 fakes it: no test reaches a network. Stdlib only; runs standalone and under
 pytest.
 
@@ -18,12 +18,16 @@ import tempfile
 from email.message import Message
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import pilot_client  # noqa: E402
+import pilot_steps  # noqa: E402
+
 _spec = importlib.util.spec_from_file_location(
     "seed_timings", Path(__file__).resolve().parent / "seed_timings.py"
 )
 st = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(st)
-pp = st.pilot_progress
 
 URL = "http://pilot.invalid/mcp"
 TOKEN = "tok-s3cret"
@@ -246,7 +250,7 @@ def test_the_kind_comes_from_the_one_map_the_plans_review_apart():
         "sweep", "consult", "test", "docs", "wrap-up", "fixes")
     for k, t in timings.items():
         loop, code = k.split("/")[2], k.split("/")[3]
-        assert t["kind"] == pp.kind_of(code, loop)
+        assert t["kind"] == pilot_steps.kind_of(code, loop)
 
 
 def test_the_duration_is_the_sum_of_the_rounds_rows_gates_and_fixers_folded():
@@ -367,7 +371,7 @@ def test_it_sends_once_the_tool_is_listed_and_prints_what_pilot_wrote():
         code, out, err = run(project, "--json", opener=pilot)
     assert code == 0, err
     assert [m for m, _, _ in pilot.calls] == ["tools/list", "tools/call"]
-    assert all(t == pp.SEED_TIMEOUT for _, _, t in pilot.calls)
+    assert all(t == pilot_client.SEED_TIMEOUT for _, _, t in pilot.calls)
     [sent] = pilot.seeds()
     assert {t["key"]: t for t in sent} == expected
     summary = json.loads(out)

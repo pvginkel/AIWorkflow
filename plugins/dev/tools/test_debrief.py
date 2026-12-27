@@ -17,6 +17,9 @@ from email.message import Message
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import pilot_client  # noqa: E402
+
 _spec = importlib.util.spec_from_file_location(
     "debrief", Path(__file__).resolve().parent / "debrief.py"
 )
@@ -524,13 +527,12 @@ LISTED = {"jsonrpc": "2.0", "id": 1, "result": {"tools": [
 
 
 def run_cli(argv, stdin="", opener=None, env=None):
-    pp = debrief.pilot_progress
-    saved = (sys.stdin, sys.stdout, sys.stderr, pp.os.environ, pp.OPENER)
+    saved = (sys.stdin, sys.stdout, sys.stderr, pilot_client.os.environ, pilot_client.OPENER)
     sys.stdin, sys.stdout, sys.stderr = (io.StringIO(stdin), io.StringIO(),
                                          io.StringIO())
-    pp.os.environ = dict(env if env is not None else {
+    pilot_client.os.environ = dict(env if env is not None else {
         "PILOT_TOKEN": "tok", "PILOT_MCP_URL": "http://pilot.invalid/mcp"})
-    pp.OPENER = opener
+    pilot_client.OPENER = opener
     try:
         try:
             code = debrief.main(argv)
@@ -538,7 +540,7 @@ def run_cli(argv, stdin="", opener=None, env=None):
             code = e.code
         return code, sys.stdout.getvalue(), sys.stderr.getvalue()
     finally:
-        sys.stdin, sys.stdout, sys.stderr, pp.os.environ, pp.OPENER = saved
+        sys.stdin, sys.stdout, sys.stderr, pilot_client.os.environ, pilot_client.OPENER = saved
 
 
 def test_input_keeps_the_figures_it_prints_in_the_file():

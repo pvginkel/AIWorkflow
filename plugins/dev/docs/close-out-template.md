@@ -125,7 +125,8 @@ an entry's words are `/dev:writing`'s; this doc is the shape.
 ## The document
 
 `close-out.md`, in `/dev:document-format`'s grammar, rendered by
-`${CLAUDE_PLUGIN_ROOT}/tools/asks.py` from the asks `close_out.py` projects out of the store:
+`${CLAUDE_PLUGIN_ROOT}/tools/asks_document.py` from the asks `close_out.py` projects out of the
+store:
 
 ````markdown
 ---

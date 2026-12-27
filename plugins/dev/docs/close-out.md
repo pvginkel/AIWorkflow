@@ -377,17 +377,17 @@ shapes are the template's: [the document](close-out-template.md#the-document), w
 kind of entry gets and the order they stand in, and [the record](close-out-template.md#the-record).
 
 **`close-out.md` is the document Pilot reads**, in `/dev:document-format`'s grammar, rendered
-through `${CLAUDE_PLUGIN_ROOT}/tools/asks.py` — the format, the quoting and the refusals are
-that module's. It holds one ask per entry the table brings to the operator, per card request, and
-per entry that no wrap-up reached, whose wrap-up was left out of the landing, or that nobody
-labelled, each said as what it is. An ask is the entry's section, the current story told once — its
-headline as the heading, its body, an action's proposal, its `Consequence:` and its `Provenance:` as
-prose, each the restatement's where the entry has one (`restate`), else its author's — and its block
-last. No note stands in a section: every note is the record's, and what a note changed, the
-wrap-up, which vets every entry that comes to the operator, says by restating the entry. The
-document opens on its first ask, after the session's own context where it gave one: the run, what
-shipped and what the wrap-up settled are the record's, and so are the labels, the route and the
-grade. A report with no ask renders no document.
+through `${CLAUDE_PLUGIN_ROOT}/tools/asks_document.py` — the format and the quoting are that
+module's, and the refusals `asks_checks.py`'s. It holds one ask per entry the table brings to the
+operator, per card request, and per entry that no wrap-up reached, whose wrap-up was left out of the
+landing, or that nobody labelled, each said as what it is. An ask is the entry's section, the
+current story told once — its headline as the heading, its body, an action's proposal, its
+`Consequence:` and its `Provenance:` as prose, each the restatement's where the entry has one
+(`restate`), else its author's — and its block last. No note stands in a section: every note is the
+record's, and what a note changed, the wrap-up, which vets every entry that comes to the operator,
+says by restating the entry. The document opens on its first ask, after the session's own context
+where it gave one: the run, what shipped and what the wrap-up settled are the record's, and so are
+the labels, the route and the grade. A report with no ask renders no document.
 
 **`close-out-record.md` is the record**, attached to the document: the run's account; what was
 ruled and what was done on it, the operator's words verbatim and an answer Pilot chose said as

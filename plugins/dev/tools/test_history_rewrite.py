@@ -18,6 +18,7 @@ if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
 import asks  # noqa: E402
+import asks_checks  # noqa: E402
 import history_rewrite  # noqa: E402
 import owed  # noqa: E402
 import slice_commits  # noqa: E402
@@ -297,7 +298,7 @@ def test_the_stop_offers_it_for_a_critical_alone():
         assert labels == ["Fix once more", *(["Take it out"] if offered
                                              else []), "Go on",
                           "Stop the slice"]
-        assert run_loop.asks.entry_problems(dict(ask, id="1")) == []
+        assert asks_checks.entry_problems(dict(ask, id="1")) == []
 
 
 def test_a_rewrite_ruling_names_its_review_and_the_findings():

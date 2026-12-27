@@ -25,7 +25,7 @@ driver through its methods alone (loop_errors.py says why). Stdlib only.
 
 from pathlib import Path
 
-import asks
+import asks_checks
 import let_out
 import slice_commits
 from close_out import (
@@ -55,7 +55,7 @@ from close_out import (
     strike_entry,
 )
 from loop_errors import Bailout
-from run_prompts import TEST_MET_BLOCK, TEST_MET_ROW
+from tail_prompts import TEST_MET_BLOCK, TEST_MET_ROW
 
 PUSH, TEST = "push", "test"
 
@@ -542,9 +542,9 @@ def _quote(lines: list[str]) -> str:
 
 def _kept(text: str) -> str:
     """An entry's text as an ask can hold it: quoted where it has a block or
-    a fence it leaves open, which asks.py refuses, and with it the ask."""
+    a fence it leaves open, which asks_checks.py refuses, and with it the ask."""
     return (_quote(text.split("\n"))
-            if asks._markdown_problems(text, "the text") else text)
+            if asks_checks._markdown_problems(text, "the text") else text)
 
 
 # -- its ask -------------------------------------------------------------------

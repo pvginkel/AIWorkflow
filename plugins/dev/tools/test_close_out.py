@@ -29,6 +29,9 @@ close_out = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(close_out)
 ReportError = close_out.ReportError
 
+import asks_checks  # noqa: E402
+import asks_document  # noqa: E402
+
 # The run loop a closed report keeps its fates through (`_keep_fates`, which
 # imports it): its stubs keep every test off the operator's own data folder.
 from testkit_driver import run_loop  # noqa: E402
@@ -655,7 +658,7 @@ def test_slice_030s_card_proposals_come_to_the_operator_as_card_requests():
         run_cli("append", slice_dir, *ACTION)                                    # A1
         close_out.render_report(slice_dir)
         doc = report(slice_dir)
-        blocks = close_out.asks.read_back(doc)
+        blocks = asks_document.read_back(doc)
         assert {bid: b["kind"] for bid, b in blocks.items()} == {
             "A1": "action", "B1": "decision", "B2": "decision"}
         assert "the cards asked for\"\n" in doc
@@ -2899,7 +2902,7 @@ def test_a_word_request_brings_the_entry_to_the_operator_whatever_the_table_said
         # the document asks for the word as the proposal of a decision
         close_out.render_report(slice_dir)
         doc = report(slice_dir)
-        assert doc.count(f"```decision id=B1\nproposal: {close_out.asks.scalar(WORD)}\n```") \
+        assert doc.count(f"```decision id=B1\nproposal: {asks_document.scalar(WORD)}\n```") \
             == 1
         assert close_out.verb_usage("propose").splitlines()[0] == (
             "close_out.py propose <close-out.md> <id> --by BY --text TEXT [--card | --word] "
@@ -3069,7 +3072,7 @@ def test_a_proposal_is_one_line_of_at_most_the_bound():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir = make_slice(tmp)
         close_out.init_report(slice_dir)
-        long = "Card it: " + "x" * close_out.asks.PROPOSAL_MAX
+        long = "Card it: " + "x" * asks_checks.PROPOSAL_MAX
         code, _, err = run_cli("append", slice_dir, *with_flags(DEFECT, proposal=long))
         assert code == 2 and "a proposal is a line of at most 300" in err, err
         assert store(slice_dir)["entries"] == []
@@ -4894,8 +4897,7 @@ def test_render_writes_the_asks_as_the_document_pilot_reads():
         said = close_out.render_report(slice_dir, step="T7")
         assert said == "close-out-record.md and close-out.md written: 9 asks"
         doc = report(slice_dir)
-        asks = close_out.asks
-        blocks = asks.read_back(doc)
+        blocks = asks_document.read_back(doc)
         assert {bid: b["kind"] for bid, b in blocks.items()} == {
             "A1": "action", "D1": "decision", "B1": "decision", "B3": "decision",
             "B4": "decision", "B5": "decision", "B2": "decision", "B6": "question",
@@ -4946,8 +4948,8 @@ def test_render_writes_the_asks_as_the_document_pilot_reads():
                      "**Latest**", "due"):
             assert gone not in doc, gone
         # the document is one Pilot takes: the store it came from has no fault
-        assert asks.problems(close_out._document(close_out._read_store(slice_dir),
-                                                 slice_dir)) == []
+        assert asks_checks.problems(close_out._document(close_out._read_store(slice_dir),
+                                                        slice_dir)) == []
         # the record holds what the document leaves out
         record = (slice_dir / "close-out-record.md").read_text()
         assert record.startswith("# Close-out record — slice 007 — argocd tools presync hook"

@@ -34,7 +34,10 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import asks_checks  # noqa: E402
 import close_out  # noqa: E402
+import pilot_client  # noqa: E402
+import pilot_steps  # noqa: E402
 import testkit_fixes  # noqa: E402
 from testkit_driver import (  # noqa: E402
     PROJECT,
@@ -6956,7 +6959,7 @@ def test_review_question_ask_offers_the_three_courses():
          "line": "The slice goes on with the findings as they stand, "
                  "recorded in the close-out report."},
         {"label": "Stop the slice", "line": "The run stays stopped here."}]
-    assert run_loop.asks.entry_problems(dict(ask, id="1")) == []
+    assert asks_checks.entry_problems(dict(ask, id="1")) == []
     # a critical before the last round goes on by the loop's own rule
     early = run_loop.review_question_ask(
         1, 1, run_loop.review_call(1, {"outcome": "critical"}),
@@ -24508,7 +24511,7 @@ def test_a_question_whose_document_cannot_be_written_still_stops():
                          repo_root=repo)
 
         def refuse(*a, **kw):
-            raise run_loop.asks.AskError("no")
+            raise asks_checks.AskError("no")
         with patched(run_loop, render_question_document=refuse):
             assert run_to_exit(r) == 4
         assert json.loads((slice_dir / "bailout.json").read_text())["document"] is None
@@ -28706,7 +28709,7 @@ def pilot(mode="ok", env=None):
                if k not in ("PILOT_TOKEN", "PILOT_MCP_URL")}
     environ.update(PILOT_ENV if env is None else env)
     with patched(os, environ=environ), \
-            patched(run_loop.pilot_progress, OPENER=fake):
+            patched(pilot_client, OPENER=fake):
         yield fake
 
 
@@ -28743,7 +28746,7 @@ WAIT_LINE_RE = re.compile(
 def as_sent(steps):
     """`steps` as a publication sends them: every one with its kind, its
     mark and its conversations, since a call clears a field it leaves out."""
-    return [dict(s, kind=run_loop.pilot_progress.kind_of(s["code"]),
+    return [dict(s, kind=pilot_steps.kind_of(s["code"]),
                  marked=False, conversations=[]) for s in steps]
 
 
@@ -28917,7 +28920,7 @@ def test_each_step_carries_the_time_the_driver_started_it():
         real = r._spawn
 
         def spawn(*args, **kwargs):
-            said.append(run_loop.pilot_progress.active_summary(
+            said.append(pilot_steps.active_summary(
                 load_state(slice_dir)["progress"]))
             return real(*args, **kwargs)
         r._spawn = spawn
@@ -29370,7 +29373,7 @@ def fake_clock(start=None):
     it."""
     clock = [start or datetime(2026, 11, 20, 9, 0).astimezone()]
     with patched(run_loop, _now_iso=lambda: clock[0].isoformat()), \
-            patched(run_loop.pilot_progress, _now=lambda: clock[0]):
+            patched(pilot_steps, _now=lambda: clock[0]):
         yield clock
 
 

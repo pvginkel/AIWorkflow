@@ -107,7 +107,7 @@ function, `{ identical = ["<file>", ...] }` for identical code in exactly those
 files. The four are accepted, and do nothing, while `qlty` is false.
 
 `[progress] gate_mark_minutes` is how long a code round's own gate runs may
-take before Pilot shows the round's step marked (`pilot_progress.py`): a
+take before Pilot shows the round's step marked (`pilot_steps.py`): a
 positive whole number of minutes, GATE_MARK_MINUTES where unstated.
 
 `[phase_gate] selection`, false where unstated, has the run loop's phase gates
@@ -212,7 +212,7 @@ _TABLES = {
 # The key set of a `[[delivery.repos]]` entry.
 _DELIVERY_REPO_KEYS = ("path", "before", "push", "follow")
 # A code round's gate minutes past which its step is marked, where the file
-# sets none — pilot_progress.GATE_MARK_MINUTES, the operator's 40 (D3).
+# sets none — pilot_steps.GATE_MARK_MINUTES, the operator's 40 (D3).
 GATE_MARK_MINUTES = 40
 # `[refactor]`'s qlty bar where it states none: a function's cognitive
 # complexity at or over it is a finding.

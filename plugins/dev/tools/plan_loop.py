@@ -131,10 +131,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 # --show-toplevel` in the process cwd — not from `__file__`, which locates the
 # plugin these tools ship in, never the repo being planned.
 import asks  # noqa: E402
+import asks_checks  # noqa: E402
 import by_hand  # noqa: E402
 import debrief  # noqa: E402
 import github_target  # noqa: E402
 import pilot_progress  # noqa: E402
+import pilot_steps  # noqa: E402
 import project_config  # noqa: E402
 import run_loop  # noqa: E402
 from close_out import (  # noqa: E402
@@ -631,7 +633,7 @@ def read_handback(role: str, path: Path) -> tuple[list[dict], list[str]]:
         try:
             asks.append(scratch, kind, item.get("headline"), item.get("body"),
                         **block)
-        except (asks.AskError, AttributeError, TypeError) as e:
+        except (asks_checks.AskError, AttributeError, TypeError) as e:
             found.append(f"{who}: {e}")
             continue
         ask = {"kind": kind, "headline": item["headline"],
@@ -922,7 +924,7 @@ class PlanLoop:
         # stretch is banked here, and the pass after it finishes it from that.
         with contextlib.suppress(Exception):
             if isinstance(self.state.get("progress"), list):
-                self.state["progress"] = pilot_progress.bank(
+                self.state["progress"] = pilot_steps.bank(
                     self.state["progress"], at)
         self.state["exit"] = {"code": code, "ts": at, **self._exit_facts}
         try:
@@ -976,15 +978,15 @@ class PlanLoop:
         leaves it active: the rerun's next pass finishes it. A pass's step
         takes the why waiting in plan_state.json's `why_next` (`_why_next`)
         and carries it from round 2 on: each pass opens a round of its own."""
-        code = pilot_progress.step_code(kind, round_)
+        code = pilot_steps.step_code(kind, round_)
         label += f" {round_}" if round_ >= 2 else ""
         started = _now_iso()
         why = self.state.pop("why_next", None)
         if round_ < 2:
             why = None
         self._progress(
-            lambda steps: pilot_progress.start(steps, code, label, started,
-                                               why, loop=pilot_progress.PLAN))
+            lambda steps: pilot_steps.start(steps, code, label, started,
+                                            why, loop=pilot_steps.PLAN))
         self._save_state()
 
     def _add_conversation(self, sid: str) -> bool:
@@ -995,7 +997,7 @@ class PlanLoop:
         steps = self.state.get("progress")
         if not isinstance(steps, list):
             return False
-        edited = pilot_progress.add_conversation(steps, None, sid)
+        edited = pilot_steps.add_conversation(steps, None, sid)
         if edited == steps:
             return False
         self.state["progress"] = edited
@@ -1014,31 +1016,31 @@ class PlanLoop:
         """`why` as the line the next pass opens with — what ended this one
         unsettled — kept in plan_state.json's `why_next` until that pass's
         step starts (`_progress_start`); the last one set stands."""
-        line = pilot_progress.clip_why(why)
+        line = pilot_steps.clip_why(why)
         if line is not None:
             self.state["why_next"] = line
             self._save_state()
 
     def _seed_progress(self) -> list[dict]:
         """The loop's steps as far as they are known, each with its kind in
-        the plan (pilot_progress.PLAN): the grounding first, always and done
+        the plan (pilot_steps.PLAN): the grounding first, always and done
         — the stage's session grounded the slice before it launched the loop
         (`progress`) — then the writer's pass unless the loop enters at
         review with no pass behind it (a reset re-plan), then the review. A
         state from an older plugin has its first passes done where its
         counts say they ran."""
-        state, plan = self.state, pilot_progress.PLAN
-        steps = [pilot_progress.make_step("ground", STEP_LABELS["ground"],
-                                          pilot_progress.DONE, loop=plan)]
+        state, plan = self.state, pilot_steps.PLAN
+        steps = [pilot_steps.make_step("ground", STEP_LABELS["ground"],
+                                       pilot_steps.DONE, loop=plan)]
         if not (state["phase"] == "reviewing" and not state["writer_rounds"]):
-            steps.append(pilot_progress.make_step(
+            steps.append(pilot_steps.make_step(
                 "write", STEP_LABELS["write"],
-                pilot_progress.DONE if state["writer_rounds"] >= 1
-                else pilot_progress.PENDING, loop=plan))
-        steps.append(pilot_progress.make_step(
+                pilot_steps.DONE if state["writer_rounds"] >= 1
+                else pilot_steps.PENDING, loop=plan))
+        steps.append(pilot_steps.make_step(
             "review", STEP_LABELS["review"],
-            pilot_progress.DONE if state["review_rounds"] >= 1
-            else pilot_progress.PENDING, loop=plan))
+            pilot_steps.DONE if state["review_rounds"] >= 1
+            else pilot_steps.PENDING, loop=plan))
         return steps
 
     def _emit(self, line: str) -> None:
@@ -1884,7 +1886,7 @@ class PlanLoop:
                  "rulings before the plan loop can go on"
                  if len(entries) > 1 else None),
                 context, entries))
-        except (asks.AskError, OSError) as e:
+        except (asks_checks.AskError, OSError) as e:
             self.log(f"{headline}: the document was not written: {e}")
         self._exit_facts = {"reason": reason, "document": document}
         self.log(f"{headline} — {document or 'no document'}")
@@ -1977,11 +1979,11 @@ class PlanLoop:
         banked it already. The step stays active, its clock stopped: the
         rerun's next pass finishes it, as after any exit."""
         if last_seen is not None:
-            return pilot_progress.bank(steps, last_seen)
+            return pilot_steps.bank(steps, last_seen)
         for step in [s for s in steps if isinstance(s, dict)
-                     and s.get("state") == pilot_progress.ACTIVE
+                     and s.get("state") == pilot_steps.ACTIVE
                      and not s.get("paused") and s.get("started")]:
-            steps = pilot_progress.bank(steps, step["started"], step["code"])
+            steps = pilot_steps.bank(steps, step["started"], step["code"])
         return steps
 
     def _ensure_report(self) -> None:
@@ -2334,7 +2336,7 @@ class PlanLoop:
             sys.exit(EXIT_HALTED)
 
         at = _now_iso()
-        self._progress(lambda steps: pilot_progress.finish_active(steps, at))
+        self._progress(lambda steps: pilot_steps.finish_active(steps, at))
         self.log(f"plan complete: {self.state['writer_rounds']} writer "
                  f"pass(es), review on file")
         self.announce(f"plan complete: {self.state['writer_rounds']} writer "
@@ -2373,7 +2375,7 @@ def launch_steps(before, after) -> list[dict] | None:
     as it stood then — done steps done, a step left active by the stop
     still active, the rest pending; a fresh launch's, from `after`, the
     state the loop seeded, every step not done pending
-    (pilot_progress.pending_first), whatever the loop has started since —
+    (pilot_steps.pending_first), whatever the loop has started since —
     the grounding, done before the loop, stays done. None with no list."""
     held = before.get("progress") if isinstance(before, dict) else None
     if isinstance(held, list) and held:
@@ -2381,8 +2383,8 @@ def launch_steps(before, after) -> list[dict] | None:
     seeded = after.get("progress") if isinstance(after, dict) else None
     if not isinstance(seeded, list) or not seeded:
         return None
-    return [dict(s) if s.get("state") == pilot_progress.DONE
-            else pilot_progress.pending_first([s])[0]
+    return [dict(s) if s.get("state") == pilot_steps.DONE
+            else pilot_steps.pending_first([s])[0]
             for s in seeded if isinstance(s, dict)]
 
 
@@ -2396,7 +2398,7 @@ def publish_launch(state_path: Path, log_path: Path, before) -> None:
     if steps:
         pilot_progress.publish_steps(
             steps, lambda text: _append_wait_line(log_path, text, "launch"),
-            loop=pilot_progress.PLAN)
+            loop=pilot_steps.PLAN)
 
 
 def _ended_lines(record: dict, slice_dir: Path) -> list[str]:
@@ -2444,10 +2446,10 @@ def ground_clock(slice_dir: Path, state: str, log_line,
         return None
     path = folder / GROUND_CLOCK
     now = now or _now_iso()
-    if state == pilot_progress.ACTIVE:
+    if state == pilot_steps.ACTIVE:
         RunRecords(folder, log_line).write(GROUND_CLOCK, {"started": now})
         return None
-    held = _read_json(path) if state == pilot_progress.DONE else None
+    held = _read_json(path) if state == pilot_steps.DONE else None
     with contextlib.suppress(OSError):
         path.unlink(missing_ok=True)
     started = held.get("started") if isinstance(held, dict) else None
@@ -2456,7 +2458,7 @@ def ground_clock(slice_dir: Path, state: str, log_line,
                    - datetime.fromisoformat(started)).total_seconds()
     except (TypeError, ValueError):
         return None
-    return min(max(int(seconds), 0), pilot_progress.DURATION_MAX)
+    return min(max(int(seconds), 0), pilot_steps.DURATION_MAX)
 
 
 def publish_grounding(slice_dir: Path, state: str, log_line) -> None:
@@ -2467,16 +2469,16 @@ def publish_grounding(slice_dir: Path, state: str, log_line) -> None:
     from its start (`ground_clock`), and none where no start is known. The
     grounding names no conversation: the preparer runs in the stage's own
     session."""
-    plan = pilot_progress.PLAN
-    ground = pilot_progress.make_step("ground", STEP_LABELS["ground"],
-                                      state, loop=plan)
+    plan = pilot_steps.PLAN
+    ground = pilot_steps.make_step("ground", STEP_LABELS["ground"],
+                                   state, loop=plan)
     duration = ground_clock(slice_dir, state, log_line)
     if duration is not None:
         ground["duration"] = duration
     steps = [ground,
-             pilot_progress.make_step("write", STEP_LABELS["write"], loop=plan),
-             pilot_progress.make_step("review", STEP_LABELS["review"],
-                                      loop=plan)]
+             pilot_steps.make_step("write", STEP_LABELS["write"], loop=plan),
+             pilot_steps.make_step("review", STEP_LABELS["review"],
+                                   loop=plan)]
     pilot_progress.publish_steps(steps, log_line, loop=plan)
 
 
@@ -2511,11 +2513,11 @@ def cmd_progress(args) -> None:
         _append_wait_line(log_path, text, "progress")
 
     if args.ground == PROGRESS_START:
-        publish_grounding(slice_dir, pilot_progress.PENDING, log_line)
-        publish_grounding(slice_dir, pilot_progress.ACTIVE, log_line)
+        publish_grounding(slice_dir, pilot_steps.PENDING, log_line)
+        publish_grounding(slice_dir, pilot_steps.ACTIVE, log_line)
         debrief.ground_start(debrief_path)
         sys.exit(0)
-    if args.ground == pilot_progress.DONE:
+    if args.ground == pilot_steps.DONE:
         # ValueError: no start noted, so no entry to make
         with contextlib.suppress(ValueError):
             debrief.ground_end(debrief_path)
@@ -2596,7 +2598,7 @@ def main() -> None:
                          "0 whatever Pilot answered")
     progress_p.add_argument("slice_dir")
     progress_p.add_argument("--ground", required=True,
-                            choices=(PROGRESS_START, *pilot_progress.STATES),
+                            choices=(PROGRESS_START, *pilot_steps.STATES),
                             help="start before the plan-preparer's dispatch: "
                                  "the grounding listed, then started, and "
                                  "the preparer's start noted; done once it "

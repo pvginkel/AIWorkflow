@@ -19,7 +19,7 @@ a state as it is on disk. Stdlib only.
 
 from __future__ import annotations
 
-import pilot_progress
+import pilot_steps
 from loop_errors import Bailout
 
 # state.json's `tail` in a run whose tail is this one.
@@ -85,9 +85,9 @@ def begun_before(state: dict) -> list[str]:
                   "phase" in row or row.get("role") not in _OF_A_PHASE_TOO)}
     for step in _dicts(state.get("progress")):
         code = step.get("code")
-        if step.get("state") in (pilot_progress.ACTIVE, pilot_progress.DONE) \
+        if step.get("state") in (pilot_steps.ACTIVE, pilot_steps.DONE) \
                 and isinstance(code, str) and code:
-            phase, name, _ = pilot_progress.split_code(code)
+            phase, name, _ = pilot_steps.split_code(code)
             names |= {name} if phase is None else set()
     review = state.get("review")
     for name, held in (
@@ -155,7 +155,7 @@ def refuse(loop, began: list[str]) -> None:
 def closing_steps(docs: bool) -> list[dict]:
     """The steps after the phases, pending: every run takes each, but for the
     doc phase where the project runs none (`docs`)."""
-    return [pilot_progress.make_step(name, label(name)) for name in STEPS
+    return [pilot_steps.make_step(name, label(name)) for name in STEPS
             if docs or name != "docs"]
 
 
@@ -172,6 +172,6 @@ def ahead(state: dict, docs: bool) -> list[dict] | None:
     def closing(step: dict) -> bool:
         code = step.get("code")
         return isinstance(code, str) and bool(code) \
-            and pilot_progress.phase_of(code) is None
+            and pilot_steps.phase_of(code) is None
     return [dict(s) for s in _dicts(steps) if not closing(s)] \
         + closing_steps(docs)

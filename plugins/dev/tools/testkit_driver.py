@@ -14,6 +14,7 @@ import os
 import tempfile
 from pathlib import Path
 
+import pilot_client
 import run_loop
 
 # What `run_loop.run_kc_session` is before any test patches it
@@ -103,7 +104,7 @@ def _no_pilot(request, timeout=None):
     raise AssertionError(f"a test reached Pilot at {request.full_url}")
 
 
-run_loop.pilot_progress.OPENER = _no_pilot
+pilot_client.OPENER = _no_pilot
 
 
 class patched(contextlib.ContextDecorator):

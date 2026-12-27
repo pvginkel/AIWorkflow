@@ -46,7 +46,7 @@ from typing import NamedTuple
 import another_run
 import check_table
 import over_a_stop
-import pilot_progress
+import pilot_steps
 import project_command
 import project_config
 import push_ask
@@ -64,7 +64,7 @@ from close_out import (
 from loop_errors import Bailout
 from project_command import DIR_ENV
 from project_command import tail as _tail
-from run_prompts import (
+from tail_prompts import (
     DELIVERED_BARE_BLOCK,
     DELIVERED_BEFORE,
     DELIVERED_BLOCK,
@@ -925,8 +925,8 @@ def deliver(loop) -> bool:
     """One round of Delivery (`_deliver`), under a step of its own for Pilot
     where it opens or takes up a round."""
     again = _deliver(loop)
-    step = pilot_progress.active_step(loop.state.get(loop._steps_key))
-    if step and pilot_progress.split_code(step["code"])[1] == "delivery":
+    step = pilot_steps.active_step(loop.state.get(loop._steps_key))
+    if step and pilot_steps.split_code(step["code"])[1] == "delivery":
         loop._progress_done()
     return again
 

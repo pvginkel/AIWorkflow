@@ -126,7 +126,7 @@ and the consult the generation forced; a close-out entry costs the operator one 
 appends only work the plan *owes* and no phase delivered; generation 2 blocking work only; a third
 pending generation bails to the operator. The consult is retired and the bar is Acceptance's, whose
 price for a phase counts the docs and the delivery again too (`GENERATION_BARS` in
-`plugins/dev/tools/run_prompts.py`;
+`plugins/dev/tools/tail_prompts.py`;
 the rule in [`run-loop.md`](../../plugins/dev/docs/run-loop.md) § The generation bar). The
 six-report read of 2026-08-17 counted zero generation-1 appended phases in six runs
 (`status.md` C7).
@@ -498,7 +498,7 @@ in three places, and replaced them rather than port them (the plan's § 2, in
   `import`, the `Disposition:` read-back, the report's hash and the run loop's `report_edited`
   stop went.
 - **The page.** `close-out.md` is now the document Pilot reads, one ask per entry that comes to
-  the operator or is a card request, rendered by the same `asks.py` every stage's asks go
+  the operator or is a card request, rendered by the same `asks_document.py` every stage's asks go
   through. Everything else — what the table closed, the rulings, the run's events, the strikes —
   is `close-out-record.md`, attached to it. The evidence stays one click away, never cut: the
   operator deep-dives an entry now and then, and a fresh session answering a question about one

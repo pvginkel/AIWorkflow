@@ -42,7 +42,8 @@ import os
 from dataclasses import replace
 from pathlib import Path
 
-import asks
+import asks_checks
+import asks_document
 import project_config
 import slice_commits
 from close_out import (
@@ -520,8 +521,8 @@ def answers(loop, stop: dict) -> dict[str, dict]:
         return {}
     doc, why, blocks = loop._moved_with_the_slice(stop["document"]), None, {}
     try:
-        blocks = asks.read_back(doc.read_text(encoding="utf-8"))
-    except (OSError, ValueError, asks.AskError) as e:
+        blocks = asks_document.read_back(doc.read_text(encoding="utf-8"))
+    except (OSError, ValueError, asks_checks.AskError) as e:
         why = " ".join(str(e).split())
     if stop.get("unread") != why:
         stop["unread"] = why
