@@ -187,3 +187,24 @@ def names_tests(*tests, then=None):
     effect."""
     return ("code-writer", {**DONE, "tests": list(tests)},
             *([then] if then else []))
+
+
+class Printing:
+    """A ListingLoop whose test commands print too: `prints` holds the text of
+    each command's runs in order, keyed as `suites` is."""
+
+    def __init__(self, slice_dir, script, prints=None, **kw):
+        super().__init__(slice_dir, script, **kw)
+        self.prints = {key: list(texts)
+                       for key, texts in (prints or {}).items()}
+
+    def _runs(self, where, argv, cwd, log_file, env):
+        rc_ = super()._runs(where, argv, cwd, log_file, env)
+        if rc_ is not None and self.test_runs and (
+                texts := self.prints.get(self.test_runs[-1][:2])):
+            log_file.write(texts.pop(0))
+        return rc_
+
+
+class PrintingLoop(Printing, ListingLoop):
+    pass

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """A round that a stop cut short, as the resume takes it up again: the record of it that
 state.json keeps in flight, the verdict its session had already written, or else the session
-itself, told of the phases that the plan has gained since.
+itself, told of the phases that the plan has gained since. The test-fixer of a phase's gate is
+never taken up: that gate runs again first.
 
 One of the classes `RunLoop` is made of (run_loop.py), which reaches the loop's state
 and its other parts through `self`.
@@ -175,3 +176,25 @@ class RunReattach:
                 self._record_commits(rec, _read_json(
                     self.slice_dir
                     / f"test_phase_result_r{rec.get('round')}.json"))
+
+    def _drop_fixer_reattach(self, phase_id: str) -> None:
+        """A test-fixer of this phase's gate a crash interrupted is never
+        reattached: the resume is one at stage `gate` (`_gate_until_green`),
+        which sets the tree's uncommitted work aside and resets it, gates
+        again first, and dispatches the round's fixer afresh where the red
+        stands."""
+        r = self._reattach
+        if r and r.get("role") == "test-fixer" and r.get("phase") == phase_id:
+            self.log(f"[P{phase_id}] the interrupted test-fixer (gate-fix "
+                     f"round {r.get('round')}) is not reattached — the gate "
+                     "runs again first")
+            self._drop_reattach()
+            if isinstance(r.get("round"), int):
+                self._dead_fixer = (phase_id, r["round"])
+
+    def _reattaching(self, phase_id: str) -> bool:
+        """Whether this resume reattaches to a session of this phase that a
+        crash interrupted — which needs the tree as it left it, so nothing
+        resets it."""
+        r = self._reattach
+        return bool(r and r.get("session") and r.get("phase") == phase_id)

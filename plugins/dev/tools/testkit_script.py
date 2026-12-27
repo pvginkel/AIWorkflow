@@ -4,8 +4,10 @@ Stdlib only.
 """
 
 import json
+from pathlib import Path
 
 from testkit_driver import PROJECT
+from testkit_git import commit_file, sh
 from testkit_loop import EXITED, TAIL, TIMED_OUT, V
 from testkit_slice import reported
 
@@ -124,3 +126,33 @@ def sweep_fix(sha="f1" * 20, head="fixer1", repo=None):
             verdict["commits"] = reported(loop.repo_root, sha)
         loop.fake_git.head = head
     return ("test-fixer", verdict, effect)
+
+
+def committing_in(root, rel, text, subject, *also):
+    """A step's effect: a commit in `root`, on the branch checked out there,
+    then each of `also`, called with the loop."""
+    def effect(loop):
+        (Path(root) / rel).parent.mkdir(exist_ok=True)
+        commit_file(root, rel, text, subject)
+        for step in also:
+            step(loop)
+    return effect
+
+
+def coded(repo, sib):
+    """The world's two phases and their review."""
+    return [(*V["exec_done"], committing_in(repo, "app.py", "app = 2\n",
+                                            "P1: the app")),
+            (*V["exec_done"], committing_in(sib, "chart.yaml", "chart: 2\n",
+                                            "P2: the chart")),
+            V["review_signoff"]]
+
+
+def pushes_the_slice(*roots):
+    """The test agent's effect: each repo's base on its origin, its criteria
+    ruled."""
+    def effect(loop):
+        for root in roots:
+            sh(root, "push", "-q")
+        records_verdicts(loop)
+    return effect

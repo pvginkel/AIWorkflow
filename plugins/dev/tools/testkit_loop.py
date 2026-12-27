@@ -543,3 +543,14 @@ def raises_the_halt(path):
     def effect(loop):
         path.touch()
     return effect
+
+
+class SpawningRealLoop(SpawningLoop, RealGitLoop):
+    """RealGitLoop with the real `_spawn`, its sessions faked."""
+
+
+def run_real(r):
+    """`r`'s run or resume with its sessions faked: its exit code."""
+    with patched(kc_session, run_kc_session=r.run_kc_session), \
+            contextlib.redirect_stderr(io.StringIO()):
+        return run_to_exit(r)

@@ -1,9 +1,11 @@
 """The driver's own gate with only kc's process behind it scripted, a phase run through it,
-what its commands print and leave behind, a repo's components with the paths they name, and
-the prompts of the rounds on a red. Stdlib only.
+what its commands print and leave behind, a repo's components with the paths they name, and,
+of the rounds on a red, the prompts, the test-fixer's history rows and the merge base's
+worktree. Stdlib only.
 """
 
 import os
+import socket
 from pathlib import Path
 
 import kc_environment
@@ -264,3 +266,17 @@ def gate_fix_prompts(r):
     """The prompts of the code-writer's gate fix rounds, in order."""
     return [p for role, p in r.prompts
             if role == "code-writer" and p.startswith("The gate for phase")]
+
+
+def fixer_rows(slice_dir):
+    return [h for h in load_state(slice_dir)["history"]
+            if h["role"] == "test-fixer"]
+
+
+def base_add(loop, repo="repo", pid="1", sha="base123"):
+    """The `git worktree add` of P<pid>'s merge base worktree, locked."""
+    reason = (f"slice 074 P{pid}, its merge base's measurement: "
+              f"{os.environ.get('KUBECODER_ENVIRONMENT_ID') or '?'} "
+              f"{socket.gethostname()} pid {os.getpid()}")
+    return ("worktree", "add", "--detach", "--lock", "--reason", reason,
+            str(base_tree(loop, repo, pid)), sha)

@@ -15,6 +15,7 @@ import debrief
 import kc_environment
 import plugin_install
 import run_records
+from plan_phases import stamp_phase
 from testkit_driver import PROJECT, Bailout, patched
 from testkit_git import sh, with_origin
 
@@ -393,3 +394,35 @@ class records_in(patched):
     def of(self, slice_dir):
         """The slice's records folder, as the loop names it."""
         return run_records.run_records_dir(slice_dir, data_dir=self.data)
+
+
+def doc_phase_resume(slice_dir, repo, phases):
+    """A run resumed at the doc phase's writer with every phase merged and
+    stamped — `phases` maps each id to what its record carries beyond that
+    (`landed`, the review-set snapshots). The wrap-up is behind it, and
+    Acceptance ahead."""
+    record = {"status": "merged", "stage": None, "branch": None,
+              "target": PROJECT, "executor_rounds": 1, "gate_fix_rounds": 0,
+              "review_rounds": 1, "gate_runs": 1,
+              "gate_green_commit": "abc123", "gate_green_log": "x",
+              "reviewed_head": "abc123"}
+    state = {
+        "slice": "074_test_slice", "created_at": "t", "orchestrator": None,
+        "run_phase": "docs", "tail": 2, "bases": {str(repo): "main"},
+        "known_phases": list(phases),
+        "phases": {pid: {**record, **extra} for pid, extra in phases.items()},
+        "generation": 0, "test_rounds": 0,
+        "in_flight": None, "history": [],
+        "wrap_up": NO_WRAP_UP, "doc_phase": doc_run(),
+    }
+    (slice_dir / "state.json").write_text(json.dumps(state))
+    for pid in phases:
+        stamp_phase(slice_dir / "plan.md", pid, "2026-07-30")
+
+
+def landed_in(repo, base, head):
+    return {"landed": {"root": str(repo), "base": base, "head": head}}
+
+
+def review_diff(slice_dir, n, name="repo"):
+    return (slice_dir / "review" / f"diff_r{n}" / f"{name}.diff").read_text()

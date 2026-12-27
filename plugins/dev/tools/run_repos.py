@@ -425,3 +425,11 @@ class RunRepos:
                 "folder's set-aside/, and is in the tree still, beside what the "
                 "stopped session had left there: take it out, then resume")
             ) from None
+
+    def _git_attempt(self, *args: str, root: Path) -> tuple[int, str]:
+        """A git command whose failure the caller reads rather than bails on
+        — its exit code, and stdout and stderr together: `git merge` says
+        CONFLICT on one and what stood in its way on the other."""
+        result = subprocess.run(["git", *args], cwd=root, capture_output=True,
+                                text=True)
+        return result.returncode, (result.stdout + result.stderr).strip()
