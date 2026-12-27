@@ -21,9 +21,12 @@ import asks  # noqa: E402
 import asks_checks  # noqa: E402
 import history_rewrite  # noqa: E402
 import owed  # noqa: E402
+import review_funding  # noqa: E402
+import run_questions  # noqa: E402
 import slice_commits  # noqa: E402
+from plan_rulings import parse_rulings  # noqa: E402
 from testkit_delivery import conf, door, entries, fixer, logged, prompts  # noqa: E402
-from testkit_driver import PROJECT, parse_rulings, run_loop  # noqa: E402
+from testkit_driver import PROJECT  # noqa: E402
 from testkit_git import local_commit, pushed, real_log, sh  # noqa: E402
 from testkit_loop import V  # noqa: E402
 from testkit_over_a_stop import CONF, at_work, cut, gone, resumed, stopped_at, the_run  # noqa: E402
@@ -287,11 +290,11 @@ def test_a_ruling_on_a_finding_the_review_did_not_make_stops_the_run():
 
 
 def test_the_stop_offers_it_for_a_critical_alone():
-    call = run_loop.review_call
+    call = review_funding.review_call
     for verdict, n, offered in (
             ({"outcome": "critical", "findings": [LEAK]}, 1, True),
             ({"outcome": "issues", "findings": [LEAK]}, 3, False)):
-        ask = run_loop.review_question_ask(
+        ask = run_questions.review_question_ask(
             1, n, call(n, verdict), "review/code_review_r1.md",
             critical=verdict["outcome"] == "critical")
         labels = [option["label"] for option in ask["options"]]

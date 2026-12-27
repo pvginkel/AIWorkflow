@@ -25,8 +25,7 @@ phases into `pre` (no `plugin_version` in state.json — run before 0.9.6 landed
 `--per-slice` prints the card's table only; `--dump` appends one line per reviewer
 session. Transcript facts are cached in `--cache` (default /tmp/r1_blocking_facts.json).
 Research tooling, not plugin: imports the plugin's turn_profile.py for its shell-op
-classifier and run_loop.py for parse_plan. The write-up is
-docs/research/r1-blocking-2026-09-01.md.
+classifier. The write-up is docs/research/r1-blocking-2026-09-01.md.
 """
 
 import argparse

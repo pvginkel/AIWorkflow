@@ -21,6 +21,7 @@ if str(TOOLS) not in sys.path:
 import check_table  # noqa: E402
 import close_out_routes  # noqa: E402
 import delivery  # noqa: E402
+import run_questions  # noqa: E402
 from loop_errors import Bailout  # noqa: E402
 from testkit_check_table import (  # noqa: E402
     BARE,
@@ -38,7 +39,7 @@ from testkit_check_table import (  # noqa: E402
     makes,
 )
 from testkit_delivery import FOLLOW, SCAN, SCANNED, conf, door, entries, quiet, rewrites_the_table  # noqa: E402
-from testkit_driver import PROJECT, run_loop  # noqa: E402
+from testkit_driver import PROJECT  # noqa: E402
 from testkit_fixes import FIXES, FIXES_DONE, doing, fix_in, fixes_to_exit, ruled_fix  # noqa: E402
 from testkit_fixes_delivery import APP, LEAVE, SIB, Killed, PassLoop, fix, fixing, labels  # noqa: E402
 from testkit_git import local_commit, pushed, sh  # noqa: E402
@@ -727,7 +728,7 @@ def test_a_driver_killed_before_the_stop_is_on_record_has_asked_nobody():
         try:
             d.deliver()
         except Bailout as bail:
-            answers(run_loop.render_question_document(
+            answers(run_questions.render_question_document(
                 d.slice_dir, bail, None), "Retire it")
         d.again(commands={SCAN: [127]})
         d.stops("delivery_hold")
@@ -735,7 +736,7 @@ def test_a_driver_killed_before_the_stop_is_on_record_has_asked_nobody():
 
     def dies(p):
         def stop(bail, then):
-            answers(run_loop.render_question_document(
+            answers(run_questions.render_question_document(
                 p.slice_dir, bail, None, fixes=True), "Retire it")
             raise Killed
         return lambda loop: setattr(loop, "_fixes_stop", stop)

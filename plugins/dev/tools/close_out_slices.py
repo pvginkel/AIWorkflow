@@ -11,8 +11,8 @@ from pathlib import Path
 
 from close_out_text import _FENCE_LINE_RE
 
-# A phase heading as the run loop's parser reads one (run_loop.PHASE_RE;
-# run_loop imports this file, so it is not imported from there).
+# A phase heading as the run loop's parser reads one (a copy of
+# plan_phases.PHASE_RE).
 PHASE_RE = re.compile(r"^###\s+P([A-Za-z0-9]+)\s+—\s+(.+?)\s*$")
 # The heading of plan.md's `## Requirements / rulings` section as the plan
 # loop reads it (plan_loop.RULINGS_HEADING_RE; plan_loop imports run_loop,

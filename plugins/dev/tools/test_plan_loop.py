@@ -30,6 +30,7 @@ import close_out_edits  # noqa: E402
 import close_out_rulings  # noqa: E402
 import close_out_store  # noqa: E402
 import close_out_worklist  # noqa: E402
+import detached_run  # noqa: E402
 import kc_environment  # noqa: E402
 import kc_session  # noqa: E402
 import loop_basics  # noqa: E402
@@ -39,6 +40,7 @@ import pilot_client  # noqa: E402
 import pilot_steps  # noqa: E402
 import plan_loop  # noqa: E402
 import plugin_install  # noqa: E402
+import role_verdicts  # noqa: E402
 import run_records  # noqa: E402
 from testkit_driver import REAL_KC_SESSION, run_loop  # noqa: E402
 from testkit_plan_loop import PHASE_BLOCK, PLAN_HEADER, PlanLoop, ScriptedLoop, make_slice  # noqa: E402
@@ -1799,7 +1801,7 @@ def test_an_unknown_verification_key_bails():
 def test_the_full_verification_schema_proceeds():
     item = criterion("V01", "it works", owed_after="the promotion",
                      act="Promote it", how="Run the job.", work="card: measure it")
-    assert set(item) == run_loop.VERIFICATION_ITEM_KEYS
+    assert set(item) == role_verdicts.VERIFICATION_ITEM_KEYS
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir = make_slice(tmp)
         loop = ScriptedLoop(slice_dir, [
@@ -2945,12 +2947,12 @@ def test_stop_interrupts_the_plan_loop_and_waits_for_its_lock():
             stdout=subprocess.PIPE, text=True)
         try:
             assert child.stdout.readline() == "ready\n"
-            saved = run_loop.STOP_POLL
-            run_loop.STOP_POLL = 0.02
+            saved = detached_run.STOP_POLL
+            detached_run.STOP_POLL = 0.02
             try:
                 code, out, _ = stop(slice_dir)
             finally:
-                run_loop.STOP_POLL = saved
+                detached_run.STOP_POLL = saved
             assert child.wait(timeout=10) == 130
         finally:
             child.kill()
@@ -2975,7 +2977,7 @@ def call(cmd, **args):
 
 def wait(slice_dir, for_seconds=0):
     """`wait` with no floor under its `--for`, as testkit_loop's."""
-    with patched(run_loop, wait_floor=lambda: 0):
+    with patched(detached_run, wait_floor=lambda: 0):
         return call(plan_loop.cmd_wait, slice_dir=str(slice_dir),
                     for_seconds=for_seconds)
 
@@ -3043,12 +3045,12 @@ def test_wait_re_arms_while_the_loop_runs_and_relaunches_one_gone():
             code, out, _ = wait(slice_dir)
         finally:
             os.close(fd)
-        assert code == run_loop.WAIT_RUNNING
+        assert code == detached_run.WAIT_RUNNING
         assert out.splitlines() == [
             "running", f"next: python3 {plan_loop.SCRIPT} wait {where}",
-            run_loop.wait_timeout_line()]
+            detached_run.wait_timeout_line()]
         code, out, _ = wait(slice_dir)
-        assert code == run_loop.WAIT_KILLED
+        assert code == detached_run.WAIT_KILLED
         assert out.splitlines() == [
             "gone: the driver left no exit record",
             f"next: python3 {plan_loop.SCRIPT} run {where} --detach"]
@@ -3075,12 +3077,12 @@ def test_wait_running_names_the_pass_and_the_time_in_it():
                 code, out, _ = wait(slice_dir)
         finally:
             os.close(fd)
-        assert code == run_loop.WAIT_RUNNING
+        assert code == detached_run.WAIT_RUNNING
         assert out.splitlines() == [
             "running: write r2, 3m",
             f"next: python3 {plan_loop.SCRIPT} wait "
             f"{os.path.abspath(slice_dir)}",
-            run_loop.wait_timeout_line(env)]
+            detached_run.wait_timeout_line(env)]
 
 
 def test_wait_refuses_a_short_for_as_the_run_loops_does():
@@ -3097,7 +3099,7 @@ def test_wait_refuses_a_short_for_as_the_run_loops_does():
         assert err.startswith("Error: --for 10 is too short.")
         assert err.splitlines()[-2:] == [
             f"next: python3 {plan_loop.SCRIPT} wait "
-            f"{os.path.abspath(slice_dir)}", run_loop.wait_timeout_line()]
+            f"{os.path.abspath(slice_dir)}", detached_run.wait_timeout_line()]
 
 
 def test_wait_with_no_for_waits_the_run_loops_default():
@@ -3106,11 +3108,11 @@ def test_wait_with_no_for_waits_the_run_loops_default():
         fd = os.open(slice_dir / "plan.lock", os.O_RDWR | os.O_CREAT, 0o644)
         fcntl.flock(fd, fcntl.LOCK_EX)
         try:
-            with patched(run_loop, wait_default=lambda: 0):
+            with patched(detached_run, wait_default=lambda: 0):
                 code, _, _ = wait(slice_dir, for_seconds=None)
         finally:
             os.close(fd)
-        assert code == run_loop.WAIT_RUNNING
+        assert code == detached_run.WAIT_RUNNING
 
 
 def test_the_wait_line_is_followed_by_the_bash_calls_timeout():
@@ -3142,7 +3144,7 @@ def test_the_wait_line_is_followed_by_the_bash_calls_timeout():
         with tempfile.TemporaryDirectory() as tmp:
             slice_dir = make_slice(tmp)
             with patched(os, environ=environ), \
-                    patched(run_loop, detach=lambda body, log: (4242, 0, "")):
+                    patched(detached_run, detach=lambda body, log: (4242, 0, "")):
                 out = io.StringIO()
                 with contextlib.redirect_stdout(out):
                     plan_loop.cmd_run(type("Args", (), {
@@ -3156,7 +3158,7 @@ def test_the_wait_line_is_followed_by_the_bash_calls_timeout():
 def test_run_detach_names_the_plan_loops_own_stop_and_wait():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir = make_slice(tmp)
-        with patched(run_loop, detach=lambda body, log: (4242, 0, "")):
+        with patched(detached_run, detach=lambda body, log: (4242, 0, "")):
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 plan_loop.cmd_run(type("Args", (), {
@@ -3167,7 +3169,7 @@ def test_run_detach_names_the_plan_loops_own_stop_and_wait():
                             "shell; `plan_loop.py stop` interrupts it")
         assert lines[2] == (f"next: python3 {plan_loop.SCRIPT} wait "
                             f"{os.path.abspath(slice_dir)}")
-        assert lines[3:] == [run_loop.wait_timeout_line()]
+        assert lines[3:] == [detached_run.wait_timeout_line()]
 
 
 def test_a_detached_plan_loop_runs_through_the_real_handshake():
@@ -3177,13 +3179,13 @@ def test_a_detached_plan_loop_runs_through_the_real_handshake():
         def body(started):
             loop.on_start = started
             loop.run()
-        return run_loop.detach(body, loop.log_path)
+        return detached_run.detach(body, loop.log_path)
 
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir = make_slice(tmp)
         pid, code, text = detached(ScriptedLoop(slice_dir, [W_DONE, R_GO]))
         assert code == 0 and pid, text
-        with patched(run_loop, WAIT_POLL=0.02):
+        with patched(detached_run, WAIT_POLL=0.02):
             code, out, _ = wait(slice_dir, for_seconds=30)
         assert (code, out.splitlines()) == (0, ["ended: exit 0"])
     with tempfile.TemporaryDirectory() as tmp:
@@ -3779,7 +3781,7 @@ def test_the_spec_push_grant_rides_the_detached_plan_loop():
             body(lambda: None)   # the grandchild's body, run here
             return 4242, 0, ""
 
-        with patched(run_loop, detach=detach), \
+        with patched(detached_run, detach=detach), \
                 patched(PlanLoop, run=lambda loop: seen.append(loop.spec_push)), \
                 contextlib.redirect_stdout(io.StringIO()):
             for flag in (True, False):
@@ -4483,7 +4485,7 @@ def launch_plan(slice_dir, driver_list, mode="ok"):
     with patched(os, environ=no_pilot_env(PILOT_TOKEN="t",
                                           PILOT_MCP_URL=PILOT_URL)), \
             patched(pilot_client, OPENER=opener), \
-            patched(run_loop, detach=detach), contextlib.redirect_stdout(out):
+            patched(detached_run, detach=detach), contextlib.redirect_stdout(out):
         plan_loop.cmd_run(type("Args", (), {
             "slice_dir": str(slice_dir), "verbose": False, "step": None,
             "detach": True})())

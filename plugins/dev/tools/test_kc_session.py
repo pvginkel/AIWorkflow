@@ -17,9 +17,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import driver_config  # noqa: E402
 import kc_session  # noqa: E402
 import loop_halts  # noqa: E402
-from testkit_driver import patched, run_loop  # noqa: E402
+from testkit_driver import patched  # noqa: E402
 from testkit_kc_session import FAKE_CLAUDE_JSON, _create_args, promoted_home  # noqa: E402
 from testkit_loop import WEEKLY_LIMIT_TEXT  # noqa: E402
 
@@ -411,7 +412,7 @@ def test_every_prompt_closes_with_the_timeout_its_send_runs_under():
             ("code-reviewer", 7200, "2 hours"),
             ("test-fixer", 3600, "1 hour"),
             ("test-agent", 14400, "4 hours")):
-        assert run_loop.TIMEOUTS[role] == seconds
+        assert driver_config.TIMEOUTS[role] == seconds
         sent = _sent_prompt("Write your verdict to /x.json.\n",
                             timeout=seconds, agent=role)
         assert sent.endswith(
@@ -419,7 +420,7 @@ def test_every_prompt_closes_with_the_timeout_its_send_runs_under():
             f"This session is stopped {words} after it starts. There is no "
             "hurry inside that limit: use the time the work needs.\n"), role
         assert sent.count("is stopped") == 1
-    nudged = _sent_prompt("Commit now.\n", timeout=run_loop.NUDGE_TIMEOUT,
+    nudged = _sent_prompt("Commit now.\n", timeout=driver_config.NUDGE_TIMEOUT,
                           resume_session="sess-1", agent="code-writer")
     assert nudged == ("Commit now.\n\n"
                       "This turn is stopped 15 minutes after it starts.\n")

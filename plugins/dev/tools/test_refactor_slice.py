@@ -34,8 +34,10 @@ def _load(name):
 refactor_slice = _load("refactor_slice")
 refactor_check = refactor_slice.refactor_check
 
+import plan_digest  # noqa: E402
+import plan_phases  # noqa: E402
+import role_verdicts  # noqa: E402
 import run_records  # noqa: E402
-from testkit_driver import run_loop  # noqa: E402
 
 TOOL = _HERE / "refactor_slice.py"
 CHECK = _HERE / "refactor_check.py"
@@ -238,7 +240,7 @@ def test_the_plan_parses_to_no_phases_and_no_errors():
     with tempfile.TemporaryDirectory() as tmp:
         code, _ = repos(tmp)
         folder = Path(write(code)["slice"])
-        assert run_loop.parse_plan((folder / "plan.md").read_text()) == ([], [])
+        assert plan_phases.parse_plan((folder / "plan.md").read_text()) == ([], [])
 
 
 def test_the_criteria_hold_the_schemas_keys_and_name_the_check():
@@ -249,11 +251,11 @@ def test_the_criteria_hold_the_schemas_keys_and_name_the_check():
         # every key of the schema but the `owed_` ones, which a criterion the
         # run settles leaves out (plan-template.md § verification.json)
         for item in items:
-            assert set(item) == {key for key in run_loop.VERIFICATION_ITEM_KEYS
+            assert set(item) == {key for key in role_verdicts.VERIFICATION_ITEM_KEYS
                                  if not key.startswith("owed_")}
             assert (item["verdict"], item["rationale"], item["evidence"]) == \
                 (None, "", [])
-        run_loop.assert_verification_keys(folder)
+        role_verdicts.assert_verification_keys(folder)
         assert [(i["id"], i["area"]) for i in items] == [
             ("V01", "refactor"), ("V02", "suites")]
         assert items[0]["description"] == (
@@ -305,7 +307,7 @@ def test_issue_opens_front_matter_the_run_loop_reads_the_card_from():
         assert text == "---\nissue: AIWF-9\n---\n\n" + SLICE_MD
         assert run_records.slice_card_and_title(folder) == {
             "card": "AIWF-9", "title": "Refactor: files over 20 lines"}
-        assert run_loop.slice_intent(text).startswith(
+        assert plan_digest.slice_intent(text).startswith(
             "Fix what the refactor check finds")
         shown = git(spec, "show", "--name-only", "--format=%s", "HEAD").split()
         assert shown[:4] == ["slice", "005:", "its", "card"], shown

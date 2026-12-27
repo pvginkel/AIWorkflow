@@ -26,6 +26,7 @@ import close_out_edits  # noqa: E402
 import close_out_routes  # noqa: E402
 import close_out_store  # noqa: E402
 import delivery  # noqa: E402
+import failed_tests  # noqa: E402
 import kc_environment  # noqa: E402
 import loop_git  # noqa: E402
 import loop_halts  # noqa: E402
@@ -62,7 +63,7 @@ from testkit_delivery import (  # noqa: E402
     quiet,
     rewrites_the_table,
 )
-from testkit_driver import PROJECT, RunLoop, patched, run_loop  # noqa: E402
+from testkit_driver import PROJECT, RunLoop, patched  # noqa: E402
 from testkit_git import commit_file, edit, local_commit, pushed, sh, with_origin  # noqa: E402
 from testkit_loop import ScriptedLoop, V, halt_file, run_to_exit  # noqa: E402
 from testkit_project_command import a_folder  # noqa: E402
@@ -1655,7 +1656,7 @@ def build_rows(each, *tests, plan="", manifest=True):
         own.mkdir()
         log = d.slice_dir / "follow.log"
         log.write_text("red\n")
-        run_loop.failed_tests_path(log, None).write_text(
+        failed_tests.failed_tests_path(log, None).write_text(
             "".join(f"{name}\n" for name in tests))
         rows = quiet(lambda: d.r._build_rows(
             d.app, d.head(d.app), {"log": str(log), "dir": str(own)}, "r1"))
@@ -4016,7 +4017,7 @@ def noted_red(d, *tests, of=1):
     out.mkdir(parents=True)
     log = out / "App_app_test.log"
     log.write_text("red\n")
-    run_loop.failed_tests_path(log, "app").write_text(
+    failed_tests.failed_tests_path(log, "app").write_text(
         "".join(f"{name}\n" for name in tests))
     d.r.state["noted_reds"] = [{
         "repo": str(d.app), "component": "app", "sweep": of, "entry": "B9",
@@ -4035,7 +4036,7 @@ def test_a_red_the_full_run_noted_holds_nothing_up_and_has_one_entry():
             def lists(ds, *args, real=real, now=now, **kw):
                 green, log = real(ds, *args, **kw)
                 if not green:
-                    run_loop.failed_tests_path(log, "app").write_text(
+                    failed_tests.failed_tests_path(log, "app").write_text(
                         "".join(f"{name}\n" for name in now))
                 return green, log
             d.r._run_doc_gate = lists
@@ -4061,7 +4062,7 @@ def test_a_red_only_a_build_had_is_no_red_the_full_run_noted():
 
         def lists(ds, *args, **kw):
             green, log = real(ds, *args, **kw)
-            run_loop.failed_tests_path(log, "app").write_text(f"{T1}\n")
+            failed_tests.failed_tests_path(log, "app").write_text(f"{T1}\n")
             return green, log
         d.r._run_doc_gate = lists
         d.stops("red_question")
@@ -4123,14 +4124,14 @@ def test_a_noted_red_is_passed_over_in_its_own_suite_and_no_other():
             d.r.state["noted_reds"] = [{**rec, "component": "other"},
                                        {**rec, "repo": str(d.deploy)}]
             if now is None:
-                run_loop.failed_tests_path(
+                failed_tests.failed_tests_path(
                     Path(rec["logs"][0]), "app").unlink()
             real = d.r._run_doc_gate
 
             def lists(ds, *args, real=real, now=now, **kw):
                 green, log = real(ds, *args, **kw)
                 if now and not green:
-                    run_loop.failed_tests_path(log, "app").write_text(
+                    failed_tests.failed_tests_path(log, "app").write_text(
                         "".join(f"{name}\n" for name in now))
                 return green, log
             d.r._run_doc_gate = lists

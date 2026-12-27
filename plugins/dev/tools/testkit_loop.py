@@ -11,6 +11,8 @@ import subprocess
 import types
 from pathlib import Path
 
+import detached_run
+import driver_config
 import kc_session
 import loop_git
 import loop_halts
@@ -190,7 +192,7 @@ class ScriptedLoop(RunLoop):
         green = self.bare_gates.pop(0) if self.bare_gates else True
         self.bare_gate_calls.append(list(argv))
         if green == "timeout":
-            raise subprocess.TimeoutExpired(argv, run_loop.GATE_TIMEOUT)
+            raise subprocess.TimeoutExpired(argv, driver_config.GATE_TIMEOUT)
         log_file.write("on the base\n")
         return 0 if green else 1
 
@@ -266,7 +268,7 @@ class ScriptedLoop(RunLoop):
             # as the real `_doc_gate_cmd` stops on a command past the cap
             raise run_loop.Bailout(
                 "timeout", details="doc gate `kc project test` exceeded "
-                                   f"{run_loop.GATE_TIMEOUT}s (output in {log_path})")
+                                   f"{driver_config.GATE_TIMEOUT}s (output in {log_path})")
         self._record(None, role, ds["gate_runs"],
                      "green" if green else "red", "", None, 0)
         return green, log_path
@@ -493,7 +495,7 @@ def call(cmd, **args):
 def wait(slice_dir, for_seconds=0):
     """`wait` with no floor under its `--for`, so a test on a live driver
     need not wait one out."""
-    with patched(run_loop, wait_floor=lambda: 0):
+    with patched(detached_run, wait_floor=lambda: 0):
         return call(run_loop.cmd_wait, slice_dir=str(slice_dir),
                     for_seconds=for_seconds)
 

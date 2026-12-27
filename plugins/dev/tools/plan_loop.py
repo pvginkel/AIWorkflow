@@ -151,6 +151,14 @@ import spec_repo_push  # noqa: E402
 from close_out import dispatch_line  # noqa: E402
 from close_out_edits import SEEDED, seed_action  # noqa: E402
 from close_out_store import ReportError, init_report, report_path, store_path  # noqa: E402
+from detached_run import (  # noqa: E402
+    WAIT_FOR_HELP,
+    _exit_status,
+    run_detached,
+    stop_driver,
+    wait_on_driver,
+)
+from gate_commands import ResolvedTarget  # noqa: E402
 from kc_session import (  # noqa: E402
     SPAWN_ENV,
     _orchestrator_record,
@@ -161,27 +169,24 @@ from loop_basics import _now_hms, _read_json  # noqa: E402
 from loop_errors import Halted  # noqa: E402
 from loop_halts import EXIT_HALTED  # noqa: E402
 from loop_locks import SliceLock, driver_line, holder_note  # noqa: E402
+from plan_phases import (  # noqa: E402
+    SECTION_HEADING_RE,
+    is_repo_path,
+    parse_plan,
+    plan_size,
+)
+from plan_rulings import parse_push_holds, parse_rulings  # noqa: E402
 from plugin_install import (  # noqa: E402
     assert_plugin_current,
     plugin_version,
     resolve_skills,
 )
-from run_loop import (  # noqa: E402
-    PROGRESS_START,
-    WAIT_FOR_HELP,
-    _append_wait_line,
-    _exit_status,
-    _protocol_failure_detail,
-    assert_verification_keys,
-    parse_plan,
-    parse_push_holds,
-    render_asks_document,
-    stop_driver,
-    wait_on_driver,
-)
+from role_verdicts import _protocol_failure_detail, assert_verification_keys  # noqa: E402
 from run_prompts import PHILOSOPHY_LINE, skill_line, skills_named  # noqa: E402
+from run_questions import render_asks_document  # noqa: E402
 from run_records import RunRecords, run_records_dir  # noqa: E402
 from spec_repo_push import SPEC_PUSH_HELP, spec_unpushed_line  # noqa: E402
+from step_lists import PROGRESS_START, _append_wait_line  # noqa: E402
 
 SCRIPT = Path(__file__).resolve()
 PLAN_TEMPLATE_DOC = SCRIPT.parents[1] / "docs" / "plan-template.md"
@@ -451,7 +456,7 @@ def scratch_citations(text: str) -> list[tuple[int, str]]:
     a scratch clone (SCRATCH_CITATION_RE), a done phase's section aside:
     its done-record cites the run's own work files there. The section runs
     from the phase's heading to the next heading at `###` or above, as
-    run_loop.phase_scope bounds it — parse_plan's body runs on through a
+    plan_phases.phase_scope bounds it — parse_plan's body runs on through a
     `##` after the last phase, which is the plan's again. A plan that does
     not parse is scanned for the phases it yields, whole if none."""
     skip: set[int] = set()
@@ -461,7 +466,7 @@ def scratch_citations(text: str) -> list[tuple[int, str]]:
             continue
         end = phase.line_no + 1
         for line in phase.body:
-            if run_loop.SECTION_HEADING_RE.match(line):
+            if SECTION_HEADING_RE.match(line):
                 break
             end += 1
         skip.update(range(phase.line_no, end))
@@ -528,7 +533,7 @@ def fold_into_rulings(plan: str, rulings: str) -> str | None:
     """`plan` with `rulings` at the end of its `## Requirements / rulings`
     section as it stands: after the section's last non-blank line, a blank
     line between, and before the heading that ends it — the next heading
-    at `###` or above outside a fence (run_loop.SECTION_HEADING_RE), where
+    at `###` or above outside a fence (plan_phases.SECTION_HEADING_RE), where
     the digest stops reading the section too. None for a plan without the
     section."""
     lines = plan.splitlines()
@@ -538,7 +543,7 @@ def fold_into_rulings(plan: str, rulings: str) -> str | None:
     if start is None:
         return None
     end = next((n for n in range(start + 1, len(lines))
-                if outside[n] and run_loop.SECTION_HEADING_RE.match(lines[n])),
+                if outside[n] and SECTION_HEADING_RE.match(lines[n])),
                len(lines))
     last = max(n for n in range(start, end) if lines[n].strip())
     tail = lines[end:]
@@ -884,9 +889,9 @@ class PlanLoop:
 
     def _keep_plan_size(self) -> None:
         """At the loop's clean end, the plan's size in slice.json
-        (`run_loop.plan_size`), over a size an earlier planning wrote."""
+        (`plan_phases.plan_size`), over a size an earlier planning wrote."""
         try:
-            size = run_loop.plan_size(self.slice_dir)
+            size = plan_size(self.slice_dir)
             if size:
                 run_records.keep_slice_facts(self._run_records(), self.slice_dir,
                                              {"plan": size})
@@ -1804,16 +1809,16 @@ class PlanLoop:
         roots = [root for phase in phases
                  if not phase.done and phase.target
                  and (root := self._target_root(phase.target)) is not None]
-        rulings, _ = run_loop.parse_rulings(text)
+        rulings, _ = parse_rulings(text)
         resolved = []
         for ruling in rulings:
             if ruling.kind == "merge":   # a phase, not a target
                 continue
             root = self._target_root(ruling.target)
             if root is not None:
-                kind = ("sibling" if run_loop.is_repo_path(ruling.target)
+                kind = ("sibling" if is_repo_path(ruling.target)
                         else "project")
-                resolved.append((ruling, run_loop.ResolvedTarget(
+                resolved.append((ruling, ResolvedTarget(
                     ruling.target, kind, root, None, root)))
         relaunch = "rerun the plan loop once the environment runs them"
         details = run_loop.tools_check(roots, resolved, self.repo_root,
@@ -2355,7 +2360,7 @@ def cmd_run(args) -> None:
     if getattr(args, "detach", False):
         # Read before the loop is spawned: a rerun's list as it stood.
         before = _read_json(loop.state_path)
-        run_loop.run_detached(
+        run_detached(
             loop, slice_dir, script=SCRIPT,
             first=lambda: publish_launch(loop.state_path, loop.log_path,
                                          before))

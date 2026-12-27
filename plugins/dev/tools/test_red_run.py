@@ -25,7 +25,8 @@ import kc_environment  # noqa: E402
 import kc_session  # noqa: E402
 import red_run  # noqa: E402
 from loop_errors import Bailout  # noqa: E402
-from testkit_driver import PROJECT, parse_plan, patched, run_loop  # noqa: E402
+from plan_phases import parse_plan  # noqa: E402
+from testkit_driver import PROJECT, patched, run_loop  # noqa: E402
 from testkit_loop import TAIL, ScriptedLoop, SpawningLoop, V, run_to_exit  # noqa: E402
 from testkit_slice import (  # noqa: E402
     T_OLD,

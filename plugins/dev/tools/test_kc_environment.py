@@ -18,12 +18,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import kc_environment  # noqa: E402
 import loop_errors  # noqa: E402
+import run_questions  # noqa: E402
 from testkit_driver import (  # noqa: E402
     REAL_DECLARED_REPO_DIRS,
     REAL_OOM_KILLED_SERVICES,
     REAL_SHARED_REPO_DIRS,
     patched,
-    run_loop,
 )
 from testkit_environment import (  # noqa: E402
     HOST_CONFIG,
@@ -306,7 +306,7 @@ def test_the_oom_question_document_renders():
         bail = kc_environment.oom_killed_bailout(
             "2", [OOM_KILL], "`kc project test --project backend`",
             slice_dir / "phases" / "P2" / "gate_r1.log", Path(tmp))
-        doc = run_loop.render_question_document(slice_dir, bail, None).read_text()
+        doc = run_questions.render_question_document(slice_dir, bail, None).read_text()
         assert (slice_dir / "asks" / "1-service-oom-killed.md").exists()
         assert "Slice 036: a container killed for memory" in doc
         assert ("The run of slice 036 stopped in P2 on a container killed "
@@ -320,7 +320,7 @@ def test_the_oom_question_document_renders():
         # raised with no ask of its own, the reason puts one
         bare = loop_errors.Bailout("service_oom_killed", phase="2",
                                 question=True, details="postgres OOMKilled")
-        doc = run_loop.render_question_document(slice_dir, bare, None).read_text()
+        doc = run_questions.render_question_document(slice_dir, bare, None).read_text()
         assert "## Give the services killed for memory more memory\n" in doc
 TOOL_KILL = {"name": "modern-app", "kind": "tool", "memoryLimit": None,
              "finishedAt": None}

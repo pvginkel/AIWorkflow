@@ -791,7 +791,7 @@ verb (`frontend test`), else the program.
 
 **Context Part**, the labeller's own. On the first Call of a Launch of a dispatch, the opening
 prompt's orientation digest gives one `digest_section` per `## ` section of the block that opens
-`# Orientation digest —`. These are `run_loop.build_phase_digest` and `build_slice_digest`.
+`# Orientation digest —`. These are `plan_digest.build_phase_digest` and `build_slice_digest`.
 `name` is the heading up to its first ` (`. `characters` is the section's length with its heading.
 
 **Document.** `ask_category` comes from the source path and from which Session put the document:

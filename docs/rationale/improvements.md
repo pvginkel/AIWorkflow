@@ -29,7 +29,7 @@ deterministic, so a session spawned to learn the gate's colour was a model doing
 **Change.** Detecting green is deterministic and needs no model: the driver runs `kc project test`
 itself, spawns a `test-fixer` only on red, and confirms the fixer's `clean` by re-running the gate,
 never by trusting it. A red gate cannot merge (`gate_red`), and the gate-fix rounds are capped at 3
-(`GATE_FIX_CAP` in `run_loop.py`; [`run-loop.md`](../../plugins/dev/docs/run-loop.md) § The per-phase
+(`GATE_FIX_CAP` in `driver_config.py`; [`run-loop.md`](../../plugins/dev/docs/run-loop.md) § The per-phase
 round). The same sync made the review cap a budget — 2 → 3, extendable by two grants to 5 — so
 `another_round` could buy the confirming review instead of merging a last-round fix unseen.
 
@@ -434,7 +434,7 @@ phase's section whole, earlier phases' done-records read from their `**Done (P<i
 their phase text, the near-miss distractor; since 0.9.17, below, their summaries alone), later
 phases' headings and targets, every acceptance
 criterion, and `git diff --stat` of what earlier phases changed (`build_phase_digest` in
-`run_loop.py`; `run-loop.md` § The per-phase round). The done-record opener became a rule: it was
+`plan_digest.py`; `run-loop.md` § The per-phase round). The done-record opener became a rule: it was
 universal already, 296 of 296 done phases.
 
 **Readout (preliminary, still validating).** Over 296 plan phases the digest is 30 KB ≈ 7.7 k

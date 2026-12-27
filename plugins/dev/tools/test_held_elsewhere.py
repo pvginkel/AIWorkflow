@@ -21,13 +21,15 @@ if str(TOOLS) not in sys.path:
 
 import close_out_routes  # noqa: E402
 import delivery  # noqa: E402
+import gate_commands  # noqa: E402
 import held_elsewhere  # noqa: E402
 import kc_environment  # noqa: E402
 import preflight  # noqa: E402
 import red_run  # noqa: E402
 import testkit_fixes_delivery  # noqa: E402
+from plan_phases import parse_plan  # noqa: E402
 from testkit_delivery import T1, GatingLoop, door, quiet  # noqa: E402
-from testkit_driver import parse_plan, patched, run_loop  # noqa: E402
+from testkit_driver import patched, run_loop  # noqa: E402
 from testkit_fixes import FIXES_DONE, doing, fix_in  # noqa: E402
 from testkit_fixes_delivery import APP, PassLoop, fix  # noqa: E402
 from testkit_git import edit, local_commit, pushed, sh, with_origin  # noqa: E402
@@ -100,7 +102,7 @@ def full_run(d, only=None):
 
 
 def all_of(repo, component):
-    return [(repo, component, verb) for verb in run_loop.SWEEP_VERBS]
+    return [(repo, component, verb) for verb in gate_commands.SWEEP_VERBS]
 
 
 def row_of(d, component="client", verb="test"):

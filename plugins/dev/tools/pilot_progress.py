@@ -4,7 +4,7 @@
 The list, `progress` in a loop's state file, is pilot_steps.py's, and the
 calls of Pilot are pilot_client.py's. The drivers send nothing: they hold no
 Pilot credential, and a driver that outlives the session that started it
-would hold a stale one. The loops' `wait` (run_loop.wait_on_driver) is what
+would hold a stale one. The loops' `wait` (detached_run.wait_on_driver) is what
 publishes the list — that process is the Pilot session's own, so the token in
 its environment is the live one — through `Publisher`. The other publisher is
 plan_loop.py `progress`, the plan-slice session's publish of its grounding

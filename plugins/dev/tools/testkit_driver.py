@@ -28,8 +28,6 @@ import run_loop
 REAL_KC_SESSION = kc_session.run_kc_session
 RunLoop = run_loop.RunLoop
 Bailout = run_loop.Bailout
-parse_plan = run_loop.parse_plan
-parse_rulings = run_loop.parse_rulings
 
 # The driver reads the component set from `kc project list` in run(). The
 # suite has no kc, so that seam is stubbed with a single component whose cwd

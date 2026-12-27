@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The run loop's bail, the fixes pass's leave-out, and Pilot's halt, which
-both loops raise.
+"""The run loop's bail, what the wrap-up and the fixes pass are left out or
+stopped by, and Pilot's halt, which both loops raise.
 
 A leaf, so that a step in a module of its own raises the class the driver
 catches. run_loop.py runs as `__main__`, and its suite loads it by path, so
@@ -57,3 +57,24 @@ class Halted(BaseException):
     def __init__(self, where: str):
         super().__init__(where)
         self.where = where
+
+
+class WrapUpLeftOut(Exception):
+    """A soft failure of the wrap-up (`RunLoop._wrap_up`): never a stop, the
+    reason it was left out of the landing."""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+class FixesSetupFailed(Exception):
+    """A repo the fixes pass works in is gone (`RunLoop._fixes_repos_there`)
+    or cannot be set up (`_fixes_setup`): a stop, never a soft failure —
+    `_fixes_pass` lets it through, and `_fixes` bails `fixes_setup` with
+    nothing carded and every `fix now` mark left on. `details` holds a line per
+    repo."""
+
+    def __init__(self, details: str):
+        super().__init__(details)
+        self.details = details

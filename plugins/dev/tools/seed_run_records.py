@@ -62,8 +62,8 @@ import close_out_store  # noqa: E402
 import loop_basics  # noqa: E402
 import plan_loop  # noqa: E402
 import plugin_install  # noqa: E402
-import run_loop  # noqa: E402
 import run_records  # noqa: E402
+from plan_phases import plan_size  # noqa: E402
 from run_records import run_records_dir, spec_repo_name  # noqa: E402
 
 # The state files a live run keeps in its records, under the same names.
@@ -231,7 +231,7 @@ def slice_facts(slice_dir: Path, filing: dict | None = None) -> dict:
     facts: dict = {"slice": slice_dir.name, **run_records.slice_card_and_title(slice_dir)}
     state = loop_basics._read_json(slice_dir / "state.json")
     appended = state.get("appended_phases") if isinstance(state, dict) else None
-    size = run_loop.plan_size(slice_dir, appended if isinstance(appended, list) else ())
+    size = plan_size(slice_dir, appended if isinstance(appended, list) else ())
     if size:
         facts["plan"] = size
     for key, found in (("plan_review_findings", plan_review_findings(slice_dir)),

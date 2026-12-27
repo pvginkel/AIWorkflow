@@ -102,6 +102,10 @@ def component_argv(name):
     return ["kc", "project", "test", "--project", name]
 
 
+def lint_argv(name):
+    return ["kc", "project", "lint", "--project", name]
+
+
 MIGRATIONS_RC = ('[migrations]\npaths = ["db/versions/*.py"]\n'
                  'check = "heads-are-one"\n')
 

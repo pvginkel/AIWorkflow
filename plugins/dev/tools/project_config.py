@@ -113,7 +113,7 @@ positive whole number of minutes, GATE_MARK_MINUTES where unstated.
 `[phase_gate] selection`, false where unstated, has the run loop's phase gates
 in this repo run a selection of its tests, the full suites once, at the full
 test run: the gate's `kc project test` is given the paths the phase changed and
-the tests its writers named (`run_loop.CHANGED_FILES_ENV`, `NAMED_TESTS_ENV`),
+the tests its writers named (`failed_tests.CHANGED_FILES_ENV`, `NAMED_TESTS_ENV`),
 and the project's own statement selects. Nothing here can tell whether it does.
 
 `[doc_gate] selection`, false where unstated, has the run loop's gates after

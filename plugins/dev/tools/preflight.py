@@ -109,8 +109,9 @@ import kc_environment  # noqa: E402
 import loop_git  # noqa: E402
 import project_config  # noqa: E402
 import refactor_check  # noqa: E402
-import run_loop  # noqa: E402
 import run_records  # noqa: E402
+from gate_commands import GATE_OUTCOME_LABELS, kc_outcome  # noqa: E402
+from plan_phases import parse_plan  # noqa: E402
 
 # The project contract, for the pointer in every failure message. Resolved from
 # this script's location (<plugin>/tools/preflight.py), not the cwd.
@@ -716,7 +717,7 @@ def plan_targets(root: Path, slice_dir: Path) -> set[Path]:
     plan = slice_dir / "plan.md"
     if not plan.is_file():
         return set()
-    phases, _errors = run_loop.parse_plan(plan.read_text())
+    phases, _errors = parse_plan(plan.read_text())
     repos = set()
     for phase in phases:
         target = phase.target
@@ -767,7 +768,7 @@ def check_targets_cloned(root: Path, cfg: project_config.ProjectConfig | None,
     plan = find_slice(cfg, slice_arg) / "plan.md"
     if not plan.is_file():
         return
-    phases, _errors = run_loop.parse_plan(plan.read_text())
+    phases, _errors = parse_plan(plan.read_text())
     problems = []
     for phase in phases:
         target = phase.target
@@ -1158,7 +1159,7 @@ def check_synced(root: Path, cfg: project_config.ProjectConfig | None,
             note("synced", warning)
 
 
-# kc's exit code for "nothing ran" (KC-81; run_loop.KC_NOTHING_RAN): a project
+# kc's exit code for "nothing ran" (KC-81; gate_commands.KC_NOTHING_RAN): a project
 # whose manifest has no build statement has no baseline to break — it passes.
 KC_NOTHING_RAN = 3
 
@@ -1195,8 +1196,8 @@ def check_baseline_build(root: Path) -> None:
         setup_said = setup_failed = f"timed out after {kc_environment.SETUP_TIMEOUT}s"
     else:
         setup_output = setup.stdout + setup.stderr
-        outcome = run_loop.kc_outcome(setup.returncode)
-        setup_said = (f"{run_loop.GATE_OUTCOME_LABELS[outcome]} "
+        outcome = kc_outcome(setup.returncode)
+        setup_said = (f"{GATE_OUTCOME_LABELS[outcome]} "
                       f"(exit {setup.returncode})")
         setup_failed = (f"failed (exit {setup.returncode})"
                         if outcome == "red" else None)

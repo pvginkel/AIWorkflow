@@ -17,20 +17,18 @@ import json
 import os
 import re
 import shutil
-import signal
 import socket
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import types
-import urllib.error
 from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import asks  # noqa: E402
 import asks_checks  # noqa: E402
 import close_out  # noqa: E402
 import close_out_document  # noqa: E402
@@ -42,18 +40,36 @@ import close_out_slices  # noqa: E402
 import close_out_store  # noqa: E402
 import close_out_worklist  # noqa: E402
 import close_out_wrap_up  # noqa: E402
+import detached_run  # noqa: E402
+import driver_config  # noqa: E402
+import failed_tests  # noqa: E402
+import gate_commands  # noqa: E402
+import gate_output  # noqa: E402
 import kc_environment  # noqa: E402
 import kc_session  # noqa: E402
+import labeller_tools  # noqa: E402
 import loop_basics  # noqa: E402
+import loop_errors  # noqa: E402
 import loop_git  # noqa: E402
 import loop_halts  # noqa: E402
 import loop_locks  # noqa: E402
-import pilot_client  # noqa: E402
 import pilot_steps  # noqa: E402
+import plan_phases  # noqa: E402
+import plan_rulings  # noqa: E402
 import plugin_install  # noqa: E402
+import red_measurement  # noqa: E402
+import refactor_split  # noqa: E402
+import review_funding  # noqa: E402
+import role_verdicts  # noqa: E402
+import run_questions  # noqa: E402
 import run_records  # noqa: E402
 import spec_repo_push  # noqa: E402
+import step_lists  # noqa: E402
+import sweep_prompts  # noqa: E402
 import testkit_fixes  # noqa: E402
+from plan_phases import parse_plan, stamp_phase  # noqa: E402
+from plan_rulings import parse_rulings  # noqa: E402
+from testkit_detached_run import exit_record, run_record  # noqa: E402
 from testkit_driver import (  # noqa: E402
     PROJECT,
     REAL_RUNNING_SERVICES,
@@ -62,8 +78,6 @@ from testkit_driver import (  # noqa: E402
     Bailout,
     RunLoop,
     environment_id,  # noqa: E402
-    parse_plan,
-    parse_rulings,
     patched,
     run_loop,
 )
@@ -93,6 +107,15 @@ from testkit_fixes import (  # noqa: E402
     reports,
     ruled_fix,
     takes_back,
+)
+from testkit_gate import (  # noqa: E402
+    APP_TEST,
+    ARCH_YAML,
+    COVERAGE_BAR,
+    FULL_TAIL,
+    GOLDEN_EXIT,
+    SMALL_CAP,
+    dockerimages_components,
 )
 from testkit_git import (  # noqa: E402
     commit_file,
@@ -144,6 +167,7 @@ from testkit_slice import (  # noqa: E402
     green_sweep,
     kc_lists,
     kc_said,
+    lint_argv,
     load_state,
     make_sibling,
     make_slice,
@@ -172,9 +196,25 @@ from testkit_spec_push import (  # noqa: E402
     spec_note,
     spec_with_origin,
 )
+from testkit_step_lists import close_out_step, fake_clock, pilot, sent_step  # noqa: E402
+from testkit_verdicts import (  # noqa: E402
+    ADVISORY,
+    BLOCKER,
+    FAILED,
+    HANDOVER,
+    MAJOR,
+    MINOR,
+    RAISED,
+    RAISED_SAID,
+    REVIEW_FINDINGS,
+    SHA_A,
+    SHA_B,
+    SHA_B2,
+    SHA_C,
+    bump_row,
+    ledger,
+)
 
-parse_push_holds = run_loop.parse_push_holds
-stamp_phase = run_loop.stamp_phase
 # The CLI's stopped-task recovery answering a resume in the model's place.
 SWALLOWED = "No response requested."
 
@@ -266,133 +306,6 @@ def fixer_commits(head="fixer1"):
 # The test-fixer's `clean`, its fix committed: the gate runs again on it.
 FIXER_FIXES = ("test-fixer", {"outcome": "clean", "summary": "fixed the race"},
                fixer_commits())
-
-
-# -- plan parsing -------------------------------------------------------------
-
-def test_parse_plan_phases_ids_and_order():
-    text = (
-        "# Plan\n\n## Rulings\n\ntext\n\n"
-        "### P1 — First ✅ DONE 2026-07-29\n\nTarget: app\n\n"
-        "### P2 — Second\n\nTarget: app\n\ndetail\n\n"
-        "### P2a — Inserted\n\nTarget: ../Sibling\n\n"
-        "### Pfix1 — Free-form id\n\nTarget: app\n"
-    )
-    phases, errors = parse_plan(text)
-    assert errors == []
-    assert [p.id for p in phases] == ["1", "2", "2a", "fix1"]
-    assert [p.done for p in phases] == [True, False, False, False]
-    assert phases[2].target == "../Sibling"
-
-
-def test_parse_plan_reads_the_creates_declaration():
-    """`Creates:` names a component the phase registers in the manifest —
-    same style tolerance as `Target:`, absent means none. A phase that
-    generates a monorepo registers several: every line counts, and so does
-    every name on a line with commas (AIWF-332)."""
-    text = (
-        "# Plan\n\n"
-        "### P1 — Stand it up\n\nTarget: app\n\nCreates: root\n"
-        "Creates: backend\n\nprose between\n\nCreates: frontend\n"
-        "Creates: root\n\n"
-        "### P2 — Decorated\n\nTarget: app\n\n**Creates:** `othercomp`\n\n"
-        "### P3 — Plain\n\nTarget: app\n\n"
-        "### P4 — One line\n\nTarget: app\n\n"
-        "Creates: root, `backend` , frontend,\n\n"
-        "### P5 — Decorated line\n\nTarget: app\n\n"
-        "**Creates**: `root`, `backend`\n"
-    )
-    phases, errors = parse_plan(text)
-    assert errors == []
-    assert [p.creates for p in phases] == [
-        ["root", "backend", "frontend"], ["othercomp"], [],
-        ["root", "backend", "frontend"], ["root", "backend"]]
-
-
-def test_creates_on_a_done_phase_parses_and_is_inert():
-    text = ("# Plan\n\n### P1 — Stood it up ✅ DONE 2026-08-30\n\n"
-            "Target: app\n\nCreates: newcomp\n")
-    phases, errors = parse_plan(text)
-    assert errors == []
-    assert phases[0].done and phases[0].creates == ["newcomp"]
-
-
-def test_parse_push_holds_reads_the_section_only():
-    text = (
-        "# Plan\n\n## Push holds\n\n"
-        "<!-- Optional; usually absent.\n"
-        "     `- ../Repo — why` — the driver reports it held. -->\n\n"
-        "- ../HelmCharts — a push deploys dev and prd together\n"
-        "- `../Other` — **bold and backticks are decoration**\n\n"
-        "## Not in scope\n\n- ../NotHeld — this bullet is another section\n"
-        "\n### P1 — First\n\nTarget: app\n"
-    )
-    holds, errors = parse_push_holds(text)
-    assert errors == []
-    assert holds == [
-        ("../HelmCharts", "a push deploys dev and prd together"),
-        ("../Other", "**bold and backticks are decoration**"),
-    ]
-
-
-def test_parse_push_holds_errors():
-    """A bullet the parser cannot read is an error, never a skip: a hold it
-    misses silently is a repo the driver pushes."""
-    text = ("## Push holds\n\n"
-            "prose about the holds is fine\n\n"
-            "- ../HelmCharts because prd rolls\n"
-            "- ../Chart —\n"
-            "- ../Twice — first\n"
-            "- ../Twice — again\n")
-    holds, errors = parse_push_holds(text)
-    assert [t for t, _ in holds] == ["../Twice"]
-    joined = "\n".join(errors)
-    assert "is not a push hold" in joined
-    assert "../HelmCharts because prd rolls" in joined
-    assert "`../Twice` is held twice" in joined
-
-
-def test_parse_push_holds_absent_section():
-    assert parse_push_holds("# Plan\n\n### P1 — X\n\nTarget: app\n") == (
-        [], [])
-
-
-def test_parse_plan_errors():
-    text = (
-        "### Not A Phase\n\nTarget: app\n\n"
-        "### P3 — No target here\n\nbody only\n\n"
-        "### P3 — Duplicate\n\nTarget: app\n"
-    )
-    _, errors = parse_plan(text)
-    joined = "\n".join(errors)
-    assert "not a phase heading" in joined
-    assert "P3 has no `Target:` line" in joined
-    assert "more than once" in joined
-
-
-def test_parse_plan_done_needs_no_target():
-    phases, errors = parse_plan("### P1 — Done phase ✅ DONE 2026-07-01\n\n"
-                                "no target line\n")
-    assert errors == []
-    assert phases[0].done
-
-
-def test_target_line_tolerates_markdown_decoration():
-    phases, errors = parse_plan("### P1 — X\n\n**Target:** `app`\n")
-    assert errors == []
-    assert phases[0].target == "app"
-
-
-def test_stamp_phase_appends_once():
-    with tempfile.TemporaryDirectory() as tmp:
-        plan = Path(tmp) / "plan.md"
-        plan.write_text("### P1 — X\n\nTarget: app\n")
-        assert stamp_phase(plan, "1", "2026-07-31")
-        assert "### P1 — X ✅ DONE 2026-07-31" in plan.read_text()
-        # already stamped → not stamped again
-        assert not stamp_phase(plan, "1", "2026-08-01")
-        assert plan.read_text().count("DONE") == 1
-        assert not stamp_phase(plan, "9", "2026-07-31"), "unknown id"
 
 
 # -- the phase loop -----------------------------------------------------------
@@ -526,174 +439,6 @@ def test_executor_digest_carries_the_slice_and_every_round_gets_it():
                     if c[2].endswith(("..main", "..base123"))]
 
 
-def test_phase_digest_shapes():
-    """build_phase_digest and its readers, on a plan in the template's
-    shape: sections run to the next `##` or the first phase heading; a done
-    phase without a `**Done` opener contributes its whole section; long
-    stats keep their head and their summary; slice_intent is the first
-    paragraph after the title."""
-    plan = "\n".join([
-        "# Slice 9 — The one-liner", "",
-        "## Requirements / rulings", "", "- R1. Yes.", "",
-        "## Task shape", "", "localized — because.", "",
-        phase_section("1", "Old", done=True, body="Did it.\n"),
-        phase_section("2", "Now", body="Do this.\n"),
-        "## Not in scope", "", "- Nope.", ""])
-    digest = run_loop.build_phase_digest(
-        plan, "2", "", [], [("/r", "\n".join(
-            [f" f{i} | 1 +" for i in range(60)] + [" 60 files changed"]))])
-    assert "**Slice.** Slice 9 — The one-liner" in digest
-    assert "- R1. Yes." in digest and "- Nope." in digest
-    assert "localized — because." not in digest
-    assert "### P1 — Old ✅ DONE" in digest and "Did it." in digest
-    assert "### P2 — Now" in digest and "Do this." in digest
-    assert "Later phases" not in digest
-    assert " f0 | 1 +" in digest and " f59 | 1 +" not in digest
-    assert " … 21 more files" in digest and " 60 files changed" in digest
-    assert run_loop.slice_intent(
-        "# T\n\n\nFirst para\ncontinues.\n\nSecond.\n") \
-        == "First para\ncontinues."
-    assert run_loop.slice_intent("") == ""
-    # A frontmatter block above the title is skipped, blank lines around it
-    # included; an opener with no closer is not frontmatter.
-    assert run_loop.slice_intent(
-        "---\nissue: KC-1201\n---\n# T\n\nFirst para.\n\nSecond.\n") \
-        == "First para."
-    assert run_loop.slice_intent(
-        "---\nissue: KC-1201\n---\n\n\n# T\n\nFirst para.\n") == "First para."
-    assert run_loop.slice_intent(
-        "---\nissue: KC-1201\n\n# T\n\nFirst para.\n") == "---\nissue: KC-1201"
-    # a phase id the plan does not carry digests the slice parts only
-    assert "Your phase" not in run_loop.build_phase_digest(plan, "7", "", [], [])
-
-
-def test_slice_digest_carries_rulings_and_every_done_record():
-    """build_slice_digest, the doc phase's: the title, the rulings sections,
-    each phase's done-record from its opener (a phase without one gives its
-    whole section; one not done says so) — and no intent, no criteria, no
-    phase text."""
-    plan = "\n".join([
-        "# Slice 9 — The one-liner", "",
-        "## Requirements / rulings", "", "- R1. Yes.", "",
-        "## Task shape", "", "localized — because.", "",
-        phase_section("1", "Old", done=True,
-                      body="Plan text.\n\n**Done (P1).** Landed X.\n"),
-        phase_section("2", "Bare", done=True, body="Only text.\n"),
-        phase_section("3", "Open", body="Do this.\n"),
-        "## Not in scope", "", "- Nope.", ""])
-    digest = run_loop.build_slice_digest(plan)
-    assert digest.startswith("---\n\n# Orientation digest — the whole slice")
-    assert "**Slice.** Slice 9 — The one-liner" in digest
-    assert "- R1. Yes." in digest and "- Nope." in digest
-    assert "localized — because." not in digest
-    assert "## What each phase settled (their done-records)" in digest
-    assert "### P1 — Old ✅ DONE" in digest and "**Done (P1).** Landed X." in digest
-    assert "Plan text." not in digest
-    assert "### P2 — Bare ✅ DONE" in digest and "Only text." in digest
-    assert "### P3 — Open" in digest and "(not done yet)" in digest
-    assert "Do this." not in digest
-    assert "Acceptance criteria" not in digest
-    # an unreadable or empty plan digests to the heading alone
-    assert "settled" not in run_loop.build_slice_digest("")
-
-
-def test_digests_carry_the_requirements_without_a_criterion():
-    """Both digests — the doc phase's whole-slice one and a writer's phase
-    one — carry the `## Without a criterion` section verbatim beside the
-    requirements and what the slice leaves out; `## Task shape` stays out."""
-    plan = "\n".join([
-        "# Slice 9 — The one-liner", "",
-        "## Requirements / rulings", "", "- R1. Yes.", "- R2. Also.", "",
-        "## Task shape", "", "localized — because.", "",
-        "## Without a criterion", "",
-        '- R2, the manual page for `knob` — the doc phase\'s: docs/plan.md, '
-        '"Every knob gets its page."', "",
-        phase_section("1", "Now", body="Do this.\n"),
-        "## Not in scope", "", "- Nope.", ""])
-    bullet = ('- R2, the manual page for `knob` — the doc phase\'s: '
-              'docs/plan.md, "Every knob gets its page."')
-    for digest in (run_loop.build_slice_digest(plan),
-                   run_loop.build_phase_digest(plan, "1", "", [], [])):
-        assert "## Without a criterion" in digest and bullet in digest
-        assert "- R1. Yes." in digest and "- Nope." in digest
-        assert "localized — because." not in digest
-
-
-DONE_RECORD_TWO_PART = (
-    "Plan text for P1.\n\n"
-    "**Done (P1).** Landed the seam in `x.py`,\n"
-    "gate green on the second round.\n\n"
-    "Later phases:\n"
-    "- the seam is `x.py`, call it from your handler\n"
-    "- the fixture is owed: P4 writes it\n\n"
-    "- **Round 2 (F1):** the story.\n\n"
-    "Gate: kc project test OK, 240 tests\n")
-
-
-def test_phase_digest_carries_the_done_record_summary():
-    """The writer's per-phase digest takes each earlier record's summary —
-    its opener paragraph plus the `Later phases:` list — not the phase's own
-    story (rounds, witnessed reds, the gate line). A record with no such
-    block, and a done phase with no opener at all, are carried whole; the
-    doc phase's whole-plan digest still gets every record entire."""
-    plan = "\n".join([
-        "# Slice 9 — The summary", "",
-        "## Phases", "",
-        phase_section("1", "Groundwork", done=True, body=DONE_RECORD_TWO_PART),
-        phase_section("2", "Bare", done=True,
-                      body="**Done (P2).** Bare.\n\nGate: OK\n"),
-        phase_section("3", "No opener", done=True, body="Only plan text.\n"),
-        phase_section("4", "Mine", body="Do this.\n")])
-    digest = run_loop.build_phase_digest(plan, "4", "", [], [])
-    assert "## Settled by earlier phases (their done-record summaries)" in digest
-    # P1: the opener paragraph and the whole `Later phases:` list
-    assert "**Done (P1).** Landed the seam in `x.py`,\n" \
-           "gate green on the second round." in digest
-    assert "Later phases:" in digest
-    assert "- the seam is `x.py`, call it from your handler" in digest
-    assert "- the fixture is owed: P4 writes it" in digest
-    # …and none of the phase's own story behind it
-    assert "the story." not in digest
-    assert "240 tests" not in digest
-    assert "Plan text for P1." not in digest
-    # P2: an opener with no block — the record whole
-    assert "**Done (P2).** Bare." in digest and "Gate: OK" in digest
-    # P3: no opener at all — its whole section
-    assert "Only plan text." in digest
-    # the doc phase reads the records entire
-    assert "the story." in run_loop.build_slice_digest(plan)
-
-    phases, _ = run_loop.parse_plan(plan)
-    by_id = {p.id: p for p in phases}
-    assert run_loop.done_record_summary(by_id["1"]) == [
-        "**Done (P1).** Landed the seam in `x.py`,",
-        "gate green on the second round.",
-        "",
-        "Later phases:",
-        "- the seam is `x.py`, call it from your handler",
-        "- the fixture is owed: P4 writes it",
-    ]
-    assert run_loop.done_record_summary(by_id["2"]) is None
-    assert run_loop.done_record_summary(by_id["3"]) is None
-    assert run_loop.records_without_summary(plan, "4") == ["2", "3"]
-    assert run_loop.records_without_summary(plan, "2") == []
-
-
-def test_done_record_summary_takes_the_marker_bold_or_plain():
-    """`Later phases:` is recognised bolded, as the writers emit it."""
-    plan = "\n".join([
-        "# Slice 9 — Bold", "", "## Phases", "",
-        phase_section("1", "Groundwork", done=True,
-                      body="**Done (P1).** Landed.\n\n"
-                           "**Later phases:**\n- use the seam.\n\n"
-                           "Gate: OK\n"),
-        phase_section("2", "Mine", body="Do this.\n")])
-    phases, _ = run_loop.parse_plan(plan)
-    assert run_loop.done_record_summary(phases[0]) == [
-        "**Done (P1).** Landed.", "", "**Later phases:**", "- use the seam."]
-    assert run_loop.records_without_summary(plan, "2") == []
-
-
 def test_phase_digest_logs_a_record_it_could_not_summarise():
     """The driver says in log.txt which earlier record rode the digest whole
     — a run whose writers wrote records off-shape leaves a trail."""
@@ -737,92 +482,6 @@ def test_the_slice_review_reads_the_sweep_as_fact():
 # Ansible slice 036 (Target: root) committed its work into thirteen
 # /work/scratch clones, listed in a ledger beside the plan; its reviewer was
 # handed root's empty range and a GREEN about a suite the phase never touched.
-
-SHA_A = "96ab9a82da98465b6f89cee67412a30e0349f7b9"
-SHA_B = "4e533de1d8e74481acc40f8b0f9a0f5c71cbcbf2"
-SHA_B2 = "2583334f61ee250bc55324a44ff0a671f0ee3afc"
-SHA_C = "b353012c2b5f597d8f711cacf7d4c3d27f9b3de9"
-
-
-def ledger(*rows):
-    """A ledger in slice 036's shape: prose, then a table row per file —
-    (repo, clone, sha)."""
-    lines = ["# Migration ledger", "",
-             "The push list for the repos the run does not track "
-             "([consumer files](attachments/consumer-files.md)).", "",
-             "| Repo | Job | Clone | Branch | File | Commit |",
-             "| --- | --- | --- | --- | --- | --- |"]
-    lines += [f"| {repo} | Jobs/{repo} | `{clone}` | `main` | `Jenkinsfile` "
-              f"| `{sha}` |" for repo, clone, sha in rows]
-    return "\n".join(lines) + "\n"
-
-
-def test_review_set_pairs_reads_clone_and_sha_off_any_line():
-    text = ledger(("A", "/work/scratch/A", SHA_A),
-                  ("B", "/work/scratch/B", SHA_B),
-                  # a second file in B's one commit: the same pair
-                  ("B", "/work/scratch/B", SHA_B)) + "\n".join([
-        "| D | Jobs/D | `/work/scratch/D` | `main` | `Jenkinsfile` | — |",
-        "Prose naming /work/scratch/E and no commit at all.",
-        "A commit alone: 1234abc, with no clone.",
-        "- /work/scratch/F (deadbeef, then f00d123),",
-        "|`/work/scratch/G`|`main`|`abc1234`|",
-    ])
-    assert run_loop.review_set_pairs(text) == [
-        ("/work/scratch/A", SHA_A), ("/work/scratch/B", SHA_B),
-        # the last sha on the line; a hex word with no digit is no sha
-        ("/work/scratch/F", "f00d123"),
-        # a table written without spaces
-        ("/work/scratch/G", "abc1234")]
-    assert run_loop.review_set_pairs("") == []
-
-
-def bump_row(clone, sha, parent):
-    """A ledger row in slice 055's shape: the bump's sha, then its parent."""
-    return (f"| B | Jobs/B | `{clone}` | `main` | `Jenkinsfile` | `{sha}` "
-            f"| `{parent}` |\n")
-
-
-def test_a_line_naming_two_commits_is_no_pair():
-    """Slice 055's rows named each bump and then its parent, and the last
-    sha handed the reviewer the parent (AIWF-62). A short and a full form
-    of one commit are one commit."""
-    text = (ledger(("A", "/work/scratch/A", SHA_A))
-            + bump_row("/work/scratch/B", SHA_B, SHA_B2)
-            + f"- /work/scratch/C: {SHA_C[:7]} ({SHA_C})\n"
-            + f"- /work/scratch/D: {SHA_A}, then {SHA_A[:9]}\n")
-    assert run_loop.review_set_pairs(text) == [
-        ("/work/scratch/A", SHA_A), ("/work/scratch/C", SHA_C),
-        ("/work/scratch/D", SHA_A)]
-
-
-def test_review_set_ambiguous_reads_the_lines_naming_two_commits():
-    text = (ledger(("A", "/work/scratch/A", SHA_A))
-            + bump_row("/work/scratch/B", SHA_B, SHA_B2)
-            # the same row again: one line
-            + bump_row("/work/scratch/B", SHA_B, SHA_B2)
-            + f"- /work/scratch/C: {SHA_C[:7]} ({SHA_C})\n"
-            # a short form, a second commit, the full form: two commits,
-            # each where it first appears, the longer form kept
-            + f"- /work/scratch/E: {SHA_C[:8]}, 1234abc, {SHA_C}\n")
-    assert run_loop.review_set_ambiguous(text) == [
-        ("/work/scratch/B", (SHA_B, SHA_B2)),
-        ("/work/scratch/E", (SHA_C, "1234abc"))]
-    assert run_loop.review_set_ambiguous("") == []
-
-
-def test_the_review_line_is_parsed_plain_or_bold():
-    phases, errors = parse_plan(
-        "### P1 — Plain\n\nTarget: app\n\nReview: migration-ledger.md\n"
-        "Review: second.md\n\n"
-        "### P2 — Bold\n\n**Target:** `root`\n**Review:** "
-        "`notes/ledger.md`\n\n"
-        "### P3 — None\n\nTarget: app\n\nReviewers read the ledger.\n")
-    assert not errors
-    assert [p.review for p in phases] == [
-        "migration-ledger.md", "notes/ledger.md", None]
-    assert phases[1].target == "root"
-
 
 def review_set_slice(tmp, review="Review: ledger.md\n"):
     return make_slice(tmp, phases=[("1", "Migrate", PROJECT, False, review)])
@@ -1546,8 +1205,8 @@ def test_a_red_component_after_an_empty_root_is_a_red_gate():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo, r, code = root_gate_run(
             tmp, [V["exec_done"]]
-            + [FIXER_ISSUES, V["exec_done"]] * run_loop.GATE_FIX_CAP,
-            [3, 1] * (2 * run_loop.GATE_FIX_CAP + 1))
+            + [FIXER_ISSUES, V["exec_done"]] * driver_config.GATE_FIX_CAP,
+            [3, 1] * (2 * driver_config.GATE_FIX_CAP + 1))
         assert code == 3
         bail = json.loads((slice_dir / "bailout.json").read_text())
         assert bail["reason"] == "gate_red"
@@ -1605,7 +1264,7 @@ def test_a_root_with_no_tests_measures_the_red_components_alone():
 def test_each_component_of_a_root_with_no_tests_has_its_own_timeout():
     """One that runs past GATE_TIMEOUT is named, not the whole repo."""
     def hangs():
-        raise subprocess.TimeoutExpired("kc", run_loop.GATE_TIMEOUT)
+        raise subprocess.TimeoutExpired("kc", driver_config.GATE_TIMEOUT)
 
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, r, code = listing_run(
@@ -1616,7 +1275,7 @@ def test_each_component_of_a_root_with_no_tests_has_its_own_timeout():
         bail = json.loads((slice_dir / "bailout.json").read_text())
         assert bail["reason"] == "timeout"
         assert ("gate `kc project test --project backend` exceeded "
-                f"{run_loop.GATE_TIMEOUT}s") in bail["details"]
+                f"{driver_config.GATE_TIMEOUT}s") in bail["details"]
 
 
 def test_a_root_gate_with_tests_of_its_own_never_runs_the_whole_repo():
@@ -1649,15 +1308,15 @@ def test_every_component_gate_hint_says_what_exit_3_means():
         assert component == (
             f": `kc project test --project {PROJECT}` and `kc project lint "
             f"--project {PROJECT}`, and both for every other component the "
-            f"phase's diff touches. {run_loop.NOTHING_RAN_HINT}")
+            f"phase's diff touches. {gate_commands.NOTHING_RAN_HINT}")
         assert root == (
             ": `kc project test --project root`, and every other component's "
             "own, `--project <c>`, when that runs nothing (exit 3); `kc "
             "project lint --project root`, and bare `kc project lint`, every "
             "component once, when that runs nothing; and both, `--project "
             "<c>`, for every other component the phase's diff touches, but "
-            f"nothing twice. {run_loop.NOTHING_RAN_HINT}")
-        assert "Exit 3 is kc's \"nothing ran\"" in run_loop.NOTHING_RAN_HINT
+            f"nothing twice. {gate_commands.NOTHING_RAN_HINT}")
+        assert "Exit 3 is kc's \"nothing ran\"" in gate_commands.NOTHING_RAN_HINT
 
 
 # -- a component Target gates every component its diff touches (AIWF-91) -----
@@ -1673,10 +1332,6 @@ def split_components(cwd):
     cwd = Path(cwd)
     return {"root": cwd, "frontend": cwd / "frontend",
             "backend": cwd / "backend", "worker": cwd / "backend" / "worker"}
-
-
-def lint_argv(name):
-    return ["kc", "project", "lint", "--project", name]
 
 
 def gate_entry(name, outcome, lint=None):
@@ -1871,61 +1526,9 @@ def test_a_file_outside_every_component_is_roots():
 # and no root: `git-sync/architecture.yaml` was git-sync's alone, so
 # arch-validate never gated it.
 
-def kubecoder_components(cwd):
-    cwd = Path(cwd)
-    return {"root": cwd, "worker": cwd / "worker",
-            "vscode-extension": cwd / "vscode-extension",
-            "vscode-desktop": cwd / "vscode-desktop", "manual": cwd}
-
-
-def dockerimages_components(cwd):
-    cwd = Path(cwd)
-    return {"backup-server": cwd / "backup-server" / "src",
-            "architecture": cwd, "git-sync": cwd / "git-sync",
-            "webhook-relay": cwd / "webhook-relay" / "src"}
-
-
-ARCH_YAML = "git-sync/architecture.yaml"
 ARCH_SPEC = ":(top,glob)*/architecture.yaml"
 ARCH_RC = rc() + ('\n[[component_paths]]\ncomponent = "architecture"\n'
                   'paths = ["*/architecture.yaml"]\n')
-
-
-def test_a_file_no_deeper_component_holds_is_roots_and_every_root_cwd_components():
-    with tempfile.TemporaryDirectory() as tmp:
-        repo = Path(tmp)
-        components = kubecoder_components(repo)
-        assert run_loop.touched_components(
-            components, repo, "controller/tests/test_podcomposer.py\n",
-            "worker") == (["root", "manual"], False)
-        # a deeper component's file is that component's alone
-        assert run_loop.touched_components(
-            components, repo, "worker/main.go\n", "root") == (["worker"], False)
-        assert run_loop.touched_components(
-            components, repo, "bot/x.py\n", "manual") == (["root"], False)
-
-
-def test_a_component_that_names_its_paths_owns_exactly_the_files_they_match():
-    with tempfile.TemporaryDirectory() as tmp:
-        repo = Path(tmp)
-        components = dockerimages_components(repo)
-        owned = {"architecture": {ARCH_YAML}}
-        # beside the deeper component that holds the file, in manifest order
-        assert run_loop.touched_components(
-            components, repo, ARCH_YAML, "git-sync",
-            owned=owned) == (["architecture"], False)
-        assert run_loop.touched_components(
-            components, repo, ARCH_YAML, "backup-server",
-            owned=owned) == (["architecture", "git-sync"], False)
-        # naming its paths, it leaves the catch-all: with no root listed, a
-        # root-level file goes to no component
-        assert run_loop.touched_components(
-            components, repo, "README.md\n", "git-sync",
-            owned={"architecture": set()}) == ([], True)
-        # naming none, it shares the catch-all
-        assert run_loop.touched_components(
-            components, repo, "README.md\n", "git-sync") \
-            == (["architecture"], False)
 
 
 def test_the_gate_runs_a_component_for_the_files_its_component_paths_match():
@@ -2444,7 +2047,7 @@ def test_the_executor_prompts_name_no_gate_wrapper():
         hint = (": `kc project test --project "
                 f"{PROJECT}` and `kc project lint --project {PROJECT}`, and "
                 "both for every other component the phase's diff touches. "
-                f"{run_loop.NOTHING_RAN_HINT}.")
+                f"{gate_commands.NOTHING_RAN_HINT}.")
         assert ("Run the tests your phase's change touches; the driver gates "
                 f"the phase after you hand back{hint}") in writers[0]
         assert ("- Write the handover into your verdict: each behaviour you "
@@ -2712,7 +2315,7 @@ def spec_gate_run(tmp, script, gate_rcs=(), manifest=False):
 
 
 def spec_entry(work, outcome, base="base123"):
-    return {"project": run_loop.SPEC_CHECK_NAME,
+    return {"project": gate_commands.SPEC_CHECK_NAME,
             "cmd": spec_check_cmd(work, base), "outcome": outcome}
 
 
@@ -2721,7 +2324,7 @@ def test_a_spec_repo_phase_is_gated_by_the_spec_check_against_its_base():
         slice_dir, work, r, code = spec_gate_run(
             tmp, [V["exec_done"], V["review_signoff"], *TAIL])
         assert code == 0 and not r.script
-        check = run_loop.spec_check_argv("base123", work)
+        check = gate_commands.spec_check_argv("base123", work)
         assert check == ["python3", str(plugin_install.TOOLS_DIR / "spec_check.py"),
                          "--base", "base123", str(work)]
         assert [(argv, cwd) for argv, cwd, _ in r.phase_gate_runs] \
@@ -2742,7 +2345,7 @@ def test_a_spec_repo_with_a_manifest_runs_its_own_gate_after_the_check():
         slice_dir, work, r, code = spec_gate_run(
             tmp, [V["exec_done"], V["review_signoff"], *TAIL], manifest=True)
         assert code == 0 and not r.script
-        check = run_loop.spec_check_argv("base123", work)
+        check = gate_commands.spec_check_argv("base123", work)
         assert [(argv, cwd) for argv, cwd, _ in r.phase_gate_runs] \
             == [(check, work), (BARE_ARGV, work)]
         cmd = " ".join(check)
@@ -2855,7 +2458,7 @@ def test_the_drivers_spec_gate_runs_the_real_check_on_the_phases_tree():
         r = RealCheckLoop(slice_dir, [], repo_root=repo)
         r.state = {"phases": {}, "history": []}
         specs = loop_git.spec_root_for(slice_dir)
-        target = run_loop.ResolvedTarget(
+        target = gate_commands.ResolvedTarget(
             "../specs", "sibling", specs, None, specs,
             manifest_gate=True).in_worktree(work)
         ps = r._phase_state("1")
@@ -2931,24 +2534,6 @@ def test_a_dry_run_names_the_spec_check_as_a_spec_repo_phases_gate():
 # driver takes every change a spec-repo phase makes under `slices/` back out
 # at its merge: a criterion no run could earn, caught only by the plan review.
 
-def test_slice_tree_paths_are_paths_under_the_spec_repos_slice_tree():
-    plan = (
-        "### P1 — Drop the clause from slices/074_x/slice.md\n\n"
-        "Target: ../specs\n\n"
-        "- `slices/DAG.md` gains the row; so does slices/DAG.md.\n"
-        "- `../specs/slices/backlog/075_y/plan.md` and "
-        "/work/specs/slices/archive/x.md move.\n"
-        "- Read: `slices/completed/040_z/slice.md:318-319`, "
-        "`otherspecs/slices/a.md`, `frontend/src/store/slices/auth.ts`.\n"
-        "- Leave the `slices/` tree alone: nothing under `slices/**`.\n\n"
-        "## Not in scope\n\n- `slices/after.md`\n")
-    (phase,), errors = run_loop.parse_plan(plan)
-    assert not errors
-    assert run_loop.slice_tree_paths(phase, "specs") == [
-        "slices/074_x/slice.md", "slices/DAG.md",
-        "slices/backlog/075_y/plan.md", "slices/archive/x.md"]
-
-
 def test_a_dry_run_lists_a_spec_repo_phase_that_names_the_slice_tree():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
@@ -2989,7 +2574,7 @@ MIGRATION_ARGV = ["sh", "-c", "heads-are-one"]
 
 
 def migration_entry(outcome):
-    return {"project": run_loop.MIGRATION_CHECK_NAME, "cmd": "heads-are-one",
+    return {"project": gate_commands.MIGRATION_CHECK_NAME, "cmd": "heads-are-one",
             "outcome": outcome}
 
 
@@ -3161,11 +2746,7 @@ def test_the_gate_log_inlines_kcs_full_output_after_kcs_own_lines():
         assert row["summary"] == f"full output: {full}"
 
 
-# kc's full output past the cap, in bytes the tests can write by hand: a
-# 16-byte head, a 32-byte tail (AIWF-131).
-SMALL_CAP = {"FULL_OUTPUT_HEAD": 16, "FULL_OUTPUT_TAIL": 32}
 FULL_HEAD = "collected 99 it\n"                     # 16 bytes
-FULL_TAIL = "tail-line-abcde\n== 12 passed ==\n"   # 32 bytes
 
 
 def test_a_full_output_over_the_cap_keeps_its_head_and_its_tail():
@@ -3181,7 +2762,7 @@ def test_a_full_output_over_the_cap_keeps_its_head_and_its_tail():
                                          *TAIL],
                              repo_root=repo, gate_rcs=[0],
                              full_outputs=[full])
-        with patched(run_loop, **SMALL_CAP):
+        with patched(gate_output, **SMALL_CAP):
             assert run_to_exit(r) == 0
         state = load_state(slice_dir)
         log = Path(state["phases"]["1"]["gate_green_log"]).read_text()
@@ -3207,32 +2788,13 @@ def test_a_full_output_of_exactly_the_cap_is_inlined_whole():
                                          *TAIL],
                              repo_root=repo, gate_rcs=[0],
                              full_outputs=[full])
-        with patched(run_loop, **SMALL_CAP):
+        with patched(gate_output, **SMALL_CAP):
             assert run_to_exit(r) == 0
         state = load_state(slice_dir)
         log = Path(state["phases"]["1"]["gate_green_log"]).read_text()
         assert (f"\n=== kc's full output ({full}) ===\n"
                 + FULL_HEAD + FULL_TAIL + "\n=== `") in log
         assert "cut here" not in log
-
-
-def test_the_cut_line_has_its_own_line_and_the_cap_is_counted_in_bytes():
-    """A head that ends mid-line still puts the cut line on a line of its
-    own; a cut through a multi-byte character costs that character, not the
-    inline; the real cap reads as 256 KiB and 1 MiB."""
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "full.log"
-        # 15 bytes, then a 2-byte é the head's 16th byte splits
-        path.write_bytes(b"abcdefghijklmno" + "é".encode()
-                         + b"m" * 40 + FULL_TAIL.encode())
-        with patched(run_loop, **SMALL_CAP):
-            text = run_loop._full_output_text(path)
-        assert text == ("abcdefghijklmno\ufffd\n"
-                        "=== … 41 bytes of kc's full output cut here: the "
-                        "first 16 bytes and the last 32 bytes are kept ===\n"
-                        + FULL_TAIL)
-        assert run_loop._byte_size(run_loop.FULL_OUTPUT_HEAD) == "256 KiB"
-        assert run_loop._byte_size(run_loop.FULL_OUTPUT_TAIL) == "1 MiB"
 
 
 def test_a_full_output_file_that_is_gone_is_said_and_not_inlined():
@@ -3336,7 +2898,7 @@ def test_red_gate_spawns_fresh_executor_fix_round():
 def test_gate_fix_cap_bails_red():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
-        cap = run_loop.GATE_FIX_CAP
+        cap = driver_config.GATE_FIX_CAP
         script = [V["exec_done"]] + [FIXER_ISSUES, V["exec_done"]] * cap
         r = ScriptedLoop(slice_dir, script, gates=[False] * (cap + 1),
                          repo_root=repo)
@@ -3368,12 +2930,6 @@ def test_gate_fix_cap_bails_red():
 # driver — the red commands again on the tree, and once on the merge base —
 # and goes to the Sonnet test-fixer with that measurement and the writer's
 # handover; only what the fixer hands back as issues reaches an Opus round.
-
-HANDOVER = {"changed": [{"behaviour": "the list sorts by name",
-                         "plan_line": "P1: sort the list by name"}],
-            "breaks": [{"test": "test_list_order",
-                        "behaviour": "the list sorts by name"}]}
-
 
 def fixer_prompt(loop):
     return next(p for role, p in loop.prompts if role == "test-fixer")
@@ -3804,7 +3360,7 @@ def test_a_red_older_than_the_phase_skips_the_fixer_and_asks_for_a_card():
         assert entry["headline"] == (
             f"{repo.name}/{PROJECT}'s tests went red on P1's gate and on the "
             "merge base alike, and green on its re-gate")
-        assert entry["labels"] == {**run_loop.FLAKE_LABELS,
+        assert entry["labels"] == {**red_measurement.FLAKE_LABELS,
                                    "repo": repo.name}
         assert entry["proposal"].startswith("card: make the tests of ")
         shown = entries_in_full(slice_dir)
@@ -3873,52 +3429,6 @@ def test_the_fixer_reads_the_phase_section_and_the_writers_handover():
                 == {"1": None}
             assert ("[P1] code-writer round 1 gave no handover the test-fixer "
                     f"can read — {why}") in (slice_dir / "log.txt").read_text()
-
-
-def test_handover_text_renders_each_writer_round():
-    assert run_loop.handover_text(None) == run_loop.NO_HANDOVER
-    assert run_loop.handover_text({"1": None}) == run_loop.NO_HANDOVER
-    assert run_loop.handover_text({"1": None, "2": {"changed": [],
-                                                    "breaks": []}}) == (
-        "Code-writer round 1: (the code-writer gave no handover)\n"
-        "Code-writer round 2:\n"
-        "- no behaviour changed on purpose, and no existing test expected "
-        "to break")
-    assert run_loop.handover_problem(HANDOVER) is None
-    assert run_loop.handover_problem({"breaks": []}) is None
-    assert run_loop.handover_problem({}) \
-        == "it has neither `changed` nor `breaks`"
-    assert run_loop.handover_problem({"changed": [{"behaviour": "x"}]}) \
-        == "a `changed` item lacks `behaviour` or `plan_line`"
-
-
-def test_the_measurement_says_whose_each_red_is():
-    say = run_loop.measurement_sentence
-    sha = "abc123def4567890"
-    cmd = "kc project test --project frontend"
-    assert say(cmd, "red", "green", sha) == (
-        f"`{cmd}` went red in 2 of 2 runs on the tree (the gate and its "
-        "re-gate) and green on the merge base abc123def456: the phase's red. "
-        "A test the phase added has no run on the base to compare, and is "
-        "the phase's by that alone.")
-    assert say(cmd, "green", "green", sha).endswith(
-        "red in 1 of 2 runs on the tree (the gate and its re-gate) and green "
-        "on the merge base abc123def456: the phase's red until a measurement "
-        "of the failing tests alone shows otherwise.")
-    assert say(cmd, "red", "red", sha).endswith(
-        "and red on the merge base abc123def456 too: older than the phase by "
-        "this measurement.")
-    assert say(cmd, "red", "not_run", sha).endswith(
-        "could not be run on the merge base abc123def456: the phase's red, "
-        "with no base run to weigh it.")
-    assert say("heads-are-one", "red", None, sha).endswith(
-        "and has no run on the merge base: what it checks is the phase's "
-        "diff, so its red is the phase's.")
-    text = run_loop.measurement_text(
-        [cmd], {cmd: "red"}, {cmd: "green"}, sha,
-        {"gate": "/g.log", "regate": "/r.log", "base": None})
-    assert text.endswith("Their output: the gate's in /g.log, the re-gate's "
-                         "in /r.log.")
 
 
 def test_the_re_gate_runs_the_red_commands_alone():
@@ -4047,7 +3557,7 @@ def test_the_merge_base_worktree_is_removed_when_its_command_times_out():
 
         def hangs(argv, cwd, log_file, env=None):
             stood.append((Path(cwd) / ".git").is_file())
-            raise subprocess.TimeoutExpired(argv, run_loop.GATE_TIMEOUT)
+            raise subprocess.TimeoutExpired(argv, driver_config.GATE_TIMEOUT)
 
         r._base_exec = hangs
         assert run_to_exit(r) == 0 and not r.script
@@ -4291,8 +3801,8 @@ class ListingLoop(KcExitLoop):
 
     @staticmethod
     def _outside():
-        return [os.environ.get(name) for name in (run_loop.FAILED_TESTS_ENV,
-                                                  run_loop.RERUN_TESTS_ENV)]
+        return [os.environ.get(name) for name in (failed_tests.FAILED_TESTS_ENV,
+                                                  failed_tests.RERUN_TESTS_ENV)]
 
     def _runs(self, where, argv, cwd, log_file, env):
         self.envs.append((list(argv), env))
@@ -4301,11 +3811,11 @@ class ListingLoop(KcExitLoop):
             assert not env, f"{argv} was given {env}"
             return None
         if self._sweeping:
-            assert list(env or ()) == [run_loop.FAILED_TESTS_ENV], env
+            assert list(env or ()) == [failed_tests.FAILED_TESTS_ENV], env
             return None
         env = env or {}
-        given = env.get(run_loop.RERUN_TESTS_ENV)
-        listed = env.get(run_loop.FAILED_TESTS_ENV)
+        given = env.get(failed_tests.RERUN_TESTS_ENV)
+        listed = env.get(failed_tests.FAILED_TESTS_ENV)
         where = {("tree", True): "tree", ("tree", False): "gate",
                  ("base", True): "base", ("base", False): "whole base",
                  }[where, bool(given)]
@@ -4334,9 +3844,6 @@ class ListingLoop(KcExitLoop):
         rc_ = self._runs("base", argv, cwd, log_file, env)
         return (super()._base_exec(argv, cwd, log_file, env) if rc_ is None
                 else rc_)
-
-
-APP_TEST = f"kc project test --project {PROJECT}"
 
 
 def listing_run(tmp, script, touched=(), target=PROJECT, components=None,
@@ -4582,7 +4089,7 @@ def test_a_mixed_list_places_each_test_and_the_command_by_the_first():
 def full_run_text(slice_dir, base="green"):
     """The text a measurement by full runs has, red on the tree again."""
     outputs = slice_dir / "phases" / "P1"
-    return run_loop.measurement_text(
+    return red_measurement.measurement_text(
         [APP_TEST], {APP_TEST: "red"}, {APP_TEST: base}, "base123",
         {"gate": outputs / "gate_r1.log"}).split(" Their output:")[0]
 
@@ -4592,12 +4099,12 @@ def test_a_red_the_failing_tests_cannot_measure_takes_the_full_runs():
     measured nothing, on the tree or on the merge base: the suite whole
     again on the tree and once on the base, as ever, the reason on record
     and in the log."""
-    one, cap = [T_SORT], run_loop.RERUN_TESTS_CAP
+    one, cap = [T_SORT], failed_tests.RERUN_TESTS_CAP
     many = [f"t{n}" for n in range(cap + 1)]
     red, whole = (1, one), ["gate", "whole base"]
 
     def times_out():
-        raise subprocess.TimeoutExpired("kc", run_loop.GATE_TIMEOUT)
+        raise subprocess.TimeoutExpired("kc", driver_config.GATE_TIMEOUT)
 
     left = "left no DEV_FAILED_TESTS list"
     on_tree = "its failing tests alone on the tree "
@@ -4846,118 +4353,6 @@ def test_a_project_that_reads_neither_variable_is_measured_as_before():
 # not got: it exited before its first test, and slices 003 and 004 each had an
 # entry in the close-out report calling a fresh defect older than the phase.
 
-GOLDEN_EXIT = ("Exit: /wt/RecipeImportServerSpecs/golden holds no kept card.",
-               "! _pytest.outcomes.Exit: /wt/golden holds no kept card. !")
-COVERAGE_BAR = ("FAIL Required test coverage of 80% not reached. Total "
-                "coverage: 79.12%", "==== 88 passed in 83.74s ====")
-NOT_COLLECTED = ("ERROR tests/test_list.py",
-                 "!!!! Interrupted: 1 error during collection !!!!",
-                 "==== 1 error in 0.07s ====")
-
-
-def tree_run_of(*runs, cmd=APP_TEST):
-    """`tree_run` over the tree's runs of `cmd`, each (the list it left, what
-    it printed)."""
-    component = (run_loop.gate_cmd_key(cmd.split()))[0]
-    with tempfile.TemporaryDirectory() as tmp:
-        logs, counts = [], []
-        for n, (names, printed) in enumerate(runs):
-            logs.append(Path(tmp) / f"gate_r{n}.log")
-            logs[-1].write_text(printed)
-            if names is not None:
-                run_loop.failed_tests_path(logs[-1], component).write_text(
-                    "".join(f"{name}\n" for name in names))
-            counts.append(run_loop._test_counts(logs[-1], 0, None, component)
-                          or [])
-        return run_loop.tree_run(cmd, logs, counts,
-                                 run_loop.tests_named(logs[0]))
-
-
-def test_a_red_on_the_base_is_the_trees_only_where_the_tests_say_so():
-    """The base's whole run against the tree's, by the two lists, the two
-    summaries, and whether it ran a test at all. Where neither side names a red
-    test, nothing tells the two apart: `unread`, which is neither."""
-    app, bare = PROJECT, "kc project test"
-    red = kc_said(app, "FAILED", *pytest_red(T_SORT))
-    green = kc_said(app, "  OK  ", "==== 88 passed in 80.1s ====")
-    exits = kc_said(app, "FAILED", *GOLDEN_EXIT)
-    silent = kc_said(app, "FAILED", "BUILD FAILED in 3s")
-    bar = kc_said(app, "FAILED", *COVERAGE_BAR)
-    counts = kc_said(app, "FAILED", "==== 1 failed, 87 passed in 80.1s ====")
-
-    def on_base(tree, names, printed, cmd=APP_TEST):
-        component = run_loop.gate_cmd_key(cmd.split())[0]
-        with tempfile.TemporaryDirectory() as tmp:
-            log = Path(tmp) / "base.log"
-            log.write_text(printed)
-            return run_loop.red_on_base(
-                tree_run_of(*tree, cmd=cmd), names,
-                run_loop.tests_named(log),
-                [c["component"] for c in run_loop._test_counts(
-                    log, 0, None, component) or () if c["tests"]])
-
-    none_ran = kc_said(app, "FAILED", "==== no tests ran in 0.01s ====")
-    two = [(None, kc_said("api", "  OK  ", "==== 9 passed in 1.0s ====")
-            + red), (None, green)]
-    for tree, names, printed, cmd, said in (
-            # a project that lists nothing: by what its runner prints
-            ([(None, red), (None, green)], None, exits, APP_TEST,
-             "no_test_ran"),
-            ([(None, red)], None, none_ran, APP_TEST, "no_test_ran"),
-            ([(None, exits), (None, green)], None, exits, APP_TEST,
-             "no_test_ran"),
-            ([(None, red)], None, kc_said(app, "FAILED", *NOT_COLLECTED),
-             APP_TEST, "other_red"),
-            ([(None, red)], None, kc_said(app, "FAILED", *pytest_red(T_OLD)),
-             APP_TEST, "other_red"),
-            ([(None, red)], None, kc_said(
-                app, "FAILED", *pytest_red(T_OLD, T_SORT)), APP_TEST, "red"),
-            ([(None, exits), (None, green)], None, red, APP_TEST,
-             "other_red"),
-            # one run names its reds, and the other ran its tests and names
-            # none: red on its coverage bar
-            ([(None, red)], None, bar, APP_TEST, "other_red"),
-            ([(None, bar), (None, bar)], None, red, APP_TEST, "other_red"),
-            # no run names one: nothing it prints is read, or its counts alone
-            ([(None, silent), (None, silent)], None, silent, APP_TEST,
-             "unread"),
-            ([(None, counts), (None, counts)], None, counts.replace(
-                "1 failed", "2 failed"), APP_TEST, "unread"),
-            ([(None, bar), (None, bar)], None, bar, APP_TEST, "unread"),
-            # a project that lists its reds
-            ([([T_SORT], "")], [T_SORT, T_OLD], "", APP_TEST, "red"),
-            ([([T_SORT, T_OLD], "")], [T_OLD], "", APP_TEST, "other_red"),
-            ([([T_SORT], "")], [], "", APP_TEST, "other_red"),
-            ([([], "")], [T_OLD], "", APP_TEST, "other_red"),
-            ([([], "")], [], "", APP_TEST, "unread"),
-            ([([T_SORT], "")], None, silent, APP_TEST, "no_test_ran"),
-            ([(None, ""), ([], "")], None, "", APP_TEST, "no_test_ran"),
-            ([([T_SORT], red)], [], none_ran, APP_TEST, "no_test_ran"),
-            # a base from before the project listed any: by what it prints
-            ([([T_SORT], red)], None, red, APP_TEST, "red"),
-            ([([T_SORT], red)], None, kc_said(
-                app, "FAILED", *pytest_red(T_OLD)), APP_TEST, "other_red"),
-            ([([T_SORT], red)], None, bar, APP_TEST, "other_red"),
-            # its summary names one, and here the list alone does: no two names
-            # to compare
-            ([([T_SORT], counts)], None, red, APP_TEST, "unread"),
-            # the bare command: the component that went red has to have run
-            (two, None, kc_said("api", "FAILED", *pytest_red(T_OLD)) + exits,
-             bare, "no_test_ran"),
-            (two, None, kc_said("api", "  OK  ", "==== 9 passed in 1.0s ====")
-             + red, bare, "red")):
-        assert on_base(tree, names, printed, cmd) == said, (names, printed)
-    # a reading that fails is none, and never fails the run
-    def raises(_text):
-        raise ValueError("no summary")
-
-    with tempfile.TemporaryDirectory() as tmp, \
-            patched(run_loop.labeller_tools, parse_test_summaries=raises):
-        log = Path(tmp) / "gate.log"
-        log.write_text(red)
-        assert run_loop.tests_named(log) == set()
-
-
 class Printing:
     """A ListingLoop whose test commands print too: `prints` holds the text of
     each command's runs in order, keyed as `suites` is."""
@@ -5012,7 +4407,7 @@ def test_a_base_run_of_no_test_or_of_other_tests_calls_no_red_older():
              "on other tests, not on every one that went red here: the "
              "phase's red.")):
         # a list over the cap is measured by full runs too, by the two lists
-        many = [f"t{n}" for n in range(run_loop.RERUN_TESTS_CAP + 1)]
+        many = [f"t{n}" for n in range(failed_tests.RERUN_TESTS_CAP + 1)]
         older, silent = outcome in ("red", "unread"), outcome == "unread"
         with tempfile.TemporaryDirectory() as tmp:
             slice_dir, r, code = listing_run(
@@ -5078,7 +4473,7 @@ def test_the_failing_tests_alone_on_the_tree_keep_what_they_left():
     """What the red run of the list wrote in test-results/ is copied beside
     its log and named to the fixer after the gate's copies."""
     with tempfile.TemporaryDirectory() as tmp:
-        spec = (Path(tmp) / "repo" / "frontend" / run_loop.TEST_RESULTS_DIR
+        spec = (Path(tmp) / "repo" / "frontend" / gate_output.TEST_RESULTS_DIR
                 / "a-spec" / "error-context.md")
 
         def writes(text):
@@ -5123,13 +4518,13 @@ def test_the_variables_reach_one_command_and_never_the_drivers_environment():
     # what the next command has of them: the driver's own, where this suite
     # is itself a gate's run
     own, given = (os.environ.get(name, "") for name in (
-        run_loop.FAILED_TESTS_ENV, run_loop.RERUN_TESTS_ENV))
+        failed_tests.FAILED_TESTS_ENV, failed_tests.RERUN_TESTS_ENV))
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         r = RunLoop(slice_dir, resume=False)
         log_path = Path(tmp) / "gate_r1.log"
-        env = run_loop.failed_tests_env(component_argv(PROJECT), log_path,
-                                        Path("/lists/one.txt"))
+        env = failed_tests.failed_tests_env(component_argv(PROJECT), log_path,
+                                            Path("/lists/one.txt"))
         before, home = dict(os.environ), os.environ.get("HOME", "")
         with open(log_path, "w") as log_file:
             assert r._gate_exec(show, repo, log_file, env) == 0
@@ -5143,24 +4538,7 @@ def test_the_variables_reach_one_command_and_never_the_drivers_environment():
             f"[{listed}|/lists/one.txt|{home}]\n")
     for argv in (lint_argv(PROJECT), BARE_LINT_ARGV,
                  ["kc", "project", "build"], MIGRATION_ARGV):
-        assert run_loop.failed_tests_env(argv, log_path) is None
-
-
-def test_a_listed_test_is_an_opaque_line():
-    """Trailing whitespace and blank lines go, a name twice is one test, and
-    nothing else of a line is read: leading spaces, separators and what looks
-    like a line end to Python's splitlines are the name's."""
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "list.txt"
-        assert run_loop.read_failed_tests(path) is None
-        path.write_text("")
-        assert run_loop.read_failed_tests(path) == []
-        path.write_bytes("  a › b, c\t\r\n\n   \nx\x0cy\u2028z \n  a › b, c\n"
-                         "last".encode())
-        assert run_loop.read_failed_tests(path) == [
-            "  a › b, c", "x\x0cy\u2028z", "last"]
-        path.write_bytes(b"caf\xe9\n")
-        assert len(run_loop.read_failed_tests(path)) == 1
+        assert failed_tests.failed_tests_env(argv, log_path) is None
 
 
 # -- a phase gate that runs a selection of the tests (AIWF-318) ---------------
@@ -5172,7 +4550,7 @@ def test_a_listed_test_is_an_opaque_line():
 # the full suites run once, at the sweep.
 
 SELECTING_RC = rc() + "\n[phase_gate]\nselection = true\n"
-SELECTION_ENVS = (run_loop.CHANGED_FILES_ENV, run_loop.NAMED_TESTS_ENV)
+SELECTION_ENVS = (failed_tests.CHANGED_FILES_ENV, failed_tests.NAMED_TESTS_ENV)
 
 
 class SelectingLoop(ListingLoop):
@@ -5202,10 +4580,10 @@ class SelectingLoop(ListingLoop):
         given = dict(env or {})
         files = [given.pop(name, None) for name in SELECTION_ENVS]
         assert (files[0] is None) == (files[1] is None)
-        assert files[0] is None or run_loop.RERUN_TESTS_ENV not in given
+        assert files[0] is None or failed_tests.RERUN_TESTS_ENV not in given
         component = argv[4] if len(argv) > 3 else None
         if self._sweeping:
-            alone = given.get(run_loop.RERUN_TESTS_ENV)
+            alone = given.get(failed_tests.RERUN_TESTS_ENV)
             where = ("sweep base" if where == "base" else
                      "sweep alone" if alone else
                      "sweep again" if log_file.name.endswith("_rerun.log")
@@ -5216,7 +4594,7 @@ class SelectingLoop(ListingLoop):
             if alone:
                 self.swept_lists.append((
                     component, where, Path(alone).read_text().split("\n")[:-1]))
-            listed = given.get(run_loop.FAILED_TESTS_ENV)
+            listed = given.get(failed_tests.FAILED_TESTS_ENV)
             assert not listed or not Path(listed).exists()
             steps = self.suites.get((component, where)) or []
             step = steps.pop(0) if steps else (0, [])
@@ -5266,7 +4644,7 @@ def test_the_gate_hint_of_a_repo_that_selects_asks_for_the_tests():
             r = ScriptedLoop(slice_dir, [], repo_root=repo)
             r.project_dirs = root_components(repo)
             hint = r._gate_hint(r._resolve_target(PROJECT), "base123")
-            assert hint.endswith(f". {run_loop.SELECTION_HINT}") is selects
+            assert hint.endswith(f". {gate_commands.SELECTION_HINT}") is selects
             assert ("`tests`" in hint) is selects
 
 
@@ -5299,8 +4677,8 @@ def test_a_gate_that_selects_nothing_is_as_it_was():
                     ("worker", "sweep alone"), ("worker", "sweep again"),
                     ("worker", "sweep")]
                 assert not any(selected for *_, selected in r.selections)
-                listing = {run_loop.FAILED_TESTS_ENV}
-                alone = {*listing, run_loop.RERUN_TESTS_ENV}
+                listing = {failed_tests.FAILED_TESTS_ENV}
+                alone = {*listing, failed_tests.RERUN_TESTS_ENV}
                 assert all(set(env or ()) <= alone for _, env in r.kc_envs)
                 assert not any(env for argv, env in r.kc_envs
                                if argv[2] != "test")
@@ -5387,7 +4765,7 @@ def test_a_phase_whose_writers_named_no_test_gives_an_empty_list():
             assert (f"{unread} — its verdict's `tests`: {why}\n" in log) \
                 is (why is not None), tests
             assert (unread in log) is (why is not None)
-    assert run_loop.named_tests_problem([T_SORT, "b\n"]) is None
+    assert failed_tests.named_tests_problem([T_SORT, "b\n"]) is None
 
 
 def test_a_run_begun_before_the_selection_resumes_with_no_named_tests():
@@ -5499,40 +4877,6 @@ def test_an_older_red_gates_its_selection_again():
             (PROJECT, "base", None), (PROJECT, "gate", given),
             (PROJECT, "sweep", None)]
         assert measurement(slice_dir)["older"] is True
-
-
-def test_a_run_of_the_failing_tests_alone_is_never_given_a_selection():
-    """Whoever asks: the list wins, and only a `kc project test` gets
-    either."""
-    over = {"changed": "/o/c.txt", "named": "/o/n.txt"}
-    with tempfile.TemporaryDirectory() as tmp:
-        log_path = Path(tmp) / "x.log"
-        argv = component_argv(PROJECT)
-        given = str(Path(tmp) / f"x_{PROJECT}_failed-tests.txt")
-        assert run_loop.failed_tests_env(argv, log_path, selection=over) == {
-            "DEV_FAILED_TESTS": given, "DEV_CHANGED_FILES": "/o/c.txt",
-            "DEV_NAMED_TESTS": "/o/n.txt"}
-        assert run_loop.failed_tests_env(
-            argv, log_path, Path("/lists/one.txt"), over) == {
-            "DEV_FAILED_TESTS": given, "DEV_RERUN_TESTS": "/lists/one.txt"}
-        assert run_loop.failed_tests_env(lint_argv(PROJECT), log_path,
-                                         selection=over) is None
-
-
-def test_the_measurement_names_the_selection_over_a_red_test_alone():
-    """A red lint has no selection to read of."""
-    over = {"changed": "/o/c.txt", "named": "/o/n.txt"}
-
-    def text(cmd):
-        return run_loop.measurement_text([cmd], {cmd: "red"}, {cmd: "green"},
-                                         "base123", {}, None, over)
-
-    assert text(APP_TEST).endswith(
-        " The gate runs a selection of the project's tests: what its test "
-        "command runs with DEV_CHANGED_FILES=/o/c.txt and "
-        "DEV_NAMED_TESTS=/o/n.txt. \"Whole\", above, is that selection, not "
-        "every test.")
-    assert "selection" not in text(f"kc project lint --project {PROJECT}")
 
 
 def test_the_merges_re_gate_selects_as_the_phases_gate_did():
@@ -5913,7 +5257,7 @@ def test_the_sweeps_fixer_is_told_what_is_not_on_record():
             in flat(prompt)
         assert "whole suites: none of them ran this one." in flat(prompt)
         # a suite broken wholesale is not listed whole
-        many = [f"t{i}" for i in range(run_loop.RERUN_TESTS_CAP + 3)]
+        many = [f"t{i}" for i in range(failed_tests.RERUN_TESTS_CAP + 3)]
         prompt = r._sweep_fixer_prompt(row, "main", None, many, 1,
                                        Path(tmp) / "v.json")
         assert "phase gates" not in prompt
@@ -6259,7 +5603,7 @@ def test_a_resume_mid_fixer_finishes_the_round_before_anything_sweeps():
             swept_by_then.append(r.state["sweep_runs"]), real(*a))[1]
         assert run_spawning(r) == 0 and not r.script
         assert swept_by_then == [1]
-        assert ("test-fixer", "sess-2", run_loop.TIMEOUTS["test-fixer"]) \
+        assert ("test-fixer", "sess-2", driver_config.TIMEOUTS["test-fixer"]) \
             in r.session_resumes
         state = load_state(slice_dir)
         [rec] = sweep_fixer_records(state)
@@ -6560,7 +5904,7 @@ def test_review_issues_round1_appends_a_fix_phase_and_reviews_it():
         assert f"### P2 — Resolve slice review 1's findings in {PROJECT}" \
             in plan
         assert plan.index("### P1") < plan.index("### P2")
-        section = run_loop.phase_section_text(plan, "2")
+        section = plan_phases.phase_section_text(plan, "2")
         assert f"Target: {PROJECT}" in section
         assert ("The driver appended this phase for slice review 1 "
                 "(`review/code_review_r1.md`): resolve its findings tagged "
@@ -6640,247 +5984,10 @@ def test_findings_across_two_targets_get_a_fix_phase_each():
         assert {pid: (f["target"], f["ids"], f["broadcast"])
                 for pid, f in fixes.items()} == {
             "3": ("app", ["F1"], ["F2"]), "4": ("web", [], ["F2"])}
-        web = flat(run_loop.phase_section_text(
+        web = flat(plan_phases.phase_section_text(
             (slice_dir / "plan.md").read_text(), "4"))
         assert "resolve its findings F2 in `web`" in web
         assert "F2 named no Target the driver could route" in web
-
-
-# The review's funding rule is the driver's own (`review_call`): round 1's
-# blocking findings fund fix phases; from round 2 on only a finding tagged
-# blocking on an anchor does, whatever its severity, for itself alone; at the last round,
-# and on any `critical`, the run asks the operator.
-
-BLOCKER = {"id": "F1", "severity": "Blocker", "impact": "blocking",
-           "category": "functional", "anchor": "repro-trace",
-           "summary": "the empty input corrupts the row"}
-MAJOR = {"id": "F2", "severity": "Major", "impact": "blocking",
-         "category": "functional", "anchor": "contradiction",
-         "summary": "the limit contradicts R3"}
-# A Major the reviewer tagged advisory: below the bar at every round.
-ADVISORY = dict(MAJOR, impact="advisory")
-MINOR = {"id": "F3", "severity": "Minor", "impact": "advisory",
-         "category": "comment-prose", "anchor": "none",
-         "summary": "stale comment"}
-
-
-def test_review_call_decides_from_the_round_and_the_findings():
-    call = run_loop.review_call
-    cap = run_loop.REVIEW_ROUND_CAP
-    assert cap == 3
-    # a signoff passes at any round, with nothing to record
-    for n in (1, 2, cap, cap + 2):
-        assert call(n, {"outcome": "signoff", "findings": [MINOR]}) \
-            == run_loop.ReviewCall("pass")
-    # round 1's issues fund fix phases for every finding tagged blocking,
-    # readable or not
-    for verdict in ({"outcome": "issues"},
-                    {"outcome": "issues", "findings": [MAJOR, MINOR]},
-                    {"outcome": "issues", "findings": [{"summary": "x"}]}):
-        assert call(1, verdict) == run_loop.ReviewCall("fix")
-    # a critical asks at any round, naming the findings tagged blocking, or
-    # every finding where none is
-    for n in (1, 2, cap, cap + 1):
-        got = call(n, {"outcome": "critical",
-                       "findings": [MAJOR, MINOR, BLOCKER]})
-        assert (got.course, got.asked, got.funded, got.unfunded) == (
-            "ask", (MAJOR, BLOCKER), (), ())
-        assert got.why.startswith(f"Review round {n} reported `critical`")
-    assert call(1, {"outcome": "critical", "findings": [MINOR]}).asked \
-        == (MINOR,)
-    assert call(2, {"outcome": "critical"}).asked == ()
-    # from round 2 on, findings the driver cannot read ask the operator
-    unreadable = [None, [], "F1", [MAJOR, dict(MINOR, anchor="taste")],
-                  [dict(BLOCKER, severity="High")], [dict(BLOCKER, id="")],
-                  [dict(BLOCKER, impact=None)], [BLOCKER, "F2"]]
-    for findings in unreadable:
-        got = call(2, {"outcome": "issues", "findings": findings})
-        assert got.course == "ask", findings
-        assert "cannot read" in got.why and got.funded == ()
-    # none clears the bar: the review passes, every finding recorded
-    sub_bar = [ADVISORY, MINOR, dict(BLOCKER, anchor="none"),
-               dict(BLOCKER, impact="advisory")]
-    for n in (2, cap, cap + 1):
-        got = call(n, {"outcome": "issues", "findings": sub_bar})
-        assert (got.course, got.unfunded) == ("pass", tuple(sub_bar))
-        assert got.why == (
-            "From review round 2 on only a finding tagged blocking on an "
-            "anchor other than `none` funds a fix phase, and none of "
-            f"round {n}'s findings is one.")
-    # round 2: those that clear it fund fix phases for themselves alone,
-    # whatever their severity
-    second = dict(MAJOR, id="F4", severity="major", impact="BLOCKING",
-                  anchor="failing-test")
-    got = call(2, {"outcome": "issues",
-                   "findings": [ADVISORY, BLOCKER, MINOR, second]})
-    assert (got.course, got.funded, got.unfunded) == (
-        "fix", ("F1", "F4"), (ADVISORY, MINOR))
-    assert got.why == (
-        "Review round 2 funded fix phases for F1 and F4 alone: from round 2 "
-        "on only a finding tagged blocking on an anchor other than `none` "
-        "funds one, and these findings are not.")
-    for n in (2, cap - 1):
-        assert call(n, {"outcome": "issues", "findings": [MAJOR]}).funded \
-            == ("F2",)
-    # from the last round on they ask the operator
-    for n in (cap, cap + 2):
-        got = call(n, {"outcome": "issues", "findings": [ADVISORY, BLOCKER]})
-        assert (got.course, got.asked, got.unfunded, got.funded) == (
-            "ask", (BLOCKER,), (ADVISORY,), ())
-        assert got.why == (
-            "Review round 2 is the last the loop funds a fix phase from on "
-            f"its own, and round {n}'s F1 clears the bar: a finding tagged "
-            "blocking on an anchor other than `none`.")
-
-
-def test_review_question_ask_offers_the_three_courses():
-    call = run_loop.review_call(3, {"outcome": "issues",
-                                    "findings": [BLOCKER, ADVISORY]})
-    ask = run_loop.review_question_ask(4, 3, call, "review/code_review_r4.md")
-    assert ask["kind"] == "decision" and "recommend" not in ask
-    assert ask["headline"] == "How the slice goes on after review 4"
-    assert ask["body"] == (
-        call.why + "\n\nThe findings:\n\n"
-        "- F1 (Blocker, repro-trace): the empty input corrupts the row\n\n"
-        "The review is `review/code_review_r4.md`, attached to this "
-        "document. Each course goes on from this review as it stands: none "
-        "reviews it again.")
-    assert ask["options"] == [
-        {"label": "Fix once more",
-         "line": "One further fix round for these findings, then review "
-                 "round 4: a finding that still clears the bar there asks "
-                 "you again."},
-        {"label": "Go on",
-         "line": "The slice goes on with the findings as they stand, "
-                 "recorded in the close-out report."},
-        {"label": "Stop the slice", "line": "The run stays stopped here."}]
-    assert asks_checks.entry_problems(dict(ask, id="1")) == []
-    # a critical before the last round goes on by the loop's own rule
-    early = run_loop.review_question_ask(
-        1, 1, run_loop.review_call(1, {"outcome": "critical"}),
-        "review/code_review_r1.md", attached=False)
-    assert early["options"][0]["line"] == (
-        "One further fix round for these findings, then review round 2, "
-        "which goes on by the loop's own rule.")
-    assert "\n\nThe findings:" not in early["body"]
-    assert ("The review is `review/code_review_r1.md`, which the run did "
-            "not find to attach.") in early["body"]
-
-
-def test_every_review_and_fix_phase_is_told_the_cap_and_what_happens_at_it():
-    cap = run_loop.REVIEW_ROUND_CAP
-    line = run_loop.reviewer_round_line
-    counts = (" Here a Major or a Blocker on the anchor `failing-test` or "
-              "`coverage-gap` counts as tagged blocking, whatever its tag, "
-              "unless its category is `comment-prose`.")
-    for n in range(1, cap + 1):
-        assert line(n) == (
-            f"This is review round {n} of 3 over this work. Round 1's "
-            "findings tagged blocking fund fix phases; from round 2 on only a "
-            "finding tagged blocking on an anchor other than `none` "
-            "funds one, and the slice goes on with the rest recorded in the "
-            "close-out report. At round 3 such a finding goes to the operator "
-            "instead of to a fix phase, and a `critical` goes to the operator "
-            "at any round." + counts)
-    assert line(cap + 1) == (
-        "This is review round 4 over this work, past the loop's 3: the "
-        "operator funded the fix round before it. Here too a finding "
-        "tagged blocking on an anchor other than `none` goes to the "
-        "operator, as a `critical` does; without one the slice goes on, the "
-        "rest recorded in the close-out report." + counts)
-    for n in range(1, cap):
-        assert run_loop.writer_round_line(n) == (
-            "Review round 2 is the last the loop funds a fix phase from on "
-            "its own: a finding tagged blocking on an anchor other "
-            "than `none` that a later one finds goes to the operator.")
-    assert run_loop.writer_round_line(cap) == (
-        "The operator funded this fix round after review round 3, past round "
-        "2, the last the loop funds one from on its own: a finding tagged "
-        "blocking on an anchor other than `none` that the next review still "
-        "finds goes to them again.")
-    assert run_loop.writer_round_line(cap + 1).startswith(
-        "The operator funded this fix round after review round 4, past round "
-        "2, the last the loop funds one from on its own: ")
-    assert run_loop.writer_resolves(()) == "every finding tagged blocking"
-    assert run_loop.writer_resolves(("F1", "F4")) == (
-        "the findings this phase is funded for, F1 and F4, and no other: a "
-        "finding in another Target has a fix phase of its own, and one no "
-        "phase is funded for goes on with the slice as it stands, recorded "
-        "by the driver in the close-out report")
-    assert run_loop.delta_verify(1, ()) == (
-        "every review-1 finding tagged blocking is", "")
-    assert run_loop.delta_verify(2, ("F1",)) == (
-        "each review-2 finding the fix phases were funded for (F1) is",
-        " Review 2's other findings are not yours to verify either: they go "
-        "on with the slice, and the driver records them in the close-out "
-        "report.")
-
-
-# AIWF-315: a Major the reviewer tagged advisory although it anchored it on a
-# test it saw fail, or on a criterion the diff leaves uncovered, counts as
-# tagged blocking (`raised_finding`).
-RAISED = {"id": "F1", "severity": "Major", "impact": "advisory",
-          "category": "functional", "anchor": "failing-test",
-          "summary": "the reopened chat lacks its list"}
-RAISED_SAID = (
-    " The driver counts F1 as tagged blocking, though the review tags it "
-    "advisory: a Major or a Blocker on the anchor `failing-test` or "
-    "`coverage-gap` counts as tagged blocking, whatever its tag, unless its "
-    "category is `comment-prose`.")
-
-
-def test_a_major_on_a_failing_test_or_a_criterion_counts_as_blocking():
-    raised = run_loop.raised_finding
-    for finding in (RAISED, dict(RAISED, severity="blocker"),
-                    dict(RAISED, anchor="Coverage-Gap"),
-                    dict(RAISED, category=None)):
-        assert raised(finding) and run_loop.counts_blocking(finding)
-        assert run_loop.clears_review_bar(finding)
-    # by its fields alone: a Minor, an anchor that names neither, comment
-    # wording and a finding the driver cannot read stay as tagged
-    for finding in (dict(RAISED, severity="Minor"),
-                    dict(RAISED, anchor="contradiction"),
-                    dict(RAISED, anchor="repro-trace"),
-                    dict(RAISED, anchor="analyzer"),
-                    dict(RAISED, anchor="none"),
-                    dict(RAISED, category="comment-prose"),
-                    dict(RAISED, id=""), dict(RAISED, impact="low"), "F1"):
-        assert not raised(finding)
-        assert not run_loop.counts_blocking(finding)
-    # one tagged blocking is the reviewer's own, not raised
-    assert not raised(dict(RAISED, impact="blocking"))
-    assert run_loop.counts_blocking(dict(RAISED, impact="blocking"))
-    assert run_loop.raised_line(()) == ""
-    assert run_loop.raised_line(("F1",)) == RAISED_SAID
-    assert "counts F1 and F4 as" in run_loop.raised_line(("F1", "F4"))
-    assert "tags them advisory" in run_loop.raised_line(("F1", "F4"))
-
-
-def test_review_call_rules_on_a_raised_finding_as_one_tagged_blocking():
-    call = run_loop.review_call
-    cap = run_loop.REVIEW_ROUND_CAP
-    # a signoff over one is no pass; round 1 funds it with the rest
-    for outcome in ("signoff", "issues"):
-        assert call(1, {"outcome": outcome, "findings": [RAISED, MINOR]}) \
-            == run_loop.ReviewCall("fix", raised=("F1",))
-    # round 2 funds it alone, a finding the driver cannot read beside it in
-    # a signoff or not
-    for findings in ([RAISED, MINOR], [RAISED, {"summary": "x"}]):
-        got = call(2, {"outcome": "signoff", "findings": findings})
-        assert (got.course, got.funded, got.unfunded, got.raised) == (
-            "fix", ("F1",), (findings[1],), ("F1",))
-        assert got.why.endswith("these findings are not." + RAISED_SAID)
-    # the last round asks the operator, saying who counted it
-    got = call(cap, {"outcome": "signoff", "findings": [RAISED]})
-    assert (got.course, got.asked) == ("ask", (RAISED,))
-    assert got.why.endswith("on an anchor other than `none`." + RAISED_SAID)
-    # a critical names it beside those tagged blocking
-    assert call(1, {"outcome": "critical", "findings": [
-        RAISED, MINOR, dict(MAJOR, id="F4")]}).asked \
-        == (RAISED, dict(MAJOR, id="F4"))
-    # advisory findings the driver does not raise leave a signoff a pass
-    assert call(1, {"outcome": "signoff", "findings": [ADVISORY, MINOR]}) \
-        == run_loop.ReviewCall("pass")
 
 
 def test_a_signoff_over_a_raised_finding_funds_its_fix_phase():
@@ -6902,7 +6009,7 @@ def test_a_signoff_over_a_raised_finding_funds_its_fix_phase():
         assert first["outcome"] == "signoff"
         assert first["findings"] == [RAISED, MINOR]
         assert first["raised"] == ["F1"] and "raised" not in second
-        section = flat(run_loop.phase_section_text(
+        section = flat(plan_phases.phase_section_text(
             (slice_dir / "plan.md").read_text(), "2"))
         assert "resolve its findings F1 in `app`" in section
         assert "slice review verifies them." + RAISED_SAID in section
@@ -7041,7 +6148,7 @@ def test_the_last_round_asks_the_operator_and_fix_once_more_reviews_on():
         def write_review(loop):
             (reviews / "code_review_r3.md").write_text("# Review r3\n")
 
-        cap = run_loop.REVIEW_ROUND_CAP
+        cap = review_funding.REVIEW_ROUND_CAP
         script = [V["exec_done"], V["review_issues"], V["exec_done"],
                   reviewed(BLOCKER), V["exec_done"],
                   (*reviewed(ADVISORY, BLOCKER), write_review)]
@@ -7062,22 +6169,22 @@ def test_the_last_round_asks_the_operator_and_fix_once_more_reviews_on():
         assert bail["details"].startswith("Review round 2 is the last")
         assert bail["details"].endswith(
             "\n- F1: the empty input corrupts the row")
-        store = run_loop.asks.load(
-            run_loop.asks.store_of(bail["document"]))
+        store = asks.load(
+            asks.store_of(bail["document"]))
         [ask] = store["entries"]
         assert ask["headline"] == "How the slice goes on after review 3"
         assert [o["label"] for o in ask["options"]] == [
             "Fix once more", "Go on", "Stop the slice"]
         # every review and every fix phase was told the round and the cap
         for n, prompt in enumerate(reviews_of(r), 1):
-            assert run_loop.reviewer_round_line(n) in flat(prompt), n
+            assert review_funding.reviewer_round_line(n) in flat(prompt), n
         fixes = [flat(p) for role, p in r.prompts if role == "code-writer"][1:]
         assert len(fixes) == cap - 1
         for n, prompt in enumerate(fixes, 1):
             assert prompt.startswith(
                 f"Execute phase P{n + 1} of slice 074_test_slice: the driver "
                 f"appended it for the findings of slice review {n} that land "
-                f"in app. " + run_loop.writer_round_line(n)), n
+                f"in app. " + review_funding.writer_round_line(n)), n
 
         # The operator answered "fix once more": the ruling's words are in
         # the plan, and no `proceed` line. The resume appends the fix phase
@@ -7094,7 +6201,7 @@ def test_the_last_round_asks_the_operator_and_fix_once_more_reviews_on():
             "for the findings of slice review 3 that land in app. The "
             "operator funded this fix round after review round 3")
         assert "the findings this phase is funded for, F1, and no other" in fix
-        assert run_loop.reviewer_round_line(4) in flat(r2.prompts[1][1])
+        assert review_funding.reviewer_round_line(4) in flat(r2.prompts[1][1])
         review = (reviews / "code_review_r3.md").read_text()
         assert "## Operator ruling (post-review-3 question)" in review
         assert "The operator funded one further fix round." in review
@@ -7269,8 +6376,8 @@ def test_work_landed_after_a_cycle_closed_gets_a_cycle_of_its_own():
             "Review what slice 074_test_slice's phases shipped: P2 in `app`. "
             "The slice's other phases (P1) were reviewed already; they are "
             "context, not review scope.")
-        assert run_loop.reviewer_round_line(1) in second
-        assert run_loop.reviewer_round_line(2) in flat(reviews_of(r)[2])
+        assert review_funding.reviewer_round_line(1) in second
+        assert review_funding.reviewer_round_line(2) in flat(reviews_of(r)[2])
 
 
 def test_the_slice_review_waits_for_a_full_run_that_holds_no_red():
@@ -7298,19 +6405,6 @@ def unresolved_event(slice_dir):
     return next(e for e in json.loads(
         (slice_dir / "close-out.json").read_text())["entries"]
         if e["headline"].startswith("The slice goes on with slice review"))
-
-
-# The reviewer's machine-readable findings (id/severity/impact/category/
-# anchor) and the fix phase's refuted-verdict path.
-
-REVIEW_FINDINGS = [
-    {"id": "F1", "severity": "Major", "impact": "blocking",
-     "category": "functional", "anchor": "repro-trace",
-     "summary": "wrong branch on empty input"},
-    {"id": "F2", "severity": "Minor", "impact": "advisory",
-     "category": "comment-prose", "anchor": "none",
-     "summary": "stale comment"},
-]
 
 
 def write_review_file(text="findings\n"):
@@ -7583,7 +6677,7 @@ def test_a_red_no_test_shows_alone_has_the_whole_suites_re_run():
     def times_out(listed=None):
         if listed:
             Path(listed).write_text(f"{T_RACE}\n")
-        raise subprocess.TimeoutExpired("kc", run_loop.GATE_TIMEOUT)
+        raise subprocess.TimeoutExpired("kc", driver_config.GATE_TIMEOUT)
 
     flaky, reproduced = ("flaky: passed on re-run",
                          "reproduced in the whole suite")
@@ -7689,7 +6783,7 @@ def test_a_red_of_the_whole_suite_alone_goes_to_the_test_fixer_first():
         assert "red again when the driver ran it once more on the same" \
             in prompt
         assert flat(f"`{T_RACE}` green alone.") in prompt
-        assert flat(run_loop.SWEEP_SUITE_ONLY.format(tests=f"`{T_RACE}`")) \
+        assert flat(sweep_prompts.SWEEP_SUITE_ONLY.format(tests=f"`{T_RACE}`")) \
             in prompt
 
 
@@ -7700,19 +6794,19 @@ def test_a_list_the_sweep_cannot_run_alone_takes_the_whole_re_run():
     whole suite again as ever, listing its reds, the reason logged but for a
     project that lists nothing. A project whose re-run lists none has the
     marks and the lines it always had."""
-    cap = run_loop.RERUN_TESTS_CAP
+    cap = failed_tests.RERUN_TESTS_CAP
     many = [f"t{n}" for n in range(cap + 1)]
     red = (1, [T_SORT])
 
     def times_out():
-        raise subprocess.TimeoutExpired("kc", run_loop.GATE_TIMEOUT)
+        raise subprocess.TimeoutExpired("kc", driver_config.GATE_TIMEOUT)
 
     class Prints(SelectingLoop):
         says = ""
 
         def _runs(self, where, argv, cwd, log_file, env):
             rc_ = super()._runs(where, argv, cwd, log_file, env)
-            if env and run_loop.RERUN_TESTS_ENV in env:
+            if env and failed_tests.RERUN_TESTS_ENV in env:
                 log_file.write(self.says)
             return rc_
 
@@ -7775,7 +6869,7 @@ def test_the_whole_re_runs_reds_are_held_against_the_first_runs():
     the measurement and the fixer's dispatch say which were red again and
     which are new, the first tests of a suite broken wholesale by name and the
     rest by their number, and no test is said to pass alone."""
-    cap = run_loop.RERUN_TESTS_CAP
+    cap = failed_tests.RERUN_TESTS_CAP
     many = [f"t{n:02}" for n in range(cap + 3)]
     named = ", ".join(f"`{name}`" for name in many[:cap])
     timed_out = [(1, None)]    # the list run alone left none of its own
@@ -7811,7 +6905,7 @@ def test_the_whole_re_runs_reds_are_held_against_the_first_runs():
         with tempfile.TemporaryDirectory() as tmp:
             prompt, _ = told_of_a_sweep_row(tmp, {"rerun": row["rerun"]})
             assert flat(f"- The driver's measurement: {said} "
-                        + run_loop.SWEEP_NOT_PLACED.format(tests="them")) \
+                        + sweep_prompts.SWEEP_NOT_PLACED.format(tests="them")) \
                 in prompt
             assert "Passing alone" not in prompt
             assert "DEV_RERUN_TESTS" not in prompt
@@ -7822,7 +6916,7 @@ def test_a_sweeps_red_the_base_cannot_place_stands_as_the_tree_said():
     that timed out, left no list or went red on none of the tests: no
     placement, and the full run itself never runs the suite whole there."""
     def times_out():
-        raise subprocess.TimeoutExpired("kc", run_loop.GATE_TIMEOUT)
+        raise subprocess.TimeoutExpired("kc", driver_config.GATE_TIMEOUT)
 
     left = "left no DEV_FAILED_TESTS list"
     for landed, setup, base, why in (
@@ -7874,7 +6968,7 @@ def test_a_sweeps_red_nothing_placed_is_held_against_its_whole_suite_there():
     came to stands on the row, one that measured nothing too, beside what the
     tests alone did, and in the run's record."""
     def times_out():
-        raise subprocess.TimeoutExpired("kc", run_loop.GATE_TIMEOUT)
+        raise subprocess.TimeoutExpired("kc", driver_config.GATE_TIMEOUT)
 
     in_the_suite = suite_steps((1, [T_SORT]), alone=[(0, [])],
                                again=[(1, [T_SORT])])
@@ -8018,7 +7112,7 @@ def test_the_sweeps_failing_tests_alone_keep_what_they_left():
     on the commit before the slice keeps none."""
     with tempfile.TemporaryDirectory() as tmp:
         front = Path(tmp) / "repo" / "frontend"
-        spec = (front / run_loop.TEST_RESULTS_DIR / "a-spec"
+        spec = (front / gate_output.TEST_RESULTS_DIR / "a-spec"
                 / "error-context.md")
 
         def writes(text):
@@ -8040,7 +7134,7 @@ def test_the_sweeps_failing_tests_alone_keep_what_they_left():
     # none red alone: the copies are the whole re-run's, under its old name
     with tempfile.TemporaryDirectory() as tmp:
         front = Path(tmp) / "repo" / "frontend"
-        spec = (front / run_loop.TEST_RESULTS_DIR / "a-spec"
+        spec = (front / gate_output.TEST_RESULTS_DIR / "a-spec"
                 / "error-context.md")
         slice_dir, _, sweep, _ = swept(tmp, suite_steps(
             writes("the suite"), again=[writes("the suite again")],
@@ -8077,11 +7171,11 @@ def test_the_sweeps_fixer_is_told_what_the_driver_ran_alone():
              "1 test, which the driver ran again alone on the same tree and on "
              f"base123, the commit before the slice: `{T_SORT}` red on that "
              "commit: older than the slice by this measurement. "
-             + run_loop.SWEEP_MEASURED),
+             + sweep_prompts.SWEEP_MEASURED),
             (alone, {},
              f"2 tests, which the driver ran again alone on the same tree: "
              f"`{T_SORT}` red again; `{T_RACE}` green alone. "
-             + run_loop.SWEEP_NOT_PLACED.format(tests="them"))):
+             + sweep_prompts.SWEEP_NOT_PLACED.format(tests="them"))):
         with tempfile.TemporaryDirectory() as tmp:
             prompt, repo = told_of_a_sweep_row(tmp, {"rerun": {
                 "outcome": "red", "log": "/s/t_rerun_tree.log",
@@ -8112,17 +7206,17 @@ def test_the_sweeps_fixer_is_told_what_the_suite_did_after_its_tests_passed():
     to run either way, and what the re-run itself came to opens it."""
     tests = [{"test": name, "tree": "green", "placed": "suite_only"}
              for name in (T_SORT, T_OLD)]
-    none = run_loop.SWEEP_NOT_PLACED.format(tests="them")
+    none = sweep_prompts.SWEEP_NOT_PLACED.format(tests="them")
     for outcome, reds, said in (
             ("red", [T_SORT, T_OLD],
              f"RED, `{T_SORT}`, `{T_OLD}` red in both whole runs. "
-             + run_loop.SWEEP_SUITE_ONLY.format(
+             + sweep_prompts.SWEEP_SUITE_ONLY.format(
                  tests=f"`{T_SORT}`, `{T_OLD}`")),
             ("red", ["new one", T_OLD],
              f"RED, `{T_OLD}` red in both whole runs; `{T_SORT}` red in the "
              "first only; `new one` red in the re-run only. "
-             + run_loop.SWEEP_SUITE_ONLY.format(tests=f"`{T_OLD}`") + " "
-             + run_loop.SWEEP_NOT_PLACED.format(
+             + sweep_prompts.SWEEP_SUITE_ONLY.format(tests=f"`{T_OLD}`") + " "
+             + sweep_prompts.SWEEP_NOT_PLACED.format(
                  tests=f"`{T_SORT}`, `new one`")),
             ("red", ["new one"],
              f"RED, `{T_SORT}`, `{T_OLD}` red in the first only; `new one` "
@@ -8142,7 +7236,7 @@ def test_the_sweeps_fixer_is_told_what_the_suite_did_after_its_tests_passed():
             assert (" - the full test run: /s/t.log - the tests it listed "
                     "as red: /s/list.txt - those tests alone, none red "
                     "again: /s/t_rerun_tree.log - its re-run "
-                    f"({run_loop.rerun_mark(row)}): /s/t_rerun.log{again}"
+                    f"({red_measurement.rerun_mark(row)}): /s/t_rerun.log{again}"
                     f" - The driver's measurement: `{APP_TEST}` went red "
                     "in the full test run on 2 tests, which the driver ran again "
                     f"alone on the same tree: `{T_SORT}`, `{T_OLD}` green "
@@ -8153,7 +7247,7 @@ def test_the_sweeps_fixer_is_told_what_the_suite_did_after_its_tests_passed():
             opens = {"red": run_loop.SWEEP_AGAIN_WHOLE,
                      "green": run_loop.SWEEP_AGAIN_PASSED,
                      "timeout": run_loop.SWEEP_AGAIN_UNREAD.format(
-                         mark=run_loop.rerun_mark(row))}[outcome]
+                         mark=red_measurement.rerun_mark(row))}[outcome]
             assert f"went red, and {opens}. " in prompt
 
 
@@ -8163,8 +7257,8 @@ def test_a_whole_re_runs_row_reads_as_it_did_before_the_lists():
     the suite's."""
     row = {"rerun": {"outcome": "red", "log": "/s/t_rerun.log",
                      "duration_s": 3, "artifacts": ["/s/kept"]}}
-    assert run_loop.rerun_mark(row) == "reproduced"
-    assert run_loop.rerun_mark(row, short=True) == "reproduced"
+    assert red_measurement.rerun_mark(row) == "reproduced"
+    assert red_measurement.rerun_mark(row, short=True) == "reproduced"
     assert run_loop.red_run.placed_by_driver(row) is None
     evidence = ["- the full test run: /s/t.log",
                 "- its re-run (reproduced): /s/t_rerun.log",
@@ -8246,13 +7340,13 @@ def test_the_gates_fixer_is_told_how_to_run_a_list_where_the_driver_ran_one():
         assert code == 0 and measurement(slice_dir)["red"] == [lint]
         assert "DEV_RERUN_TESTS" not in fixer_prompt(r)
     # two suites: each command with the list that is its own
-    assert flat(run_loop.rerun_list_line({"a b": "/1", "c": "/2"}, "/w")) == (
+    assert flat(red_measurement.rerun_list_line({"a b": "/1", "c": "/2"}, "/w")) == (
         "- `DEV_RERUN_TESTS=<file> a b` and `DEV_RERUN_TESTS=<file> c`, run "
         "from /w, each run only the tests named in `<file>`, repeated on one "
         "process. The driver's own list is /1 for `a b`; /2 for `c`. A list "
         "of yours is written the same way: one name a line, as that file has "
         "them.")
-    assert run_loop.rerun_list_line({}, "/w") == ""
+    assert red_measurement.rerun_list_line({}, "/w") == ""
 
 
 # -- the close-out report -----------------------------------------------------
@@ -9492,7 +8586,7 @@ def test_a_sibling_repos_component_resolves_in_that_repo():
             ": `kc project test --project aac-tools` and `kc project lint "
             f"--project aac-tools` from {sib}, and both for every other "
             "component the phase's diff touches. "
-            f"{run_loop.NOTHING_RAN_HINT}")
+            f"{gate_commands.NOTHING_RAN_HINT}")
         # a checkout without a manifest has no components to ask for, and
         # the spec repo beside it has none either
         assert lists.asked == ["repo", "ArgoCDTools"]
@@ -9677,11 +8771,11 @@ def specs_worktree(loop, pid="1"):
 def spec_check_cmd(work, base="base123"):
     """The spec check a spec-repo phase's gate opens with (AIWF-68), as a
     command line: the plugin's own tool, against the review's base."""
-    return " ".join(run_loop.spec_check_argv(base, Path(work)))
+    return " ".join(gate_commands.spec_check_argv(base, Path(work)))
 
 
 def spec_check_hint(work, base="base123"):
-    return run_loop.SPEC_CHECK_HINT.format(argv=spec_check_cmd(work, base))
+    return gate_commands.SPEC_CHECK_HINT.format(argv=spec_check_cmd(work, base))
 
 
 def where_clause(work, root, base="main"):
@@ -10767,7 +9861,7 @@ def test_a_resume_is_refused_beside_a_live_driver_whose_lock_was_put_back():
                 again.on_start = started
                 again.run()
 
-            pid, code, text = run_loop.detach(body, again.log_path)
+            pid, code, text = detached_run.detach(body, again.log_path)
             assert (pid, code) == (None, 2)
             assert text.splitlines() == lines
             assert {name: (slice_dir / name).read_bytes()
@@ -11004,7 +10098,7 @@ def test_each_generation_bar_names_the_cap_and_what_follows_it():
     """The test agent is told which follow-up generation of the cap it
     appends in, and that work appended past the last stops the run for the
     operator."""
-    cap = run_loop.GENERATION_CAP
+    cap = driver_config.GENERATION_CAP
 
     def bar(generation):
         return flat(run_loop.RunLoop._generation_bar(
@@ -11359,7 +10453,7 @@ def test_a_red_the_fixer_places_elsewhere_and_cannot_settle_is_a_card_request():
             assert route == "card:author"
             assert entry["kind"] == "defect"
             assert entry["headline"] == f"repo/{PROJECT}'s tests {headline}"
-            assert entry["labels"] == {**run_loop.FLAKE_LABELS,
+            assert entry["labels"] == {**red_measurement.FLAKE_LABELS,
                                        "repo": repo.name}
             assert entry["proposal"].startswith("card: ")
             shown = flat(entries_in_full(slice_dir))
@@ -11471,7 +10565,7 @@ def test_a_flake_the_fixer_places_in_the_slice_is_a_red_phase_and_no_card():
                 "entries"], "no card for the slice's own red"
         # the phase is told that the re-run passed, and what the fixer
         # measured, which outweighs it
-        section = run_loop.phase_section_text(
+        section = plan_phases.phase_section_text(
             (slice_dir / "plan.md").read_text(), "2")
         assert "- its re-run (flaky: passed on re-run; " in section
         assert ("- The test-fixer's round (r1) answered `issues`: "
@@ -11571,7 +10665,7 @@ def test_a_sweep_in_which_nothing_ran_reads_as_unverified():
                                    *TAIL],
                        repo_root=repo,
                        sweep_rcs={(PROJECT, verb): 3
-                                  for verb in run_loop.SWEEP_VERBS})
+                                  for verb in gate_commands.SWEEP_VERBS})
         assert run_to_exit(r) == 0
         sweep = load_state(slice_dir)["gate_sweep"]
         assert sweep["outcome"] == "nothing_ran" and sweep["green"] is False
@@ -11643,7 +10737,7 @@ class SweepRunLoop(KcExitLoop):
         step = steps.pop(0) if steps else 0
         self.sweep_argvs.append(list(argv))
         if step is TIMED_OUT:
-            raise subprocess.TimeoutExpired(argv, run_loop.GATE_TIMEOUT)
+            raise subprocess.TimeoutExpired(argv, driver_config.GATE_TIMEOUT)
         rc_ = step() if callable(step) else step
         log_file.write(f"{' '.join(argv)}: exit {rc_}\n")
         return rc_
@@ -11784,8 +10878,8 @@ def test_each_test_row_keeps_the_test_results_md_its_own_run_wrote():
     component whose suite writes none is never handed another's."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
-        root_md = repo / run_loop.TEST_RESULTS_NAME
-        stale = repo / "worker" / run_loop.TEST_RESULTS_NAME
+        root_md = repo / gate_output.TEST_RESULTS_NAME
+        stale = repo / "worker" / gate_output.TEST_RESULTS_NAME
         stale.parent.mkdir()
         stale.write_text("worker: from some earlier run")
         os.utime(stale, (LONG_AGO, LONG_AGO))
@@ -11826,7 +10920,7 @@ def test_each_test_row_keeps_the_test_results_md_its_own_run_wrote():
 def test_the_component_directory_is_looked_in_before_the_repo_root():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
-        name = run_loop.TEST_RESULTS_NAME
+        name = gate_output.TEST_RESULTS_NAME
         components = {"docs": repo / "docs", "legacy": repo / "legacy"}
         r = SweepRunLoop(slice_dir, [], repo_root=repo, sweep_steps={
             ("docs", "test"): [suite_writes(0, {
@@ -11847,7 +10941,7 @@ def test_the_component_directory_is_looked_in_before_the_repo_root():
 def test_a_red_test_row_keeps_its_test_results_dir_within_the_cap():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
-        results = repo / "frontend" / run_loop.TEST_RESULTS_DIR
+        results = repo / "frontend" / gate_output.TEST_RESULTS_DIR
         old = results / "old-run" / "trace.zip"
         old.parent.mkdir(parents=True)
         old.write_bytes(b"t" * 20)
@@ -11860,7 +10954,7 @@ def test_a_red_test_row_keeps_its_test_results_dir_within_the_cap():
                                  spec / "video.webm": b"v" * 500}),
                 suite_writes(1, {spec / "error-context.md": "again"})],
         })
-        with patched(run_loop, TEST_RESULTS_DIR_CAP=100):
+        with patched(gate_output, TEST_RESULTS_DIR_CAP=100):
             sweep, _ = run_sweep(r, repo, {"frontend": repo / "frontend"})
         out_dir = slice_dir / "sweeps" / "r1"
         row = sweep_row(sweep, "frontend")
@@ -11893,7 +10987,7 @@ def test_a_failed_tests_files_are_copied_before_smaller_passing_ones():
     its largest included, and the passing tests' fill what is left."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
-        results = repo / "frontend" / run_loop.TEST_RESULTS_DIR
+        results = repo / "frontend" / gate_output.TEST_RESULTS_DIR
         failed = results / "late-spec-chromium"
         passed = [results / f"early-spec-{n}-chromium" for n in range(3)]
         r = SweepRunLoop(slice_dir, [], repo_root=repo, sweep_steps={
@@ -11905,7 +10999,7 @@ def test_a_failed_tests_files_are_copied_before_smaller_passing_ones():
                     **{spec / "backend.log": b"p" * 20 for spec in passed}}),
                 0],
         })
-        with patched(run_loop, TEST_RESULTS_DIR_CAP=100):
+        with patched(gate_output, TEST_RESULTS_DIR_CAP=100):
             sweep, _ = run_sweep(r, repo, {"frontend": repo / "frontend"})
         kept = slice_dir / "sweeps" / "r1" / "repo_frontend_test-results"
         assert sweep_row(sweep, "frontend")["artifacts"] == [str(kept)]
@@ -11933,8 +11027,8 @@ def test_a_kept_test_results_dir_ignores_itself_in_the_spec_repo():
         specs = Path(tmp) / "specs"
         shutil.rmtree(specs / ".git")
         sh(specs, "init", "-q", "-b", "main")
-        spec = repo / "frontend" / run_loop.TEST_RESULTS_DIR / "a-spec"
-        md = repo / run_loop.TEST_RESULTS_NAME
+        spec = repo / "frontend" / gate_output.TEST_RESULTS_DIR / "a-spec"
+        md = repo / gate_output.TEST_RESULTS_NAME
         r = SweepRunLoop(slice_dir, [], repo_root=repo, sweep_steps={
             ("frontend", "test"): [
                 suite_writes(1, {spec / "error-context.md": "failed",
@@ -11957,7 +11051,7 @@ def test_a_kept_test_results_dir_ignores_itself_in_the_spec_repo():
 def test_a_test_rerun_that_passes_keeps_no_test_results_dir():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
-        spec = repo / "frontend" / run_loop.TEST_RESULTS_DIR / "a-spec"
+        spec = repo / "frontend" / gate_output.TEST_RESULTS_DIR / "a-spec"
         r = SweepRunLoop(slice_dir, [], repo_root=repo, sweep_steps={
             ("frontend", "test"): [
                 suite_writes(1, {spec / "error-context.md": "failed"}),
@@ -11974,7 +11068,7 @@ def test_a_test_rerun_that_passes_keeps_no_test_results_dir():
 def test_a_red_test_row_without_a_test_results_dir_is_no_error():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
-        (repo / "frontend" / run_loop.TEST_RESULTS_DIR).mkdir(parents=True)
+        (repo / "frontend" / gate_output.TEST_RESULTS_DIR).mkdir(parents=True)
         r = SweepRunLoop(slice_dir, [], repo_root=repo, sweep_steps={
             ("frontend", "test"): [1, 1], ("backend", "test"): [1, 1]})
         sweep, _ = run_sweep(r, repo, {"frontend": repo / "frontend",
@@ -11988,11 +11082,11 @@ def test_a_red_test_row_without_a_test_results_dir_is_no_error():
 def test_a_green_test_row_does_not_rerun_or_keep_its_test_results_dir():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
-        spec = repo / "frontend" / run_loop.TEST_RESULTS_DIR / "a-spec"
+        spec = repo / "frontend" / gate_output.TEST_RESULTS_DIR / "a-spec"
         r = SweepRunLoop(slice_dir, [], repo_root=repo, sweep_steps={
             ("frontend", "test"): [
                 suite_writes(0, {spec / "trace.zip": b"t",
-                                 repo / run_loop.TEST_RESULTS_NAME: "ok"})]})
+                                 repo / gate_output.TEST_RESULTS_NAME: "ok"})]})
         sweep, _ = run_sweep(r, repo, {"frontend": repo / "frontend"})
         assert r.sweep_argvs.count(
             ["kc", "project", "test", "--project", "frontend"]) == 1
@@ -12056,7 +11150,7 @@ def test_a_red_gate_keeps_what_its_suite_left_in_test_results():
     run of the gate wrote. The re-gate's red keeps its own; the measurement
     names both, and so do the test-fixer's and the writer's prompts."""
     with tempfile.TemporaryDirectory() as tmp:
-        results = Path(tmp) / "repo" / "frontend" / run_loop.TEST_RESULTS_DIR
+        results = Path(tmp) / "repo" / "frontend" / gate_output.TEST_RESULTS_DIR
         failed = results / "login-spec-chromium"
         passed = results / "list-spec-chromium"
 
@@ -12071,7 +11165,7 @@ def test_a_red_gate_keeps_what_its_suite_left_in_test_results():
                                failed / "backend.log": b"b" * 50,
                                passed / "backend.log": b"q" * 20})
         again = suite_writes(1, {failed / "error-context.md": "again"})
-        with patched(run_loop, TEST_RESULTS_DIR_CAP=100):
+        with patched(gate_output, TEST_RESULTS_DIR_CAP=100):
             slice_dir, repo, r, code = kept_gate_run(
                 tmp, [V["exec_done"], FIXER_ISSUES, V["exec_done"],
                       V["review_signoff"], *TAIL],
@@ -12120,7 +11214,7 @@ def test_a_red_gate_keeps_what_its_suite_left_in_test_results():
 
 def test_a_green_gate_copies_nothing_from_test_results():
     with tempfile.TemporaryDirectory() as tmp:
-        spec = (Path(tmp) / "repo" / "frontend" / run_loop.TEST_RESULTS_DIR
+        spec = (Path(tmp) / "repo" / "frontend" / gate_output.TEST_RESULTS_DIR
                 / "a-spec")
         slice_dir, repo, r, code = kept_gate_run(
             tmp, [V["exec_done"], V["review_signoff"], *TAIL],
@@ -12141,8 +11235,8 @@ def test_a_red_whole_repo_gate_keeps_every_component_that_wrote_files():
     kc's order; one that wrote none keeps nothing."""
     with tempfile.TemporaryDirectory() as tmp:
         repo = Path(tmp) / "repo"
-        front = repo / "frontend" / run_loop.TEST_RESULTS_DIR / "a-spec"
-        back = repo / "backend" / run_loop.TEST_RESULTS_DIR / "b-spec"
+        front = repo / "frontend" / gate_output.TEST_RESULTS_DIR / "a-spec"
+        back = repo / "backend" / gate_output.TEST_RESULTS_DIR / "b-spec"
         red = suite_writes(1, {front / "error-context.md": "front failed",
                                back / "error-context.md": "back failed"})
         slice_dir, repo, r, code = kept_gate_run(
@@ -12175,8 +11269,8 @@ def test_a_red_touched_components_test_keeps_its_results_under_its_name():
     anything of the Target's green."""
     with tempfile.TemporaryDirectory() as tmp, tree_is(TREE):
         repo = Path(tmp) / "repo"
-        front = repo / "frontend" / run_loop.TEST_RESULTS_DIR / "a-spec"
-        back = repo / "backend" / run_loop.TEST_RESULTS_DIR / "b-spec"
+        front = repo / "frontend" / gate_output.TEST_RESULTS_DIR / "a-spec"
+        back = repo / "backend" / gate_output.TEST_RESULTS_DIR / "b-spec"
         green = suite_writes(0, {front / "trace.zip": b"passed"})
         red = suite_writes(1, {back / "error-context.md": "back failed",
                                front / "late.log": b"not backend's"})
@@ -12211,7 +11305,7 @@ def test_a_gate_whose_components_kc_cannot_list_copies_nothing():
         with tempfile.TemporaryDirectory() as tmp:
             slice_dir, repo = make_slice(tmp, phases=[("1", "First phase",
                                                        "root")])
-            spec = repo / "frontend" / run_loop.TEST_RESULTS_DIR / "a-spec"
+            spec = repo / "frontend" / gate_output.TEST_RESULTS_DIR / "a-spec"
             r = GateWritesLoop(slice_dir, [], repo_root=repo, gate_rcs=[
                 3, suite_writes(1, {spec / "error-context.md": "failed"})])
             r.state = {"phases": {}, "history": []}
@@ -12249,10 +11343,10 @@ def test_the_merge_base_run_copies_nothing_from_test_results():
     """What the base's run leaves in its worktree's test-results/ is neither
     copied nor left in the phase's tree: the worktree goes with it."""
     with tempfile.TemporaryDirectory() as tmp:
-        results = Path(tmp) / "repo" / "frontend" / run_loop.TEST_RESULTS_DIR
+        results = Path(tmp) / "repo" / "frontend" / gate_output.TEST_RESULTS_DIR
         base_results = (Path(tmp) / "scratch" / "worktrees" / "repo"
                         / "074-P1-merge-base" / "frontend"
-                        / run_loop.TEST_RESULTS_DIR)
+                        / gate_output.TEST_RESULTS_DIR)
         red = suite_writes(1, {results / "a-spec" / "error-context.md":
                                "the tree's"})
         wrote = []
@@ -12338,8 +11432,8 @@ def test_the_gate_fix_prompts_name_no_copies_where_there_are_none():
 def test_lint_and_build_rows_never_rerun_or_keep_files():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
-        spec = repo / run_loop.TEST_RESULTS_DIR / "a-spec"
-        md = repo / run_loop.TEST_RESULTS_NAME
+        spec = repo / gate_output.TEST_RESULTS_DIR / "a-spec"
+        md = repo / gate_output.TEST_RESULTS_NAME
         r = SweepRunLoop(slice_dir, [], repo_root=repo, sweep_steps={
             (PROJECT, "lint"): [suite_writes(1, {md: "lint", spec / "l": "l"})],
             (PROJECT, "build"): [suite_writes(1, {md: "b", spec / "b": "b"})]})
@@ -12397,7 +11491,7 @@ def test_sweep_rows_recorded_before_reruns_still_read():
         assert f"  - {PROJECT} build → RED — build.log\n" in block
         assert f"  - {PROJECT} test → RED — test.log\n" in block
         assert r._red_name(old["results"][1]) == f"repo/{PROJECT} test"
-        assert run_loop.rerun_mark(old["results"][1]) is None
+        assert red_measurement.rerun_mark(old["results"][1]) is None
         # one recorded with its re-run reads as it was kept
         new = {**old["results"][1], "log": "new.log",
                "rerun": {"outcome": "red", "log": "rerun.log",
@@ -12785,7 +11879,7 @@ def test_a_tail_gate_stopped_by_a_timeout_keeps_what_went_green():
 
         def late(argv, log_file):
             if argv[2] == "test":
-                raise subprocess.TimeoutExpired(argv, run_loop.GATE_TIMEOUT)
+                raise subprocess.TimeoutExpired(argv, driver_config.GATE_TIMEOUT)
             return 0
 
         r._doc_gate_exec = late
@@ -12964,10 +12058,10 @@ def test_a_gate_ruling_in_a_sibling_waives_its_tests_and_no_lint_or_build():
                         "backend/worker/job.py", "setup.cfg"):
                 edit(repo, rel, "changed = 1\n")
             sh(repo, "checkout", "-q", "main")
-            ruling = run_loop.parse_rulings(
+            ruling = plan_rulings.parse_rulings(
                 "## Driver rulings\n\n- gate "
                 f"{ruled} — none — CI has it\n")[0][0]
-            target = run_loop.ResolvedTarget(
+            target = gate_commands.ResolvedTarget(
                 ruled, "sibling" if ruled == "whole" else "project", repo,
                 None, repo)
             r._current_rulings = lambda ruling=ruling, target=target: [
@@ -13007,10 +12101,10 @@ def test_the_gate_of_another_repo_is_that_repos_own():
                     "backend lint", "backend build", "backend test"]
                 assert {root for _, root, _ in ran} == {repo}
                 given = ran[-1][2]
-                assert run_loop.FAILED_TESTS_ENV in given
-                assert (run_loop.CHANGED_FILES_ENV in given) is selects
+                assert failed_tests.FAILED_TESTS_ENV in given
+                assert (failed_tests.CHANGED_FILES_ENV in given) is selects
                 if selects:
-                    assert Path(given[run_loop.CHANGED_FILES_ENV]).read_text() \
+                    assert Path(given[failed_tests.CHANGED_FILES_ENV]).read_text() \
                         == "backend/api.py\n"
                 row = r.state["history"][-1]
                 assert (row["role"], row["round"], row["repo"]) == (
@@ -13389,7 +12483,7 @@ def test_the_doc_gates_switch_is_its_own_and_the_phase_gates_apart():
         assert "selection_reds" not in state
         assert "gate_selection" not in state["phases"]["1"]
         writer = next(p for role, p in r.prompts if role == "code-writer")
-        assert run_loop.SELECTION_HINT not in writer
+        assert gate_commands.SELECTION_HINT not in writer
 
 
 def test_no_gate_but_the_primary_repos_doc_gate_selects():
@@ -13398,7 +12492,7 @@ def test_no_gate_but_the_primary_repos_doc_gate_selects():
     with tempfile.TemporaryDirectory() as tmp, plain_git():
         r, repo = selecting_tail(tmp, BOTH_SELECTING_RC)
         assert {tuple(env) for *_, env in r.swept_envs} == {
-            (run_loop.FAILED_TESTS_ENV,)}
+            (failed_tests.FAILED_TESTS_ENV,)}
         # `repo` stands for a sibling: the primary is elsewhere
         r.repo_root = Path(tmp) / "primary"
         r._wrap_up_gate_exec = types.MethodType(RunLoop._wrap_up_gate_exec, r)
@@ -13416,7 +12510,7 @@ def test_no_gate_but_the_primary_repos_doc_gate_selects():
         assert r.kc_envs == [
             (["kc", "project", verb, "--project", "backend"],
              {"DEV_FAILED_TESTS": str(listed)} if verb == "test" else None)
-            for verb in run_loop.SWEEP_VERBS]
+            for verb in gate_commands.SWEEP_VERBS]
         assert r.selections == [("backend", "gate", None)]
         assert ("backend", "wrap-up-gate r1") in suite_greens(r)
         assert not list(r.slice_dir.rglob("*_changed-files.txt"))
@@ -13441,7 +12535,7 @@ def wrap_up_gated(r, wu):
     try:
         with in_the_split(r):
             r._wrap_up_gate(wu, r.repo_root, WRAP, "main")
-    except run_loop.WrapUpLeftOut as e:
+    except loop_errors.WrapUpLeftOut as e:
         return e.reason
     return None
 
@@ -13452,7 +12546,7 @@ def noted_red(r, repo, component, listed=None, printed=""):
     log = r.slice_dir / f"noted_{Path(repo).name}_{component}.log"
     log.write_text(printed)
     if listed is not None:
-        run_loop.failed_tests_path(log, component).write_text(
+        failed_tests.failed_tests_path(log, component).write_text(
             "".join(f"{test}\n" for test in listed))
     r.state["noted_reds"] = [{
         "repo": str(repo), "component": component, "sweep": 1, "head": "h1",
@@ -13590,7 +12684,7 @@ def test_a_doc_gate_stopped_by_a_timeout_keeps_its_selected_greens():
     """In the wrap-up a timeout is a red (AIWF-176): the run again on the
     same tree is of the suite that timed out and what it never reached."""
     def late():
-        raise subprocess.TimeoutExpired(["kc"], run_loop.GATE_TIMEOUT)
+        raise subprocess.TimeoutExpired(["kc"], driver_config.GATE_TIMEOUT)
 
     with tempfile.TemporaryDirectory() as tmp, plain_git():
         r, repo = selecting_tail(tmp, suites={("backend", "gate"): [late]})
@@ -13631,7 +12725,7 @@ def test_the_fixes_passes_gate_selects():
                 "results": []}, gate_greens=[
                 {"repo": repo, "component": PROJECT, "verb": verb,
                  "tree": tree, "outcome": "green", "run": "sweep r1",
-                 "log": "x.log", "sweep": 1} for verb in run_loop.SWEEP_VERBS])
+                 "log": "x.log", "sweep": 1} for verb in gate_commands.SWEEP_VERBS])
             (w.slice_dir / "state.json").write_text(json.dumps(state))
 
         w = fixes_world(tmp, plant=plant)
@@ -14034,7 +13128,7 @@ def test_the_wrap_up_is_told_that_no_full_run_follows_a_doc_gate_that_selects():
     checks = ("the targeted tests of what you changed, in one process, then "
               "`kc project lint` and `kc project build` from {root}, each with "
               "`--project <component>` for the component you changed. "
-              + run_loop.NOTHING_RAN_HINT + ". Not `kc project test`: ")
+              + gate_commands.NOTHING_RAN_HINT + ". Not `kc project test`: ")
     once = "the driver runs the suites once, after your hand-back."
     selects = ("after your hand-back the driver runs a selection of the "
                "suites, what the project selects from the paths changed, and "
@@ -15441,7 +14535,7 @@ def test_a_noted_red_is_known_by_its_tests_or_by_nothing_that_tells_them_apart()
             log = slice_dir / f"{name}.log"
             log.write_text(printed)
             if listed:
-                run_loop.failed_tests_path(log, PROJECT).write_text(
+                failed_tests.failed_tests_path(log, PROJECT).write_text(
                     "".join(f"{test}\n" for test in tests))
             return log
         first, again = ran("first", "a", "b"), ran("again", "c")
@@ -15650,47 +14744,6 @@ def test_the_agent_is_told_nothing_a_hand_has_changed_since():
 # every criterion (`_assert_verdicts`), after the acceptance round that goes on
 # to it. One nudge to that session, then the run stops `unverified`.
 
-def test_verdict_gaps_names_each_criterion_without_a_verdict_the_driver_accepts():
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "verification.json"
-        path.write_text(json.dumps({"items": [
-            {"id": "V01", **PASSED},
-            {"id": "V02", "verdict": "fail", "rationale": "It does not.",
-             "evidence": [{"cmd": "make test", "output": "1 failed"}]},
-            {"id": "V03", "owed_after": "../HelmCharts", "verdict": "owed",
-             "rationale": "The offline half is shown.", "evidence": []},
-            {"id": "V04", "verdict": None, "rationale": "", "evidence": []},
-            {"id": "V05", "verdict": "passed", "rationale": "ok",
-             "evidence": ["x"]},
-            {"id": "V06", "verdict": "pass", "rationale": "ok", "evidence": []},
-            {"id": "V07", "verdict": "pass", "rationale": " ",
-             "evidence": ["  ", {}]},
-            {"id": "V08", "verdict": "owed", "rationale": "later",
-             "evidence": []},
-            {"id": "V09", "owed_after": "../HelmCharts", "verdict": "owed",
-             "rationale": ""},
-            {"verdict": "fail", "rationale": "no", "evidence": "a string"},
-            "V11",
-        ]}))
-        assert run_loop.verdict_gaps(path) == [
-            "V04: no verdict",
-            "V05: `passed` is not a verdict",
-            "V06: `pass` with no evidence",
-            "V07: `pass` with no rationale and no evidence",
-            "V08: `owed` with no `owed_after`",
-            "V09: `owed` with no rationale",
-            "item 10: `fail` with no evidence",
-            "item 11: not an object",
-        ]
-        assert run_loop.verdict_counts(path) == "3 pass, 2 fail, 3 owed"
-        path.write_text("{not json")
-        assert run_loop.verdict_gaps(path) == [
-            "verification.json: does not parse as JSON with an `items` list"]
-        path.write_text(json.dumps({"items": []}))
-        assert run_loop.verdict_gaps(path) == []
-        assert run_loop.verdict_counts(path) == "no criteria"
-
-
 def test_a_clean_test_round_is_nudged_once_for_its_missing_verdicts_before_the_push_check():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo, sib = sibling_phase_slice(tmp)
@@ -15718,7 +14771,7 @@ def test_a_clean_test_round_is_nudged_once_for_its_missing_verdicts_before_the_p
         prompt, session_id, label, role, kw = nudges[0]
         assert (session_id, label, role) == ("sess-test", "[acceptance]",
                                              "test-agent")
-        assert kw == {"timeout": run_loop.TIMEOUTS["test-agent"]}
+        assert kw == {"timeout": driver_config.TIMEOUTS["test-agent"]}
         assert prompt == run_loop.VERDICTS_NUDGE_PROMPT.format(
             verification_path=slice_dir / "verification.json",
             gaps="- V03: no verdict\n- V04: no verdict")
@@ -15791,15 +14844,6 @@ def test_a_test_round_that_appends_a_phase_is_not_checked_and_one_that_appends_n
             "[acceptance] criteria without a verdict")
 
 
-# A clean pass over a criterion ruled `fail` is a contradiction
-# (`_settle_failed`, AIWF-315): one nudge to the round's session, then the
-# findings route, the stop its corrected answer asks for, or `unverified`.
-
-FAILED = {"verdict": "fail", "rationale": "A first message sent again is\n"
-                                          "not counted.",
-          "evidence": ["what_changed.py: `Turn.seq >= printed[0].turn`"]}
-
-
 def failed_round(slice_dir, repo, *then, answer="clean", correct=None):
     """A slice whose acceptance round answers `answer` over V02 ruled `fail`;
     the nudge does `correct(loop, verdict_path)`. Returns (the loop, the nudges
@@ -15820,18 +14864,6 @@ def failed_round(slice_dir, repo, *then, answer="clean", correct=None):
 
     r._nudge = fake_nudge
     return r, nudges
-
-
-def test_failed_criteria_names_each_with_its_rationale_on_a_line():
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "verification.json"
-        write_criteria(Path(tmp), PASSED, FAILED, {},
-                       {"id": None, "verdict": "fail"})
-        assert run_loop.failed_criteria(path) == [
-            ("V02", "A first message sent again is not counted."),
-            ("item 4", "")]
-        path.write_text("{not json")
-        assert run_loop.failed_criteria(path) == []
 
 
 def test_a_clean_test_round_over_a_failed_criterion_comes_back_as_findings():
@@ -15857,7 +14889,7 @@ def test_a_clean_test_round_over_a_failed_criterion_comes_back_as_findings():
             [(prompt, session_id, label, role, kw)] = nudges
             assert (session_id, label, role) == (
                 "sess-test", "[acceptance]", "test-agent")
-            assert kw == {"timeout": run_loop.TIMEOUTS["test-agent"]}
+            assert kw == {"timeout": driver_config.TIMEOUTS["test-agent"]}
             assert prompt == run_loop.FAILED_CRITERIA_NUDGE_PROMPT.format(
                 verification_path=slice_dir / "verification.json",
                 plan_path=slice_dir / "plan.md",
@@ -16003,7 +15035,7 @@ def test_still_unpushed_past_the_cap_bails():
         nudges = []
         r._nudge = lambda *a, **kw: nudges.append(a)
         assert run_to_exit(r) == 3
-        cap = run_loop.PUSH_NUDGE_CAP
+        cap = driver_config.PUSH_NUDGE_CAP
         assert len(nudges) == cap
         # each nudge says which it is of the cap, and what follows it
         for n, (prompt, *_) in enumerate(nudges, 1):
@@ -17439,7 +16471,7 @@ def test_a_reattached_test_round_keeps_one_record_and_takes_its_commits():
         with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
         assert ("test-agent", "sess-crashed",
-                run_loop.TIMEOUTS["test-agent"]) in r.session_resumes
+                driver_config.TIMEOUTS["test-agent"]) in r.session_resumes
         assert load_state(slice_dir)["base_dispatches"] == [
             {"role": "test-agent", "round": 1,
              "commits": reported(repo, SHA_A)}]
@@ -17929,7 +16961,7 @@ def test_an_interrupted_doc_writer_is_reattached_to_its_branch():
             calls = [c for _, c in r.fake_git.calls]
             if session:
                 assert ("doc-writer", "sess-crashed",
-                        run_loop.TIMEOUTS["doc-writer"]) in r.session_resumes
+                        driver_config.TIMEOUTS["doc-writer"]) in r.session_resumes
                 assert calls.index(("checkout", DOCS)) < calls.index(
                     ("merge", "--ff-only", DOCS))
                 assert ("checkout", "-b", DOCS, "main") not in calls
@@ -18273,7 +17305,7 @@ def test_a_green_wrap_up_lands_in_the_bases_before_the_docs():
             "Not `kc project test`: the driver runs the suites once, after "
             "your hand-back.")
         # every row naming a `--project <component>` gate says what exit 3 is
-        assert prompt.count(run_loop.NOTHING_RAN_HINT) == 2
+        assert prompt.count(gate_commands.NOTHING_RAN_HINT) == 2
         verbs = "\n".join("  " + v for v in close_out.verb_usage(
             "worklist", "show", "list", "relabel", "restate", "propose", "fold",
             "amend").splitlines())
@@ -18379,7 +17411,7 @@ def test_the_wrap_up_is_named_the_files_the_slice_changed_and_no_diff():
                 coded(repo, sib)[1], (*V["review_signoff"], beside),
                 V["doc_done"], (*V["test_clean"], pushes_the_slice(repo, sib))],
                 repo_root=repo, wrap_ups=[(WRAP_DONE, lambda loop: None)])
-            with patched(run_loop, SLICE_FILES_CAP=cap):
+            with patched(driver_config, SLICE_FILES_CAP=cap):
                 assert run_to_exit(r) == 0 and not r.script
             [session] = r.wrap_up_sessions
             prompt = session["prompt"]
@@ -18797,7 +17829,7 @@ def test_a_base_red_is_entered_also_where_the_wrap_up_is_left_out():
 
 
 def past_the_gates_time():
-    raise subprocess.TimeoutExpired("kc", run_loop.GATE_TIMEOUT)
+    raise subprocess.TimeoutExpired("kc", driver_config.GATE_TIMEOUT)
 
 
 def wrap_up_judged(tmp, runs, config=None, primary=True, prints=(),
@@ -18834,7 +17866,7 @@ def wrap_up_judged(tmp, runs, config=None, primary=True, prints=(),
     try:
         with in_the_split(r):
             r._wrap_up_gate(wu, repo, WRAP, "main")
-    except run_loop.WrapUpLeftOut as e:
+    except loop_errors.WrapUpLeftOut as e:
         reason = e.reason
     # live on the base, though the sweep's green on its tree stands for any
     # other gate there
@@ -19074,7 +18106,7 @@ def test_a_red_the_base_has_too_hides_no_red_of_the_wrap_ups_behind_it():
                 with in_the_split(r):
                     r._wrap_up_gate(wu, repo, WRAP, "main")
                 raise AssertionError("it landed")
-            except run_loop.WrapUpLeftOut as e:
+            except loop_errors.WrapUpLeftOut as e:
                 assert e.reason.startswith(
                     f"`{BACK}` in repo is red with its commits on two runs, "
                     "and is green without them (")
@@ -19099,7 +18131,7 @@ def test_a_siblings_lint_red_with_the_wrap_ups_commits_leaves_it_out():
             with in_the_split(r):
                 r._wrap_up_gate(gate_record(r), repo, WRAP, "main")
             raise AssertionError("it landed")
-        except run_loop.WrapUpLeftOut as e:
+        except loop_errors.WrapUpLeftOut as e:
             assert e.reason.startswith(
                 "`kc project lint --project backend` in repo is red with its "
                 "commits on two runs, and is green without them (")
@@ -19131,7 +18163,7 @@ def test_a_siblings_lint_whose_tool_this_pod_lacks_is_no_red():
             try:
                 with in_the_split(r):
                     r._wrap_up_gate(wu, repo, WRAP, "main")
-            except run_loop.WrapUpLeftOut as e:
+            except loop_errors.WrapUpLeftOut as e:
                 reason = e.reason
             assert "[wrap-up] `kc project lint --project backend` in repo " \
                 "unrunnable — cexec tool" in log_of(r)
@@ -19152,7 +18184,7 @@ def test_what_a_run_past_its_time_listed_says_nothing_of_the_red():
             if argv[2:] != ["test", "--project", "backend"] or sh(
                     repo, "rev-parse", "--abbrev-ref", "HEAD") != WRAP:
                 return 0
-            Path(env[run_loop.FAILED_TESTS_ENV]).write_text(
+            Path(env[failed_tests.FAILED_TESTS_ENV]).write_text(
                 f"{flakes.pop(0)}\n")
             past_the_gates_time()
 
@@ -19342,7 +18374,7 @@ def test_a_red_the_full_run_made_again_does_not_have_was_a_flake():
             assert state["wrap_up"]["outcome"] == "landed"
             assert state["sweep_runs"] == 2 and "red_phases" not in state
             everywhere = [(str(root), PROJECT, verb) for root in (sib, repo)
-                          for verb in run_loop.SWEEP_VERBS]
+                          for verb in gate_commands.SWEEP_VERBS]
             assert r.sweep_calls == everywhere + [
                 call for call in everywhere if beside or call[0] == str(repo)]
             assert state["gate_sweep"]["since"] == (
@@ -19472,7 +18504,7 @@ def test_a_primary_gate_timed_out_once_and_green_on_its_rerun_lands_the_wrap_up(
         assert not left_out_event(slice_dir)
         narration = (slice_dir / "log.txt").read_text()
         assert ("[wrap-up] gate #1 timed out — doc gate `kc project "
-                f"test` exceeded {run_loop.GATE_TIMEOUT}s (output in "
+                f"test` exceeded {driver_config.GATE_TIMEOUT}s (output in "
                 f"{slice_dir / 'doc_gate_r1.log'})") in narration
         assert (f"[wrap-up] `{APP_TEST}` in repo timed out with its commits — "
                 "once more on the same tree before anything is concluded") \
@@ -21300,14 +20332,14 @@ def test_a_left_out_wrap_ups_event_names_what_the_run_stops_on():
 
 
 def test_the_wrap_up_is_a_required_agent_refused_when_missing():
-    assert "wrap-up" in run_loop.REQUIRED_AGENTS
-    assert run_loop.MODELS["wrap-up"] == ("opus", "xhigh")
-    assert run_loop.TIMEOUTS["wrap-up"] == 7200
-    assert run_loop.VERDICTS["wrap-up"] == {"done", "blocked"}
+    assert "wrap-up" in driver_config.REQUIRED_AGENTS
+    assert driver_config.MODELS["wrap-up"] == ("opus", "xhigh")
+    assert driver_config.TIMEOUTS["wrap-up"] == 7200
+    assert role_verdicts.VERDICTS["wrap-up"] == {"done", "blocked"}
     with tempfile.TemporaryDirectory() as tmp:
         agents = Path(tmp) / "agents"
         agents.mkdir()
-        for role in run_loop.REQUIRED_AGENTS:
+        for role in driver_config.REQUIRED_AGENTS:
             if role != "wrap-up":
                 (agents / f"{role}.md").write_text("---\nname: x\n---\n")
         loop = RunLoop.__new__(RunLoop)
@@ -21833,9 +20865,9 @@ def test_a_swallowed_verdict_nudge_resumes_the_session_to_recover_its_wait():
         # role's own timeout rather than the nudge's short one.
         resumes = [(sid, timeout) for role, sid, timeout in r.session_resumes
                    if role == "code-writer"]
-        assert resumes[0] == (None, run_loop.TIMEOUTS["code-writer"])
-        assert resumes[1] == ("sess-1", run_loop.NUDGE_TIMEOUT)
-        assert resumes[2] == ("sess-1", run_loop.TIMEOUTS["code-writer"])
+        assert resumes[0] == (None, driver_config.TIMEOUTS["code-writer"])
+        assert resumes[1] == ("sess-1", driver_config.NUDGE_TIMEOUT)
+        assert resumes[2] == ("sess-1", driver_config.TIMEOUTS["code-writer"])
         state = load_state(slice_dir)
         outcomes = [(h["role"], h["outcome"]) for h in state["history"]]
         assert ("code-writer", "done") in outcomes
@@ -21935,7 +20967,7 @@ def test_mid_wait_recoveries_stop_at_the_cap():
         assert len(writer_prompts) == 7
         assert len([p for p in writer_prompts
                     if p.startswith("Your session ended while it was "
-                                    "waiting")]) == run_loop.LOST_WAIT_CAP
+                                    "waiting")]) == driver_config.LOST_WAIT_CAP
         assert writer_prompts[6] == writer_prompts[5], "the same prompt again"
         bail = json.loads((slice_dir / "bailout.json").read_text())
         assert bail["reason"] == "blocked"
@@ -21943,7 +20975,7 @@ def test_mid_wait_recoveries_stop_at_the_cap():
         assert "2 mid-wait recoveries" in bail["details"]
         log = (slice_dir / "log.txt").read_text()
         assert log.count("sending it once more") == 1
-        assert log.count("cut mid-wait") == run_loop.LOST_WAIT_CAP
+        assert log.count("cut mid-wait") == driver_config.LOST_WAIT_CAP
 
 
 def test_verdict_written_on_the_commit_nudge_is_salvaged():
@@ -22360,7 +21392,7 @@ def test_a_test_phase_reattach_keeps_its_round():
         with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
         assert ("test-agent", "sess-crashed",
-                run_loop.TIMEOUTS["test-agent"]) in r.session_resumes
+                driver_config.TIMEOUTS["test-agent"]) in r.session_resumes
         state = load_state(slice_dir)
         assert state["test_rounds"] == 1
         assert next(h for h in state["history"]
@@ -22733,8 +21765,8 @@ def test_a_reattached_gate_fix_round_keeps_its_numbers():
 def test_a_resume_past_the_review_skips_the_full_run_and_the_review():
     """At each step after it: the run on record stands, and the run goes on
     at the step it stopped in."""
-    assert run_loop.PAST_REVIEW == ("wrap-up", "docs", "delivery",
-                                    "acceptance")
+    assert driver_config.PAST_REVIEW == ("wrap-up", "docs", "delivery",
+                                         "acceptance")
     for run_phase, roles in (
             ("wrap-up", ["doc-writer", "test-agent"]),
             ("docs", ["doc-writer", "test-agent"]),
@@ -22842,27 +21874,14 @@ def test_status_says_a_run_bailed():
         args.slice_dir = str(slice_dir)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            run_loop.cmd_status(args)
+            detached_run.cmd_status(args)
         assert "run_phase=acceptance (bailed)" in out.getvalue()
         (slice_dir / "bailout.json").unlink()
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            run_loop.cmd_status(args)
+            detached_run.cmd_status(args)
         assert "run_phase=acceptance  " in out.getvalue()
         assert "(bailed)" not in out.getvalue()
-
-
-def test_protocol_failure_detail_reports_rc_and_verdict_separately():
-    detail = run_loop._protocol_failure_detail
-    ok = detail("code-writer", 143, {"outcome": "done"}, "v.json",
-                valid=True, nudged=False)
-    assert "rc=143" in ok and "valid outcome 'done'" in ok
-    bad = detail("code-writer", 0, {"outcome": "banana"}, "v.json",
-                 valid=False, nudged=True)
-    assert "invalid outcome 'banana'" in bad and "after one nudge" in bad
-    missing = detail("code-writer", 1, None, "v.json", valid=False,
-                     nudged=False)
-    assert "missing/unparseable" in missing
 
 
 # -- preconditions ------------------------------------------------------------
@@ -22959,9 +21978,9 @@ def test_every_role_is_dispatched_under_its_own_timeout():
         assert roles == ["code-writer", "test-fixer", "code-writer",
                          "code-reviewer", "doc-writer", "test-agent"]
         for role, resume, timeout in r.session_resumes:
-            assert (resume, timeout) == (None, run_loop.TIMEOUTS[role]), role
+            assert (resume, timeout) == (None, driver_config.TIMEOUTS[role]), role
         assert [s["timeout"] for s in r.wrap_up_sessions] == \
-            [run_loop.TIMEOUTS["wrap-up"]]
+            [driver_config.TIMEOUTS["wrap-up"]]
 
 
 # -- dry run ------------------------------------------------------------------
@@ -23506,32 +22525,6 @@ def test_a_writers_question_is_rendered_as_the_document_to_register():
                 assert "The options it gave:\n\n- OIDC\n- OIDC" in doc
 
 
-def test_each_question_reason_puts_its_own_ask():
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir = Path(tmp) / "slices" / "074_x"
-        slice_dir.mkdir(parents=True)
-        cases = (
-            (run_loop.Bailout("missing_tools", question=True,
-                              details="- use: go\n# not a heading"),
-             "## Give this environment the tool containers\n",
-             "```action id=A1\ncheck: the pod runs every tool container"),
-            (run_loop.Bailout("generation_exhausted", question=True, details="x"),
-             "## Stop the follow-up work here\n",
-             "```decision id=D1\nproposal: \"Stop here: the work appended last"),
-            (run_loop.Bailout("plan_doc", phase="3", question=True, details="x"),
-             "## Correct plan.md in P3\n", "```decision id=D1\nproposal:"),
-            (run_loop.Bailout("something_new", question=True, details="why?"),
-             "## The run's question\n", "```question id=Q1\n```"))
-        for n, (bail, heading, block) in enumerate(cases, 1):
-            path = run_loop.render_question_document(slice_dir, bail, None)
-            assert path.name.startswith(f"{n}-"), path
-            doc = path.read_text()
-            assert heading in doc and block in doc, doc
-            assert "step:" not in doc
-        # a heading in the details stays the driver's text
-        assert "\\# not a heading" in (slice_dir / "asks" / "1-missing-tools.md").read_text()
-
-
 def test_a_question_whose_document_cannot_be_written_still_stops():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
@@ -23541,50 +22534,11 @@ def test_a_question_whose_document_cannot_be_written_still_stops():
 
         def refuse(*a, **kw):
             raise asks_checks.AskError("no")
-        with patched(run_loop, render_question_document=refuse):
+        with patched(run_questions, render_question_document=refuse):
             assert run_to_exit(r) == 4
         assert json.loads((slice_dir / "bailout.json").read_text())["document"] is None
         assert "the question's document was not written: no" in \
             (slice_dir / "log.txt").read_text()
-
-
-def test_question_renders_keeps_the_phases_images_and_drops_the_rest():
-    """AIWF-167: what a question's verdict lists in `renders` goes with its
-    document only where it is an image file of the phase's own folder."""
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir = Path(tmp) / "slices" / "074_x"
-        mine, other = slice_dir / "renders" / "P3", slice_dir / "renders" / "P2"
-        mine.mkdir(parents=True)
-        other.mkdir(parents=True)
-        for path in (mine / "before.png", mine / "After.SVG",
-                     mine / "notes.txt", other / "p2.png",
-                     Path(tmp) / "outside.png"):
-            path.write_text("x")
-        (mine / "folder.png").mkdir()
-        (mine / "escape.png").symlink_to(Path(tmp) / "outside.png")
-        (mine / "alias.png").symlink_to(mine / "before.png")
-        kept, dropped = run_loop.question_renders(slice_dir, "3", [
-            "renders/P3/before.png", "renders/P3/After.SVG",
-            "renders/P3/../P3/before.png", "renders/P3/alias.png",
-            "renders/P3/notes.txt", "renders/P2/p2.png",
-            "renders/P3/missing.png", "renders/P3/folder.png",
-            "renders/P3/../../../../outside.png", "renders/P3/escape.png",
-            str(Path(tmp) / "outside.png"), 7, " "])
-        assert kept == ["renders/P3/before.png", "renders/P3/After.SVG"]
-        assert dropped == [
-            "renders/P3/notes.txt: not an image",
-            "renders/P2/p2.png: not inside renders/P3/",
-            "renders/P3/missing.png: no such file",
-            "renders/P3/folder.png: not a regular file",
-            "renders/P3/../../../../outside.png: not inside renders/P3/",
-            "renders/P3/escape.png: not inside renders/P3/",
-            f"{Path(tmp) / 'outside.png'}: not inside renders/P3/",
-            "7: not a path", "' ': not a path"]
-        assert run_loop.question_renders(slice_dir, "3", None) == ([], [])
-        assert run_loop.question_renders(slice_dir, "3", []) == ([], [])
-        assert run_loop.question_renders(
-            slice_dir, "3", "renders/P3/before.png") == (
-            [], ["'renders/P3/before.png': `renders` is not a list"])
 
 
 def test_a_writers_question_attaches_its_renders_to_its_document():
@@ -23625,14 +22579,14 @@ def test_a_writers_question_attaches_its_renders_to_its_document():
                 "renders/P1/gone.png: no such file") in log
         assert ("[P1] the question attaches 2 render(s): "
                 "renders/P1/before.png, renders/P1/after.webp") in log
-        assert run_loop._ended_lines(4, slice_dir) == [
+        assert detached_run._ended_lines(4, slice_dir) == [
             "ended: exit 4", "reason: operator_question (P1)",
             f"document: {bail['document']}",
             f"attach: {os.path.abspath(slice_dir / kept[0])}",
             f"attach: {os.path.abspath(slice_dir / kept[1])}",
             f"bailout: {os.path.abspath(slice_dir / 'bailout.json')}"]
     # one render is said in the singular; none leaves the body as it was
-    assert run_loop.renders_sentence(["renders/P1/a.png"]) == (
+    assert run_questions.renders_sentence(["renders/P1/a.png"]) == (
         "Open the render attached to this document before you answer: "
         "`renders/P1/a.png`.")
     with tempfile.TemporaryDirectory() as tmp:
@@ -23643,7 +22597,7 @@ def test_a_writers_question_attaches_its_renders_to_its_document():
         bail = json.loads((slice_dir / "bailout.json").read_text())
         assert bail["attach"] == []
         assert "Open the render" not in Path(bail["document"]).read_text()
-        assert not [ln for ln in run_loop._ended_lines(4, slice_dir)
+        assert not [ln for ln in detached_run._ended_lines(4, slice_dir)
                     if ln.startswith("attach:")]
 
 
@@ -23668,13 +22622,6 @@ def test_the_doc_writers_question_attaches_no_renders():
 # The code-writer and the test agent hand back `action` for an act outside
 # the run: the run bails `run_action`, exit 4, and its document's ask is an
 # `action` whose Done carries the paste-back.
-
-def test_only_the_code_writer_and_the_test_agent_hand_back_an_action():
-    for role in ("code-writer", "test-agent"):
-        assert run_loop._verdict_valid(role, {"outcome": "action"})
-    for role in ("doc-writer", "code-reviewer", "test-fixer", "wrap-up"):
-        assert not run_loop._verdict_valid(role, {"outcome": "action"})
-
 
 def test_a_code_writers_action_bails_run_action_with_an_action_ask():
     cases = (
@@ -23712,7 +22659,7 @@ def test_a_code_writers_action_bails_run_action_with_an_action_ask():
             state = load_state(slice_dir)
             # an action at the executor stage leaves no review-stage marker
             assert "run_action" not in state["phases"]["1"]
-            assert state["why_next"] == {"P1": run_loop.ACTION_WHY}
+            assert state["why_next"] == {"P1": step_lists.ACTION_WHY}
 
 
 def test_a_code_writers_action_attaches_its_renders_as_a_question_does():
@@ -23767,7 +22714,7 @@ def test_a_test_agents_action_bails_run_action_and_its_resume_reruns_it():
                 "done outside the run.") in doc.replace("\n", " ")
         state = load_state(slice_dir)
         assert state["run_phase"] == "acceptance"
-        assert state["why_next"] == {"acceptance": run_loop.ACTION_WHY}
+        assert state["why_next"] == {"acceptance": step_lists.ACTION_WHY}
 
         # The paste-back is in plan.md's rulings; the resume re-runs
         # Acceptance, its round opening on the action it follows.
@@ -23777,7 +22724,7 @@ def test_a_test_agents_action_bails_run_action_and_its_resume_reruns_it():
         assert [s[0] for s in r2.spawned] == ["test-agent"]
         state = load_state(slice_dir)
         assert state["test_rounds"] == 2
-        assert whys(state)["acceptance-2"] == run_loop.ACTION_WHY
+        assert whys(state)["acceptance-2"] == step_lists.ACTION_WHY
         assert not state["why_next"]
 
 
@@ -23809,7 +22756,7 @@ def test_a_fix_phases_writer_action_resumes_into_its_writer_round():
         assert "code_review_r1.md" in r2.prompts[0][1]
         state = load_state(slice_dir)
         assert state["phases"]["2"]["status"] == "merged"
-        assert run_loop.ACTION_WHY in whys(state).values()
+        assert step_lists.ACTION_WHY in whys(state).values()
 
 
 def _git_in(cwd, *args):
@@ -23919,8 +22866,8 @@ def test_a_skill_the_phase_names_reaches_its_writer_rounds_and_the_review():
         assert len(reviews) == 2
         assert all("`kubecoder:jenkins-pipelines`: " in p for p in reviews)
         assert "`kubecoder:jenkins-pipelines`" in \
-            run_loop.phase_section_text((slice_dir / "plan.md").read_text(),
-                                        "3")
+            plan_phases.phase_section_text((slice_dir / "plan.md").read_text(),
+                                           "3")
         log = (slice_dir / "log.txt").read_text()
         assert log.count("[P1] skills named — kubecoder:jenkins-pipelines\n") \
             == 2
@@ -23991,19 +22938,6 @@ def test_a_plan_naming_no_skill_dispatches_as_it_always_did():
         assert "skills named" not in (slice_dir / "log.txt").read_text()
 
 
-def test_phase_scope_cuts_every_other_phase():
-    plan = ("# Plan\n\n## Requirements / rulings\n\nR.\n\n## Phases\n\n"
-            "### P1 — One\n\nTarget: app\n\none\n\n#### Its own part\n\n"
-            "still one\n\n"
-            "### P2 — Two\n\nTarget: app\n\ntwo\n\n"
-            "## Not in scope\n\nnot this\n")
-    one = run_loop.phase_scope(plan, "1")
-    assert "R." in one and "still one" in one and "not this" in one
-    assert "### P2" not in one and "two" not in one
-    two = run_loop.phase_scope(plan, "2")
-    assert "two" in two and "not this" in two and "one" not in two
-
-
 FULL_ITEM = {"id": "V01", "area": "a", "description": "it works",
              "owed_after": "the promotion", "owed_act": "Promote it",
              "owed_how": "Run the job.", "owed_work": "card: measure it",
@@ -24045,7 +22979,7 @@ def test_an_unknown_verification_key_bails():
 def test_the_full_verification_schema_proceeds():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
-        assert set(FULL_ITEM) == run_loop.VERIFICATION_ITEM_KEYS
+        assert set(FULL_ITEM) == role_verdicts.VERIFICATION_ITEM_KEYS
         (slice_dir / "verification.json").write_text(
             json.dumps({"items": [FULL_ITEM]}))
         r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
@@ -24075,67 +23009,6 @@ def ruled_plan(slice_dir, *rulings, body=None):
         + (body if body is not None else phase_section("1", "First phase")))
 
 
-def test_parse_rulings_reads_each_kind_and_the_section_only():
-    text = (
-        "# Plan\n\n## Requirements / rulings\n\n- gate app — not — here\n\n"
-        "## Driver rulings\n\n"
-        "<!-- Optional. `- gate <target> — <substitute> — <why>` -->\n\n"
-        "prose about the rulings is fine\n\n"
-        "- gate ../ElectronicsInventory — Jenkins validation build — "
-        "suites need Postgres + MinIO — not declared here\n"
-        "- gate `web` — none — no environment runs it\n"
-        "- accept ../Ansible lint — red before this slice, ANS-99\n"
-        "- accept **`backend`** `test` — flaky upstream fixture, ANS-101\n"
-        "- prd ../Ansible — roll prd once dev verifies (operator, "
-        "2026-09-26)\n\n"
-        "## Push holds\n\n- gate app — not — a ruling\n"
-        "\n### P1 — First\n\nTarget: app\n")
-    rulings, errors = parse_rulings(text)
-    assert errors == []
-    got = [(r.kind, r.target, r.verb, r.substitute, r.why) for r in rulings]
-    assert got == [
-        ("gate", "../ElectronicsInventory", "test",
-         "Jenkins validation build",
-         "suites need Postgres + MinIO — not declared here"),
-        ("gate", "web", "test", None, "no environment runs it"),
-        ("accept", "../Ansible", "lint", None, "red before this slice, ANS-99"),
-        ("accept", "backend", "test", None, "flaky upstream fixture, ANS-101"),
-        ("prd", "../Ansible", None, None,
-         "roll prd once dev verifies (operator, 2026-09-26)"),
-    ]
-    assert rulings[1].substitute_text == "no substitute"
-    assert [r.key for r in rulings][2:] == [
-        "accept ../Ansible lint", "accept backend test", "prd ../Ansible"]
-
-
-def test_parse_rulings_errors():
-    """A bullet the parser cannot read is an error, never a skip: a ruling
-    it misses silently is a gate the driver runs anyway."""
-    text = ("## Driver rulings\n\n"
-            "- waive app — Jenkins — why\n"
-            "- gate app — Jenkins\n"
-            "- accept app deploy — not a sweep verb\n"
-            "- accept app — no verb\n"
-            "- prd app\n"
-            "- prd ../A — first\n"
-            "- prd ../A — again\n"
-            "- accept app lint — one\n"
-            "- accept app build — another verb is another ruling\n")
-    rulings, errors = parse_rulings(text)
-    assert [r.key for r in rulings] == [
-        "prd ../A", "accept app lint", "accept app build"]
-    joined = "\n".join(errors)
-    for bad in ("waive app — Jenkins — why", "gate app — Jenkins",
-                "accept app deploy", "accept app — no verb", "- prd app`"):
-        assert bad in joined, bad
-    assert joined.count("is not a driver ruling") == 5
-    assert "`prd ../A` is ruled twice" in joined
-
-
-def test_parse_rulings_absent_section():
-    assert parse_rulings("# Plan\n\n### P1 — X\n\nTarget: app\n") == ([], [])
-
-
 def test_an_unresolvable_ruling_is_a_plan_structure_error():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
@@ -24154,8 +23027,8 @@ def test_a_ruling_covers_its_component_its_repo_or_a_whole_repo_target():
         r = ScriptedLoop(slice_dir, [], repo_root=repo)
 
         def ruling(target, kind="project", root=repo):
-            return (run_loop.Ruling("gate", target, "why"),
-                    run_loop.ResolvedTarget(target, kind, root, None, root))
+            return (plan_rulings.Ruling("gate", target, "why"),
+                    gate_commands.ResolvedTarget(target, kind, root, None, root))
 
         app, web = ruling("app"), ruling("web")
         whole = ruling("../Sibling", "sibling", sib)
@@ -24621,7 +23494,7 @@ def test_a_github_target_is_never_a_component_name():
         assert target.kind == "sibling"
         phases, _ = parse_plan("# p\n\n" + phase_section("1", "X", GITHUB)
                                + "\nCreates: " + GITHUB + "\n")
-        assert run_loop.creation_claim(phases, 0) == (None, None)
+        assert plan_phases.creation_claim(phases, 0) == (None, None)
 
 
 def test_the_runs_own_clone_is_resolved_owned_and_a_dry_run_reads_it():
@@ -25366,7 +24239,7 @@ def unrun_services_hint(config, *names):
     """The close of a gate fix round's gate hint that names `names`, the
     services `config` declares and the pod does not run."""
     return (f". {config} declares services this pod does not run: "
-            f"{run_loop._ticked(names)}. When one is why the gate is red")
+            f"{gate_commands._ticked(names)}. When one is why the gate is red")
 
 
 def test_a_red_gate_in_a_repo_missing_its_services_gets_a_fix_round_naming_them():
@@ -25636,7 +24509,7 @@ def test_the_drivers_gate_command_asks_for_an_oom_kill_only_on_a_kc_red():
                     "1", ["kc", "project", "test"], target, log_file,
                     log_path, replay=lambda argv, f, env, _rc=rc_: _rc,
                     kc=kc)
-                assert outcome == run_loop.kc_outcome(rc_)
+                assert outcome == gate_commands.kc_outcome(rc_)
             assert asked == []
             before = datetime.now(run_loop.UTC)
             try:
@@ -26223,16 +25096,7 @@ def test_a_run_that_bails_on_missing_services_runs_no_setup():
         assert r.setup_runs == []
 
 
-# -- the detached driver: the exit record, wait, stop, the handshake ---------
-#
-# `run --detach` leaves no process to report an exit code to, so the run puts
-# it in state.json; `wait` reads that against the run.lock flock, and `stop`
-# interrupts the driver the lock's note names. Tested against real files, a
-# real flock and real child processes — never a real run's sessions.
-
-def exit_record(slice_dir):
-    return load_state(slice_dir).get("exit")
-
+# -- the exit record, and the driver a run puts on record --------------------
 
 def test_every_exit_goes_on_record_in_state_json_last():
     def interrupt(loop):
@@ -26407,67 +25271,6 @@ def test_the_run_records_its_driver_and_a_resume_replaces_it():
         assert seen[1] == resumed
 
 
-def status_lines(slice_dir):
-    out = io.StringIO()
-    with contextlib.redirect_stdout(out):
-        run_loop.cmd_status(type("Args", (), {"slice_dir": str(slice_dir)})())
-    return out.getvalue().splitlines()
-
-
-def test_status_names_the_driver_and_whether_it_runs():
-    record = {"environment": "env-a", "host": "pod-a", "pid": 4242,
-              "started": "2026-10-12T03:00:00+02:00"}
-    named = ("driver: env env-a  host pod-a  pid 4242  "
-             "started 2026-10-12T03:00:00+02:00")
-    state = {"slice": "075_waited", "run_phase": "phases", "driver": record}
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir = run_record(tmp, state=state)
-        assert status_lines(slice_dir)[1] == f"  {named} — not running"
-        note = ("environment: env-a\nhost: pod-a\npid: 4242\nstarted: s\n"
-                "heartbeat: 2026-10-12T03:05:00+02:00\n")
-        with holding(slice_dir, note=note):
-            assert status_lines(slice_dir)[1] == (
-                f"  {named} — running, heartbeat 2026-10-12T03:05:00+02:00")
-        # a holder the record does not name is named from its note
-        with holding(slice_dir, note="host: pod-b\npid: 7\n"):
-            assert status_lines(slice_dir)[1] == (
-                f"  {named} — run.lock is held by env ?  host pod-b  pid 7, "
-                "heartbeat (none)")
-        # the live lock of this process, as a driver takes it
-        lock = loop_locks.SliceLock(slice_dir / "run.lock")
-        with environment_id("env-c"), \
-                patched(loop_locks, _heartbeat_stamp=lambda: "beat-1"):
-            assert lock.acquire() is None
-        try:
-            state["driver"] = lock.driver
-            (slice_dir / "state.json").write_text(json.dumps(state))
-            line = status_lines(slice_dir)[1]
-            assert line.startswith("  driver: env env-c  host ")
-            assert line.endswith("— running, heartbeat beat-1")
-        finally:
-            lock.release()
-        # a state.json from before the record
-        del state["driver"]
-        (slice_dir / "state.json").write_text(json.dumps(state))
-        assert status_lines(slice_dir)[1] == \
-            "  driver: (not recorded) — not running"
-
-
-def test_status_names_a_recorded_driver_still_running_on_a_free_lock():
-    with tempfile.TemporaryDirectory() as tmp, live_process() as child:
-        record = driver_record(child.pid)
-        slice_dir = run_record(tmp, state={"slice": "075_waited",
-                                           "run_phase": "phases",
-                                           "driver": record}, note="")
-        assert not loop_locks.lock_held(slice_dir / "run.lock")
-        line = status_lines(slice_dir)[1]
-        assert line.startswith(
-            f"  driver: env env-a  host {record['host']}  pid {child.pid}  "
-            f"started {record['started']} — running, run.lock not held: "
-            f"pid {child.pid} on this host ({record['host']}) is still "
-            "running, started ")
-
-
 def test_the_reattach_prompt_says_the_stop_is_not_an_outcome():
     text = run_loop.REATTACH_PROMPT.format(
         verdict_path="/v.json", tree=run_loop.REATTACH_TREE)
@@ -26476,532 +25279,7 @@ def test_the_reattach_prompt_says_the_stop_is_not_an_outcome():
     assert text.rstrip().endswith("write your verdict to /v.json.")
 
 
-# `wait` and `stop` against a hand-built run record.
-
-def run_record(tmp, state=None, log="", note=None, bail=None):
-    slice_dir = Path(tmp) / "slices" / "075_waited"
-    slice_dir.mkdir(parents=True)
-    if state is not None:
-        (slice_dir / "state.json").write_text(json.dumps(state))
-    if log is not None:
-        (slice_dir / "log.txt").write_text(log)
-    if note is not None:
-        (slice_dir / "run.lock").write_text(note)
-    if bail is not None:
-        (slice_dir / "bailout.json").write_text(json.dumps(bail))
-    return slice_dir
-
-
-@contextlib.contextmanager
-def holding(slice_dir, note=None):
-    """The run.lock held as a live driver holds it — on an open file
-    description of its own, so the probe `wait` and `stop` make fails."""
-    fd = os.open(slice_dir / "run.lock", os.O_RDWR | os.O_CREAT, 0o644)
-    fcntl.flock(fd, fcntl.LOCK_EX)
-    if note is not None:
-        os.ftruncate(fd, 0)
-        os.write(fd, note.encode())
-    try:
-        yield
-    finally:
-        os.close(fd)
-
-
-RUNNING_STATE = {
-    "run_phase": "phases",
-    "phases": {"2": {"stage": "review"}},
-    "in_flight": {"phase": "2", "role": "code-reviewer", "round": 2,
-                  "started_at": "2026-10-01T03:00:00+00:00"},
-}
-
-
-def test_wait_answers_2_when_there_is_no_run_to_wait_on():
-    with tempfile.TemporaryDirectory() as tmp:
-        code, _, err = wait(Path(tmp) / "nope")
-        assert code == 2 and "not found" in err
-        slice_dir = run_record(tmp)
-        code, _, err = wait(slice_dir)
-        assert code == 2 and "never started" in err
-
-
-def test_wait_answers_0_with_the_exit_and_the_document():
-    """A signal, not a report: the exit, the reason and the document to
-    register — no log line, no details, nothing a session reads to decide
-    whether to wait again."""
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir = run_record(
-            tmp, state={"run_phase": "acceptance", "exit": {"code": 4, "ts": "t"}},
-            bail={"reason": "operator_question", "phase": "3",
-                  "question": True, "details": "which auth?\nline two",
-                  "document": "/specs/slices/075_waited/asks/1-run-question.md"},
-            log="[10:00:00] [P3] [code-writer] → question: which auth?\n")
-        code, out, _ = wait(slice_dir)
-        assert code == 0
-        assert out.splitlines() == [
-            "ended: exit 4", "reason: operator_question (P3)",
-            "document: /specs/slices/075_waited/asks/1-run-question.md",
-            f"bailout: {os.path.abspath(slice_dir / 'bailout.json')}"]
-    # the renders the document carries, a line each after it (AIWF-167)
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir = run_record(
-            tmp, state={"run_phase": "phases", "exit": {"code": 4, "ts": "t"}},
-            bail={"reason": "operator_question", "phase": "3",
-                  "question": True, "details": "which header?",
-                  "document": "/specs/slices/075_waited/asks/1-run-question.md",
-                  "attach": ["renders/P3/a.png", "renders/P3/b.svg"]})
-        code, out, _ = wait(slice_dir)
-        assert (code, out.splitlines()) == (0, [
-            "ended: exit 4", "reason: operator_question (P3)",
-            "document: /specs/slices/075_waited/asks/1-run-question.md",
-            f"attach: {os.path.abspath(slice_dir / 'renders/P3/a.png')}",
-            f"attach: {os.path.abspath(slice_dir / 'renders/P3/b.svg')}",
-            f"bailout: {os.path.abspath(slice_dir / 'bailout.json')}"])
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir = run_record(
-            tmp, state={"exit": {"code": 3, "ts": "t"}},
-            bail={"reason": "blocked", "phase": None, "question": False,
-                  "details": "x", "document": None})
-        code, out, _ = wait(slice_dir)
-        assert out.splitlines() == [
-            "ended: exit 3", "reason: blocked",
-            f"bailout: {os.path.abspath(slice_dir / 'bailout.json')}"]
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir = run_record(
-            tmp, state={"run_phase": "done", "exit": {"code": 0, "ts": "t"}})
-        code, out, _ = wait(slice_dir)
-        assert (code, out) == (0, "ended: exit 0\n")
-
-
-def test_wait_answers_5_with_the_wait_to_re_arm_and_nothing_else():
-    log = ("[03:00:00] [P2] [code-reviewer] session starting\n"
-           "    [P2] [code-reviewer] [1s] [text] Reading the diff.\n")
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir = run_record(tmp, state=RUNNING_STATE, log=log)
-        with holding(slice_dir):
-            code, out, _ = wait(slice_dir)
-        assert code == run_loop.WAIT_RUNNING == 5
-        assert out.splitlines() == [
-            "running", f"next: python3 {run_loop.SCRIPT} wait "
-                       f"{os.path.abspath(slice_dir)}",
-            run_loop.wait_timeout_line()]
-
-
-def test_wait_running_names_the_phase_the_step_and_the_time_in_it():
-    """The `running` line says where the run stands, from the step its
-    state holds active; a step an older loop started, with no time, says
-    what it can, and a state with no active step says `running` alone."""
-    started = (datetime.now().astimezone()
-               - timedelta(minutes=12, seconds=5)).isoformat()
-    active = {"code": "P4.review-2", "label": "P4 · review 2",
-              "state": "active", "started": started}
-    cases = [(active, "running: P4 review r2, 12m"),
-             (dict(active, code="P4.code"), "running: P4 code, 12m"),
-             (dict(active, code="wrap-up"), "running: wrap-up, 12m"),
-             ({k: v for k, v in active.items() if k != "started"},
-              "running: P4 review r2"),
-             (dict(active, state="done"), "running")]
-    for step, line in cases:
-        with tempfile.TemporaryDirectory() as tmp:
-            state = dict(RUNNING_STATE,
-                         progress=steps_of("P3.code", "P3.review") + [step])
-            slice_dir = run_record(tmp, state=state)
-            with pilot(), holding(slice_dir):
-                code, out, _ = wait(slice_dir)
-            assert code == run_loop.WAIT_RUNNING
-            assert out.splitlines() == [
-                line, f"next: python3 {run_loop.SCRIPT} wait "
-                      f"{os.path.abspath(slice_dir)}",
-                run_loop.wait_timeout_line()], step
-
-
-def test_wait_answers_running_while_the_recorded_driver_runs_on_a_free_lock():
-    """A run.lock put back under a live driver reads free; the pid the
-    state records, on this host, still says `running` — never `gone` while
-    that driver runs, and `gone` or the exit once it does not."""
-    with tempfile.TemporaryDirectory() as tmp:
-        with live_process() as child:
-            state = dict(RUNNING_STATE, driver=driver_record(child.pid))
-            slice_dir = run_record(tmp, state=state, note="")
-            assert not loop_locks.lock_held(slice_dir / "run.lock")
-            code, out, _ = wait(slice_dir)
-            assert code == run_loop.WAIT_RUNNING
-            assert out.splitlines()[:2] == [
-                "running", f"next: python3 {run_loop.SCRIPT} wait "
-                           f"{os.path.abspath(slice_dir)}"]
-            # the wait ends as the driver does
-            timer = threading.Timer(0.2, child.kill)
-            timer.start()
-            try:
-                with patched(run_loop, WAIT_POLL=0.02):
-                    code, out, _ = wait(slice_dir, for_seconds=30)
-            finally:
-                timer.join()
-            assert code == run_loop.WAIT_KILLED, out
-        code, out, _ = wait(slice_dir)
-        assert code == run_loop.WAIT_KILLED
-        assert out.splitlines()[0] == "gone: the driver left no exit record"
-        state["exit"] = {"code": 0, "ts": "t"}
-        (slice_dir / "state.json").write_text(json.dumps(state))
-        code, out, _ = wait(slice_dir)
-        assert (code, out) == (0, "ended: exit 0\n")
-
-
-def test_wait_answers_6_for_a_driver_gone_without_an_exit_record():
-    note = "host: pod\npid: 4242\nstarted: 2026-10-01T03:00:00+00:00\n"
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir = run_record(tmp, state=RUNNING_STATE, note=note,
-                               log="[03:00:00] [P2] start\n")
-        code, out, _ = wait(slice_dir)
-        assert code == run_loop.WAIT_KILLED == 6
-        assert out.splitlines() == [
-            "gone: the driver left no exit record",
-            f"next: python3 {run_loop.SCRIPT} run "
-            f"{os.path.abspath(slice_dir)} --resume --detach"]
-
-
-def test_wait_returns_when_the_driver_lets_the_lock_go():
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir = run_record(tmp, state=RUNNING_STATE)
-        fd = os.open(slice_dir / "run.lock", os.O_RDWR | os.O_CREAT, 0o644)
-        fcntl.flock(fd, fcntl.LOCK_EX)
-
-        def finish():
-            state = dict(RUNNING_STATE, exit={"code": 0, "ts": "t"})
-            (slice_dir / "state.json").write_text(json.dumps(state))
-            os.close(fd)
-
-        timer = threading.Timer(0.2, finish)
-        timer.start()
-        try:
-            with patched(run_loop, WAIT_POLL=0.02):
-                code, out, _ = wait(slice_dir, for_seconds=30)
-        finally:
-            timer.join()
-        assert code == 0 and out.startswith("ended: exit 0")
-
-
-def test_wait_stays_inside_the_bash_tools_ten_minutes():
-    assert run_loop.WAIT_DEFAULT < 600
-
-
-def test_wait_sizes_its_default_a_minute_under_the_bash_tools_cap():
-    def default(cap):
-        return run_loop.wait_default({"BASH_MAX_TIMEOUT_MS": cap})
-
-    assert run_loop.wait_default({}) == run_loop.WAIT_DEFAULT == 540
-    assert default("3600000") == run_loop.WAIT_CEILING == 3300
-    assert [default("1200000"), default(" 900000\n"), default("600000"),
-            default("61000"), default("61999")] == [1140, 840, 540, 1, 1]
-    # not a whole number of milliseconds, or nothing left under the cap
-    for cap in ("", "an hour", "3.6e6", "3600000ms", "60999", "0", "-1"):
-        assert default(cap) == 540, cap
-
-
-def test_every_next_wait_line_is_followed_by_the_bash_calls_timeout():
-    """AIWF-132's review: since 0.10.39, 12 of 221 stage waits passed
-    `timeout: 600000` on a host that allows 3600000, ran past it and were
-    moved to the background. The line after a `next:` that names a wait is
-    the timeout to pass: the cap where one is set, the tool's ten minutes
-    otherwise; a relaunch gets none."""
-    def line(cap=None):
-        return run_loop.wait_timeout_line(
-            {} if cap is None else {"BASH_MAX_TIMEOUT_MS": cap})
-
-    assert line("3600000") == "timeout: 3600000"
-    assert line(" 1200000\n") == "timeout: 1200000"
-    assert line() == "timeout: 600000"
-    for cap in ("", "an hour", "3.6e6", "0", "-1"):
-        assert line(cap) == "timeout: 600000", cap
-    env = {k: v for k, v in os.environ.items()
-           if k not in ("PILOT_TOKEN", "PILOT_MCP_URL")}
-    for cap, said in (("3600000", "timeout: 3600000"),
-                      (None, "timeout: 600000")):
-        environ = {k: v for k, v in env.items() if k != "BASH_MAX_TIMEOUT_MS"}
-        if cap is not None:
-            environ["BASH_MAX_TIMEOUT_MS"] = cap
-        with tempfile.TemporaryDirectory() as tmp:
-            slice_dir = run_record(tmp, state=RUNNING_STATE)
-            where = os.path.abspath(slice_dir)
-            with patched(os, environ=environ):
-                with holding(slice_dir):
-                    code, out, _ = wait(slice_dir)
-                assert (code, out.splitlines()) == (run_loop.WAIT_RUNNING, [
-                    "running", f"next: python3 {run_loop.SCRIPT} wait {where}",
-                    said])
-                code, out, _ = wait(slice_dir)
-                assert code == run_loop.WAIT_KILLED
-                assert out.splitlines() == [
-                    "gone: the driver left no exit record",
-                    f"next: python3 {run_loop.SCRIPT} run {where} "
-                    "--resume --detach"]
-                loop = type("Loop", (), {"log_path": slice_dir / "log.txt"})()
-                printed = io.StringIO()
-                with patched(run_loop, detach=lambda body, log: (4242, 0, "")), \
-                        contextlib.redirect_stdout(printed):
-                    run_loop.run_detached(loop, slice_dir)
-                assert printed.getvalue().splitlines()[-2:] == [
-                    f"next: python3 {run_loop.SCRIPT} wait {where}", said]
-
-
-def test_wait_with_no_for_waits_the_default_this_environment_gives():
-    """The CLI's `--for` default is the session's own cap, read at the
-    call: BASH_MAX_TIMEOUT_MS=61000 leaves one second."""
-    env = {k: v for k, v in os.environ.items()
-           if k not in ("PILOT_TOKEN", "PILOT_MCP_URL")}
-    env["BASH_MAX_TIMEOUT_MS"] = "61000"
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir = run_record(tmp, state=RUNNING_STATE)
-        with holding(slice_dir):
-            t0 = time.monotonic()
-            done = subprocess.run(
-                [sys.executable, str(run_loop.SCRIPT), "wait", str(slice_dir)],
-                env=env, capture_output=True, text=True, timeout=60)
-            took = time.monotonic() - t0
-        assert done.returncode == run_loop.WAIT_RUNNING, done.stderr
-        assert done.stdout.splitlines()[0] == "running"
-        assert 1 <= took < 30
-    # in the loop's own `wait`, None is the default
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir = run_record(tmp, state=RUNNING_STATE)
-        with holding(slice_dir), patched(run_loop, wait_default=lambda: 0):
-            code, _, _ = wait(slice_dir, for_seconds=None)
-        assert code == run_loop.WAIT_RUNNING
-
-
-def test_wait_floor_is_the_default_wait_itself():
-    """AIWF-317: under a nine-minute floor a hurried session could still take
-    six waits where one does."""
-    def floor(cap):
-        return run_loop.wait_floor({"BASH_MAX_TIMEOUT_MS": cap})
-
-    assert run_loop.wait_floor({}) == run_loop.WAIT_DEFAULT == 540
-    assert [floor("3600000"), floor("600000"), floor("120000")] \
-        == [3300, 540, 60]
-    for cap in ("3600000", "600000", "120000"):
-        assert floor(cap) == run_loop.wait_default(
-            {"BASH_MAX_TIMEOUT_MS": cap})
-
-
-def test_wait_refuses_a_short_for_while_the_driver_runs():
-    """AIWF-312: Claude Code's "make slow commands finish sooner" took two
-    stage sessions down to `--for 10`. The refusal comes at once, publishes
-    nothing and hands back the wait to run; at the floor, and on a run that
-    ended or is gone, `--for` is taken as given."""
-    def short(slice_dir, seconds):
-        return call(run_loop.cmd_wait, slice_dir=str(slice_dir),
-                    for_seconds=seconds)
-
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir = run_record(tmp, state=RUNNING_STATE)
-        sent = []
-        with patched(run_loop, wait_floor=lambda: 1,
-                     StatePublisher=lambda *a, **kw: sent.append(a)), \
-                holding(slice_dir):
-            for seconds in (0, 0.5):
-                code, out, err = short(slice_dir, seconds)
-                assert (code, out) == (2, "")
-                assert err.startswith(
-                    f"Error: --for {seconds:g} is too short.")
-                assert err.splitlines()[-2:] == [
-                    f"next: python3 {run_loop.SCRIPT} wait "
-                    f"{os.path.abspath(slice_dir)}",
-                    run_loop.wait_timeout_line()]
-        assert sent == []
-        with patched(run_loop, wait_floor=lambda: 1), holding(slice_dir):
-            assert short(slice_dir, 1)[0] == run_loop.WAIT_RUNNING
-        assert short(slice_dir, 10)[0] == run_loop.WAIT_KILLED
-        state = dict(RUNNING_STATE, exit={"code": 0, "ts": "t"})
-        (slice_dir / "state.json").write_text(json.dumps(state))
-        assert short(slice_dir, 10)[:2] == (0, "ended: exit 0\n")
-
-
-# -- the steps Pilot shows: `wait` publishes, the driver keeps them -----------
-
-PILOT_URL = "http://pilot.invalid/mcp"
-PILOT_ENV = {"PILOT_TOKEN": "tok-wait", "PILOT_MCP_URL": PILOT_URL}
-
-
-class PilotAnswer:
-    """What Pilot's endpoint answers a call with: one event of a
-    `text/event-stream` body."""
-
-    def __init__(self, payload):
-        self.headers = {"Content-Type": "text/event-stream"}
-        self._body = io.BytesIO(
-            f"event: message\ndata: {json.dumps(payload)}\n\n".encode())
-
-    def readline(self):
-        return self._body.readline()
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
-
-
-class FakePilot:
-    """Pilot's MCP endpoint at the opener seam: every call's list recorded,
-    answered as `mode` says — taken (`ok`), refused, or not at all
-    (`down`)."""
-
-    def __init__(self, mode="ok"):
-        self.mode = mode
-        self.sent = []
-
-    def __call__(self, request, timeout=None):
-        steps = json.loads(request.data)["params"]["arguments"]["steps"]
-        self.sent.append(steps)
-        if self.mode == "down":
-            raise urllib.error.URLError("connection refused")
-        if self.mode == "refused":
-            return PilotAnswer({"jsonrpc": "2.0", "id": 1, "result": {
-                "isError": True,
-                "content": [{"type": "text", "text": "steps: invalid"}]}})
-        return PilotAnswer({"jsonrpc": "2.0", "id": 1, "result": {
-            "structuredContent": {"steps": steps}}})
-
-
-@contextlib.contextmanager
-def pilot(mode="ok", env=None):
-    """`wait` in a session whose environment holds `env` (Pilot's, by
-    default), its calls going to a FakePilot."""
-    fake = FakePilot(mode)
-    environ = {k: v for k, v in os.environ.items()
-               if k not in ("PILOT_TOKEN", "PILOT_MCP_URL")}
-    environ.update(PILOT_ENV if env is None else env)
-    with patched(os, environ=environ), \
-            patched(pilot_client, OPENER=fake):
-        yield fake
-
-
-def steps_of(*codes, state="done"):
-    return [{"code": c, "label": c, "state": state} for c in codes]
-
-
-def driver_moving(slice_dir, *lists, exit_code=0):
-    """`lock_held` for a driver that, between one probe and the next, moves
-    its list on to each of `lists` in turn, and then exits."""
-    probes = []
-
-    def lock_held(path):
-        probes.append(path)
-        state = json.loads((slice_dir / "state.json").read_text())
-        if len(probes) <= len(lists):
-            state["progress"] = lists[len(probes) - 1]
-        else:
-            state["exit"] = {"code": exit_code, "ts": "t"}
-        (slice_dir / "state.json").write_text(json.dumps(state))
-        return len(probes) <= len(lists)
-    return lock_held
-
-
-def wait_lines(slice_dir):
-    return [line for line in (slice_dir / "log.txt").read_text().splitlines()
-            if "[wait]" in line]
-
-
-WAIT_LINE_RE = re.compile(
-    r"^\[\d\d:\d\d:\d\d\] \[wait\] Pilot progress not published: (.+)$")
-
-
-def as_sent(steps):
-    """`steps` as a publication sends them: every one with its kind, its
-    mark and its conversations, since a call clears a field it leaves out."""
-    return [dict(s, kind=pilot_steps.kind_of(s["code"]),
-                 marked=False, conversations=[]) for s in steps]
-
-
-def test_wait_publishes_at_its_first_probe_each_change_and_its_return():
-    first, second = steps_of("P1.code"), steps_of("P1.code", "P1.review")
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir = run_record(tmp, state=dict(RUNNING_STATE, progress=first))
-        # probe 1 finds the list as it was, probe 2 a new one, and the
-        # driver is gone at probe 3
-        moving = driver_moving(slice_dir, first, second)
-        with pilot() as fake, patched(loop_locks, lock_held=moving), \
-                patched(run_loop, WAIT_POLL=0):
-            code, out, err = wait(slice_dir, for_seconds=30)
-        assert (code, out, err) == (0, "ended: exit 0\n", "")
-        assert fake.sent == [as_sent(first), as_sent(second),
-                             as_sent(second)]
-        assert wait_lines(slice_dir) == []
-
-
-def test_wait_logs_each_failure_once_per_invocation_as_whole_lines():
-    cases = [
-        ("down", None, f"no answer from {PILOT_URL}: URLError: connection "
-                       "refused"),
-        ("refused", None, "Pilot refused it: steps: invalid"),
-        ("ok", {}, "no PILOT_TOKEN/PILOT_MCP_URL in this session's "
-                   "environment"),
-    ]
-    for mode, env, why in cases:
-        with tempfile.TemporaryDirectory() as tmp:
-            lists = [steps_of("P1.code"), steps_of("P1.code", "P1.review"),
-                     steps_of("P1.code", "P1.review", "sweep")]
-            slice_dir = run_record(
-                tmp, state=dict(RUNNING_STATE, progress=lists[0]),
-                log="[03:00:00] [P1] start\n")
-            for _ in range(2):
-                (slice_dir / "state.json").write_text(
-                    json.dumps(dict(RUNNING_STATE, progress=lists[0])))
-                with pilot(mode, env) as fake, patched(run_loop, WAIT_POLL=0), \
-                        patched(loop_locks,
-                                lock_held=driver_moving(slice_dir, *lists)):
-                    code, out, _ = wait(slice_dir, for_seconds=30)
-                assert (code, out) == (0, "ended: exit 0\n"), mode
-                assert len(fake.sent) == (0 if env == {} else 4), mode
-            # one line per `wait`, each whole, after what the driver wrote
-            log = (slice_dir / "log.txt").read_text()
-            assert log.startswith("[03:00:00] [P1] start\n"), mode
-            assert log.endswith("\n") and log.count("\n") == 3, mode
-            assert [WAIT_LINE_RE.match(line).group(1)
-                    for line in log.splitlines()[1:]] == [why, why], mode
-
-
-def test_wait_says_and_exits_the_same_with_pilot_there_failing_or_absent():
-    where = None
-
-    def expected(kind):
-        if kind == "ended":
-            return 0, ["ended: exit 0"]
-        if kind == "running":
-            return 5, ["running", f"next: python3 {run_loop.SCRIPT} wait "
-                                  f"{where}", run_loop.wait_timeout_line()]
-        return 6, ["gone: the driver left no exit record",
-                   f"next: python3 {run_loop.SCRIPT} run {where} "
-                   "--resume --detach"]
-
-    for mode, env in (("ok", None), ("down", None), ("refused", None),
-                      ("ok", {})):
-        for kind in ("ended", "running", "gone"):
-            with tempfile.TemporaryDirectory() as tmp:
-                state = dict(RUNNING_STATE, progress=steps_of("P1.code"))
-                if kind == "ended":
-                    state["exit"] = {"code": 0, "ts": "t"}
-                slice_dir = run_record(tmp, state=state)
-                where = os.path.abspath(slice_dir)
-                with pilot(mode, env), contextlib.ExitStack() as stack:
-                    if kind == "running":
-                        stack.enter_context(holding(slice_dir))
-                    code, out, err = wait(slice_dir)
-                assert (code, out.splitlines(), err) == \
-                    (*expected(kind), ""), (mode, env, kind)
-
-
-def test_wait_on_a_state_with_no_steps_publishes_and_logs_nothing():
-    for env in (None, {}):
-        with tempfile.TemporaryDirectory() as tmp:
-            slice_dir = run_record(tmp, state=RUNNING_STATE,
-                                   log="[03:00:00] [P2] start\n")
-            with pilot(env=env) as fake:
-                code, _, _ = wait(slice_dir)
-            assert code == run_loop.WAIT_KILLED
-            assert fake.sent == []
-            assert (slice_dir / "log.txt").read_text() == \
-                "[03:00:00] [P2] start\n"
-
+# -- the steps Pilot shows: the driver keeps them ------------------------------
 
 def progress_of(state):
     return [(s["code"], s["state"]) for s in state["progress"]]
@@ -27167,8 +25445,8 @@ def test_a_fix_rounds_why_is_the_findings_that_funded_it():
                         "the index",
             # the findings round 2 funded, and no other
             "review-3": "the migration drops the index"}
-        assert run_loop.review_why({"outcome": "issues", "findings": findings},
-                                   ("F1", "F2")) \
+        assert step_lists.review_why({"outcome": "issues", "findings": findings},
+                                     ("F1", "F2")) \
             == "wrong branch on empty input; stale comment"
 
 
@@ -27288,7 +25566,7 @@ def test_the_round_a_resume_starts_follows_the_stop():
             repo_root=repo)
         assert run_to_exit(r) == 4
         assert load_state(slice_dir)["why_next"] == {
-            "P1": run_loop.QUESTION_WHY}
+            "P1": step_lists.QUESTION_WHY}
         r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
                                      *TAIL], resume=True, repo_root=repo)
         assert run_to_exit(r) == 0
@@ -27330,35 +25608,13 @@ def test_the_round_a_resume_starts_follows_the_stop():
             V["review_issues"]], repo_root=repo)
         assert run_to_exit(r) == 4
         assert load_state(slice_dir)["why_next"] == {
-            "review": run_loop.QUESTION_WHY}
+            "review": step_lists.QUESTION_WHY}
         r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
                                      *TAIL], resume=True, repo_root=repo)
         assert run_to_exit(r) == 0
         assert whys(load_state(slice_dir)) == {
             "review-2": "The reviewer found blocking issues",
-            "review-3": run_loop.QUESTION_WHY}
-
-
-def test_the_whys_of_a_review_and_a_stop_in_the_loops_words():
-    assert run_loop.review_why({"outcome": "issues"}) == \
-        "The reviewer found blocking issues"
-    assert run_loop.review_why({"outcome": "critical", "findings": [
-        dict(REVIEW_FINDINGS[1])]}) == "The reviewer found critical problems"
-    assert run_loop.review_why({"outcome": "issues", "findings": [
-        "not a finding", dict(REVIEW_FINDINGS[0], summary=" "),
-        *REVIEW_FINDINGS]}) == "wrong branch on empty input"
-    Bailout = run_loop.Bailout
-    assert run_loop.resume_why(Bailout("operator_question", question=True,
-                                       details="which?")) == \
-        run_loop.QUESTION_WHY
-    assert run_loop.resume_why(Bailout("run_action", question=True,
-                                       details="run it")) == \
-        "Follows what was pasted back on the action the run stopped on"
-    assert run_loop.resume_why(Bailout(
-        "timeout", details="code-writer exceeded 5400s")) == \
-        "The round before ran out of time: code-writer exceeded 5400s"
-    assert run_loop.resume_why(Bailout("service_oom_killed", details="x")) \
-        == "Resumed after the run stopped: service oom killed"
+            "review-3": step_lists.QUESTION_WHY}
 
 
 def test_a_stopped_runs_active_step_says_where_it_stopped():
@@ -27528,17 +25784,6 @@ def test_a_resume_of_a_run_with_no_list_seeds_one():
 
 # -- a step's conversations, its whole duration and its gate mark --------------
 
-@contextlib.contextmanager
-def fake_clock(start=None):
-    """The driver's clock and the list's, standing still but where a test
-    moves it on (`clock[0] += ...`): a duration is then what the test made
-    it."""
-    clock = [start or datetime(2026, 11, 20, 9, 0).astimezone()]
-    with patched(loop_basics, _now_iso=lambda: clock[0].isoformat()), \
-            patched(pilot_steps, _now=lambda: clock[0]):
-        yield clock
-
-
 def advancing(clock, seconds, then=None):
     """A script step's effect: the session took `seconds` of the clock."""
     def effect(loop):
@@ -27641,7 +25886,7 @@ def test_a_usage_halts_sleep_is_no_time_of_the_step_it_falls_in():
         with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
         assert sum(r.sleeps) > 3600
-        assert set(paused) == {run_loop.USAGE_HALT}
+        assert set(paused) == {step_lists.USAGE_HALT}
         progress = load_state(slice_dir)["progress"]
         assert [(s["code"], s["duration"]) for s in progress[:3]] == [
             ("P1.code", 360), ("sweep", 0), ("review", 30)]
@@ -27755,7 +26000,7 @@ def test_a_code_round_long_in_its_gate_is_marked_from_the_gate_on_and_into_done(
         def publish_now():
             with pilot() as fake:
                 code, _, _ = wait(slice_dir)
-            assert code == run_loop.WAIT_RUNNING
+            assert code == detached_run.WAIT_RUNNING
             step = next(s for s in fake.sent[0] if s["code"] == "P1.code")
             published.append((step["state"], step["marked"]))
 
@@ -27767,7 +26012,7 @@ def test_a_code_round_long_in_its_gate_is_marked_from_the_gate_on_and_into_done(
             return real(*args, **kwargs)
 
         r._run_gate = gate
-        with patched(run_loop, gate_mark_minutes=lambda root=None: 1):
+        with patched(step_lists, gate_mark_minutes=lambda root=None: 1):
             assert run_to_exit(r) == 0
             with pilot() as fake:
                 wait(slice_dir)
@@ -27807,133 +26052,6 @@ def test_a_rounds_gate_time_is_its_gates_its_re_gate_and_its_run_on_the_base():
         assert step_on_disk(slice_dir, "P1.code-2")["gate_s"] == 10
 
 
-def test_the_gate_mark_minutes_are_the_repos_and_forty_where_it_sets_none():
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        assert run_loop.gate_mark_minutes(root) == 40
-        (root / ".aiworkflowrc").write_text("[progress]\ngate_mark_minutes = 7\n")
-        assert run_loop.gate_mark_minutes(root) == 7
-        # a broken file refuses no publication
-        (root / ".aiworkflowrc").write_text("[progress]\ngate_mark_minutes = 0\n")
-        assert run_loop.gate_mark_minutes(root) == 40
-        if shutil.which("git") is None:
-            return
-        (root / ".aiworkflowrc").write_text("[progress]\ngate_mark_minutes = 9\n")
-        subprocess.run(["git", "init", "-q", str(root)], check=True)
-        (root / "sub").mkdir()
-        with contextlib.chdir(root / "sub"):
-            assert run_loop.gate_mark_minutes() == 9
-    with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
-        assert run_loop.gate_mark_minutes() == 40
-
-
-def launch(slice_dir, resume, driver_list, mode="ok"):
-    """`run --detach` with a driver that has seeded `driver_list` and
-    started on it by the time the launcher reads it: what the launcher
-    printed, and what reached Pilot. The repo it runs in is the record's own
-    temporary folder, which has no `.aiworkflowrc`: the one the suite is
-    started from may have one, whose steps the list would take."""
-    def detach(body, log_path):
-        state = _read_state(slice_dir)
-        state["progress"] = driver_list
-        (slice_dir / "state.json").write_text(json.dumps(state))
-        return 4242, 0, ""
-
-    out = io.StringIO()
-    args = type("Args", (), {
-        "slice_dir": str(slice_dir), "resume": resume, "verbose": False,
-        "dry_run": False, "detach": True, "step": None,
-        "spec_push": False})()
-    with pilot(mode) as fake, \
-            patched(run_loop, detach=detach), \
-            patched(loop_git, _git_toplevel=lambda: slice_dir.parents[1]), \
-            contextlib.redirect_stdout(out):
-        run_loop.cmd_run(args)
-    return out.getvalue(), fake.sent
-
-
-def _read_state(slice_dir):
-    path = slice_dir / "state.json"
-    return json.loads(path.read_text()) if path.exists() else {}
-
-
-def test_a_fresh_detached_run_lists_every_step_pending_before_its_first_wait():
-    """AIWF-200: the launcher sends the seeded list with every step pending
-    before it hands the run back, whatever the driver started meanwhile, so
-    each step stands listed ahead on Pilot's side; the first `wait` sends it
-    as it stands. A refused send never fails the launch."""
-    driver_list = [
-        {"code": "P1.code", "label": "P1 · First", "state": "active",
-         "kind": "code-writer", "started": "2026-11-20T09:00:00+01:00",
-         "conversations": ["sess-1"]},
-        {"code": "P1.review", "label": "P1 · review", "state": "pending",
-         "kind": "review"},
-        {"code": "sweep", "label": "Full test run", "state": "pending",
-         "kind": "sweep"}]
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir = run_record(tmp)
-        out, sent = launch(slice_dir, False, driver_list)
-        assert out.splitlines()[-2].startswith("next: ")
-        assert sent == [[
-            {"code": "P1.code", "label": "P1 · First", "state": "pending",
-             "kind": "code-writer", "marked": False,
-             "conversations": ["sess-1"]},
-            {"code": "P1.review", "label": "P1 · review", "state": "pending",
-             "kind": "review", "marked": False, "conversations": []},
-            {"code": "sweep", "label": "Full test run", "state": "pending",
-             "kind": "sweep", "marked": False, "conversations": []}]]
-        with pilot() as fake, holding(slice_dir):
-            assert wait(slice_dir)[0] == run_loop.WAIT_RUNNING
-        assert [s["state"] for s in fake.sent[0]] == [
-            "active", "pending", "pending"]
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir = run_record(tmp)
-        out, sent = launch(slice_dir, False, driver_list, mode="refused")
-        assert len(sent) == 1 and out.splitlines()[-2].startswith("next: ")
-        assert "[launch] Pilot progress not published: Pilot refused it" \
-            in (slice_dir / "log.txt").read_text()
-
-
-def test_a_resumed_detached_run_lists_its_steps_as_they_stood_before_it():
-    """AIWF-200's comment: a resume's launcher sends the list state.json
-    held before the driver was spawned — done steps done, with their time,
-    the step the stop left active still active, the rest pending — not
-    what the driver has moved on to since, so a step it starts after the
-    launch stood on the work item's first list. One with no list sends
-    nothing, and a refused send never fails the launch."""
-    stood = [
-        {"code": "P1.code", "label": "P1 · First", "state": "done",
-         "kind": "code-writer", "duration": 600, "spent": 600,
-         "conversations": ["sess-1"]},
-        {"code": "P1.review", "label": "P1 · review", "state": "active",
-         "kind": "review", "spent": 90, "conversations": ["sess-2"]},
-        {"code": "sweep", "label": "Full test run", "state": "pending",
-         "kind": "sweep"}]
-    moved = [dict(stood[0]), dict(stood[1], state="done", duration=95),
-             dict(stood[2], state="active")]
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir = run_record(tmp, state=dict(RUNNING_STATE, progress=stood))
-        out, sent = launch(slice_dir, True, moved)
-        assert out.splitlines()[-2].startswith("next: ")
-        assert sent == [[
-            {"code": "P1.code", "label": "P1 · First", "state": "done",
-             "kind": "code-writer", "duration": 600, "marked": False,
-             "conversations": ["sess-1"]},
-            {"code": "P1.review", "label": "P1 · review", "state": "active",
-             "kind": "review", "marked": False, "conversations": ["sess-2"]},
-            {"code": "sweep", "label": "Full test run", "state": "pending",
-             "kind": "sweep", "marked": False, "conversations": []}]]
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir = run_record(tmp, state=dict(RUNNING_STATE))
-        out, sent = launch(slice_dir, True, steps_of("P1.code",
-                                                     state="active"))
-        assert sent == [] and out.splitlines()[-2].startswith("next: ")
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir = run_record(tmp, state=dict(RUNNING_STATE, progress=stood))
-        out, sent = launch(slice_dir, True, moved, mode="refused")
-        assert len(sent) == 1 and out.splitlines()[-2].startswith("next: ")
-
-
 def test_a_dry_run_writes_no_list():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
@@ -27948,255 +26066,11 @@ def test_a_dry_run_writes_no_list():
         assert not (slice_dir / "state.json").exists()
 
 
-def stop(slice_dir):
-    return call(run_loop.cmd_stop, slice_dir=str(slice_dir))
-
-
-def test_stop_on_a_free_lock_says_nothing_runs():
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir = run_record(tmp, state={}, note="host: h\npid: 1\n")
-        code, out, _ = stop(slice_dir)
-        assert code == 1 and "no driver is running" in out
-
-
-def test_stop_refuses_a_driver_on_another_host():
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir = run_record(tmp, state={})
-        with holding(slice_dir, note="host: elsewhere\npid: 1\n"):
-            code, _, err = stop(slice_dir)
-        assert code == 2 and "runs on host elsewhere" in err
-        with holding(slice_dir,
-                     note="environment: env-b\nhost: elsewhere\npid: 1\n"):
-            code, _, err = stop(slice_dir)
-        assert code == 2
-        assert "runs on host elsewhere (environment env-b)" in err
-
-
-# A driver in miniature: holds run.lock with the real note's shape, and on
-# SIGINT records its exit and lets the lock go, as RunLoop.run does. With
-# `ignore` it starts the way a background job may — SIGINT ignored, which is
-# why the detached driver resets it.
-DRIVER_CHILD = """\
-import fcntl, json, os, signal, socket, sys, time
-slice_dir, mode = sys.argv[1], sys.argv[2]
-signal.signal(signal.SIGINT, signal.SIG_IGN if mode == "ignore"
-              else signal.default_int_handler)
-fd = os.open(os.path.join(slice_dir, "run.lock"), os.O_RDWR | os.O_CREAT)
-fcntl.flock(fd, fcntl.LOCK_EX)
-os.write(fd, f"host: {socket.gethostname()}\\npid: {os.getpid()}\\n".encode())
-try:
-    print("ready", flush=True)
-    while True:
-        time.sleep(0.02)
-except KeyboardInterrupt:
-    with open(os.path.join(slice_dir, "state.json"), "w") as f:
-        json.dump({"exit": {"code": 130, "ts": "t"}}, f)
-    os.ftruncate(fd, 0)
-    sys.exit(130)
-"""
-
-
-def driver_child(slice_dir, mode="default"):
-    child = subprocess.Popen(
-        [sys.executable, "-c", DRIVER_CHILD, str(slice_dir), mode],
-        stdout=subprocess.PIPE, text=True)
-    assert child.stdout.readline() == "ready\n"
-    return child
-
-
-def test_stop_interrupts_the_driver_and_waits_for_the_lock():
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir = run_record(tmp, state={})
-        child = driver_child(slice_dir)
-        try:
-            with patched(run_loop, STOP_POLL=0.02):
-                code, out, _ = stop(slice_dir)
-            assert child.wait(timeout=10) == 130
-        finally:
-            child.kill()
-            child.wait()
-        assert code == 0, out
-        assert f"sent SIGINT to the driver (pid {child.pid})" in out
-        assert out.splitlines()[-1] == "stopped: exit 130"
-        assert not loop_locks.lock_held(slice_dir / "run.lock")
-
-
-def test_stop_gives_up_on_a_driver_that_keeps_the_lock():
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir = run_record(tmp, state={})
-        child = driver_child(slice_dir, "ignore")
-        try:
-            with patched(run_loop, STOP_POLL=0.02, STOP_WAIT=0.2):
-                code, out, _ = stop(slice_dir)
-            assert child.poll() is None
-        finally:
-            child.kill()
-            child.wait()
-        assert code == 1 and "still holds run.lock" in out
-
-
-# The handshake, around bodies that stand in for the run.
-
-def await_file(path, seconds=5.0):
-    deadline = time.monotonic() + seconds
-    while not path.exists():
-        assert time.monotonic() < deadline, f"{path} never appeared"
-        time.sleep(0.01)
-    time.sleep(0.05)   # written whole: the child renames it into place
-    return path.read_text()
-
-
-def test_detach_relays_a_refusal_with_its_code():
-    def refuse(started):
-        print("Error: state.json exists. Pass --resume", file=sys.stderr)
-        sys.exit(2)
-
-    with tempfile.TemporaryDirectory() as tmp:
-        log = Path(tmp) / "log.txt"
-        assert run_loop.detach(refuse, log) == (
-            None, 2, "Error: state.json exists. Pass --resume\n")
-        assert not log.exists()
-
-
-def test_detach_relays_a_crash_and_a_death_before_the_start():
-    def crash(started):
-        raise ValueError("boom")
-
-    def die(started):
-        os._exit(9)
-
-    with tempfile.TemporaryDirectory() as tmp:
-        log = Path(tmp) / "log.txt"
-        pid, code, text = run_loop.detach(crash, log)
-        assert (pid, code) == (None, 1) and "ValueError: boom" in text
-        pid, code, text = run_loop.detach(die, log)
-        assert (pid, code) == (None, 1) and "died before it started" in text
-
-
-def test_detach_refuses_beside_another_thread_of_its_process():
-    """The one word on it: pyproject.toml's filter hides Python's own warning
-    at such a fork. An xdist worker's thread is not counted, or every test
-    here that detaches would be refused."""
-    with tempfile.TemporaryDirectory() as tmp:
-        log = Path(tmp) / "log.txt"
-        lock = loop_locks.SliceLock(Path(tmp) / "run.lock")
-        assert lock.acquire() is None    # its heartbeat is the driver's thread
-        try:
-            assert run_loop.detach(lambda started: started(), log) == (
-                None, 1, "Error: cannot detach the driver: another thread "
-                "runs in this process ('heartbeat run.lock'), and a lock it "
-                "holds at the fork would stay held in the driver for good. "
-                "Detach before that thread starts.\n")
-        finally:
-            lock.release()
-        assert not log.exists()
-        pid, code, text = run_loop.detach(lambda started: started(), log)
-        assert pid and (code, text) == (0, "")
-
-
-def test_detach_returns_the_started_drivers_pid_and_leaves_it_running():
-    """The driver runs on in a session of its own with SIGINT live — even
-    where it was launched with SIGINT ignored — and after the start its
-    stderr is log.txt."""
-    def body(started):
-        print("before the start", file=sys.stderr)
-        started()
-        print("after the start", file=sys.stderr)
-        print("stdout goes nowhere")
-        facts = {"pid": os.getpid(), "sid": os.getsid(0),
-                 "sigint": signal.getsignal(signal.SIGINT)
-                 is signal.default_int_handler}
-        tmp_path = done.with_suffix(".tmp")
-        tmp_path.write_text(json.dumps(facts))
-        os.replace(tmp_path, done)
-        raise RuntimeError("a traceback after the start")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        log = Path(tmp) / "log.txt"
-        log.write_text("earlier run\n")
-        done = Path(tmp) / "facts.json"
-        saved = signal.signal(signal.SIGINT, signal.SIG_IGN)
-        try:
-            pid, code, text = run_loop.detach(body, log)
-        finally:
-            signal.signal(signal.SIGINT, saved)
-        assert code == 0 and text == "before the start\n"
-        facts = json.loads(await_file(done))
-        assert facts["pid"] == pid != os.getpid()
-        assert facts["sid"] != os.getsid(0)
-        assert facts["sigint"] is True
-        deadline = time.monotonic() + 5
-        while "RuntimeError" not in log.read_text():
-            assert time.monotonic() < deadline, log.read_text()
-            time.sleep(0.01)
-        written = log.read_text()
-        assert written.startswith("earlier run\nafter the start\n")
-        assert "stdout goes nowhere" not in written
-
-
-def test_run_detach_prints_the_pid_and_the_wait_to_follow():
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir = Path(tmp) / "074_x"
-        slice_dir.mkdir()
-        (slice_dir / "log.txt").write_text("12345\n")
-        loop = type("Loop", (), {"log_path": slice_dir / "log.txt"})()
-        out = io.StringIO()
-        with patched(run_loop, detach=lambda body, log: (4242, 0, "")), \
-                contextlib.redirect_stdout(out):
-            run_loop.run_detached(loop, slice_dir)
-        lines = out.getvalue().splitlines()
-        assert "pid 4242" in lines[0]
-        assert lines[-2:] == [f"next: python3 {run_loop.SCRIPT} wait "
-                              f"{os.path.abspath(slice_dir)}",
-                              run_loop.wait_timeout_line()]
-        err = io.StringIO()
-        with patched(run_loop, detach=lambda body, log: (None, 2, "Error: x\n")), \
-                contextlib.redirect_stderr(err):
-            try:
-                run_loop.run_detached(loop, slice_dir)
-            except SystemExit as e:
-                assert e.code == 2
-            else:
-                raise AssertionError("a refusal did not exit")
-        assert err.getvalue() == "Error: x\n"
-
-
 def test_detach_with_a_dry_run_is_a_usage_error():
     with tempfile.TemporaryDirectory() as tmp:
         code, _, err = call(run_loop.cmd_run, slice_dir=tmp, resume=False,
                             verbose=False, dry_run=True, detach=True)
         assert code == 2 and "--detach" in err
-
-
-def test_a_detached_run_refuses_and_runs_through_the_real_handshake():
-    """The run itself under `detach`: a resume-less second start comes back
-    as the parent's exit 2, and a run that starts is waited on to its exit
-    record."""
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
-                                     *TAIL], repo_root=repo)
-
-        def body(started):
-            r.on_start = started
-            r.run()
-
-        pid, code, text = run_loop.detach(body, r.log_path)
-        assert code == 0 and pid, text
-        with patched(run_loop, WAIT_POLL=0.02):
-            code, out, _ = wait(slice_dir, for_seconds=30)
-        assert code == 0, out
-        assert out.splitlines() == ["ended: exit 0"]
-
-        again = ScriptedLoop(slice_dir, [], repo_root=repo)
-
-        def body2(started):
-            again.on_start = started
-            again.run()
-
-        pid, code, text = run_loop.detach(body2, again.log_path)
-        assert (pid, code) == (None, 2) and "Pass --resume" in text
-        assert exit_record(slice_dir)["code"] == 0
 
 
 # -- where each repo stood before the slice: a test-fixer's measure ----------
@@ -28459,7 +26333,7 @@ def test_the_weekly_limit_halts_the_run_and_the_resume_takes_the_round_up():
                 in (slice_dir / "log.txt").read_text()
             assert f"Halted {stop['at']}: {said} — resume with --resume " \
                 f"{lifts}." in err
-            assert run_loop._ended_lines(7, slice_dir) == [
+            assert detached_run._ended_lines(7, slice_dir) == [
                 "ended: exit 7",
                 f"halted: {stop['at']} — the account's usage limit, resets "
                 f"{stop['resets_at']}: {WEEKLY_LIMIT_TEXT}"]
@@ -28870,31 +26744,6 @@ def test_a_nudge_and_the_wrap_up_dispatch_push_the_spec_repo_after():
         assert order == ["wrap-up", "push"]
 
 
-def test_status_prints_what_the_spec_repo_has_unpushed():
-    record = {"tip": "0123456789abcdef0123", "ahead": 2,
-              "environment": "env-a", "since": "2026-11-13T03:00:00+01:00",
-              "error": "git push refused: ! [rejected] main -> main (fetch "
-                       "first)"}
-    state = {"slice": "075_waited", "run_phase": "phases",
-             "spec_unpushed": record}
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir = run_record(tmp, state=state)
-        assert status_lines(slice_dir)[2] == (
-            "  spec repo unpushed since 2026-11-13T03:00:00+01:00: "
-            "0123456789ab, 2 ahead, environment env-a — git push refused: "
-            "! [rejected] main -> main (fetch first)")
-        record.update(ahead=None, environment=None)
-        (slice_dir / "state.json").write_text(json.dumps(state))
-        assert status_lines(slice_dir)[2] == (
-            "  spec repo unpushed since 2026-11-13T03:00:00+01:00: "
-            "0123456789ab, ? ahead, environment (unset) — git push refused: "
-            "! [rejected] main -> main (fetch first)")
-        del state["spec_unpushed"]
-        (slice_dir / "state.json").write_text(json.dumps(state))
-        assert not [line for line in status_lines(slice_dir)
-                    if "unpushed" in line]
-
-
 def test_the_spec_push_grant_rides_the_detached_driver():
     """`run --spec-push --detach`: the detached driver is a fork of the
     launching process, so the loop it runs is the one the flag built."""
@@ -28906,7 +26755,7 @@ def test_the_spec_push_grant_rides_the_detached_driver():
             body(lambda: None)   # the grandchild's body, run here
             return 4242, 0, ""
 
-        with patched(run_loop, detach=detach), \
+        with patched(detached_run, detach=detach), \
                 patched(RunLoop, run=lambda loop: seen.append(loop.spec_push)), \
                 contextlib.redirect_stdout(io.StringIO()):
             for flag in (True, False):
@@ -29035,7 +26884,7 @@ def test_a_dispatch_with_no_debrief_or_no_verdict_is_an_entry_with_neither():
         [entry] = run_loop.debrief.read(slice_dir / run_loop.debrief.RUN_FILE)
         assert entry == {"section": "P1 · First phase", "round": 1,
                          "role": "Code writer",
-                         "duration": run_loop.TIMEOUTS["code-writer"],
+                         "duration": driver_config.TIMEOUTS["code-writer"],
                          "step": "P1.code"}
     with tempfile.TemporaryDirectory() as tmp:
         # no verdict after its nudge
@@ -29112,7 +26961,7 @@ def test_the_wrap_ups_timeout_and_invalid_verdict_are_entries_with_neither():
             assert entry["section"] == "Wrap-up" and "passed" not in entry
             if payload is TIMED_OUT:
                 assert "words" not in entry
-                assert entry["duration"] == run_loop.TIMEOUTS["wrap-up"]
+                assert entry["duration"] == driver_config.TIMEOUTS["wrap-up"]
             else:
                 assert entry["words"] == "Odd one."
 
@@ -29382,7 +27231,7 @@ def test_a_fix_the_wrap_up_takes_back_is_carded_and_the_other_lands():
             "change; test_page went red on it."]
         printed = io.StringIO()
         with contextlib.redirect_stdout(printed):
-            run_loop.cmd_status(types.SimpleNamespace(slice_dir=str(w.slice_dir)))
+            detached_run.cmd_status(types.SimpleNamespace(slice_dir=str(w.slice_dir)))
         out = printed.getvalue()
         assert "  fixes pass: stage done, partial" in out.splitlines()
         assert f"    landed: B1 {b1_sha}" in out.splitlines()
@@ -29453,7 +27302,7 @@ def test_a_soft_failure_of_the_fixes_pass_lands_nothing():
         assert sh(w.repo, "rev-parse", "origin/main") == before
         assert sh(w.repo, "log", "-1", "--format=%s", FIXES) == "B1: the ruled change"
         fx = load_state(w.slice_dir)["fixes"]
-        why = f"the session timed out after {run_loop.TIMEOUTS['wrap-up']}s"
+        why = f"the session timed out after {driver_config.TIMEOUTS['wrap-up']}s"
         assert fx["reason"] == why
         assert fx["entries"]["B1"]["reason"] == (
             f"{why}. `{sh(w.repo, 'rev-parse', FIXES)[:12]}` is on the branch "
@@ -29781,7 +27630,7 @@ def test_a_noted_red_is_read_where_the_closed_slices_folder_is_now():
         log = w.slice_dir / "sweeps" / "r1" / "repo_app_test.log"
         log.parent.mkdir(parents=True)
         log.write_text("1 failed\n")
-        run_loop.failed_tests_path(log, PROJECT).write_text("test_old\n")
+        failed_tests.failed_tests_path(log, PROJECT).write_text("test_old\n")
         was = w.specs / "slices" / w.slice_dir.name     # before it was closed
         r = FixesLoop(w.slice_dir, [], repo_root=w.repo)
         r.state = {"noted_reds": [{
@@ -30049,18 +27898,6 @@ def test_a_fix_in_the_spec_repo_lands_with_its_commit_on_the_upstream():
         assert not sh(w.repo, "branch", "--list", FIXES)
 
 
-def test_wait_relaunches_a_gone_fixes_pass_with_its_own_command():
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir = run_record(tmp, state={
-            "run_phase": "done", "driver": {"pid": 1, "pass": "fixes"},
-            "fixes": {"stage": "dispatch", "entries": {"B1": {"state": "pending"}}}})
-        code, out, _ = wait(slice_dir)
-        assert code == run_loop.WAIT_KILLED
-        assert out.splitlines()[1] == (
-            f"next: python3 {run_loop.SCRIPT} fixes "
-            f"{os.path.abspath(slice_dir)} --detach")
-
-
 # -- the fixes pass's setup (AIWF-278) -----------------------------------------
 #
 # The pass runs after the run's end, which removes a scratch clone once nothing
@@ -30272,223 +28109,6 @@ def test_a_stale_bailout_json_is_gone_once_a_fixes_pass_starts():
 # session publishes through `progress --close-out`, and `fixes` where a fixes
 # pass runs, which its launcher lists pending and its `wait` carries on, the
 # close-out's clock standing paused while it runs.
-
-DONE_RUN = [{"code": "wrap-up", "label": "Wrap-up", "state": "done",
-             "kind": "wrap-up", "duration": 50, "spent": 50}]
-
-
-def close_out_step(slice_dir, state):
-    return call(run_loop.cmd_progress, slice_dir=str(slice_dir),
-                close_out=state)
-
-
-def sent_step(code, state, duration=None, conversations=(), label=None):
-    """A step of the continuation's list as a publication sends it."""
-    step = {"code": code, "label": label or {"close-out": "Close-out",
-                                             "fixes": "Fixes"}[code],
-            "state": state, "kind": code}
-    if duration is not None:
-        step["duration"] = duration
-    return dict(step, marked=False, conversations=list(conversations))
-
-
-def done_run(tmp, **extra):
-    return run_record(tmp, state={
-        "run_phase": "done", "exit": {"code": 0, "ts": "2026-11-15T10:00:00+00:00"},
-        "updated_at": "2026-11-15T10:00:00+00:00", "progress": DONE_RUN,
-        **extra})
-
-
-def test_a_continuation_with_no_fixes_pass_publishes_its_close_out_alone():
-    """`--close-out pending`, in a call of its own, then `active`, then
-    `done` with the seconds between: the continuation's list is the
-    close-out's step alone, never the run's, kept in state.json between the
-    calls, and the run's record is left as the run left it."""
-    with tempfile.TemporaryDirectory() as tmp, fake_clock() as clock:
-        slice_dir = done_run(tmp)
-        with pilot() as fake:
-            assert close_out_step(slice_dir, "pending") == (0, "", "")
-            assert close_out_step(slice_dir, "active") == (0, "", "")
-            clock[0] += timedelta(minutes=12, seconds=3)
-            assert close_out_step(slice_dir, "done") == (0, "", "")
-        assert fake.sent == [[sent_step("close-out", "pending")],
-                             [sent_step("close-out", "active")],
-                             [sent_step("close-out", "done", 723)]]
-        state = load_state(slice_dir)
-        assert state["progress"] == DONE_RUN
-        assert state["updated_at"] == "2026-11-15T10:00:00+00:00"
-        [step] = state["close_out_progress"]
-        assert (step["code"], step["state"], step["duration"]) == (
-            "close-out", "done", 723)
-        # a later continuation, a work item of its own, starts a list anew
-        with pilot() as fake:
-            close_out_step(slice_dir, "pending")
-        assert fake.sent == [[sent_step("close-out", "pending")]]
-
-
-def test_close_out_start_lists_the_step_then_starts_it_in_one_call():
-    """`--close-out start` is `pending` then `active`: two publications, the
-    pending one first, so that Pilot holds the step listed ahead of its
-    start — and a later continuation's `start` begins a list anew, as its
-    `pending` did. `done` after it times the step from the start."""
-    with tempfile.TemporaryDirectory() as tmp, fake_clock() as clock:
-        slice_dir = done_run(tmp, close_out_progress=[
-            {"code": "close-out", "label": "Close-out", "state": "done",
-             "kind": "close-out", "duration": 60},
-            {"code": "fixes", "label": "Fixes", "state": "done",
-             "kind": "fixes", "duration": 30}])
-        with pilot() as fake:
-            assert close_out_step(slice_dir, "start") == (0, "", "")
-            [step] = load_state(slice_dir)["close_out_progress"]
-            assert (step["code"], step["state"]) == ("close-out", "active")
-            clock[0] += timedelta(minutes=2)
-            assert close_out_step(slice_dir, "done") == (0, "", "")
-        assert fake.sent == [[sent_step("close-out", "pending")],
-                             [sent_step("close-out", "active")],
-                             [sent_step("close-out", "done", 120)]]
-        state = load_state(slice_dir)
-        assert state["progress"] == DONE_RUN
-        assert state["updated_at"] == "2026-11-15T10:00:00+00:00"
-    # refused under a running driver, as every other value is
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir = done_run(tmp)
-        with pilot() as fake, holding(slice_dir):
-            code, out, err = close_out_step(slice_dir, "start")
-        assert (code, out, fake.sent) == (2, "", [])
-        assert "close_out_progress" not in load_state(slice_dir)
-
-
-def test_progress_takes_start_and_the_three_states_and_nothing_else():
-    parsed = []
-    for value in ("start", "pending", "active", "done"):
-        argv = ["run_loop.py", "progress", "/s/074_x", "--close-out", value]
-        with patched(run_loop, cmd_progress=lambda args: parsed.append(args)), \
-                patched(sys, argv=argv):
-            run_loop.main()
-    assert [a.close_out for a in parsed] == ["start", "pending", "active",
-                                             "done"]
-    for argv in (["/s/074_x", "--close-out", "begun"], ["/s/074_x"]):
-        with patched(sys, argv=["run_loop.py", "progress", *argv]), \
-                contextlib.redirect_stderr(io.StringIO()):
-            try:
-                run_loop.main()
-            except SystemExit as e:
-                assert e.code == 2, argv
-            else:
-                raise AssertionError(f"{argv} was taken")
-    assert "--close-out start|done|pending|active" in run_loop.__doc__
-
-
-def test_a_close_out_done_with_no_active_before_it_carries_no_duration():
-    for first in (None, "pending"):
-        with tempfile.TemporaryDirectory() as tmp:
-            slice_dir = done_run(tmp)
-            with pilot() as fake:
-                if first:
-                    close_out_step(slice_dir, first)
-                assert close_out_step(slice_dir, "done") == (0, "", "")
-            assert fake.sent[-1] == [sent_step("close-out", "done")]
-
-
-def test_close_out_progress_is_refused_under_a_running_driver_or_no_run():
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir = done_run(tmp)
-        with pilot() as fake, holding(slice_dir):
-            code, out, err = close_out_step(slice_dir, "done")
-        assert (code, out, fake.sent) == (2, "", [])
-        assert "run.lock is held" in err
-        assert "close_out_progress" not in load_state(slice_dir)
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir = run_record(tmp)
-        code, _, err = close_out_step(slice_dir, "pending")
-        assert code == 2 and "state.json" in err
-
-
-def launch_fixes(slice_dir, driver_state):
-    """`fixes --detach` with a pass that has written `driver_state`'s lists
-    by the time the launcher could read them: what reached Pilot."""
-    def detach(body, log_path):
-        state = _read_state(slice_dir)
-        state.update(driver_state)
-        (slice_dir / "state.json").write_text(json.dumps(state))
-        return 4242, 0, ""
-
-    out = io.StringIO()
-    args = type("Args", (), {"slice_dir": str(slice_dir), "verbose": False,
-                             "detach": True, "spec_push": False,
-                             "go_on": None, "leave_out": None})()
-    with pilot() as fake, patched(run_loop, detach=detach), \
-            contextlib.redirect_stdout(out):
-        run_loop.cmd_fixes(args)
-    assert out.getvalue().splitlines()[-2].startswith("next: ")
-    return fake.sent
-
-
-def test_the_fixes_launcher_adds_fixes_pending_to_the_continuations_list():
-    """D2: before it hands back, the fixes pass's launcher publishes the
-    continuation's list as it stood before the pass was spawned, `fixes`
-    pending after the close-out, whatever the pass started meanwhile; a
-    relaunch keeps the one `fixes` step as an earlier attempt left it, and
-    a state from before the continuation's list moves a pass's step still
-    in flight over from the run's."""
-    active = {"code": "close-out", "label": "Close-out", "state": "active",
-              "kind": "close-out", "started": "2026-11-20T09:00:00+01:00"}
-    begun = {"close_out_progress": [
-        dict(active, paused="fixes"),
-        {"code": "fixes", "label": "Fixes", "state": "active", "kind": "fixes",
-         "started": "2026-11-20T09:05:00+01:00"}]}
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir = done_run(tmp, close_out_progress=[active])
-        assert launch_fixes(slice_dir, begun) == [[
-            sent_step("close-out", "active"), sent_step("fixes", "pending")]]
-    with tempfile.TemporaryDirectory() as tmp:
-        left = {"code": "fixes", "label": "Fixes", "state": "active",
-                "kind": "fixes", "spent": 40,
-                "conversations": ["sess-wrap-1"]}
-        slice_dir = done_run(tmp, close_out_progress=[active, left])
-        assert launch_fixes(slice_dir, begun) == [[
-            sent_step("close-out", "active"),
-            sent_step("fixes", "active", conversations=["sess-wrap-1"])]]
-    with tempfile.TemporaryDirectory() as tmp:
-        old = {"code": "fixes", "label": "Fixes", "state": "active",
-               "kind": "fixes"}
-        slice_dir = done_run(tmp)
-        state = load_state(slice_dir)
-        state["progress"] = DONE_RUN + [old]
-        (slice_dir / "state.json").write_text(json.dumps(state))
-        assert launch_fixes(slice_dir, {}) == [[sent_step("fixes", "active")]]
-
-
-def test_a_fixes_pass_ending_banks_its_step_and_runs_the_close_out_again():
-    """`fixes_ended`, at the pass's end, its exit or a killed driver's last
-    sign of life: `fixes` banked up to it and the close-out's clock, paused
-    for the pass, running from it; with no time known, the open stretch
-    dropped and the close-out left paused. `take_close_out_steps` moves a
-    pass's step still in flight over from the run's list of an older state,
-    and leaves one an earlier continuation finished."""
-    t0 = datetime(2026, 11, 20, 9, 0).astimezone()
-    at = (t0 + timedelta(seconds=90)).isoformat()
-    steps = [{"code": "close-out", "label": "Close-out", "state": "active",
-              "spent": 10, "paused": "fixes"},
-             {"code": "fixes", "label": "Fixes", "state": "active",
-              "spent": 5, "started": t0.isoformat()}]
-    close, fixes = run_loop.fixes_ended(steps, at)
-    assert (close["started"], close.get("paused"), close["spent"]) == (
-        at, None, 10)
-    assert (fixes["spent"], fixes.get("started")) == (95, None)
-    close, fixes = run_loop.fixes_ended(steps, None)
-    assert (close["paused"], fixes["spent"], fixes.get("started")) == (
-        "fixes", 5, None)
-    halted = [dict(steps[0], paused=run_loop.USAGE_HALT)]
-    assert run_loop.fixes_ended(halted, at) == halted
-    old = {"code": "fixes", "label": "Fixes", "state": "active"}
-    state = {"progress": DONE_RUN + [old]}
-    assert run_loop.take_close_out_steps(state) == [old]
-    assert state["progress"] == DONE_RUN
-    state = {"progress": DONE_RUN + [dict(old, state="done")]}
-    assert run_loop.take_close_out_steps(state) == []
-    assert len(state["progress"]) == 2
-
 
 def test_a_fixes_pass_that_never_runs_finishes_its_listed_step_unrun():
     """AIWF-200: the `fixes` step the launcher listed pending is on record
@@ -30759,10 +28379,10 @@ def test_the_run_keeps_a_plan_size_the_planning_wrote_and_counts_no_appended_pha
             planned, 1, None, "No card here")
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, _ = make_slice(tmp, phases=[("1", "First"), ("2", "Appended")])
-        assert run_loop.plan_size(slice_dir, ["2"]) == {
+        assert plan_phases.plan_size(slice_dir, ["2"]) == {
             "phases": 1, "acceptance_criteria": 0}
         (slice_dir / "verification.json").unlink()
-        assert run_loop.plan_size(slice_dir) is None, "no criteria to count"
+        assert plan_phases.plan_size(slice_dir) is None, "no criteria to count"
 
 
 class SpawningGateLoop(SpawningLoop, KcExitLoop):
@@ -30803,7 +28423,7 @@ def test_every_history_row_says_when_it_began_and_what_ran_it():
                            ("doc-writer", rows_of(slice_dir, "doc-writer"))):
             assert rows, role
             for row in rows:
-                assert (row["model"], row["effort"]) == run_loop.MODELS[role]
+                assert (row["model"], row["effort"]) == driver_config.MODELS[role]
                 if role != "code-writer":
                     assert "kind" not in row, row
         assert rows_of(slice_dir, "test-agent")[0]["effort"] is None
@@ -30924,7 +28544,7 @@ def test_an_old_state_resumes_and_its_salvaged_round_takes_todays_facts():
         assert (row["session"], row["started_at"], row["kind"], row["model"],
                 row["effort"], row["plugin_version"]) == (
             "sess-hung", "2026-11-01T09:00:00+01:00", "first",
-            *run_loop.MODELS["code-writer"], OURS)
+            *driver_config.MODELS["code-writer"], OURS)
 
 
 def test_a_recovered_round_began_at_its_first_session_a_redispatch_at_its_own():
@@ -30955,7 +28575,7 @@ def test_a_recovered_round_began_at_its_first_session_a_redispatch_at_its_own():
         assert (limit["started_at"], review["started_at"]) == (seen[2], seen[3])
         assert iso(seen[3]) >= iso(seen[2])
         assert (limit["model"], limit["effort"]) == \
-            run_loop.MODELS["code-reviewer"]
+            driver_config.MODELS["code-reviewer"]
 
 
 def test_the_wrap_ups_rows_are_its_first_dispatchs_and_its_gate_is_kept():
@@ -30967,7 +28587,7 @@ def test_the_wrap_ups_rows_are_its_first_dispatchs_and_its_gate_is_kept():
         assert run_to_exit(r) == 0
         [row] = rows_of(slice_dir, "wrap-up")
         assert (row["kind"], row["model"], row["effort"]) == (
-            "first", *run_loop.MODELS["wrap-up"])
+            "first", *driver_config.MODELS["wrap-up"])
         assert iso(row["started_at"]) <= iso(row["ts"])
         [gate] = rows_of(slice_dir, "wrap-up-gate")
         assert gate["model"] is None and "kind" not in gate
@@ -30998,7 +28618,7 @@ def test_the_fixes_pass_rows_are_its_kind_and_its_gate_is_kept():
         assert fixes_to_exit(r) == 0
         [row] = rows_of(w.slice_dir, "wrap-up")
         assert (row["kind"], row["model"]) == (
-            "fixes", run_loop.MODELS["wrap-up"][0])
+            "fixes", driver_config.MODELS["wrap-up"][0])
         gate = rows_of(w.slice_dir, "delivery-gate")[0]
         kept = json.loads((rec.of(w.slice_dir) / "gates"
                            / "delivery-gate_1.json").read_text())
@@ -31121,7 +28741,7 @@ class KcCountsLoop(SweepRunLoop):
 
     def _gate_exec(self, argv, cwd, log_file, env=None):
         rc_ = super()._gate_exec(argv, cwd, log_file, env)
-        text = self.outputs.get(run_loop.gate_cmd_key(argv))
+        text = self.outputs.get(gate_commands.gate_cmd_key(argv))
         if text:
             log_file.write(text)
         return rc_
@@ -31241,7 +28861,7 @@ def test_a_wrap_up_gate_keeps_the_tests_its_command_counted():
 
 def test_a_reader_that_raises_leaves_no_count_and_every_outcome_recorded():
     with tempfile.TemporaryDirectory() as tmp, \
-            patched(run_loop.labeller_tools, kc_test_counts=counts_raise):
+            patched(labeller_tools, kc_test_counts=counts_raise):
         slice_dir, repo = make_slice(tmp)
         r = KcCountsLoop(slice_dir, [], repo_root=repo, outputs={
             (PROJECT, "test"): kc_pytest_out(PROJECT, 12)})
@@ -31255,7 +28875,7 @@ def test_a_reader_that_raises_leaves_no_count_and_every_outcome_recorded():
         assert green and r.state["history"][-1]["outcome"] == "green"
         assert "test_counts" not in r.state["history"][-1]
     with tempfile.TemporaryDirectory() as tmp, \
-            patched(run_loop.labeller_tools, kc_test_counts=counts_raise):
+            patched(labeller_tools, kc_test_counts=counts_raise):
         slice_dir, repo = make_slice(tmp)
         r = KcCountsLoop(slice_dir, [V["exec_done"], V["review_signoff"],
                                      *TAIL], repo_root=repo, outputs={
@@ -31358,14 +28978,14 @@ def test_the_files_over_the_limit_get_a_split_phase_per_target():
                    "4": ("../specs", found[3:])}
         assert state["refactor"] == {
             "phases": {pid: {"target": target,
-                             "findings": [run_loop.finding_record(f)
+                             "findings": [refactor_split.finding_record(f)
                                           for f in mine],
                              "appended": True}
                        for pid, (target, mine) in targets.items()},
             "left": []}
         plan = (slice_dir / "plan.md").read_text()
         for pid, (target, mine) in targets.items():
-            section = run_loop.phase_section_text(plan, pid)
+            section = plan_phases.phase_section_text(plan, pid)
             assert section.startswith(
                 f"### P{pid} — Split the files over 1,000 lines in {target}"
                 " ✅ DONE")
@@ -31422,9 +29042,9 @@ def test_a_file_the_split_phases_left_over_is_a_decision_for_the_operator():
         state = load_state(slice_dir)
         assert state["known_phases"] == ["1", "2", "3"]
         assert state["refactor"]["left"] == [
-            {**run_loop.finding_record(over("src/big.py", 1100)),
+            {**refactor_split.finding_record(over("src/big.py", 1100)),
              "reported": True},
-            {**run_loop.finding_record(page), "reported": True}]
+            {**refactor_split.finding_record(page), "reported": True}]
         entries = json.loads(
             (slice_dir / "close-out.json").read_text())["entries"]
         assert [(e["id"], e["kind"]) for e in entries] == [
@@ -31453,7 +29073,7 @@ def test_a_file_the_split_phases_left_over_is_a_decision_for_the_operator():
         assert mine["consequence"] == run_loop.refactor_check.left_over(
             over("src/big.py", 1100)).consequence
         assert mine["evidence"] == "witnessed"
-        assert mine["labels"] == {**run_loop.LEFT_OVER_LABELS,
+        assert mine["labels"] == {**refactor_split.LEFT_OVER_LABELS,
                                   "repo": repo.name}
         assert [close_out_routes.route(e, close_out_slices.touched_repos(slice_dir))[0]
                 for e in entries] == ["operator:decision"] * 2
@@ -31528,13 +29148,13 @@ def test_a_function_finding_keeps_its_name_and_lines_across_a_resume():
         r2 = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
                                       *TAIL], resume=True, repo_root=repo)
         assert run_to_exit(r2) == 0 and not r2.script
-        section = run_loop.phase_section_text(
+        section = plan_phases.phase_section_text(
             (slice_dir / "plan.md").read_text(), "2")
         assert section.startswith(
             "### P2 — Cut the functions at complexity 35 or over in ")
         assert rc_.phase_text([function]) in section
         assert load_state(slice_dir)["refactor"]["left"] == [
-            {**run_loop.finding_record(left), "reported": True}]
+            {**refactor_split.finding_record(left), "reported": True}]
         entries = json.loads(
             (slice_dir / "close-out.json").read_text())["entries"]
         assert [e["headline"] for e in entries if e["kind"] == "decision"] \
@@ -31687,7 +29307,7 @@ def test_a_plan_with_no_phases_starts_at_the_split_step():
         state = load_state(slice_dir)
         assert state["refactor"] == {
             "phases": {"1": {"target": PROJECT,
-                             "findings": [run_loop.finding_record(big)],
+                             "findings": [refactor_split.finding_record(big)],
                              "appended": True}},
             "left": []}
         assert state["known_phases"] == ["1"]
@@ -31695,7 +29315,7 @@ def test_a_plan_with_no_phases_starts_at_the_split_step():
         assert state["phases"]["1"]["status"] == "merged"
         plan = (slice_dir / "plan.md").read_text()
         assert plan.startswith(NO_PHASES_PLAN.rstrip("\n"))
-        section = run_loop.phase_section_text(plan, "1")
+        section = plan_phases.phase_section_text(plan, "1")
         assert section.startswith(
             f"### P1 — Split the files over 1,000 lines in {PROJECT} ✅ DONE")
         assert f"Target: {PROJECT}" in section
