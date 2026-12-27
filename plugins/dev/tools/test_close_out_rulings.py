@@ -21,6 +21,8 @@ import close_out_routes  # noqa: E402
 import close_out_rulings  # noqa: E402
 import close_out_store  # noqa: E402
 import close_out_worklist  # noqa: E402
+import plugin_install  # noqa: E402
+import run_records  # noqa: E402
 from close_out_store import ReportError  # noqa: E402
 from testkit_close_out import (  # noqa: E402
     ACTION,
@@ -37,7 +39,6 @@ from testkit_close_out import (  # noqa: E402
     store,
     with_flags,
 )
-from testkit_driver import run_loop  # noqa: E402
 
 # -- absorb -------------------------------------------------------------------
 
@@ -424,7 +425,7 @@ def test_closing_the_report_keeps_its_fates_in_the_slices_run_records():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir = make_slice(tmp)
         data = Path(tmp) / "plugin-data"
-        folder = run_loop.run_records_dir(slice_dir, data_dir=data)
+        folder = run_records.run_records_dir(slice_dir, data_dir=data)
         folder.mkdir(parents=True)
         (folder / "slice.json").write_text(json.dumps({"slice": slice_dir.name,
                                                        "card": "P-9"}))
@@ -435,12 +436,12 @@ def test_closing_the_report_keeps_its_fates_in_the_slices_run_records():
         b1 = store(slice_dir)["entries"][0]["id"]
         close_out_edits.strike_entry(slice_dir, b1, "fixed in `abc1234`", by="wrap-up",
                                      commit="abc1234", date="2026-11-01")
-        was = run_loop.plugin_data_dir
-        run_loop.plugin_data_dir = lambda tools_dir=None: data
+        was = plugin_install.plugin_data_dir
+        plugin_install.plugin_data_dir = lambda tools_dir=None: data
         try:
             assert close_out_rulings.close_report(slice_dir, date="2026-11-02") == (1, [])
         finally:
-            run_loop.plugin_data_dir = was
+            plugin_install.plugin_data_dir = was
         facts = json.loads((folder / "slice.json").read_text())
         assert facts["card"] == "P-9", "the keys the loops wrote stay"
         assert facts["close_out"] == {"entries": 2, "fixed": 1, "carded": 0, "closed": 1}

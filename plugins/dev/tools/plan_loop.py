@@ -39,7 +39,7 @@ carry pointers, not relayed content. State persists in
 
 One loop plans a slice at a time: it holds <slice>/plan.lock for the run,
 the lock's note naming its KubeCoder environment, host and pid with a
-heartbeat (run_loop's SliceLock), and plan_state.json's `driver` recording
+heartbeat (loop_locks.SliceLock), and plan_state.json's `driver` recording
 the same for `status`. A second plan loop — or one started while the
 slice's run loop holds run.lock — is refused with exit 2, naming the holder.
 
@@ -55,7 +55,7 @@ report is the run's to render, and registering it the run's continuation.
 
 The loop pushes the spec repo after each commit of its own and after each
 session it dispatched returns, where `push.enabled` is on and the launch
-carries `--spec-push` (run_loop.push_spec); a push it could not make, or was
+carries `--spec-push` (spec_repo_push.push_spec); a push it could not make, or was
 not permitted to, is plan_state.json's `spec_unpushed` until one lands.
 
 All loop and session output goes to <slice>/plan_log.txt; stdout carries the
@@ -77,7 +77,7 @@ shows the planning's steps from its start. It touches no state file and no
 lock: the grounding's start waits in the slice's run records
 (`GROUND_CLOCK`).
 
-Pilot's halt file (run_loop.HALT_FILE) is looked for before every pass:
+Pilot's halt file (loop_halts.HALT_FILE) is looked for before every pass:
 present, the loop exits 7 with plan_state.json current, and the rerun once
 it is gone takes the next pass; present at the start, nothing runs. A pass
 whose session the account's usage limit ended exits 7 too, the reset in the
@@ -135,52 +135,53 @@ import asks_checks  # noqa: E402
 import by_hand  # noqa: E402
 import debrief  # noqa: E402
 import github_target  # noqa: E402
+import kc_environment  # noqa: E402
+import kc_session  # noqa: E402
+import loop_basics  # noqa: E402
+import loop_errors  # noqa: E402
+import loop_git  # noqa: E402
+import loop_halts  # noqa: E402
+import loop_locks  # noqa: E402
 import pilot_progress  # noqa: E402
 import pilot_steps  # noqa: E402
 import project_config  # noqa: E402
 import run_loop  # noqa: E402
+import run_records  # noqa: E402
+import spec_repo_push  # noqa: E402
 from close_out import dispatch_line  # noqa: E402
 from close_out_edits import SEEDED, seed_action  # noqa: E402
 from close_out_store import ReportError, init_report, report_path, store_path  # noqa: E402
-from run_loop import (  # noqa: E402
-    AGENTS_DIR,
-    EXIT_HALTED,
-    PHILOSOPHY_LINE,
-    PROGRESS_START,
+from kc_session import (  # noqa: E402
     SPAWN_ENV,
-    SPEC_PUSH_HELP,
+    _orchestrator_record,
+    _transcript_path,
+    spawn_flags,
+)
+from loop_basics import _now_hms, _read_json  # noqa: E402
+from loop_errors import Halted  # noqa: E402
+from loop_halts import EXIT_HALTED  # noqa: E402
+from loop_locks import SliceLock, driver_line, holder_note  # noqa: E402
+from plugin_install import (  # noqa: E402
+    assert_plugin_current,
+    plugin_version,
+    resolve_skills,
+)
+from run_loop import (  # noqa: E402
+    PROGRESS_START,
     WAIT_FOR_HELP,
-    Halted,
-    RunRecords,
-    SliceLock,
     _append_wait_line,
     _exit_status,
-    _git_toplevel,
-    _now_hms,
-    _now_iso,
-    _orchestrator_record,
     _protocol_failure_detail,
-    _read_json,
-    _transcript_path,
-    assert_plugin_current,
     assert_verification_keys,
-    driver_line,
-    holder_note,
-    lock_held,
     parse_plan,
     parse_push_holds,
-    plugin_version,
     render_asks_document,
-    resolve_skills,
-    run_kc_session,
-    run_records_dir,
-    skill_line,
-    skills_named,
-    spawn_flags,
-    spec_unpushed_line,
     stop_driver,
     wait_on_driver,
 )
+from run_prompts import PHILOSOPHY_LINE, skill_line, skills_named  # noqa: E402
+from run_records import RunRecords, run_records_dir  # noqa: E402
+from spec_repo_push import SPEC_PUSH_HELP, spec_unpushed_line  # noqa: E402
 
 SCRIPT = Path(__file__).resolve()
 PLAN_TEMPLATE_DOC = SCRIPT.parents[1] / "docs" / "plan-template.md"
@@ -209,7 +210,7 @@ STEP_LABELS = {"ground": "Plan · ground", "write": "Plan · write",
 
 # Where the grounding's start waits between the session's `progress --ground
 # start` (or `active`) and its `--ground done`, which times the step from it:
-# a file of the slice's run records (run_loop.run_records_dir), outside the
+# a file of the slice's run records (run_records.run_records_dir), outside the
 # spec repo, so the wait dirties no slice folder. The preparer's own start,
 # for its entry in plan_debrief.json, is noted apart, in that file
 # (debrief.py's `ground`), by the same two calls.
@@ -296,7 +297,7 @@ SECRET_FILES_DIR = Path("/run/secrets")
 def config_secrets(text: str) -> tuple[set[str], set[str]]:
     """The secrets an environment's `.kubecoder/config.yaml` declares: the
     variables its `secrets:` mapping names, and the catalog keys its
-    `secretFiles:` list names. The line scan `run_loop.config_services`
+    `secretFiles:` list names. The line scan `kc_environment.config_services`
     makes: comments skipped, each key's lines ending at the next top-level
     key."""
     names: set[str] = set()
@@ -312,7 +313,7 @@ def config_secrets(text: str) -> tuple[set[str], set[str]]:
             if match := SECRET_ITEM_RE.match(stripped):
                 names.add(match.group(1))
         elif key == "secretFiles:":
-            if match := run_loop.SERVICE_ITEM_RE.match(stripped):
+            if match := kc_environment.SERVICE_ITEM_RE.match(stripped):
                 files.add(match.group(1))
     return names, files
 
@@ -326,8 +327,8 @@ def secrets_check(rulings: list, host_root: Path, relaunch: str) -> str | None:
     (`run_loop.tools_waived`). A variable set to an empty value counts as set:
     a restart, the fix this names, would not change it."""
     host = Path(host_root).resolve()
-    config = host / run_loop.ENV_CONFIG_REL
-    names, files = config_secrets(run_loop._read_text(config))
+    config = host / kc_environment.ENV_CONFIG_REL
+    names, files = config_secrets(loop_basics._read_text(config))
     missing = [f"- {name} — declared under `secrets:`, not set in this pod"
                for name in sorted(names) if name not in os.environ]
     missing += [f"- {SECRET_FILES_DIR / key} — declared under `secretFiles:`, "
@@ -822,11 +823,11 @@ class PlanLoop:
         self._log_file = None
         # Sessions spawn in the target repo, not the spec repo: the loop is
         # launched from it, and the agents read the code there.
-        self.repo_root = _git_toplevel()
+        self.repo_root = loop_git._git_toplevel()
         self._philosophy: str | None = None
         # One plan loop per slice (`_take_plan_lock`), held for the run.
         self._plan_lock = SliceLock(self.slice_dir / "plan.lock")
-        # The slice's run records (run_loop.RunRecords), opened at the first
+        # The slice's run records (run_records.RunRecords), opened at the first
         # write; and the plugin this process runs, which every row names.
         self._records: RunRecords | None = None
         self._plugin_version = plugin_version()
@@ -835,7 +836,7 @@ class PlanLoop:
 
     def _save_state(self) -> None:
         """plan_state.json, and its whole copy in the run records."""
-        self.state["updated_at"] = _now_iso()
+        self.state["updated_at"] = loop_basics._now_iso()
         tmp = self.state_path.with_suffix(".json.tmp")
         with open(tmp, "w") as f:
             json.dump(self.state, f, indent=2)
@@ -844,7 +845,7 @@ class PlanLoop:
         self._run_records().write("plan_state.json", self.state)
 
     def _run_records(self) -> RunRecords:
-        """The slice's run records (run_loop.run_records_dir), opened at
+        """The slice's run records (run_records.run_records_dir), opened at
         the loop's first write, which logs where they are kept or that none
         are; a write that fails is logged once."""
         if self._records is None:
@@ -862,22 +863,22 @@ class PlanLoop:
     def _keep_start_facts(self) -> None:
         """At the loop's start, in the run records: the slice's card and
         title in its slice.json, and the project's file-class rules
-        (`run_loop.keep_project_rules`). Bookkeeping: it never holds up
+        (`run_records.keep_project_rules`). Bookkeeping: it never holds up
         the loop."""
         def say(line: str) -> None:
             self.log(f"[records] {line}")
 
         try:
             records = self._run_records()
-            run_loop.keep_slice_facts(records, self.slice_dir,
-                                      run_loop.slice_card_and_title(self.slice_dir))
+            run_records.keep_slice_facts(records, self.slice_dir,
+                                         run_records.slice_card_and_title(self.slice_dir))
             try:
                 cfg = project_config.load(self.repo_root)
             except project_config.ConfigError as e:
                 say("the project's file-class rules not kept: "
                     + str(e).splitlines()[0])
             else:
-                run_loop.keep_project_rules(records, cfg)
+                run_records.keep_project_rules(records, cfg)
         except Exception as e:
             say(f"the slice's facts not kept ({type(e).__name__}: {e})")
 
@@ -887,8 +888,8 @@ class PlanLoop:
         try:
             size = run_loop.plan_size(self.slice_dir)
             if size:
-                run_loop.keep_slice_facts(self._run_records(), self.slice_dir,
-                                          {"plan": size})
+                run_records.keep_slice_facts(self._run_records(), self.slice_dir,
+                                             {"plan": size})
         except Exception as e:
             self.log(f"[records] the plan's size not kept ({type(e).__name__}: {e})")
 
@@ -912,7 +913,7 @@ class PlanLoop:
         state, and nothing here may mask the exit."""
         if not self._owns_state:
             return
-        at = _now_iso()
+        at = loop_basics._now_iso()
         # The time the loop then stands stopped — a wait on the operator's
         # answers above all — is no time of the step it stopped in: its open
         # stretch is banked here, and the pass after it finishes it from that.
@@ -936,7 +937,7 @@ class PlanLoop:
         this process's."""
         dispatch = dispatch or {}
         self.state["history"].append({
-            "ts": _now_iso(), "role": role, "round": round_,
+            "ts": loop_basics._now_iso(), "role": role, "round": round_,
             "outcome": outcome, "summary": summary, "session": session,
             "transcript": _transcript_path(self.repo_root, session),
             "duration_s": duration_s,
@@ -974,7 +975,7 @@ class PlanLoop:
         and carries it from round 2 on: each pass opens a round of its own."""
         code = pilot_steps.step_code(kind, round_)
         label += f" {round_}" if round_ >= 2 else ""
-        started = _now_iso()
+        started = loop_basics._now_iso()
         why = self.state.pop("why_next", None)
         if round_ < 2:
             why = None
@@ -1120,7 +1121,7 @@ class PlanLoop:
         return self.git("rev-parse", "--abbrev-ref", "HEAD")
 
     def _push_spec(self) -> None:
-        """Push the spec repo (run_loop.push_spec) — after each commit of the
+        """Push the spec repo (spec_repo_push.push_spec) — after each commit of the
         loop's there and after each session it dispatched returns — and keep
         plan_state.json's `spec_unpushed` as the answer leaves it, logged
         when its story changes. Permitted only where `push.enabled`, read
@@ -1129,17 +1130,17 @@ class PlanLoop:
         the record's error. What is pushed is plan_state.json's `base`,
         never the branch the tree stands on. Never raises."""
         try:
-            refused = run_loop.spec_push_refusal(self.repo_root,
-                                                 self.spec_push)
+            refused = spec_repo_push.spec_push_refusal(self.repo_root,
+                                                       self.spec_push)
             root = Path(self._spec_root())
             base = self.state.get("base") or None
             previous = self.state.get("spec_unpushed")
-            record = run_loop.push_spec(
+            record = spec_repo_push.push_spec(
                 root, refused=refused,
                 previous=previous if isinstance(previous, dict) else None,
                 branch=base)
-            changed, line = run_loop.settle_spec_push(self.state, record,
-                                                      root, base)
+            changed, line = spec_repo_push.settle_spec_push(self.state, record,
+                                                            root, base)
             if changed:
                 self._save_state()
             if line:
@@ -1202,7 +1203,7 @@ class PlanLoop:
                     self._checkout_logged = True
                     self.log(f"[plugin] {said}")
             assert_verification_keys(self.slice_dir)
-        except run_loop.Bailout as e:
+        except loop_errors.Bailout as e:
             raise Bailout(e.reason, details=e.details) from None
 
     # -- session spawning ----------------------------------------------------
@@ -1213,10 +1214,10 @@ class PlanLoop:
         pushed (`_push_spec`) — what the nudged session committed there, a
         hand-back fixed, goes out with it."""
         self.log(f"{label} nudging the session (resume)")
-        with run_loop.pushing_after(self._push_spec):
+        with spec_repo_push.pushing_after(self._push_spec):
             try:
                 self._assert_current()
-                _, result = run_kc_session(
+                _, result = kc_session.run_kc_session(
                     prompt=prompt, cwd=str(self.repo_root),
                     timeout=NUDGE_TIMEOUT, resume_session=session_id,
                     extra_env=SPAWN_ENV, flags=spawn_flags(role, self.log),
@@ -1230,12 +1231,12 @@ class PlanLoop:
     @staticmethod
     def _halt_at_limit(result, where: str) -> None:
         """Halt where the account's usage limit ended the session, as the run
-        loop does (`run_loop.UsageLimitHalt`) — the session limit too, which
+        loop does (`loop_halts.UsageLimitHalt`) — the session limit too, which
         this loop has no wait for."""
-        limit = (run_loop.usage_limit_notice(result)
-                 or run_loop.session_limit_notice(result))
+        limit = (loop_halts.usage_limit_notice(result)
+                 or loop_halts.session_limit_notice(result))
         if limit is not None:
-            raise run_loop.UsageLimitHalt(where, limit)
+            raise loop_halts.UsageLimitHalt(where, limit)
 
     def _philosophy_line(self) -> str:
         """The project's change-discipline pointer, carried by every
@@ -1320,7 +1321,7 @@ class PlanLoop:
         or bailing, the spec repo is pushed (`_push_spec`): what it committed
         there goes out with it. `kind` is a writer pass's, for its row
         (`_writer_pass`)."""
-        with run_loop.pushing_after(self._push_spec):
+        with spec_repo_push.pushing_after(self._push_spec):
             return self._spawn_session(role, prompt, verdict_path, round_,
                                        kind)
 
@@ -1365,13 +1366,13 @@ class PlanLoop:
             self._assert_current()
             self.log(f"{label} session starting")
             verdict_path.unlink(missing_ok=True)
-            dispatch["started_at"] = _now_iso()
+            dispatch["started_at"] = loop_basics._now_iso()
             self.state["in_flight"] = {
                 "role": role, "round": round_,
                 "verdict_path": str(verdict_path), "session": None,
                 **dispatch}
             self._save_state()
-            returncode, result = run_kc_session(
+            returncode, result = kc_session.run_kc_session(
                 prompt=prompt, cwd=str(self.repo_root),
                 timeout=TIMEOUTS[role], agent=role, model=model,
                 effort=effort, extra_env=SPAWN_ENV,
@@ -1500,7 +1501,7 @@ class PlanLoop:
                  f"slice {self.slice_num}: drop an empty {INCOMING_RULINGS}",
                  "--", *paths)
         sha = self.git("rev-parse", "HEAD")
-        row = {"ts": _now_iso(), "commit": sha, "rulings": count,
+        row = {"ts": loop_basics._now_iso(), "commit": sha, "rulings": count,
                "from": senders, "before": before}
         self.state.setdefault("folded_rulings", []).append(row)
         self._save_state()
@@ -1896,7 +1897,7 @@ class PlanLoop:
         self._why_next("Resumed after the loop stopped: "
                        + bail.reason.replace("_", " "))
         payload = {"reason": bail.reason, "details": bail.details,
-                   "ts": _now_iso()}
+                   "ts": loop_basics._now_iso()}
         with open(self.slice_dir / "plan_bailout.json", "w") as f:
             json.dump(payload, f, indent=2)
             f.write("\n")
@@ -1911,11 +1912,11 @@ class PlanLoop:
         """kc's --agent does not validate names; assert the two roles resolve
         before dispatching anything."""
         missing = [role for role in ("plan-writer", "plan-reviewer")
-                   if not (AGENTS_DIR / f"{role}.md").is_file()]
+                   if not (kc_session.AGENTS_DIR / f"{role}.md").is_file()]
         if missing:
             print("Error: agent definition(s) not found: "
                   + ", ".join(missing)
-                  + f" (searched {AGENTS_DIR}) — reinstall the dev plugin",
+                  + f" (searched {kc_session.AGENTS_DIR}) — reinstall the dev plugin",
                   file=sys.stderr)
             sys.exit(2)
 
@@ -1939,7 +1940,7 @@ class PlanLoop:
         if not self.state:
             self.state = {
                 "slice": self.slice_name,
-                "created_at": _now_iso(),
+                "created_at": loop_basics._now_iso(),
                 "plugin_version": plugin_version(),
                 "orchestrator": _orchestrator_record(),
                 "phase": "reviewing" if self._has_phases() else "writing",
@@ -2191,7 +2192,7 @@ class PlanLoop:
                   file=sys.stderr)
             sys.exit(2)
         run_lock = self.slice_dir / "run.lock"
-        if lock_held(run_lock):
+        if loop_locks.lock_held(run_lock):
             self._plan_lock.release()
             note = holder_note(run_lock) or "(no holder note)"
             print(f"Error: {run_lock} is held — a run loop is running this "
@@ -2227,8 +2228,8 @@ class PlanLoop:
     def _run(self) -> None:
         # Before anything is read or written: a halt at the start runs
         # nothing, and the start after it is the same command again.
-        if run_loop.halt_requested():
-            print(f"Halted: {run_loop.HALT_FILE} is present — Pilot's halt "
+        if loop_halts.halt_requested():
+            print(f"Halted: {loop_halts.HALT_FILE} is present — Pilot's halt "
                   "holds, and the plan loop does not start. Rerun once the "
                   "file is gone.", file=sys.stderr)
             sys.exit(EXIT_HALTED)
@@ -2279,7 +2280,7 @@ class PlanLoop:
                 # Pilot's halt, between passes — the safe point: the
                 # pass in flight finishes, and the rerun takes the next
                 # one from `phase`, its round not yet drawn.
-                if phase in HALT_PASSES and run_loop.halt_requested():
+                if phase in HALT_PASSES and loop_halts.halt_requested():
                     raise Halted(f"before the {HALT_PASSES[phase]}")
                 if phase == "writing":
                     self._writer_pass(initial=True)
@@ -2319,17 +2320,17 @@ class PlanLoop:
             sys.exit(130)
         except Halted as halt:
             self._exit_facts = {
-                "halted": run_loop.halted_said(run_loop.halt_facts(halt))}
-            if isinstance(halt, run_loop.UsageLimitHalt):
+                "halted": loop_halts.halted_said(loop_halts.halt_facts(halt))}
+            if isinstance(halt, loop_halts.UsageLimitHalt):
                 self._leave_the_pass(phase, rounds)
-            cause, lifts = run_loop.halt_cause(halt)
+            cause, lifts = loop_halts.halt_cause(halt)
             self.log(f"HALTED {halt.where}: {cause} — plan_state.json is "
                      f"current; rerun {lifts}")
             print(f"Halted {halt.where}: {cause} — rerun {lifts}.",
                   file=sys.stderr)
             sys.exit(EXIT_HALTED)
 
-        at = _now_iso()
+        at = loop_basics._now_iso()
         self._progress(lambda steps: pilot_steps.finish_active(steps, at))
         self.log(f"plan complete: {self.state['writer_rounds']} writer "
                  f"pass(es), review on file")
@@ -2439,7 +2440,7 @@ def ground_clock(slice_dir: Path, state: str, log_line,
     if folder is None:
         return None
     path = folder / GROUND_CLOCK
-    now = now or _now_iso()
+    now = now or loop_basics._now_iso()
     if state == pilot_steps.ACTIVE:
         RunRecords(folder, log_line).write(GROUND_CLOCK, {"started": now})
         return None

@@ -204,17 +204,13 @@ answered · 2 no slice dir or state.json, or a driver holding run.lock.
 """
 
 import argparse
-import ast
 import contextlib
 import copy
 import dataclasses
-import fcntl
-import functools
 import hashlib
 import json
 import os
 import re
-import select
 import shlex
 import shutil
 import signal
@@ -222,17 +218,14 @@ import socket
 import stat
 import subprocess
 import sys
-import tempfile
 import textwrap
 import threading
 import time
 import traceback
-import warnings
 from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import NamedTuple
-from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -246,8 +239,13 @@ import fixes_delivery  # noqa: E402
 import github_target  # noqa: E402
 import held_elsewhere  # noqa: E402
 import history_rewrite  # noqa: E402
+import kc_environment  # noqa: E402
+import kc_session  # noqa: E402
 import labeller_tools  # noqa: E402
-import long_run  # noqa: E402
+import loop_basics  # noqa: E402
+import loop_git  # noqa: E402
+import loop_halts  # noqa: E402
+import loop_locks  # noqa: E402
 import over_a_stop  # noqa: E402
 import owed  # noqa: E402
 import pilot_progress  # noqa: E402
@@ -259,6 +257,7 @@ import red_run  # noqa: E402
 import refactor_check  # noqa: E402
 import run_tail  # noqa: E402
 import slice_commits  # noqa: E402
+import spec_repo_push  # noqa: E402
 import take_back  # noqa: E402
 from close_out import dispatch_line, verb_usage  # noqa: E402
 from close_out_document import render_report, stamp_header  # noqa: E402
@@ -295,7 +294,88 @@ from close_out_worklist import (  # noqa: E402
     worklist_view,
 )
 from close_out_wrap_up import restore_wrap_up_writes, wrap_up_dropped  # noqa: E402
+from kc_environment import (  # noqa: E402
+    ENV_CONFIG_REL,
+    MANIFEST_REL,
+    RUN_RELAUNCH,
+    SETUP_TIMEOUT,
+    MissingTool,
+    TargetNotCloned,
+    config_services,
+    declared_tools,
+    kill_text,
+    killed_containers,
+    killed_label,
+    manifest_tools,
+    missing_services,
+    missing_services_details,
+    missing_tools,
+    missing_tools_details,
+    not_cloned_message,
+    oom_killed_ask,
+    oom_killed_bailout,
+    unavailable_tool,
+)
+from kc_session import (  # noqa: E402
+    SPAWN_ENV,
+    _orchestrator_record,
+    _transcript_path,
+    spawn_flags,
+    swallowed_nudge,
+)
+from loop_basics import (  # noqa: E402
+    _clip,
+    _log_from,
+    _now_hms,
+    _one_line,
+    _read_json,
+    _read_text,
+    _today,
+    _write_state,
+)
 from loop_errors import Bailout, FixesLeftOut, Halted  # noqa: E402
+from loop_git import (  # noqa: E402
+    INDEX_LOCK_WAIT,
+    MERGE_ATTEMPTS,
+    behaviour_unchanged,
+    every_changed_file,
+    glob_pathspecs,
+    overwritten_paths,
+    put_tree,
+    scratch_clone_findings,
+    spec_root_for,
+    text_changes,
+)
+from loop_halts import (  # noqa: E402
+    EXIT_HALTED,
+    HALT_POLL,
+    SESSION_LIMIT_FALLBACK,
+    SESSION_LIMIT_GRACE,
+    SESSION_LIMIT_MAX_SLEEP,
+    UsageLimitHalt,
+    halt_cause,
+    halt_facts,
+    halt_requested,
+    halted_said,
+    parse_session_limit_reset,
+    session_limit_notice,
+    usage_limit_notice,
+)
+from loop_locks import (  # noqa: E402
+    DevLock,
+    SliceLock,
+    driver_line,
+    holder_note,
+    ignore_run_lock,
+    note_fields,
+    recorded_driver_live,
+)
+from plugin_install import (  # noqa: E402
+    TOOLS_DIR,
+    assert_plugin_current,
+    plugin_version,
+    resolve_skills,
+)
 from redact_secrets import RedactionError, is_examined, redact  # noqa: E402
 from run_prompts import (  # noqa: E402
     CLOSE_OUT_LINE,
@@ -342,6 +422,20 @@ from run_prompts import (  # noqa: E402
     set_aside_line,
     skill_line,
     skills_named,
+)
+from run_records import (  # noqa: E402
+    RunRecords,
+    keep_project_rules,
+    keep_slice_facts,
+    run_records_dir,
+    slice_card_and_title,
+)
+from spec_repo_push import (  # noqa: E402
+    SPEC_PUSH_HELP,
+    pushing_after,
+    settle_spec_push,
+    spec_push_refusal,
+    spec_unpushed_line,
 )
 from sweep_prompts import (  # noqa: E402
     BEFORE_FIXES,
@@ -462,22 +556,12 @@ MODELS: dict[str, tuple[str, str | None]] = {
     "test-fixer": ("sonnet", None),
 }
 
-# The plugin name. Installed agents resolve as `dev:<role>`; the driver
-# dispatches by the namespaced name so the lookup cannot land on a
-# same-named agent the target repo happens to ship.
-AGENT_NAMESPACE = "dev"
-
 # Roles the driver dispatches with --agent, plus the sub-agents the procedure
 # docs route to. `kc session create-headless --agent` does not validate the
 # name — an unknown agent spawns a plain SDK session that answers anyway — so
 # the driver asserts these definitions exist before any dispatch.
 REQUIRED_AGENTS = ("code-writer", "code-reviewer", "doc-writer", "wrap-up",
                    "test-agent", "test-fixer")
-
-# Where those definitions live: this script is <plugin>/tools/run_loop.py, so
-# the agents ship one level up. Resolved from __file__, not the target repo —
-# the workflow is plugin-shipped and a run can target any repo.
-AGENTS_DIR = Path(__file__).resolve().parents[1] / "agents"
 
 TIMEOUTS = {
     "code-writer": 7200,
@@ -491,16 +575,6 @@ TIMEOUTS = {
 
 GATE_TIMEOUT = 3600
 NUDGE_TIMEOUT = 900
-
-# A run-start `kc project setup`, per repo (`_setup_targets`): an install
-# still going after 15 minutes is hung, and the run goes on without it.
-SETUP_TIMEOUT = 900
-
-# How often a running send is asked for its session id. The engine reports it
-# from the turn's first stream event, so the id is knowable seconds in — and a
-# round whose send hangs after the turn is reattachable only if the driver
-# heard it (#957).
-SESSION_ID_POLL = 5
 
 # The full test run and the gates after it run all three verbs; the per-phase
 # gate runs test and lint (AIWF-105), and build breakage there surfaces at the
@@ -665,236 +739,6 @@ BAIL_STAGES = {"review": "at the slice review",
 # The `run_phase` values of the steps after the slice review: a resume that
 # re-enters one of them owes neither the full test run nor the review again.
 PAST_REVIEW = ("wrap-up", "docs", "delivery", "acceptance")
-# The spawn environment of every dispatched session (plan_loop imports it).
-# Ephemeral sessions must not pay the 1-hour cache-write premium; and the
-# prefix they carry on every turn is trimmed of what no headless role uses —
-# the operator's auto-memory (per-user, per-cwd, never read or written by a
-# dispatched role) and Claude Code's bundled skills (code-review, dataviz,
-# … — never invoked by one). Measured 2026-08-23 at ctx1 −3.3 k tokens per
-# session (≈ 10 % of the 32 k prefix), identical across roles. The plugin's
-# own agents and skills still register.
-SPAWN_ENV = {
-    "FORCE_PROMPT_CACHING_5M": "1",
-    "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
-    "CLAUDE_CODE_DISABLE_BUNDLED_SKILLS": "1",
-}
-
-# Set on every session `run_kc_session` creates, whatever the caller's
-# extra_env: the operator's session-start hook on the shared home injects
-# its delegation prose into every top-level session that lacks it, and a
-# dispatched role does its work itself (agent-dispatch.md § Spawning).
-LAUNCH_ENV = {"NO_ORCHESTRATION": "1"}
-
-# The claude flags `create-headless` passes through to the spawned claude
-# (kc's own pass-through, under claude's flag names), finishing the prefix
-# trim SPAWN_ENV starts — agent-dispatch.md § Spawning has the why and the
-# numbers. `--disable-slash-commands` for every role (the plugin's agents
-# are not skills and still register); `--strict-mcp-config` for every role
-# but the test-agent, which keeps the operator's MCP servers because it
-# drives CI through Jenkins. Sub-agents inherit the parent's trim.
-SPAWN_FLAGS = ("--disable-slash-commands",)
-
-# What a strict role passes beside `--strict-mcp-config`: kc's
-# `--disable-fleet-admin`, because strict keeps the fleetAdmin registration
-# kc prepends as an `--mcp-config` (KubeCoder D300), and a role's contract
-# gives it no reach over other environments. Where the environment holds no
-# grant the flag changes nothing.
-STRICT_FLAGS = ("--strict-mcp-config", "--disable-fleet-admin")
-MCP_ROLES = frozenset({"test-agent"})
-
-# The operator's MCP servers every dispatched role keeps, named one by one and
-# copied verbatim out of the user-level `~/.claude.json` (`mcpServers`) into a
-# config of the loop's own, which `--mcp-config` names beside
-# `--strict-mcp-config`. Everything else in that file stays out of a role's
-# session, so the trim above and its reason — no tracker reach, no tool
-# schemas a role never calls — still hold. Fieldnotes is where a role posts
-# the friction it hit while working, which is why every role needs it.
-# Gitblit is the read-only mirror of the operator's GitHub repos, so a role can
-# search the code of repos the environment does not check out (a slice ruling
-# may point it at gitblit's `find_files`); it needs no token. The KubeCoder
-# worker carries `notification`, so a ruling that asks a role to keep the
-# operator posted works as written. Naming the servers here is fine:
-# AIWorkflow is bespoke to this host.
-PROMOTED_MCP_SERVERS = ("fieldnotes", "gitblit", "kubecoder-worker")
-
-# The servers a strict role keeps beyond the promoted ones, copied the same
-# way into a config of its own (AIWF-131). Jenkins is the test-agent's to
-# drive and the wrap-up's to read: the wrap-up checks an entry whose claim
-# turns on a build in the build itself, its log and its tests, and its agent
-# file says never to trigger one. No other role gets it.
-ROLE_MCP_SERVERS = {"wrap-up": ("jenkins",)}
-
-# The two sides of that copy. A promoted entry may carry a bearer token, so the
-# copy lives under the user's home, which no repo contains — never a command
-# line, a log line, state.json or a slice folder. The path is stable and the
-# content identical from every writer (one home serves the environments
-# running loops concurrently) and the write is atomic, so a concurrent reader
-# sees one version or the other, never half a file. A role with servers of
-# its own has its own file beside it (`promoted_mcp_file`).
-USER_CLAUDE_JSON = ".claude.json"
-PROMOTED_MCP_FILE = ".claude/aiworkflow-promoted-mcp.json"
-
-
-def _user_home() -> Path:
-    """The home both sides of the promoted-MCP copy live under — one seam, so
-    a test never reads or writes the operator's own files."""
-    return Path.home()
-
-
-def promoted_mcp_servers(role: str | None = None) -> tuple[str, ...]:
-    """The servers a strict role's session keeps: PROMOTED_MCP_SERVERS, then
-    the role's own (ROLE_MCP_SERVERS)."""
-    return PROMOTED_MCP_SERVERS + ROLE_MCP_SERVERS.get(role, ())
-
-
-def promoted_mcp_file(role: str | None = None) -> str:
-    """The home-relative config a role's `--mcp-config` names:
-    PROMOTED_MCP_FILE, shared by every role without servers of its own, or
-    `aiworkflow-promoted-mcp-<role>.json` beside it for one with them — a
-    role's file is the same on every call, as a nudge's flags must be."""
-    if role not in ROLE_MCP_SERVERS:
-        return PROMOTED_MCP_FILE
-    return f"{PROMOTED_MCP_FILE.removesuffix('.json')}-{role}.json"
-
-
-def promoted_mcp_config(source: Path | None = None,
-                        role: str | None = None) -> tuple[dict, list[str]]:
-    """The role's servers (`promoted_mcp_servers`) as an `--mcp-config`
-    payload, copied verbatim out of the user-level `~/.claude.json`, plus
-    the names that file did not hold. A missing file, unreadable JSON or a
-    missing `mcpServers` promotes nothing and is not an error — the role
-    spawns without the server rather than the run failing. Only user-level
-    `mcpServers` is read; the per-project sections of that file are not."""
-    src = Path(source) if source is not None else _user_home() / USER_CLAUDE_JSON
-    try:
-        data = json.loads(src.read_text())
-    except (OSError, ValueError):
-        data = {}
-    servers = data.get("mcpServers") if isinstance(data, dict) else None
-    if not isinstance(servers, dict):
-        servers = {}
-    wanted = promoted_mcp_servers(role)
-    promoted = {name: servers[name] for name in wanted if name in servers}
-    missing = [name for name in wanted if name not in promoted]
-    return {"mcpServers": promoted}, missing
-
-
-def write_promoted_mcp_config(source: Path | None = None,
-                              dest: Path | None = None,
-                              role: str | None = None
-                              ) -> tuple[Path | None, list[str]]:
-    """Write the role's promoted config to `dest` (by default its
-    `promoted_mcp_file` under the home) — mode 0600, atomically (temp file in
-    the same directory, then os.replace) — and return (its path, the lines
-    to log). The path is None when nothing was promoted or the write failed;
-    neither stops a run."""
-    config, missing = promoted_mcp_config(source, role)
-    who = (f"the {role} spawns" if role in ROLE_MCP_SERVERS
-           else "dispatched roles spawn")
-    notes = [f"promoted MCP server {name!r} is not in ~/{USER_CLAUDE_JSON} — "
-             f"{who} without it" for name in missing]
-    if not config["mcpServers"]:
-        return None, notes
-    target = (Path(dest) if dest is not None
-              else _user_home() / promoted_mcp_file(role))
-    try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=str(target.parent),
-                                   prefix=".promoted-mcp-", suffix=".json")
-        try:
-            os.fchmod(fd, 0o600)
-            with os.fdopen(fd, "w") as handle:
-                json.dump(config, handle, indent=2)
-            os.replace(tmp, target)
-        except OSError:
-            with contextlib.suppress(OSError):
-                os.unlink(tmp)
-            raise
-    except OSError as exc:
-        notes.append(f"could not write the promoted MCP config: {exc}")
-        return None, notes
-    return target, notes
-
-
-# The promoted flags, computed once per process for each config
-# (`promoted_mcp_file`): a nudge resumes the session a dispatch created and
-# must carry the same prefix, so the answer cannot move mid-run. Each is
-# rewritten at the first dispatch that names it, which is what picks up a
-# changed `~/.claude.json` on the next run.
-_PROMOTED_MCP: dict[str, list[str]] = {}
-
-
-def _silent(_msg: str) -> None:
-    """The default log sink — a caller that passes none hears nothing."""
-
-
-def _promoted_mcp_flags(role: str | None = None, log=None) -> list[str]:
-    """`--mcp-config <path>` for the role's promoted servers, or nothing at
-    all when none of them was found."""
-    key = promoted_mcp_file(role)
-    if key not in _PROMOTED_MCP:
-        path, notes = write_promoted_mcp_config(role=role)
-        for note in notes:
-            (log or _silent)(note)
-        _PROMOTED_MCP[key] = ["--mcp-config", str(path)] if path else []
-    return list(_PROMOTED_MCP[key])
-
-
-def spawn_flags(role: str | None, log=None) -> list[str]:
-    """The pass-through flags for one dispatch — or for the nudge of one,
-    which resumes the same session and must carry the same prefix."""
-    flags = list(SPAWN_FLAGS)
-    if role not in MCP_ROLES:
-        flags += STRICT_FLAGS
-        flags += _promoted_mcp_flags(role, log)
-    return flags
-
-# The devlock wait: poll the flock nonblocking so the wait is loggable and
-# bounded (a session crash releases the lease via fd close, so a very long
-# hold is a stuck holder, not a working one).
-DEVLOCK_POLL = 15
-DEVLOCK_MAX_WAIT = 4 * 3600
-# How long the wait polls between two calls of the work its caller gives it
-# (`DevLock.acquire`): Delivery's, a look at each origin (AIWF-319).
-DEVLOCK_WORK_EVERY = 5 * 60
-
-# The account's session-limit window: a session killed by it surfaces the
-# API's notice ("You've hit your session limit · resets 10:10pm
-# (Europe/Amsterdam)") as its whole output instead of doing any work. That is
-# an account state, not an agent outcome — the driver waits it out and
-# redispatches the same round.
-SESSION_LIMIT_RE = re.compile(r"you[’']ve hit your session limit", re.IGNORECASE)
-SESSION_LIMIT_RESET_RE = re.compile(
-    r"resets\s+(?:(?P<month>[a-z]{3})\s+(?P<day>\d{1,2}),?\s+)?"
-    r"(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?\s*(?P<ampm>[ap]\.?m\.?)"
-    r"(?:\s*\((?P<zone>[^)]+)\))?", re.IGNORECASE)
-MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep",
-          "oct", "nov", "dec")
-SESSION_LIMIT_GRACE = 300         # the stated reset is approximate: wait past it
-SESSION_LIMIT_FALLBACK = 1800     # no parseable reset: retry in half an hour
-SESSION_LIMIT_MAX_SLEEP = 12 * 3600   # no single wait may exceed this
-
-# Every other rejection over the account's usage: the weekly limit, a model's
-# own, extra usage or credits run out. It can hold for days, so nothing waits
-# it out: the driver halts (`UsageLimitHalt`, AIWF-327). As the API words them:
-# "You've hit your weekly limit · resets 11am (Europe/Amsterdam)", with the date
-# where the reset is over a day away, "resets Dec 3, 11am"; "You're out of extra
-# usage · resets …".
-USAGE_LIMIT_RE = re.compile(
-    r"you[’']ve (?:hit|reached) your (?!session limit)[^\n]*?\blimit\b"
-    r"|you[’']re out of (?:extra usage|usage credits)\b", re.IGNORECASE)
-# A line of the condensed log `kc session send -v` streams beside its own
-# words: `[3m21s] [rate_limit] rejected`.
-KC_LOG_LINE_RE = re.compile(r"\[\d[\dhms.]*\] \[")
-
-# Pilot's halt (docs/pilot.md § The nudge and the halt): Pilot writes this file
-# into the environment while a usage halt or the project's pause holds, and
-# deletes it when neither does. Present, the loop stops at its next safe
-# point and exits EXIT_HALTED; present at the start, it does not start. A
-# module constant so the suites point it away from the host's own.
-HALT_FILE = Path("/work/.quota-limit-halt-requested")
-HALT_POLL = 60        # seconds between looks at it during a long sleep
-EXIT_HALTED = 7       # the run's, and the plan loop's; never `wait`'s 5 or 6
 
 VERDICTS = {
     "code-writer": {"done", "question", "action", "blocked"},
@@ -909,12 +753,6 @@ VERDICTS = {
 # does not know is ignored, never a protocol failure — nothing about the
 # wrap-up's verdict stops a run.
 WRAP_UP_LISTS = ("fixed", "folded", "cards", "words", "left", "relabelled")
-
-
-def halt_requested() -> bool:
-    """Whether Pilot's halt file is present now. Read at every safe point,
-    never cached: Pilot deletes it when the halt lifts."""
-    return HALT_FILE.exists()
 
 
 class WrapUpLeftOut(Exception):
@@ -936,34 +774,6 @@ class FixesSetupFailed(Exception):
     def __init__(self, details: str):
         super().__init__(details)
         self.details = details
-
-
-# Every timestamp the loops write or print is the operator's local wall clock
-# (the process's TZ, UTC if unset) — these are read by the human watching the
-# run, never compared across hosts. The ISO stamps stay offset-aware, so they
-# remain unambiguous for anything that parses them back.
-def _now_iso() -> str:
-    return datetime.now().astimezone().isoformat()
-
-
-def _today() -> str:
-    return datetime.now().strftime("%Y-%m-%d")
-
-
-def _now_hms() -> str:
-    return datetime.now().strftime("%H:%M:%S")
-
-
-def _clip(text: str, limit: int) -> str:
-    text = (text or "").strip()
-    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
-
-
-def _one_line(e: BaseException, limit: int = 400) -> str:
-    """An exception's message on one line, clipped: a Bailout's details,
-    else its text — a git error's stderr folded into the line."""
-    text = e.details if isinstance(e, Bailout) else str(e)
-    return _clip(" ".join(text.split()), limit)
 
 
 def fixes_lines(fx) -> list[str]:
@@ -992,33 +802,6 @@ def fixes_lines(fx) -> list[str]:
     return out
 
 
-def _write_state(path: Path, state: dict) -> None:
-    """state.json, written atomically: a reader — `wait`, `status`, a
-    resume — never sees it half-written."""
-    tmp = path.with_suffix(".json.tmp")
-    with open(tmp, "w") as f:
-        json.dump(state, f, indent=2)
-        f.write("\n")
-    os.replace(tmp, path)
-
-
-def _write_json_atomic(path: Path, data: dict) -> None:
-    """`data` as JSON at `path`, through a temp file of its own in the same
-    directory: a reader never sees it half-written, and two writers never
-    share a temp file."""
-    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.",
-                               suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w") as f:
-            json.dump(data, f, indent=2)
-            f.write("\n")
-        os.replace(tmp, path)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(tmp)
-        raise
-
-
 def _exit_status(exc: BaseException) -> int:
     """The process exit code an exception leaving `run` turns into."""
     if isinstance(exc, SystemExit):
@@ -1028,301 +811,6 @@ def _exit_status(exc: BaseException) -> int:
     if isinstance(exc, KeyboardInterrupt):
         return 130
     return 1
-
-
-def _read_json(path: Path) -> dict | None:
-    try:
-        with open(path) as f:
-            return json.load(f)
-    except (OSError, json.JSONDecodeError):
-        return None
-
-
-# The plugin manifest beside this tools/ directory — the installed clone has
-# the same layout as the repo.
-PLUGIN_MANIFEST = Path(__file__).resolve().parent.parent / ".claude-plugin" / "plugin.json"
-
-
-def plugin_version() -> str | None:
-    """The version of the plugin this loop runs from, for the state file —
-    so a slice's record says which plugin produced it and runs can be read
-    before/after a change. None when the manifest is unreadable (a loop is
-    never held up by its own bookkeeping)."""
-    manifest = _read_json(PLUGIN_MANIFEST) or {}
-    return manifest.get("version") or None
-
-
-# Claude Code's record of what is installed — the plugin every agent a loop
-# dispatches loads. The loop itself runs from wherever it was launched, and
-# the plugin cache keeps old versions, so the two can differ. A module
-# constant so the suites point it away from the operator's own file.
-INSTALLED_PLUGINS = Path.home() / ".claude" / "plugins" / "installed_plugins.json"
-TOOLS_DIR = Path(__file__).resolve().parent
-# Where Claude Code keeps what it installs: the marketplace clones and the
-# per-version cache. A loop that runs from anywhere else runs from a checkout
-# a session was given with `--plugin-dir` (runs_from_checkout). Its own
-# constant, so the suites can stand their checkout in for an install.
-PLUGINS_HOME = Path.home() / ".claude" / "plugins"
-
-
-def _installed_key(tools_dir: Path | None = None) -> tuple[str, dict] | None:
-    """(the key this plugin is installed under in installed_plugins.json,
-    the file's `plugins` table), or None when that cannot be told. The key
-    is `<name>@<marketplace>`: the marketplace is read off the cache layout
-    this file runs from (`.../plugins/cache/<marketplace>/<name>/<version>/
-    tools/`), else the file's sole `<name>@*` key is taken; several or none
-    is None. A loop run from a checkout gets the installed key all the same
-    — the plugin every agent it dispatches loads."""
-    manifest = _read_json(PLUGIN_MANIFEST)
-    name = manifest.get("name") if isinstance(manifest, dict) else None
-    data = _read_json(INSTALLED_PLUGINS)
-    plugins = data.get("plugins") if isinstance(data, dict) else None
-    if not name or not isinstance(plugins, dict):
-        return None
-    parts = (tools_dir or TOOLS_DIR).parts
-    if (len(parts) >= 6 and parts[-1] == "tools" and parts[-3] == name
-            and parts[-5] == "cache" and parts[-6] == "plugins"):
-        return f"{name}@{parts[-4]}", plugins
-    keys = [k for k in plugins if k.split("@", 1)[0] == name]
-    return (keys[0], plugins) if len(keys) == 1 else None
-
-
-def installed_plugin(tools_dir: Path | None = None) -> tuple[str, str] | None:
-    """(version, installPath) of this plugin as installed_plugins.json has it,
-    or None when that cannot be told: the entry under its key
-    (`_installed_key`), within which the user-scope install wins, else a
-    lone one."""
-    found = _installed_key(tools_dir)
-    if found is None:
-        return None
-    key, plugins = found
-    entry = _install_entry(plugins.get(key))
-    version = entry.get("version") if entry else None
-    if not isinstance(version, str) or not version:
-        return None
-    path = entry.get("installPath")
-    return version, path if isinstance(path, str) else ""
-
-
-# What Claude Code turns an installed plugin's key into for the name of its
-# data folder — its `${CLAUDE_PLUGIN_DATA}`, `data/<id>` under its plugin
-# home: every character but a letter, a digit, `_` or `-` becomes `-`
-# (`dev@aiworkflow` → `dev-aiworkflow`). The folder survives plugin updates
-# and goes with the plugin's uninstall.
-PLUGIN_DATA_ID_RE = re.compile(r"[^A-Za-z0-9_-]")
-
-
-def plugin_data_id(key: str) -> str:
-    """The data folder's name for installed_plugins.json key `key`."""
-    return PLUGIN_DATA_ID_RE.sub("-", key)
-
-
-def plugin_data_dir(tools_dir: Path | None = None) -> Path | None:
-    """The installed plugin's data folder, `PLUGINS_HOME/data/<id>` — or None
-    when its key cannot be told (`_installed_key`). Computed, never read
-    from `CLAUDE_PLUGIN_DATA`: the variable reaches no Bash command, so
-    no loop sees it, and a `--plugin-dir` session's value names another
-    folder (`<name>-inline`). The installed
-    key's folder is the one place, whichever copy of the plugin runs."""
-    found = _installed_key(tools_dir)
-    return PLUGINS_HOME / "data" / plugin_data_id(found[0]) if found else None
-
-
-def repo_name(root: Path) -> str:
-    """A repository's name in the run records: the last component of its
-    `origin` remote's URL less `.git` (`git@github.com:o/PilotAppSpecs.git`
-    → `PilotAppSpecs`), else the root's directory name."""
-    try:
-        url = _git_in(Path(root), "remote", "get-url", "origin")
-    except ValueError:
-        url = ""
-    name = re.split(r"[/:]", url.rstrip("/"))[-1].removesuffix(".git")
-    return name or Path(root).name
-
-
-def spec_repo_name(spec_root: Path) -> str:
-    """A spec repo's name in the run records (`repo_name`)."""
-    return repo_name(spec_root)
-
-
-def run_records_dir(slice_dir: Path,
-                    data_dir: Path | None = None) -> Path | None:
-    """Where a slice's run records are kept: `<data>/runs/<spec-repo>/
-    <slice-folder>/` — the plugin's data folder (`plugin_data_dir`, unless
-    `data_dir` is given), the spec repo's name (`spec_repo_name`) and the
-    slice folder's own (`NNN_slug`, the same as it moves from `backlog/` to
-    `active/` to `completed/`). The home is shared by every environment, so
-    every slice of every project keeps its records under the one folder. The
-    spec root is the parent of the `slices/` tree the slice sits in, else
-    the slice folder's git toplevel. None when the data folder or the spec
-    root cannot be told; never raises. Needs no running loop: a seed script
-    gets the folder a run would."""
-    try:
-        data = data_dir or plugin_data_dir()
-        if data is None:
-            return None
-        slice_dir = Path(slice_dir).resolve()
-        root = spec_root_for(slice_dir)
-        if root is None:
-            try:
-                root = Path(_git_in(slice_dir, "rev-parse", "--show-toplevel"))
-            except ValueError:
-                return None
-        return Path(data) / "runs" / spec_repo_name(root) / slice_dir.name
-    except Exception:
-        return None
-
-
-def add_numbered_json(directory: Path, stem: str, data: dict) -> Path:
-    """`data` as `<directory>/<stem>_<n>.json`, `n` the next number after the
-    highest there (1 for the first), and the path it went to. Written whole
-    to a temp file, then linked into place, which never replaces a file: two
-    writers racing for a number each get one of their own. Where the
-    filesystem has no hard links, renamed in where the name is free."""
-    taken = re.compile(rf"^{re.escape(stem)}_(\d+)\.json$")
-    numbers = [int(m.group(1)) for p in directory.iterdir()
-               if (m := taken.match(p.name))]
-    n = max(numbers, default=0) + 1
-    fd, tmp = tempfile.mkstemp(dir=str(directory), prefix=f".{stem}.",
-                               suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w") as f:
-            json.dump(data, f, indent=2)
-            f.write("\n")
-        while True:
-            path = directory / f"{stem}_{n}.json"
-            try:
-                os.link(tmp, path)
-                return path
-            except FileExistsError:
-                n += 1
-            except OSError:
-                if path.exists():
-                    n += 1
-                    continue
-                os.replace(tmp, path)
-                return path
-    finally:
-        with contextlib.suppress(OSError):
-            os.unlink(tmp)
-
-
-class RunRecords:
-    """A slice's run records, in the folder `run_records_dir` names: what a
-    loop keeps of the run as it goes, for a reader of every slice of the
-    home's at once. Bookkeeping never holds up a run:
-    no folder is no records at all, and a write that fails is reported once
-    through `report` — one line for the whole run, not one per write — and
-    the next write tried as if nothing had happened."""
-
-    def __init__(self, folder: Path | None, report, _once: dict | None = None):
-        self.folder = folder
-        self._report = report
-        # whether a write has failed, shared with the records `beside` opens
-        self._once = _once if _once is not None else {"failed": False}
-
-    def beside(self, folder: Path | None) -> "RunRecords":
-        """Records in another folder of the data folder — a project's,
-        beside the slice's — whose failure is the one line this one's
-        is: a run reports one failed write, whichever folder it was in."""
-        return RunRecords(folder, self._report, self._once)
-
-    def _failure(self, what: str, e: Exception) -> None:
-        if self._once["failed"]:
-            return
-        self._once["failed"] = True
-        with contextlib.suppress(Exception):
-            self._report(f"{what} not written to the run records in "
-                         f"{self.folder} ({type(e).__name__}: {e})")
-
-    def write(self, name: str, data: dict) -> None:
-        """`data` whole as `<folder>/<name>`, over what is there."""
-        if self.folder is None:
-            return
-        try:
-            path = self.folder / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            _write_json_atomic(path, data)
-        except Exception as e:
-            self._failure(name, e)
-
-    def merge(self, name: str, facts: dict, if_absent: dict | None = None) -> None:
-        """`facts` over what `<folder>/<name>` holds, every key another
-        writer put there kept, and `if_absent`'s keys only where the file
-        has none: read, merged, then written whole as `write` writes."""
-        if self.folder is None:
-            return
-        try:
-            old = _read_json(self.folder / name)
-            data = dict(old) if isinstance(old, dict) else {}
-            data.update({k: v for k, v in (if_absent or {}).items() if k not in data})
-            data.update(facts)
-            path = self.folder / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            _write_json_atomic(path, data)
-        except Exception as e:
-            self._failure(name, e)
-
-    def add(self, subdir: str, stem: str, data: dict) -> Path | None:
-        """`data` as `<folder>/<subdir>/<stem>_<n>.json`, the next number
-        (`add_numbered_json`): never over an earlier record."""
-        if self.folder is None:
-            return None
-        try:
-            directory = self.folder / subdir
-            directory.mkdir(parents=True, exist_ok=True)
-            return add_numbered_json(directory, stem, data)
-        except Exception as e:
-            self._failure(f"{subdir}/{stem}_<n>.json", e)
-            return None
-
-
-# A slice's facts in its run records (`runner-state.md` § The run records):
-# the file, the front-matter key its card is read from, and the slice.md
-# heading its title is.
-SLICE_FACTS = "slice.json"
-CARD_KEY = "issue"
-TITLE_RE = re.compile(r"^# +(.+?)\s*$")
-
-
-def front_matter(text: str) -> dict[str, str]:
-    """The `key: value` lines of a Markdown file's front matter, the block
-    between a first line `---` and the next; none where it opens otherwise
-    or the block never closes. A key given twice keeps its first value."""
-    lines = text.splitlines()
-    if not lines or lines[0].strip() != "---":
-        return {}
-    found: dict[str, str] = {}
-    for line in lines[1:]:
-        if line.strip() == "---":
-            return found
-        key, sep, value = line.partition(":")
-        if sep and key.strip() and key.strip() not in found:
-            found[key.strip()] = value.strip()
-    return {}
-
-
-def slice_card_and_title(slice_dir: Path) -> dict:
-    """What `slice.md` says of the slice: its `card`, the front matter's
-    `issue:` line as given and unchecked, None where it has none; and its
-    `title`, the text of its first `# ` heading below the front matter,
-    where it has one. Nothing where there is no slice.md to read."""
-    try:
-        text = (Path(slice_dir) / "slice.md").read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return {}
-    facts: dict = {"card": front_matter(text).get(CARD_KEY) or None}
-    lines = text.splitlines()
-    start = 0
-    if lines and lines[0].strip() == "---":
-        start = next((n + 1 for n, line in enumerate(lines[1:], 1)
-                      if line.strip() == "---"), 0)
-    for line in lines[start:]:
-        m = TITLE_RE.match(line)
-        if m:
-            facts["title"] = m.group(1)
-            break
-    return facts
 
 
 def plan_size(slice_dir: Path, appended=()) -> dict | None:
@@ -1343,145 +831,6 @@ def plan_size(slice_dir: Path, appended=()) -> dict | None:
     later = {str(a) for a in appended or ()}
     return {"phases": sum(1 for ph in phases if ph.id not in later),
             "acceptance_criteria": sum(1 for i in items if isinstance(i, dict))}
-
-
-def stamped(facts: dict) -> dict:
-    """`facts` with the time and the plugin of the write that makes them."""
-    return {**facts, "updated_at": _now_iso(), "plugin_version": plugin_version()}
-
-
-def keep_slice_facts(records: "RunRecords", slice_dir: Path, facts: dict,
-                     if_absent: dict | None = None) -> None:
-    """`facts` into the slice's slice.json in its run records, over the keys
-    another writer put there, which stay (`RunRecords.merge`)."""
-    records.merge(SLICE_FACTS, stamped({"slice": Path(slice_dir).name, **facts}),
-                  if_absent=if_absent)
-
-
-def keep_project_rules(records: "RunRecords", cfg,
-                       data_dir: Path | None = None) -> Path | None:
-    """The project's file-class rules (`cfg.file_classes`) whole at
-    `<data>/projects/<repo>.json`, `[]` where it states none, so a removed
-    rule reaches the labeller; `<repo>` the project repository's name
-    (`repo_name`). Written through records `beside` the slice's `records`,
-    so a failure is their one line. Its path, or None where the data folder
-    cannot be told."""
-    data = data_dir or plugin_data_dir()
-    if data is None:
-        return None
-    name = repo_name(cfg.root)
-    folder = Path(data) / "projects"
-    records.beside(folder).write(
-        f"{name}.json", stamped({"repo": name,
-                                 "file_classes": [dict(r) for r in cfg.file_classes]}))
-    return folder / f"{name}.json"
-
-
-def _install_entry(entries) -> dict | None:
-    """The install an installed_plugins.json key stands for: its user-scope
-    entry, else a lone one; several and none of them the user's is None."""
-    if not isinstance(entries, list):
-        return None
-    entries = [e for e in entries if isinstance(e, dict)]
-    user = [e for e in entries if e.get("scope") == "user"]
-    return user[0] if user else entries[0] if len(entries) == 1 else None
-
-
-# A skill a plan names for its work, as `/dev:plan-slice` writes it: the
-# backticked `<plugin>:<skill>`. Every role is spawned without the Skill tool
-# (SPAWN_FLAGS), so the driver hands the role the skill's file instead.
-SKILL_REF_RE = re.compile(r"`([a-z0-9][a-z0-9-]*):([a-z0-9][a-z0-9-]*)`")
-
-
-def resolve_skills(text: str) -> list[tuple[str, Path | None]]:
-    """The skills `text` names, in order of first mention, each once:
-    (`<plugin>:<skill>`, its installed SKILL.md), the path None when the
-    installed plugin has no such skill. A name whose plugin is not installed
-    is no skill reference (`origin:main` in backticks), and this plugin's own
-    are its roles' already. The install is the one an interactive session
-    loads: a `<plugin>@*` key's user-scope entry, else its lone one, the
-    first such key in file order when several qualify. Nothing installed on
-    record is no skills at all."""
-    data = _read_json(INSTALLED_PLUGINS)
-    plugins = data.get("plugins") if isinstance(data, dict) else None
-    if not isinstance(plugins, dict):
-        return []
-    manifest = _read_json(PLUGIN_MANIFEST)
-    own = manifest.get("name") if isinstance(manifest, dict) else None
-    found: list[tuple[str, Path | None]] = []
-    for match in SKILL_REF_RE.finditer(text):
-        plugin, skill = match.groups()
-        name = f"{plugin}:{skill}"
-        if plugin == own or any(n == name for n, _ in found):
-            continue
-        keys = [k for k in plugins if k.split("@", 1)[0] == plugin]
-        if not keys:
-            continue
-        installs = [e for e in (_install_entry(plugins[k]) for k in keys) if e]
-        entry = next((e for e in installs if e.get("scope") == "user"),
-                     next(iter(installs), None))
-        root = entry.get("installPath") if entry else None
-        path = (Path(root) / "skills" / skill / "SKILL.md"
-                if isinstance(root, str) and root else None)
-        found.append((name, path if path and path.is_file() else None))
-    return found
-
-
-def stale_plugin(script: str) -> tuple[str, str, str] | None:
-    """(this plugin's version, the installed one's, where the installed copy
-    of `script` is) when the two versions differ, else None. Fail open — an
-    unknown version on either side is no evidence of a mismatch. The loops'
-    guard (`assert_plugin_current`) is its one caller."""
-    ours = plugin_version()
-    installed = installed_plugin()
-    if not ours or installed is None or installed[0] == ours:
-        return None
-    version, path = installed
-    loop = (str(Path(path) / "tools" / script) if path
-            else f"the installed plugin's tools/{script}")
-    return ours, version, loop
-
-
-def runs_from_checkout(tools_dir: Path | None = None) -> bool:
-    """Whether this loop runs from outside Claude Code's plugin home: a
-    checkout, such as a branch a session was given with `--plugin-dir`, and
-    no installed copy."""
-    tools = (tools_dir or TOOLS_DIR).resolve()
-    try:
-        tools.relative_to(PLUGINS_HOME.resolve())
-    except ValueError:
-        return True
-    return False
-
-
-def assert_plugin_current(script: str, rerun: str) -> str | None:
-    """Bail (`plugin_version`, an error) when this loop runs another plugin
-    version than the one its agents load: a newer agent writes what this
-    driver ignores, an older one misses what it expects. `script` is the
-    launching loop's filename, `rerun` how a relaunch picks the run up.
-
-    Relaxed for a loop run from a checkout (runs_from_checkout): a session
-    given a branch with `--plugin-dir` launches the branch's loop, while
-    every agent it dispatches loads the installed plugin, since a
-    `kc session` takes no plugin directory. That difference is the run's
-    premise, not a stale copy, so it does not bail: the line saying so is
-    returned for the log. None otherwise."""
-    stale = stale_plugin(script)
-    if stale is None:
-        return None
-    ours, version, relaunch = stale
-    if runs_from_checkout():
-        return (f"this loop runs plugin {ours} from a checkout "
-                f"({TOOLS_DIR.parent}), a --plugin-dir run; the agents it "
-                f"dispatches load the installed {version}, and the version "
-                "guard lets that pass")
-    raise Bailout(
-        "plugin_version",
-        details=f"this loop runs plugin {ours} from {TOOLS_DIR}; the "
-                f"installed plugin is {version}, which the agents it "
-                "dispatches load, so driver and agents disagree on what they "
-                f"hand each other. Relaunch from {relaunch} with the same "
-                f"arguments{rerun}.")
 
 
 # verification.json's item schema (docs/plan-template.md § verification.json).
@@ -1574,37 +923,6 @@ def verdict_counts(path: Path) -> str:
                 if isinstance(item, dict)]
     return ", ".join(f"{verdicts.count(v)} {v}" for v in CRITERION_VERDICTS
                      if v in verdicts) or "no criteria"
-
-
-def scratch_clone_findings(clone: Path) -> list[str]:
-    """What keeps a scratch clone from being removed: changes in its tree, a
-    stash, a commit on a branch that no remote has, a linked worktree, or a
-    git that cannot tell. None, and it holds nothing of its own."""
-    def git(*args: str) -> subprocess.CompletedProcess:
-        return subprocess.run(["git", "-C", str(clone), *args], capture_output=True,
-                              text=True, timeout=60, check=False)
-
-    found = []
-    try:
-        status = git("status", "--porcelain")
-        if status.returncode != 0:
-            return [f"`git status` failed ({status.stderr.strip() or status.returncode})"]
-        if status.stdout.strip():
-            found.append("its tree has changes")
-        if git("stash", "list").stdout.strip():
-            found.append("it holds a stash")
-        ahead = git("log", "--branches", "--not", "--remotes", "--oneline")
-        if ahead.returncode != 0:
-            found.append("git could not tell its branches from its remotes")
-        elif ahead.stdout.strip():
-            n = len(ahead.stdout.strip().splitlines())
-            found.append(f"{n} commit(s) on its branches are on no remote")
-        trees = git("worktree", "list", "--porcelain").stdout
-        if trees.count("worktree ") > 1:
-            found.append("it has linked worktrees")
-    except (OSError, subprocess.TimeoutExpired) as e:
-        found.append(f"git could not read it ({e})")
-    return found
 
 
 def check_results(check: str | None, repo_root: Path,
@@ -2156,162 +1474,6 @@ class OutsideCommit(NamedTuple):
         how = ("ledger" if self.named else
                "no verdict names" if self.found else "outside its Target")
         return f"P{self.phase} {how} {self.sha[:12]}"
-
-
-def session_limit_notice(result) -> str | None:
-    """The API's session-limit notice in a session's final text, or None."""
-    text = getattr(result, "result_text", "") or ""
-    if SESSION_LIMIT_RE.search(text):
-        return text.strip()
-    last = failed_on(result)
-    return last if SESSION_LIMIT_RE.match(last) else None
-
-
-def failed_on(result) -> str:
-    """What a failed turn ended on: the last paragraph of its text, since a
-    turn that answered before it failed has those answers above it. Empty for
-    a turn that did not fail."""
-    text = (getattr(result, "error_text", "") or "").strip()
-    return re.split(r"\n\s*\n", text)[-1].strip()
-
-
-def usage_limit_notice(result) -> str | None:
-    """The API's notice of any other usage limit (USAGE_LIMIT_RE) where a
-    session ended on it, or None. Only a failed turn ends on one, so a session
-    that quotes it is none."""
-    last = failed_on(result)
-    return last if USAGE_LIMIT_RE.match(last) else None
-
-
-class UsageLimitHalt(Halted):
-    """A halt the driver raises itself (AIWF-327): the account's usage limit
-    ended a session, `notice` the API's words. It goes the way of Pilot's
-    halt, with no halt file behind it: Pilot writes that from its own reading
-    of the quota, which can come later. PilotApp slice 074's P4 met the weekly
-    limit first, spent its nudge and its recoveries on it, and bailed
-    `blocked`, an error to diagnose where only time could help. `resets_at` is
-    the reset the notice states, None where it states none that reads."""
-
-    def __init__(self, where: str, notice: str):
-        super().__init__(where)
-        self.notice = " ".join(notice.split())[:200]
-        reset = parse_session_limit_reset(self.notice)
-        self.resets_at = (reset.astimezone().isoformat(timespec="minutes")
-                          if reset else None)
-
-
-def halt_facts(halt: Halted) -> dict:
-    """A halt as its record holds it: `at`, where the loop stood, and at a
-    usage limit `limit`, the API's notice, and `resets_at`."""
-    facts = {"at": halt.where}
-    if isinstance(halt, UsageLimitHalt):
-        facts.update(limit=halt.notice, resets_at=halt.resets_at)
-    return facts
-
-
-def halted_said(facts: dict) -> str:
-    """A halt's record (`halt_facts`) as `wait`'s `halted:` line says it."""
-    where = facts.get("at") or "at a safe point"
-    if not facts.get("limit"):
-        return where
-    resets = (f"resets {facts['resets_at']}" if facts.get("resets_at")
-              else "no reset time read")
-    return f"{where} — the account's usage limit, {resets}: {facts['limit']}"
-
-
-def halt_cause(halt: Halted) -> tuple[str, str]:
-    """Why a loop halted and when it can go on, as its log says them."""
-    if isinstance(halt, UsageLimitHalt):
-        return (f"the account's usage limit ended the session ({halt.notice})",
-                f"once it has reset, {halt.resets_at}" if halt.resets_at
-                else "once it has reset")
-    return f"{HALT_FILE} is present", "once it is gone"
-
-
-def swallowed_nudge(result) -> bool:
-    """Whether a resume send came back as the CLI's stopped-task bookkeeping
-    instead of a model turn. A background task or sub-agent whose completion
-    landed mid-turn dies with the session's process, and the first send that
-    resumes the session is spent clearing it ("Continue from where you left
-    off." → "No response requested.", or no assistant turn at all) — so the
-    prompt never reached the model and has to be sent again."""
-    text = (getattr(result, "result_text", "") or "").strip()
-    return text in ("", "No response requested.")
-
-
-def parse_session_limit_reset(text: str,
-                              now: datetime | None = None) -> datetime | None:
-    """The moment the limit window reopens, from the notice's stated reset
-    ("resets 10:10pm (Europe/Amsterdam)", "resets Dec 3, 11am (…)").
-
-    A 12-hour clock, so without a date a reset that already passed today is
-    tomorrow's. A date has no year: one more than a day past is next year's.
-    Returns None when the text states no parseable time, or names
-    a zone this host does not know — the caller then falls back to a short
-    fixed wait rather than guessing a wall-clock offset."""
-    match = SESSION_LIMIT_RESET_RE.search(text)
-    if not match:
-        return None
-    zone = match.group("zone")
-    if zone:
-        try:
-            tz = ZoneInfo(zone.strip())
-        except (KeyError, ValueError):
-            return None
-    else:
-        tz = datetime.now().astimezone().tzinfo
-    minute = int(match.group("minute") or 0)
-    if minute > 59:
-        return None
-    hour = int(match.group("hour")) % 12
-    if match.group("ampm").lower().startswith("p"):
-        hour += 12
-    now = now.astimezone(tz) if now else datetime.now(tz)
-    reset = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    if match.group("month"):
-        try:
-            reset = reset.replace(
-                month=MONTHS.index(match.group("month").lower()) + 1,
-                day=int(match.group("day")))
-            if reset < now - timedelta(days=1):
-                reset = reset.replace(year=reset.year + 1)
-        except ValueError:
-            return None
-    elif reset <= now:
-        reset += timedelta(days=1)
-    return reset
-
-
-def _transcript_path(cwd: Path | str, session_id: str | None) -> str | None:
-    """The Claude Code transcript file for a session spawned with this cwd:
-    ~/.claude/projects/<munged-cwd>/<session-id>.jsonl. The munge mirrors
-    Claude Code's project-dir encoding: every non-alphanumeric path character
-    becomes '-'. Recorded in state.json so a later session can research any
-    agent's conversation without reverse-engineering this mapping."""
-    if not session_id:
-        return None
-    munged = re.sub(r"[^A-Za-z0-9-]", "-", str(Path(cwd).resolve()))
-    return str(Path.home() / ".claude" / "projects" / munged
-               / f"{session_id}.jsonl")
-
-
-def _orchestrator_record() -> dict | None:
-    """The interactive session that launched this run (Claude Code exports
-    its id to Bash children), so the run records and the labeller can tie
-    the orchestrator's session to the stage. None when run by hand."""
-    sid = os.environ.get("CLAUDE_CODE_SESSION_ID")
-    if not sid:
-        return None
-    return {"session": sid, "transcript": _transcript_path(Path.cwd(), sid)}
-
-
-def spec_root_for(slice_dir: Path) -> Path | None:
-    """The spec repo root: the parent of the `slices/` tree the slice sits in
-    (`slices/NNN_slug`, `slices/backlog/NNN_slug`, … all resolve the same)."""
-    for parent in slice_dir.parents:
-        if parent.name == "slices":
-            return parent.parent
-    return None
 
 
 # ---------------------------------------------------------------------------
@@ -3073,52 +2235,6 @@ def stamp_phase(plan_path: Path, phase_id: str, date: str) -> bool:
     return False
 
 
-# ---------------------------------------------------------------------------
-# kc integration — project discovery, session drive, repo root
-# ---------------------------------------------------------------------------
-
-
-def _git_toplevel() -> Path:
-    """The target repo's root, from `git rev-parse --show-toplevel` in the
-    process cwd — not from __file__, which locates the plugin the driver
-    ships in, never the repo being run."""
-    result = subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"],
-        capture_output=True, text=True,
-    )
-    if result.returncode != 0:
-        print("Error: not inside a git repository (run the slice from the "
-              "target repo).", file=sys.stderr)
-        sys.exit(2)
-    return Path(result.stdout.strip())
-
-
-def load_project_dirs(cwd: Path) -> dict[str, Path]:
-    """The valid component set + each component's *effective* cwd, from the
-    target repo's `.kubecoder/project.yaml` via `kc project list
-    --output=json`. The JSON is a bare array of {name, cwd, description} in
-    manifest order; `cwd` is absolute and already resolved."""
-    result = subprocess.run(
-        ["kc", "project", "list", "--output=json"],
-        cwd=str(cwd), capture_output=True, text=True,
-    )
-    if result.returncode != 0:
-        raise Bailout(
-            "protocol_failure",
-            details="`kc project list --output=json` failed "
-                    f"(rc={result.returncode}): "
-                    f"{(result.stderr or result.stdout).strip()}",
-        )
-    try:
-        entries = json.loads(result.stdout)
-    except (json.JSONDecodeError, ValueError) as e:
-        raise Bailout(
-            "protocol_failure",
-            details=f"`kc project list --output=json` emitted invalid JSON: {e}",
-        ) from None
-    return {e["name"]: Path(e["cwd"]) for e in entries}
-
-
 # A gate command's outcome, as the phase gate, the full test run and the gates
 # after it record it — and as a sweep row renders it.
 GATE_OUTCOME_LABELS = {"green": "GREEN", "red": "RED",
@@ -3203,16 +2319,6 @@ def spec_check_argv(base: str, work_root: Path) -> list[str]:
             str(work_root)]
 
 
-def glob_pathspecs(globs) -> list[str]:
-    """`.aiworkflowrc`'s glob paths — `migrations.paths` (AIWF-140), a
-    `[[component_paths]]` entry's `paths` (AIWF-243) — as the pathspecs git
-    matches them by: globs from the top of the tree, where `*` stays within
-    a directory and `**/` crosses any number of them. Preflight lists what
-    each matches; the phase gate asks which of them a phase's diff adds or
-    touches."""
-    return [f":(top,glob){g}" for g in globs]
-
-
 def migration_check_argv(check: str) -> list[str]:
     """The project's migration check as the phase gate runs it, from the
     phase's tree: its `migrations.check`, through `sh -c`."""
@@ -3280,198 +2386,6 @@ def touched_components(components: dict[str, Path], work_root: Path,
         touched |= gone_to
     return ([name for name in components
              if name in touched and name != target_name], uncovered)
-
-
-def _git_in(root: Path, *args: str, env: dict | None = None) -> str:
-    """`git <args>` in `root`, its stdout stripped; ValueError carrying git's
-    own message when it fails. For callers outside the driver — and one
-    inside it that needs an environment of its own — where `RunLoop.git`
-    and its Bailout do not fit."""
-    try:
-        result = subprocess.run(["git", *args], cwd=str(root), env=env,
-                                capture_output=True, text=True)
-    except OSError as e:   # no such directory, no git
-        raise ValueError(f"`git {' '.join(args)}` failed in {root}: "
-                         f"{e}") from None
-    if result.returncode != 0:
-        raise ValueError(f"`git {' '.join(args)}` failed in {root}: "
-                         f"{(result.stderr or result.stdout).strip()}")
-    return result.stdout.strip()
-
-
-def content_tree(root: Path) -> str:
-    """git's tree id of what the working tree at `root` holds now: tracked
-    files as they are on disk, and untracked files git does not ignore —
-    the tree `git add -A` and a commit would make. So it equals
-    `HEAD^{tree}` on a clean tree, committing what is there leaves it as it
-    was, and ignored files and timestamps are no part of it: it changes
-    exactly when the content a gate would run on does.
-
-    Hashed through a copy of the index, never the index itself — the
-    driver hashes a tree an agent may be working in, and staging behind
-    its back would change what it commits. A linked worktree's index is its own,
-    which `--git-path` names. No index yet is an empty one. ValueError,
-    with git's message, when git cannot say."""
-    root = Path(root)
-    index = Path(_git_in(root, "rev-parse", "--git-path", "index"))
-    if not index.is_absolute():
-        index = root / index
-    try:
-        with tempfile.TemporaryDirectory(prefix="content-tree-") as tmp:
-            scratch = Path(tmp) / "index"
-            if index.is_file():
-                shutil.copyfile(index, scratch)
-            env = {**os.environ, "GIT_INDEX_FILE": str(scratch)}
-            _git_in(root, "add", "-A", env=env)
-            return _git_in(root, "write-tree", env=env)
-    except OSError as e:
-        raise ValueError(f"the index of {root} could not be copied: "
-                         f"{e}") from None
-
-
-def put_tree(root: Path, now: str, left: str) -> None:
-    """The working tree at `root`, which holds the tree `now` (`content_tree`),
-    made to hold the tree `left`, through an index of its own. ValueError, with
-    git's message, when git cannot."""
-    try:
-        with tempfile.TemporaryDirectory(prefix="content-tree-") as tmp:
-            env = {**os.environ, "GIT_INDEX_FILE": str(Path(tmp) / "index")}
-            _git_in(root, "read-tree", now, env=env)
-            _git_in(root, "update-index", "-q", "--refresh", env=env)
-            _git_in(root, "read-tree", "-m", "-u", now, left, env=env)
-    except OSError as e:
-        raise ValueError(f"the tree of {root} could not be put back: "
-                         f"{e}") from None
-
-
-def _git_bytes(root: Path, *args: str) -> bytes:
-    """`git <args>` in `root`, its stdout as git wrote it: a blob's bytes,
-    from which `ast.parse` reads a coding cookie, and paths whatever their
-    encoding. ValueError carrying git's own message when it fails, as
-    `_git_in`'s."""
-    try:
-        result = subprocess.run(["git", *args], cwd=str(root),
-                                capture_output=True)
-    except OSError as e:   # no such directory, no git
-        raise ValueError(f"`git {' '.join(args)}` failed in {root}: "
-                         f"{e}") from None
-    if result.returncode != 0:
-        said = (result.stderr or result.stdout).decode(errors="replace")
-        raise ValueError(f"`git {' '.join(args)}` failed in {root}: "
-                         f"{said.strip()}")
-    return result.stdout
-
-
-def _without_docstrings(tree: ast.Module) -> ast.Module:
-    """`tree` with every docstring taken out of it, the module's own, a
-    class's and a function's."""
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef,
-                             ast.AsyncFunctionDef)) \
-                and ast.get_docstring(node, clean=False) is not None:
-            del node.body[0]
-    return tree
-
-
-def _python_change(root: Path, old_blob: bytes, new_blob: bytes) -> str:
-    """What changed between two Python blobs, by their parsed trees as
-    `ast.dump` writes them, with no line numbers and no type comments:
-    `text`, the same tree; `docstring`, the same but for what docstrings
-    say; else `code`, a blob that does not parse among it. A warning the
-    parse raises (an invalid escape) is no concern of a gate's, so none
-    reaches the driver's output."""
-    old, new = (_git_bytes(root, "cat-file", "blob", blob.decode())
-                for blob in (old_blob, new_blob))
-    try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            before, after = ast.parse(old), ast.parse(new)
-            if ast.dump(before) == ast.dump(after):
-                return "text"
-            same = (ast.dump(_without_docstrings(before))
-                    == ast.dump(_without_docstrings(after)))
-            return "docstring" if same else "code"
-    except (SyntaxError, ValueError, RecursionError):
-        return "code"
-
-
-def changed_files(root: Path, old: str, new: str
-                  ) -> Iterator[tuple[str, str]]:
-    """The files that differ between the trees `old` and `new` of the repo
-    at `root`, each with what a suite could make of the change: `text` for
-    a Markdown file (`.md`) and for a Python file (`.py`) whose parsed tree
-    is the same, `docstring` for one that differs in docstrings alone,
-    `code` for anything else (a `.py` added, deleted, changed in mode or not
-    parsing, a TypeScript comment). Both ends of a rename are named, so a
-    file renamed to Markdown is a change. The `code` its modes and its name
-    tell come first, before any blob is read, so that a caller who stops at
-    the first pays for no parse. ValueError where git cannot say."""
-    # raw, NUL-separated: `:<mode> <mode> <blob> <blob> <status>`, the path
-    fields = _git_bytes(root, "diff-tree", "-r", "-z", "--no-renames",
-                        old, new).split(b"\0")
-    text, python = [], []
-    for meta, path in zip(fields[0::2], fields[1::2], strict=False):
-        old_mode, new_mode, old_blob, new_blob, _ = meta.lstrip(b":").split()
-        name = os.fsdecode(path)
-        if path.endswith(b".md"):
-            text.append(name)
-        elif (path.endswith(b".py") and old_mode == new_mode
-                and old_mode.startswith(b"100")):
-            python.append((name, old_blob, new_blob))
-        else:
-            yield name, "code"
-    for name, old_blob, new_blob in python:
-        yield name, _python_change(root, old_blob, new_blob)
-    for name in text:
-        yield name, "text"
-
-
-@functools.cache
-def every_changed_file(root: Path, old: str, new: str
-                       ) -> tuple[tuple[str, str], ...]:
-    """`changed_files`, whole, and read once: a pair of trees never changes,
-    and a gate asks it for every component and verb. A ValueError is not
-    kept."""
-    return tuple(changed_files(root, old, new))
-
-
-# text_changes' answers: a pair of trees never changes, so neither does it.
-_TEXT_CHANGES: dict[tuple[str, str, str], tuple[str, ...] | None] = {}
-
-
-def text_changes(root: Path | str, old: str, new: str
-                 ) -> tuple[str, ...] | None:
-    """The change between the trees `old` and `new` of the repo at `root`
-    where it is one of text alone (`changed_files`): the Python files whose
-    docstrings it changed, none for Markdown and for Python comments and
-    formatting. None where it changes anything else, where nothing changed
-    at all, and where git cannot say."""
-    key = (str(root), old, new)
-    if key not in _TEXT_CHANGES:
-        docstrings: list[str] = []
-        kind = None
-        try:
-            for name, kind in changed_files(Path(root), old, new):
-                if kind == "code":
-                    break
-                if kind == "docstring":
-                    docstrings.append(name)
-        except ValueError:
-            return None
-        _TEXT_CHANGES[key] = (None if kind in (None, "code")
-                              else tuple(docstrings))
-    return _TEXT_CHANGES[key]
-
-
-def behaviour_unchanged(root: Path | str, old: str, new: str) -> bool:
-    """Whether nothing a suite runs differs between the trees `old` and
-    `new` of the repo at `root`: the change across which a gate takes an
-    earlier green `test` whatever it touches (AIWF-142, AIWF-223), Markdown,
-    and Python comments and formatting. A docstring is a change: it is a
-    string in the parsed tree, and it can be behaviour, as an endpoint's is
-    its OpenAPI description. So a green stands across one only for the
-    components that do not hold it (`RunLoop._green_of`)."""
-    return text_changes(root, old, new) == ()
 
 
 def sweep_row_outcome(row: dict) -> str:
@@ -4171,918 +3085,6 @@ def handover_text(handovers) -> str:
     return "\n".join(lines)
 
 
-class SessionResult:
-    """The bits of a driven turn the driver consumes downstream: the claude
-    sessionId (for --resume across rounds and the transcript locator), the
-    turn's final response text, and `error_text`, the text of a turn that
-    failed, which kc writes no response file for and prints as an error. The
-    texts are read ONLY for a limit's notice and a swallowed nudge: outcomes
-    always come from verdict files."""
-
-    def __init__(self) -> None:
-        self.session_id: str | None = None
-        self.result_text: str = ""
-        self.error_text: str = ""
-        self.is_error: bool = False
-
-
-def _kc_session_id(name: str, cwd: Path) -> str | None:
-    """The claude sessionId from the headless status snapshot. `sessionId` is
-    empty until the turn's first stream event (the engine captures it from
-    `system/init`), so it is polled *during* the send as well as read after
-    it — a send that hangs once the turn is over still leaves a resumable
-    conversation behind."""
-    try:
-        result = subprocess.run(
-            ["kc", "session", "status", name, "--output=json"],
-            cwd=str(cwd), capture_output=True, text=True, timeout=60,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if result.returncode != 0:
-        return None
-    try:
-        snapshot = json.loads(result.stdout)
-    except (json.JSONDecodeError, ValueError):
-        return None
-    return snapshot.get("sessionId") or None
-
-
-def _kc_send(name: str, prompt: str, cwd: Path, timeout: int,
-             progress, tick=None) -> tuple[int, str]:
-    """POST one turn to a headless session and consume its response to the
-    terminal result (`kc session send` owns SSE reconnect). The condensed log
-    (send's stderr under -v) streams to `progress`; the response text is
-    returned so the caller can recognize the account's session-limit notice.
-    `tick` is called once per loop iteration — at most a second apart — for
-    whatever the caller wants to do while the turn runs; it never delays the
-    deadline, which is re-checked immediately after it.
-
-    Enforces `timeout`: on expiry it SIGINTs `kc session send`, which POSTs a
-    worker interrupt so the turn is never stranded, then raises
-    subprocess.TimeoutExpired (the caller's policy turns that into a bail)."""
-    prompt_fd, prompt_path = tempfile.mkstemp(suffix=".prompt")
-    resp_path = prompt_path + ".resp"
-    try:
-        with os.fdopen(prompt_fd, "w") as f:
-            f.write(prompt)
-        args = ["kc", "session", "send", name,
-                "--prompt-file", prompt_path,
-                "--response-file", resp_path, "-v"]
-        proc = subprocess.Popen(
-            args, cwd=str(cwd), text=True,
-            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-        )
-        deadline = time.monotonic() + timeout
-        try:
-            while True:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise subprocess.TimeoutExpired(args, timeout)
-                ready, _, _ = select.select(
-                    [proc.stderr], [], [], min(remaining, 1.0))
-                if ready:
-                    line = proc.stderr.readline()
-                    if not line:
-                        break  # stderr EOF — the send is finishing
-                    if progress:
-                        progress(line.rstrip("\n"))
-                elif proc.poll() is not None:
-                    break
-                if tick:
-                    tick()
-            proc.wait(timeout=30)
-            try:
-                response_text = Path(resp_path).read_text()
-            except OSError:
-                response_text = ""
-            return proc.returncode, response_text
-        except subprocess.TimeoutExpired:
-            proc.send_signal(signal.SIGINT)  # send POSTs an interrupt on SIGINT
-            try:
-                proc.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
-            raise
-    finally:
-        for p in (prompt_path, resp_path):
-            try:
-                os.unlink(p)
-            except OSError:
-                pass
-
-
-# Opens the first prompt of every session run_kc_session starts (AIWF-102).
-# A role is a headless session of its own, yet the managed CLAUDE.md has two
-# wait rules — a session ends its turn on backgrounded work, a sub-agent
-# waits in the foreground — and a role the driver "dispatches" matches both:
-# a PilotApp code-writer that backgrounded a 4-minute gate (2026-10-23) could
-# not tell which was its own, and hand-built a waiter. The cap is the one
-# the Bash tool's own description gives, BASH_MAX_TIMEOUT_MS where the host
-# sets it — an hour on KubeCoder, where the line said ten minutes until
-# 0.10.44 and a UI suite waiting its turn behind another environment's run
-# could outrun that. A resumed session already carries the line in its
-# history, so a nudge or a reattach opens as given.
-#
-# Every role runs on the 5-minute cache (SPAWN_ENV), and a wait past it
-# re-writes the session's whole context at its next call: in PilotApp's week
-# of 2026-11-01 to 11-08, 208 misses, 108 of them code-writers waiting
-# on their phase gate, which takes 5 to 10 minutes
-# there, foreground or backgrounded alike (PilotAppSpecs
-# research/cache-misses/findings.md).
-# So a long command runs detached (long_run.py) and is waited on in chunks
-# under the cache's lifetime, each return a cache read: the run-slice skill's
-# `wait --for`, for a command.
-LONG_RUN = long_run.LONG_RUN
-HEADLESS_WAIT_LINE = f"""\
-You run as a headless session of your own, not as a sub-agent. Your prompt
-cache lives five minutes between calls, and the call after a longer wait
-pays to write your whole context again. So a command that may run past
-four minutes, however your instructions write it — a test suite, a wait on
-a CI build or its deploy — is started detached and waited on in chunks:
-`python3 {LONG_RUN} start --timeout <seconds> -- <command>`, the timeout
-sized for it, with `sh -c '…'` around a pipeline or a `cd`. It prints a
-`next:` line, a wait that returns within four minutes: run it with the
-Bash tool's `timeout: 300000`, since at the tool's two-minute default the
-call goes to the background. While that says
-`running`, run the same line again at once, reading nothing in between;
-`ended` brings the command's output and its exit. That line is the
-waiter: never background such a command and end your turn on it,
-never sleep, tail its log or build a waiter of your own. One wait a
-message: the same `next:` line twice in one message waits no shorter and
-pays for your context twice. A shorter command runs in the foreground under
-`timeout(1)`, the Bash call's own `timeout` set past that limit, since a
-call that outlasts the tool's goes to the background. The Bash tool shows
-about 30,000 characters of a command's output and saves the rest to a file
-you then read again: size a long output first, and take the part you need.
-A `kc project test` its timeout
-killed printed nothing: the newest log under /tmp/kc/project says how far
-it got, and a run that ran no test, only waited, is run again, never
-fixed.\
-"""
-
-# Closes every prompt run_kc_session sends: the timeout the
-# send runs under, read from the `timeout` the caller passes, so the line
-# can never say a number the call does not use. A role cannot plan around a
-# stop it is never shown. A fresh session's one turn is the session; a
-# resumed session — a nudge, a recovery, a reattach — is timed per turn, so
-# its line says the turn, and carries no second sentence: the session read
-# the first one when it started. The clock starts at the send, so time the
-# session spent before a resume is not taken off the turn's.
-TIMEOUT_LINE = ("This session is stopped {limit} after it starts. There is no "
-                "hurry inside that limit: use the time the work needs.")
-RESUMED_TIMEOUT_LINE = "This turn is stopped {limit} after it starts."
-
-
-def duration_words(seconds: int) -> str:
-    """A whole number of seconds in words — `7200` "2 hours", `1800` "30
-    minutes", `5400` "1 hour 30 minutes" — for TIMEOUT_LINE. Seconds are
-    said only where the duration has them."""
-    seconds = max(0, int(seconds))
-    hours, rest = divmod(seconds, 3600)
-    minutes, secs = divmod(rest, 60)
-    parts = [f"{n} {unit}{'' if n == 1 else 's'}"
-             for n, unit in ((hours, "hour"), (minutes, "minute"),
-                             (secs, "second")) if n]
-    return " ".join(parts) or "0 seconds"
-
-
-def timeout_line(timeout: int, resumed: bool) -> str:
-    """The line that closes a prompt sent under `timeout` seconds."""
-    template = RESUMED_TIMEOUT_LINE if resumed else TIMEOUT_LINE
-    return template.format(limit=duration_words(timeout))
-
-
-def run_kc_session(
-    prompt: str,
-    cwd: str,
-    timeout: int,
-    agent: str | None = None,
-    model: str | None = None,
-    effort: str | None = None,
-    resume_session: str | None = None,
-    extra_env: dict[str, str] | None = None,
-    flags: Sequence[str] | None = None,
-    progress=None,
-    on_session=None,
-) -> tuple[int, SessionResult]:
-    """Drive one headless kc session to completion; return (returncode,
-    result). Maps each seam onto a kc verb:
-      create-headless [--resume ID] [--agent ROLE] [--model M]
-                      [--reasoning-effort E] --cwd CWD [-e NAME=VALUE ...]
-                      [FLAG ...]                 → the assigned session name
-      send NAME --prompt-file P --response-file R -v   (synchronous; SSE)
-      status NAME --output=json                  → the claude sessionId
-      end NAME                                    (idempotent; always)
-
-    `agent` is the bare role (e.g. "code-writer"); it is dispatched namespaced
-    (`dev:code-writer`) and resolves to the plugin's own definition wherever
-    `cwd` sits. A falsy `agent` spawns with no agent at all.
-    `flags` are claude flags kc passes through verbatim (`spawn_flags`).
-    A fresh session's prompt opens with HEADLESS_WAIT_LINE and a blank line;
-    a resumed session's opens as given. Every prompt closes with a blank
-    line and the line saying `timeout` (`timeout_line`): the session's for a
-    fresh one, the turn's for a resumed one.
-    Raises subprocess.TimeoutExpired on timeout — the turn is interrupted
-    and the session torn down before it propagates."""
-    result = SessionResult()
-    if not resume_session:
-        prompt = f"{HEADLESS_WAIT_LINE}\n\n{prompt}"
-    prompt = (f"{prompt.rstrip()}\n\n"
-              f"{timeout_line(timeout, bool(resume_session))}\n")
-
-    create_args = ["session", "create-headless", "--cwd", str(cwd)]
-    if resume_session:
-        create_args += ["--resume", resume_session]
-    if agent:
-        create_args += ["--agent", f"{AGENT_NAMESPACE}:{agent}"]
-    if model:
-        create_args += ["--model", model]
-    if effort:
-        create_args += ["--reasoning-effort", effort]
-    for name, value in {**LAUNCH_ENV, **(extra_env or {})}.items():
-        create_args += ["-e", f"{name}={value}"]
-    create_args += list(flags or ())
-
-    created = subprocess.run(
-        ["kc", *create_args], cwd=str(cwd), capture_output=True, text=True)
-    if created.returncode != 0:
-        result.result_text = (created.stderr or created.stdout).strip()
-        result.is_error = True
-        return created.returncode or 1, result
-    session_name = (created.stdout.strip().splitlines() or [""])[-1].strip()
-    if not session_name:
-        result.result_text = "kc session create-headless printed no session name"
-        result.is_error = True
-        return 1, result
-
-    # The session id is learned while the turn runs, not after it: a send
-    # that hangs once the model is done still has to leave a resumable
-    # conversation on record, and `on_session` is what records it.
-    reported: list[str] = []
-    next_poll = [0.0]
-
-    def poll_session_id() -> None:
-        if reported or time.monotonic() < next_poll[0]:
-            return
-        next_poll[0] = time.monotonic() + SESSION_ID_POLL
-        sid = _kc_session_id(session_name, Path(cwd))
-        if not sid:
-            return
-        reported.append(sid)
-        result.session_id = sid
-        if on_session:
-            on_session(sid)
-
-    # kc's own words, after the last line of the condensed log: a failed
-    # turn's text.
-    said: list[str] = []
-
-    def listen(line: str) -> None:
-        if KC_LOG_LINE_RE.match(line):
-            said.clear()
-        else:
-            said.append(line)
-        if progress:
-            progress(line)
-
-    try:
-        returncode, response_text = _kc_send(
-            session_name, prompt, Path(cwd), timeout, listen,
-            tick=poll_session_id)
-        result.result_text = response_text
-        if returncode != 0:
-            result.error_text = "\n".join(said).strip()
-        # The post-send read is the final word — an engine that re-minted the
-        # conversation mid-turn ends on an id nobody has been told about yet.
-        final = _kc_session_id(session_name, Path(cwd))
-        if final:
-            result.session_id = final
-        if on_session and result.session_id \
-                and result.session_id not in reported:
-            on_session(result.session_id)
-        result.is_error = returncode != 0
-        return returncode, result
-    finally:
-        # Best-effort teardown: never let cleanup hang the driver or mask the
-        # exception that is propagating (e.g. a timeout).
-        try:
-            subprocess.run(
-                ["kc", "session", "end", session_name],
-                cwd=str(cwd), capture_output=True, text=True, timeout=60)
-        except (OSError, subprocess.SubprocessError):
-            pass
-
-
-# ---------------------------------------------------------------------------
-# The devlock — the cooperative occupancy lease over the single dev instance,
-# a flock on the inode `devlock.lease` names (the spec repo is the shared
-# mount every contending code repo can see, and devlock.sh flocks the same
-# file). The driver holds it for the push and Acceptance — taken before the
-# first push, released once the phase is clean and the push check has passed,
-# or where the run goes back to write; what is written before
-# it, the wrap-up's fixes and the docs among them, is written without it.
-# Under a hold pushing and rolling dev is pre-authorized — the
-# lock IS the coordination. Held in-process so a driver crash releases it via
-# fd close.
-# ---------------------------------------------------------------------------
-
-class DevLock:
-    def __init__(self, lease: Path | None):
-        self.lock_path = lease
-        # devlock.sh's own convention: a human-readable note beside the lock.
-        self.holder_path = lease.parent / "dev-holder" if lease else None
-        self._fd = None
-
-    @property
-    def configured(self) -> bool:
-        """A project that names no lease has nothing to coordinate — one dev
-        instance is a fact about a deployed project, not about every repo the
-        pipeline drives. The lock degrades to a no-op."""
-        return self.lock_path is not None
-
-    @property
-    def held(self) -> bool:
-        return self._fd is not None
-
-    def holder_note(self) -> str:
-        try:
-            return self.holder_path.read_text().strip()
-        except (OSError, AttributeError):
-            return "(no holder note)"
-
-    def acquire(self, purpose: str, log, sleep, halt=None,
-                work=None) -> bool:
-        """Take the lease, polling while another holder has it: False where
-        the caller's `work` ended the wait with nothing held. `halt`, a
-        callable, is asked at every poll: true, the wait ends in `Halted`
-        with nothing held.
-
-        `work`, a callable, is what the caller can do meanwhile: called once
-        the first attempt found the lease taken, so a free one never waits
-        for it, and again DEVLOCK_WORK_EVERY after each call ended. It runs
-        between two polls, after the halt was asked, however long it takes:
-        a flock has no queue, so no place in one is lost, and the lease is
-        tried again as soon as it returns. True from it ends the wait: the
-        caller has something to do before it wants the lease. What it raises
-        ends the wait as a halt does."""
-        if not self.configured or self._fd is not None:
-            return True
-        # Not `held` before the flock is this process's: `release` would
-        # take the other holder's note away.
-        fd = os.open(self.lock_path, os.O_WRONLY | os.O_CREAT, 0o644)
-        try:
-            taken = self._wait(fd, purpose, log, sleep, halt, work)
-        except BaseException:
-            os.close(fd)
-            raise
-        if not taken:
-            os.close(fd)
-            return False
-        self._fd = fd
-        session = os.environ.get("DEVLOCK_SESSION",
-                                 f"run_loop[{os.getpid()}]")
-        self.holder_path.write_text(
-            f"session: {session}\npurpose: {purpose}\n"
-            f"acquired: {_now_iso()}\npid: {os.getpid()}\n")
-        log(f"devlock ACQUIRED ({purpose})")
-        return True
-
-    def _wait(self, fd: int, purpose: str, log, sleep, halt, work) -> bool:
-        """`acquire`'s polls, until the flock on `fd` is taken, or `work`
-        ends them: False."""
-        deadline = time.monotonic() + DEVLOCK_MAX_WAIT
-        work_due = None
-        while True:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                return True
-            except OSError:
-                pass
-            if work_due is None:
-                log("devlock held — waiting; holder:\n" + self.holder_note())
-                work_due = time.monotonic()
-            if halt is not None and halt():
-                raise Halted(f"waiting for the devlock ({purpose})")
-            if time.monotonic() >= deadline:
-                raise Bailout(
-                    "devlock_timeout",
-                    details="the dev occupancy lease stayed held for "
-                            f"{DEVLOCK_MAX_WAIT}s; holder:\n"
-                            + self.holder_note())
-            if work is not None and time.monotonic() >= work_due:
-                if work():
-                    return False
-                work_due = time.monotonic() + DEVLOCK_WORK_EVERY
-                continue
-            sleep(DEVLOCK_POLL)
-
-    def release(self, log) -> None:
-        if self._fd is None:
-            return
-        try:
-            self.holder_path.unlink(missing_ok=True)
-        except OSError:
-            pass
-        os.close(self._fd)
-        self._fd = None
-        log("devlock released")
-
-
-# ---------------------------------------------------------------------------
-# The slice lock — one driver per slice folder. A slice's run record lives in
-# the spec repo, which is the mount every environment shares; the code repo it
-# branches is not. Two drivers on one folder therefore write one log.txt, one
-# state.json and one phases/** while branching two different repositories, and
-# the second finds no phase branch where the record says work is committed —
-# so it rebuilds the branch from base and the first driver's commit is gone
-# with no trace in the record. flock, so a driver that dies releases it by
-# construction and a --resume walks straight in; taken non-blocking, because a
-# second driver is a mistake to report, not a queue to join.
-#
-# The note names the holder for whoever finds the lock taken: the KubeCoder
-# environment, host and pid, and a heartbeat. The environments of one project
-# share the spec repo's mount — the flock reaches across them — but not their
-# process tables, so `ps` in one pod cannot see a driver in another; the note
-# says which environment to look in, and the beat that its driver still runs.
-# ---------------------------------------------------------------------------
-
-# How often a held lock's note is rewritten with a fresh `heartbeat:` stamp.
-HEARTBEAT_S = 60
-
-
-def _heartbeat_stamp() -> str:
-    """The note's `heartbeat:` value: the local wall clock to the second —
-    the same length at every beat, so a reader caught between a rewrite's
-    write and its cut still reads one whole note."""
-    return datetime.now().astimezone().isoformat(timespec="seconds")
-
-
-def _write_note(fd: int, data: bytes) -> None:
-    """The whole note, overwritten in place: written over from byte 0, then
-    cut to its length — never truncated to nothing first, so a reader never
-    meets an empty note on a held lock."""
-    os.pwrite(fd, data, 0)
-    os.ftruncate(fd, len(data))
-
-
-class SliceLock:
-    def __init__(self, lock_path: Path, heartbeat_s: float = HEARTBEAT_S):
-        self.lock_path = lock_path
-        self.heartbeat_s = heartbeat_s
-        self._fd = None
-        # The note the lock file held when this driver took it. A clean
-        # release truncates the note, so one left on a free lock is a driver
-        # that died holding it — what the resume logs as a kill.
-        self.previous_note = ""
-        # The holder this lock's note names, set when it is taken — for the
-        # loop's state file to record: environment (None outside KubeCoder;
-        # the note says `(unset)`), host, pid, started.
-        self.driver: dict | None = None
-        self._stop: threading.Event | None = None
-        self._beat: threading.Thread | None = None
-
-    def acquire(self) -> str | None:
-        """None when the lock is ours, the holder's note when it is not."""
-        if self._fd is not None:
-            return None
-        fd = os.open(self.lock_path, os.O_RDWR | os.O_CREAT, 0o644)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            note = ""
-            try:
-                note = os.read(fd, 4096).decode(errors="replace").strip()
-            except OSError:
-                pass
-            os.close(fd)
-            return note or "(no holder note)"
-        try:
-            self.previous_note = os.read(fd, 4096).decode(
-                errors="replace").strip()
-        except OSError:
-            self.previous_note = ""
-        self.driver = {
-            "environment": os.environ.get("KUBECODER_ENVIRONMENT_ID") or None,
-            "host": socket.gethostname(),
-            "pid": os.getpid(),
-            "started": _now_iso(),
-        }
-        _write_note(fd, self._note())
-        self._fd = fd
-        self._stop = threading.Event()
-        self._beat = threading.Thread(
-            target=self._heartbeat, args=(fd, self._stop),
-            name=f"heartbeat {self.lock_path.name}", daemon=True)
-        self._beat.start()
-        return None
-
-    def _note(self) -> bytes:
-        d = self.driver
-        return (f"environment: {d['environment'] or '(unset)'}\n"
-                f"host: {d['host']}\npid: {d['pid']}\n"
-                f"started: {d['started']}\n"
-                f"heartbeat: {_heartbeat_stamp()}\n").encode()
-
-    def _heartbeat(self, fd: int, stop: threading.Event) -> None:
-        """Rewrite the note with a fresh beat until `release` stops it — the
-        note's only writer while the lock is held, through the lock's own
-        fd. A write that fails is skipped and the next beat tries again: the
-        driver's work never hangs on its note, and a mount that hiccups once
-        must not silence the beat for the rest of the run."""
-        while not stop.wait(self.heartbeat_s):
-            with contextlib.suppress(OSError):
-                _write_note(fd, self._note())
-
-    def release(self) -> None:
-        if self._fd is None:
-            return
-        # The beat stops before the note is cut: one it rewrote after that
-        # would read, on a free lock, as a driver that died holding it.
-        self._stop.set()
-        self._beat.join()
-        os.ftruncate(self._fd, 0)
-        os.close(self._fd)
-        self._fd = None
-
-
-def lock_held(lock_path: Path) -> bool:
-    """Whether a driver holds `lock_path` now — taken non-blocking and let go
-    at once. The flock is the liveness test, not the note's pid: the kernel
-    drops it with the process, and no other process inherits it the way a
-    pid is reused."""
-    try:
-        fd = os.open(lock_path, os.O_RDONLY)
-    except FileNotFoundError:
-        return False
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        return True
-    else:
-        fcntl.flock(fd, fcntl.LOCK_UN)
-        return False
-    finally:
-        os.close(fd)
-
-
-def holder_note(lock_path: Path) -> str:
-    try:
-        return lock_path.read_text(errors="replace").strip()
-    except OSError:
-        return ""
-
-
-def note_fields(note: str) -> dict[str, str]:
-    """A holder note's `key: value` lines (environment, host, pid, started,
-    heartbeat)."""
-    fields = {}
-    for line in note.splitlines():
-        key, sep, value = line.partition(":")
-        if sep:
-            fields[key.strip()] = value.strip()
-    return fields
-
-
-# A driver records `started` once its process runs, so its own process always
-# started before the record says. One that started this much later is a pid
-# reused since the driver died; the slack covers /proc's whole-second boot
-# time and a clock stepped since the boot.
-DRIVER_START_SLACK_S = 30
-
-
-def _proc_stat(pid: int) -> tuple[str, float] | None:
-    """A process's state letter (`R`, `S`, `Z`, …) and when it started, in
-    epoch seconds, from /proc; None where /proc does not say. Its fields are
-    read after the last `)`, since the command name before it may hold
-    spaces and parentheses of its own."""
-    try:
-        line = Path(f"/proc/{pid}/stat").read_text(errors="replace")
-        boot = next(float(row.split()[1])
-                    for row in Path("/proc/stat").read_text().splitlines()
-                    if row.startswith("btime "))
-        # field 3, the state, comes first; field 22 is the start, in ticks
-        # since the boot
-        fields = line[line.rindex(")") + 1:].split()
-        return fields[0], boot + int(fields[19]) / os.sysconf("SC_CLK_TCK")
-    except (OSError, ValueError, IndexError, StopIteration):
-        return None
-
-
-def recorded_driver_live(record) -> str | None:
-    """Whether the driver a loop's state file records (`SliceLock.driver`)
-    still runs, whatever its lock says: a lock file a git checkout, stash or
-    pull put back under a live driver is a new file that driver does not
-    hold, so its flock reads free. One line saying what was found where the
-    recorded driver is live, or cannot be shown not to be; None where it is
-    not.
-
-    Only on this host: another host's process table is not this one's to
-    see, and there the flock alone speaks. Never this process — a resume in
-    the process that recorded the first driver, or a pid since reused by
-    it. Not a pid with no process, or only a zombie's: a detached driver is
-    reparented, and one that died may linger unreaped. Not a process that
-    started more than DRIVER_START_SLACK_S after the record's `started`:
-    that pid was reused since the driver died. A record with no start that
-    reads, or a process whose start /proc does not give, counts as live."""
-    if not isinstance(record, dict):
-        return None
-    try:
-        pid = int(record.get("pid"))
-    except (TypeError, ValueError):
-        return None
-    here = socket.gethostname()
-    if pid <= 0 or record.get("host") != here or pid == os.getpid():
-        return None
-    try:
-        os.kill(pid, 0)
-    except PermissionError:
-        pass   # another user's process, which exists all the same
-    except (OSError, OverflowError):
-        return None
-    who = f"pid {pid} on this host ({here}) is still running"
-    facts = _proc_stat(pid)
-    if facts is not None and facts[0] in ("Z", "X"):
-        return None
-    try:
-        started = datetime.fromisoformat(str(record.get("started"))).timestamp()
-    except (TypeError, ValueError, OverflowError):
-        return (f"{who}; the record holds no start that reads, so a reused "
-                "pid cannot be told from the driver")
-    if facts is None:
-        return (f"{who}; when it started cannot be read here, so a reused "
-                "pid cannot be told from the driver")
-    if facts[1] > started + DRIVER_START_SLACK_S:
-        return None
-    began = datetime.fromtimestamp(facts[1]).astimezone().isoformat(
-        timespec="seconds")
-    return f"{who}, started {began}"
-
-
-def driver_line(record: dict | None, lock_path: Path) -> str:
-    """A loop's `status` line for its driver: who the state file says runs
-    it (`SliceLock.driver`, recorded at the run's start), and whether
-    `lock_path` is held now — with the heartbeat the live note carries, the
-    one sign of life a reader in another environment gets. A lock held by
-    someone the record does not name (a driver that has not recorded itself
-    yet, or one of a plugin that never did) is named from its note. A free
-    lock under a recorded driver this host still runs (`recorded_driver_live`)
-    says so, with what was found."""
-    rec = record if isinstance(record, dict) else {}
-    named = (f"env {rec.get('environment') or '(unset)'}  "
-             f"host {rec.get('host') or '?'}  pid {rec.get('pid') or '?'}  "
-             f"started {rec.get('started') or '?'}") if rec else "(not recorded)"
-    if not lock_held(lock_path):
-        live = recorded_driver_live(rec) if rec else None
-        if live is not None:
-            return (f"driver: {named} — running, {lock_path.name} not held: "
-                    f"{live}")
-        return f"driver: {named} — not running"
-    note = note_fields(holder_note(lock_path))
-    beat = note.get("heartbeat") or "(none)"
-    if rec and (note.get("host"), note.get("pid")) == (rec.get("host"),
-                                                       str(rec.get("pid"))):
-        return f"driver: {named} — running, heartbeat {beat}"
-    return (f"driver: {named} — {lock_path.name} is held by env "
-            f"{note.get('environment') or '?'}  host {note.get('host') or '?'}"
-            f"  pid {note.get('pid') or '?'}, heartbeat {beat}")
-
-
-# Every slice's run.lock, to git's eye: slices sit at the spec repo's top
-# level, in `slices/`, `slices/backlog/` and `slices/completed/`.
-RUN_LOCK_IGNORE = "/slices/**/run.lock"
-RUN_LOCK_IGNORE_NOTE = (
-    "# run_loop.py: a live driver holds the flock on its slice's run.lock; a "
-    "sweep commit must not track it, nor a pull put it back under the driver")
-
-
-def ignore_run_lock(slice_dir: Path) -> str | None:
-    """Make the repo that holds `slice_dir` ignore every slice's run.lock:
-    RUN_LOCK_IGNORE appended to its `info/exclude`, under a line saying why.
-    A lock git tracks is one a sweep commit takes in and a pull or a
-    checkout puts back as a new file, which the live driver does not hold,
-    so its flock reads free. Local to the checkout, never a commit: every
-    session on that checkout shares its .git, and every worktree of it the
-    common dir's exclude, which `--git-path` names. A pattern already there
-    is left as it is. None when it is done, else why it could not be; never
-    raises."""
-    slice_dir = Path(slice_dir)
-    try:
-        exclude = Path(_git_in(slice_dir, "rev-parse", "--git-path",
-                               "info/exclude"))
-    except ValueError as e:
-        return " ".join(str(e).split())   # git's message on one line
-    if not exclude.is_absolute():
-        exclude = slice_dir / exclude
-    try:
-        text = (exclude.read_text(errors="replace") if exclude.is_file()
-                else "")
-        if RUN_LOCK_IGNORE in (line.strip() for line in text.splitlines()):
-            return None
-        exclude.parent.mkdir(parents=True, exist_ok=True)
-        lead = "\n" if text and not text.endswith("\n") else ""
-        with open(exclude, "a") as f:
-            f.write(f"{lead}{RUN_LOCK_IGNORE_NOTE}\n{RUN_LOCK_IGNORE}\n")
-    except OSError as e:
-        return f"{exclude}: {e.strerror or e}"
-    return None
-
-
-# ---------------------------------------------------------------------------
-# The spec repo's push (AIWF-159). Both loops push the tree that holds the
-# slice folder after each commit of theirs and after each session they
-# dispatch returns; a push they could not make is their state file's
-# `spec_unpushed`, kept, with the `since` of its first failure, until one
-# lands.
-# ---------------------------------------------------------------------------
-
-SPEC_PUSH_TIMEOUT = 120
-SPEC_PUSH_UNGRANTED = ("push not granted: the loop was launched without "
-                       "--spec-push")
-SPEC_PUSH_HELP = ("the brief's grants pre-approve a push of the spec repo: "
-                  "push it after each commit; without it the push is skipped "
-                  "and recorded as spec_unpushed")
-
-
-def spec_push_refusal(repo_root: Path, granted: bool) -> str | None:
-    """Why the loop may not push the spec repo now, or None where it may:
-    `push.enabled`, read from the code repo's `.aiworkflowrc` afresh at
-    every call — a config that no longer loads is a reason, never a bail —
-    then the launch's `--spec-push` grant. One line, as the state file and
-    `status` carry it."""
-    try:
-        enabled = project_config.load(repo_root).push
-    except project_config.ConfigError as e:
-        first = next((line.strip() for line in str(e).splitlines()
-                      if line.strip()), type(e).__name__)
-        return f"push.enabled could not be read: {first}"
-    if not enabled:
-        return ("push is disabled: push.enabled = false in "
-                f"{repo_root}/.aiworkflowrc")
-    if not granted:
-        return SPEC_PUSH_UNGRANTED
-    return None
-
-
-def _push_refusal_line(output: str) -> str:
-    """The line of a refused `git push` that says why: the first that opens
-    with `!`, `error:` or `fatal:`, else the last one, its runs of blanks
-    closed up."""
-    lines = [" ".join(line.split()) for line in output.splitlines()
-             if line.strip()]
-    return next((line for line in lines
-                 if line.startswith(("!", "error:", "fatal:"))),
-                lines[-1] if lines else "")
-
-
-def push_spec(spec_root: Path, *, refused: str | None,
-              previous: dict | None, branch: str | None = None) -> dict | None:
-    """Push the spec repo's `branch` — the base the loop recorded for it;
-    None, the branch checked out — to its upstream, and return None where
-    nothing on it is unpushed afterwards — it was pushed, or there was
-    nothing to push — else the record of why it is: {tip, ahead,
-    environment, since, error}, `since` carried from `previous`. A named
-    branch is read and pushed by its ref whatever HEAD stands on, so a tree
-    left on a hand-checked-out branch never has that branch pushed; a named
-    branch the repo does not have is a record, `no branch <branch> in the
-    spec repo`, since the base the loop commits to is gone.
-
-    Nothing ahead of the upstream's remote-tracking ref is None with no
-    push and no record, `refused` or not. Then `refused` (the loop's
-    `spec_push_refusal`) is the record's error with no push; so is a branch
-    with no upstream. Else a plain `git push <remote>
-    refs/heads/<branch>:<merge>` — never forced, no `+` refspec, no prompt,
-    SPEC_PUSH_TIMEOUT — whose refusal or timeout is the error. Never raises:
-    any other failure is a record too, and a repo that cannot be read
-    answers `previous` as it stands, since nothing is known to have
-    changed."""
-    kept = previous if isinstance(previous, dict) else None
-
-    def git(*args: str, timeout: float | None = None,
-            env: dict | None = None) -> tuple[int, str, str]:
-        result = subprocess.run(["git", *args], cwd=str(spec_root),
-                                capture_output=True, text=True,
-                                timeout=timeout, env=env)
-        return result.returncode, result.stdout.strip(), result.stderr.strip()
-
-    try:
-        code, _, _ = git("rev-parse", "--git-dir")
-        if code == 0 and branch is None:
-            code, tip, _ = git("rev-parse", "--verify", "--quiet", "HEAD")
-        elif code == 0:
-            _, tip, _ = git("rev-parse", "--verify", "--quiet",
-                            f"refs/heads/{branch}")
-    except Exception:   # no such directory, no git
-        return kept
-    if code != 0:       # not a repo, or nothing committed on HEAD yet
-        return kept
-    ahead: int | None = None
-
-    def record(error: str) -> dict:
-        return {"tip": tip or None, "ahead": ahead,
-                "environment": os.environ.get("KUBECODER_ENVIRONMENT_ID")
-                or None,
-                "since": (kept.get("since") if kept else None) or _now_iso(),
-                "error": error}
-
-    try:
-        if branch is not None and not tip:
-            return record(f"no branch {branch} in the spec repo")
-        if branch is None:
-            _, branch, _ = git("rev-parse", "--abbrev-ref", "HEAD")
-            branch = branch or "HEAD"
-        remote = merge = ""
-        if branch != "HEAD":
-            _, remote, _ = git("config", "--get", f"branch.{branch}.remote")
-            _, merge, _ = git("config", "--get", f"branch.{branch}.merge")
-        upstream = bool(remote and merge)
-        if upstream:
-            code, count, _ = git("rev-list", "--count",
-                                 f"{branch}@{{u}}..{tip}")
-            if code == 0 and count.isdigit():
-                ahead = int(count)
-        if ahead == 0:
-            return None
-        if refused is not None:
-            return record(refused)
-        if not upstream:
-            return record(f"no upstream for {branch}")
-        try:
-            code, out, err = git(
-                "push", remote, f"refs/heads/{branch}:{merge}",
-                timeout=SPEC_PUSH_TIMEOUT,
-                env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
-        except subprocess.TimeoutExpired:
-            return record(f"git push timed out after {SPEC_PUSH_TIMEOUT}s")
-        if code == 0:
-            return None
-        return record("git push refused: "
-                      + (_push_refusal_line(f"{err}\n{out}")
-                         or f"git exited {code}"))
-    except Exception as e:
-        return record(f"the push could not be made: {type(e).__name__}: {e}")
-
-
-def _spec_unpushed_facts(record: dict) -> tuple[str, str, str]:
-    ahead = record.get("ahead")
-    return (str(record.get("tip") or "?")[:12],
-            "?" if ahead is None else str(ahead),
-            record.get("environment") or "(unset)")
-
-
-def spec_unpushed_line(record: dict) -> str:
-    """A loop's `status` line for its state file's `spec_unpushed`."""
-    tip, ahead, env = _spec_unpushed_facts(record)
-    return (f"spec repo unpushed since {record.get('since') or '?'}: {tip}, "
-            f"{ahead} ahead, environment {env} — {record.get('error')}")
-
-
-def settle_spec_push(state: dict, record: dict | None, spec_root: Path,
-                     branch: str | None = None) -> tuple[bool, str | None]:
-    """`push_spec`'s answer into a loop's state: `spec_unpushed` set to the
-    record, or dropped on None. Returns whether the state changed, and the
-    log line owed — only on a change of story: a record that is new or
-    says another error than the one before, or one cleared, naming the sha
-    `branch` (None: HEAD) stands at. A push that lands with no record before
-    it is no news."""
-    had = "spec_unpushed" in state
-    previous = state.get("spec_unpushed")
-    if record is None:
-        if not had:
-            return False, None
-        state.pop("spec_unpushed", None)
-        try:
-            head = _git_in(spec_root, "rev-parse", "--verify",
-                           f"refs/heads/{branch}" if branch else "HEAD")[:12]
-        except ValueError:
-            head = "?"
-        return True, f"[spec-push] pushed {head} — spec_unpushed cleared"
-    state["spec_unpushed"] = record
-    changed = record != previous
-    if isinstance(previous, dict) and previous.get("error") == record["error"]:
-        return changed, None
-    tip, ahead, env = _spec_unpushed_facts(record)
-    return changed, (f"[spec-push] not pushed: {record['error']} — tip {tip}, "
-                     f"{ahead} ahead, environment {env}")
-
-
-@contextlib.contextmanager
-def pushing_after(push):
-    """Run `push()` once the block ends, whether it returned or raised — a
-    bail or a halt included, so a round that stops still pushes what its
-    session committed — but not on an interrupt: `stop` waits on the
-    driver, and the resume's first push takes what this one would have."""
-    try:
-        yield
-    except KeyboardInterrupt:
-        raise
-    except BaseException:
-        push()
-        raise
-    push()
-
-
 def phase_ids_after(phases: list["Phase"], taken: set[str], n: int) -> list[str]:
     """`n` ids for phases the driver appends: each the number after the
     plan's highest, skipping one the plan or `taken` already holds."""
@@ -5503,41 +3505,6 @@ class ResolvedTarget:
         return moved
 
 
-# ---------------------------------------------------------------------------
-# Tool containers — a manifest's `cexec <tool>` against the pod's sidecars
-# (AIWF-24). A Target repo's `kc project` statements run in the sidecars
-# *this* environment declares, and a repo planned from another environment
-# may call one it lacks: FieldnotesApp slice 001's P6 gated FieldnotesDeploy
-# from the AIWorkflow environment, which has no `aac-tools`, and the
-# code-writer spent ten minutes before it handed back `blocked` — on a fix
-# (a config.yaml line and `kc env restart`) that ends the very session that
-# would resume the run. So it is the operator's, asked before any dispatch.
-# ---------------------------------------------------------------------------
-
-# A `cexec <tool>` call in a manifest line. The tool name starts with a
-# letter or digit, so a flag (`cexec --help`) is never read as one.
-CEXEC_CALL_RE = re.compile(r"\bcexec\s+([A-Za-z0-9][A-Za-z0-9_.-]*)")
-# The token before a `cexec` that makes it a guarded probe, not a call the
-# statement needs: `! cexec <tool> true || …` and `if cexec <tool> …; then`
-# are a manifest asking whether the tool is there, and fine without it. A
-# YAML-quoted statement leaves the quote on the token (`'!`); it is stripped.
-# The `cexec <tool>` after `||` in a statement that opened with
-# `! cexec <tool>` runs only when the tool is there, so it is guarded too;
-# another tool after the `||` is not.
-CEXEC_GUARDS = ("!", "if", "elif")
-# Where a statement on a manifest line ends, and a `! cexec` guard's reach.
-STATEMENT_END_RE = re.compile(r";|&&")
-# A `- use: <tool>` item of the environment config's `tools:` list.
-TOOL_USE_RE = re.compile(r"(?:-\s*)?use:\s*[\"']?([A-Za-z0-9][A-Za-z0-9_.-]*)")
-# What cexec prints when the sidecar it is asked for does not exist — the
-# line a gate log carries when a statement met a missing tool mid-run.
-CEXEC_MISSING_RE = re.compile(r'cexec: tool "([^"]+)" is not available')
-# What cexec prints when its connection to a tool container drops while the
-# command runs in it (KubeCoder's worker/internal/cexec/cexec.go) — the one
-# sign a gate log carries of a tool container that died mid-run, since `kc env
-# describe` keeps no last termination for a tool container (AIWF-259).
-CEXEC_LOST_RE = re.compile(r"cexec: the connection to the (\S+) tool container "
-                           r"was lost while the command was running")
 # The line `kc project <verb>` ends on: it prints a status line and the last
 # few lines per statement, and keeps the whole run in a file it names here.
 KC_FULL_OUTPUT_RE = re.compile(r"^full output: (/\S+)\s*$", re.M)
@@ -5545,249 +3512,6 @@ KC_FULL_OUTPUT_RE = re.compile(r"^full output: (/\S+)\s*$", re.M)
 # its head and its tail (`_inline_kc_full_output`).
 FULL_OUTPUT_HEAD = 256 * 1024
 FULL_OUTPUT_TAIL = 1024 * 1024
-
-MANIFEST_REL = Path(".kubecoder") / "project.yaml"
-ENV_CONFIG_REL = Path(".kubecoder") / "config.yaml"
-RUN_RELAUNCH = "relaunch with --resume once the environment runs them"
-
-
-class MissingTool:
-    """A tool a manifest calls and the pod does not run: who calls it (the
-    manifests, repo-relative), and whether the host environment's config
-    already declares it — then only the restart is owed."""
-
-    def __init__(self, tool: str, callers: list[str], declared: bool):
-        self.tool = tool
-        self.callers = callers
-        self.declared = declared
-
-
-def manifest_tools(text: str) -> set[str]:
-    """The tools a `.kubecoder/project.yaml` calls through `cexec`, from its
-    text. A line scan, never a YAML parse: the plugin does not read a
-    manifest's structure (only kc does), and a `cexec <tool>` token is a
-    call wherever it sits in a statement. Comment lines are skipped, and so
-    is a guarded call (CEXEC_GUARDS)."""
-    tools: set[str] = set()
-    for line in text.splitlines():
-        if line.lstrip().startswith("#"):
-            continue
-        for statement in STATEMENT_END_RE.split(line):
-            probed: set[str] = set()
-            for match in CEXEC_CALL_RE.finditer(statement):
-                tool = match.group(1)
-                before = statement[:match.start()].split()
-                token = before[-1] if before else ""
-                prev = token.lstrip(";&|('\"")
-                if prev == "!":
-                    probed.add(tool)
-                elif prev not in CEXEC_GUARDS and not (
-                        token.endswith("||") and tool in probed):
-                    tools.add(tool)
-    return tools
-
-
-def declared_tools(text: str) -> set[str]:
-    """The tools an environment's `.kubecoder/config.yaml` declares — its
-    `tools:` list's `- use: <tool>` items, by the same kind of line scan:
-    comments skipped, the list ending at the next top-level key."""
-    declared: set[str] = set()
-    in_tools = False
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        if not line[0].isspace() and not stripped.startswith("-"):
-            in_tools = stripped.split("#")[0].strip() == "tools:"
-            continue
-        match = TOOL_USE_RE.match(stripped) if in_tools else None
-        if match:
-            declared.add(match.group(1))
-    return declared
-
-
-def _read_text(path: Path) -> str:
-    try:
-        return path.read_text()
-    except (OSError, UnicodeDecodeError):
-        return ""
-
-
-ENV_DESCRIBE_ARGV = ["kc", "env", "describe", "--output=json"]
-
-
-def _env_list(key: str) -> list:
-    """`kc env describe --output=json`'s top-level `key` list — what the pod
-    was composed with. ValueError with the cause when kc does not answer
-    that."""
-    cmd = " ".join(ENV_DESCRIBE_ARGV)
-    try:
-        result = subprocess.run(ENV_DESCRIBE_ARGV, capture_output=True,
-                                text=True, timeout=120)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        raise ValueError(f"`{cmd}` did not run: {e}") from None
-    if result.returncode != 0:
-        raise ValueError(f"`{cmd}` failed (rc={result.returncode}): "
-                         f"{(result.stderr or result.stdout).strip()[:200]}")
-    try:
-        data = json.loads(result.stdout)
-    except ValueError as e:
-        raise ValueError(f"`{cmd}` emitted invalid JSON: {e}") from None
-    items = data.get(key) if isinstance(data, dict) else None
-    if not isinstance(items, list):
-        raise ValueError(f"`{cmd}` carries no `{key}` list")
-    return items
-
-
-def _env_described(key: str) -> set[str]:
-    """The `name`s of `kc env describe`'s top-level `key` list
-    (`_env_list`). ValueError with the cause when kc does not answer that —
-    the caller passes its check with a warning, since a check never holds a
-    loop up on its own bookkeeping."""
-    return {i["name"] for i in _env_list(key)
-            if isinstance(i, dict) and isinstance(i.get("name"), str)}
-
-
-def shared_repo_dirs() -> set[Path]:
-    """The checkouts kc marks `shared` — `kc env describe`'s `repos`, each
-    `{url, dir, shared, ref}`, resolved by `dir`. A shared repo is one clone
-    mounted into every environment of the project: whatever branch it is on
-    is every session's, in every environment, so a phase never branches it
-    in place (`RunLoop._ensure_worktree`). ValueError with the cause when kc
-    does not answer that; unlike the tool and service checks the caller
-    cannot go on without the answer, and bails."""
-    return {Path(r["dir"]).resolve() for r in _env_list("repos")
-            if isinstance(r, dict) and r.get("shared") is True
-            and isinstance(r.get("dir"), str) and r["dir"]}
-
-
-def declared_repo_dirs() -> dict[Path, str]:
-    """Every checkout `.kubecoder/config.yaml` declares — `kc env
-    describe`'s `repos`, resolved `dir` → `url` ("" when kc gives none).
-    That list is the file as it stands now, not as the pod was composed: a
-    repo added while the environment runs is listed before the pod has
-    cloned it, which is how `not_cloned_message` tells such a Target from a
-    wrong path. ValueError with the cause when kc does not answer that."""
-    return {Path(r["dir"]).resolve():
-            (r["url"] if isinstance(r.get("url"), str) else "")
-            for r in _env_list("repos")
-            if isinstance(r, dict) and isinstance(r.get("dir"), str)
-            and r["dir"]}
-
-
-class TargetNotCloned(ValueError):
-    """A repo-path Target `.kubecoder/config.yaml` declares and the pod has
-    not cloned (`not_cloned_message`). The plan is fine; the environment is
-    a clone short, which the plan's author cannot fix and a nudge cannot
-    either — `_load_plan` stops on it at once. A ValueError, so every
-    caller that reports an unresolvable Target reports this one too, in its
-    own words."""
-
-
-def not_cloned_message(target: str, path: Path) -> str | None:
-    """Why the repo a Target names at `path` is missing, when the reason is
-    that the pod has not cloned it yet: a repo added to config.yaml while
-    the environment runs is cloned at the next pod start, and until then
-    the Target read as a wrong path — preflight passed, and the run loop
-    nudged a session to fix a plan that was fine, then asked the operator.
-
-    None when `path` is a checkout, when kc does not answer (the caller's
-    own message stands, as before this existed), or when config.yaml does
-    not declare it (then the path is the plan's to fix). Asked only for a
-    Target that missed, so a Target on disk never waits on kc."""
-    if (path / ".git").exists():
-        return None
-    try:
-        declared = declared_repo_dirs()
-    except ValueError:
-        return None
-    where = path.resolve()
-    if where not in declared:
-        return None
-    url = declared[where] or "<its url>"
-    return (f"Target `{target}` is declared but not cloned: "
-            f"`.kubecoder/config.yaml` lists {url} at {where}, and the "
-            "environment has not checked it out (a repo added while the pod "
-            "runs is cloned at its next start). Restart the environment "
-            f"(`kc env restart`) or clone it (`git clone {url} {where}`), "
-            f"then run `kc project setup` in {where}")
-
-
-def overwritten_paths(output: str) -> list[str]:
-    """The paths a refused `git merge` names as standing in its way — local
-    changes, staged or not, or untracked files it would overwrite: the
-    indented lines under git's "… would be overwritten by merge:" (a tab
-    before each, or two spaces from the ort strategy's own refusal)."""
-    paths: list[str] = []
-    taking = False
-    for line in output.splitlines():
-        if "would be overwritten by merge" in line:
-            taking = True
-            continue
-        if taking and line[:1] in ("\t", " ") and line.strip():
-            paths.append(line.strip())
-            continue
-        taking = False
-    return list(dict.fromkeys(paths))
-
-
-# Where a shared repo's phase works: `<root>/<repo name>/<NNN>-P<id>`, a
-# linked worktree on its phase branch. Per environment, beside the scratch
-# clones (whose sync walks them by their mark, so it never takes one of these
-# for a clone), and on /work, so the cexec sidecars see it and a restart
-# keeps it.
-WORKTREE_ROOT = github_target.SCRATCH_ROOT / "worktrees"
-# Attempts at a shared repo's merge (`RunLoop._merge_shared`): each sweep of
-# another writer's edit in the way, or wait out a concurrent git's
-# index.lock, costs one.
-MERGE_ATTEMPTS = 5
-# The wait before a merge retried over another git process's index.lock.
-INDEX_LOCK_WAIT = 2
-
-
-def running_tools() -> set[str]:
-    """The tool containers this pod runs: `kc env describe`'s `sections`,
-    one per sidecar, `name` the tool (`_env_described`)."""
-    return _env_described("sections")
-
-
-def missing_tools(roots: Sequence[Path], host_root: Path,
-                  running: set[str]) -> list[MissingTool]:
-    """Every tool the manifests of `roots` call (`manifest_tools`) that is
-    not in `running`, with the manifests that call it and whether the host
-    environment's config (`host_root`'s, the invoking repo's) declares it.
-    A root without a manifest calls nothing."""
-    callers: dict[str, list[str]] = {}
-    for root in roots:
-        root = Path(root)
-        rel = f"{root.name}/{MANIFEST_REL}"
-        for tool in sorted(manifest_tools(_read_text(root / MANIFEST_REL))
-                           - running):
-            if rel not in callers.setdefault(tool, []):
-                callers[tool].append(rel)
-    declared = declared_tools(_read_text(Path(host_root) / ENV_CONFIG_REL))
-    return [MissingTool(tool, callers[tool], tool in declared)
-            for tool in sorted(callers)]
-
-
-def missing_tools_details(missing: list[MissingTool], host_root: Path,
-                          relaunch: str = RUN_RELAUNCH) -> str:
-    """The bail's `details`: one line per tool with what fixes it, then why
-    the fix is the operator's."""
-    config = Path(host_root) / ENV_CONFIG_REL
-    lines = ["the run needs tool containers this environment does not run:"]
-    for m in missing:
-        fix = (f"declared in {config} but not running in this pod (it "
-               "predates that commit) — `kc env restart` applies it"
-               if m.declared else
-               f"add `- use: {m.tool}` under `tools:` in {config}, then "
-               "`kc env restart`")
-        lines.append(f"- {m.tool} — called by {', '.join(m.callers)}; {fix}")
-    lines.append("The restart ends every session in the environment, so this "
-                 f"is the operator's; {relaunch}. To run without them "
-                 "instead, waive the repo's gates in plan.md's `## Driver "
-                 "rulings` (`gate`, and `accept` for lint and build).")
-    return "\n".join(lines)
 
 
 def tools_waived(root: Path,
@@ -5803,7 +3527,7 @@ def tools_waived(root: Path,
     if RunLoop._covering(rulings, root, None) is None:
         return False
     try:
-        components = load_project_dirs(Path(root))
+        components = kc_environment.load_project_dirs(Path(root))
     except Bailout:
         return False
 
@@ -5834,7 +3558,7 @@ def tools_check(roots: Sequence[Path],
     if not held:
         return None
     try:
-        running = running_tools()
+        running = kc_environment.running_tools()
     except ValueError as e:
         log(f"warning: tool check skipped — {e}")
         return None
@@ -5844,33 +3568,6 @@ def tools_check(roots: Sequence[Path],
     missing = missing_tools(held, host_root, running)
     return (missing_tools_details(missing, host_root, relaunch)
             if missing else None)
-
-
-def _log_from(log_path: Path, start: int = 0) -> str | None:
-    """A gate log's text from byte `start` on, None where it cannot be
-    read."""
-    try:
-        with open(log_path, "rb") as f:
-            f.seek(start)
-            return f.read().decode(errors="replace")
-    except OSError:
-        return None
-
-
-def unavailable_tool(log_path: Path, start: int = 0) -> str | None:
-    """The tool a gate log says cexec could not find (CEXEC_MISSING_RE),
-    reading from byte `start` on — a log shared by several commands is read
-    from where this one began."""
-    match = CEXEC_MISSING_RE.search(_log_from(log_path, start) or "")
-    return match.group(1) if match else None
-
-
-def lost_tool(log_path: Path, start: int = 0) -> str | None:
-    """The tool container a gate log says cexec lost its connection to while
-    the command ran (CEXEC_LOST_RE, AIWF-259), reading from byte `start` on
-    as `unavailable_tool` does."""
-    match = CEXEC_LOST_RE.search(_log_from(log_path, start) or "")
-    return match.group(1) if match else None
 
 
 def kc_full_output(log_path: Path, start: int = 0) -> str | None:
@@ -6146,112 +3843,6 @@ def resume_why(bail: "Bailout") -> str:
     return f"Resumed after the run stopped: {bail.reason.replace('_', ' ')}"
 
 
-# ---------------------------------------------------------------------------
-# Services — a Target repo's `.kubecoder/config.yaml` `services:` against the
-# pod's (AIWF-38). A repo's suites reach its backing services on localhost,
-# and those run only where the environment declares them: Ansible slice
-# 036's P14 targeted ElectronicsInventory from the Ansible environment, which
-# runs no postgres or s3storage; setup and tests failed on :5432 and :9000,
-# and the driver dispatched a fix round that could only hand back `blocked`.
-# The fix is the tools' fix — a config.yaml line and `kc env restart`. Before
-# any dispatch only the host's own config is held (`services_check` says
-# why). A missing service leaves no fixed line in a gate's log, so a red gate
-# in another repo is an ordinary red, its fix round told which services the
-# repo declares and the pod does not run, to hand back `blocked` when one is
-# the cause (`RunLoop._unrun_services_hint`, AIWF-133).
-# ---------------------------------------------------------------------------
-
-# An item of the environment config's `services:` list: the bare name
-# (`- postgres`, run it and expose nothing). The whole item is the name, so
-# a mapping item's key (`- expose: [9000]`) is never read as one; the
-# selector form (`- use: s3storage`) is TOOL_USE_RE's.
-SERVICE_ITEM_RE = re.compile(
-    r"-\s*[\"']?([A-Za-z0-9][A-Za-z0-9_.-]*)[\"']?\s*(?:#.*)?$")
-
-
-class MissingService:
-    """A service a repo's environment config declares and the pod does not
-    run: who declares it (the configs, repo-relative), and whether the host
-    environment's config already declares it — then only the restart is
-    owed."""
-
-    def __init__(self, service: str, callers: list[str], declared: bool):
-        self.service = service
-        self.callers = callers
-        self.declared = declared
-
-
-def config_services(text: str) -> set[str]:
-    """The services an environment's `.kubecoder/config.yaml` declares — its
-    `services:` list, a bare `- <name>` item or the selector form's
-    `use: <name>` (whose `expose:` is ports, not a service), by the line
-    scan `declared_tools` makes: comments skipped, the list ending at the
-    next top-level key."""
-    services: set[str] = set()
-    in_services = False
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        if not line[0].isspace() and not stripped.startswith("-"):
-            in_services = stripped.split("#")[0].strip() == "services:"
-            continue
-        if not in_services:
-            continue
-        match = TOOL_USE_RE.match(stripped) or SERVICE_ITEM_RE.match(stripped)
-        if match:
-            services.add(match.group(1))
-    return services
-
-
-def running_services() -> set[str]:
-    """The services this pod runs: `kc env describe`'s `services`, by
-    `name` (`_env_described`). Their `state` is not read — the list is what
-    the pod was composed with, and a service that is down is no config fix."""
-    return _env_described("services")
-
-
-def missing_services(roots: Sequence[Path], host_root: Path,
-                     running: set[str]) -> list[MissingService]:
-    """Every service the environment configs of `roots` declare
-    (`config_services`) that is not in `running`, with the configs that
-    declare it and whether the host environment's config (`host_root`'s, the
-    invoking repo's) does. A root without a config declares nothing; the
-    host's own is held like any other, its unrun services a restart owed."""
-    callers: dict[str, list[str]] = {}
-    for root in roots:
-        root = Path(root)
-        rel = f"{root.name}/{ENV_CONFIG_REL}"
-        for service in sorted(config_services(
-                _read_text(root / ENV_CONFIG_REL)) - running):
-            if rel not in callers.setdefault(service, []):
-                callers[service].append(rel)
-    declared = config_services(_read_text(Path(host_root) / ENV_CONFIG_REL))
-    return [MissingService(service, callers[service], service in declared)
-            for service in sorted(callers)]
-
-
-def missing_services_details(missing: list[MissingService], host_root: Path,
-                             relaunch: str = RUN_RELAUNCH) -> str:
-    """The bail's `details`: one line per service with what fixes it, then
-    why the fix is the operator's."""
-    config = Path(host_root) / ENV_CONFIG_REL
-    lines = ["the run needs services this environment does not run:"]
-    for m in missing:
-        fix = (f"declared in {config} but not running in this pod (it "
-               "predates that commit) — `kc env restart` applies it"
-               if m.declared else
-               f"add `- {m.service}` under `services:` in {config}, then "
-               "`kc env restart`")
-        lines.append(f"- {m.service} — declared by {', '.join(m.callers)}; "
-                     f"{fix}")
-    lines.append("The restart ends every session in the environment, so this "
-                 f"is the operator's; {relaunch}. To run without them "
-                 "instead, waive the repo's gates in plan.md's `## Driver "
-                 "rulings` (`gate`, and `accept` for lint and build).")
-    return "\n".join(lines)
-
-
 def services_check(roots: Sequence[Path],
                    rulings: list[tuple[Ruling, ResolvedTarget]],
                    host_root: Path, log, relaunch: str = RUN_RELAUNCH
@@ -6277,210 +3868,13 @@ def services_check(roots: Sequence[Path],
             or tools_waived(host, rulings)):
         return None
     try:
-        running = running_services()
+        running = kc_environment.running_services()
     except ValueError as e:
         log(f"warning: service check skipped — {e}")
         return None
     missing = missing_services([host], host_root, running)
     return (missing_services_details(missing, host_root, relaunch)
             if missing else None)
-
-
-# ---------------------------------------------------------------------------
-# A service killed for memory (AIWF-139). A service container the pod runs
-# that is OOM-killed mid-suite drops every connection the suite holds, and the
-# red it leaves reads in the gate's log like any regression: PilotApp slice
-# 036's postgres was OOM-killed at its 512Mi limit during 4 of P2's 5 gate
-# runs, and the writer spent 46–96 minutes a round treating the dropped
-# connection as a code regression; P4's gate died 4 times of 5 and bailed
-# after 77 minutes — seven kills and about 3 hours. No change to the code
-# can fix it, only the service's memory limit, which is the operator's. So a
-# red gate while one was killed bails at once with the cause named
-# (`service_oom_killed`, an operator question) and funds no fix round
-# (`RunLoop._oom_check`).
-#
-# A tool container is killed the same way (AIWF-259): PilotApp slice 066's
-# sweep row read `PilotApp/frontend test → RED (reproduced)` when the
-# modern-app tool container had died at its 8Gi limit, the test's output
-# ending on cexec's lost-connection line. kc keeps no termination for a tool
-# container, so that line is its one sign (`lost_tool`), and
-# `killed_containers` reads both. The full test run's row names the kill and
-# skips its re-run; the gates after it bail as the phase gate does.
-# ---------------------------------------------------------------------------
-
-def oom_killed_services(since: datetime) -> list[dict]:
-    """The services `kc env describe`'s `services` say were OOM-killed at or
-    after `since`: `{name, memoryLimit, finishedAt}` each, kc's own values,
-    `memoryLimit` None where kc names none. A service's `lastTermination`
-    outlives the restart that follows the kill, so only a kill whose
-    `finishedAt` is not before `since` counts: an older one, an earlier
-    gate's, is no cause of this one's red. `since` is taken at the second,
-    kc's precision, so a kill in the second the command began counts. An
-    entry with no name, no termination, another reason or no time
-    `datetime.fromisoformat` reads is skipped; a time without an offset is
-    read as UTC, which kc gives it in. ValueError with the cause when kc
-    does not answer (`_env_list`): the caller warns and reads it as no kill,
-    since a check never holds a loop up on its own bookkeeping."""
-    floor = since.astimezone(UTC).replace(microsecond=0)
-    kills: list[dict] = []
-    for service in _env_list("services"):
-        if not isinstance(service, dict):
-            continue
-        name, term = service.get("name"), service.get("lastTermination")
-        if not (isinstance(name, str) and name and isinstance(term, dict)
-                and term.get("reason") == "OOMKilled"):
-            continue
-        finished = term.get("finishedAt")
-        try:
-            at = datetime.fromisoformat(finished)
-        except (TypeError, ValueError):
-            continue
-        if (at if at.tzinfo else at.replace(tzinfo=UTC)) < floor:
-            continue
-        limit = service.get("memoryLimit")
-        kills.append({"name": name,
-                      "memoryLimit": limit if isinstance(limit, str)
-                      and limit else None,
-                      "finishedAt": finished})
-    return kills
-
-
-def killed_containers(since: datetime, log_path: Path, start: int = 0,
-                      warn: Callable[[str], None] | None = None) -> list[dict]:
-    """What killed a red command that began at `since`, its output in
-    `log_path` from byte `start` on (AIWF-259): the services kc says were
-    OOM-killed since (`oom_killed_services`), each `kind: "service"`, then
-    the tool container cexec lost its connection to in that output
-    (`lost_tool`), `kind: "tool"` — no memory limit nor time, since kc keeps
-    no termination for a tool container. kc not answering loses only the
-    services: `warn` is given the cause, and the tool is still read from
-    the log."""
-    try:
-        services = oom_killed_services(since)
-    except ValueError as e:
-        if warn is not None:
-            warn(str(e))
-        services = []
-    kills = [{**k, "kind": "service"} for k in services]
-    tool = lost_tool(log_path, start)
-    if tool is not None:
-        kills.append({"name": tool, "kind": "tool", "memoryLimit": None,
-                      "finishedAt": None})
-    return kills
-
-
-def _is_tool(kill: dict) -> bool:
-    """Whether a kill is a lost tool container's; one with no `kind` is a
-    service's, as every kill was before tool containers were read."""
-    return kill.get("kind") == "tool"
-
-
-def kill_text(kill: dict) -> str:
-    """One kill as a sweep row, a history summary and a log line name it:
-    `postgres OOMKilled at 512Mi` (`postgres OOMKilled` where kc names no
-    limit), `modern-app tool container lost mid-run`."""
-    if _is_tool(kill):
-        return f"{kill['name']} tool container lost mid-run"
-    limit = kill.get("memoryLimit")
-    return f"{kill['name']} OOMKilled" + (f" at {limit}" if limit else "")
-
-
-def killed_label(kills: Sequence[dict]) -> str:
-    """A killed sweep row's label: one `RED: `, then each kill's text, `; `
-    between them."""
-    return "RED: " + "; ".join(kill_text(k) for k in kills)
-
-
-def _kill_names(kills: Sequence[dict]) -> list[str]:
-    """The containers `kills` name, each once, in order."""
-    return list(dict.fromkeys(k["name"] for k in kills))
-
-
-def oom_killed_details(kills: Sequence[dict], ran: str, log_path: Path,
-                       host_root: Path) -> str:
-    """The `service_oom_killed` bail's details: each kill — a service's
-    OOMKill, a tool container lost mid-run — during what — `ran`, a command
-    in backticks — with where its output is, then what fixes it, on the
-    host's environment config (`host_root`'s: the pod's config is the
-    invoking repo's), and why the fix is the operator's."""
-    config = Path(host_root) / ENV_CONFIG_REL
-    names = _kill_names(kills)
-    one = len(names) == 1
-    tools = any(_is_tool(k) for k in kills)
-    services = any(not _is_tool(k) for k in kills)
-    if not tools:
-        kind, what = ("a service" if one else "services"), "killed for memory"
-    elif not services:
-        kind, what = ("a tool container" if one else "tool containers",
-                      "lost mid-run")
-    else:
-        one, kind, what = False, "containers", "killed for memory or lost mid-run"
-    lines = [f"the gate went red while {kind} this environment runs "
-             f"{'was' if one else 'were'} {what}, during {ran} (output in "
-             f"{log_path}):"]
-    for k in kills:
-        if _is_tool(k):
-            lines.append(
-                f"- {k['name']} — the `{k['name']}` tool container was lost "
-                "mid-run (cexec's connection to it dropped); kc reports no "
-                "termination for a tool container, so neither its limit nor "
-                "the time is named here, but `kc env describe` names a tool "
-                "container that restarted and why")
-            continue
-        limit = (f"at its {k['memoryLimit']} memory limit"
-                 if k.get("memoryLimit") else
-                 "at a memory limit kc does not name")
-        at = f", at {k['finishedAt']}" if k.get("finishedAt") else ""
-        lines.append(f"- {k['name']} — OOMKilled {limit}{at}")
-    who = names[0] if one else "<name>"
-    limit = next((k["memoryLimit"] for k in reversed(kills)
-                  if k.get("memoryLimit")), None) if one else None
-    more = f"<more than {limit}>" if limit else "<more>"
-    whose, runs = ("its", "runs") if one else ("each one's", "run")
-    lead = " and ".join(
-        part for part, present in (
-            ("A service killed mid-run drops every connection the suite "
-             "holds", services),
-            (("a" if services else "A") + " tool container lost mid-run "
-             "ends every command running in it", tools)) if present)
-    under = ("under `services:`" if not tools else
-             "under `tools:`" if not services else
-             "under `services:` for a service and `tools:` for a tool "
-             "container")
-    lines.append(
-        f"{lead}, which reads in the log like a regression, but no change to "
-        "the code can fix it, so the run spends no fix round on it. Give "
-        f"{_join(names)} more memory: `resources: {{limits: {{memory: "
-        f"{more}}}}}` on {whose} `- use: {who}` entry {under} in "
-        f"{config} (a bare `- {who}` entry becomes `- use: {who}` with that "
-        "block; `limits.memory` is required), then `kc env restart`. The "
-        "restart ends every session in the environment, so this is the "
-        f"operator's; relaunch with --resume once {_join(names)} {runs} "
-        "with the memory, and the gate runs again.")
-    return "\n".join(lines)
-
-
-def oom_killed_ask(names: Sequence[str], details: str) -> dict:
-    """The `action` ask of a `service_oom_killed` bail: give the containers
-    `names` — services, tool containers — more memory; the services killed
-    for memory, where the bail names none."""
-    who = _join(list(names)) if names else "the services killed for memory"
-    return {"kind": "action", "headline": f"Give {who} more memory",
-            "body": _prose((details or "").splitlines()) or "(no details)",
-            "check": "each service or tool container named runs under a "
-                     "memory limit above the one it was killed at (`kc env "
-                     "describe`)"}
-
-
-def oom_killed_bailout(phase_id: str | None, kills: Sequence[dict], ran: str,
-                       log_path: Path, host_root: Path) -> Bailout:
-    """The `service_oom_killed` stop — an operator question, its details
-    `oom_killed_details`, its ask naming the containers. The gates after the
-    full test run raise it with no phase (AIWF-259)."""
-    details = oom_killed_details(kills, ran, log_path, host_root)
-    return Bailout("service_oom_killed", phase=phase_id, question=True,
-                   details=details,
-                   asks=[oom_killed_ask(_kill_names(kills), details)])
 
 
 # ---------------------------------------------------------------------------
@@ -6522,7 +3916,7 @@ class RunLoop:
         # (phase, gate-fix round) of a test-fixer a crash interrupted, whose
         # leftovers the resume sets aside under its name (`_set_aside`)
         self._dead_fixer: tuple[str, int] | None = None
-        self.repo_root = _git_toplevel()
+        self.repo_root = loop_git._git_toplevel()
         self._spec_root: Path | None = None
         self._cfg: project_config.ProjectConfig | None = None
         self._devlock: DevLock | None = None
@@ -6661,9 +4055,9 @@ class RunLoop:
             base = (bases.get(str(root)) if isinstance(bases, dict)
                     else None) or None
             previous = self.state.get("spec_unpushed")
-            record = push_spec(root, refused=refused,
-                               previous=previous if isinstance(previous, dict)
-                               else None, branch=base)
+            record = spec_repo_push.push_spec(root, refused=refused,
+                                              previous=previous if isinstance(previous, dict)
+                                              else None, branch=base)
             changed, line = settle_spec_push(self.state, record, root, base)
             if changed:
                 self._save_state()
@@ -6684,7 +4078,7 @@ class RunLoop:
 
     def _save_state(self) -> None:
         """state.json, and its whole copy in the run records."""
-        self.state["updated_at"] = _now_iso()
+        self.state["updated_at"] = loop_basics._now_iso()
         _write_state(self.state_path, self.state)
         self._run_records().write("state.json", self.state)
 
@@ -6748,7 +4142,7 @@ class RunLoop:
         state = _read_json(self.state_path)
         if state is None:
             return
-        at = _now_iso()
+        at = loop_basics._now_iso()
         # The time the run then stands stopped — a hand-back's wait on the
         # operator above all — is no time of the step it stopped in: its
         # open stretch is banked here, and a resume's clock runs on from it.
@@ -6812,7 +4206,7 @@ class RunLoop:
         has a null model and effort. `plugin_version` is this process's."""
         dispatch = dispatch or {}
         row = {
-            "ts": _now_iso(), "phase": phase, "role": role, "round": round_,
+            "ts": loop_basics._now_iso(), "phase": phase, "role": role, "round": round_,
             "outcome": outcome, "summary": summary, "session": session,
             "transcript": transcript, "duration_s": duration_s,
             "started_at": started_at or dispatch.get("started_at"),
@@ -6978,7 +4372,7 @@ class RunLoop:
                                 if isinstance(p, str)}
             else:
                 try:
-                    dirs = shared_repo_dirs()
+                    dirs = kc_environment.shared_repo_dirs()
                 except ValueError as e:
                     raise Bailout(
                         "protocol_failure",
@@ -7540,7 +4934,7 @@ class RunLoop:
             return self._resolve_target(target, ruled=True)
         root = self._resolve_target(path).git_root
         try:
-            listed = load_project_dirs(root)
+            listed = kc_environment.load_project_dirs(root)
         except Bailout as e:
             raise ValueError(e.details) from None
         if component not in listed:
@@ -7853,7 +5247,7 @@ class RunLoop:
         opening one does. The sibling repos' sets are dropped with it and
         re-read on the first Target that needs them — a phase may register
         a component in a sibling just the same."""
-        self.project_dirs = load_project_dirs(self.repo_root)
+        self.project_dirs = kc_environment.load_project_dirs(self.repo_root)
         self._sibling_owners = None
         for attempt in (1, 2):
             try:
@@ -8192,7 +5586,7 @@ class RunLoop:
         carries it from round 2 on. A step started again — a round dispatched
         again under its number — takes none and keeps the why it has."""
         code = pilot_steps.step_code(kind, round_, phase_id)
-        started = _now_iso()
+        started = loop_basics._now_iso()
         steps = self.state.get(self._steps_key)
         steps = steps if isinstance(steps, list) else []
         if pilot_steps.taken(steps, code):
@@ -8233,7 +5627,7 @@ class RunLoop:
     def _progress_done(self, code: str | None = None) -> None:
         """The active step done, or step `code` alone, where another stands
         paused meanwhile (`_step_aside`)."""
-        at = _now_iso()
+        at = loop_basics._now_iso()
         self._progress(lambda steps: (
             pilot_steps.finish_active(steps, at) if code is None
             else pilot_steps.finish_step(steps, code, at)))
@@ -8247,12 +5641,12 @@ class RunLoop:
         step = pilot_steps.active_step(self.state.get(self._steps_key))
         code = step.get("code") if step else None
         if code is not None:
-            at = _now_iso()
+            at = loop_basics._now_iso()
             self._progress(lambda steps: pilot_steps.pause(
                 steps, at, code, STEP_ASIDE))
         yield
         if code is not None:
-            back = _now_iso()
+            back = loop_basics._now_iso()
             self._progress(lambda steps: pilot_steps.resume(
                 steps, back, code, STEP_ASIDE))
 
@@ -8298,13 +5692,13 @@ class RunLoop:
                 or pilot_steps.split_code(code)[:2] != (phase_id, "code"):
             yield
             return
-        began = _now_iso()
+        began = loop_basics._now_iso()
         self._progress(lambda steps: pilot_steps.edit_step(
             steps, code, lambda s: pilot_steps.gate_started(s, began)))
         try:
             yield
         finally:
-            ended, minutes = _now_iso(), self._gate_mark_minutes()
+            ended, minutes = loop_basics._now_iso(), self._gate_mark_minutes()
             self._progress(lambda steps: pilot_steps.edit_step(
                 steps, code,
                 lambda s: pilot_steps.gate_ended(s, ended, minutes)))
@@ -8314,7 +5708,7 @@ class RunLoop:
         unrun, with no duration — a seeded sweep or review the run went
         past without taking (a sweep on record that stands, a resume into
         Acceptance), as an unrun wrap-up is."""
-        at = _now_iso()
+        at = loop_basics._now_iso()
 
         def unrun(step: dict) -> bool:
             code = step.get("code")
@@ -8346,7 +5740,7 @@ class RunLoop:
         run it left open ended there too, or dropped with no `last_seen`;
         and a step paused for a session-limit sleep the kill cut short
         running again — the round it paused is dispatched afresh."""
-        now = _now_iso()
+        now = loop_basics._now_iso()
         minutes = self._gate_mark_minutes()
         steps = pilot_steps.restart_clock(steps, now, last_seen)
 
@@ -8413,7 +5807,7 @@ class RunLoop:
         resume."""
         self._seed_progress(phases)
         order = [p.id for p in phases]
-        at = _now_iso()
+        at = loop_basics._now_iso()
 
         def sync(steps: list[dict]) -> list[dict]:
             for phase in phases:
@@ -8467,7 +5861,7 @@ class RunLoop:
             self._siblings_listed, self._siblings_unlisted = [], []
             for sibling in self._sibling_repos():
                 try:
-                    components = load_project_dirs(sibling)
+                    components = kc_environment.load_project_dirs(sibling)
                 except Bailout as e:
                     self._siblings_unlisted.append(sibling.name)
                     self.log(f"sibling components: {sibling.name} skipped — "
@@ -8782,7 +6176,7 @@ class RunLoop:
                 self._assert_current()
                 self._commit_own_entries(f"the {role} nudge" if role
                                          else "the nudge")
-                _, result = run_kc_session(
+                _, result = kc_session.run_kc_session(
                     prompt=prompt, cwd=str(cwd), timeout=timeout,
                     resume_session=session_id, extra_env=SPAWN_ENV,
                     flags=spawn_flags(role, self.log),
@@ -8965,7 +6359,7 @@ class RunLoop:
         carried_s = 0        # the round's seconds before a recovery resume
         while True:
             verdict_path.unlink(missing_ok=True)
-            facts["started_at"] = facts["started_at"] or _now_iso()
+            facts["started_at"] = facts["started_at"] or loop_basics._now_iso()
             self.state["in_flight"] = {
                 "phase": phase_id, "role": role, "round": round_,
                 "verdict_path": str(verdict_path), "session": resume_session,
@@ -8990,7 +6384,7 @@ class RunLoop:
                 self._assert_current()
                 self._commit_own_entries(
                     (f"P{phase_id} " if phase_id else "") + shown)
-                returncode, result = run_kc_session(
+                returncode, result = kc_session.run_kc_session(
                     prompt=prompt,
                     cwd=str(cwd),
                     timeout=TIMEOUTS[role],
@@ -9305,7 +6699,7 @@ class RunLoop:
         # is there the sleep ends and the redispatch's halt point stops the run.
         # The sleep is no time of the step it falls in (AIWF-198): its clock
         # stands paused through it, and runs again however the sleep ends.
-        paused_at = _now_iso()
+        paused_at = loop_basics._now_iso()
         self._progress(lambda steps: pilot_steps.pause(
             steps, paused_at, reason=USAGE_HALT))
         try:
@@ -9319,7 +6713,7 @@ class RunLoop:
                 self._sleep(step)
                 remaining -= step
         finally:
-            resumed_at = _now_iso()
+            resumed_at = loop_basics._now_iso()
             self._progress(lambda steps: pilot_steps.resume(
                 steps, resumed_at, reason=USAGE_HALT))
 
@@ -9575,7 +6969,7 @@ class RunLoop:
         else:
             ps.pop("gate_selection", None)
         self._save_state()
-        started = _now_iso()
+        started = loop_basics._now_iso()
         touched = (self._touched_components(phase_id, target, merge_base)
                    if self._gates_touched(target) else None)
         gates = ([(r, t) for r, t in self._current_rulings()
@@ -9783,7 +7177,7 @@ class RunLoop:
         declares none: every other one kc lists in the phase's tree, in
         manifest order. Empty where root is the only one: the repo defines
         no tests."""
-        others = [name for name in load_project_dirs(target.gate_cwd)
+        others = [name for name in kc_environment.load_project_dirs(target.gate_cwd)
                   if name != target.name]
         if others:
             self.log(f"[P{phase_id}] root declares no tests, so the gate runs "
@@ -10084,7 +7478,7 @@ class RunLoop:
         at the repo root takes it — no gate covers it, and the log says so.
         `--no-renames` names both ends of a rename, so a file moved out of a
         component touches it."""
-        components = load_project_dirs(target.gate_cwd)
+        components = kc_environment.load_project_dirs(target.gate_cwd)
         changed = self.git("diff", "--name-only", "--no-renames",
                            f"{merge_base}..HEAD", root=target.work_root)
         owned = self._component_paths_owned(
@@ -10324,7 +7718,7 @@ class RunLoop:
         evidence, and never bail a gate nor change its outcome."""
         if self._gate_dirs is None:
             try:
-                self._gate_dirs = load_project_dirs(target.gate_cwd)
+                self._gate_dirs = kc_environment.load_project_dirs(target.gate_cwd)
             except (Bailout, OSError) as e:
                 why = " ".join((e.details if isinstance(e, Bailout)
                                 else str(e)).split())[:300]
@@ -10410,7 +7804,7 @@ class RunLoop:
         if not declared:
             return []
         try:
-            running = running_services()
+            running = kc_environment.running_services()
         except ValueError as e:
             self.log(f"warning: service check for a gate fix round skipped "
                      f"— {e}")
@@ -10486,7 +7880,7 @@ class RunLoop:
         takes nothing from an earlier run and leaves nothing for a later
         one."""
         try:
-            return content_tree(root)
+            return loop_git.content_tree(root)
         except ValueError:
             return None
 
@@ -10629,7 +8023,7 @@ class RunLoop:
         if str(MANIFEST_REL) in files:
             return False
         try:
-            components = load_project_dirs(work)
+            components = kc_environment.load_project_dirs(work)
         except Exception:   # kc cannot list them
             return False
         cwd = components.get(component)
@@ -10680,7 +8074,7 @@ class RunLoop:
         if found is not None or component is not None:
             return found
         try:
-            components = list(load_project_dirs(Path(work_root or root)))
+            components = list(kc_environment.load_project_dirs(Path(work_root or root)))
         except Exception:   # kc cannot list them: nothing stands
             return None
         parts = [own(c) for c in components]
@@ -10709,7 +8103,7 @@ class RunLoop:
         if known is None or known[0] != manifest:
             try:
                 known = (manifest, held_elsewhere.outside(
-                    load_project_dirs(root), root))
+                    kc_environment.load_project_dirs(root), root))
             except Bailout:
                 return {}
             self._elsewhere[str(root)] = known
@@ -11733,7 +9127,7 @@ class RunLoop:
             slice_commits.find(self, phase_id, ps)
             put_aside.unseen(self, root, ps)
             delivery.note(self)
-            merged_at = _now_iso()
+            merged_at = loop_basics._now_iso()
             self._progress(lambda steps: pilot_steps.finish_phase(
                 steps, phase_id, merged_at))
             self._take_why(f"P{phase_id}")
@@ -11806,7 +9200,7 @@ class RunLoop:
     # -- a shared repo's phase: the worktree and the merge ----------------------
 
     def _worktree_path(self, root: Path, phase_id: str) -> Path:
-        return WORKTREE_ROOT / Path(root).name / f"{self.slice_num}-P{phase_id}"
+        return loop_git.WORKTREE_ROOT / Path(root).name / f"{self.slice_num}-P{phase_id}"
 
     def _base_worktree_path(self, root: Path, phase_id: str | None) -> Path:
         """Where a red is measured on the commit before the work it is red on
@@ -11814,7 +9208,7 @@ class RunLoop:
         phase gate's, beside a shared repo's phase worktree, never it,
         `…/<NNN>-sweep-base` for the full test run's (`phase_id` None) and
         `…/<NNN>-doc-gate-base` for Delivery's gate's (GATE_BASES)."""
-        return (WORKTREE_ROOT / Path(root).name
+        return (loop_git.WORKTREE_ROOT / Path(root).name
                 / (f"{self.slice_num}-doc-gate-base"
                    if phase_id in GATE_BASES
                    else f"{self.slice_num}-P{phase_id}-merge-base" if phase_id
@@ -11959,10 +9353,10 @@ class RunLoop:
                             root=root):
             return
         try:
-            path.resolve().relative_to(WORKTREE_ROOT.resolve())
+            path.resolve().relative_to(loop_git.WORKTREE_ROOT.resolve())
         except ValueError:
             self.log(f"{path} not removed: not a worktree git knows, and not "
-                     f"under {WORKTREE_ROOT}")
+                     f"under {loop_git.WORKTREE_ROOT}")
             return
         shutil.rmtree(path, ignore_errors=True)
         self.git("worktree", "prune", root=root, check=False)
@@ -12138,7 +9532,7 @@ class RunLoop:
 
         def request_rebase() -> None:
             ps["rebase_requested"] = {"base": base, "from": old_head,
-                                      "ts": _now_iso()}
+                                      "ts": loop_basics._now_iso()}
             self._save_state()
 
         old_head = self.git("rev-parse", branch, root=root)
@@ -12522,7 +9916,7 @@ class RunLoop:
         base: dict[str, str] = {}
         base_log = outputs / f"measure_r{r}_base.log"
         if full:
-            started, t0 = _now_iso(), time.monotonic()
+            started, t0 = loop_basics._now_iso(), time.monotonic()
             ran = (rerun["projects"], self._gate_projects(ps))
             tree = {cmd: tree_run(
                         cmd, (gate_log, regate_log),
@@ -12645,7 +10039,7 @@ class RunLoop:
         memory bails as it does there; a timeout is the outcome `timeout`,
         since full runs can still measure the red."""
         copies: list[str] = []
-        started, t0 = _now_iso(), time.monotonic()
+        started, t0 = loop_basics._now_iso(), time.monotonic()
         with self._gate_clock(phase_id):
             if where == "base":
                 outcomes = self._base_run(phase_id, target, merge_base,
@@ -12684,7 +10078,7 @@ class RunLoop:
         run records as `P<id>_<what>` (`_keep_gate`): begun at `started`, `t0`
         by the clock, each command's outcome and the log."""
         self._keep_gate(f"P{phase_id}_{what}", {
-            "ts": _now_iso(), "phase": phase_id, "round": r,
+            "ts": loop_basics._now_iso(), "phase": phase_id, "round": r,
             "started_at": started, "duration_s": int(time.monotonic() - t0),
             "plugin_version": self._plugin_version, **extra,
             "outcomes": outcomes}, log_path)
@@ -14983,7 +12377,7 @@ class RunLoop:
         same tree stands whatever its siblings hold (`_earlier_green`)."""
         n = self.state["sweep_runs"] = self.state.get("sweep_runs", 0) + 1
         self._save_state()
-        started = _now_iso()
+        started = loop_basics._now_iso()
         self._progress_start("sweep", n, self._sweep_label(n),
                              track="check", why=self._resweep_why(heads))
         out_dir = self.slice_dir / "sweeps" / f"r{n}"
@@ -15026,7 +12420,7 @@ class RunLoop:
             # Read every root's manifest here, the invoking repo included:
             # a phase may have registered a component since the run started,
             # and a sweep that skipped it would leave it untested (#746).
-            components = load_project_dirs(root)
+            components = kc_environment.load_project_dirs(root)
             # A command a green of this run stands for is not run again
             # (AIWF-142): in the sweep after a red's fix, above all.
             tree = self._tree_now(root)
@@ -15082,7 +12476,7 @@ class RunLoop:
                     self._report_base_red(red, after=(n, row.get("reused")))
         self.state["gate_sweep"] = {
             "run": n, "commits": commits, "outcome": outcome,
-            "green": outcome == "green", "ran_at": _now_iso(),
+            "green": outcome == "green", "ran_at": loop_basics._now_iso(),
             "trees": trees, "results": results,
             **({"since": since, "heads": heads} if only is not None else {}),
         }
@@ -15537,7 +12931,7 @@ class RunLoop:
         rows, passed, ran, whys = [], None, 0, []
         gates = [(r, t) for r, t in self._current_rulings()
                  if r.kind == "gate"]
-        for component, component_dir in load_project_dirs(root).items():
+        for component, component_dir in kc_environment.load_project_dirs(root).items():
             name = f"{root.name}/{component} test"
             if self._covering(gates, root, component) is not None:
                 self.log(f"[delivery] {name}: waived by plan.md's `## Driver "
@@ -15992,7 +13386,7 @@ class RunLoop:
 
     @staticmethod
     def _now() -> str:
-        return _now_iso()
+        return loop_basics._now_iso()
 
     def _suite_fixer(self, row: dict) -> dict | None:
         """The record of the test-fixer's round on this row's suite
@@ -16418,7 +13812,7 @@ class RunLoop:
         fixer worked in, where it has one: the primary's of the same name is
         another."""
         text = self._target_text(named)
-        if text and text in load_project_dirs(Path(row["repo"])):
+        if text and text in kc_environment.load_project_dirs(Path(row["repo"])):
             return self._row_target({**row, "component": text})
         return self._known_target(text)
 
@@ -18038,7 +15432,7 @@ class RunLoop:
         ds["gate_runs"] += 1
         n = ds["gate_runs"]
         self._save_state()
-        started = _now_iso()
+        started = loop_basics._now_iso()
         log_path = self.slice_dir / f"{stem}_r{n}.log"
         tree = self._tree_now(root)
         reused: dict[str, str] = {}
@@ -18057,7 +15451,7 @@ class RunLoop:
         counts: list[dict] = []
         # Read at the gate, as the sweep reads it: a phase may have
         # registered a component since the run started.
-        components = load_project_dirs(root)
+        components = kc_environment.load_project_dirs(root)
         over = (DocSelecting(ds.setdefault("selected_greens", {}), also or {},
                              components, {}, {}, []) if selects else None)
         ds.pop("gate_red", None)
@@ -19122,7 +16516,7 @@ class RunLoop:
                     if row.get("role") == role)
         log_path = self.slice_dir / f"wrap_up_gate_r{n}.log"
         env = failed_tests_env(argv, log_path, None, selection)
-        started, t0 = _now_iso(), time.monotonic()
+        started, t0 = loop_basics._now_iso(), time.monotonic()
         late = False
         with open(log_path, "w") as log_file:
             log_file.write(f"$ {cmd} → on {base}, without the wrap-up's "
@@ -19482,7 +16876,7 @@ class RunLoop:
             self.log(f"{label} session starting")
             self.announce(label.strip("[]"))
             verdict_path.unlink(missing_ok=True)
-            facts["started_at"] = _now_iso()
+            facts["started_at"] = loop_basics._now_iso()
             self.state["in_flight"] = {
                 "phase": None, "role": role, "round": round_,
                 "verdict_path": str(verdict_path), "session": None,
@@ -19494,7 +16888,7 @@ class RunLoop:
             try:
                 self._assert_spec_on_base()
                 self._assert_current()
-                returncode, result = run_kc_session(
+                returncode, result = kc_session.run_kc_session(
                     prompt=prompt, cwd=str(cwd), timeout=TIMEOUTS[role],
                     agent=role, model=model, effort=effort,
                     extra_env=SPAWN_ENV,
@@ -19664,7 +17058,7 @@ class RunLoop:
             return True, "no gate"
         n = 1 + sum(1 for row in self.state["history"]
                     if row.get("role") == role)
-        started = _now_iso()
+        started = loop_basics._now_iso()
         log_path = self.slice_dir / f"wrap_up_gate_r{n}.log"
         self.log(f"{label} gate #{n} running in {root.name} on {branch} "
                  f"(kc project {' + '.join(SWEEP_VERBS)}, over what changed "
@@ -19681,7 +17075,7 @@ class RunLoop:
         accepts = [(r, t) for r, t in rulings if r.kind == "accept"]
         try:
             tree = self._tree_now(root)
-            components = load_project_dirs(target.gate_cwd)
+            components = kc_environment.load_project_dirs(target.gate_cwd)
             with open(log_path, "w") as log_file:
                 for verb, component in ((v, c) for v in SWEEP_VERBS
                                         for c in components):
@@ -20309,7 +17703,7 @@ class RunLoop:
             self.on_start()
         try:
             try:
-                self.project_dirs = load_project_dirs(self.repo_root)
+                self.project_dirs = kc_environment.load_project_dirs(self.repo_root)
             except Bailout as e:
                 print(f"Error: the fixes pass does not start — {e.details}",
                       file=sys.stderr)
@@ -20330,7 +17724,7 @@ class RunLoop:
         except Halted as halt:
             self.devlock.release(self.log)
             self.state.setdefault("halts", []).append(
-                {**halt_facts(halt), "run_phase": "fixes", "ts": _now_iso()})
+                {**halt_facts(halt), "run_phase": "fixes", "ts": loop_basics._now_iso()})
             self._save_state()
             cause, lifts = halt_cause(halt)
             self.log(f"[fixes] HALTED {halt.where}: {cause} — the same command "
@@ -20353,7 +17747,7 @@ class RunLoop:
     def _fixes_halted(self) -> None:
         """The pass's start that Pilot's halt refuses."""
         self._end_left_halted()
-        print(f"Halted: {HALT_FILE} is present — Pilot's halt holds, and "
+        print(f"Halted: {loop_halts.HALT_FILE} is present — Pilot's halt holds, and "
               "the fixes pass does not start"
               + (", with your answer on record" if self.fixes_answer else "")
               + ". Run the same command again once the file is gone.",
@@ -20393,7 +17787,7 @@ class RunLoop:
         payload = {"reason": bail.reason, "phase": None,
                    "details": bail.details, "question": bail.question,
                    "document": document, "attach": bail.attach,
-                   "ts": _now_iso()}
+                   "ts": loop_basics._now_iso()}
         with open(path, "w") as f:
             json.dump(payload, f, indent=2)
             f.write("\n")
@@ -20478,7 +17872,7 @@ class RunLoop:
         began (`since`), since nothing took back what was committed there, the
         entries the report had then (`known`), each with how many notes it had
         (`noted`), and the pass's branch."""
-        now = _now_iso()
+        now = loop_basics._now_iso()
         try:
             items = fixes_worklist(self.slice_dir)
             reason = None
@@ -20526,7 +17920,7 @@ class RunLoop:
         its launcher listed pending, or the step an earlier attempt left,
         started again with the time it ran kept — and the close-out's clock
         paused, so that its length is its own work alone."""
-        started = _now_iso()
+        started = loop_basics._now_iso()
 
         def begin(steps: list[dict]) -> list[dict]:
             steps = pilot_steps.pause(steps, started, CLOSE_OUT_STEP,
@@ -21044,7 +18438,7 @@ class RunLoop:
         fx["outcome"] = ("landed" if "carded" not in states
                          else "carded" if "landed" not in states else "partial")
         fx["stage"] = "done"
-        fx["ended_at"] = _now_iso()
+        fx["ended_at"] = loop_basics._now_iso()
         self._save_state()
 
     def _fixes_went(self, fx: dict, keys: Iterable[str]) -> str:
@@ -21199,7 +18593,7 @@ class RunLoop:
              "carded")) if n]
         label = FIXES_LABEL + (" · " + ", ".join(f"{n} {w}" for n, w in counts)
                                if counts else "")
-        at = _now_iso()
+        at = loop_basics._now_iso()
 
         def end(steps: list[dict]) -> list[dict]:
             steps = fixes_ended(pilot_steps.finish_step(steps, FIXES_STEP,
@@ -21257,11 +18651,11 @@ class RunLoop:
         typo'd role spawns a plain SDK session that answers anyway. Assert
         every required definition resolves before dispatching anything."""
         missing = [role for role in REQUIRED_AGENTS
-                   if not (AGENTS_DIR / f"{role}.md").is_file()]
+                   if not (kc_session.AGENTS_DIR / f"{role}.md").is_file()]
         if missing:
             print("Error: agent definition(s) not found: "
                   + ", ".join(missing)
-                  + f" (searched {AGENTS_DIR}) — reinstall the dev plugin",
+                  + f" (searched {kc_session.AGENTS_DIR}) — reinstall the dev plugin",
                   file=sys.stderr)
             sys.exit(2)
 
@@ -21378,7 +18772,7 @@ class RunLoop:
         # command again.
         if halt_requested():
             self._end_left_halted()
-            print(f"Halted: {HALT_FILE} is present — Pilot's halt holds, and "
+            print(f"Halted: {loop_halts.HALT_FILE} is present — Pilot's halt holds, and "
                   "the run does not start. Run the same command again once "
                   "the file is gone.", file=sys.stderr)
             sys.exit(EXIT_HALTED)
@@ -21431,7 +18825,7 @@ class RunLoop:
         if not self.state:
             self.state = {
                 "slice": self.slice_name,
-                "created_at": _now_iso(),
+                "created_at": loop_basics._now_iso(),
                 "plugin_version": plugin_version(),
                 "orchestrator": _orchestrator_record(),
                 # The driver as run.lock's note names it, on disk with the
@@ -21472,7 +18866,7 @@ class RunLoop:
             # Forced here, inside the try: everything downstream reads it, and
             # a bail handler must never be the first thing to touch it.
             self.log(f"project config: {self.cfg.path}")
-            self.project_dirs = load_project_dirs(self.repo_root)
+            self.project_dirs = kc_environment.load_project_dirs(self.repo_root)
             self._assert_agents()
             # Which repos are shared is asked here, before anything else
             # needs it, and recorded with the state. The primary repo may
@@ -21687,7 +19081,7 @@ class RunLoop:
                 said = ("The bail record predates the details it keeps now; "
                         "the stop is in full in log.txt.")
             stopped = str(row.get("ts") or "?")[:16].replace("T", " ")
-            resumed = _now_iso()[:16].replace("T", " ")
+            resumed = loop_basics._now_iso()[:16].replace("T", " ")
             eid = self._report(
                 "Notable events", headline,
                 f"{said}\n\nStopped {stopped}; resumed {resumed}.",
@@ -21988,7 +19382,7 @@ class RunLoop:
             "document": document,
             # slice-relative: the files the session attaches to the document
             "attach": bail.attach,
-            "ts": _now_iso(),
+            "ts": loop_basics._now_iso(),
         }
         # Before the state's record: a resume that finds that, and no exit
         # after it, puts the question from this file (`_unasked`).
@@ -22093,7 +19487,7 @@ class RunLoop:
         self._stand_as_left()
         self.state.setdefault("halts", []).append(
             {**halt_facts(halt), "run_phase": self.state.get("run_phase"),
-             "ts": _now_iso()})
+             "ts": loop_basics._now_iso()})
         self._save_state()
         cause, lifts = halt_cause(halt)
         self.log(f"HALTED {halt.where}: {cause} — state.json is current; "
@@ -22537,7 +19931,7 @@ def cmd_progress(args) -> None:
               "run loop has not run this slice, and the close-out follows "
               "its run.", file=sys.stderr)
         sys.exit(2)
-    if lock_held(slice_dir / "run.lock"):
+    if loop_locks.lock_held(slice_dir / "run.lock"):
         print(f"Error: {slice_dir / 'run.lock'} is held — a driver is running "
               "this slice, and its state is its own: publish the close-out's "
               "step once it has ended.", file=sys.stderr)
@@ -22553,7 +19947,7 @@ def cmd_progress(args) -> None:
     moves = ((pilot_steps.PENDING, pilot_steps.ACTIVE)
              if args.close_out == PROGRESS_START else (args.close_out,))
     for move in moves:
-        steps = close_out_progress(steps, move, _now_iso())
+        steps = close_out_progress(steps, move, loop_basics._now_iso())
         state[CLOSE_OUT_STEPS] = steps
         _write_state(state_path, state)
         RunRecords(run_records_dir(slice_dir), log_line).write("state.json",
@@ -22776,7 +20170,7 @@ def wait_on_driver(slice_dir: Path, state_name: str, lock_name: str,
 
     def running(state) -> bool:
         driver = state.get("driver") if isinstance(state, dict) else None
-        return (lock_held(lock_path)
+        return (loop_locks.lock_held(lock_path)
                 or recorded_driver_live(driver) is not None)
 
     if for_seconds is None:
@@ -22852,7 +20246,7 @@ def stop_driver(lock_path: Path, state_path: Path | None) -> int:
     names no pid. With `state_path`, the exit the driver recorded there is
     printed; the plan loop, which records none, passes None. Shared by both
     loops' `stop`."""
-    if not lock_held(lock_path):
+    if not loop_locks.lock_held(lock_path):
         print(f"no driver is running {lock_path.parent}: {lock_path.name} "
               "is free")
         return 1
@@ -22879,7 +20273,7 @@ def stop_driver(lock_path: Path, state_path: Path | None) -> int:
     print(f"sent SIGINT to the driver (pid {pid}); waiting up to "
           f"{STOP_WAIT}s for it to stop", flush=True)
     deadline = time.monotonic() + STOP_WAIT
-    while lock_held(lock_path):
+    while loop_locks.lock_held(lock_path):
         if time.monotonic() >= deadline:
             print(f"the driver (pid {pid}) still holds {lock_path.name} "
                   f"after {STOP_WAIT}s")
@@ -23031,7 +20425,7 @@ def cmd_dry_run(loop: RunLoop) -> None:
     _dry_run_code_repo(loop)
     phases, errors = parse_plan(loop.plan_path.read_text())
     try:
-        loop.project_dirs = load_project_dirs(loop.repo_root)
+        loop.project_dirs = kc_environment.load_project_dirs(loop.repo_root)
     except Bailout as e:
         print(f"warning: {e.details} — component targets unvalidated",
               file=sys.stderr)

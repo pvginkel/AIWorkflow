@@ -30,15 +30,18 @@ import close_out_edits  # noqa: E402
 import close_out_rulings  # noqa: E402
 import close_out_store  # noqa: E402
 import close_out_worklist  # noqa: E402
+import kc_environment  # noqa: E402
+import kc_session  # noqa: E402
+import loop_basics  # noqa: E402
+import loop_halts  # noqa: E402
+import loop_locks  # noqa: E402
 import pilot_client  # noqa: E402
 import pilot_steps  # noqa: E402
 import plan_loop  # noqa: E402
-from testkit_driver import run_loop  # noqa: E402
+import plugin_install  # noqa: E402
+import run_records  # noqa: E402
+from testkit_driver import REAL_KC_SESSION, run_loop  # noqa: E402
 from testkit_plan_loop import PHASE_BLOCK, PLAN_HEADER, PlanLoop, ScriptedLoop, make_slice  # noqa: E402
-
-# What `plan_loop.run_kc_session` is before any test patches it
-# (`SessionLoop._spawn` refuses to reach it).
-REAL_KC_SESSION = plan_loop.run_kc_session
 
 
 def write_phases(loop):
@@ -754,7 +757,7 @@ def environment_id(value):
 def held_by(slice_dir, name, environment):
     """`name` in the slice folder, held as a live loop in `environment`
     holds it — a SliceLock of its own, beside the loop under test."""
-    lock = run_loop.SliceLock(slice_dir / name)
+    lock = loop_locks.SliceLock(slice_dir / name)
     with environment_id(environment):
         assert lock.acquire() is None
     return lock
@@ -781,14 +784,14 @@ def test_a_second_plan_loop_on_the_slice_is_refused_naming_the_holder():
             text = err.getvalue()
             assert "another plan loop is running this slice" in text
             assert "  environment: env-a" in text
-            assert f"  host: {run_loop.socket.gethostname()}" in text
+            assert f"  host: {loop_locks.socket.gethostname()}" in text
             assert f"  pid: {os.getpid()}" in text
             assert "  heartbeat: " in text
             assert "another environment" in text
             # nothing read, dispatched or written
             assert not loop.spawned and not loop.git_calls
             assert folder_bytes(slice_dir) == before
-            assert run_loop.lock_held(slice_dir / "plan.lock")
+            assert loop_locks.lock_held(slice_dir / "plan.lock")
         finally:
             first.release()
 
@@ -810,7 +813,7 @@ def test_a_plan_loop_under_a_live_run_is_refused_and_lets_its_lock_go():
             assert "rewrites the queue it is executing" in text
             assert not loop.spawned and not loop.git_calls
             assert folder_bytes(slice_dir) == before
-            assert not run_loop.lock_held(slice_dir / "plan.lock")
+            assert not loop_locks.lock_held(slice_dir / "plan.lock")
         finally:
             run.release()
         # the run over, the loop walks in
@@ -822,7 +825,7 @@ def test_the_plan_loop_records_its_driver_and_lets_the_lock_go_at_every_exit():
     is held for the whole run and free after it — whatever the exit. The
     loop only probes run.lock: it never creates it."""
     def look(loop):
-        seen.append((run_loop.lock_held(slice_dir / "plan.lock"),
+        seen.append((loop_locks.lock_held(slice_dir / "plan.lock"),
                      load_state(slice_dir)["driver"]))
         write_phases(loop)
 
@@ -835,9 +838,9 @@ def test_the_plan_loop_records_its_driver_and_lets_the_lock_go_at_every_exit():
         driver = load_state(slice_dir)["driver"]
         assert seen == [(True, driver)]
         assert driver == {"environment": "env-a",
-                          "host": run_loop.socket.gethostname(),
+                          "host": loop_locks.socket.gethostname(),
                           "pid": os.getpid(), "started": driver["started"]}
-        assert not run_loop.lock_held(slice_dir / "plan.lock")
+        assert not loop_locks.lock_held(slice_dir / "plan.lock")
         assert (slice_dir / "plan.lock").read_text() == ""
         assert not (slice_dir / "run.lock").exists()
 
@@ -853,7 +856,7 @@ def test_the_plan_loop_records_its_driver_and_lets_the_lock_go_at_every_exit():
             with contextlib.redirect_stderr(io.StringIO()), \
                     environment_id(None):
                 assert run_to_exit(loop) == code
-            assert not run_loop.lock_held(slice_dir / "plan.lock"), code
+            assert not loop_locks.lock_held(slice_dir / "plan.lock"), code
             assert (slice_dir / "plan.lock").read_text() == "", code
             assert load_state(slice_dir)["driver"]["environment"] is None
 
@@ -891,7 +894,7 @@ def test_status_names_the_driver_and_whether_it_runs():
         assert status_lines(slice_dir)[1] == f"  {named} — not running"
         live = held_by(slice_dir, "plan.lock", "env-a")
         try:
-            beat = run_loop.note_fields(
+            beat = loop_locks.note_fields(
                 (slice_dir / "plan.lock").read_text())["heartbeat"]
             assert status_lines(slice_dir)[1] == \
                 f"  {named} — running, heartbeat {beat}"
@@ -944,19 +947,19 @@ def test_dispatch_passes_model_and_effort_explicitly():
                     '{"outcome": "go", "summary": "ok"}')
             return 0, result
 
-        original = plan_loop.run_kc_session
-        original_home = run_loop._user_home
-        plan_loop.run_kc_session = fake_session
-        run_loop._user_home = lambda: home
-        run_loop._PROMOTED_MCP.clear()
+        original = kc_session.run_kc_session
+        original_home = kc_session._user_home
+        kc_session.run_kc_session = fake_session
+        kc_session._user_home = lambda: home
+        kc_session._PROMOTED_MCP.clear()
         try:
             code = run_to_exit(loop)
         finally:
-            plan_loop.run_kc_session = original
-            run_loop._user_home = original_home
-            run_loop._PROMOTED_MCP.clear()
+            kc_session.run_kc_session = original
+            kc_session._user_home = original_home
+            kc_session._PROMOTED_MCP.clear()
         assert code == 0
-        promoted = home / run_loop.PROMOTED_MCP_FILE
+        promoted = home / kc_session.PROMOTED_MCP_FILE
         assert json.loads(promoted.read_text()) == {"mcpServers": {
             "fieldnotes": {"type": "http", "url": "https://fn.invalid/mcp"}}}
         trim = ["--disable-slash-commands", "--strict-mcp-config",
@@ -1530,7 +1533,7 @@ def test_a_tree_moved_off_the_base_bails_before_the_next_dispatch():
 
 # -- the installed-plugin and verification-key guards -----------------------
 
-OURS = run_loop.plugin_version()
+OURS = plugin_install.plugin_version()
 
 
 class installed:
@@ -1559,12 +1562,12 @@ class installed:
         self.path.write_text(json.dumps({"version": 2, "plugins": plugins}))
 
     def __enter__(self):
-        self.saved = run_loop.INSTALLED_PLUGINS
-        run_loop.INSTALLED_PLUGINS = self.path
+        self.saved = plugin_install.INSTALLED_PLUGINS
+        plugin_install.INSTALLED_PLUGINS = self.path
         return self
 
     def __exit__(self, *exc):
-        run_loop.INSTALLED_PLUGINS = self.saved
+        plugin_install.INSTALLED_PLUGINS = self.saved
         return False
 
 
@@ -1612,14 +1615,14 @@ def test_a_plugin_dir_run_passes_the_version_guard_and_says_so_once():
     the run's premise: the plan loop goes on, with one line in its log."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir = make_slice(tmp)
-        saved = run_loop.PLUGINS_HOME
-        run_loop.PLUGINS_HOME = Path(tmp) / "plugins-home"
+        saved = plugin_install.PLUGINS_HOME
+        plugin_install.PLUGINS_HOME = Path(tmp) / "plugins-home"
         try:
             with installed(tmp, "0.0.1"):
                 loop = ScriptedLoop(slice_dir, [W_DONE, R_GO])
                 assert run_to_exit(loop) == 0
         finally:
-            run_loop.PLUGINS_HOME = saved
+            plugin_install.PLUGINS_HOME = saved
         said = [line for line in
                 (slice_dir / "plan_log.txt").read_text().splitlines()
                 if "[plugin]" in line]
@@ -1692,12 +1695,12 @@ def install_mid_writer(writes_verdict):
                                          "result_text": "",
                                          "is_error": False})()
 
-            original = plan_loop.run_kc_session
-            plan_loop.run_kc_session = fake_session
+            original = kc_session.run_kc_session
+            kc_session.run_kc_session = fake_session
             try:
                 assert run_to_exit(loop) == 3
             finally:
-                plan_loop.run_kc_session = original
+                kc_session.run_kc_session = original
         return sessions, json.loads(
             (slice_dir / "plan_bailout.json").read_text())
 
@@ -1870,12 +1873,12 @@ def test_go_proceeds_past_a_repo_the_rulings_waive_whole():
             tmp, f"gate {deploy} — none — no aac-tools here",
             f"accept {deploy} lint — no aac-tools here",
             f"accept {deploy} build — no aac-tools here"), R_GO])
-        saved = run_loop.load_project_dirs
-        run_loop.load_project_dirs = lambda cwd: {"root": Path(cwd)}
+        saved = kc_environment.load_project_dirs
+        kc_environment.load_project_dirs = lambda cwd: {"root": Path(cwd)}
         try:
             assert run_to_exit(loop) == 0
         finally:
-            run_loop.load_project_dirs = saved
+            kc_environment.load_project_dirs = saved
 
 
 # -- the GO check's service scan (AIWF-38) --------------------------------------
@@ -1901,7 +1904,7 @@ def test_go_with_a_sibling_declaring_unrun_services_proceeds_without_asking():
         slice_dir = make_slice(tmp)
         loop = ScriptedLoop(slice_dir, [service_plan(tmp), R_GO])
         asked = []
-        with patched(run_loop,
+        with patched(kc_environment,
                      running_services=lambda: asked.append(1) or set()):
             assert run_to_exit(loop) == 0
         assert not (slice_dir / "plan_bailout.json").exists()
@@ -1956,12 +1959,12 @@ def test_go_proceeds_past_a_service_repo_the_rulings_waive_whole():
             tmp, f"gate {deploy} — none — no postgres here",
             f"accept {deploy} lint — no postgres here",
             f"accept {deploy} build — no postgres here"), R_GO])
-        saved = run_loop.load_project_dirs
-        run_loop.load_project_dirs = lambda cwd: {"root": Path(cwd)}
+        saved = kc_environment.load_project_dirs
+        kc_environment.load_project_dirs = lambda cwd: {"root": Path(cwd)}
         try:
             assert run_to_exit(loop) == 0
         finally:
-            run_loop.load_project_dirs = saved
+            kc_environment.load_project_dirs = saved
         assert "services not held" \
             not in (slice_dir / "plan_log.txt").read_text()
     # a waived host is not held; one verb left unwaived still holds it
@@ -1973,12 +1976,12 @@ def test_go_proceeds_past_a_service_repo_the_rulings_waive_whole():
             slice_dir = make_slice(tmp)
             loop = ScriptedLoop(slice_dir, [host_plan(*rulings), R_GO])
             host_with_services(loop, tmp)
-            saved = run_loop.load_project_dirs
-            run_loop.load_project_dirs = lambda cwd: {"app": Path(cwd)}
+            saved = kc_environment.load_project_dirs
+            kc_environment.load_project_dirs = lambda cwd: {"app": Path(cwd)}
             try:
                 assert run_to_exit(loop) == code, rulings
             finally:
-                run_loop.load_project_dirs = saved
+                kc_environment.load_project_dirs = saved
 
 
 # -- the GO check's secret scan (AIWF-331) --------------------------------------
@@ -2102,7 +2105,7 @@ def test_go_proceeds_past_the_secrets_of_a_host_the_rulings_waive_whole():
             loop = ScriptedLoop(slice_dir, [host_plan(*rulings), R_GO])
             host_with_secrets(loop, tmp)
             with pod_secrets(tmp), patched(
-                    run_loop, load_project_dirs=lambda cwd: {"app": Path(cwd)}):
+                    kc_environment, load_project_dirs=lambda cwd: {"app": Path(cwd)}):
                 assert run_to_exit(loop) == code
 
 
@@ -2757,12 +2760,12 @@ def halt_file(tmp):
     """The halt file's path for this test, pointed at by the run loop's
     module, whose `halt_requested` the plan loop asks — absent until touched."""
     path = Path(tmp) / "quota-limit-halt-requested"
-    saved = run_loop.HALT_FILE
-    run_loop.HALT_FILE = path
+    saved = loop_halts.HALT_FILE
+    loop_halts.HALT_FILE = path
     try:
         yield path
     finally:
-        run_loop.HALT_FILE = saved
+        loop_halts.HALT_FILE = saved
 
 
 def test_a_halt_at_the_start_runs_nothing():
@@ -2776,7 +2779,7 @@ def test_a_halt_at_the_start_runs_nothing():
         assert not loop.spawned
         assert not (slice_dir / "plan_state.json").exists()
         assert f"Halted: {halt} is present" in err.getvalue()
-        assert not run_loop.lock_held(slice_dir / "plan.lock")
+        assert not loop_locks.lock_held(slice_dir / "plan.lock")
 
 
 def test_a_halt_stops_the_loop_between_passes_and_the_rerun_takes_the_next():
@@ -2803,7 +2806,7 @@ def test_a_halt_stops_the_loop_between_passes_and_the_rerun_takes_the_next():
             7, "before the plan-reviewer pass")
         assert (slice_dir / "close-out.json").exists(), (
             "the report's store predates the first pass")
-        assert not run_loop.lock_held(slice_dir / "plan.lock")
+        assert not loop_locks.lock_held(slice_dir / "plan.lock")
 
         halt.unlink()
         loop = ScriptedLoop(slice_dir, [R_GO])
@@ -2819,7 +2822,7 @@ def limited_at(session, role, notice, nudge, events):
         if agent != role and (agent or not nudge):
             return session(prompt, cwd, timeout, agent=agent, **kw)
         events.append(("session", agent or "resume"))
-        result = run_loop.SessionResult()
+        result = kc_session.SessionResult()
         result.session_id = "sess-1"
         if nudge and agent:
             result.result_text = "the plan is written"
@@ -2840,7 +2843,7 @@ def a_pass_at_the_limit(tmp, role, notice, nudge):
     loop, session = spawning_loop(slice_dir, done, events)
     loop._slice_dirty_paths = lambda: (
         [plan] if ("session", role) in events else [])
-    with patched(plan_loop, run_kc_session=limited_at(
+    with patched(kc_session, run_kc_session=limited_at(
             session, role, notice, nudge, events)), \
             contextlib.redirect_stderr(err):
         assert run_to_exit(loop) == 7
@@ -2877,7 +2880,7 @@ def a_pass_at_the_limit(tmp, role, notice, nudge):
     events = []
     loop, session = spawning_loop(slice_dir, done, events)
     loop._slice_dirty_paths = lambda: [] if events else [plan]
-    with patched(plan_loop, run_kc_session=session):
+    with patched(kc_session, run_kc_session=session):
         assert run_to_exit(loop) == 0
     assert [who for what, who in events if what == "session"] == (
         ["plan-writer", "plan-reviewer"] if writer else ["plan-reviewer"])
@@ -2955,7 +2958,7 @@ def test_stop_interrupts_the_plan_loop_and_waits_for_its_lock():
         assert code == 0, out
         assert f"sent SIGINT to the driver (pid {child.pid})" in out
         assert out.splitlines()[-1] == "stopped"
-        assert not run_loop.lock_held(slice_dir / "plan.lock")
+        assert not loop_locks.lock_held(slice_dir / "plan.lock")
 
 
 # -- `run --detach` and `wait` ------------------------------------------------
@@ -3532,7 +3535,7 @@ def test_progress_is_a_subcommand_with_a_required_ground():
 # -- the spec repo's push (AIWF-159) -------------------------------------------
 #
 # The loop pushes the spec repo after each commit of its own and after each
-# session it dispatched returns (run_loop.push_spec, whose own tests are the
+# session it dispatched returns (spec_repo_push.push_spec, whose own tests are the
 # run loop's); a push it could not make, or was not permitted to, is
 # plan_state.json's `spec_unpushed`.
 
@@ -3685,7 +3688,7 @@ def spawning_loop(slice_dir, sessions, events):
                 progress=None, on_session=None):
         who = agent or "resume"
         events.append(("session", who))
-        result = run_loop.SessionResult()
+        result = kc_session.SessionResult()
         result.session_id = "sess-1"
         result.result_text = "ok"
         verdict = sessions.get(who)
@@ -3708,7 +3711,7 @@ def test_the_plan_loop_pushes_after_every_session_and_one_that_bails():
         loop, session = spawning_loop(slice_dir, {
             "plan-writer": {"outcome": "done", "summary": "ok"},
             "plan-reviewer": {"outcome": "go", "summary": "ok"}}, events)
-        with patched(plan_loop, run_kc_session=session):
+        with patched(kc_session, run_kc_session=session):
             assert run_to_exit(loop) == 0
         # the report's commit, then each session followed by the push
         assert events == [("push", False),
@@ -3719,7 +3722,7 @@ def test_the_plan_loop_pushes_after_every_session_and_one_that_bails():
         events = []
         loop, session = spawning_loop(slice_dir, {"plan-writer": None},
                                       events)
-        with patched(plan_loop, run_kc_session=session), \
+        with patched(kc_session, run_kc_session=session), \
                 contextlib.redirect_stderr(io.StringIO()):
             assert run_to_exit(loop) == 3
         # no verdict, nor after its nudge: the nudge pushes, and so does the
@@ -3811,7 +3814,7 @@ class SessionLoop(ScriptedLoop):
 
     def _spawn(self, role, prompt, verdict_path, round_, kind=None):
         # Run outside `run_sessions`, the real _spawn would start an agent.
-        assert plan_loop.run_kc_session is not REAL_KC_SESSION, (
+        assert kc_session.run_kc_session is not REAL_KC_SESSION, (
             "a SessionLoop reached the real run_kc_session")
         self._pending = (role, Path(verdict_path))
         self.prompts.append((role, prompt))
@@ -3834,12 +3837,12 @@ class SessionLoop(ScriptedLoop):
 
 
 def run_sessions(loop):
-    original = plan_loop.run_kc_session
-    plan_loop.run_kc_session = loop.session
+    original = kc_session.run_kc_session
+    kc_session.run_kc_session = loop.session
     try:
         return run_to_exit(loop)
     finally:
-        plan_loop.run_kc_session = original
+        kc_session.run_kc_session = original
 
 
 def plan_debrief(slice_dir):
@@ -3853,7 +3856,7 @@ def debriefs(step, words):
 
 
 def test_the_planners_are_asked_for_their_debrief():
-    agents = run_loop.AGENTS_DIR
+    agents = kc_session.AGENTS_DIR
     for role in ("plan-writer", "plan-reviewer"):
         text = " ".join((agents / f"{role}.md").read_text().split())
         assert text.count(DEBRIEF_ASK) == 1, role
@@ -3886,9 +3889,9 @@ def test_each_pass_is_an_entry_of_its_own_beside_the_state_file():
 def test_the_planners_are_shown_the_timeout_they_run_under():
     """The plan loop dispatches through the run loop's own
     run_kc_session, which closes every prompt with the timeout the call
-    passes (`run_loop.timeout_line`) — so each pass passes its role's own,
+    passes (`kc_session.timeout_line`) — so each pass passes its role's own,
     and a nudge NUDGE_TIMEOUT."""
-    assert REAL_KC_SESSION is run_loop.run_kc_session
+    assert REAL_KC_SESSION is kc_session.run_kc_session
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir = make_slice(tmp)
         loop = SessionLoop(slice_dir, [W_DONE, R_GO])
@@ -3906,7 +3909,7 @@ def test_the_planners_are_shown_the_timeout_they_run_under():
                              plan_loop.TIMEOUTS["plan-reviewer"])]
     assert (plan_loop.TIMEOUTS, plan_loop.NUDGE_TIMEOUT) == (
         {"plan-writer": 7200, "plan-reviewer": 3600}, 900)
-    assert run_loop.timeout_line(7200, resumed=False).startswith(
+    assert kc_session.timeout_line(7200, resumed=False).startswith(
         "This session is stopped 2 hours after it starts.")
 
 
@@ -3939,7 +3942,7 @@ def test_a_pass_that_handed_back_no_debrief_or_no_verdict_has_neither():
 def records_in(tmp):
     """(the data folder, the patch pointing the run records at it)."""
     data = Path(tmp) / "plugin-data"
-    return data, patched(run_loop,
+    return data, patched(plugin_install,
                          plugin_data_dir=lambda tools_dir=None: data)
 
 
@@ -3957,7 +3960,7 @@ def test_the_run_records_hold_the_plan_state_whole_at_every_save():
     with tempfile.TemporaryDirectory() as tmp:
         data, patch = records_in(tmp)
         slice_dir = spec_slice(tmp)
-        folder = run_loop.run_records_dir(slice_dir, data_dir=data)
+        folder = run_records.run_records_dir(slice_dir, data_dir=data)
         assert folder == data / "runs" / "Specs" / slice_dir.name
         seen = []
 
@@ -4007,7 +4010,7 @@ def test_plan_records_that_cannot_be_written_never_stop_the_loop():
 
 
 def slice_facts(data, slice_dir):
-    return json.loads((run_loop.run_records_dir(slice_dir, data_dir=data)
+    return json.loads((run_records.run_records_dir(slice_dir, data_dir=data)
                        / "slice.json").read_text())
 
 
@@ -4023,7 +4026,7 @@ def test_the_plan_keeps_the_slices_card_and_title_at_its_start_and_its_size_at_i
         slice_dir = spec_slice(tmp)
         (slice_dir / "slice.md").write_text(
             "---\nissue: P-371\nneeds: 044\n---\n\n# The workflow's labels\n\n## Asks\n")
-        folder = run_loop.run_records_dir(slice_dir, data_dir=data)
+        folder = run_records.run_records_dir(slice_dir, data_dir=data)
         folder.mkdir(parents=True)
         # a key another writer put there stays
         (folder / "slice.json").write_text(json.dumps({"close_out": {"entries": 1}}))
@@ -4191,7 +4194,7 @@ def fake_clock(start=None):
     """The loop's clock and the list's, standing still but where a test
     moves it on (`clock[0] += ...`)."""
     clock = [start or datetime(2026, 11, 20, 9, 0).astimezone()]
-    with patched(plan_loop, _now_iso=lambda: clock[0].isoformat()), \
+    with patched(loop_basics, _now_iso=lambda: clock[0].isoformat()), \
             patched(pilot_steps, _now=lambda: clock[0]):
         yield clock
 
@@ -4346,7 +4349,7 @@ def test_the_grounding_goes_pending_then_active_then_done_with_its_seconds():
         data, patch = records_in(tmp)
         slice_dir = spec_slice(tmp)
         before = sorted(p.name for p in slice_dir.iterdir())
-        held = run_loop.run_records_dir(slice_dir, data_dir=data) \
+        held = run_records.run_records_dir(slice_dir, data_dir=data) \
             / plan_loop.GROUND_CLOCK
         fake = FakePilot()
         with patch, patched(os, environ=no_pilot_env(
@@ -4392,7 +4395,7 @@ def test_ground_start_and_done_time_the_grounding_and_the_preparer():
     with tempfile.TemporaryDirectory() as tmp, fake_clock() as clock:
         data, patch = records_in(tmp)
         slice_dir = spec_slice(tmp)
-        held = run_loop.run_records_dir(slice_dir, data_dir=data) \
+        held = run_records.run_records_dir(slice_dir, data_dir=data) \
             / plan_loop.GROUND_CLOCK
         debrief_path = slice_dir / "plan_debrief.json"
         fake = FakePilot()

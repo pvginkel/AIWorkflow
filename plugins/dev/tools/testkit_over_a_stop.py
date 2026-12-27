@@ -5,8 +5,9 @@ up again, over real git. Stdlib only.
 import contextlib
 from pathlib import Path
 
+import kc_session
 from testkit_delivery import DoorLoop, conf, door, quiet
-from testkit_driver import PROJECT, patched, run_loop
+from testkit_driver import PROJECT, patched
 from testkit_git import sh
 from testkit_loop import SpawningLoop, V, run_to_exit
 
@@ -29,7 +30,7 @@ class Loop(SpawningLoop, DoorLoop):
             prep(self)
 
     def run(self):
-        with patched(run_loop, run_kc_session=self.run_kc_session):
+        with patched(kc_session, run_kc_session=self.run_kc_session):
             return super().run()
 
     def _run_sweep_cmd(self, root, *args, **kw):

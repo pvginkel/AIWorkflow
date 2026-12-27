@@ -19,11 +19,12 @@ if str(TOOLS) not in sys.path:
 
 import close_out_edits  # noqa: E402
 import close_out_store  # noqa: E402
+import kc_environment  # noqa: E402
 import let_out  # noqa: E402
 import owed  # noqa: E402
 from loop_errors import Bailout  # noqa: E402
 from testkit_delivery import FOLLOW, conf, door, quiet  # noqa: E402
-from testkit_driver import patched, run_loop  # noqa: E402
+from testkit_driver import patched  # noqa: E402
 from testkit_git import local_commit, pushed, sh  # noqa: E402
 from testkit_loop import V  # noqa: E402
 from testkit_slice import append_phase  # noqa: E402
@@ -568,7 +569,7 @@ def test_a_push_counts_whatever_became_of_the_commits_on_the_way():
             (by_anothers_clone, False, True), (picked, False, False)):
         with door(conf(app=(), deploy=(), lease=False, table=False),
                   ahead=()) as x, patched(
-                        run_loop, shared_repo_dirs=lambda x=x, shared=shared:
+                        kc_environment, shared_repo_dirs=lambda x=x, shared=shared:
                         {x.app} if shared else set()):
             changes(x.app, "src/other.py")
             changes(x.app)
@@ -588,7 +589,7 @@ def test_in_a_shared_repo_the_slices_own_commits_alone_count():
     for theirs_first in (True, False):
         with door(conf(app=(), deploy=(), lease=False, table=False),
                   ahead=()) as x, patched(
-                        run_loop, shared_repo_dirs=lambda x=x: {x.app}):
+                        kc_environment, shared_repo_dirs=lambda x=x: {x.app}):
             made = {}
             for whose in ("theirs", "ours") if theirs_first else (
                     "ours", "theirs"):

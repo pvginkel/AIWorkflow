@@ -105,9 +105,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import github_target  # noqa: E402
 import held_elsewhere  # noqa: E402
+import kc_environment  # noqa: E402
+import loop_git  # noqa: E402
 import project_config  # noqa: E402
 import refactor_check  # noqa: E402
 import run_loop  # noqa: E402
+import run_records  # noqa: E402
 
 # The project contract, for the pointer in every failure message. Resolved from
 # this script's location (<plugin>/tools/preflight.py), not the cwd.
@@ -343,7 +346,7 @@ def check_migrations(root: Path, cfg: project_config.ProjectConfig) -> None:
     if not cfg.migration_paths:
         return
     for glob, spec in zip(cfg.migration_paths,
-                          run_loop.glob_pathspecs(cfg.migration_paths),
+                          loop_git.glob_pathspecs(cfg.migration_paths),
                           strict=True):
         listed = _git(["-C", str(root), "ls-files", "--", spec])
         if listed.returncode != 0:
@@ -389,7 +392,7 @@ def check_component_paths(root: Path,
                  "and only one at the repo root names its paths.",
                  "Delete the entry, or name a component whose cwd is the "
                  f"repo root (the project contract: {CONTRACT_DOC}).")
-        for glob, spec in zip(globs, run_loop.glob_pathspecs(globs),
+        for glob, spec in zip(globs, loop_git.glob_pathspecs(globs),
                               strict=True):
             matched = _git(["-C", str(root), "ls-files", "--", spec])
             if matched.returncode != 0:
@@ -747,7 +750,7 @@ def check_targets_cloned(root: Path, cfg: project_config.ProjectConfig | None,
                          slice_arg: str | None) -> None:
     """Fail (exit 2) when a pending phase of the `--slice` plan targets a
     repo `.kubecoder/config.yaml` declares and the pod has not cloned
-    (`run_loop.not_cloned_message`). Such a repo was added while the
+    (`kc_environment.not_cloned_message`). Such a repo was added while the
     environment ran and is cloned at the next pod start; until then the run
     loop would take the Target for a wrong path, nudge a session to fix a
     plan that is fine, and ask the operator. The environment is broken, not
@@ -772,7 +775,7 @@ def check_targets_cloned(root: Path, cfg: project_config.ProjectConfig | None,
             continue
         path = ((root / target).resolve() if not target.startswith("/")
                 else Path(target))
-        message = run_loop.not_cloned_message(target, path)
+        message = kc_environment.not_cloned_message(target, path)
         if message:
             problems.append(f"- phase P{phase.id}: {message}")
     if problems:
@@ -795,11 +798,11 @@ def check_shared_setup() -> None:
     stdlib spec check for a gate, so the limit is warned on rather than
     built. kc not answering, and a shared repo with no manifest, pass."""
     try:
-        shared = run_loop.shared_repo_dirs()
+        shared = kc_environment.shared_repo_dirs()
     except ValueError:
         return
     for repo in sorted(shared):
-        if not (repo / run_loop.MANIFEST_REL).is_file():
+        if not (repo / kc_environment.MANIFEST_REL).is_file():
             continue
         try:
             info = subprocess.run(["kc", "project", "info"], cwd=str(repo),
@@ -822,7 +825,7 @@ def slice_needs(slice_md: Path) -> list[str]:
     matter, no `needs:` line or an empty one is none. A front matter is the
     block between a first line `---` and the next; a `needs:` line anywhere
     else is the slice's prose, not its order."""
-    value = run_loop.front_matter(slice_md.read_text()).get("needs", "")
+    value = run_records.front_matter(slice_md.read_text()).get("needs", "")
     return [token for token in re.split(r"[\s,]+", value.strip("[]")) if token]
 
 
@@ -1185,11 +1188,11 @@ def check_baseline_build(root: Path) -> None:
     try:
         setup = subprocess.run(
             ["kc", "project", "setup"], cwd=str(root), capture_output=True,
-            text=True, timeout=run_loop.SETUP_TIMEOUT)
+            text=True, timeout=kc_environment.SETUP_TIMEOUT)
     except subprocess.TimeoutExpired as expired:
         setup_output = _captured(expired.stdout) + _captured(expired.stderr)
         outcome = "timed_out"
-        setup_said = setup_failed = f"timed out after {run_loop.SETUP_TIMEOUT}s"
+        setup_said = setup_failed = f"timed out after {kc_environment.SETUP_TIMEOUT}s"
     else:
         setup_output = setup.stdout + setup.stderr
         outcome = run_loop.kc_outcome(setup.returncode)

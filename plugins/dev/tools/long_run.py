@@ -5,14 +5,14 @@ A dispatched session runs on a five-minute prompt cache: a tool call that
 blocks longer than that makes its next call pay to write the whole context
 again. So a command that may run long is started here, detached from the
 caller, and waited on in calls of at most CHUNK seconds, each return a cheap
-cache read (run_loop.HEADLESS_WAIT_LINE says this to every role).
+cache read (kc_session.HEADLESS_WAIT_LINE says this to every role).
 
 `start` runs the command under a supervisor of its own — double fork, a new
 session, stdin and stdout on /dev/null, nothing of the caller's held open —
 so the Bash tool call that started it returns at once, and the command
 outlives it and the caller's process group. The job directory holds the
 record: `run.lock`, which the supervisor holds flocked while the command
-runs (liveness is the lock, never a pid, as run_loop.lock_held probes it);
+runs (liveness is the lock, never a pid, as loop_locks.lock_held probes it);
 `job.json`, what runs where; `output.log`, the command's stdout and stderr;
 `exit.json`, written last — its code, whether the timeout killed it, its
 times; `supervisor.log`, where a supervisor that crashed left its traceback;
@@ -111,7 +111,7 @@ def _write_json_atomic(path: Path, data: dict) -> None:
 
 def lock_held(lock_path: Path) -> bool:
     """Whether a supervisor holds `lock_path` now — taken non-blocking and
-    let go at once, as run_loop.lock_held takes it."""
+    let go at once, as loop_locks.lock_held takes it."""
     try:
         fd = os.open(lock_path, os.O_RDONLY)
     except FileNotFoundError:

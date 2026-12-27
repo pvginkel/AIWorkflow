@@ -83,7 +83,7 @@ Four ideas span the files and explain most design choices:
 2. **Files are durable, sessions are ephemeral; scripts drive, agents judge.** Deterministic work —
    gates, git, caps, stamping, parsing — stays in Python; judgment goes to a dispatched agent.
    Detecting a green suite needs no model, only fixing red does.
-3. **Every agent is a headless `kc session`,** spawned through `run_loop.run_kc_session` (the plan
+3. **Every agent is a headless `kc session`,** spawned through `kc_session.run_kc_session` (the plan
    loop calls it too). Opus at `xhigh` everywhere via explicit flags, except the always-Sonnet
    agents (`test-agent`, `test-fixer`) which pin `model:` in their own definitions.
 4. **The loops bail, they don't chat:** exit 3 = error, exit 4 = operator question, exit 7 =

@@ -26,9 +26,12 @@ _spec = importlib.util.spec_from_file_location(
 seed = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(seed)
 
-# The driver as the script imported it, with its stubs: no test reaches the
-# operator's own data folder, since without --data-dir the script finds none.
-from testkit_driver import run_loop  # noqa: E402
+# The driver's modules as the script imported them, with their stubs
+# (testkit_driver.py): no test reaches the operator's own data folder, since
+# without --data-dir the script finds none.
+import plugin_install  # noqa: E402
+import run_records  # noqa: E402
+import testkit_driver  # noqa: E402, F401
 
 GROUPS = b"""# hand-edited
 spec_repo = "FooSpecs"
@@ -96,7 +99,7 @@ def test_copies_both_state_files_to_the_records():
         assert not records(data, "003_none").exists()
         assert "FooSpecs (" in out and "2 slices seen, 3 files copied, 0 kept" in out
         # The place is the one a live run keeps them in.
-        assert run_loop.run_records_dir(repo / "slices/completed/001_one", data) \
+        assert run_records.run_records_dir(repo / "slices/completed/001_one", data) \
             == records(data, "001_one")
         assert not list(records(data, "001_one").glob(".*.tmp"))
 
@@ -316,7 +319,7 @@ def test_each_seeded_slice_gets_its_slice_json_with_every_fact_its_folder_holds(
         code, out = run("--data-dir", data, repo)
         assert code == 0, out
         facts = facts_of(data, "001_one")
-        assert facts.pop("plugin_version") == run_loop.plugin_version()
+        assert facts.pop("plugin_version") == plugin_install.plugin_version()
         assert facts.pop("updated_at")
         assert facts == {
             "slice": "001_one", "card": "P-371", "title": "The first slice",
@@ -391,7 +394,7 @@ def test_each_slice_json_notes_the_commit_that_filed_its_slice():
         (repo / "slices" / "completed").mkdir(exist_ok=True)
         os.rename(one, repo / "slices" / "completed" / "001_one")
         commit(repo, "Complete 001", "2026-10-05T09:00:00+00:00")
-        assert run_loop.SLICE_FACTS == "slice.json"
+        assert run_records.SLICE_FACTS == "slice.json"
         live = records(data, "002_two")
         live.mkdir(parents=True)
         (live / "slice.json").write_text('{"card": "P-live"}')

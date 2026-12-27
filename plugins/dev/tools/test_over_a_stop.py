@@ -19,11 +19,12 @@ if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
 import close_out_routes  # noqa: E402
+import loop_git  # noqa: E402
 import slice_commits  # noqa: E402
 import testkit_delivery  # noqa: E402
 from loop_errors import Bailout  # noqa: E402
 from testkit_delivery import door, entries, fixer, logged, prompts  # noqa: E402
-from testkit_driver import PROJECT, run_loop  # noqa: E402
+from testkit_driver import PROJECT  # noqa: E402
 from testkit_fixes_delivery import APP, cut_short, fix, fixing  # noqa: E402
 from testkit_git import local_commit, real_log, sh  # noqa: E402
 from testkit_loop import TAIL, ScriptedLoop, V, run_to_exit  # noqa: E402
@@ -48,7 +49,7 @@ AS_LEFT = "The working tree is exactly as you left it."
 def stands(root):
     """What is uncommitted in `root`, what of it is staged, and all it holds."""
     return (sh(root, "status", "--porcelain"), sh(root, "diff", "--cached"),
-            run_loop.content_tree(root))
+            loop_git.content_tree(root))
 
 
 def is_aside_alone(d, root, text):
@@ -110,7 +111,7 @@ def test_an_edit_beside_what_a_session_had_left_half_done_is_aside_alone():
             page.write_text(page.read_text().replace("line 1", "line one"))
             (d.app / "docs" / "new.md").write_text("half a page\n")
             (d.app / "philosophy.md").write_text("half a word\n")
-            left.append(run_loop.content_tree(d.app))
+            left.append(loop_git.content_tree(d.app))
 
         # as the last of its drivers left it, not the first
         assert d.runs([at_work("doc-writer")], at="docs") == 130
@@ -119,14 +120,14 @@ def test_an_edit_beside_what_a_session_had_left_half_done_is_aside_alone():
         (d.app / "notes.md").write_text("by hand\n")
         (d.app / "src" / "slice.py").unlink()
         sh(d.app, "add", "-A")
-        edited = run_loop.content_tree(d.app)
+        edited = loop_git.content_tree(d.app)
 
         def finishes(loop):
-            found.append(run_loop.content_tree(d.app))
+            found.append(loop_git.content_tree(d.app))
             assert not sh(d.app, "diff", "--cached")
             [patch] = (d.slice_dir / "set-aside").glob("*.patch")
             sh(d.app, "apply", str(patch))
-            assert run_loop.content_tree(d.app) == edited
+            assert loop_git.content_tree(d.app) == edited
             sh(d.app, "apply", "-R", str(patch))
             commits_all(d.app, "docs/new.md")(loop)
 

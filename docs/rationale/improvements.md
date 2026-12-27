@@ -463,7 +463,7 @@ headless role reached an MCP server in a handful of ~1,100 sessions and invoked 
 (v0.9.8) — **measured**.
 
 **Change.** Every dispatch adds `--disable-slash-commands`; every one but the test-agent's adds
-`--strict-mcp-config` (`SPAWN_FLAGS` / `spawn_flags()` in `run_loop.py`), at first with no
+`--strict-mcp-config` (`SPAWN_FLAGS` / `spawn_flags()` in `kc_session.py`), at first with no
 `--mcp-config`. The plugin keeps the test-agent's servers whole rather than by name, because the
 servers are the operator's and the plugin names no project's tooling. Three servers of the host's own
 have come back to every strict role since, named one by one: Fieldnotes, Gitblit and the KubeCoder

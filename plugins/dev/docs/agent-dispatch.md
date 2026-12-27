@@ -6,7 +6,7 @@ follows when it delegates further. The loops themselves are [plan-loop.md](plan-
 
 ## Spawning
 
-Both scripts go through `run_loop.py`'s `run_kc_session`, which maps one dispatch onto the
+Both scripts go through `kc_session.py`'s `run_kc_session`, which maps one dispatch onto the
 `kc session` verbs: `create-headless` assigns a session name, `send` runs the turn synchronously
 (it owns the SSE stream and fires a worker interrupt when signalled), `status --output=json` reads
 back the claude `sessionId` — the transcript locator and the crash-reattach handle — and `end`
@@ -32,7 +32,7 @@ validation.
   the operator's auto-memory and never invokes a bundled skill, so neither listing rides in its
   prefix (≈ 3 k tokens of every turn). Project knowledge reaches a role through the project's
   `CLAUDE.md` and procedure docs, never through the operator's memory. The set lives once, as
-  `SPAWN_ENV` in `run_loop.py`.
+  `SPAWN_ENV` in `kc_session.py`.
 - **`-e NO_ORCHESTRATION=1`** on every `create-headless`, whatever env the caller passes
   (`LAUNCH_ENV`): the operator's session-start hook on the shared home tells every top-level
   session to delegate its jobs to sub-agents unless the variable is set, and a dispatched session
@@ -57,7 +57,7 @@ validation.
   passes `--disable-fleet-admin`: no role's contract reaches other environments, and the flag drops
   the adapter's credential with its tools (`STRICT_FLAGS`). **The promoted servers are the
   exception**: `PROMOTED_MCP_SERVERS` in
-  `run_loop.py` names them. `fieldnotes`, because what got in a role's way while it worked goes
+  `kc_session.py` names them. `fieldnotes`, because what got in a role's way while it worked goes
   there and not into the report ([close-out.md](close-out.md#what-it-is--and-is-not)), and a role
   that cannot post cannot follow that rule. `gitblit`, the read-only mirror of the operator's
   repos, because a role — or a slice ruling it follows — may need the code of a repo the
@@ -83,7 +83,7 @@ validation.
   with the role's own flags, since a prefix that differs from the original's misses the cache. With
   the env vars, ≈ 7–8 k tokens off every turn's prefix — measured 2026-08-23 at `ctx1` 24.0–25.6 k
   per role against the corpus's 31–34 k, before a promoted server's instructions came back into it.
-  Once, as `SPAWN_FLAGS` / `spawn_flags()` in `run_loop.py`.
+  Once, as `SPAWN_FLAGS` / `spawn_flags()` in `kc_session.py`.
 - Session output goes to the loop's log file, never stdout (`-v` echoes it) — progress must not
   land in a calling session's context. The turn's text is read solely to detect the account's limit
   notices below and a nudge the harness swallowed: `send`'s `--response-file`, or, for a turn that

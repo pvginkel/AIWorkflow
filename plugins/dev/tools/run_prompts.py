@@ -18,12 +18,13 @@ run_loop.py fills most of these, and a step in a module of its own (red_run.py)
 takes its own from here and never imports the driver. A name in a comment
 of the three that none of them defines is run_loop.py's: the method that fills
 the line, or the cap it states. The plan loop's prompts are its own
-(plan_loop.py). What stands in run_loop.py, beside the code it is about: the
-sentences the review's funding rule is told in (`review_call`), the line on
-waiting that opens every fresh session's prompt (HEADLESS_WAIT_LINE), the two
-on its time limit (TIMEOUT_LINE, RESUMED_TIMEOUT_LINE), and the hints that fill
-`{gate_hint}` (NOTHING_RAN_HINT, SELECTION_HINT, SPEC_CHECK_HINT). Each of the
-three is a leaf: stdlib only, and it imports nothing of the plugin's.
+(plan_loop.py). What stands beside the code it is about: in run_loop.py, the
+sentences the review's funding rule is told in (`review_call`) and the hints
+that fill `{gate_hint}` (NOTHING_RAN_HINT, SELECTION_HINT, SPEC_CHECK_HINT); in
+kc_session.py, the line on waiting that opens every fresh session's prompt
+(HEADLESS_WAIT_LINE) and the two on its time limit (TIMEOUT_LINE,
+RESUMED_TIMEOUT_LINE). Each of the three is a leaf: stdlib only, and it imports
+nothing of the plugin's.
 """
 
 from pathlib import Path

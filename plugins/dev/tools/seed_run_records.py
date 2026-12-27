@@ -2,7 +2,7 @@
 """Seed the plugin's run records with the slices run before the records were kept.
 
 The run loop and the plan loop keep each slice's run records in the installed
-plugin's data folder, `<data>/runs/<SpecRepo>/<NNN_slug>/` (run_loop's
+plugin's data folder, `<data>/runs/<SpecRepo>/<NNN_slug>/` (run_records.py's
 `run_records_dir`): `state.json` and `plan_state.json`, whole copies of the
 slice's state files. A slice that ran before the loops kept them has its state
 files only in its spec repo. This script copies them into the place a live run
@@ -59,9 +59,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import close_out_rulings  # noqa: E402
 import close_out_store  # noqa: E402
+import loop_basics  # noqa: E402
 import plan_loop  # noqa: E402
+import plugin_install  # noqa: E402
 import run_loop  # noqa: E402
-from run_loop import run_records_dir, spec_repo_name  # noqa: E402
+import run_records  # noqa: E402
+from run_records import run_records_dir, spec_repo_name  # noqa: E402
 
 # The state files a live run keeps in its records, under the same names.
 STATE_FILES = ("state.json", "plan_state.json")
@@ -136,7 +139,7 @@ PLAN_REVIEW_RE = re.compile(r"^plan_review_r(\d+)\.json$")
 
 def _rows(slice_dir: Path, name: str) -> list[dict]:
     """The history rows of a state file, none where it does not read."""
-    state = run_loop._read_json(slice_dir / name)
+    state = loop_basics._read_json(slice_dir / name)
     rows = state.get("history") if isinstance(state, dict) else None
     return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
 
@@ -182,7 +185,7 @@ def code_review_findings(slice_dir: Path) -> dict:
             m = REVIEW_RE.match(path.name)
             if not m or (pid, str(int(m.group(1)))) in kept:
                 continue
-            verdict = run_loop._read_json(path)
+            verdict = loop_basics._read_json(path)
             findings = verdict.get("findings") if isinstance(verdict, dict) else None
             if isinstance(findings, list) and findings:
                 found.setdefault(pid, {})[str(int(m.group(1)))] = findings
@@ -225,8 +228,8 @@ def slice_facts(slice_dir: Path, filing: dict | None = None) -> dict:
     tells them: `slice`, `card` and `title`, `plan`, the two findings keys
     and `close_out`, and the write's stamp; and `filing_commit`, the commit that
     filed it, where its spec repo's history names one."""
-    facts: dict = {"slice": slice_dir.name, **run_loop.slice_card_and_title(slice_dir)}
-    state = run_loop._read_json(slice_dir / "state.json")
+    facts: dict = {"slice": slice_dir.name, **run_records.slice_card_and_title(slice_dir)}
+    state = loop_basics._read_json(slice_dir / "state.json")
     appended = state.get("appended_phases") if isinstance(state, dict) else None
     size = run_loop.plan_size(slice_dir, appended if isinstance(appended, list) else ())
     if size:
@@ -235,14 +238,14 @@ def slice_facts(slice_dir: Path, filing: dict | None = None) -> dict:
                        ("code_review_findings", code_review_findings(slice_dir))):
         if found:
             facts[key] = found
-    store = run_loop._read_json(slice_dir / close_out_store.STORE_NAME)
+    store = loop_basics._read_json(slice_dir / close_out_store.STORE_NAME)
     if isinstance(store, dict) and isinstance(store.get("entries"), list):
         counts = close_out_rulings.fates(store)
         if counts is not None:
             facts["close_out"] = counts
     if filing:
         facts[FILING_KEY] = dict(filing)
-    return run_loop.stamped(facts)
+    return run_records.stamped(facts)
 
 
 def add_filing(dest: Path, filing: dict | None, dry_run: bool) -> bool:
@@ -274,7 +277,7 @@ def seed_facts(slice_dir: Path, records: Path, dry_run: bool,
         facts = slice_facts(slice_dir, filing)
     except Exception as e:
         return "failed", f"not read ({type(e).__name__}: {e})"
-    dest = records / run_loop.SLICE_FACTS
+    dest = records / run_records.SLICE_FACTS
     if dest.exists():
         return ("filed" if add_filing(dest, filing, dry_run) else "kept"), None
     if not dry_run:
@@ -327,7 +330,7 @@ def seed_repo(repo: Path, data_dir: Path, dry_run: bool) -> tuple[list[str], boo
             outcome, said = seed_facts(slice_dir, records, dry_run, filing)
             if outcome == "failed":
                 failed = True
-                notes.append(f"  {status.name}/{slice_dir.name}/{run_loop.SLICE_FACTS}: "
+                notes.append(f"  {status.name}/{slice_dir.name}/{run_records.SLICE_FACTS}: "
                              f"{said} — skipped")
             elif outcome in ("kept", "filed"):
                 facts_kept += 1
@@ -365,7 +368,7 @@ def seed_repo(repo: Path, data_dir: Path, dry_run: bool) -> tuple[list[str], boo
     adding = "to add" if dry_run else "added"
     head = (f"{name} ({repo}): {folders} slices seen, {copied} files {verb}, "
             f"{kept} kept (already there), {skipped} skipped; {facts_written} "
-            f"{run_loop.SLICE_FACTS} {verb} ({cards} naming a card, {filed} its filing "
+            f"{run_records.SLICE_FACTS} {verb} ({cards} naming a card, {filed} its filing "
             f"commit), {facts_kept} kept ({added} its filing commit {adding})")
     return [head, *notes], failed
 
@@ -446,7 +449,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="write nothing; report what would be written")
     args = parser.parse_args(argv)
 
-    data_dir = args.data_dir or run_loop.plugin_data_dir()
+    data_dir = args.data_dir or plugin_install.plugin_data_dir()
     if data_dir is None:
         print("seed_run_records: the installed plugin's data folder cannot be told "
               "(no install of it in installed_plugins.json); pass --data-dir",

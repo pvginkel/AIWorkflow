@@ -78,8 +78,8 @@ def _today() -> str:
 
 def _now_iso() -> str:
     """The time an entry is created (`created_at`): the process's local wall
-    clock, offset-aware, as the loops write every time (run_loop's
-    `_now_iso`)."""
+    clock, offset-aware, as the loops write every time
+    (`loop_basics._now_iso`)."""
     return datetime.now().astimezone().isoformat()
 
 

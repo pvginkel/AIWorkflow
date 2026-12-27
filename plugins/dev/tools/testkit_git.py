@@ -9,7 +9,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from testkit_driver import Bailout, run_loop
+import kc_environment
+from testkit_driver import Bailout
 
 
 class FakeGit:
@@ -230,10 +231,10 @@ class FakeGit:
             self.branches.add(branch)
         path.mkdir(parents=True, exist_ok=True)
         (path / ".git").write_text("gitdir: a fake's\n")
-        manifest = Path(root or "") / run_loop.MANIFEST_REL
+        manifest = Path(root or "") / kc_environment.MANIFEST_REL
         if root is not None and manifest.is_file():
-            (path / run_loop.MANIFEST_REL).parent.mkdir(exist_ok=True)
-            shutil.copyfile(manifest, path / run_loop.MANIFEST_REL)
+            (path / kc_environment.MANIFEST_REL).parent.mkdir(exist_ok=True)
+            shutil.copyfile(manifest, path / kc_environment.MANIFEST_REL)
         self.branch_at[str(path)] = "HEAD" if detached else branch
         self.worktrees[str(path)] = branch
         return ""

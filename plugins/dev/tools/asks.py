@@ -103,7 +103,7 @@ _NUMBERED = re.compile(r"(\d+)-")
 
 def _now_iso() -> str:
     """The time an ask is put (`put_at`): the process's local wall clock,
-    offset-aware, as the loops write every time (run_loop's `_now_iso`)."""
+    offset-aware, as the loops write every time (`loop_basics._now_iso`)."""
     return dt.datetime.now().astimezone().isoformat()
 
 

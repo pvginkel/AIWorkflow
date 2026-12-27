@@ -46,6 +46,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import kc_environment  # noqa: E402
 import testkit_driver  # noqa: E402, F401 — preflight takes names of the driver's
 
 _spec = importlib.util.spec_from_file_location(
@@ -1317,7 +1318,7 @@ def a_cloning_layout(tmp, pending, done="../Sib"):
 
 
 def declared(*dirs):
-    """What `run_loop.declared_repo_dirs` answers with `dirs` declared."""
+    """What `kc_environment.declared_repo_dirs` answers with `dirs` declared."""
     return lambda: {Path(d).resolve(): f"https://github.com/acme/{Path(d).name}"
                     for d in dirs}
 
@@ -1340,7 +1341,7 @@ def cloning_main(profile, app, cfg, slice_, declares):
         "check_baseline_build")}
     with patched(preflight, repo_root=lambda: app,
                  load_config=lambda root: cfg, **quiet), \
-            patched(preflight.run_loop, declared_repo_dirs=declares):
+            patched(kc_environment, declared_repo_dirs=declares):
         return run_main(profile, fake_subprocess(), slice_)
 
 
@@ -1846,7 +1847,7 @@ class kc_verbs:
 
 def setup_timed_out(output=None):
     return subprocess.TimeoutExpired(
-        SETUP, preflight.run_loop.SETUP_TIMEOUT, output=output)
+        SETUP, kc_environment.SETUP_TIMEOUT, output=output)
 
 
 def baseline(subproc):
@@ -1876,7 +1877,7 @@ def shared_setup(shared, subproc):
             raise shared
         return shared
     stdout = io.StringIO()
-    with patched(preflight.run_loop, shared_repo_dirs=dirs), \
+    with patched(kc_environment, shared_repo_dirs=dirs), \
             patched(preflight, subprocess=subproc), \
             contextlib.redirect_stdout(stdout):
         preflight.check_shared_setup()
@@ -1935,7 +1936,7 @@ def test_setup_runs_from_the_repo_root_before_the_build_under_its_timeout():
     assert subproc.calls == [SETUP, BUILD]
     setup, build = subproc.kwargs
     assert setup["cwd"] == build["cwd"] == "/work/MyApp"
-    assert setup["timeout"] == preflight.run_loop.SETUP_TIMEOUT
+    assert setup["timeout"] == kc_environment.SETUP_TIMEOUT
     assert setup["capture_output"] and setup["text"]
     assert "timeout" not in build
 
@@ -1972,7 +1973,7 @@ def test_a_red_setup_under_a_green_build_passes_with_one_warning_line():
 def test_a_timed_out_setup_under_a_green_build_passes_with_a_warning():
     """A hung setup is killed at SETUP_TIMEOUT; its partial output arrives
     as bytes, or not at all."""
-    timeout = preflight.run_loop.SETUP_TIMEOUT
+    timeout = kc_environment.SETUP_TIMEOUT
     for output, last in ((b"resolving deps\nfetching pg\n",
                           " (setup's last line: fetching pg)"),
                          (None, "")):
@@ -2035,7 +2036,7 @@ def test_a_red_setup_under_a_red_build_names_setup_as_the_first_fix():
 
 
 def test_a_timed_out_setup_under_a_red_build_says_so():
-    timeout = preflight.run_loop.SETUP_TIMEOUT
+    timeout = kc_environment.SETUP_TIMEOUT
     subproc = kc_verbs(setup=setup_timed_out("fetching pg\n"),
                        build=(1, "TS2307: Cannot find module 'pg'\n", ""))
     code, _, message = baseline(subproc)

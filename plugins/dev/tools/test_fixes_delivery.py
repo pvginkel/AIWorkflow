@@ -30,6 +30,8 @@ import close_out_routes  # noqa: E402
 import close_out_store  # noqa: E402
 import delivery  # noqa: E402
 import fixes_delivery  # noqa: E402
+import kc_environment  # noqa: E402
+import loop_halts  # noqa: E402
 import testkit_delivery  # noqa: E402
 from loop_errors import Bailout, Halted  # noqa: E402
 from testkit_delivery import (  # noqa: E402
@@ -843,7 +845,7 @@ def test_a_start_that_pilots_halt_refuses_ends_what_the_pass_had_left():
         p.stops(3, "blocked")
         halt = Path(tmp) / "halt"
         halt.write_text("")
-        with patched(run_loop, HALT_FILE=halt), left_running(
+        with patched(loop_halts, HALT_FILE=halt), left_running(
                 p.slice_dir) as left:
             before = p.log()
             assert p.run() == 7 and not p.r.did
@@ -896,7 +898,7 @@ def test_the_halt_and_an_interrupt_leave_the_pass_to_its_own_command():
 def test_pilots_halt_before_the_push_keeps_everything_here():
     with fixing() as p, tempfile.TemporaryDirectory() as tmp:
         halt = Path(tmp) / "halt"
-        with patched(run_loop, HALT_FILE=halt):
+        with patched(loop_halts, HALT_FILE=halt):
             p.ends_at(7, prep=lambda r: r.gate_at.update(
                 {1: lambda _: halt.write_text("")}))
             assert p.waits_on_its_branch(APP, fix("B1"))
@@ -967,7 +969,7 @@ def test_an_answer_whose_command_does_not_start_the_pass_is_kept():
                 halt.write_text("")
             else:
                 sh(p.w.specs, "checkout", "-q", "-b", "elsewhere")
-            with patched(run_loop, HALT_FILE=halt):
+            with patched(loop_halts, HALT_FILE=halt):
                 assert p.run(answer=answer) == (7 if halted else 3)
             assert not p.r.did
             if not halted:
@@ -1856,7 +1858,7 @@ def test_an_interrupt_behind_the_end_begins_no_other_pass():
         assert p.delivers(wrap_ups=[p.session()]) == {"B1": "carded"}
         assert not p.r.wrap_up_sessions and p.out(APP) == []
         close_out_fixes.fix_now_entry(p.slice_dir, "B1", "run-slice", change="do it")
-        with patched(run_loop, load_project_dirs=raises(Killed())):
+        with patched(kc_environment, load_project_dirs=raises(Killed())):
             p.killed(wrap_ups=[p.session()])
         assert p.delivers(wrap_ups=[p.session()]) == {"B1": "landed"}
 
@@ -1921,7 +1923,7 @@ def test_a_stop_over_an_action_alone_can_be_ended_too():
 
 
 def test_a_gate_whose_service_ran_out_of_memory_can_be_left_out():
-    kill = run_loop.oom_killed_bailout(
+    kill = kc_environment.oom_killed_bailout(
         None, [{"name": "postgres"}], "`kc project test`", Path("x.log"),
         Path("."))
     with fixing() as p:

@@ -21,6 +21,8 @@ if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
 import close_out_routes  # noqa: E402
+import kc_environment  # noqa: E402
+import kc_session  # noqa: E402
 import red_run  # noqa: E402
 from loop_errors import Bailout  # noqa: E402
 from testkit_driver import PROJECT, parse_plan, patched, run_loop  # noqa: E402
@@ -292,7 +294,7 @@ def test_a_red_that_is_placed_or_passed_again_is_not_run_on_the_base():
 def test_a_run_on_the_base_is_made_once_a_row_a_full_run():
     """A stop behind it, and one that measured nothing, leave it on record."""
     with tempfile.TemporaryDirectory() as tmp, patched(
-            run_loop, load_project_dirs=kc_lists(repo=["app", "web"])):
+            kc_environment, load_project_dirs=kc_lists(repo=["app", "web"])):
         slice_dir, repo = make_slice(tmp)
         web = ("web", "test")
         facts = {RED: {"rerun": rerun()}, web: {"rerun": rerun()}}
@@ -320,7 +322,7 @@ def test_an_older_suite_red_on_a_later_commit_is_noted_again_not_a_phase():
     Its phase would be gated on that same red suite, and the run end on
     `gate_red`."""
     with tempfile.TemporaryDirectory() as tmp, patched(
-            run_loop, load_project_dirs=kc_lists(repo=["app", "web"])):
+            kc_environment, load_project_dirs=kc_lists(repo=["app", "web"])):
         slice_dir, repo = make_slice(tmp)
         lint = ("web", "lint")
         r = RedLoop(slice_dir, [
@@ -417,7 +419,7 @@ def test_a_red_the_fixer_places_in_the_slice_is_a_phase_with_its_brief():
     whose text cannot break the plan's headings."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
-        with patched(run_loop, load_project_dirs=lambda cwd: {
+        with patched(kc_environment, load_project_dirs=lambda cwd: {
                 "app": Path(cwd), "web": Path(cwd)}):
             r = RedLoop(slice_dir, [
                 V["exec_done"],
@@ -622,7 +624,7 @@ def test_a_phase_owed_when_the_next_rows_fixer_stops_the_run_is_appended():
     in the phase, on record before that fixer started."""
     for shows in (True, False):
         with tempfile.TemporaryDirectory() as tmp, patched(
-                run_loop, load_project_dirs=kc_lists(repo=["app", "web"])):
+                kc_environment, load_project_dirs=kc_lists(repo=["app", "web"])):
             slice_dir, repo, r = race_behind_a_block(tmp)
             state = load_state(slice_dir)
             assert state["gate_sweep"] is None
@@ -654,7 +656,7 @@ def test_a_round_the_resume_finishes_has_its_phase_from_what_it_measured():
             loop._spawn = killed
     for resumed in ([race], []):
         with tempfile.TemporaryDirectory() as tmp, patched(
-                run_loop, load_project_dirs=kc_lists(repo=["api", "app"])):
+                kc_environment, load_project_dirs=kc_lists(repo=["api", "app"])):
             slice_dir, repo = make_slice(tmp)
             r = RedLoop(slice_dir, [
                 V["exec_done"], fixer("clean", "in_slice", effect=fixes),
@@ -677,7 +679,7 @@ def test_a_phase_added_over_a_stop_does_not_run_as_the_red_phase_owed():
     """It has the number the red phase would have had: that one takes the
     next."""
     with tempfile.TemporaryDirectory() as tmp, patched(
-            run_loop, load_project_dirs=kc_lists(repo=["app", "web"])):
+            kc_environment, load_project_dirs=kc_lists(repo=["app", "web"])):
         slice_dir, repo, r = race_behind_a_block(tmp)
         adds_a_phase(r)
         r2 = RedLoop(slice_dir, [work("added"), work("red2"),
@@ -873,7 +875,7 @@ def test_the_question_names_the_target_its_phase_will_have():
     was too; the ruling that accepts the red names the red command's."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
-        with patched(run_loop,
+        with patched(kc_environment,
                      load_project_dirs=kc_lists(repo=["app", "web"])):
             r = RedLoop(slice_dir, [
                 V["exec_done"], fixer("issues", "in_slice", "web"),
@@ -898,7 +900,7 @@ def test_a_fixers_bare_component_is_the_one_of_the_repo_it_worked_in():
         r = RedLoop(slice_dir, [], repo_root=repo)
         r.project_dirs = {"app": repo, "web": repo}
         row = {"repo": str(sib), "component": "app", "verb": "test"}
-        with patched(run_loop, load_project_dirs=kc_lists(
+        with patched(kc_environment, load_project_dirs=kc_lists(
                 repo=["app", "web"], Sibling=["app", "lib"])):
             for named, target in (("app", "../Sibling"), ("`lib`", "lib"),
                                   ("web", "web"), ("../Sibling", "../Sibling"),
@@ -914,7 +916,7 @@ def test_going_on_accepts_the_asked_suite_alone_in_a_repo_named_by_its_path():
         slice_dir, repo, sib = sibling_phase_slice(tmp)
         r = RedLoop(slice_dir, [], repo_root=repo)
         r.project_dirs = {"app": repo, "web": repo}
-        with patched(run_loop, load_project_dirs=kc_lists(
+        with patched(kc_environment, load_project_dirs=kc_lists(
                 repo=["app", "web"], Sibling=["app", "web", "lib"])):
             rows = [{"repo": str(sib), "component": c, "verb": "lint"}
                     for c in ("app", "web", "lib")]
@@ -1005,7 +1007,7 @@ def test_the_answer_is_acted_on_before_another_suites_fixer_commits():
     """That commit is the driver's own and makes no other red of the one the
     operator answered on: a stop behind it asks nobody again."""
     with tempfile.TemporaryDirectory() as tmp, patched(
-            run_loop, load_project_dirs=kc_lists(
+            kc_environment, load_project_dirs=kc_lists(
                 repo=["api", "app", "web"])):
         slice_dir, repo = make_slice(tmp)
         api, web = ("api", "test"), ("web", "test")
@@ -1089,7 +1091,7 @@ def test_the_answer_is_acted_on_before_a_run_made_again_for_anothers_commit():
     for shared in (True, False):
         with tempfile.TemporaryDirectory() as tmp:
             slice_dir, repo, sib = sibling_phase_slice(tmp)
-            with patched(run_loop, load_project_dirs=kc_lists(
+            with patched(kc_environment, load_project_dirs=kc_lists(
                     repo=["app"], Sibling=["lib"]),
                     shared_repo_dirs=lambda sib=sib, shared=shared:
                     {sib} if shared else set()):
@@ -1114,7 +1116,7 @@ def test_of_two_rows_red_again_the_one_not_asked_about_gets_no_phase():
     """The question named one of them; the other went red behind it. Both are
     put together, and nothing is appended on an answer nobody gave."""
     with tempfile.TemporaryDirectory() as tmp, patched(
-            run_loop, load_project_dirs=kc_lists(repo=["app", "web"])):
+            kc_environment, load_project_dirs=kc_lists(repo=["app", "web"])):
         slice_dir, repo = make_slice(tmp)
         lint = ("web", "lint")
         r = RedLoop(slice_dir, [
@@ -1347,7 +1349,7 @@ def test_a_note_does_not_follow_another_suites_fix():
     the noted one or before it, its commit made by then."""
     for fixed_suite in ("web", "api"):
         with tempfile.TemporaryDirectory() as tmp, patched(
-                run_loop, load_project_dirs=kc_lists(
+                kc_environment, load_project_dirs=kc_lists(
                     repo=["api", "app", "web"])):
             slice_dir, r = two_suites(
                 tmp, {"rerun": rerun(placed="in_slice")},
@@ -1368,7 +1370,7 @@ def test_a_note_hides_no_containers_kill():
     kill = {"killed": [{"name": "postgres", "kind": "service",
                         "memoryLimit": "512Mi"}]}
     with tempfile.TemporaryDirectory() as tmp, patched(
-            run_loop, load_project_dirs=kc_lists(repo=["app", "web"])):
+            kc_environment, load_project_dirs=kc_lists(repo=["app", "web"])):
         slice_dir, r = two_suites(tmp, kill)
         assert ran(r) == 4
         assert json.loads((slice_dir / "bailout.json").read_text())[
@@ -1719,7 +1721,7 @@ def test_a_red_in_a_sibling_repo_has_its_phase_there():
             V["exec_done"], work("red2"), work("red3", fixed(lib)),
             work("red4", fixed(app)), V["review_signoff"], *TAIL],
             repo_root=repo, sweep_reds={app, lib})
-        with patched(run_loop, load_project_dirs=kc_lists(
+        with patched(kc_environment, load_project_dirs=kc_lists(
                 repo=["app"], Sibling=["app", "lib"])):
             assert ran(r) == 0
         state = load_state(slice_dir)
@@ -1775,7 +1777,7 @@ def test_a_shared_repos_red_suite_is_a_phase_over_a_whole_run():
         r = RedLoop(slice_dir, [
             V["exec_done"], work("red2", fixed(suite)), V["review_signoff"],
             *TAIL], repo_root=repo, sweep_reds={suite})
-        with patched(run_loop, shared_repo_dirs=lambda: {sib},
+        with patched(kc_environment, shared_repo_dirs=lambda: {sib},
                      load_project_dirs=kc_lists(Sibling=["lib"])):
             assert ran(r) == 0
         assert roles(r) == ["code-writer", "code-writer", "code-reviewer",
@@ -1796,7 +1798,7 @@ def test_the_question_comes_before_the_other_rows_fixers():
             V["exec_done"], fixer("issues", "in_slice"),
             work("red2", lambda loop: loop.sweep_reds.add(("api", "test")))],
             repo_root=repo, sweep_reds={RED})
-        with patched(run_loop,
+        with patched(kc_environment,
                      load_project_dirs=kc_lists(repo=["api", "app"])):
             assert ran(r) == 4
         assert roles(r) == ["code-writer", "test-fixer", "code-writer"]
@@ -1814,7 +1816,7 @@ def test_a_red_phases_writer_round_is_a_red_fix_round():
         r = SpawningLoop(slice_dir, [
             V["exec_done"], work("red2", fixed(lint)), V["review_signoff"],
             *TAIL], repo_root=repo, sweep_reds={lint})
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert ran(r) == 0
         assert [(h["phase"], h["kind"])
                 for h in rows_of(slice_dir, "code-writer")] == [
@@ -1833,7 +1835,7 @@ def test_a_red_phase_keeps_what_its_targets_phases_never_print():
         r = RedLoop(slice_dir, [
             *[V["exec_done"]] * 3, work("red2", fixed(lint)),
             V["review_signoff"], *TAIL], repo_root=repo, sweep_reds={lint})
-        with patched(run_loop,
+        with patched(kc_environment,
                      load_project_dirs=kc_lists(repo=["app", "web"])):
             assert ran(r) == 0
         phases, errors = parse_plan((slice_dir / "plan.md").read_text())
@@ -1850,7 +1852,7 @@ def test_a_question_over_two_rows_asks_for_each():
         r = RedLoop(slice_dir, [
             V["exec_done"], fixer("issues", "in_slice"), work("red2"),
             work("red3")], repo_root=repo, sweep_reds={RED, ("web", "lint")})
-        with patched(run_loop,
+        with patched(kc_environment,
                      load_project_dirs=kc_lists(repo=["app", "web"])):
             assert ran(r) == 4
         bail = json.loads((slice_dir / "bailout.json").read_text())

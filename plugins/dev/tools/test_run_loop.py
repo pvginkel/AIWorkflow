@@ -13,14 +13,12 @@ import contextlib
 import copy
 import fcntl
 import io
-import itertools
 import json
 import os
 import re
 import shutil
 import signal
 import socket
-import stat
 import subprocess
 import sys
 import tempfile
@@ -30,7 +28,6 @@ import types
 import urllib.error
 from datetime import datetime, timedelta
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -45,25 +42,42 @@ import close_out_slices  # noqa: E402
 import close_out_store  # noqa: E402
 import close_out_worklist  # noqa: E402
 import close_out_wrap_up  # noqa: E402
+import kc_environment  # noqa: E402
+import kc_session  # noqa: E402
+import loop_basics  # noqa: E402
+import loop_git  # noqa: E402
+import loop_halts  # noqa: E402
+import loop_locks  # noqa: E402
 import pilot_client  # noqa: E402
 import pilot_steps  # noqa: E402
+import plugin_install  # noqa: E402
+import run_records  # noqa: E402
+import spec_repo_push  # noqa: E402
 import testkit_fixes  # noqa: E402
 from testkit_driver import (  # noqa: E402
     PROJECT,
-    REAL_DECLARED_REPO_DIRS,
-    REAL_OOM_KILLED_SERVICES,
-    REAL_PLUGIN_DATA_DIR,
     REAL_RUNNING_SERVICES,
     REAL_RUNNING_TOOLS,
-    REAL_SHARED_REPO_DIRS,
     RUNNING_SERVICES,
     Bailout,
     RunLoop,
-    environ,
+    environment_id,  # noqa: E402
     parse_plan,
     parse_rulings,
     patched,
     run_loop,
+)
+from testkit_environment import (  # noqa: E402
+    KC_DOWN,
+    LOST_LINE,
+    OOM_KILL,
+    deploy_repo,
+    describing,
+    host_config,
+    host_services,
+    inventory_repo,
+    kc_time,
+    oom_entry,
 )
 from testkit_fixes import (  # noqa: E402
     FIX_LABELS,
@@ -90,6 +104,8 @@ from testkit_git import (  # noqa: E402
     sh,
     with_origin,
 )
+from testkit_kc_session import FAKE_CLAUDE_JSON, _create_args, promoted_home  # noqa: E402
+from testkit_locks import ago, driver_record, live_process  # noqa: E402
 from testkit_loop import (  # noqa: E402
     EXITED,
     SESSION_LIMIT_TEXT,
@@ -107,6 +123,7 @@ from testkit_loop import (  # noqa: E402
     run_to_exit,
     wait,
 )
+from testkit_plugin_install import OURS, skill_md, skills_installed  # noqa: E402
 from testkit_slice import (  # noqa: E402
     DOC_SELECTING_RC,
     DOCS,
@@ -145,6 +162,15 @@ from testkit_slice import (  # noqa: E402
     tail_world,
     the_one_entry,
     write_criteria,
+)
+from testkit_spec_push import (  # noqa: E402
+    SPEC_KEYS,
+    diverge,
+    in_origin,
+    on_a_hand_branch,
+    origin_main,
+    spec_note,
+    spec_with_origin,
 )
 
 parse_push_holds = run_loop.parse_push_holds
@@ -189,50 +215,6 @@ def load_report(slice_dir):
 # For a test that says a step took `0s`: on a busy node a faked one can take
 # a second.
 still_clock = patched(time, monotonic=lambda: 0.0)
-
-
-class promoted_home(patched):
-    """Point the promoted-MCP read and write at a throwaway home and drop the
-    per-process flag cache on the way in and out, so one test's answer never
-    becomes the next one's."""
-
-    def __init__(self, home, claude_json=None):
-        self.home = Path(home)
-        self.home.mkdir(parents=True, exist_ok=True)
-        if claude_json is not None:
-            (self.home / run_loop.USER_CLAUDE_JSON).write_text(claude_json)
-        super().__init__(run_loop, _user_home=lambda: self.home)
-
-    @property
-    def config_path(self):
-        return self.home / run_loop.PROMOTED_MCP_FILE
-
-    def __enter__(self):
-        run_loop._PROMOTED_MCP.clear()
-        return super().__enter__()
-
-    def __exit__(self, *exc):
-        run_loop._PROMOTED_MCP.clear()
-        return super().__exit__(*exc)
-
-
-# An invented ~/.claude.json: the promoted servers (fieldnotes with a bearer
-# token, gitblit with none, the KubeCoder worker with the session header kc
-# writes, as on the host), Jenkins, which travels to the wrap-up alone, and
-# the rest of the file's top-level keys the copy must ignore.
-FAKE_CLAUDE_JSON = json.dumps({
-    "numStartups": 12,
-    "mcpServers": {
-        "fieldnotes": {"type": "http", "url": "https://fieldnotes.invalid/mcp",
-                       "headers": {"Authorization": "Bearer sekrit-token"}},
-        "gitblit": {"type": "http", "url": "http://git/api/mcp/mcp"},
-        "kubecoder-worker": {
-            "type": "http", "url": "http://127.0.0.1:44557/mcp",
-            "headers": {"X-Kubecoder-Session-Name": "${KUBECODER_SESSION_NAME:-}"}},
-        "jenkins": {"type": "http", "url": "https://jenkins.invalid/mcp"},
-    },
-    "projects": {"/work/app": {"mcpServers": {"fieldnotes": {"type": "sse"}}}},
-})
 
 
 def records_verdicts(loop):
@@ -1499,7 +1481,7 @@ def root_gate_run(tmp, script, gate_rcs, lint_rcs=()):
     slice_dir, repo = make_slice(tmp, phases=[("1", "First phase", "root")])
     r = KcExitLoop(slice_dir, script, repo_root=repo, gate_rcs=gate_rcs,
                    lint_rcs=lint_rcs)
-    with patched(run_loop, load_project_dirs=root_components):
+    with patched(kc_environment, load_project_dirs=root_components):
         code = run_to_exit(r)
     return slice_dir, repo, r, code
 
@@ -1722,7 +1704,7 @@ def touched_gate_run(tmp, script, gate_rcs, touched, target="frontend",
     r.fake_git.diff_files = "\n".join(touched)
     if setup is not None:
         setup(r)
-    with patched(run_loop, load_project_dirs=components):
+    with patched(kc_environment, load_project_dirs=components):
         code = run_to_exit(r)
     return slice_dir, repo, r, code
 
@@ -2371,7 +2353,7 @@ def test_a_shared_sibling_components_gate_takes_touched_components_in_its_worktr
                                    *TAIL], repo_root=repo)
         r.fake_git.diff_files = "frontend/src/App.tsx\nbackend/app/api.py"
         work = r.worktree_root / "Shared" / "074-P1"
-        with patched(run_loop, load_project_dirs=lists,
+        with patched(kc_environment, load_project_dirs=lists,
                      shared_repo_dirs=lambda: {sib.resolve()}):
             assert run_to_exit(r) == 0
         assert [(argv, cwd) for argv, cwd, _ in r.phase_gate_runs] == [
@@ -2398,7 +2380,7 @@ def outputs_of(loop, pid="1"):
 
 
 def tree_is(tree):
-    return patched(run_loop, content_tree=lambda root: tree)
+    return patched(loop_git, content_tree=lambda root: tree)
 
 
 def gate_rows(slice_dir):
@@ -2482,203 +2464,8 @@ def test_the_executor_prompts_name_no_gate_wrapper():
         for template in (run_loop.EXECUTOR_PROMPT,
                          run_loop.EXECUTOR_GATE_FIX_PROMPT,
                          run_loop.EXECUTOR_REVIEW_FIX_PROMPT,
-                         run_loop.HEADLESS_WAIT_LINE):
+                         kc_session.HEADLESS_WAIT_LINE):
             assert "gate --" not in template and "yourself" not in template
-
-
-def split_repo(tmp):
-    """A real repo laid out as split_components lays its components out,
-    everything committed on main: (the repo, that commit)."""
-    repo = Path(tmp) / "repo"
-    for rel in ("frontend/App.tsx", "backend/api.py",
-                "backend/worker/job.py", "README.md", ".gitignore"):
-        path = repo / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("*.log\n" if rel == ".gitignore" else f"{rel}\n")
-    sh(repo, "init", "-q", "-b", "main")
-    sh(repo, "add", "-A")
-    sh(repo, "commit", "-qm", "init")
-    return repo, sh(repo, "rev-parse", "HEAD")
-
-
-def test_content_tree_is_the_tree_a_commit_of_the_working_tree_makes():
-    with tempfile.TemporaryDirectory() as tmp, plain_git():
-        repo, _ = split_repo(tmp)
-        clean = run_loop.content_tree(repo)
-        assert clean == sh(repo, "rev-parse", "HEAD^{tree}")
-        index = repo / ".git" / "index"
-        before = index.read_bytes()
-        (repo / "README.md").write_text("changed\n")
-        (repo / "new.py").write_text("new\n")
-        dirty = run_loop.content_tree(repo)
-        assert dirty != clean
-        assert index.read_bytes() == before, "the real index is untouched"
-        # an ignored file, or a timestamp, is no part of it
-        (repo / "run.log").write_text("noise\n")
-        os.utime(repo / "README.md", (0, 0))
-        assert run_loop.content_tree(repo) == dirty
-        assert index.read_bytes() == before
-        sh(repo, "add", "-A")
-        sh(repo, "commit", "-qm", "work")
-        assert sh(repo, "rev-parse", "HEAD^{tree}") == dirty
-        assert run_loop.content_tree(repo) == dirty
-        # a linked worktree has an index of its own, and a tree of its own
-        work = Path(tmp) / "work"
-        sh(repo, "worktree", "add", "-q", "-b", "side", str(work))
-        assert run_loop.content_tree(work) == dirty
-        (work / "side.py").write_text("side\n")
-        work_index = Path(sh(work, "rev-parse", "--git-path", "index"))
-        assert work_index.is_absolute()
-        before = work_index.read_bytes()
-        side = run_loop.content_tree(work)
-        assert side != dirty and work_index.read_bytes() == before
-        assert run_loop.content_tree(repo) == dirty
-        sh(work, "add", "-A")
-        sh(work, "commit", "-qm", "side")
-        assert sh(work, "rev-parse", "HEAD^{tree}") == side
-    # no index yet: what is there, as the first commit will hold it
-    with tempfile.TemporaryDirectory() as tmp, plain_git():
-        repo = Path(tmp)
-        sh(repo, "init", "-q", "-b", "main")
-        (repo / "a.py").write_text("a\n")
-        first = run_loop.content_tree(repo)
-        assert not (repo / ".git" / "index").exists()
-        sh(repo, "add", "-A")
-        sh(repo, "commit", "-qm", "first")
-        assert sh(repo, "rev-parse", "HEAD^{tree}") == first
-    # outside git, or nowhere at all: git's own message, never a hash
-    with tempfile.TemporaryDirectory() as tmp, plain_git():
-        for where in (Path(tmp), Path(tmp) / "gone"):
-            try:
-                run_loop.content_tree(where)
-            except ValueError as e:
-                assert "git rev-parse --git-path index" in str(e), e
-            else:
-                raise AssertionError(f"{where} hashed")
-
-
-def test_behaviour_unchanged_is_markdown_and_python_comments_and_formatting():
-    """The change across which a gate takes an earlier green `test`
-    (AIWF-142, AIWF-223): `.md` files, and `.py` files whose parsed tree
-    is the same — not a docstring, not a comment in any other language."""
-    tree_now = run_loop.content_tree
-    with tempfile.TemporaryDirectory() as tmp, plain_git():
-        repo, _ = split_repo(tmp)
-        api = repo / "backend" / "api.py"
-        code = ('def handler(x):\n'
-                '    """Return x, doubled."""\n'
-                '    return compute(x, 2)\n')
-        api.write_text(code)
-        sh(repo, "commit", "-qam", "real python")
-        base = sh(repo, "rev-parse", "HEAD^{tree}")
-        unchanged = run_loop.behaviour_unchanged
-
-        def reset():
-            sh(repo, "reset", "-q", "--hard")
-            sh(repo, "clean", "-qfd")
-            assert tree_now(repo) == base
-
-        # Markdown alone
-        (repo / "README.md").write_text("more\n")
-        (repo / "docs").mkdir()
-        (repo / "docs" / "page.md").write_text("page\n")
-        docs = tree_now(repo)
-        assert unchanged(repo, base, docs)
-        reset()
-        # a comment, and a reformat that leaves the parsed tree as it was
-        api.write_text('# the handlers\n\n'
-                       'def handler(x):  # one of them\n'
-                       '    """Return x, doubled."""\n\n'
-                       '    return compute(\n'
-                       '        x,\n'
-                       '        2,\n'
-                       '    )\n')
-        assert unchanged(repo, base, tree_now(repo))
-        # Markdown and a comment together
-        (repo / "README.md").write_text("more\n")
-        assert unchanged(repo, base, tree_now(repo))
-        reset()
-        # a docstring re-wrapped is a change: a docstring can be behaviour
-        api.write_text(code.replace('"""Return x, doubled."""',
-                                    '"""Return x,\n    doubled."""'))
-        assert not unchanged(repo, base, tree_now(repo))
-        reset()
-        # a change to code
-        api.write_text(code.replace("2)", "3)"))
-        assert not unchanged(repo, base, tree_now(repo))
-        reset()
-        # a `.py` added, a `.py` deleted
-        (repo / "backend" / "new.py").write_text("# a comment\n")
-        assert not unchanged(repo, base, tree_now(repo))
-        reset()
-        api.unlink()
-        assert not unchanged(repo, base, tree_now(repo))
-        reset()
-        # a `.py` that no longer parses
-        api.write_text(code + "def broken(:\n")
-        assert not unchanged(repo, base, tree_now(repo))
-        reset()
-        # a change of mode alone
-        api.chmod(0o755)
-        moded = tree_now(repo)
-        assert moded != base and not unchanged(repo, base, moded)
-        reset()
-        # a comment in a language that is not Python
-        (repo / "frontend" / "App.tsx").write_text(
-            "// a comment\nfrontend/App.tsx\n")
-        assert not unchanged(repo, base, tree_now(repo))
-        reset()
-        # a file renamed to Markdown: its old end counts
-        sh(repo, "mv", "backend/worker/job.py", "backend/worker/job.md")
-        assert not unchanged(repo, base, tree_now(repo))
-        reset()
-        # no change at all is none of these; git that cannot say is no
-        assert not unchanged(repo, base, base)
-        assert not unchanged(Path(tmp) / "gone", base, docs)
-
-
-def test_text_changes_names_the_files_whose_docstrings_changed():
-    """AIWF-313: a change of docstrings, beside Markdown, comments and
-    formatting, is one of text, and names the files that hold them; any
-    code in it, and it is none."""
-    code = ('"""The api."""\n\n\nclass Api:\n    """Answers."""\n\n'
-            '    async def get(self):\n        """One, by id."""\n'
-            '        return "doc"\n')
-    with tempfile.TemporaryDirectory() as tmp, plain_git():
-        repo, _ = split_repo(tmp)
-        api, job = repo / "backend" / "api.py", repo / "backend/worker/job.py"
-        api.write_text(code)
-        job.write_text("run = 1\n")
-        sh(repo, "commit", "-qam", "real python")
-        base = sh(repo, "rev-parse", "HEAD^{tree}")
-
-        def changes(api_text, job_text="run = 1\n"):
-            api.write_text(api_text)
-            job.write_text(job_text)
-            return run_loop.text_changes(repo, base, run_loop.content_tree(repo))
-
-        # the module's, a class's, an async method's, each re-wrapped or
-        # reworded, and one taken out
-        for old, new in (('"""The api."""', '"""The\napi."""'),
-                         ('"""Answers."""', '"""Answers a read."""'),
-                         ('"""One, by id."""', '"""One,\n        by id."""'),
-                         ('    """Answers."""\n\n', "")):
-            assert changes(code.replace(old, new)) == ("backend/api.py",), new
-        # a comment elsewhere names no file; both files, where both changed
-        assert changes(code.replace("The api", "An api"),
-                       "run = 1  # once\n") == ("backend/api.py",)
-        assert changes(code, "run = 1  # once\n") == ()
-        (repo / "README.md").write_text("more\n")
-        assert changes(code.replace("The api", "An api")) == ("backend/api.py",)
-        # a string that is no docstring, a docstring beside code, and code in
-        # another file
-        assert changes(code.replace('return "doc"', 'return "docs"')) is None
-        assert changes(code.replace("The api", "An api").replace(
-            "get(self)", "get(self, x)")) is None
-        assert changes(code.replace("The api", "An api"), "run = 2\n") is None
-        # no change at all, and git that cannot say
-        assert run_loop.text_changes(repo, base, base) is None
-        assert run_loop.text_changes(Path(tmp) / "gone", base, base) is None
 
 
 # -- the lint beside the test (AIWF-105) ---------------------------------------
@@ -2886,7 +2673,7 @@ def test_a_lint_an_accept_ruling_covers_is_not_run_at_the_phase_gate():
                    body=phase_section("1", "First", "root"))
         r = KcExitLoop(slice_dir, [V["exec_done"], V["review_signoff"],
                                    *TAIL], repo_root=repo)
-        with patched(run_loop, load_project_dirs=root_components):
+        with patched(kc_environment, load_project_dirs=root_components):
             assert run_to_exit(r) == 0
         assert [argv for argv, _, _ in r.phase_gate_order] == [
             ROOT_ARGV, ROOT_LINT_ARGV]
@@ -2935,7 +2722,7 @@ def test_a_spec_repo_phase_is_gated_by_the_spec_check_against_its_base():
             tmp, [V["exec_done"], V["review_signoff"], *TAIL])
         assert code == 0 and not r.script
         check = run_loop.spec_check_argv("base123", work)
-        assert check == ["python3", str(run_loop.TOOLS_DIR / "spec_check.py"),
+        assert check == ["python3", str(plugin_install.TOOLS_DIR / "spec_check.py"),
                          "--base", "base123", str(work)]
         assert [(argv, cwd) for argv, cwd, _ in r.phase_gate_runs] \
             == [(check, work)]
@@ -3043,7 +2830,7 @@ def test_a_spec_check_red_is_never_asked_as_a_missing_service():
         r = KcExitLoop(slice_dir, [V["exec_done"], FIXER_ISSUES,
                                    V["exec_done"], V["review_signoff"], *TAIL],
                        repo_root=repo, gate_rcs=[1, 1, 0])
-        with patched(run_loop, running_services=set):
+        with patched(kc_environment, running_services=set):
             assert run_to_exit(r) == 0
         assert not (slice_dir / "bailout.json").exists()
         assert [h["outcome"] for h in gate_rows(slice_dir)] \
@@ -3067,7 +2854,7 @@ def test_the_drivers_spec_gate_runs_the_real_check_on_the_phases_tree():
         base = sh(work, "rev-parse", "HEAD")
         r = RealCheckLoop(slice_dir, [], repo_root=repo)
         r.state = {"phases": {}, "history": []}
-        specs = run_loop.spec_root_for(slice_dir)
+        specs = loop_git.spec_root_for(slice_dir)
         target = run_loop.ResolvedTarget(
             "../specs", "sibling", specs, None, specs,
             manifest_gate=True).in_worktree(work)
@@ -3121,7 +2908,7 @@ def test_a_spec_repo_phases_dispatch_names_the_spec_check_as_its_gate():
 
 
 def test_a_dry_run_names_the_spec_check_as_a_spec_repo_phases_gate():
-    check = (f"python3 {run_loop.TOOLS_DIR / 'spec_check.py'} --base <the "
+    check = (f"python3 {plugin_install.TOOLS_DIR / 'spec_check.py'} --base <the "
              "phase's base> <its worktree>")
     for manifest, gate in ((False, check),
                            (True, f"{check}, then kc project test")):
@@ -3504,7 +3291,7 @@ def test_each_gate_command_inlines_its_own_full_output():
                 repo_root=repo, gate_rcs=[3, 0], lint_rcs=[0],
                 full_outputs=[root_full, *([lint_full, app_full] if later
                                            else [])])
-            with patched(run_loop, load_project_dirs=root_components):
+            with patched(kc_environment, load_project_dirs=root_components):
                 assert run_to_exit(r) == 0
             assert [argv for argv, _, _ in r.phase_gate_order] == [
                 ROOT_ARGV, ROOT_LINT_ARGV, app]
@@ -3602,7 +3389,6 @@ def fixer_rows(slice_dir):
 # A review reads what the wrap-up, the fixes pass, Acceptance and the
 # test-fixers commit late or never, so what the project's change-discipline doc
 # forbids of a commit reaches them in their own dispatches or not at all.
-
 def discipline_line(repo):
     return ("This project's change-discipline doc is "
             f"{repo / 'philosophy.md'} — its rules bind this work.")
@@ -3887,7 +3673,7 @@ def test_a_fixers_clean_on_a_dirty_tree_takes_the_commit_nudge():
                   V["review_signoff"], *TAIL]
         r = SpawningLoop(slice_dir, script, repo_root=repo,
                          gates=[False, True])
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
         assert not r.script
         ps = load_state(slice_dir)["phases"]["1"]
@@ -4280,7 +4066,7 @@ def test_the_merge_base_worktree_is_removed_when_its_command_times_out():
             raise RuntimeError("the driver killed mid-run")
 
         r._base_exec = breaks
-        with patched(run_loop, WORKTREE_ROOT=r.worktree_root):
+        with patched(loop_git, WORKTREE_ROOT=r.worktree_root):
             try:
                 r._base_run("1", target, "base123",
                             [f"kc project test --project {PROJECT}"],
@@ -4301,8 +4087,8 @@ def test_a_merge_base_setup_that_is_not_green_runs_no_command():
     cmd = f"kc project test --project {PROJECT}"
     for answer, said in (
             (1, "RED (exit 1)"),
-            (subprocess.TimeoutExpired(["kc"], run_loop.SETUP_TIMEOUT),
-             f"timed out after {run_loop.SETUP_TIMEOUT}s"),
+            (subprocess.TimeoutExpired(["kc"], kc_environment.SETUP_TIMEOUT),
+             f"timed out after {kc_environment.SETUP_TIMEOUT}s"),
             (OSError("kc: not found"), "could not run (kc: not found)")):
         with tempfile.TemporaryDirectory() as tmp:
             slice_dir, repo = make_slice(tmp)
@@ -4412,7 +4198,7 @@ def test_a_shared_repos_phase_measures_its_merge_base_in_a_worktree_apart():
                          repo_root=repo, gates=[False, True])
         phase_tree, work = specs_worktree(r), base_tree(r, "specs")
         seen = watching_the_base(r)
-        with patched(run_loop, shared_repo_dirs=lambda: {specs}):
+        with patched(kc_environment, shared_repo_dirs=lambda: {specs}):
             assert run_to_exit(r) == 0 and not r.script
         assert work != phase_tree
         assert seen == [("setup", work, True), ("cmd", work, True)]
@@ -4458,7 +4244,7 @@ def test_a_merge_base_measurement_leaves_no_build_output_of_the_base_in_the_tree
         cmd = f"kc project test --project {PROJECT}"
         target = types.SimpleNamespace(git_root=repo, work_root=repo,
                                        gate_cwd=repo)
-        with patched(run_loop, WORKTREE_ROOT=r.worktree_root):
+        with patched(loop_git, WORKTREE_ROOT=r.worktree_root):
             outcomes = r._base_run("1", target, base, [cmd],
                                    Path(tmp) / "base.log")
         assert outcomes == {cmd: "red"}
@@ -4562,7 +4348,7 @@ def listing_run(tmp, script, touched=(), target=PROJECT, components=None,
     r.fake_git.diff_files = "\n".join(touched)
     if setup is not None:
         setup(r)
-    with patched(run_loop, **(
+    with patched(kc_environment, **(
             {"load_project_dirs": components} if components else {})), \
             tree_is(tree):
         code = run_to_exit(r)
@@ -5972,7 +5758,7 @@ def spawning_selecting(slice_dir, repo, script, resume=False, **kw):
 
 
 def run_spawning(r):
-    with patched(run_loop, run_kc_session=r.run_kc_session), tree_is(TREE), \
+    with patched(kc_session, run_kc_session=r.run_kc_session), tree_is(TREE), \
             contextlib.redirect_stderr(io.StringIO()):
         return run_to_exit(r)
 
@@ -6696,7 +6482,7 @@ def test_the_phase_gates_switch_never_has_the_doc_gate_or_the_wrap_ups_select():
         outputs = outputs_of(r)
         outputs.mkdir(parents=True)
         r.project_dirs = {PROJECT: repo}
-        with patched(run_loop, load_project_dirs=lambda cwd: {
+        with patched(kc_environment, load_project_dirs=lambda cwd: {
                 PROJECT: Path(cwd)}):
             assert r._run_gate("1", ps, outputs, r._resolve_target(PROJECT),
                                "base123")[0]
@@ -6813,7 +6599,7 @@ def test_findings_across_two_targets_get_a_fix_phase_each():
     def dirs(cwd):
         return {name: Path(cwd) for name in both}
     with tempfile.TemporaryDirectory() as tmp, \
-            patched(run_loop, load_project_dirs=dirs):
+            patched(kc_environment, load_project_dirs=dirs):
         slice_dir, repo = make_slice(tmp, phases=[
             ("1", "Backend", "app"), ("2", "Frontend", "web")])
         routed = reviewed(dict(BLOCKER, target="app"),
@@ -6830,7 +6616,7 @@ def test_findings_across_two_targets_get_a_fix_phase_each():
         assert "### P4 — Resolve slice review 1's findings in web" in plan
     # a finding naming no Target: one nudge, then the operator's question
     with tempfile.TemporaryDirectory() as tmp, \
-            patched(run_loop, load_project_dirs=dirs):
+            patched(kc_environment, load_project_dirs=dirs):
         slice_dir, repo = make_slice(tmp, phases=[
             ("1", "Backend", "app"), ("2", "Frontend", "web")])
         r = ScriptedLoop(slice_dir, [
@@ -7136,7 +6922,7 @@ def test_a_raised_finding_no_target_takes_and_one_refuted_go_the_blocking_way():
     """The nudge for a Target, the question and the refutation read a raised
     finding as they read one tagged blocking."""
     with tempfile.TemporaryDirectory() as tmp, \
-            patched(run_loop, load_project_dirs=lambda cwd: {
+            patched(kc_environment, load_project_dirs=lambda cwd: {
                 "app": Path(cwd), "web": Path(cwd)}):
         slice_dir, repo = make_slice(tmp, phases=[
             ("1", "Backend", "app"), ("2", "Frontend", "web")])
@@ -7631,7 +7417,7 @@ def test_finding_telemetry_persists_to_history():
             ("test-agent", {"outcome": "clean", "summary": "ok"}),
         ]
         r = SpawningLoop(slice_dir, script, repo_root=repo)
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
         state = load_state(slice_dir)
         [reviewer_row] = [h for h in state["history"]
@@ -7686,7 +7472,7 @@ def swept(tmp, suites, landed=True, components=None, loop=SelectingLoop,
     r.state["phases"] = {"1": {
         "status": "merged", "target": PROJECT,
         **(landed_in(repo, "base123", "abc123") if landed else {})}}
-    with patched(run_loop, WORKTREE_ROOT=r.worktree_root), tree_is(TREE):
+    with patched(loop_git, WORKTREE_ROOT=r.worktree_root), tree_is(TREE):
         sweep, out = run_sweep(r, repo, components)
     return slice_dir, r, sweep, out
 
@@ -8135,7 +7921,7 @@ def test_a_sweeps_red_nothing_placed_is_held_against_its_whole_suite_there():
                 Path(log).write_text(prints[0])
             assert run_loop.red_run.placed_by_driver(row) is None
             before, _ = red_facts_of(r, sweep)
-            with patched(run_loop, WORKTREE_ROOT=r.worktree_root):
+            with patched(loop_git, WORKTREE_ROOT=r.worktree_root):
                 r._place_red_whole(1, row)
             log = slice_dir / "sweeps" / "r1" / f"repo_{PROJECT}_test_base.log"
             kept = dict(row["rerun"]["whole_base"])
@@ -8904,7 +8690,7 @@ def test_the_drivers_entries_are_committed_before_the_next_dispatch():
         r = SpawningLoop(slice_dir, script, resume=True, repo_root=repo)
         r.fake_git.branches.add("phase/074-P1")
         store_committed(r)
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
         # the resume's stop entry, committed on its own before the writer ran
         assert seen["spawned"] == ([BEFORE_P1_WRITER], True, ["E1"])
@@ -8932,7 +8718,7 @@ def test_a_render_changed_alone_is_not_committed_before_a_dispatch():
             "outcome": "blocked", "summary": "no creds"}, looks)],
             repo_root=repo)
         store_committed(r)
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 3
         assert seen == [([], False)]
 
@@ -8951,7 +8737,7 @@ def test_a_report_commit_that_fails_before_a_dispatch_is_logged_not_fatal():
         r.fake_git.fails.add((
             "-C", str(r.slice_dir), "commit", "-m", BEFORE_P1_WRITER, "--",
             str(run_loop.store_path(r.slice_dir))))
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
         # the writer ran all the same, with the stop entry uncommitted
         assert r.sessions[0][0] == "code-writer" and seen == [[]]
@@ -9005,12 +8791,12 @@ def test_a_nudge_commits_the_drivers_entries_before_it_resumes_the_session():
                          g.specs_committed.get(str(store))
                          == store.read_text()))
             g.unpushed.clear()   # the nudged session pushes
-            result = run_loop.SessionResult()
+            result = kc_session.SessionResult()
             result.session_id = resume_session
             result.result_text = "pushed"
             return 0, result
 
-        with patched(run_loop, run_kc_session=resumed):
+        with patched(kc_session, run_kc_session=resumed):
             assert run_to_exit(r) == 0
         assert seen == [("sess-test", ["slice 074: close-out report before "
                                        "the test-agent nudge"], True)]
@@ -9327,7 +9113,7 @@ def test_the_run_stops_a_phase_a_false_claim_would_land_in_a_sibling():
             r = ScriptedLoop(slice_dir, script, repo_root=repo)
             if not registers:   # the plan-doc nudge fixes nothing
                 r._nudge = lambda *a, **kw: None
-            with patched(run_loop, load_project_dirs=load):
+            with patched(kc_environment, load_project_dirs=load):
                 code = run_to_exit(r)
             assert not r.script
             state = load_state(slice_dir)
@@ -9363,7 +9149,7 @@ def test_the_plan_check_takes_a_declared_name_for_the_repo_creating_it():
             assert not_cloned == []
             return roots, errors, r._tool_roots()
 
-        with patched(run_loop, load_project_dirs=kc_lists(
+        with patched(kc_environment, load_project_dirs=kc_lists(
                 Deploy=["root", "widget"], Lib=["lib"])):
             r.project_dirs = {PROJECT: Path(repo)}
             # created here, by the phase itself and by one before it
@@ -9403,7 +9189,7 @@ def test_plan_load_re_reads_the_component_set():
             tmp, phases=[("1", "Use the new one", "newcomp")])
         r = ScriptedLoop(slice_dir, [], repo_root=repo)
         components = {PROJECT: Path(repo)}
-        with patched(run_loop,
+        with patched(kc_environment,
                      load_project_dirs=lambda cwd: dict(components)):
             try:
                 r._load_plan()
@@ -9438,7 +9224,7 @@ def test_a_phase_creates_the_component_the_next_phase_targets():
             V["exec_done"], V["review_signoff"], *TAIL,
         ]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
-        with patched(run_loop,
+        with patched(kc_environment,
                      load_project_dirs=lambda cwd: dict(components)):
             assert run_to_exit(r) == 0
         assert not r.script
@@ -9489,8 +9275,8 @@ def test_sibling_without_manifest_has_no_deterministic_gate():
 def adds_manifest(repo):
     """A script step's effect: the session wrote `repo`'s kc manifest."""
     def effect(loop):
-        (Path(repo) / run_loop.MANIFEST_REL).parent.mkdir(exist_ok=True)
-        (Path(repo) / run_loop.MANIFEST_REL).write_text("projects: []\n")
+        (Path(repo) / kc_environment.MANIFEST_REL).parent.mkdir(exist_ok=True)
+        (Path(repo) / kc_environment.MANIFEST_REL).write_text("projects: []\n")
     return effect
 
 
@@ -9566,37 +9352,13 @@ def test_target_roots_are_the_pending_phases_repos_as_the_last_load_resolved():
 def declaring(*dirs):
     """`declared_repo_dirs` answering as kc would with `dirs` in
     config.yaml, each at a GitHub url named after it."""
-    return patched(run_loop, declared_repo_dirs=lambda: {
+    return patched(kc_environment, declared_repo_dirs=lambda: {
         Path(d).resolve(): f"https://github.com/acme/{Path(d).name}"
         for d in dirs})
 
 
 def kc_never_asked():
     raise AssertionError("kc must not be asked for this Target")
-
-
-def test_declared_repo_dirs_maps_every_declared_checkout_to_its_url():
-    answer = subprocess.CompletedProcess([], 0, stdout=json.dumps({
-        "repos": [
-            {"url": "u1", "dir": "/work/App", "shared": False, "ref": None},
-            {"url": "u2", "dir": "/work/AppSpecs", "shared": True},
-            {"dir": "/work/NoUrl"},
-            {"url": "u4", "dir": ""},
-            {"url": "u5"},
-            "not a repo"]}), stderr="")
-    with patched(run_loop.subprocess, run=lambda *a, **kw: answer):
-        assert REAL_DECLARED_REPO_DIRS() == {
-            Path("/work/App").resolve(): "u1",
-            Path("/work/AppSpecs").resolve(): "u2",
-            Path("/work/NoUrl").resolve(): ""}
-    broken = subprocess.CompletedProcess([], 1, stdout="", stderr="no pod")
-    with patched(run_loop.subprocess, run=lambda *a, **kw: broken):
-        try:
-            REAL_DECLARED_REPO_DIRS()
-        except ValueError as e:
-            assert "kc env describe --output=json" in str(e)
-        else:
-            raise AssertionError("kc failing must be a ValueError")
 
 
 def test_a_pending_phase_on_a_declared_uncloned_repo_stops_the_run_unnudged():
@@ -9665,7 +9427,7 @@ def test_a_missing_target_kc_cannot_place_is_the_plan_question_it_was():
             slice_dir, repo = make_slice(
                 tmp, phases=[("1", "Rotate", "../SecretRotator")])
             r = ScriptedLoop(slice_dir, [], repo_root=repo)
-            with patched(run_loop, declared_repo_dirs=answer):
+            with patched(kc_environment, declared_repo_dirs=answer):
                 assert run_to_exit(r) == 4
             bail = json.loads((slice_dir / "bailout.json").read_text())
             assert bail["reason"] == "plan_doc" and bail["question"] is True
@@ -9683,7 +9445,7 @@ def test_a_done_phase_and_a_cloned_target_never_ask_kc():
             ("1", "Rotated once", "../SecretRotator", True),
             ("2", "Chart change", "../Sibling")])
         r = ScriptedLoop(slice_dir, [], repo_root=repo)
-        with patched(run_loop, declared_repo_dirs=kc_never_asked):
+        with patched(kc_environment, declared_repo_dirs=kc_never_asked):
             phases = r._load_plan()
             assert r._resolve_target("../Sibling").git_root == sib.resolve()
         assert [p.id for p in phases] == ["1", "2"]
@@ -9718,8 +9480,8 @@ def test_a_sibling_repos_component_resolves_in_that_repo():
         make_sibling(tmp, name="Bare", manifest=False)
         r = ScriptedLoop(slice_dir, [], repo_root=repo)
         lists = kc_lists(ArgoCDTools=["root", "aac-tools", "argocd-hook"])
-        with patched(run_loop, load_project_dirs=lists):
-            r.project_dirs = run_loop.load_project_dirs(repo)
+        with patched(kc_environment, load_project_dirs=lists):
+            r.project_dirs = kc_environment.load_project_dirs(repo)
             target = r._resolve_target("aac-tools")
         assert target.kind == "project"
         assert target.git_root == sib and target.gate_cwd == sib
@@ -9745,8 +9507,8 @@ def test_the_invoking_repos_components_shadow_a_siblings():
         r = ScriptedLoop(slice_dir, [], repo_root=repo)
         lists = kc_lists(repo=[PROJECT, "root"],
                          ArgoCDTools=["root", "aac-tools"])
-        with patched(run_loop, load_project_dirs=lists):
-            r.project_dirs = run_loop.load_project_dirs(repo)
+        with patched(kc_environment, load_project_dirs=lists):
+            r.project_dirs = kc_environment.load_project_dirs(repo)
             target = r._resolve_target("root")
         assert target.git_root == repo and target.gate_cwd == repo
         assert r._executor_where(target) == ""
@@ -9777,9 +9539,9 @@ def test_a_component_two_siblings_define_must_name_its_repo():
         make_sibling(tmp, name="ArgoCDTools")
         make_sibling(tmp, name="Charts")
         r = ScriptedLoop(slice_dir, [], repo_root=repo)
-        with patched(run_loop, load_project_dirs=kc_lists(
+        with patched(kc_environment, load_project_dirs=kc_lists(
                 ArgoCDTools=["shared"], Charts=["shared"])):
-            r.project_dirs = run_loop.load_project_dirs(repo)
+            r.project_dirs = kc_environment.load_project_dirs(repo)
             try:
                 r._resolve_target("shared")
             except ValueError as e:
@@ -9795,9 +9557,9 @@ def test_a_sibling_kc_cannot_list_is_skipped_and_named():
         sib = make_sibling(tmp, name="ArgoCDTools")
         make_sibling(tmp, name="Broken")
         r = ScriptedLoop(slice_dir, [], repo_root=repo)
-        with patched(run_loop, load_project_dirs=kc_lists(
+        with patched(kc_environment, load_project_dirs=kc_lists(
                 ArgoCDTools=["aac-tools"], Broken="manifest does not parse")):
-            r.project_dirs = run_loop.load_project_dirs(repo)
+            r.project_dirs = kc_environment.load_project_dirs(repo)
             assert r._resolve_target("aac-tools").git_root == sib
             try:
                 r._resolve_target("nosuch")
@@ -9819,7 +9581,7 @@ def test_a_phase_on_a_sibling_repos_component_lands_in_that_repo():
         r = ScriptedLoop(slice_dir,
                          [V["exec_done"], V["review_signoff"], *TAIL],
                          repo_root=repo)
-        with patched(run_loop, load_project_dirs=kc_lists(
+        with patched(kc_environment, load_project_dirs=kc_lists(
                 ArgoCDTools=["argocd-hook"])):
             assert run_to_exit(r) == 0
         state = load_state(slice_dir)
@@ -9856,7 +9618,7 @@ def test_a_component_an_earlier_phase_creates_in_a_sibling_is_a_target():
         def register(loop):
             argocd.append("aac-tools")
 
-        with patched(run_loop, load_project_dirs=load):
+        with patched(kc_environment, load_project_dirs=load):
             dry = RunLoop(slice_dir, resume=False)
             dry.repo_root = repo
             out = io.StringIO()
@@ -9940,7 +9702,7 @@ def test_a_shared_repos_phase_is_dispatched_gated_and_checked_in_its_worktree():
         script = [V["exec_done"], V["review_signoff"], *TAIL]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
         work = specs_worktree(r)
-        with patched(run_loop, shared_repo_dirs=lambda: {specs}):
+        with patched(kc_environment, shared_repo_dirs=lambda: {specs}):
             assert run_to_exit(r) == 0
         where = where_clause(work, specs)
         for role in ("code-writer", "code-reviewer"):
@@ -10028,7 +9790,7 @@ def test_a_worktree_left_dirty_at_the_merge_bails():
             return result
 
         r._run_gate = gate_leaves_work_behind
-        with patched(run_loop, shared_repo_dirs=lambda: {specs}):
+        with patched(kc_environment, shared_repo_dirs=lambda: {specs}):
             assert run_to_exit(r) == 3
         bail = json.loads((slice_dir / "bailout.json").read_text())
         assert bail["reason"] == "protocol_failure"
@@ -10338,41 +10100,11 @@ def test_a_set_aside_that_fails_bails_before_the_reset():
 
 # -- which repos are shared -----------------------------------------------------
 
-def test_shared_repo_dirs_reads_kcs_repos_and_fails_with_the_cause():
-    good = subprocess.CompletedProcess([], 0, stdout=json.dumps({
-        "sections": [], "repos": [
-            {"url": "u1", "dir": "/work/App", "shared": False, "ref": None},
-            {"url": "u2", "dir": "/work/AppSpecs", "shared": True,
-             "ref": None},
-            {"url": "u3", "dir": "/work/Ref", "shared": True},
-            {"url": "u4", "shared": True},
-            "not a repo"]}), stderr="")
-    with patched(run_loop.subprocess, run=lambda *a, **kw: good):
-        assert REAL_SHARED_REPO_DIRS() == {Path("/work/AppSpecs").resolve(),
-                                           Path("/work/Ref").resolve()}
-    for answer, why in [
-            (subprocess.CompletedProcess([], 1, stdout="", stderr="no pod"),
-             "failed (rc=1): no pod"),
-            (subprocess.CompletedProcess([], 0, stdout='{"sections": []}',
-                                         stderr=""),
-             "carries no `repos` list"),
-            (subprocess.CompletedProcess([], 0, stdout="{torn", stderr=""),
-             "invalid JSON")]:
-        with patched(run_loop.subprocess, run=lambda *a, _r=answer, **kw: _r):
-            try:
-                REAL_SHARED_REPO_DIRS()
-            except ValueError as e:
-                assert "kc env describe --output=json" in str(e)
-                assert why in str(e), str(e)
-            else:
-                raise AssertionError(f"{why} must be a ValueError")
-
-
 def test_a_shared_primary_repo_is_refused_before_anything_runs():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         r = ScriptedLoop(slice_dir, [], repo_root=repo)
-        with patched(run_loop, shared_repo_dirs=lambda: {repo.resolve()}):
+        with patched(kc_environment, shared_repo_dirs=lambda: {repo.resolve()}):
             assert run_to_exit(r) == 3
         bail = json.loads((slice_dir / "bailout.json").read_text())
         assert bail["reason"] == "protocol_failure"
@@ -10389,7 +10121,7 @@ def test_kc_not_saying_which_repos_are_shared_stops_the_run():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         r = ScriptedLoop(slice_dir, [], repo_root=repo)
-        with patched(run_loop, shared_repo_dirs=broken):
+        with patched(kc_environment, shared_repo_dirs=broken):
             assert run_to_exit(r) == 3
         bail = json.loads((slice_dir / "bailout.json").read_text())
         assert bail["reason"] == "protocol_failure"
@@ -10413,7 +10145,7 @@ def test_a_resume_reads_the_shared_repos_the_run_recorded():
         r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
                                      *TAIL], resume=True, repo_root=repo)
         r.fake_git.branches.add("phase/074-P1")
-        with patched(run_loop, shared_repo_dirs=never):
+        with patched(kc_environment, shared_repo_dirs=never):
             assert run_to_exit(r) == 0
         assert r._shared_dirs() == {other}
         assert load_state(slice_dir)["shared_repos"] == [str(other)]
@@ -10431,7 +10163,7 @@ class SpawningRealLoop(SpawningLoop, RealGitLoop):
 
 def run_real(r):
     """`r`'s run or resume with its sessions faked: its exit code."""
-    with patched(run_loop, run_kc_session=r.run_kc_session), \
+    with patched(kc_session, run_kc_session=r.run_kc_session), \
             contextlib.redirect_stderr(io.StringIO()):
         return run_to_exit(r)
 
@@ -10497,7 +10229,7 @@ def shared_run(slice_dir, repo, specs, *also, loop=RealGitLoop, **kw):
     r = loop(slice_dir, [(*V["exec_done"], phase_work(*also)),
                          V["review_signoff"], V["test_clean"]],
              repo_root=repo, **kw)
-    with patched(run_loop, shared_repo_dirs=lambda: {specs}):
+    with patched(kc_environment, shared_repo_dirs=lambda: {specs}):
         code = run_to_exit(r)
     return r, code
 
@@ -10634,7 +10366,7 @@ def test_a_conflict_bails_for_a_hand_merge_and_the_resume_stamps_it():
 
         r2 = RealGitLoop(slice_dir, [V["review_signoff"], V["test_clean"]],
                          resume=True, repo_root=repo)
-        with patched(run_loop, shared_repo_dirs=lambda: {specs}):
+        with patched(kc_environment, shared_repo_dirs=lambda: {specs}):
             assert run_to_exit(r2) == 0
         ps = load_state(slice_dir)["phases"]["1"]
         assert ps["status"] == "merged" and "worktree" not in ps
@@ -10697,7 +10429,7 @@ def test_a_resume_reuses_the_worktree_or_adds_it_again_over_a_stale_registration
         ps = {"status": "pending", "stage": None, "executor_rounds": 1}
 
         def ensure(existing=branch):
-            with patched(run_loop, WORKTREE_ROOT=r.worktree_root):
+            with patched(loop_git, WORKTREE_ROOT=r.worktree_root):
                 return r._ensure_worktree("1", ps, specs, "main", branch,
                                           existing)
 
@@ -10769,7 +10501,7 @@ def test_the_shared_checkout_itself_on_the_branch_is_never_touched():
         r = RealGitLoop(slice_dir, [], repo_root=repo)
         sh(specs, "checkout", "-qb", "phase/074-P1")
         ps = {"status": "in_progress", "stage": "review"}
-        with patched(run_loop, WORKTREE_ROOT=r.worktree_root):
+        with patched(loop_git, WORKTREE_ROOT=r.worktree_root):
             try:
                 r._ensure_worktree("1", ps, specs, "main", "phase/074-P1",
                                    "phase/074-P1")
@@ -10782,27 +10514,6 @@ def test_the_shared_checkout_itself_on_the_branch_is_never_touched():
         assert sh(specs, "rev-parse", "--abbrev-ref", "HEAD") == "phase/074-P1"
 
 
-def test_what_stands_in_a_merges_way_is_read_off_either_refusal():
-    tracked = ("Updating c4a5e87..6cfb80c\n"
-               "error: Your local changes to the following files would be "
-               "overwritten by merge:\n\tapi.md\n\tdocs/b c.md\n"
-               "Please commit your changes or stash them before you merge.\n"
-               "Aborting")
-    untracked = ("error: The following untracked working tree files would be "
-                 "overwritten by merge:\n\tnew.md\n"
-                 "Please move or remove them before you merge.\nAborting")
-    staged = ("error: Your local changes to the following files would be "
-              "overwritten by merge:\n  staged.md\n"
-              "Merge with strategy ort failed.")
-    assert run_loop.overwritten_paths(tracked) == ["api.md", "docs/b c.md"]
-    assert run_loop.overwritten_paths(untracked) == ["new.md"]
-    assert run_loop.overwritten_paths(staged) == ["staged.md"]
-    assert run_loop.overwritten_paths(
-        "CONFLICT (content): Merge conflict in api.md\n"
-        "Automatic merge failed; fix conflicts and then commit the "
-        "result.") == []
-
-
 def test_a_merge_waits_out_another_gits_index_lock_and_gives_up_at_the_cap():
     lock = (128, "error: Unable to create '/specs/.git/index.lock': File "
                  "exists.\nfatal: Unable to write index.")
@@ -10812,21 +10523,21 @@ def test_a_merge_waits_out_another_gits_index_lock_and_gives_up_at_the_cap():
         r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
                                      *TAIL], repo_root=repo)
         r.fake_git.attempts = [lock, lock]
-        with patched(run_loop, shared_repo_dirs=lambda: {specs}):
+        with patched(kc_environment, shared_repo_dirs=lambda: {specs}):
             assert run_to_exit(r) == 0
-        assert r.sleeps == [run_loop.INDEX_LOCK_WAIT] * 2
+        assert r.sleeps == [loop_git.INDEX_LOCK_WAIT] * 2
 
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         specs = specs_phase(slice_dir, tmp)
         r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"]],
                          repo_root=repo)
-        r.fake_git.attempts = [lock] * run_loop.MERGE_ATTEMPTS
-        with patched(run_loop, shared_repo_dirs=lambda: {specs}):
+        r.fake_git.attempts = [lock] * loop_git.MERGE_ATTEMPTS
+        with patched(kc_environment, shared_repo_dirs=lambda: {specs}):
             assert run_to_exit(r) == 3
         bail = json.loads((slice_dir / "bailout.json").read_text())
         assert bail["reason"] == "protocol_failure"
-        assert f"in {run_loop.MERGE_ATTEMPTS} attempts" in bail["details"]
+        assert f"in {loop_git.MERGE_ATTEMPTS} attempts" in bail["details"]
         assert "index.lock" in bail["details"]
 
 
@@ -10997,85 +10708,6 @@ def test_a_second_driver_on_one_slice_is_refused():
         second._slice_lock.release()
 
 
-# A driver's stand-in: a process that takes the flock on argv[1] where one is
-# given, says it is up, and sleeps until it is killed.
-LIVE_HOLDER = """\
-import fcntl, os, sys, time
-if len(sys.argv) > 1:
-    fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o644)
-    fcntl.flock(fd, fcntl.LOCK_EX)
-print("up", flush=True)
-time.sleep(600)
-"""
-
-
-@contextlib.contextmanager
-def live_process(lock_path=None, executable=None):
-    """A child process that runs until the block ends, killed and reaped
-    then — holding the flock on `lock_path` where one is given."""
-    argv = [str(executable or sys.executable), "-c", LIVE_HOLDER]
-    if lock_path is not None:
-        argv.append(str(lock_path))
-    child = subprocess.Popen(argv, stdout=subprocess.PIPE, text=True)
-    try:
-        assert child.stdout.readline() == "up\n"
-        yield child
-    finally:
-        child.kill()
-        child.wait()
-        child.stdout.close()
-
-
-def driver_record(pid, started=None, host=None, **more):
-    """A state file's `driver`: `pid` on this host, started now."""
-    return {"environment": "env-a",
-            "host": host or run_loop.socket.gethostname(), "pid": pid,
-            "started": started or datetime.now().astimezone().isoformat(),
-            **more}
-
-
-def ago(**delta):
-    return (datetime.now().astimezone() - timedelta(**delta)).isoformat()
-
-
-def test_a_recorded_driver_reads_live_only_where_this_host_runs_its_pid():
-    host = run_loop.socket.gethostname()
-    live = run_loop.recorded_driver_live
-    for record in (None, "pid 7", {}, {"host": host},
-                   {"host": host, "pid": "seven"}, {"host": host, "pid": 0},
-                   {"host": host, "pid": -1}, driver_record(os.getpid())):
-        assert live(record) is None, record
-    with tempfile.TemporaryDirectory() as tmp:
-        # a command name with spaces and parentheses of its own, which /proc
-        # prints inside the stat line's parentheses
-        odd = Path(tmp) / "dr) iver (x"
-        odd.symlink_to(sys.executable)
-        with live_process(executable=odd) as child:
-            state, began = run_loop._proc_stat(child.pid)
-            assert state in "RS" and abs(began - time.time()) < 10
-            record = driver_record(child.pid)
-            line = live(record)
-            assert line.startswith(f"pid {child.pid} on this host ({host}) "
-                                   "is still running, started ")
-            assert live(dict(record, pid=str(child.pid))) == line
-            # another host's process table is not this one's to see
-            assert live(dict(record, host="another-pod")) is None
-            # within the slack of the record's start, and past it: a pid
-            # reused since the driver died
-            assert live(dict(record, started=ago(seconds=20))) is not None
-            assert live(dict(record, started=ago(hours=1))) is None
-            # what cannot be checked counts as live, and the line says so
-            for started in (None, "yesterday"):
-                said = live(dict(record, started=started))
-                assert said.endswith("the record holds no start that reads, "
-                                     "so a reused pid cannot be told from "
-                                     "the driver"), said
-            with patched(run_loop, _proc_stat=lambda pid: None):
-                assert "when it started cannot be read here" in live(record)
-        # gone, and reaped
-        assert live(record) is None
-
-
 def test_a_resume_is_refused_beside_a_live_driver_whose_lock_was_put_back():
     """The 2026-12-03 incident: a sweep commit tracked run.lock, and another
     session's pull put it back as a new file, which the live driver does not
@@ -11091,11 +10723,11 @@ def test_a_resume_is_refused_beside_a_live_driver_whose_lock_was_put_back():
             state["driver"] = driver_record(child.pid)
             (slice_dir / "state.json").write_text(json.dumps(state))
             (slice_dir / "log.txt").write_text("[03:00:00] [P1] the live run\n")
-            assert run_loop.lock_held(lock)
+            assert loop_locks.lock_held(lock)
             put_back = slice_dir / ".run.lock.tmp"
             put_back.write_text("environment: env-a\nhost: h\npid: 1\n")
             os.replace(put_back, lock)
-            assert not run_loop.lock_held(lock)
+            assert not loop_locks.lock_held(lock)
             before = {name: (slice_dir / name).read_bytes()
                       for name in ("state.json", "log.txt")}
 
@@ -11125,7 +10757,7 @@ def test_a_resume_is_refused_beside_a_live_driver_whose_lock_was_put_back():
                     for name in before} == before
             assert not (slice_dir / "bailout.json").exists()
             # released: the next driver, once the live one is gone, walks in
-            fresh = run_loop.SliceLock(lock)
+            fresh = loop_locks.SliceLock(lock)
             assert fresh.acquire() is None
             fresh.release()
 
@@ -11177,65 +10809,12 @@ def test_a_resume_goes_on_beside_a_recorded_driver_that_is_not_running():
     zombie = subprocess.Popen([sys.executable, "-c", "pass"])
     try:
         deadline = time.monotonic() + 10
-        while (run_loop._proc_stat(zombie.pid) or ("?",))[0] != "Z":
+        while (loop_locks._proc_stat(zombie.pid) or ("?",))[0] != "Z":
             assert time.monotonic() < deadline, "the child never exited"
             time.sleep(0.01)
         assert resumes_beside(driver_record(zombie.pid))
     finally:
         zombie.wait()
-
-
-def test_git_ignores_every_slices_run_lock_once_the_driver_holds_it():
-    """A sweep commit must not track a live driver's run.lock, nor a pull
-    put it back: the pattern goes into the checkout's own info/exclude,
-    never a commit — the common dir's, from a linked worktree too."""
-    if shutil.which("git") is None:
-        return
-    with tempfile.TemporaryDirectory() as tmp, plain_git():
-        specs = Path(tmp) / "specs"
-        slice_dir = specs / "slices" / "070_x"
-        slice_dir.mkdir(parents=True)
-        (slice_dir / "run.lock").write_text("pid: 1\n")
-        (slice_dir / "notes.txt").write_text("notes\n")
-        sh(specs, "init", "-q", "-b", "main")
-        shutil.rmtree(specs / ".git" / "info", ignore_errors=True)
-        assert run_loop.ignore_run_lock(slice_dir) is None
-        exclude = (specs / ".git" / "info" / "exclude").read_text()
-        assert exclude == (run_loop.RUN_LOCK_IGNORE_NOTE + "\n"
-                           + run_loop.RUN_LOCK_IGNORE + "\n")
-        assert sh(specs, "status", "--porcelain", "-uall").splitlines() \
-            == ["?? slices/070_x/notes.txt"]
-        sh(specs, "add", "-A")
-        assert sh(specs, "diff", "--cached", "--name-only").splitlines() \
-            == ["slices/070_x/notes.txt"]
-        for rel in ("slices/backlog/080_y/run.lock",
-                    "slices/completed/060_z/run.lock"):
-            sh(specs, "check-ignore", "-q", rel)
-        assert run_loop.ignore_run_lock(slice_dir) is None
-        assert (specs / ".git" / "info" / "exclude").read_text() == exclude
-
-        # from a linked worktree: the exclude every worktree of it shares
-        other = Path(tmp) / "other"
-        (other / "slices" / "071_w").mkdir(parents=True)
-        (other / "slices" / "071_w" / "plan.md").write_text("plan\n")
-        sh(other, "init", "-q", "-b", "main")
-        (other / ".git" / "info" / "exclude").write_text("*.swp")
-        sh(other, "add", "-A")
-        sh(other, "commit", "-qm", "init")
-        tree = Path(tmp) / "tree"
-        sh(other, "worktree", "add", "-q", "-b", "side", str(tree))
-        (tree / "slices" / "071_w" / "run.lock").write_text("")
-        assert run_loop.ignore_run_lock(tree / "slices" / "071_w") is None
-        assert (other / ".git" / "info" / "exclude").read_text() == (
-            "*.swp\n" + run_loop.RUN_LOCK_IGNORE_NOTE + "\n"
-            + run_loop.RUN_LOCK_IGNORE + "\n")
-        assert sh(tree, "status", "--porcelain", "-uall") == ""
-
-        # no repo to tell: a reason, never a raise
-        plain = Path(tmp) / "plain"
-        plain.mkdir()
-        assert "not a git repository" in run_loop.ignore_run_lock(plain)
-        assert run_loop.ignore_run_lock(Path(tmp) / "nope")
 
 
 def test_the_run_sets_git_to_ignore_its_lock_and_goes_on_where_it_cannot():
@@ -11264,7 +10843,7 @@ def test_the_run_sets_git_to_ignore_its_lock_and_goes_on_where_it_cannot():
                 slice_dir, [V["exec_done"], V["review_signoff"], *TAIL],
                 repo_root=repo)) == 0
         assert "warning: git is not set" not in err.getvalue()
-        assert run_loop.RUN_LOCK_IGNORE in (
+        assert loop_locks.RUN_LOCK_IGNORE in (
             specs / ".git" / "info" / "exclude").read_text().splitlines()
         sh(specs, "check-ignore", "-q", "slices/074_test_slice/run.lock")
 
@@ -11341,7 +10920,7 @@ def test_a_kill_right_behind_a_phases_merge_keeps_the_range_it_landed():
                 return out
 
             r.git, r._git_attempt = ran, attempted
-            with patched(run_loop, shared_repo_dirs=lambda sib=sib, on=shared: (
+            with patched(kc_environment, shared_repo_dirs=lambda sib=sib, on=shared: (
                     {sib.resolve()} if on else set())):
                 assert run_to_exit(r) == 130
                 assert load_state(slice_dir)["phases"][pid]["landed"] is None
@@ -11378,7 +10957,6 @@ def test_a_pending_phase_never_deletes_a_branch_the_run_cannot_account_for():
 
 # -- follow-up generations ----------------------------------------------------
 
-
 def test_generation_bar_carries_trivia_rider():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
@@ -11411,7 +10989,7 @@ def test_a_cards_list_in_a_verdict_is_logged_and_dropped():
             ("test-agent", {"outcome": "clean", "summary": "ok"}),
         ]
         r = SpawningLoop(slice_dir, script, repo_root=repo)
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
         log = (slice_dir / "log.txt").read_text()
         assert "verdict carried a `cards` list — ignored" in log
@@ -11643,7 +11221,6 @@ def test_a_green_full_run_stands_across_a_resume():
 # tail owed. What was done about a red is on record before the run it owes is
 # made, so a resume makes that run and repeats nothing before it. None of it
 # spends a generation.
-
 
 def killed_at_sweep_call(loop, n):
     """The driver dies at its sweep command number `n` (from 0), as slice
@@ -12097,7 +11674,7 @@ def run_sweep(loop, repo, components=None, head="abc123def4567"):
     loop.state.setdefault("history", [])
     out = io.StringIO()
     listed = components or {PROJECT: Path(repo)}
-    with patched(run_loop, load_project_dirs=lambda cwd: dict(listed)), \
+    with patched(kc_environment, load_project_dirs=lambda cwd: dict(listed)), \
             contextlib.redirect_stdout(out):
         sweep = loop._run_gate_sweep([repo], {str(repo): head})
     return sweep, out.getvalue()
@@ -12465,7 +12042,7 @@ def kept_gate_run(tmp, script, gate_rcs, touched=(), target="frontend",
     r.fake_git.diff_files = "\n".join(touched)
     if setup is not None:
         setup(r)
-    with patched(run_loop, load_project_dirs=split_components):
+    with patched(kc_environment, load_project_dirs=split_components):
         code = run_to_exit(r)
     return slice_dir, repo, r, code
 
@@ -12651,7 +12228,7 @@ def test_a_gate_whose_components_kc_cannot_list_copies_nothing():
             ps = r._phase_state("1")
             outputs = outputs_of(r)
             outputs.mkdir(parents=True)
-            with patched(run_loop, load_project_dirs=lists):
+            with patched(kc_environment, load_project_dirs=lists):
                 passed, _ = r._run_gate("1", ps, outputs, target, "base123")
             assert passed is False
             assert [argv for argv, _, _ in r.phase_gate_runs] == [
@@ -13080,7 +12657,7 @@ def tail_gate(r, ds, components=split_components, red=()):
         return 1 if calls[-1] in red else 0
 
     r._doc_gate_exec = fake_exec
-    with patched(run_loop, load_project_dirs=components):
+    with patched(kc_environment, load_project_dirs=components):
         green, _ = RunLoop._run_doc_gate(r, ds)
     return green, calls
 
@@ -13212,7 +12789,7 @@ def test_a_tail_gate_stopped_by_a_timeout_keeps_what_went_green():
             return 0
 
         r._doc_gate_exec = late
-        with patched(run_loop, load_project_dirs=split_components):
+        with patched(kc_environment, load_project_dirs=split_components):
             green, _, timed_out = RunLoop._wrap_up_doc_gate(
                 types.SimpleNamespace(
                     _run_doc_gate=lambda *a, **kw: RunLoop._run_doc_gate(
@@ -13346,7 +12923,7 @@ def test_a_sibling_gate_runs_only_the_components_the_wrap_up_changed():
         edit(repo, "backend/api.py", API.replace("x * 2", "x + x"))
         edit(repo, "docs/page.md", "page, edited\n")
         sh(repo, "checkout", "-q", "main")
-        with patched(run_loop, load_project_dirs=split_components):
+        with patched(kc_environment, load_project_dirs=split_components):
             green, where = r._wrap_up_sibling_gate(repo, WRAP, "main")
             # the page is the root's, whose suite reads no Markdown
             assert green and ran == [
@@ -13395,7 +12972,7 @@ def test_a_gate_ruling_in_a_sibling_waives_its_tests_and_no_lint_or_build():
                 None, repo)
             r._current_rulings = lambda ruling=ruling, target=target: [
                 (ruling, target)]
-            with patched(run_loop, load_project_dirs=split_components):
+            with patched(kc_environment, load_project_dirs=split_components):
                 assert r._wrap_up_sibling_gate(repo, WRAP, "main")[0]
             assert ran == [name for name in EVERY
                            if name not in [f"{c} test" for c in waived]]
@@ -13419,7 +12996,7 @@ def test_the_gate_of_another_repo_is_that_repos_own():
                 return 0
             r._doc_gate_exec = execs
             ds = {"gate_runs": 4}
-            with patched(run_loop, load_project_dirs=split_components):
+            with patched(kc_environment, load_project_dirs=split_components):
                 def gate(r=r, ds=ds, repo=repo):
                     return RunLoop._run_doc_gate(
                         r, ds, "delivery_gate", "delivery-gate", "[delivery]",
@@ -13505,9 +13082,11 @@ def gate_record(r):
     return ds
 
 
+@contextlib.contextmanager
 def in_the_split(r):
-    return patched(run_loop, load_project_dirs=split_components,
-                   WORKTREE_ROOT=r.worktree_root)
+    with patched(kc_environment, load_project_dirs=split_components), \
+            patched(loop_git, WORKTREE_ROOT=r.worktree_root):
+        yield
 
 
 def doc_gate(r, ds):
@@ -14705,7 +14284,7 @@ def moved_origin_run(tmp, writer, runbook="restart: locally\n"):
     r = MergesOriginLoop(
         slice_dir, [writer, V["review_signoff"], V["test_clean"]],
         repo_root=repo)
-    with patched(run_loop, load_project_dirs=lambda cwd: {
+    with patched(kc_environment, load_project_dirs=lambda cwd: {
             PROJECT: Path(cwd)}):
         assert run_to_exit(r) == 0 and not r.script
     return slice_dir, r, base, tip
@@ -14813,7 +14392,7 @@ def test_the_review_reads_what_a_phase_that_merged_origin_did_itself():
         # the context command the prompt gives takes the section's range
         got = subprocess.run(
             f"git -C {repo} diff -U9 {tree}..{head[:12]} -- docs | "
-            f"python3 {run_loop.TOOLS_DIR / 'redact_secrets.py'} --root "
+            f"python3 {plugin_install.TOOLS_DIR / 'redact_secrets.py'} --root "
             f"{repo} {tree}..{head[:12]}", shell=True, capture_output=True,
             text=True, check=True)
         assert "+restart: both" in got.stdout
@@ -14975,7 +14554,7 @@ def test_a_shared_repos_diverged_base_is_merged_with_origin_never_rebased():
         tip = pushed(other, "src/other.py", "other\n")
         sh(repo, "fetch", "-q")
         r = RealGitLoop(slice_dir, [], repo_root=repo)
-        with patched(run_loop, shared_repo_dirs=lambda: {repo.resolve()}):
+        with patched(kc_environment, shared_repo_dirs=lambda: {repo.resolve()}):
             taken = r._sync_base("1", repo, "main")
         assert taken == {"how": "merged", "base": "main", "own": 1,
                          "behind": 1}
@@ -15348,13 +14927,13 @@ def test_with_the_switch_off_a_moved_origin_is_the_test_agents_alone():
 
             r = seen["loop"] = LeasedLoop(slice_dir, leased_script(
                 moves, test=(rebases, pushes_main)), repo_root=repo)
-            polls = 3 * run_loop.DEVLOCK_WORK_EVERY // run_loop.DEVLOCK_POLL
+            polls = 3 * loop_locks.DEVLOCK_WORK_EVERY // loop_locks.DEVLOCK_POLL
             with lease_held_elsewhere(slice_dir) as lets_go, slept_clock(
                     r, *[None] * (polls - 1), lets_go):
                 assert run_to_exit(r) == 0
             assert seen["head"] == seen["was"], config
             assert seen["fetched"] == [leased], "the round's own, one repo"
-            assert r.sleeps == [run_loop.DEVLOCK_POLL] * (
+            assert r.sleeps == [loop_locks.DEVLOCK_POLL] * (
                 polls if leased else 0)
             assert [n for n, *_ in r.swept] == [1]
             assert len(r.setup_runs) == 1
@@ -15493,7 +15072,7 @@ def test_a_shared_repos_base_is_merged_with_origin_before_the_test_phase():
         local = local_commit(repo, "src/local.py")
         tip = pushed(other, "src/one.py", "one = 1\n")
         r = origin_loop(slice_dir, repo)
-        with patched(run_loop, shared_repo_dirs=lambda: {repo.resolve()}):
+        with patched(kc_environment, shared_repo_dirs=lambda: {repo.resolve()}):
             assert r._take_test_origin() is True
         assert sh(repo, "rev-parse", "main^1", "main^2").splitlines() \
             == [local, tip]
@@ -15573,8 +15152,8 @@ def test_the_wait_for_the_lease_takes_each_origin_that_moves_and_sweeps_it():
                     pushed(other, "src/two.py", "two = 2\n"))):
             r.in_sweep[3] = lets_go
             assert run_to_exit(r) == 0
-        polls = run_loop.DEVLOCK_WORK_EVERY // run_loop.DEVLOCK_POLL
-        assert r.sleeps == [run_loop.DEVLOCK_POLL] * polls, (
+        polls = loop_locks.DEVLOCK_WORK_EVERY // loop_locks.DEVLOCK_POLL
+        assert r.sleeps == [loop_locks.DEVLOCK_POLL] * polls, (
             "no sleep between the sweep's end and the lease")
         head = sh(repo, "rev-parse", "main")
         assert sh(repo, "rev-parse", "main~1") == tips[1]
@@ -15715,8 +15294,8 @@ def test_a_red_met_in_the_wait_for_the_lease_ends_the_wait():
         with lease_held_elsewhere(slice_dir) as lets_go, slept_clock(
                 r, lambda: pushed(other, "src/two.py", "two = 2\n")):
             assert run_to_exit(r) == 0
-        assert r.sleeps == [run_loop.DEVLOCK_POLL] * (
-            run_loop.DEVLOCK_WORK_EVERY // run_loop.DEVLOCK_POLL)
+        assert r.sleeps == [loop_locks.DEVLOCK_POLL] * (
+            loop_locks.DEVLOCK_WORK_EVERY // loop_locks.DEVLOCK_POLL)
         assert held == [False]
         assert [role for role, *_ in r.spawned][2:] == ["test-fixer",
                                                         "test-agent"]
@@ -17006,7 +16585,7 @@ def test_doc_phase_prompt_gives_the_spec_check_over_the_writers_own_files():
     dispatch names the spec check over the files it changed, against the
     spec repo's HEAD as the writer found it — recorded in the phase's state
     at the first dispatch, and kept by a resume."""
-    tool = run_loop.TOOLS_DIR / "spec_check.py"
+    tool = plugin_install.TOOLS_DIR / "spec_check.py"
 
     def command(specs, sha):
         return (f"`python3 {tool} --base {sha} {specs} --paths "
@@ -17433,7 +17012,7 @@ def test_only_the_commits_each_round_reported_are_credited_on_a_shared_base():
     section, and no range over the base is read for it."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
-        specs = str(run_loop.spec_root_for(slice_dir))
+        specs = str(loop_git.spec_root_for(slice_dir))
 
         def another_session(head):
             def effect(loop):
@@ -17857,7 +17436,7 @@ def test_a_reattached_test_round_keeps_one_record_and_takes_its_commits():
                                           "commits": reported(repo, SHA_A)},
                            fixer_commits("tested1"))],
                          resume=True, repo_root=repo)
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
         assert ("test-agent", "sess-crashed",
                 run_loop.TIMEOUTS["test-agent"]) in r.session_resumes
@@ -18345,7 +17924,7 @@ def test_an_interrupted_doc_writer_is_reattached_to_its_branch():
             r = SpawningLoop(slice_dir, [V["doc_done"], V["test_clean"]],
                              resume=True, repo_root=repo)
             r.fake_git.branches.add(DOCS)
-            with patched(run_loop, run_kc_session=r.run_kc_session):
+            with patched(kc_session, run_kc_session=r.run_kc_session):
                 assert run_to_exit(r) == 0 and not r.script
             calls = [c for _, c in r.fake_git.calls]
             if session:
@@ -18391,7 +17970,7 @@ def test_a_phase_a_stop_added_in_the_docs_has_a_run_of_them_of_its_own():
             r.announce = lambda text, r=r, landed=landed: landed.append(
                 len(r.fake_git.mutations("merge"))) \
                 if text.startswith("P2 code-writer") else None
-            with patched(run_loop, run_kc_session=r.run_kc_session):
+            with patched(kc_session, run_kc_session=r.run_kc_session):
                 assert run_to_exit(r) == 0 and not r.script, stage
             assert landed == [1], "the docs landed before the phase ran"
             ds = load_state(slice_dir)["doc_phase"]
@@ -18817,7 +18396,7 @@ def test_the_wrap_up_is_named_the_files_the_slice_changed_and_no_diff():
                     f"{repo}/{name}"
                     for name in ("app.py", "deploy/key.enc", "test_app.py")]
             assert "what the slice changed there" not in prompt
-            tool = run_loop.TOOLS_DIR / "redact_secrets.py"
+            tool = plugin_install.TOOLS_DIR / "redact_secrets.py"
             assert (f"git -C <repo> diff <range> -- <path> | python3 {tool} "
                     "--root <repo> <range>") in prompt
             assert ("never to print" in prompt) is never
@@ -19016,7 +18595,7 @@ def test_what_another_session_does_in_a_shared_repo_is_none_of_the_wrap_ups():
                 (*V["test_clean"], pushes_the_slice(repo, sib))],
                 repo_root=repo, wrap_ups=[(WRAP_DONE, committing_in(
                     repo, "app.py", "app = 3\n", "B1: the page", meanwhile))])
-            with patched(run_loop, shared_repo_dirs=lambda sib=sib: {
+            with patched(kc_environment, shared_repo_dirs=lambda sib=sib: {
                     sib.resolve()}):
                 assert run_to_exit(r) == 0
             wu = load_state(slice_dir)["wrap_up"]
@@ -20292,7 +19871,7 @@ def test_a_run_of_the_docs_is_credited_with_the_commits_it_reported():
                 V["review_signoff"], V["doc_done"],
                 (*V["test_clean"], pushes_the_slice(repo, sib))],
                 repo_root=repo)
-            with patched(run_loop, shared_repo_dirs=lambda sib=sib: {
+            with patched(kc_environment, shared_repo_dirs=lambda sib=sib: {
                     sib.resolve()}):
                 assert run_to_exit(r) == 0 and not r.script
             assert "another session's" in real_log(sib)
@@ -20453,7 +20032,7 @@ def documented(tmp, leaves, before=None, shared=False):
                 hears(r)
 
         r._nudge = nudge
-        with patched(run_loop, shared_repo_dirs=lambda: (
+        with patched(kc_environment, shared_repo_dirs=lambda: (
                 {sib.resolve()} if shared else set())):
             return r, run_to_exit(r), nudges
 
@@ -21733,7 +21312,7 @@ def test_the_wrap_up_is_a_required_agent_refused_when_missing():
                 (agents / f"{role}.md").write_text("---\nname: x\n---\n")
         loop = RunLoop.__new__(RunLoop)
         err = io.StringIO()
-        with patched(run_loop, AGENTS_DIR=agents), \
+        with patched(kc_session, AGENTS_DIR=agents), \
                 contextlib.redirect_stderr(err):
             try:
                 loop._assert_agents()
@@ -22146,48 +21725,6 @@ def test_devlock_unconfigured_is_a_noop():
         assert not r.devlock.configured
 
 
-def test_the_waits_work_starts_after_a_refused_attempt_and_comes_round():
-    """A free lease is taken with no work done. A held one: the work at once,
-    then DEVLOCK_WORK_EVERY after it ended, and the lease tried again as it
-    returns. A halt at the poll comes before it."""
-    with tempfile.TemporaryDirectory() as tmp:
-        lease = Path(tmp) / "devlock.lease"
-        lock = run_loop.DevLock(lease)
-        log, now, did = [], [0.0], []
-        fd = os.open(lease, os.O_RDWR | os.O_CREAT, 0o644)
-
-        def work():
-            did.append(now[0])
-            now[0] += 1000      # a sweep
-            if len(did) == 2:
-                fcntl.flock(fd, fcntl.LOCK_UN)
-
-        def sleep(seconds):
-            now[0] += seconds
-
-        try:
-            with patched(time, monotonic=lambda: now[0]):
-                lock.acquire("test phase", log.append, sleep, work=work)
-                assert lock.held and did == []
-                lock.release(log.append)
-                fcntl.flock(fd, fcntl.LOCK_EX)
-                lock.acquire("test phase", log.append, sleep, work=work)
-                assert lock.held
-                assert did == [0.0, 1000.0 + run_loop.DEVLOCK_WORK_EVERY]
-                assert now[0] == did[1] + 1000, "tried again with no sleep"
-                lock.release(log.append)
-                fcntl.flock(fd, fcntl.LOCK_EX)
-                did.clear()
-                try:
-                    lock.acquire("test phase", log.append, sleep,
-                                 halt=lambda: True, work=work)
-                except run_loop.Halted:
-                    pass
-                assert did == []
-        finally:
-            os.close(fd)
-
-
 def test_a_stop_in_the_waits_work_leaves_the_lease_to_its_holder():
     """Whatever ends the wait, this lock is not held after it, so the run's
     release does not take the other holder's note away."""
@@ -22202,7 +21739,7 @@ def test_a_stop_in_the_waits_work_leaves_the_lease_to_its_holder():
                 raise stop
 
             try:
-                lock = run_loop.DevLock(lease)
+                lock = loop_locks.DevLock(lease)
                 try:
                     lock.acquire("test phase", lambda m: None,
                                  lambda s: None, work=work)
@@ -22230,13 +21767,13 @@ def test_session_limit_waits_then_redispatches_the_same_round():
             ("test-agent", {"outcome": "clean", "summary": "ok"}),
         ]
         r = SpawningLoop(slice_dir, script, repo_root=repo)
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
         assert not r.script
         # one sleep to the stated reset, looking for Pilot's halt file
         # every HALT_POLL seconds on the way
         assert 0 < sum(r.sleeps) <= 12 * 3600
-        assert max(r.sleeps) <= run_loop.HALT_POLL
+        assert max(r.sleeps) <= loop_halts.HALT_POLL
         state = load_state(slice_dir)
         assert state["phases"]["1"]["executor_rounds"] == 1, (
             "a session-limit kill spends no round")
@@ -22254,7 +21791,7 @@ def test_missing_verdict_gets_one_nudge_then_counts_blocked():
         # Falsy: a nudge that was not swallowed asks for no recovery.
         r._nudge = lambda prompt, cwd, sid, label, role, **kw: (
             nudges.append(prompt))
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 3
         assert len(nudges) == 1
         assert "verdict" in nudges[0]
@@ -22282,7 +21819,7 @@ def test_a_swallowed_verdict_nudge_resumes_the_session_to_recover_its_wait():
             V["review_signoff"], *TAIL,
         ]
         r = SpawningLoop(slice_dir, script, repo_root=repo)
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
         assert not r.script
         assert not (slice_dir / "bailout.json").exists()
@@ -22328,7 +21865,7 @@ def test_a_verdict_nudge_answered_with_no_turn_at_all_recovers_the_same_way():
             V["review_signoff"], *TAIL,
         ]
         r = SpawningLoop(slice_dir, script, repo_root=repo)
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
         assert not r.script
         assert not (slice_dir / "bailout.json").exists()
@@ -22357,7 +21894,7 @@ def test_a_recovered_session_that_still_writes_nothing_gets_the_nudge_again():
             V["review_signoff"], *TAIL,
         ]
         r = SpawningLoop(slice_dir, script, repo_root=repo)
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
         assert not r.script
         assert not (slice_dir / "bailout.json").exists()
@@ -22390,7 +21927,7 @@ def test_mid_wait_recoveries_stop_at_the_cap():
             ("code-writer", SWALLOWED),                  # the same prompt
         ]
         r = SpawningLoop(slice_dir, script, repo_root=repo)
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 3
         assert not r.script
         writer_prompts = [p for role, p in r.session_prompts
@@ -22424,7 +21961,7 @@ def test_verdict_written_on_the_commit_nudge_is_salvaged():
             V["review_signoff"], *TAIL,
         ]
         r = SpawningLoop(slice_dir, script, repo_root=repo)
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
         assert not r.script
         assert not (slice_dir / "bailout.json").exists()
@@ -22456,7 +21993,7 @@ def test_commit_nudge_that_writes_no_verdict_still_counts_blocked():
             ("code-writer", "committed, still no verdict", commits),
         ]
         r = SpawningLoop(slice_dir, script, repo_root=repo)
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 3
         assert not r.script
         bail = json.loads((slice_dir / "bailout.json").read_text())
@@ -22484,7 +22021,7 @@ def test_a_swallowed_commit_nudge_is_sent_once_more():
             V["review_signoff"], *TAIL,
         ]
         r = SpawningLoop(slice_dir, script, repo_root=repo)
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
         assert not r.script
         assert not (slice_dir / "bailout.json").exists()
@@ -22517,7 +22054,7 @@ def test_doc_writer_verdict_on_the_commit_nudge_is_salvaged():
             V["test_clean"],
         ]
         r = SpawningLoop(slice_dir, script, repo_root=repo)
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
         assert not r.script
         assert not (slice_dir / "bailout.json").exists()
@@ -22543,7 +22080,7 @@ def test_dispatch_passes_model_and_effort_explicitly():
             ("test-agent", {"outcome": "clean", "summary": "ok"}),
         ]
         r = SpawningLoop(slice_dir, script, repo_root=repo)
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
         by_role = {role: (model, effort)
                    for role, _, model, effort in r.sessions}
@@ -22570,7 +22107,7 @@ def test_dispatch_trims_the_prefix_per_role():
         ]
         r = SpawningLoop(slice_dir, script, repo_root=repo)
         home = promoted_home(Path(tmp) / "home", FAKE_CLAUDE_JSON)
-        with home, patched(run_loop, run_kc_session=r.run_kc_session):
+        with home, patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
             by_role = dict(r.session_flags)
             for role in ("code-writer", "code-reviewer", "doc-writer"):
@@ -22579,145 +22116,16 @@ def test_dispatch_trims_the_prefix_per_role():
                     "--disable-fleet-admin",
                     "--mcp-config", str(home.config_path)], role
             assert by_role["test-agent"] == ["--disable-slash-commands"]
-            assert run_loop.spawn_flags(None) \
-                == run_loop.spawn_flags("code-writer")
-            assert "--strict-mcp-config" not in run_loop.spawn_flags(
+            assert kc_session.spawn_flags(None) \
+                == kc_session.spawn_flags("code-writer")
+            assert "--strict-mcp-config" not in kc_session.spawn_flags(
                 "test-agent")
     # No promoted server anywhere: the flags are what they were before the
     # promotion existed, and the test-agent's are untouched either way.
-    assert run_loop.spawn_flags("code-writer") == ["--disable-slash-commands",
-                                                   "--strict-mcp-config",
-                                                   "--disable-fleet-admin"]
-    assert run_loop.spawn_flags("test-agent") == ["--disable-slash-commands"]
-
-
-def test_promoted_mcp_servers_are_copied_by_name():
-    """The promoted entries travel verbatim — type, url and, where there is
-    one, the header: the bearer token, the worker's `${VAR:-}` left for the
-    spawned claude to expand — and nothing else in ~/.claude.json does: not
-    the operator's other servers, not the file's other top-level keys, not the
-    per-project sections."""
-    with tempfile.TemporaryDirectory() as tmp:
-        home = promoted_home(Path(tmp) / "home", FAKE_CLAUDE_JSON)
-        with home:
-            path, notes = run_loop.write_promoted_mcp_config()
-            assert path == home.config_path
-            assert notes == []
-            assert json.loads(path.read_text()) == {"mcpServers": {
-                "fieldnotes": {
-                    "type": "http", "url": "https://fieldnotes.invalid/mcp",
-                    "headers": {"Authorization": "Bearer sekrit-token"}},
-                "gitblit": {"type": "http", "url": "http://git/api/mcp/mcp"},
-                "kubecoder-worker": {
-                    "type": "http", "url": "http://127.0.0.1:44557/mcp",
-                    "headers": {
-                        "X-Kubecoder-Session-Name": "${KUBECODER_SESSION_NAME:-}"}}}}
-
-
-def test_a_missing_promoted_server_is_a_note_and_the_rest_still_travel():
-    """A home with fieldnotes alone still promotes it: each absent server is
-    one logged line, not an error, and the config carries what was there."""
-    fieldnotes_only = json.dumps({"mcpServers": {
-        "fieldnotes": {"type": "http", "url": "https://fieldnotes.invalid/mcp"},
-        "jenkins": {"type": "http", "url": "https://jenkins.invalid/mcp"}}})
-    with tempfile.TemporaryDirectory() as tmp:
-        with promoted_home(Path(tmp) / "home", fieldnotes_only) as home:
-            config, missing = run_loop.promoted_mcp_config()
-            assert list(config["mcpServers"]) == ["fieldnotes"]
-            assert missing == ["gitblit", "kubecoder-worker"]
-            logged = []
-            flags = run_loop.spawn_flags("code-writer", logged.append)
-            assert flags == ["--disable-slash-commands", "--strict-mcp-config",
-                             "--disable-fleet-admin",
-                             "--mcp-config", str(home.config_path)]
-            assert len(logged) == 2
-            assert "gitblit" in logged[0] and "kubecoder-worker" in logged[1]
-            assert json.loads(home.config_path.read_text()) == config
-
-
-def test_the_promoted_config_is_private_and_written_atomically():
-    """It carries a bearer token, so it is written 0600 and under the user's
-    home, where no repo and no slice folder can pick it up — and by temp file
-    plus rename: one home serves the environments running loops concurrently,
-    so a write that dies half-way must leave the file a reader is loading
-    exactly as it was, and leave no debris beside it."""
-    with tempfile.TemporaryDirectory() as tmp:
-        with promoted_home(Path(tmp) / "home", FAKE_CLAUDE_JSON) as home:
-            path, notes = run_loop.write_promoted_mcp_config()
-            assert path == home.config_path and notes == []
-            assert stat.S_IMODE(path.stat().st_mode) == 0o600
-            assert path.is_relative_to(home.home)
-            live = path.read_text()
-
-            class no_space:
-                loads = staticmethod(json.loads)
-
-                @staticmethod
-                def dump(*_args, **_kw):
-                    raise OSError("no space left on device")
-
-            with patched(run_loop, json=no_space):
-                failed, notes = run_loop.write_promoted_mcp_config()
-            assert failed is None
-            assert any("could not write" in note for note in notes)
-            assert path.read_text() == live
-            assert [p.name for p in path.parent.iterdir()] == [path.name]
-
-
-def test_the_promoted_token_never_reaches_the_flags():
-    """Only the path is passed; the entry — and the token in it — stays in the
-    0600 file, so it cannot land on a command line, in log.txt or in
-    state.json."""
-    with tempfile.TemporaryDirectory() as tmp:
-        with promoted_home(Path(tmp) / "home", FAKE_CLAUDE_JSON):
-            flags = run_loop.spawn_flags("code-writer")
-            assert "sekrit-token" not in " ".join(flags)
-            assert "Bearer" not in " ".join(flags)
-            assert flags.count("--mcp-config") == 1
-
-
-def test_the_promoted_flags_are_fixed_for_the_process():
-    """A nudge resumes the session a dispatch created and must carry the same
-    prefix, so the answer is computed once and cannot move mid-run."""
-    with tempfile.TemporaryDirectory() as tmp:
-        with promoted_home(Path(tmp) / "home", FAKE_CLAUDE_JSON) as home:
-            first = run_loop.spawn_flags("code-writer")
-            (home.home / run_loop.USER_CLAUDE_JSON).write_text("{}")
-            assert run_loop.spawn_flags("code-writer") == first
-
-
-def test_the_wrap_up_keeps_jenkins_beside_the_promoted_servers():
-    """AIWF-131: the wrap-up reads a build, its log and its tests where an
-    entry's claim turns on one, so its config holds Jenkins as well as the
-    promoted three — verbatim, in a 0600 file of its own beside the shared
-    one. A code-writer's holds no Jenkins, and the test-agent keeps every
-    server of the operator's, as before."""
-    with tempfile.TemporaryDirectory() as tmp:
-        with promoted_home(Path(tmp) / "home", FAKE_CLAUDE_JSON) as home:
-            logged = []
-            flags = run_loop.spawn_flags("wrap-up", logged.append)
-            path = (home.home / ".claude"
-                    / "aiworkflow-promoted-mcp-wrap-up.json")
-            assert flags == ["--disable-slash-commands", "--strict-mcp-config",
-                             "--disable-fleet-admin", "--mcp-config", str(path)]
-            assert logged == []
-            servers = json.loads(path.read_text())["mcpServers"]
-            assert list(servers) == ["fieldnotes", "gitblit",
-                                     "kubecoder-worker", "jenkins"]
-            assert servers["jenkins"] == {"type": "http",
-                                          "url": "https://jenkins.invalid/mcp"}
-            assert servers["fieldnotes"]["headers"] == {
-                "Authorization": "Bearer sekrit-token"}
-            assert stat.S_IMODE(path.stat().st_mode) == 0o600
-            assert "sekrit-token" not in " ".join(flags)
-            writer = run_loop.spawn_flags("code-writer")
-            assert writer == ["--disable-slash-commands", "--strict-mcp-config",
-                              "--disable-fleet-admin",
-                              "--mcp-config", str(home.config_path)]
-            assert list(json.loads(home.config_path.read_text())[
-                "mcpServers"]) == ["fieldnotes", "gitblit", "kubecoder-worker"]
-            assert run_loop.spawn_flags("test-agent") == [
-                "--disable-slash-commands"]
+    assert kc_session.spawn_flags("code-writer") == ["--disable-slash-commands",
+                                                     "--strict-mcp-config",
+                                                     "--disable-fleet-admin"]
+    assert kc_session.spawn_flags("test-agent") == ["--disable-slash-commands"]
 
 
 def test_the_wrap_up_is_dispatched_with_its_own_config():
@@ -22735,73 +22143,7 @@ def test_the_wrap_up_is_dispatched_with_its_own_config():
                 "--disable-slash-commands", "--strict-mcp-config",
                 "--disable-fleet-admin",
                 "--mcp-config",
-                str(home.home / run_loop.promoted_mcp_file("wrap-up"))]
-
-
-def test_a_claude_json_without_jenkins_gives_the_wrap_up_the_promoted_three():
-    """Jenkins missing is a note like any promoted server's, and the wrap-up
-    spawns with the rest."""
-    data = json.loads(FAKE_CLAUDE_JSON)
-    del data["mcpServers"]["jenkins"]
-    with tempfile.TemporaryDirectory() as tmp:
-        with promoted_home(Path(tmp) / "home", json.dumps(data)) as home:
-            logged = []
-            flags = run_loop.spawn_flags("wrap-up", logged.append)
-            path = home.home / run_loop.promoted_mcp_file("wrap-up")
-            assert flags[-2:] == ["--mcp-config", str(path)]
-            assert list(json.loads(path.read_text())["mcpServers"]) == [
-                "fieldnotes", "gitblit", "kubecoder-worker"]
-            assert logged == ["promoted MCP server 'jenkins' is not in "
-                              "~/.claude.json — the wrap-up spawns without it"]
-
-
-def test_the_wrap_ups_flags_are_fixed_for_the_process():
-    """Its own config is computed once, as the shared one is; each config
-    is computed at the first dispatch that names it."""
-    with tempfile.TemporaryDirectory() as tmp:
-        with promoted_home(Path(tmp) / "home", FAKE_CLAUDE_JSON) as home:
-            first = run_loop.spawn_flags("wrap-up")
-            path = home.home / run_loop.promoted_mcp_file("wrap-up")
-            written = path.read_text()
-            (home.home / run_loop.USER_CLAUDE_JSON).write_text("{}")
-            logged = []
-            assert run_loop.spawn_flags("wrap-up", logged.append) == first
-            assert path.read_text() == written and logged == []
-            assert run_loop.spawn_flags("code-writer") == [
-                "--disable-slash-commands", "--strict-mcp-config",
-                "--disable-fleet-admin"]
-
-
-def test_an_unreadable_claude_json_promotes_nothing_and_never_fails():
-    """A missing file, malformed JSON, a missing `mcpServers` and a promoted
-    name that is not there all leave the flags as they were before the
-    promotion existed — one log line, no raise. The store being unreachable
-    must never cost a slice its run."""
-    bare = ["--disable-slash-commands", "--strict-mcp-config",
-            "--disable-fleet-admin"]
-    cases = {
-        "missing": None,
-        "malformed": "{not json at all",
-        "no mcpServers": '{"numStartups": 3}',
-        "not an object": '{"mcpServers": []}',
-        "other servers only": '{"mcpServers": {"jenkins": {"type": "http"}}}',
-    }
-    for label, content in cases.items():
-        with tempfile.TemporaryDirectory() as tmp:
-            with promoted_home(Path(tmp) / "home", content) as home:
-                config, missing = run_loop.promoted_mcp_config()
-                assert config == {"mcpServers": {}}, label
-                assert missing == ["fieldnotes", "gitblit",
-                                   "kubecoder-worker"], label
-                logged = []
-                assert run_loop.spawn_flags("code-writer",
-                                            logged.append) == bare, label
-                assert run_loop.spawn_flags("test-agent") == [
-                    "--disable-slash-commands"], label
-                assert len(logged) == 3, label
-                assert "fieldnotes" in logged[0] and "gitblit" in logged[1], label
-                assert "kubecoder-worker" in logged[2], label
-                assert not home.config_path.exists(), label
+                str(home.home / kc_session.promoted_mcp_file("wrap-up"))]
 
 
 def test_announce_lines_mark_job_starts():
@@ -22817,7 +22159,7 @@ def test_announce_lines_mark_job_starts():
         ]
         r = SpawningLoop(slice_dir, script, repo_root=repo)
         out = io.StringIO()
-        with patched(run_loop, run_kc_session=r.run_kc_session), \
+        with patched(kc_session, run_kc_session=r.run_kc_session), \
                 contextlib.redirect_stdout(out):
             assert run_to_exit(r) == 0
         lines = [ln for ln in out.getvalue().splitlines() if ln]
@@ -22837,7 +22179,7 @@ def test_timed_out_session_bails_without_reattach():
         slice_dir, repo = make_slice(tmp)
         script = [("code-writer", TIMED_OUT)]
         r = SpawningLoop(slice_dir, script, repo_root=repo)
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 3
         bail = json.loads((slice_dir / "bailout.json").read_text())
         assert bail["reason"] == "timeout"
@@ -22861,7 +22203,7 @@ def test_timed_out_session_keeps_a_verdict_it_had_already_written():
         r = SpawningLoop(slice_dir, script, repo_root=repo)
         nudges = []
         r._nudge = lambda prompt, cwd, sid, label, role: nudges.append(prompt)
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
         assert not r.script, "the salvaged round was re-dispatched"
         assert not nudges, "a complete verdict needs no nudge"
@@ -22890,7 +22232,7 @@ def test_a_valid_verdict_counts_when_the_session_exits_nonzero():
         nudges = []
         r._nudge = lambda prompt, cwd, sid, label, role, retry=True: \
             nudges.append(prompt)
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
         assert not nudges, "a complete verdict needs no nudge"
         assert not (slice_dir / "bailout.json").exists()
@@ -22955,7 +22297,7 @@ def test_resume_salvages_a_test_phase_verdict_the_hung_round_had_written():
             "started_at": "t"}
         (slice_dir / "state.json").write_text(json.dumps(state))
         r = SpawningLoop(slice_dir, [], resume=True, repo_root=repo)
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
         assert r.sessions == [], (
             "the finished test round was dispatched again")
@@ -22988,7 +22330,7 @@ def test_resume_salvages_an_executor_verdict_the_hung_round_had_written():
                   ("test-agent", {"outcome": "clean", "summary": "ok"})]
         r = SpawningLoop(slice_dir, script, resume=True, repo_root=repo)
         r.fake_git.branches.add("phase/074-P1")
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
         assert r.sessions[0][0] == "code-reviewer"
         state = load_state(slice_dir)
@@ -23015,7 +22357,7 @@ def test_a_test_phase_reattach_keeps_its_round():
                          [("test-agent", {"outcome": "clean",
                                           "summary": "ok"})],
                          resume=True, repo_root=repo)
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
         assert ("test-agent", "sess-crashed",
                 run_loop.TIMEOUTS["test-agent"]) in r.session_resumes
@@ -23114,7 +22456,7 @@ def test_a_session_taken_up_again_is_told_which_phases_the_plan_gained():
             r = SpawningLoop(slice_dir, [
                 V["test_clean"], V["exec_done"], V["review_signoff"], *TAIL],
                 resume=True, repo_root=repo)
-            with patched(run_loop, run_kc_session=r.run_kc_session):
+            with patched(kc_session, run_kc_session=r.run_kc_session):
                 assert run_to_exit(r) == 0 and not r.script
             prompt = flat(r.session_prompts[0][1])
             assert "Your session was interrupted mid-run" in prompt
@@ -23179,14 +22521,14 @@ def test_a_round_that_waits_behind_another_stays_on_record():
         r = SpawningLoop(slice_dir, [(*V["exec_done"], stops)], resume=True,
                          repo_root=repo)
         r.fake_git.branches.add("phase/074-P1")
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 130
         (slice_dir / "phases" / "P9" / "executor_result_r1.json").unlink()
         r = SpawningLoop(slice_dir, [V["exec_done"], V["exec_done"],
                                      V["review_signoff"], *TAIL], resume=True,
                          repo_root=repo)
         r.fake_git.branches |= {"phase/074-P1", "phase/074-P9"}
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0 and not r.script
         assert [session for _, session, _ in r.session_resumes[:2]] == [
             "sess-1", "sess-p1"]
@@ -23510,108 +22852,6 @@ def test_status_says_a_run_bailed():
         assert "(bailed)" not in out.getvalue()
 
 
-# -- session-limit parsing ----------------------------------------------------
-
-def test_session_limit_reset_parsing():
-    parse = run_loop.parse_session_limit_reset
-    tz = ZoneInfo("Europe/Amsterdam")
-    now = datetime(2026, 7, 20, 21, 0, tzinfo=tz)
-    reset = parse("resets 10:10pm (Europe/Amsterdam)", now=now)
-    assert reset == datetime(2026, 7, 20, 22, 10, tzinfo=tz)
-    # a reset already past today is tomorrow's
-    reset = parse("resets 8pm (Europe/Amsterdam)", now=now)
-    assert reset == datetime(2026, 7, 21, 20, 0, tzinfo=tz)
-    # a reset over a day away has its date, and never a year
-    assert parse("resets Dec 3, 11am (Europe/Amsterdam)", now=now) \
-        == datetime(2026, 12, 3, 11, 0, tzinfo=tz)
-    assert parse("resets Jul 20, 8pm (Europe/Amsterdam)", now=now) \
-        == datetime(2026, 7, 20, 20, 0, tzinfo=tz), "just past, not next year"
-    assert parse("resets Jan 2, 9:30am (Europe/Amsterdam)", now=now) \
-        == datetime(2027, 1, 2, 9, 30, tzinfo=tz)
-    for unread in ("resets Feb 30, 9am", "resets Foo 3, 9am",
-                   "resets Thu 10am"):
-        assert parse(f"{unread} (Europe/Amsterdam)", now=now) is None
-    assert parse("resets sometime later") is None
-    assert parse("resets 9:75pm (Europe/Amsterdam)", now=now) is None
-    assert parse("resets 9pm (Mars/Olympus)", now=now) is None
-
-
-def test_session_limit_notice_detection():
-    class R:
-        result_text = SESSION_LIMIT_TEXT
-    assert run_loop.session_limit_notice(R()) == SESSION_LIMIT_TEXT
-
-    class R2:
-        result_text = "all done, verdict written"
-    assert run_loop.session_limit_notice(R2()) is None
-    # as kc hands a failed turn over: no reply, the text an error
-    failed = run_loop.SessionResult()
-    failed.error_text = SESSION_LIMIT_TEXT
-    assert run_loop.session_limit_notice(failed) == SESSION_LIMIT_TEXT
-
-
-def test_usage_limit_notice_detection():
-    """Every rejection on record in the transcripts of 2026 but the session
-    limit's, where a turn failed on it; no prose that quotes one."""
-    def notice(error="", reply=""):
-        result = run_loop.SessionResult()
-        result.error_text, result.result_text = error, reply
-        return run_loop.usage_limit_notice(result)
-
-    for text in (WEEKLY_LIMIT_TEXT,
-                 "You've hit your weekly limit · resets Dec 3, 11am "
-                 "(Europe/Amsterdam)",
-                 "You've hit your limit · resets 4pm (UTC)",
-                 "You\u2019ve hit your Opus limit · resets 9am (UTC)",
-                 "You're out of extra usage · resets 1pm (Europe/Amsterdam)",
-                 "You're out of usage credits · resets 1pm (UTC)"):
-        assert notice(text) == text
-        assert notice(f"I started on the plan.\n\n{text}\n") == text, (
-            "a turn that answered before it failed")
-        assert notice(reply=text) is None, "a turn that did not fail"
-    for text in ("", SESSION_LIMIT_TEXT, "API Error: 529 Overloaded",
-                 "Usage credits are required for this model.",
-                 f"The log says: {WEEKLY_LIMIT_TEXT}",
-                 f"{WEEKLY_LIMIT_TEXT}\n\nAPI Error: 500"):
-        assert notice(text) is None, text
-
-
-def test_a_failed_turns_text_is_what_kc_prints_after_its_log():
-    """kc writes no response file for a turn that failed, and prints its text
-    as an error after the condensed log. PilotApp slice 074's P4: every
-    rejection reached the driver as an empty reply."""
-    class FakeSubprocess:
-        @staticmethod
-        def run(args, **_):
-            return types.SimpleNamespace(returncode=0, stdout="headless-1\n",
-                                         stderr="")
-
-    log = ["[0s] [init] Session started (claude-opus-5-5)",
-           "[3m21s] [tool_use: Bash] Read the plan",
-           "[3m21s] [rate_limit] rejected",
-           f"[3m21s] [text] {WEEKLY_LIMIT_TEXT}",
-           f"[3m21s] [result] Failed (201.7s): {WEEKLY_LIMIT_TEXT}"]
-    said = ["I read the plan.", "", WEEKLY_LIMIT_TEXT]
-    for returncode, lines, text in ((1, log + said, "\n".join(said)),
-                                    (1, log, ""), (0, log + said, "")):
-        heard = []
-
-        def send(name, prompt, cwd, timeout, progress, tick=None,
-                 rc_=returncode, lines=lines):
-            for line in lines:
-                progress(line)
-            return rc_, ""
-
-        with patched(run_loop, subprocess=FakeSubprocess, _kc_send=send,
-                     _kc_session_id=lambda name, cwd: "sess-1"):
-            code, result = run_loop.run_kc_session("p", "/tmp", 60,
-                                                   progress=heard.append)
-        assert (code, result.error_text) == (returncode, text)
-        assert heard == lines, "every line still streams"
-        assert run_loop.usage_limit_notice(result) \
-            == (WEEKLY_LIMIT_TEXT if text else None)
-
-
 def test_protocol_failure_detail_reports_rc_and_verdict_separately():
     detail = run_loop._protocol_failure_detail
     ok = detail("code-writer", 143, {"outcome": "done"}, "v.json",
@@ -23623,26 +22863,6 @@ def test_protocol_failure_detail_reports_rc_and_verdict_separately():
     missing = detail("code-writer", 1, None, "v.json", valid=False,
                      nudged=False)
     assert "missing/unparseable" in missing
-
-
-def test_orchestrator_session_recorded_from_env():
-    old = os.environ.get("CLAUDE_CODE_SESSION_ID")
-    os.environ["CLAUDE_CODE_SESSION_ID"] = "orch-123"
-    try:
-        record = run_loop._orchestrator_record()
-        assert record["session"] == "orch-123"
-        assert record["transcript"].endswith("orch-123.jsonl")
-    finally:
-        if old is None:
-            del os.environ["CLAUDE_CODE_SESSION_ID"]
-        else:
-            os.environ["CLAUDE_CODE_SESSION_ID"] = old
-
-
-def test_transcript_path_munges_cwd():
-    path = run_loop._transcript_path("/work/My Repo", "sess-1")
-    assert path.endswith("-work-My-Repo/sess-1.jsonl")
-    assert run_loop._transcript_path("/work/x", None) is None
 
 
 # -- preconditions ------------------------------------------------------------
@@ -23680,7 +22900,7 @@ def test_assert_agents_reports_missing_definitions():
         for role in ("code-writer", "code-reviewer"):
             (agents / f"{role}.md").write_text("---\nname: x\n---\n")
         loop = RunLoop.__new__(RunLoop)
-        with patched(run_loop, AGENTS_DIR=agents):
+        with patched(kc_session, AGENTS_DIR=agents):
             try:
                 loop._assert_agents()
             except SystemExit as e:
@@ -23696,33 +22916,6 @@ def test_every_required_agent_ships_with_the_plugin():
     loop._assert_agents()
 
 
-def _create_args(**kwargs) -> list[str]:
-    """Run run_kc_session far enough to capture the create-headless argv, then
-    let the refused create short-circuit the rest."""
-    seen = []
-
-    class Refused:
-        returncode, stdout, stderr = 1, "", "refused"
-
-    class FakeSubprocess:
-        @staticmethod
-        def run(args, **_):
-            seen.append(args)
-            return Refused()
-
-    with patched(run_loop, subprocess=FakeSubprocess):
-        run_loop.run_kc_session("prompt", "/tmp", 60, **kwargs)
-    return seen[0]
-
-
-def test_dispatch_namespaces_the_agent_name():
-    """Agents ship in the plugin and resolve as `dev:<role>`. kc does not
-    validate the name, so a bare one would silently spawn a plain SDK session
-    that answers anyway — the failure mode this assertion exists to catch."""
-    args = _create_args(agent="code-writer")
-    assert args[args.index("--agent") + 1] == "dev:code-writer"
-
-
 def test_a_nudge_is_sent_with_no_agent_named():
     """A nudge resumes a session by its id and names no agent, the verdict's
     and the commit's in both loops alike, so its create carries no `--agent`:
@@ -23736,158 +22929,15 @@ def test_a_nudge_is_sent_with_no_agent_named():
 
         def session(**kw):
             sent.append(kw)
-            result = run_loop.SessionResult()
+            result = kc_session.SessionResult()
             result.result_text = "committed"
             return 0, result
 
-        with patched(run_loop, run_kc_session=session):
+        with patched(kc_session, run_kc_session=session):
             r._nudge("commit it", repo, "sess-1", "[t]", "code-writer")
         [nudge] = sent
         assert nudge["resume_session"] == "sess-1"
         assert nudge.get("agent") is None
-
-
-def test_every_create_carries_no_orchestration():
-    """The operator's session-start hook gives every top-level session its
-    delegation prose unless NO_ORCHESTRATION=1 is set; a dispatched session
-    does its work itself. The pair rides on every create — a role's, one with
-    no role, a resume's — whatever env the caller passes."""
-    for kwargs in ({"agent": "code-writer"}, {},
-                   {"agent": "code-reviewer", "resume_session": "sess-1"},
-                   {"extra_env": run_loop.SPAWN_ENV}):
-        args = _create_args(**kwargs)
-        pairs = [args[i + 1] for i, a in enumerate(args) if a == "-e"]
-        assert "NO_ORCHESTRATION=1" in pairs, (kwargs, args)
-
-
-def test_spawn_flags_reach_create_headless_verbatim():
-    """kc's pass-through options carry claude's own flag names, so the
-    dispatch appends them as given — after the env vars, nothing in between,
-    and a flag that takes a value keeps its value in the next argv slot
-    (`--mcp-config <path>`, not one joined word)."""
-    with tempfile.TemporaryDirectory() as tmp:
-        with promoted_home(Path(tmp) / "home", FAKE_CLAUDE_JSON) as home:
-            args = _create_args(extra_env={"A": "1"},
-                                flags=run_loop.spawn_flags("code-writer"))
-            i = args.index("-e")
-            assert args[i:] == ["-e", "NO_ORCHESTRATION=1", "-e", "A=1",
-                                "--disable-slash-commands",
-                                "--strict-mcp-config",
-                                "--disable-fleet-admin", "--mcp-config",
-                                str(home.config_path)]
-            assert "--mcp-config" not in _create_args(
-                flags=run_loop.spawn_flags("test-agent"))
-    args = _create_args(extra_env={"A": "1"},
-                        flags=run_loop.spawn_flags("code-writer"))
-    assert args[args.index("-e"):] == ["-e", "NO_ORCHESTRATION=1",
-                                       "-e", "A=1", "--disable-slash-commands",
-                                       "--strict-mcp-config",
-                                       "--disable-fleet-admin"]
-    assert "--strict-mcp-config" not in _create_args(
-        flags=run_loop.spawn_flags("test-agent"))
-    assert "--disable-slash-commands" not in _create_args()
-
-
-def test_the_session_id_is_learned_during_the_turn():
-    """#957: the id used to be read only after the send returned, so a send
-    that hung once the turn was over left the round with no session to
-    reattach. The engine reports it from the turn's first stream event, so
-    the driver polls for it while the send runs — and hears it once."""
-    ids = [None, "sess-mid"]
-    reported = []
-    ticks = []
-
-    class Created:
-        returncode, stdout, stderr = 0, "headless-1\n", ""
-
-    class FakeSubprocess:
-        @staticmethod
-        def run(args, **_):
-            return Created()
-
-    def fake_send(name, prompt, cwd, timeout, progress, tick=None):
-        for _ in range(3):
-            tick()
-            ticks.append(list(reported))
-        return 0, "the turn's text"
-
-    with patched(run_loop, subprocess=FakeSubprocess, _kc_send=fake_send,
-                 _kc_session_id=lambda name, cwd: ids.pop(0) if ids
-                 else "sess-mid", SESSION_ID_POLL=0):
-        returncode, result = run_loop.run_kc_session(
-            "prompt", "/tmp", 60, on_session=reported.append)
-    assert returncode == 0
-    assert reported == ["sess-mid"], "reported once, and only once"
-    assert ticks == [[], ["sess-mid"], ["sess-mid"]], (
-        "the id reached on_session before the send returned")
-    assert result.session_id == "sess-mid"
-
-
-def _sent_prompt(prompt="the role's prompt", timeout=60, **kwargs) -> str:
-    """Run run_kc_session against a created session and return the prompt
-    it handed `kc session send`, with the timeout the send ran under."""
-    sent = []
-
-    class Created:
-        returncode, stdout, stderr = 0, "headless-1\n", ""
-
-    class FakeSubprocess:
-        @staticmethod
-        def run(args, **_):
-            return Created()
-
-    def fake_send(name, prompt, cwd, timeout_, progress, tick=None):
-        sent.append((prompt, timeout_))
-        return 0, ""
-
-    with patched(run_loop, subprocess=FakeSubprocess, _kc_send=fake_send,
-                 _kc_session_id=lambda name, cwd: None):
-        run_loop.run_kc_session(prompt, "/tmp", timeout, **kwargs)
-    assert len(sent) == 1
-    assert sent[0][1] == timeout, "the line says the timeout the send runs"
-    return sent[0][0]
-
-
-FRESH_MINUTE = ("This session is stopped 1 minute after it starts. There is "
-                "no hurry inside that limit: use the time the work needs.")
-
-
-def test_a_fresh_session_opens_with_the_headless_wait_line():
-    """AIWF-102: a role is a headless session of its own, so a command it
-    backgrounds re-invokes it — the first prompt says so, ahead of the
-    role's own, with an agent role and with none alike."""
-    expected = (f"{run_loop.HEADLESS_WAIT_LINE}\n\nthe role's prompt\n\n"
-                f"{FRESH_MINUTE}\n")
-    assert _sent_prompt(agent="code-writer") == expected
-    assert _sent_prompt() == expected
-
-
-def test_every_prompt_closes_with_the_timeout_its_send_runs_under():
-    """A role cannot plan around a stop it is never shown.
-    The line closes the prompt, after the role's own text, and is read from
-    the `timeout` the caller passes — so every dispatch of both loops, the
-    fixes pass and the test-fixer included, states the one it runs under, and
-    no second copy of a number can drift from it. A fresh session is told
-    there is no hurry inside it; a resumed one is timed per turn and told that
-    alone."""
-    for role, seconds, words in (
-            ("code-writer", 7200, "2 hours"),
-            ("code-reviewer", 7200, "2 hours"),
-            ("test-fixer", 3600, "1 hour"),
-            ("test-agent", 14400, "4 hours")):
-        assert run_loop.TIMEOUTS[role] == seconds
-        sent = _sent_prompt("Write your verdict to /x.json.\n",
-                            timeout=seconds, agent=role)
-        assert sent.endswith(
-            "Write your verdict to /x.json.\n\n"
-            f"This session is stopped {words} after it starts. There is no "
-            "hurry inside that limit: use the time the work needs.\n"), role
-        assert sent.count("is stopped") == 1
-    nudged = _sent_prompt("Commit now.\n", timeout=run_loop.NUDGE_TIMEOUT,
-                          resume_session="sess-1", agent="code-writer")
-    assert nudged == ("Commit now.\n\n"
-                      "This turn is stopped 15 minutes after it starts.\n")
-    assert "hurry" not in nudged
 
 
 def test_every_role_is_dispatched_under_its_own_timeout():
@@ -23902,7 +22952,7 @@ def test_every_role_is_dispatched_under_its_own_timeout():
                   V["review_signoff"], *TAIL]
         r = SpawningLoop(slice_dir, script, gates=[False, True],
                          repo_root=repo)
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
         assert not r.script
         roles = [role for role, _, _ in r.session_resumes]
@@ -23912,36 +22962,6 @@ def test_every_role_is_dispatched_under_its_own_timeout():
             assert (resume, timeout) == (None, run_loop.TIMEOUTS[role]), role
         assert [s["timeout"] for s in r.wrap_up_sessions] == \
             [run_loop.TIMEOUTS["wrap-up"]]
-
-
-def test_duration_words_says_a_timeout_as_a_reader_would():
-    cases = {7200: "2 hours", 3600: "1 hour", 1800: "30 minutes",
-             900: "15 minutes", 14400: "4 hours", 5400: "1 hour 30 minutes",
-             60: "1 minute", 90: "1 minute 30 seconds", 45: "45 seconds",
-             3661: "1 hour 1 minute 1 second", 0: "0 seconds"}
-    for seconds, words in cases.items():
-        assert run_loop.duration_words(seconds) == words, seconds
-    assert run_loop.timeout_line(5400, resumed=False) == (
-        "This session is stopped 1 hour 30 minutes after it starts. There is "
-        "no hurry inside that limit: use the time the work needs.")
-    assert run_loop.timeout_line(5400, resumed=True) == (
-        "This turn is stopped 1 hour 30 minutes after it starts.")
-
-
-def test_the_headless_wait_line_names_the_runner_by_its_absolute_path():
-    runner = run_loop.LONG_RUN
-    assert runner.is_absolute() and runner.is_file()
-    assert runner == Path(run_loop.__file__).resolve().parent / "long_run.py"
-    assert (f"`python3 {runner} start --timeout <seconds> -- <command>`"
-            in run_loop.HEADLESS_WAIT_LINE)
-    assert "{" not in run_loop.HEADLESS_WAIT_LINE
-
-
-def test_a_resumed_session_is_sent_its_prompt_as_given():
-    """A resumed session's history already holds the line: a nudge or a
-    reattach opens as written, and closes with its turn's timeout alone."""
-    assert _sent_prompt(resume_session="sess-1", agent="code-writer") == (
-        "the role's prompt\n\nThis turn is stopped 1 minute after it starts.\n")
 
 
 # -- dry run ------------------------------------------------------------------
@@ -24046,7 +23066,7 @@ def dry_run_of(tmp, *sections, mine=(PROJECT,), **siblings):
     root = dry_run_repo(tmp)
     (root / ".git").mkdir()
     lists = {name: c for name, c in siblings.items() if c is not None}
-    with patched(run_loop, load_project_dirs=kc_lists(repo=mine, **lists)):
+    with patched(kc_environment, load_project_dirs=kc_lists(repo=mine, **lists)):
         return dry_run_from(RunLoop(slice_dir, resume=False), root)
 
 
@@ -24816,10 +23836,10 @@ def test_the_run_removes_a_scratch_clone_with_nothing_of_its_own():
         (clones["Dirty"] / "f").write_text("changed")
         _git_in(clones["Dirty"], "push", "origin", "HEAD:refs/heads/dirty")
         _git_in(clones["Dirty"], "fetch", "origin")
-        assert run_loop.scratch_clone_findings(clones["Clean"]) == []
-        assert run_loop.scratch_clone_findings(clones["Ahead"]) == [
+        assert loop_git.scratch_clone_findings(clones["Clean"]) == []
+        assert loop_git.scratch_clone_findings(clones["Ahead"]) == [
             "1 commit(s) on its branches are on no remote"]
-        assert run_loop.scratch_clone_findings(clones["Dirty"]) == [
+        assert loop_git.scratch_clone_findings(clones["Dirty"]) == [
             "its tree has changes"]
 
         slice_dir, repo = make_slice(tmp)
@@ -24842,226 +23862,11 @@ def test_the_run_removes_a_scratch_clone_with_nothing_of_its_own():
         assert notes["Dirty"] == "Left in place at the run's end: its tree has changes."
 
 
-# -- the installed-plugin and verification-key guards -----------------------
-
-OURS = run_loop.plugin_version()
-
-
-def write_installed(tmp, version, key="dev@aiworkflow", entries=None):
-    """An installed_plugins.json in `tmp` naming `version` (None: no entry
-    for this plugin) under `key`, beside another plugin's entry; returns
-    (file, the entry's installPath)."""
-    install = Path(tmp) / "cache" / "aiworkflow" / "dev" / str(version)
-    plugins = {"kubecoder@kubecoder-config": [
-        {"scope": "user", "installPath": "/elsewhere", "version": "0.8.4"}]}
-    if entries is not None:
-        plugins[key] = entries
-    elif version is not None:
-        plugins[key] = [{"scope": "user", "installPath": str(install),
-                         "version": version}]
-    path = Path(tmp) / "installed_plugins.json"
-    path.write_text(json.dumps({"version": 2, "plugins": plugins}))
-    return path, install
-
-
-def installs(path, version):
-    """A script step's effect: the marketplace updated the plugin mid-run."""
-    def effect(loop):
-        write_installed(path.parent, version)
-    return effect
-
-
-def test_installed_plugin_picks_the_entry_by_cache_layout_or_sole_key():
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "installed_plugins.json"
-        cached = Path("/h/.claude/plugins/cache/aiworkflow/dev/0.9.1/tools")
-        repo = Path("/work/AIWorkflow/plugins/dev/tools")
-
-        def with_keys(**keys):
-            path.write_text(json.dumps({"plugins": {
-                k.replace("_", "@"): [{"scope": "user", "version": v,
-                                       "installPath": f"/i/{v}"}]
-                for k, v in keys.items()}}))
-
-        with patched(run_loop, INSTALLED_PLUGINS=path):
-            with_keys(dev_aiworkflow="1.0", dev_fork="2.0")
-            assert run_loop.installed_plugin(cached) == ("1.0", "/i/1.0"), \
-                "the cache layout names the marketplace"
-            assert run_loop.installed_plugin(repo) is None, \
-                "two dev@ keys and no layout to choose by"
-            with_keys(dev_aiworkflow="1.0", kubecoder_cfg="0.8")
-            assert run_loop.installed_plugin(repo) == ("1.0", "/i/1.0"), \
-                "outside the cache the sole dev@ key is taken"
-            with_keys(dev_fork="2.0")
-            assert run_loop.installed_plugin(cached) is None, \
-                "the layout's key is absent"
-            with_keys(kubecoder_cfg="0.8")
-            assert run_loop.installed_plugin(repo) is None
-
-
-def test_installed_plugin_prefers_the_user_install_and_reads_no_junk():
-    with tempfile.TemporaryDirectory() as tmp:
-        repo = Path("/work/AIWorkflow/plugins/dev/tools")
-        project = {"scope": "project", "version": "3.0", "installPath": "/p"}
-        user = {"scope": "user", "version": "1.0", "installPath": "/u"}
-        cases = [
-            ([project, user], ("1.0", "/u")),
-            ([project], ("3.0", "/p")),
-            ([project, dict(project, installPath="/q")], None),
-            ([{"scope": "user", "installPath": "/u"}], None),
-            ([{"scope": "user", "version": "1.0"}], ("1.0", "")),
-            ({"scope": "user", "version": "1.0"}, None),
-        ]
-        for entries, want in cases:
-            path, _ = write_installed(tmp, None, entries=entries)
-            with patched(run_loop, INSTALLED_PLUGINS=path):
-                assert run_loop.installed_plugin(repo) == want, entries
-        path = Path(tmp) / "installed_plugins.json"
-        for junk in ("{not json", "[]", '{"plugins": []}'):
-            path.write_text(junk)
-            with patched(run_loop, INSTALLED_PLUGINS=path):
-                assert run_loop.installed_plugin(repo) is None, junk
-        with patched(run_loop, INSTALLED_PLUGINS=Path(tmp) / "absent.json"):
-            assert run_loop.installed_plugin(repo) is None
-
-
-def test_a_plugin_version_mismatch_bails_at_startup_and_resumes_on_relaunch():
-    """The loop runs the plugin it was launched from; its agents load the
-    installed one. A difference is an error before anything is dispatched,
-    naming the installed loop to relaunch — which resumes as usual."""
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        path, install = write_installed(tmp, "0.0.1")
-        r = ScriptedLoop(slice_dir, [], repo_root=repo)
-        with patched(run_loop, INSTALLED_PLUGINS=path):
-            assert run_to_exit(r) == 3
-        assert not r.spawned
-        bail = json.loads((slice_dir / "bailout.json").read_text())
-        assert bail["reason"] == "plugin_version"
-        assert not bail["question"]
-        assert f"runs plugin {OURS}" in bail["details"]
-        assert "installed plugin is 0.0.1" in bail["details"]
-        assert str(install / "tools" / "run_loop.py") in bail["details"]
-        assert "--resume" in bail["details"]
-        assert load_state(slice_dir)["bailouts"][0]["reason"] == \
-            "plugin_version"
-
-        write_installed(tmp, OURS)
-        r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
-                                     *TAIL], resume=True, repo_root=repo)
-        with patched(run_loop, INSTALLED_PLUGINS=path):
-            assert run_to_exit(r) == 0
-        assert not r.script
-
-
-def test_runs_from_checkout_is_anywhere_outside_claude_codes_plugin_home():
-    home = Path("/h/.claude/plugins")
-    with patched(run_loop, PLUGINS_HOME=home):
-        assert not run_loop.runs_from_checkout(
-            home / "cache" / "aiworkflow" / "dev" / "0.9.1" / "tools")
-        assert not run_loop.runs_from_checkout(
-            home / "marketplaces" / "aiworkflow" / "plugins" / "dev" / "tools")
-        assert run_loop.runs_from_checkout(Path("/work/AIWorkflow/plugins/dev/tools"))
-
-
-def test_a_plugin_dir_run_passes_the_version_guard_and_says_so_once():
-    """A loop run from a checkout — a branch a session was given with
-    `--plugin-dir` — dispatches agents that load the installed plugin, since
-    a kc session takes no plugin directory. That is the run's premise, not a
-    stale copy: no bail, and one line in the log naming both versions."""
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        path, _ = write_installed(tmp, "0.0.1")
-        r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
-                                     *TAIL], repo_root=repo)
-        with patched(run_loop, INSTALLED_PLUGINS=path,
-                     PLUGINS_HOME=Path(tmp) / "plugins-home"):
-            assert run_to_exit(r) == 0
-        assert not r.script
-        said = [line for line in (slice_dir / "log.txt").read_text().splitlines()
-                if "[plugin]" in line]
-        assert len(said) == 1, said
-        assert f"runs plugin {OURS} from a checkout" in said[0]
-        assert "load the installed 0.0.1" in said[0]
-
-
-def test_a_matching_or_unknown_installed_plugin_proceeds():
-    """Fail open: a missing file or a file without this plugin's entry is no
-    evidence of a mismatch."""
-    for version in (OURS, None, "absent"):
-        with tempfile.TemporaryDirectory() as tmp:
-            slice_dir, repo = make_slice(tmp)
-            path, _ = write_installed(tmp, version)
-            if version == "absent":
-                path.unlink()
-            r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
-                                         *TAIL], repo_root=repo)
-            with patched(run_loop, INSTALLED_PLUGINS=path):
-                assert run_to_exit(r) == 0, version
-            assert not r.script
-
-
-def test_an_install_mid_run_bails_before_the_next_dispatch():
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        path, _ = write_installed(tmp, OURS)
-        script = [(*V["exec_done"], installs(path, "9.9.9")),
-                  V["review_signoff"], *TAIL]
-        r = SpawningLoop(slice_dir, script, repo_root=repo)
-        with patched(run_loop, run_kc_session=r.run_kc_session,
-                     INSTALLED_PLUGINS=path):
-            assert run_to_exit(r) == 3
-        assert [s[0] for s in r.sessions] == ["code-writer"], \
-            "the reviewer is never dispatched"
-        bail = json.loads((slice_dir / "bailout.json").read_text())
-        assert bail["reason"] == "plugin_version"
-        assert "installed plugin is 9.9.9" in bail["details"]
-
-
-def test_an_install_mid_run_bails_before_a_nudge():
-    """A nudge resumes a session under the installed plugin just the same."""
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        path, _ = write_installed(tmp, OURS)
-        script = [("code-writer", "forgot the verdict",
-                   installs(path, "9.9.9"))]
-        r = SpawningLoop(slice_dir, script, repo_root=repo)
-        with patched(run_loop, run_kc_session=r.run_kc_session,
-                     INSTALLED_PLUGINS=path):
-            assert run_to_exit(r) == 3
-        assert len(r.sessions) == 1, "the verdict nudge is never sent"
-        bail = json.loads((slice_dir / "bailout.json").read_text())
-        assert bail["reason"] == "plugin_version"
-
-
 # -- the skills a plan names (AIWF-56) ----------------------------------------
 #
 # Every role is spawned without the Skill tool, and the plans of Ansible 046
 # and 056 and DHCPApp 001 named `kubecoder:jenkins-pipelines` for the work:
 # their writers spent turns finding it on disk, among seven cached versions.
-
-def skills_installed(tmp, *skills):
-    """installed_plugins.json in `tmp`: kubecoder's install holding `skills`,
-    and this plugin's at this tree's version (the guard passes) holding one
-    of its own; returns (file, kubecoder's install)."""
-    kc = Path(tmp) / "cache" / "kubecoder-config" / "kubecoder" / "0.10.12"
-    ours = Path(tmp) / "cache" / "aiworkflow" / "dev" / str(OURS)
-    for root, names in ((kc, skills), (ours, ("run-slice",))):
-        for name in names:
-            (root / "skills" / name).mkdir(parents=True)
-            (root / "skills" / name / "SKILL.md").write_text(f"# {name}\n")
-    path = Path(tmp) / "installed_plugins.json"
-    path.write_text(json.dumps({"version": 2, "plugins": {
-        "kubecoder@kubecoder-config": [
-            {"scope": "user", "installPath": str(kc), "version": "0.10.12"}],
-        "dev@aiworkflow": [
-            {"scope": "user", "installPath": str(ours), "version": OURS}]}}))
-    return path, kc
-
-
-def skill_md(install, name):
-    return install / "skills" / name / "SKILL.md"
-
 
 SKILL_HEADER = ("\nSkills this phase names. This session has no Skill tool: "
                 "each skill is the\nfile named here — read it before the work "
@@ -25072,66 +23877,6 @@ def by_phase(loop):
     """(role, phase id, prompt) per dispatch, in order."""
     return [(s[0], s[1], p) for s, (_, p) in zip(loop.spawned, loop.prompts,
                                                   strict=True)]
-
-
-def test_resolve_skills_takes_the_backticked_names_of_installed_plugins():
-    with tempfile.TemporaryDirectory() as tmp:
-        path, kc = skills_installed(tmp, "jenkins-pipelines")
-        text = ("Load the `kubecoder:jenkins-pipelines` skill before the "
-                "file, and `kubecoder:no-such`. `origin:main` is a ref, "
-                "`dev:run-slice` this plugin's own skill, and "
-                "`kubecoder:jenkins-pipelines` is named once.")
-        with patched(run_loop, INSTALLED_PLUGINS=path):
-            assert run_loop.resolve_skills(text) == [
-                ("kubecoder:jenkins-pipelines",
-                 skill_md(kc, "jenkins-pipelines")),
-                ("kubecoder:no-such", None)]
-            for bare in ("Load kubecoder:jenkins-pipelines first.",
-                         "`kubecoder:jenkins-pipelines/SKILL.md`",
-                         "`kubecoder:Jenkins`"):
-                assert run_loop.resolve_skills(bare) == [], bare
-        path.write_text("{not json")
-        with patched(run_loop, INSTALLED_PLUGINS=path):
-            assert run_loop.resolve_skills(text) == []
-        with patched(run_loop, INSTALLED_PLUGINS=Path(tmp) / "absent.json"):
-            assert run_loop.resolve_skills(text) == []
-
-
-def test_resolve_skills_reads_the_install_an_interactive_session_loads():
-    """The user-scope install of the plugin, whichever key holds it; with
-    none of them the user's, the first key in file order with a lone one."""
-    with tempfile.TemporaryDirectory() as tmp:
-        roots = {}
-        for version in ("old", "new", "proj"):
-            roots[version] = Path(tmp) / version
-            (roots[version] / "skills" / "s").mkdir(parents=True)
-            (roots[version] / "skills" / "s" / "SKILL.md").write_text("s\n")
-
-        def entry(scope, version):
-            return {"scope": scope, "installPath": str(roots[version]),
-                    "version": version}
-
-        cases = [
-            ({"kc@a": [entry("project", "proj")],
-              "kc@b": [entry("user", "new")]}, "new"),
-            ({"kc@a": [entry("project", "proj"), entry("user", "new")]},
-             "new"),
-            ({"kc@a": [entry("project", "old")],
-              "kc@b": [entry("project", "new")]}, "old"),
-            ({"kc@a": [entry("project", "old"), entry("project", "proj")],
-              "kc@b": [entry("project", "new")]}, "new"),
-        ]
-        path = Path(tmp) / "installed_plugins.json"
-        for plugins, want in cases:
-            path.write_text(json.dumps({"plugins": plugins}))
-            with patched(run_loop, INSTALLED_PLUGINS=path):
-                assert run_loop.resolve_skills("`kc:s`") == [
-                    ("kc:s", skill_md(roots[want], "s"))], plugins
-        path.write_text(json.dumps({"plugins": {
-            "kc@a": [entry("project", "old"), entry("project", "new")]}}))
-        with patched(run_loop, INSTALLED_PLUGINS=path):
-            assert run_loop.resolve_skills("`kc:s`") == [("kc:s", None)], \
-                "installed, but no install to read it from"
 
 
 def test_a_skill_the_phase_names_reaches_its_writer_rounds_and_the_review():
@@ -25154,7 +23899,7 @@ def test_a_skill_the_phase_names_reaches_its_writer_rounds_and_the_review():
                   V["review_signoff"], *TAIL]             # review 2
         r = ScriptedLoop(slice_dir, script, gates=[False, True],
                          repo_root=repo)
-        with patched(run_loop, INSTALLED_PLUGINS=path):
+        with patched(plugin_install, INSTALLED_PLUGINS=path):
             assert run_to_exit(r) == 0 and not r.script
         line = (SKILL_HEADER + "- `kubecoder:jenkins-pipelines`: "
                 f"{skill_md(kc, 'jenkins-pipelines')}\n")
@@ -25202,7 +23947,7 @@ def test_a_skill_the_plans_own_text_names_reaches_every_phase():
             + "\n## Not in scope\n\n- The `kubecoder:kubecoder-api` client.\n")
         r = ScriptedLoop(slice_dir, [V["exec_done"], V["exec_done"], V["review_signoff"],
                                      *TAIL], repo_root=repo)
-        with patched(run_loop, INSTALLED_PLUGINS=path):
+        with patched(plugin_install, INSTALLED_PLUGINS=path):
             assert run_to_exit(r) == 0 and not r.script
         jenkins = ("- `kubecoder:jenkins-pipelines`: "
                    f"{skill_md(kc, 'jenkins-pipelines')}\n")
@@ -25238,7 +23983,7 @@ def test_a_plan_naming_no_skill_dispatches_as_it_always_did():
         script = [V["exec_done"], V["review_issues"], V["exec_done"],
                   V["review_signoff"], *TAIL]
         r = ScriptedLoop(slice_dir, script, repo_root=repo)
-        with patched(run_loop, INSTALLED_PLUGINS=path):
+        with patched(plugin_install, INSTALLED_PLUGINS=path):
             assert run_to_exit(r) == 0 and not r.script
         assert len(r.prompts) == len(script)
         for role, prompt in r.prompts:
@@ -25615,7 +24360,7 @@ def test_doc_gate_runs_ruled_verbs_per_component():
 
         loop._doc_gate_exec = fake_exec
         ds = {"gate_runs": 0}
-        with patched(run_loop, load_project_dirs=lambda cwd: {
+        with patched(kc_environment, load_project_dirs=lambda cwd: {
                 "app": Path(cwd), "web": Path(cwd)}):
             green, log_path = loop._run_doc_gate(ds)
             assert green
@@ -25757,11 +24502,11 @@ def test_dry_run_reads_a_ruling_on_one_component_of_a_repo_as_the_run_does():
             loop = RunLoop(slice_dir, resume=False)
             loop.repo_root = repo
             out, err = io.StringIO(), io.StringIO()
-            with patched(run_loop, load_project_dirs=kc_lists(
+            with patched(kc_environment, load_project_dirs=kc_lists(
                     repo=["app"], Sibling=["app", "lib"])), \
                     contextlib.redirect_stdout(out), \
                     contextlib.redirect_stderr(err):
-                loop.project_dirs = run_loop.load_project_dirs(repo)
+                loop.project_dirs = kc_environment.load_project_dirs(repo)
                 _, errors = loop._rulings(plan.read_text())
                 try:
                     run_loop.cmd_dry_run(loop)
@@ -26129,92 +24874,6 @@ CEXEC_MISSING = ('cexec: tool "aac-tools" is not available in this '
                  "environment; the tools it has are: python; if you just "
                  "added it to .kubecoder/config.yaml, run `kc env restart` "
                  "to apply it\n")
-DEPLOY_MANIFEST = """\
-projects:
-  - name: root
-    test: cexec aac-tools gen-architecture && cexec python pytest
-"""
-HOST_CONFIG = """\
-repos:
-  - url: https://example.invalid/Specs
-tools:
-  # the suites
-  - use: python
-{extra}
-preamble:
-  instructions: |
-    use: not-a-tool
-"""
-
-
-def deploy_repo(tmp, manifest=DEPLOY_MANIFEST, name="Deploy"):
-    """A sibling repo whose manifest calls `aac-tools`, a tool the suite's
-    pod (RUNNING) does not run."""
-    sib = make_sibling(tmp, name=name)
-    (sib / ".kubecoder" / "project.yaml").write_text(manifest)
-    return sib
-
-
-def host_config(repo, *declared):
-    (repo / ".kubecoder").mkdir(parents=True, exist_ok=True)
-    (repo / ".kubecoder" / "config.yaml").write_text(HOST_CONFIG.format(
-        extra="".join(f"  - use: {t}\n" for t in declared)))
-
-
-def test_the_tool_scan_reads_calls_and_skips_guards_and_comments():
-    text = """\
-# test: cexec commented-out pytest
-projects:
-  - name: root
-    test: cexec python uv run pytest
-    build: ! cexec probe true || echo "no probe, skipped"
-    lint: if cexec optional true; then cexec needed lint; fi
-    deploy: if false; then :; elif cexec elsewhere true; then :; fi
-    setup: true && cexec frontend npm ci; ! cexec probe2 true
-    help: cexec --help
-    gate: '! cexec go true 2>/dev/null || cexec go go test ./...'
-    other: "! cexec probe3 true || cexec other run"
-    next: ! cexec probe4 true; cexec probe4 run
-    then: ! cexec probe5 true && cexec probe5 run
-"""
-    assert run_loop.manifest_tools(text) == {
-        "python", "needed", "frontend", "other", "probe4", "probe5"}
-
-
-def test_the_config_scan_reads_the_tools_list_alone():
-    config = HOST_CONFIG.format(extra="  # comment\n  - use: \"aac-tools\"\n")
-    assert run_loop.declared_tools(config) == {"python", "aac-tools"}
-    assert run_loop.declared_tools("tools:\n- use: x\nother:\n- use: y\n") \
-        == {"x"}
-
-
-def test_missing_tools_name_each_tool_its_manifests_and_the_fix():
-    with tempfile.TemporaryDirectory() as tmp:
-        a = deploy_repo(tmp, name="Deploy")
-        b = deploy_repo(tmp, name="KubeCoder", manifest=(
-            "lint: cexec frontend npm run lint\n"
-            "test: cexec aac-tools check\n"))
-        host = Path(tmp) / "host"
-        host_config(host, "frontend")
-        missing = run_loop.missing_tools([a, b, Path(tmp) / "nomanifest"],
-                                         host, {"python"})
-        assert [(m.tool, m.callers, m.declared) for m in missing] == [
-            ("aac-tools", ["Deploy/.kubecoder/project.yaml",
-                           "KubeCoder/.kubecoder/project.yaml"], False),
-            ("frontend", ["KubeCoder/.kubecoder/project.yaml"], True)]
-        details = run_loop.missing_tools_details(missing, host)
-        config = host / ".kubecoder" / "config.yaml"
-        assert details.startswith("the run needs tool containers this "
-                                  "environment does not run:\n")
-        assert (f"- aac-tools — called by Deploy/.kubecoder/project.yaml, "
-                f"KubeCoder/.kubecoder/project.yaml; add `- use: aac-tools` "
-                f"under `tools:` in {config}, then `kc env restart`") \
-            in details
-        assert (f"- frontend — called by KubeCoder/.kubecoder/project.yaml; "
-                f"declared in {config} but not running in this pod (it "
-                "predates that commit) — `kc env restart` applies it") \
-            in details
-        assert "relaunch with --resume" in details
 
 
 def test_a_describe_that_fails_passes_the_check_with_a_warning():
@@ -26225,14 +24884,14 @@ def test_a_describe_that_fails_passes_the_check_with_a_warning():
             raise ValueError("`kc env describe --output=json` failed (rc=1)")
 
         logged = []
-        with patched(run_loop, running_tools=broken):
+        with patched(kc_environment, running_tools=broken):
             assert run_loop.tools_check([sib], [], Path(tmp),
                                         logged.append) is None
         assert logged and logged[0].startswith("warning: tool check skipped")
         # and the seam itself turns a kc that answers nonsense into the error
         bad = subprocess.CompletedProcess([], 0, stdout='{"name": "x"}',
                                           stderr="")
-        with patched(run_loop.subprocess, run=lambda *a, **kw: bad):
+        with patched(kc_environment.subprocess, run=lambda *a, **kw: bad):
             try:
                 REAL_RUNNING_TOOLS()
             except ValueError as e:
@@ -26243,7 +24902,7 @@ def test_a_describe_that_fails_passes_the_check_with_a_warning():
             [], 0, stdout=json.dumps({"sections": [
                 {"name": "python", "instructions": "", "ports": []}]}),
             stderr="")
-        with patched(run_loop.subprocess, run=lambda *a, **kw: good):
+        with patched(kc_environment.subprocess, run=lambda *a, **kw: good):
             assert REAL_RUNNING_TOOLS() == {"python"}
 
 
@@ -26297,8 +24956,8 @@ def test_a_resume_runs_the_tool_check_too():
         # once the pod runs it, the resume proceeds
         r3 = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
                                       *TAIL], repo_root=repo, resume=True)
-        with patched(run_loop, running_tools=lambda: {"python",
-                                                      "aac-tools"}):
+        with patched(kc_environment, running_tools=lambda: {"python",
+                                                            "aac-tools"}):
             assert run_to_exit(r3) == 0
         assert not r3.script
 
@@ -26473,86 +25132,6 @@ def test_a_doc_gate_command_that_meets_a_missing_tool_is_unrunnable():
 # config declares for a phase whose gates never touch it, so another Target
 # repo's are a warning.
 
-INVENTORY_CONFIG = """\
-# services:
-#   - commented-out
-tools:
-  - use: python
-services:
-  # the suites' database
-  - postgres
-  - use: s3storage
-    expose: [9000]
-preamble:
-  instructions: |
-    - not-a-service
-"""
-
-
-def inventory_repo(tmp, config=INVENTORY_CONFIG, name="Inventory"):
-    """A sibling repo whose environment config declares `postgres` and
-    `s3storage`, services the suite's pod (RUNNING_SERVICES) does not run."""
-    sib = make_sibling(tmp, name=name)
-    (sib / ".kubecoder" / "config.yaml").write_text(config)
-    return sib
-
-
-def host_services(repo, *declared):
-    (repo / ".kubecoder").mkdir(parents=True, exist_ok=True)
-    (repo / ".kubecoder" / "config.yaml").write_text(
-        "tools:\n  - use: python\nservices:\n"
-        + "".join(f"  - {s}\n" for s in declared))
-
-
-def test_the_config_scan_reads_the_services_list_both_forms():
-    assert run_loop.config_services(INVENTORY_CONFIG) == {"postgres",
-                                                          "s3storage"}
-    text = """\
-services:
-  - 'redis'  # quoted, a comment after
-  - use: "minio"
-    expose: [9000]
-  - expose: [8080]
-    use: keycloak
-other:
-  - stray
-"""
-    assert run_loop.config_services(text) == {"redis", "minio", "keycloak"}
-    # the tools list is no services list, and the other way round
-    assert run_loop.config_services(HOST_CONFIG.format(extra="")) == set()
-    assert run_loop.declared_tools(INVENTORY_CONFIG) == {"python"}
-
-
-def test_missing_services_name_each_service_its_configs_and_the_fix():
-    with tempfile.TemporaryDirectory() as tmp:
-        a = inventory_repo(tmp)
-        b = inventory_repo(tmp, name="Shop",
-                           config="services:\n  - postgres\n  - redis\n")
-        host = Path(tmp) / "host"
-        host_services(host, "redis")
-        # the host is a root too: its own unrun service is a restart owed
-        missing = run_loop.missing_services(
-            [a, b, host, Path(tmp) / "noconfig"], host, {"s3storage"})
-        assert [(m.service, m.callers, m.declared) for m in missing] == [
-            ("postgres", ["Inventory/.kubecoder/config.yaml",
-                          "Shop/.kubecoder/config.yaml"], False),
-            ("redis", ["Shop/.kubecoder/config.yaml",
-                       "host/.kubecoder/config.yaml"], True)]
-        details = run_loop.missing_services_details(missing, host)
-        config = host / ".kubecoder" / "config.yaml"
-        assert details.startswith("the run needs services this environment "
-                                  "does not run:\n")
-        assert (f"- postgres — declared by Inventory/.kubecoder/config.yaml, "
-                f"Shop/.kubecoder/config.yaml; add `- postgres` under "
-                f"`services:` in {config}, then `kc env restart`") in details
-        assert (f"- redis — declared by Shop/.kubecoder/config.yaml, "
-                f"host/.kubecoder/config.yaml; declared in {config} but not "
-                "running in this pod (it predates that commit) — `kc env "
-                "restart` applies it") in details
-        assert "relaunch with --resume" in details
-        assert "waive the repo's gates" in details
-
-
 def test_a_describe_that_fails_passes_the_service_check_with_a_warning():
     with tempfile.TemporaryDirectory() as tmp:
         host = Path(tmp) / "host"
@@ -26562,7 +25141,7 @@ def test_a_describe_that_fails_passes_the_service_check_with_a_warning():
             raise ValueError("`kc env describe --output=json` failed (rc=1)")
 
         logged = []
-        with patched(run_loop, running_services=broken):
+        with patched(kc_environment, running_services=broken):
             assert run_loop.services_check([host], [], host,
                                            logged.append) is None
             assert logged and logged[0].startswith(
@@ -26580,7 +25159,7 @@ def test_a_describe_that_fails_passes_the_service_check_with_a_warning():
         # the seam: describe's top-level `services`, by name, state unread
         bad = subprocess.CompletedProcess(
             [], 0, stdout=json.dumps({"sections": []}), stderr="")
-        with patched(run_loop.subprocess, run=lambda *a, **kw: bad):
+        with patched(kc_environment.subprocess, run=lambda *a, **kw: bad):
             try:
                 REAL_RUNNING_SERVICES()
             except ValueError as e:
@@ -26592,13 +25171,13 @@ def test_a_describe_that_fails_passes_the_service_check_with_a_warning():
             "services": [{"name": "postgres", "state": "running"},
                          {"name": "s3storage", "state": "pending"}]}),
             stderr="")
-        with patched(run_loop.subprocess, run=lambda *a, **kw: good):
+        with patched(kc_environment.subprocess, run=lambda *a, **kw: good):
             assert REAL_RUNNING_SERVICES() == {"postgres", "s3storage"}
             assert REAL_RUNNING_TOOLS() == {"python"}
         none = subprocess.CompletedProcess(
             [], 0, stdout=json.dumps({"sections": [], "services": []}),
             stderr="")
-        with patched(run_loop.subprocess, run=lambda *a, **kw: none):
+        with patched(kc_environment.subprocess, run=lambda *a, **kw: none):
             assert REAL_RUNNING_SERVICES() == set()
 
 
@@ -26638,7 +25217,7 @@ def test_a_sibling_target_declaring_unrun_services_is_not_read_at_start():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo, r = services_run(tmp, script=SERVICES_SCRIPT)
         asked = []
-        with patched(run_loop, running_services=counting_services(asked)):
+        with patched(kc_environment, running_services=counting_services(asked)):
             assert run_to_exit(r) == 0
         assert not r.script
         assert asked == []
@@ -26675,7 +25254,7 @@ def test_a_resume_runs_the_service_check_too():
         # once the pod runs it, the resume proceeds
         r3 = ScriptedLoop(slice_dir, list(SERVICES_SCRIPT), repo_root=repo,
                           resume=True)
-        with patched(run_loop, running_services=lambda: {"postgres"}):
+        with patched(kc_environment, running_services=lambda: {"postgres"}):
             assert run_to_exit(r3) == 0
         assert not r3.script
 
@@ -26695,7 +25274,7 @@ def test_a_sibling_the_run_already_touched_is_not_read_at_start():
         r.state = {"bases": {str(sib): "main"}}
         logged, asked = [], []
         r.log = logged.append
-        with patched(run_loop, running_services=counting_services(asked)):
+        with patched(kc_environment, running_services=counting_services(asked)):
             assert r._missing_services() is None
         assert logged == [] and asked == []
 
@@ -26745,7 +25324,7 @@ def test_a_dry_run_passes_a_siblings_unrun_services_without_a_word():
             "# plan\n\n"
             + phase_section("1", "Inventory change", "../Inventory"))
         asked = []
-        with patched(run_loop, running_services=counting_services(asked)):
+        with patched(kc_environment, running_services=counting_services(asked)):
             code, out, err = dry_run_from(RunLoop(slice_dir, resume=False),
                                           root)
         assert code == 0, err
@@ -26850,7 +25429,7 @@ def test_a_red_gate_in_a_repo_whose_services_all_run_gets_its_fix_round():
         r = KcExitLoop(slice_dir, [V["exec_done"], FIXER_ISSUES,
                                    V["exec_done"], V["review_signoff"], *TAIL],
                        repo_root=repo, gate_rcs=[1, 1, 0])
-        with patched(run_loop, running_services=lambda: {"postgres"}):
+        with patched(kc_environment, running_services=lambda: {"postgres"}):
             assert run_to_exit(r) == 0
         assert not r.script
         assert load_state(slice_dir)["phases"]["1"]["gate_fix_rounds"] == 1
@@ -26869,7 +25448,7 @@ def test_a_red_gate_in_a_repo_whose_services_all_run_gets_its_fix_round():
         def broken():
             raise ValueError("`kc env describe --output=json` failed (rc=1)")
 
-        with patched(run_loop, running_services=broken):
+        with patched(kc_environment, running_services=broken):
             assert run_to_exit(r) == 0
         assert not r.script
         assert load_state(slice_dir)["phases"]["1"]["gate_fix_rounds"] == 1
@@ -26886,169 +25465,6 @@ def test_a_red_gate_in_a_repo_whose_services_all_run_gets_its_fix_round():
 # dropped connection as a code regression; P4's gate died 4 times of 5. kc's
 # describe now gives each service's last termination, and a red gate while one
 # was OOM-killed bails `service_oom_killed` instead of funding a fix round.
-
-def kc_time(at):
-    """A time as kc gives `finishedAt`: RFC3339 UTC, to the second."""
-    return at.astimezone(run_loop.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def oom_entry(at, name="postgres", limit="1Gi", reason="OOMKilled"):
-    """One entry of `kc env describe`'s `services`, its last termination at
-    `at` (kc's time), or none when `at` is None."""
-    return {"name": name, "state": "ready", "memoryLimit": limit,
-            "lastTermination": None if at is None else {
-                "reason": reason, "exitCode": 137, "finishedAt": at},
-            "ports": []}
-
-
-@contextlib.contextmanager
-def describing(services, asked=None):
-    """The real `oom_killed_services`, over a describe whose `services` are
-    `services` — a list, or a callable giving one at each ask, or an
-    exception to raise; every ask's key appended to `asked`."""
-    def env_list(key):
-        if asked is not None:
-            asked.append(key)
-        answer = services() if callable(services) else services
-        if isinstance(answer, Exception):
-            raise answer
-        return answer
-
-    with patched(run_loop, oom_killed_services=REAL_OOM_KILLED_SERVICES,
-                 _env_list=env_list):
-        yield
-
-
-KC_DOWN = ValueError("`kc env describe --output=json` failed (rc=1): no pod")
-
-
-def test_oom_killed_services_reads_only_the_kills_since_the_gate_began():
-    since = datetime(2026, 11, 4, 10, 12, 33, 700000, tzinfo=run_loop.UTC)
-    services = [
-        oom_entry("2026-11-04T10:12:40Z"),
-        # kc's second: a kill in the second the gate began counts
-        oom_entry("2026-11-04T10:12:33Z", name="s3storage", limit=None),
-        oom_entry("2026-11-04T11:12:41+01:00", name="offset"),
-        oom_entry("2026-11-04T10:12:42", name="naive"),
-        # an older kill, the restart after it long done: never this gate's
-        oom_entry("2026-11-04T10:12:32Z", name="earlier"),
-        oom_entry("2026-11-04T10:12:20", name="naive-earlier"),
-        oom_entry(None, name="never-killed"),
-        oom_entry("2026-11-04T10:13:00Z", name="crashed", reason="Error"),
-        oom_entry("yesterday", name="garbled"),
-        oom_entry(1730715153, name="a-number"),
-        {"name": "bare"},
-        {"name": "no-time", "lastTermination": {"reason": "OOMKilled"}},
-        {"lastTermination": {"reason": "OOMKilled",
-                             "finishedAt": "2026-11-04T10:13:00Z"}},
-        {"name": "", "lastTermination": {"reason": "OOMKilled",
-                                         "finishedAt": "2026-11-04T10:13:00Z"}},
-        {**oom_entry("2026-11-04T10:13:00Z", name="odd-limit"),
-         "memoryLimit": 512},
-        "not a service",
-    ]
-    asked = []
-    with describing(services, asked):
-        kills = run_loop.oom_killed_services(since)
-    assert asked == ["services"]
-    assert kills == [
-        {"name": "postgres", "memoryLimit": "1Gi",
-         "finishedAt": "2026-11-04T10:12:40Z"},
-        {"name": "s3storage", "memoryLimit": None,
-         "finishedAt": "2026-11-04T10:12:33Z"},
-        {"name": "offset", "memoryLimit": "1Gi",
-         "finishedAt": "2026-11-04T11:12:41+01:00"},
-        {"name": "naive", "memoryLimit": "1Gi",
-         "finishedAt": "2026-11-04T10:12:42"},
-        {"name": "odd-limit", "memoryLimit": None,
-         "finishedAt": "2026-11-04T10:13:00Z"}]
-    # kc not answering is the caller's to read as no kill
-    broken = subprocess.CompletedProcess([], 1, stdout="", stderr="no pod")
-    with patched(run_loop, oom_killed_services=REAL_OOM_KILLED_SERVICES), \
-            patched(run_loop.subprocess, run=lambda *a, **kw: broken):
-        try:
-            run_loop.oom_killed_services(since)
-        except ValueError as e:
-            assert "`kc env describe --output=json` failed (rc=1)" in str(e)
-        else:
-            raise AssertionError("kc failing must be a ValueError")
-
-
-OOM_KILL = {"name": "postgres", "memoryLimit": "1Gi",
-            "finishedAt": "2026-11-04T10:12:33Z"}
-
-
-def test_the_oom_bail_names_the_kill_the_command_and_the_fix():
-    host = Path("/work/App")
-    log = Path("/work/AppSpecs/slices/036_x/phases/P2/gate_r1.log")
-    bail = run_loop.oom_killed_bailout(
-        "2", [OOM_KILL], "`kc project test --project backend`", log, host)
-    assert (bail.reason, bail.phase, bail.question) \
-        == ("service_oom_killed", "2", True)
-    assert bail.details == (
-        "the gate went red while a service this environment runs was killed "
-        "for memory, during `kc project test --project backend` (output in "
-        "/work/AppSpecs/slices/036_x/phases/P2/gate_r1.log):\n"
-        "- postgres — OOMKilled at its 1Gi memory limit, at "
-        "2026-11-04T10:12:33Z\n"
-        "A service killed mid-run drops every connection the suite holds, "
-        "which reads in the log like a regression, but no change to the code "
-        "can fix it, so the run spends no fix round on it. Give postgres more "
-        "memory: `resources: {limits: {memory: <more than 1Gi>}}` on its `- "
-        "use: postgres` entry under `services:` in "
-        "/work/App/.kubecoder/config.yaml (a bare `- postgres` entry becomes "
-        "`- use: postgres` with that block; `limits.memory` is required), "
-        "then `kc env restart`. The restart ends every session in the "
-        "environment, so this is the operator's; relaunch with --resume once "
-        "postgres runs with the memory, and the gate runs again.")
-    ask, = bail.asks
-    assert (ask["kind"], ask["headline"]) \
-        == ("action", "Give postgres more memory")
-    assert ask["body"] == bail.details
-    assert ask["check"] == ("each service or tool container named runs "
-                            "under a memory limit above the one it was "
-                            "killed at (`kc env describe`)")
-    # two services, one with no limit kc names
-    two = run_loop.oom_killed_bailout(
-        "2", [OOM_KILL, {"name": "s3storage", "memoryLimit": None,
-                         "finishedAt": "2026-11-04T10:12:40Z"}],
-        "`kc project test`", log, host)
-    assert two.details.startswith(
-        "the gate went red while services this environment runs were killed "
-        "for memory")
-    assert ("- s3storage — OOMKilled at a memory limit kc does not name, at "
-            "2026-11-04T10:12:40Z\n") in two.details
-    assert ("Give postgres and s3storage more memory: `resources: {limits: "
-            "{memory: <more>}}` on each one's `- use: <name>` entry") \
-        in two.details
-    assert "once postgres and s3storage run with the memory" in two.details
-    assert two.asks[0]["headline"] == "Give postgres and s3storage more memory"
-
-
-def test_the_oom_question_document_renders():
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir = Path(tmp) / "slices" / "036_x"
-        slice_dir.mkdir(parents=True)
-        bail = run_loop.oom_killed_bailout(
-            "2", [OOM_KILL], "`kc project test --project backend`",
-            slice_dir / "phases" / "P2" / "gate_r1.log", Path(tmp))
-        doc = run_loop.render_question_document(slice_dir, bail, None).read_text()
-        assert (slice_dir / "asks" / "1-service-oom-killed.md").exists()
-        assert "Slice 036: a container killed for memory" in doc
-        assert ("The run of slice 036 stopped in P2 on a container killed "
-                "for memory while a gate ran. The run resumes in the "
-                "environment once the container has the memory, and the gate "
-                "it killed runs again.") in doc
-        assert "## Give postgres more memory\n" in doc
-        assert ("```action id=A1\ncheck: each service or tool container "
-                "named runs under a memory limit above the one it was killed "
-                "at") in doc
-        # raised with no ask of its own, the reason puts one
-        bare = run_loop.Bailout("service_oom_killed", phase="2",
-                                question=True, details="postgres OOMKilled")
-        doc = run_loop.render_question_document(slice_dir, bare, None).read_text()
-        assert "## Give the services killed for memory more memory\n" in doc
-
 
 class OomKillLoop(KcExitLoop):
     """KcExitLoop whose pod's services are `services`, the describe's answer
@@ -27213,7 +25629,7 @@ def test_the_drivers_gate_command_asks_for_an_oom_kill_only_on_a_kc_red():
             asked.append(since)
             return [OOM_KILL]
 
-        with patched(run_loop, oom_killed_services=kills), \
+        with patched(kc_environment, oom_killed_services=kills), \
                 open(log_path, "w") as log_file:
             for rc_, kc in ((1, False), (0, True), (3, True)):
                 outcome, _ = r._gate_cmd_outcome(
@@ -27244,123 +25660,6 @@ def test_the_drivers_gate_command_asks_for_an_oom_kill_only_on_a_kc_red():
 # keeps no termination for a tool container — cexec's lost-connection line at
 # the end of the command's output is its one sign. Every gate now reads both,
 # and a killed sweep row names the kill and is not re-run.
-
-LOST_LINE = ("cexec: the connection to the modern-app tool container was lost "
-             "while the command was running (EOF); the loss was abrupt and "
-             "the command's exit is not known\n")
-TOOL_KILL = {"name": "modern-app", "kind": "tool", "memoryLimit": None,
-             "finishedAt": None}
-
-
-def test_lost_tool_reads_cexecs_lost_connection_line_only():
-    with tempfile.TemporaryDirectory() as tmp:
-        log = Path(tmp) / "gate.log"
-        log.write_text("> vitest run\n 3 failed\n" + LOST_LINE)
-        assert run_loop.lost_tool(log) == "modern-app"
-        # read from where this command began: an earlier command's line is
-        # not this one's
-        start = log.stat().st_size
-        with open(log, "a") as f:
-            f.write("$ kc project build\nbuild failed\n")
-        assert run_loop.lost_tool(log, start) is None
-        # what else a test's output may say is no lost tool container
-        for text in ('cexec: tool "modern-app" is not available\n',
-                     "psycopg.OperationalError: server closed the connection "
-                     "unexpectedly\n",
-                     "Error: the connection to the database was lost while "
-                     "the command was running\n",
-                     "cexec: the connection to the modern-app sidecar was "
-                     "lost\n"):
-            log.write_text(text)
-            assert run_loop.lost_tool(log) is None, text
-        assert run_loop.lost_tool(Path(tmp) / "absent.log") is None
-
-
-def test_killed_containers_reads_the_services_and_the_lost_tool():
-    with tempfile.TemporaryDirectory() as tmp:
-        log = Path(tmp) / "gate.log"
-        log.write_text("npm test\n" + LOST_LINE)
-        since = datetime.now(run_loop.UTC) - timedelta(seconds=5)
-        services = [oom_entry(kc_time(datetime.now(run_loop.UTC)),
-                              limit="512Mi"),
-                    oom_entry(kc_time(since - timedelta(hours=1)),
-                              name="earlier")]
-        with describing(services):
-            kills = run_loop.killed_containers(since, log)
-        assert kills == [
-            {"name": "postgres", "kind": "service", "memoryLimit": "512Mi",
-             "finishedAt": services[0]["lastTermination"]["finishedAt"]},
-            TOOL_KILL]
-        # kc not answering loses the services alone, and says why
-        warned = []
-        with describing(KC_DOWN):
-            assert run_loop.killed_containers(since, log,
-                                              warn=warned.append) \
-                == [TOOL_KILL]
-            assert run_loop.killed_containers(since, log) == [TOOL_KILL]
-        assert warned == [str(KC_DOWN)]
-        # neither: no kill
-        log.write_text("1 failed\n")
-        with describing([]):
-            assert run_loop.killed_containers(since, log) == []
-
-
-def test_the_oom_bail_for_a_lost_tool_and_for_a_service_beside_it():
-    host = Path("/work/App")
-    log = Path("/work/AppSpecs/slices/066_x/sweeps/r1/App_frontend_test.log")
-    bail = run_loop.oom_killed_bailout(
-        None, [TOOL_KILL], "`kc project test`", log, host)
-    assert (bail.reason, bail.phase, bail.question) \
-        == ("service_oom_killed", None, True)
-    assert bail.details == (
-        "the gate went red while a tool container this environment runs was "
-        f"lost mid-run, during `kc project test` (output in {log}):\n"
-        "- modern-app — the `modern-app` tool container was lost mid-run "
-        "(cexec's connection to it dropped); kc reports no termination for a "
-        "tool container, so neither its limit nor the time is named here, but "
-        "`kc env describe` names a tool container that restarted and why\n"
-        "A tool container lost mid-run ends every command running in it, "
-        "which reads in the log like a regression, but no change to the code "
-        "can fix it, so the run spends no fix round on it. Give modern-app "
-        "more memory: `resources: {limits: {memory: <more>}}` on its `- use: "
-        "modern-app` entry under `tools:` in /work/App/.kubecoder/config.yaml "
-        "(a bare `- modern-app` entry becomes `- use: modern-app` with that "
-        "block; `limits.memory` is required), then `kc env restart`. The "
-        "restart ends every session in the environment, so this is the "
-        "operator's; relaunch with --resume once modern-app runs with the "
-        "memory, and the gate runs again.")
-    assert "a service" not in bail.details
-    ask, = bail.asks
-    assert ask["headline"] == "Give modern-app more memory"
-    assert ask["check"].startswith("each service or tool container named")
-    # a service beside it: containers, each under its own list
-    mix = run_loop.oom_killed_bailout(
-        "3", [{**OOM_KILL, "kind": "service"}, TOOL_KILL], "`kc project test`",
-        log, host)
-    assert mix.phase == "3"
-    assert mix.details.startswith(
-        "the gate went red while containers this environment runs were killed "
-        "for memory or lost mid-run, during `kc project test`")
-    assert "- postgres — OOMKilled at its 1Gi memory limit, at " in mix.details
-    assert "- modern-app — the `modern-app` tool container was lost" \
-        in mix.details
-    assert ("A service killed mid-run drops every connection the suite holds "
-            "and a tool container lost mid-run ends every command running in "
-            "it, which reads") in mix.details
-    assert ("Give postgres and modern-app more memory: `resources: {limits: "
-            "{memory: <more>}}` on each one's `- use: <name>` entry under "
-            "`services:` for a service and `tools:` for a tool container in "
-            "/work/App/.kubecoder/config.yaml") in mix.details
-    assert "once postgres and modern-app run with the memory" in mix.details
-    assert mix.asks[0]["headline"] == "Give postgres and modern-app more memory"
-    # two tool containers
-    two = run_loop.oom_killed_details(
-        [TOOL_KILL, {**TOOL_KILL, "name": "node"}], "`kc project test`", log,
-        host)
-    assert two.startswith("the gate went red while tool containers this "
-                          "environment runs were lost mid-run")
-    assert "entry under `tools:` in" in two
-
 
 class LostToolLoop(KcExitLoop):
     """KcExitLoop whose red phase-gate commands end on cexec's line for the
@@ -27975,7 +26274,7 @@ def test_every_exit_goes_on_record_in_state_json_last():
             raise AssertionError("the crash did not propagate")
         assert exit_record(slice_dir)["code"] == 1
         # the lock is let go whatever the exit
-        assert not run_loop.lock_held(slice_dir / "run.lock")
+        assert not loop_locks.lock_held(slice_dir / "run.lock")
 
 
 def test_a_fresh_run_refused_at_preflight_writes_no_state():
@@ -28077,152 +26376,6 @@ def test_a_resume_logs_a_driver_killed_from_outside():
         assert (slice_dir / "run.lock").read_text() == ""
 
 
-def test_the_slice_lock_keeps_the_note_it_found():
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "run.lock"
-        path.write_text("host: h\npid: 7\nstarted: then\n" + "x" * 200)
-        lock = run_loop.SliceLock(path)
-        assert lock.acquire() is None
-        assert lock.previous_note.startswith("host: h\npid: 7")
-        # the new note starts at byte 0 — no hole where the old one was
-        assert path.read_text().startswith("environment: ")
-        assert f"pid: {os.getpid()}" in path.read_text()
-        assert "\0" not in path.read_text()
-        assert "x" * 20 not in path.read_text()   # the old note's tail is cut
-        lock.release()
-        assert path.read_text() == ""
-
-
-@contextlib.contextmanager
-def environment_id(value):
-    """The pod's KUBECODER_ENVIRONMENT_ID for the block; None unsets it."""
-    saved = os.environ.pop("KUBECODER_ENVIRONMENT_ID", None)
-    if value is not None:
-        os.environ["KUBECODER_ENVIRONMENT_ID"] = value
-    try:
-        yield
-    finally:
-        os.environ.pop("KUBECODER_ENVIRONMENT_ID", None)
-        if saved is not None:
-            os.environ["KUBECODER_ENVIRONMENT_ID"] = saved
-
-
-def test_the_slice_lock_note_names_the_environment_the_driver_runs_in():
-    """A project's environments share the spec repo's mount, and the flock
-    with it, but not their process tables: the note names the environment
-    to look in, and the driver record the loops keep says the same."""
-    host = run_loop.socket.gethostname()
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "run.lock"
-        lock = run_loop.SliceLock(path)
-        with environment_id("env-a"), \
-                patched(run_loop, _heartbeat_stamp=lambda: "beat-0"):
-            assert lock.acquire() is None
-        try:
-            note = path.read_text()
-            assert [line.partition(":")[0] for line in note.splitlines()] \
-                == ["environment", "host", "pid", "started", "heartbeat"]
-            fields = run_loop.note_fields(note)
-            assert fields["environment"] == "env-a"
-            assert fields["host"] == host
-            assert fields["pid"] == str(os.getpid())
-            assert fields["heartbeat"] == "beat-0"
-            assert datetime.fromisoformat(fields["started"])
-            assert lock.driver == {"environment": "env-a", "host": host,
-                                   "pid": os.getpid(),
-                                   "started": fields["started"]}
-        finally:
-            lock.release()
-        # Outside KubeCoder the note says so, and the record holds no id.
-        for unset in (None, ""):
-            with environment_id(unset):
-                assert lock.acquire() is None
-            try:
-                note = run_loop.note_fields(path.read_text())
-                assert note["environment"] == "(unset)"
-                assert lock.driver["environment"] is None
-            finally:
-                lock.release()
-
-
-def test_the_heartbeat_rewrites_the_note_while_the_lock_is_held():
-    count, first_read = itertools.count(), threading.Event()
-
-    def stamp():
-        n = next(count)
-        if n:   # no beat before the note the lock was taken with is read
-            first_read.wait(30)
-        return f"beat-{n:04d}"
-
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "run.lock"
-        lock = run_loop.SliceLock(path, heartbeat_s=0.01)
-        with patched(run_loop, _heartbeat_stamp=stamp):
-            assert lock.acquire() is None
-            try:
-                first = run_loop.note_fields(path.read_text())
-                first_read.set()
-                assert first["heartbeat"] == "beat-0000"
-                deadline = time.monotonic() + 5
-                while True:
-                    now = run_loop.note_fields(path.read_text())
-                    if now.get("heartbeat", "") > "beat-0002":
-                        break
-                    assert time.monotonic() < deadline, "the note never beat"
-                    time.sleep(0.01)
-                assert run_loop.lock_held(path)
-                assert lock._beat.is_alive()
-                # the beat is the only field that moves
-                del first["heartbeat"], now["heartbeat"]
-                assert now == first
-            finally:
-                lock.release()
-
-
-# A holder that dies without letting go: the kernel drops its flock with the
-# process, and the note — beat and all — stays behind on the free lock.
-DYING_HOLDER = """\
-import os, sys
-sys.path.insert(0, sys.argv[1])
-import run_loop
-lock = run_loop.SliceLock(run_loop.Path(sys.argv[2]), heartbeat_s=0.01)
-assert lock.acquire() is None
-os._exit(0)
-"""
-
-
-def test_release_stops_the_heartbeat_before_it_cuts_the_note():
-    """A clean release leaves an empty note for good — no beat lands after
-    it — so the next holder finds no previous note; a holder that died
-    holding the lock still leaves its note for the next one to find."""
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "run.lock"
-        lock = run_loop.SliceLock(path, heartbeat_s=0.01)
-        assert lock.acquire() is None
-        beat = lock._beat
-        time.sleep(0.05)
-        lock.release()
-        assert not beat.is_alive()
-        time.sleep(0.05)   # where a beat that outlived the release would land
-        assert path.read_text() == ""
-        assert not run_loop.lock_held(path)
-        again = run_loop.SliceLock(path)
-        assert again.acquire() is None
-        assert again.previous_note == ""
-        again.release()
-
-        subprocess.run([sys.executable, "-c", DYING_HOLDER,
-                        str(Path(run_loop.__file__).parent), str(path)],
-                       check=True, timeout=30)
-        assert not run_loop.lock_held(path)
-        assert again.acquire() is None
-        try:
-            left = run_loop.note_fields(again.previous_note)
-            assert left["pid"] != str(os.getpid()) and "heartbeat" in left
-        finally:
-            again.release()
-
-
 def test_the_run_records_its_driver_and_a_resume_replaces_it():
     """state.json says where the run is: the driver run.lock's note names,
     on disk before the start is reported — and a resume's, once a resume
@@ -28240,7 +26393,7 @@ def test_the_run_records_its_driver_and_a_resume_replaces_it():
         driver = load_state(slice_dir)["driver"]
         assert seen == [driver]
         assert driver == {"environment": "env-a",
-                          "host": run_loop.socket.gethostname(),
+                          "host": loop_locks.socket.gethostname(),
                           "pid": os.getpid(), "started": driver["started"]}
 
         r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
@@ -28281,9 +26434,9 @@ def test_status_names_the_driver_and_whether_it_runs():
                 f"  {named} — run.lock is held by env ?  host pod-b  pid 7, "
                 "heartbeat (none)")
         # the live lock of this process, as a driver takes it
-        lock = run_loop.SliceLock(slice_dir / "run.lock")
+        lock = loop_locks.SliceLock(slice_dir / "run.lock")
         with environment_id("env-c"), \
-                patched(run_loop, _heartbeat_stamp=lambda: "beat-1"):
+                patched(loop_locks, _heartbeat_stamp=lambda: "beat-1"):
             assert lock.acquire() is None
         try:
             state["driver"] = lock.driver
@@ -28306,7 +26459,7 @@ def test_status_names_a_recorded_driver_still_running_on_a_free_lock():
         slice_dir = run_record(tmp, state={"slice": "075_waited",
                                            "run_phase": "phases",
                                            "driver": record}, note="")
-        assert not run_loop.lock_held(slice_dir / "run.lock")
+        assert not loop_locks.lock_held(slice_dir / "run.lock")
         line = status_lines(slice_dir)[1]
         assert line.startswith(
             f"  driver: env env-a  host {record['host']}  pid {child.pid}  "
@@ -28469,7 +26622,7 @@ def test_wait_answers_running_while_the_recorded_driver_runs_on_a_free_lock():
         with live_process() as child:
             state = dict(RUNNING_STATE, driver=driver_record(child.pid))
             slice_dir = run_record(tmp, state=state, note="")
-            assert not run_loop.lock_held(slice_dir / "run.lock")
+            assert not loop_locks.lock_held(slice_dir / "run.lock")
             code, out, _ = wait(slice_dir)
             assert code == run_loop.WAIT_RUNNING
             assert out.splitlines()[:2] == [
@@ -28766,8 +26919,8 @@ def test_wait_publishes_at_its_first_probe_each_change_and_its_return():
         # probe 1 finds the list as it was, probe 2 a new one, and the
         # driver is gone at probe 3
         moving = driver_moving(slice_dir, first, second)
-        with pilot() as fake, patched(run_loop, lock_held=moving,
-                                      WAIT_POLL=0):
+        with pilot() as fake, patched(loop_locks, lock_held=moving), \
+                patched(run_loop, WAIT_POLL=0):
             code, out, err = wait(slice_dir, for_seconds=30)
         assert (code, out, err) == (0, "ended: exit 0\n", "")
         assert fake.sent == [as_sent(first), as_sent(second),
@@ -28793,9 +26946,9 @@ def test_wait_logs_each_failure_once_per_invocation_as_whole_lines():
             for _ in range(2):
                 (slice_dir / "state.json").write_text(
                     json.dumps(dict(RUNNING_STATE, progress=lists[0])))
-                with pilot(mode, env) as fake, patched(
-                        run_loop, WAIT_POLL=0,
-                        lock_held=driver_moving(slice_dir, *lists)):
+                with pilot(mode, env) as fake, patched(run_loop, WAIT_POLL=0), \
+                        patched(loop_locks,
+                                lock_held=driver_moving(slice_dir, *lists)):
                     code, out, _ = wait(slice_dir, for_seconds=30)
                 assert (code, out) == (0, "ended: exit 0\n"), mode
                 assert len(fake.sent) == (0 if env == {} else 4), mode
@@ -29381,7 +27534,7 @@ def fake_clock(start=None):
     moves it on (`clock[0] += ...`): a duration is then what the test made
     it."""
     clock = [start or datetime(2026, 11, 20, 9, 0).astimezone()]
-    with patched(run_loop, _now_iso=lambda: clock[0].isoformat()), \
+    with patched(loop_basics, _now_iso=lambda: clock[0].isoformat()), \
             patched(pilot_steps, _now=lambda: clock[0]):
         yield clock
 
@@ -29429,7 +27582,7 @@ def test_each_rounds_session_is_on_its_step_while_the_round_runs():
             ("test-agent", {"outcome": "clean", "summary": "ok"}, noting)]
         r = SpawningLoop(slice_dir, script, repo_root=repo,
                          gates=[False, True])
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
         code = {"P1.code": ["sess-1"]}
         fixed = {"P1.code": ["sess-1", "sess-2"]}
@@ -29485,7 +27638,7 @@ def test_a_usage_halts_sleep_is_no_time_of_the_step_it_falls_in():
             clock[0] += timedelta(seconds=seconds)
 
         r._sleep = sleep
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
         assert sum(r.sleeps) > 3600
         assert set(paused) == {run_loop.USAGE_HALT}
@@ -29692,8 +27845,8 @@ def launch(slice_dir, resume, driver_list, mode="ok"):
         "dry_run": False, "detach": True, "step": None,
         "spec_push": False})()
     with pilot(mode) as fake, \
-            patched(run_loop, detach=detach,
-                    _git_toplevel=lambda: slice_dir.parents[1]), \
+            patched(run_loop, detach=detach), \
+            patched(loop_git, _git_toplevel=lambda: slice_dir.parents[1]), \
             contextlib.redirect_stdout(out):
         run_loop.cmd_run(args)
     return out.getvalue(), fake.sent
@@ -29865,7 +28018,7 @@ def test_stop_interrupts_the_driver_and_waits_for_the_lock():
         assert code == 0, out
         assert f"sent SIGINT to the driver (pid {child.pid})" in out
         assert out.splitlines()[-1] == "stopped: exit 130"
-        assert not run_loop.lock_held(slice_dir / "run.lock")
+        assert not loop_locks.lock_held(slice_dir / "run.lock")
 
 
 def test_stop_gives_up_on_a_driver_that_keeps_the_lock():
@@ -29926,7 +28079,7 @@ def test_detach_refuses_beside_another_thread_of_its_process():
     here that detaches would be refused."""
     with tempfile.TemporaryDirectory() as tmp:
         log = Path(tmp) / "log.txt"
-        lock = run_loop.SliceLock(Path(tmp) / "run.lock")
+        lock = loop_locks.SliceLock(Path(tmp) / "run.lock")
         assert lock.acquire() is None    # its heartbeat is the driver's thread
         try:
             assert run_loop.detach(lambda started: started(), log) == (
@@ -30183,7 +28336,7 @@ def test_a_halt_before_a_session_banks_its_round_for_the_resume():
         script = [("code-writer", {"outcome": "done", "summary": "built"},
                    raises_the_halt(halt))]
         r = SpawningLoop(slice_dir, script, repo_root=repo)
-        with patched(run_loop, run_kc_session=r.run_kc_session), \
+        with patched(kc_session, run_kc_session=r.run_kc_session), \
                 contextlib.redirect_stderr(io.StringIO()):
             assert run_to_exit(r) == 7
         state = load_state(slice_dir)
@@ -30204,7 +28357,7 @@ def test_a_halt_before_a_session_banks_its_round_for_the_resume():
         # the repo as the halted run left it: the writer's commit on P1
         r2.fake_git = r2.git = r.fake_git
         r2.git_ok, r2.git_raw = r.fake_git.ok, r.fake_git.raw
-        with patched(run_loop, run_kc_session=r2.run_kc_session):
+        with patched(kc_session, run_kc_session=r2.run_kc_session):
             assert run_to_exit(r2) == 0
         assert r2.session_resumes[0][:2] == ("code-reviewer", None), (
             "dispatched fresh: there was no session to reattach")
@@ -30224,10 +28377,10 @@ def test_a_halt_ends_the_session_limit_sleep_and_stops_before_the_redispatch():
             halt.touch()   # Pilot's halt begins during the wait
 
         r._sleep = sleep
-        with patched(run_loop, run_kc_session=r.run_kc_session), \
+        with patched(kc_session, run_kc_session=r.run_kc_session), \
                 contextlib.redirect_stderr(io.StringIO()):
             assert run_to_exit(r) == 7
-        assert r.sleeps == [run_loop.HALT_POLL], (
+        assert r.sleeps == [loop_halts.HALT_POLL], (
             "the file is looked for before every step of the sleep")
         state = load_state(slice_dir)
         assert state["in_flight"]["round"] == 1
@@ -30253,7 +28406,7 @@ def limited(slice_dir, script, resume_of=None, **kw):
         r.fake_git = r.git = resume_of.fake_git
         r.git_ok, r.git_raw = r.fake_git.ok, r.fake_git.raw
     err = io.StringIO()
-    with patched(run_loop, run_kc_session=r.run_kc_session), \
+    with patched(kc_session, run_kc_session=r.run_kc_session), \
             contextlib.redirect_stderr(err):
         code = run_to_exit(r)
     return r, code, err.getvalue()
@@ -30266,7 +28419,7 @@ def halted_at_the_limit(slice_dir, where):
     stop = state["halts"][-1]
     assert (stop["at"], stop["limit"]) == (where, WEEKLY_LIMIT_TEXT)
     reset = datetime.fromisoformat(stop["resets_at"])
-    assert reset == run_loop.parse_session_limit_reset(WEEKLY_LIMIT_TEXT)
+    assert reset == loop_halts.parse_session_limit_reset(WEEKLY_LIMIT_TEXT)
     assert state["exit"]["code"] == 7 and not state.get("bailouts")
     assert not (slice_dir / "bailout.json").exists()
     return stop
@@ -30436,48 +28589,6 @@ def test_the_weekly_limit_halts_the_fixes_pass_and_the_same_command_goes_on():
         assert load_state(w.slice_dir)["fixes"]["stage"] == "dispatch"
 
 
-def test_a_limit_with_no_reset_to_read_is_named_by_its_notice():
-    halt = run_loop.UsageLimitHalt("in the [P1] session",
-                                   "You've hit your monthly spend limit")
-    assert run_loop.halted_said(run_loop.halt_facts(halt)) == (
-        "in the [P1] session — the account's usage limit, no reset time "
-        "read: You've hit your monthly spend limit")
-    assert run_loop.halt_cause(halt)[1] == "once it has reset"
-    pilots = run_loop.Halted("before P2")
-    assert run_loop.halt_facts(pilots) == {"at": "before P2"}
-    assert run_loop.halted_said({}) == "at a safe point"
-
-
-def test_a_halt_in_the_devlock_wait_lets_go_with_nothing_held():
-    with tempfile.TemporaryDirectory() as tmp:
-        lease = Path(tmp) / "devlock.lease"
-        holder = Path(tmp) / "dev-holder"
-        holder.write_text("session: someone else\n")
-        fd = os.open(lease, os.O_RDWR | os.O_CREAT, 0o644)
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        try:
-            lock = run_loop.DevLock(lease)
-            polls = []
-
-            def halt():
-                polls.append(1)
-                return len(polls) >= 2
-
-            try:
-                lock.acquire("test phase", lambda m: None,
-                             lambda s: None, halt=halt)
-            except run_loop.Halted as e:
-                assert e.where == "waiting for the devlock (test phase)"
-            else:
-                raise AssertionError("the wait did not end in Halted")
-            assert len(polls) == 2
-            assert not lock.held
-            assert holder.read_text() == "session: someone else\n", (
-                "the other holder's note is not this lock's to remove")
-        finally:
-            os.close(fd)
-
-
 def test_a_halt_before_a_push_leaves_it_for_the_resume():
     with tempfile.TemporaryDirectory() as tmp, halt_file(tmp) as halt:
         slice_dir, repo = make_slice(tmp, config=rc(test=False))
@@ -30547,271 +28658,7 @@ def test_wait_answers_0_with_the_halt_and_where_it_stopped():
 #
 # Both loops push the spec repo after each commit of theirs and after each
 # session they dispatched returns, and a push they could not make is the state
-# file's `spec_unpushed`. The push is git's, so `push_spec` runs over real
-# repos — a bare origin in the test's tmp dir and a clone of it — and the
-# spy below sees every argv it runs.
-
-def spec_with_origin(tmp, spec=None):
-    """A bare origin, and the spec repo (`spec`, made if absent) holding what
-    is there in one commit, its main tracking origin/main: (spec, origin)."""
-    tmp = Path(tmp)
-    origin = tmp / "origin.git"
-    sh(tmp, "init", "-q", "--bare", "-b", "main", str(origin))
-    spec = Path(spec) if spec is not None else tmp / "spec"
-    spec.mkdir(parents=True, exist_ok=True)
-    (spec / "README.md").write_text("spec\n")
-    sh(spec, "init", "-q", "-b", "main")
-    sh(spec, "add", "-A")
-    sh(spec, "commit", "-qm", "init")
-    sh(spec, "remote", "add", "origin", str(origin))
-    sh(spec, "push", "-q", "-u", "origin", "main")
-    return spec, origin
-
-
-def spec_note(spec, name="note.md"):
-    """A commit of the spec repo's own, as a loop's or a session's; its sha."""
-    (Path(spec) / name).write_text(f"{name}\n")
-    sh(spec, "add", "--", name)
-    sh(spec, "commit", "-qm", f"add {name}")
-    return sh(spec, "rev-parse", "HEAD")
-
-
-def origin_main(origin):
-    return sh(origin, "rev-parse", "refs/heads/main")
-
-
-def diverge(tmp, origin):
-    """Another session's commit pushed to origin's main, which the spec repo
-    has not fetched."""
-    other = Path(tmp) / "other"
-    sh(tmp, "clone", "-q", str(origin), str(other))
-    (other / "theirs.md").write_text("theirs\n")
-    sh(other, "add", "-A")
-    sh(other, "commit", "-qm", "theirs")
-    sh(other, "push", "-q", "origin", "main")
-
-
-@contextlib.contextmanager
-def spied_git(push=None):
-    """Every subprocess argv run in the block, with its env and timeout;
-    a `git push` answered by `push(argv, **kw)` when one is given."""
-    calls = []
-    real = subprocess.run
-
-    def spy(argv, *args, **kw):
-        calls.append((list(argv), kw.get("env"), kw.get("timeout")))
-        if push is not None and list(argv[:2]) == ["git", "push"]:
-            return push(argv, **kw)
-        return real(argv, *args, **kw)
-
-    with patched(run_loop.subprocess, run=spy):
-        yield calls
-
-
-def pushes_in(calls):
-    return [argv for argv, _, _ in calls if argv[:2] == ["git", "push"]]
-
-
-def forced(argv):
-    return any(a in ("-f", "--force") or a.startswith(("--force", "+"))
-               or ":+" in a for a in argv[2:])
-
-
-SPEC_KEYS = {"tip", "ahead", "environment", "since", "error"}
-
-
-def test_push_spec_pushes_the_branch_plainly_and_answers_none():
-    if shutil.which("git") is None:
-        return
-    with tempfile.TemporaryDirectory() as tmp, plain_git():
-        spec, origin = spec_with_origin(tmp)
-        tip = spec_note(spec)
-        with spied_git() as calls:
-            assert run_loop.push_spec(spec, refused=None,
-                                      previous=None) is None
-        assert origin_main(origin) == tip
-        assert pushes_in(calls) == [
-            ["git", "push", "origin", "refs/heads/main:refs/heads/main"]]
-        env, timeout = next((e, t) for argv, e, t in calls
-                            if argv[:2] == ["git", "push"])
-        assert env["GIT_TERMINAL_PROMPT"] == "0"
-        assert timeout == run_loop.SPEC_PUSH_TIMEOUT == 120
-
-
-def test_a_refused_push_is_recorded_keeps_its_since_and_clears_once_one_lands():
-    if shutil.which("git") is None:
-        return
-    with tempfile.TemporaryDirectory() as tmp, plain_git(), \
-            environment_id("env-a"):
-        spec, origin = spec_with_origin(tmp)
-        diverge(tmp, origin)
-        theirs = origin_main(origin)
-        tip = spec_note(spec)
-        with spied_git() as calls:
-            first = run_loop.push_spec(spec, refused=None, previous=None)
-        assert set(first) == SPEC_KEYS
-        assert (first["tip"], first["ahead"], first["environment"]) == (
-            tip, 1, "env-a")
-        assert first["error"] == ("git push refused: ! [rejected] main -> "
-                                  "main (fetch first)"), first["error"]
-        assert origin_main(origin) == theirs
-        assert len(pushes_in(calls)) == 1
-        assert not any(forced(argv) for argv in pushes_in(calls))
-        # refused again: the first failure's `since` stands
-        tip = spec_note(spec, "second.md")
-        earlier = {**first, "since": "2026-11-01T03:00:00+01:00"}
-        second = run_loop.push_spec(spec, refused=None, previous=earlier)
-        assert second["since"] == "2026-11-01T03:00:00+01:00"
-        assert (second["tip"], second["ahead"]) == (tip, 2)
-        assert second["error"] == first["error"]
-        # origin's commit taken in by hand: the next push lands
-        sh(spec, "pull", "-q", "--rebase", "origin", "main")
-        assert run_loop.push_spec(spec, refused=None,
-                                  previous=second) is None
-        assert origin_main(origin) == sh(spec, "rev-parse", "HEAD")
-
-
-def test_a_branch_with_no_upstream_is_recorded_and_never_pushed():
-    if shutil.which("git") is None:
-        return
-    with tempfile.TemporaryDirectory() as tmp, plain_git(), \
-            environment_id(None):
-        spec = Path(tmp) / "spec"
-        spec.mkdir()
-        sh(spec, "init", "-q", "-b", "main")
-        tip = spec_note(spec)
-        with spied_git() as calls:
-            record = run_loop.push_spec(spec, refused=None, previous=None)
-        assert record == {"tip": tip, "ahead": None, "environment": None,
-                          "since": record["since"],
-                          "error": "no upstream for main"}
-        assert datetime.fromisoformat(record["since"]).tzinfo is not None
-        assert not pushes_in(calls)
-
-
-def test_nothing_ahead_is_no_record_and_no_push_permitted_or_not():
-    if shutil.which("git") is None:
-        return
-    with tempfile.TemporaryDirectory() as tmp, plain_git():
-        spec, _ = spec_with_origin(tmp)
-        stale = {"tip": "0" * 40, "ahead": 1, "environment": None,
-                 "since": "2026-11-01T03:00:00+01:00", "error": "x"}
-        with spied_git() as calls:
-            assert run_loop.push_spec(spec, refused=None,
-                                      previous=None) is None
-            assert run_loop.push_spec(
-                spec, refused=run_loop.SPEC_PUSH_UNGRANTED,
-                previous=stale) is None
-        assert not pushes_in(calls)
-
-
-def test_a_refused_permission_is_the_record_and_nothing_is_pushed():
-    if shutil.which("git") is None:
-        return
-    with tempfile.TemporaryDirectory() as tmp, plain_git(), \
-            environment_id("env-a"):
-        spec, origin = spec_with_origin(tmp)
-        before = origin_main(origin)
-        tip = spec_note(spec)
-        with spied_git() as calls:
-            record = run_loop.push_spec(
-                spec, refused=run_loop.SPEC_PUSH_UNGRANTED, previous=None)
-        assert record == {"tip": tip, "ahead": 1, "environment": "env-a",
-                          "since": record["since"],
-                          "error": run_loop.SPEC_PUSH_UNGRANTED}
-        assert not pushes_in(calls) and origin_main(origin) == before
-
-
-def test_a_push_that_hangs_is_recorded_as_timed_out():
-    if shutil.which("git") is None:
-        return
-    with tempfile.TemporaryDirectory() as tmp, plain_git():
-        spec, _ = spec_with_origin(tmp)
-        spec_note(spec)
-
-        def hang(argv, **kw):
-            raise subprocess.TimeoutExpired(argv, kw["timeout"])
-
-        with spied_git(push=hang) as calls:
-            record = run_loop.push_spec(spec, refused=None, previous=None)
-        assert record["error"] == "git push timed out after 120s"
-        assert record["ahead"] == 1
-        assert not any(forced(argv) for argv in pushes_in(calls))
-
-
-def test_push_spec_never_raises_and_leaves_a_repo_it_cannot_read_as_it_was():
-    with tempfile.TemporaryDirectory() as tmp:
-        nowhere = Path(tmp) / "missing"
-        assert run_loop.push_spec(nowhere, refused=None, previous=None) is None
-        kept = {"tip": "abc", "ahead": 1, "environment": None,
-                "since": "2026-11-01T03:00:00+01:00", "error": "x"}
-        assert run_loop.push_spec(nowhere, refused=None,
-                                  previous=kept) is kept
-        # git itself failing past HEAD is a record, never an exception
-        if shutil.which("git") is None:
-            return
-        with plain_git():
-            spec = Path(tmp) / "spec"
-            spec.mkdir()
-            sh(spec, "init", "-q", "-b", "main")
-            spec_note(spec)
-            real = subprocess.run
-
-            def broken(argv, *args, **kw):
-                if list(argv[:2]) == ["git", "config"]:
-                    raise OSError("no git here")
-                return real(argv, *args, **kw)
-
-            with patched(run_loop.subprocess, run=broken):
-                record = run_loop.push_spec(spec, refused=None,
-                                            previous=None)
-        assert record["error"] == ("the push could not be made: OSError: "
-                                   "no git here")
-
-
-def on_a_hand_branch(spec):
-    """The spec tree left on a hand checkout: `hand`, tracking origin's main
-    as a careless `--set-upstream-to` would, with a commit of its own; that
-    commit's sha."""
-    sh(spec, "checkout", "-q", "-b", "hand")
-    sh(spec, "branch", "-q", "--set-upstream-to=origin/main", "hand")
-    return spec_note(spec, "hand.md")
-
-
-def in_origin(origin, sha):
-    return subprocess.run(["git", "cat-file", "-e", f"{sha}^{{commit}}"],
-                          cwd=origin, capture_output=True).returncode == 0
-
-
-def test_push_spec_pushes_the_named_base_never_the_branch_checked_out():
-    if shutil.which("git") is None:
-        return
-    with tempfile.TemporaryDirectory() as tmp, plain_git():
-        spec, origin = spec_with_origin(tmp)
-        base_tip = spec_note(spec)
-        hand_tip = on_a_hand_branch(spec)
-        with spied_git() as calls:
-            assert run_loop.push_spec(spec, refused=None, previous=None,
-                                      branch="main") is None
-        assert pushes_in(calls) == [
-            ["git", "push", "origin", "refs/heads/main:refs/heads/main"]]
-        assert origin_main(origin) == base_tip
-        assert not in_origin(origin, hand_tip)
-        assert sh(spec, "rev-parse", "--abbrev-ref", "HEAD") == "hand"
-        # nothing ahead on the base now: no push, whatever `hand` holds
-        with spied_git() as calls:
-            assert run_loop.push_spec(spec, refused=None, previous=None,
-                                      branch="main") is None
-        assert not pushes_in(calls)
-        # a base the repo does not have is a record, and nothing is pushed
-        with spied_git() as calls:
-            record = run_loop.push_spec(spec, refused=None, previous=None,
-                                        branch="gone")
-        assert (record["tip"], record["ahead"], record["error"]) == (
-            None, None, "no branch gone in the spec repo")
-        assert not pushes_in(calls)
-        assert not in_origin(origin, hand_tip)
-
+# file's `spec_unpushed`. The push itself is test_spec_repo_push.py's.
 
 def test_the_run_loop_pushes_the_spec_repos_recorded_base_off_it_too():
     if shutil.which("git") is None:
@@ -30837,22 +28684,6 @@ def test_the_run_loop_pushes_the_spec_repos_recorded_base_off_it_too():
         assert "spec_unpushed" not in load_state(slice_dir)
         assert spec_push_lines(slice_dir)[-1] == (
             f"[spec-push] pushed {base_tip[:12]} — spec_unpushed cleared")
-
-
-def test_the_spec_push_refusal_reads_push_enabled_afresh_then_the_grant():
-    with tempfile.TemporaryDirectory() as tmp:
-        _, repo = make_slice(tmp)
-        assert run_loop.spec_push_refusal(repo, True) is None
-        assert run_loop.spec_push_refusal(repo, False) == (
-            "push not granted: the loop was launched without --spec-push")
-        (repo / ".aiworkflowrc").write_text(rc(push=False))
-        assert run_loop.spec_push_refusal(repo, True) == (
-            f"push is disabled: push.enabled = false in {repo}/.aiworkflowrc")
-        (repo / ".aiworkflowrc").unlink()
-        reason = run_loop.spec_push_refusal(repo, True)
-        assert reason == f"push.enabled could not be read: No .aiworkflowrc at {repo}. " \
-            "Every repo the pipeline drives describes itself in one, at the " \
-            "repo root:", reason
 
 
 def spec_slice(tmp, config=None):
@@ -30950,7 +28781,7 @@ def test_without_the_grant_or_with_push_off_the_run_loop_pushes_nothing():
         def boom(*a, **kw):
             raise AssertionError("a dry run pushed")
 
-        with patched(run_loop, push_spec=boom):
+        with patched(spec_repo_push, push_spec=boom):
             r._push_spec()
 
 
@@ -30994,7 +28825,7 @@ def test_the_run_loop_pushes_after_every_session_and_one_that_bails():
             return answer
 
         r._rule_on_round = rule
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
         assert [e for e in events if e != "push"] == roles
         # each round's ruling is followed at once by the push
@@ -31008,7 +28839,7 @@ def test_the_run_loop_pushes_after_every_session_and_one_that_bails():
         seen = []
         r._push_spec = lambda: seen.append(
             (len(r.sessions), len(r.state.get("bailouts") or [])))
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 3
         assert load_state(slice_dir)["bailouts"][-1]["reason"] == "timeout"
         # pushed as the round bailed: its session ran, its stop not yet
@@ -31025,11 +28856,11 @@ def test_a_nudge_and_the_wrap_up_dispatch_push_the_spec_repo_after():
 
         def session(**kw):
             order.append("session")
-            result = run_loop.SessionResult()
+            result = kc_session.SessionResult()
             result.result_text = "committed"
             return 0, result
 
-        with patched(run_loop, run_kc_session=session):
+        with patched(kc_session, run_kc_session=session):
             assert r._nudge("commit it", repo, "sess-1", "[t]",
                             "code-writer") is False
         assert order == ["session", "push"]
@@ -31037,20 +28868,6 @@ def test_a_nudge_and_the_wrap_up_dispatch_push_the_spec_repo_after():
         r._dispatch_wrap_up_session = lambda *a: order.append("wrap-up")
         r._dispatch_wrap_up("prompt", slice_dir / "wrap_up_result.json", {})
         assert order == ["wrap-up", "push"]
-
-
-def test_the_push_after_a_round_runs_on_a_return_a_bail_and_a_halt_not_on_an_interrupt():
-    for exc, pushed in ((None, 1), (Bailout("blocked"), 1),  # noqa: F402
-                        (run_loop.Halted("before P2"), 1),
-                        (KeyboardInterrupt(), 0)):
-        calls = []
-        try:
-            with run_loop.pushing_after(lambda calls=calls: calls.append(1)):
-                if exc is not None:
-                    raise exc
-        except BaseException as e:   # noqa: BLE001
-            assert e is exc
-        assert len(calls) == pushed, exc
 
 
 def test_status_prints_what_the_spec_repo_has_unpushed():
@@ -31138,7 +28955,7 @@ def debrief_rows(slice_dir):
 
 
 def test_every_role_the_run_dispatches_is_asked_for_its_debrief():
-    agents = run_loop.AGENTS_DIR
+    agents = kc_session.AGENTS_DIR
     for role in ("code-writer", "code-reviewer", "test-agent", "doc-writer",
                  "wrap-up"):
         text = flat((agents / f"{role}.md").read_text())
@@ -31179,7 +28996,7 @@ def test_each_dispatch_is_an_entry_of_its_own_in_the_order_dispatched():
         r = SpawningLoop(slice_dir, script, repo_root=repo, wrap_ups=[(
             {"outcome": "done", "summary": "left it", "left": ["B1"],
              "debrief": "Quiet one."},)])
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
         assert not r.script and r.wrap_up_sessions
         phase = "P1 · First phase"
@@ -31213,7 +29030,7 @@ def test_a_dispatch_with_no_debrief_or_no_verdict_is_an_entry_with_neither():
         slice_dir, repo = make_slice(tmp, phases=[("1", "First phase")])
         r = SpawningLoop(slice_dir, [("code-writer", TIMED_OUT)],
                          repo_root=repo)
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 3
         [entry] = run_loop.debrief.read(slice_dir / run_loop.debrief.RUN_FILE)
         assert entry == {"section": "P1 · First phase", "round": 1,
@@ -31226,7 +29043,7 @@ def test_a_dispatch_with_no_debrief_or_no_verdict_is_an_entry_with_neither():
         r = SpawningLoop(slice_dir, [("code-writer", "forgot the verdict")],
                          repo_root=repo)
         r._nudge = lambda prompt, cwd, sid, label, role, **kw: None
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 3
         [entry] = run_loop.debrief.read(slice_dir / run_loop.debrief.RUN_FILE)
         assert (entry["role"], "words" in entry, "passed" in entry) == (
@@ -31239,7 +29056,7 @@ def test_a_dispatch_with_no_debrief_or_no_verdict_is_an_entry_with_neither():
             ("code-writer", {"outcome": "blocked", "summary": "no creds",
                              "debrief": "Stuck on access."})],
             repo_root=repo)
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 3
         assert debrief_rows(slice_dir) == [
             ("P1 · First phase", 1, "Code writer", "Stuck on access.", None,
@@ -31266,7 +29083,7 @@ def test_a_verdict_salvaged_on_the_commit_nudge_gives_the_rounds_words():
             V["test_clean"],
         ]
         r = SpawningLoop(slice_dir, script, repo_root=repo)
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
         assert not r.script
         rows = debrief_rows(slice_dir)
@@ -31310,7 +29127,7 @@ def test_a_sweeps_entry_is_its_result_and_a_test_fixer_is_the_checks():
                   V["review_signoff"], *TAIL]
         r = SpawningLoop(slice_dir, script, repo_root=repo,
                          sweep_reds={(PROJECT, "test")})
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
         check = [row for row in debrief_rows(slice_dir)
                  if row[0] == "Full test run"]
@@ -31424,9 +29241,9 @@ def test_the_fixes_pass_refuses_a_run_not_over_and_a_halt():
         (w.slice_dir / "state.json").write_text(json.dumps(state))
         halt = Path(tmp) / "halt"
         halt.write_text("")
-        with patched(run_loop, HALT_FILE=halt):
+        with patched(loop_halts, HALT_FILE=halt):
             r = FixesLoop(w.slice_dir, [], repo_root=w.repo)
-            assert fixes_to_exit(r) == run_loop.EXIT_HALTED
+            assert fixes_to_exit(r) == loop_halts.EXIT_HALTED
         assert "fixes" not in load_state(w.slice_dir)
         assert not r.wrap_up_sessions
 
@@ -31471,7 +29288,7 @@ def test_two_fixes_gated_green_are_landed_pushed_and_ruled_with_upstream_hashes(
         assert ('`commits`, every commit you made, in any repo, oldest first, '
                 'each as {"repo": "<its path>", "sha": "<its full sha>"}') in flat
         assert '"commits": [{"repo": ' in (
-            run_loop.AGENTS_DIR / "wrap-up.md").read_text()
+            kc_session.AGENTS_DIR / "wrap-up.md").read_text()
         assert "worklist <close-out.md> [--fixes]" in prompt
         # landed: each base fast-forwarded to its fix and pushed
         for root, eid in ((w.repo, "B1"), (w.sib, "B2")):
@@ -31619,7 +29436,7 @@ def test_a_gate_red_twice_lands_nothing_and_every_entry_gets_the_drivers_card():
             assert card.startswith(f"{headline}\n\nThe fix this entry was ruled")
         code, out, _ = wait(w.slice_dir)
         assert out.splitlines()[1] == \
-            f"carded: B1 — {run_loop._clip(fx['entries']['B1']['reason'], 240)}"
+            f"carded: B1 — {loop_basics._clip(fx['entries']['B1']['reason'], 240)}"
 
 
 def test_a_soft_failure_of_the_fixes_pass_lands_nothing():
@@ -32713,7 +30530,7 @@ def test_a_fixes_pass_that_never_runs_finishes_its_listed_step_unrun():
             raise run_loop.Bailout("kc", details="kc project list failed")
 
         r = FixesLoop(w.slice_dir, [], repo_root=w.repo)
-        with patched(run_loop, load_project_dirs=refused), \
+        with patched(kc_environment, load_project_dirs=refused), \
                 contextlib.redirect_stderr(io.StringIO()):
             assert fixes_to_exit(r) == 3
         [fixes] = load_state(w.slice_dir)["close_out_progress"]
@@ -32820,7 +30637,6 @@ def test_a_fixes_pass_relaunched_after_an_interrupt_keeps_one_fixes_step():
             "duration"] == 10 + 30
 
 
-
 # -- the run records (AIWF-183, AIWF-185, AIWF-187) ----------------------------
 #
 # What the driver keeps of a run for a reader of every slice of the home at
@@ -32834,89 +30650,16 @@ class records_in(patched):
 
     def __init__(self, tmp):
         self.data = Path(tmp) / "plugin-data"
-        super().__init__(run_loop,
+        super().__init__(plugin_install,
                          plugin_data_dir=lambda tools_dir=None: self.data)
 
     def of(self, slice_dir):
         """The slice's records folder, as the loop names it."""
-        return run_loop.run_records_dir(slice_dir, data_dir=self.data)
+        return run_records.run_records_dir(slice_dir, data_dir=self.data)
 
 
 def iso(stamp):
     return datetime.fromisoformat(stamp)
-
-
-def test_the_data_folder_is_named_for_the_installed_key():
-    assert run_loop.plugin_data_id("dev@aiworkflow") == "dev-aiworkflow"
-    assert run_loop.plugin_data_id("my.plug_in@mkt place/v2+x~") \
-        == "my-plug_in-mkt-place-v2-x-"
-    assert run_loop.plugin_data_id("a-b_C9") == "a-b_C9"
-
-
-def test_the_data_folder_is_the_installed_keys_from_the_cache_or_a_checkout():
-    with tempfile.TemporaryDirectory() as tmp:
-        home = Path(tmp) / ".claude" / "plugins"
-        path = Path(tmp) / "installed_plugins.json"
-        cached = home / "cache" / "my.market" / "dev" / "0.9.1" / "tools"
-        checkout = Path("/work/AIWorkflow/plugins/dev/tools")
-
-        def keys(*names):
-            path.write_text(json.dumps({"plugins": {
-                k: [{"scope": "user", "version": "1.0"}] for k in names}}))
-
-        with patched(run_loop, INSTALLED_PLUGINS=path, PLUGINS_HOME=home):
-            data = REAL_PLUGIN_DATA_DIR
-            keys("dev@my.market", "kubecoder@kubecoder-config")
-            assert data(cached) == home / "data" / "dev-my-market"
-            # a --plugin-dir run's checkout: the agents load the installed
-            # plugin, and its folder is the one place
-            assert data(checkout) == home / "data" / "dev-my-market"
-            # a --plugin-dir session's own variable names another folder
-            with environ(CLAUDE_PLUGIN_DATA=str(home / "data" / "dev-inline")):
-                assert data(checkout) == home / "data" / "dev-my-market"
-            keys("dev@my.market", "dev@fork")
-            assert data(cached) == home / "data" / "dev-my-market", \
-                "the cache layout names the marketplace"
-            assert data(checkout) is None, "two dev@ keys and no layout"
-            keys("kubecoder@kubecoder-config")
-            assert data(checkout) is None
-            path.unlink()
-            assert data(cached) is None and data(checkout) is None
-            # a slice's folder under it, from a checkout
-            keys("dev@aiworkflow")
-            slice_dir = Path(tmp) / "Specs" / "slices" / "active" / "012_x"
-            slice_dir.mkdir(parents=True)
-            with patched(run_loop, plugin_data_dir=data):
-                assert run_loop.run_records_dir(slice_dir) == (
-                    home / "data" / "dev-aiworkflow" / "runs" / "Specs"
-                    / "012_x")
-
-
-def test_a_slices_records_are_named_for_its_spec_repo_and_its_folder():
-    if shutil.which("git") is None:
-        return
-    with tempfile.TemporaryDirectory() as tmp, plain_git():
-        spec = Path(tmp) / "checkout-of-specs"
-        spec.mkdir()
-        sh(spec, "init", "-q", "-b", "main")
-        sh(spec, "remote", "add", "origin",
-           "git@github.com:owner/PilotAppSpecs.git")
-        data = Path(tmp) / "data"
-        want = data / "runs" / "PilotAppSpecs" / "012_the_slice"
-        # the same folder wherever the slice sits as it moves
-        for bucket in ("backlog", "active", "completed"):
-            slice_dir = spec / "slices" / bucket / "012_the_slice"
-            slice_dir.mkdir(parents=True)
-            assert run_loop.run_records_dir(slice_dir, data_dir=data) == want
-        sh(spec, "remote", "set-url", "origin",
-           "https://github.com/owner/OtherSpecs/")
-        assert run_loop.run_records_dir(slice_dir, data_dir=data) == \
-            data / "runs" / "OtherSpecs" / "012_the_slice"
-        sh(spec, "remote", "remove", "origin")
-        assert run_loop.run_records_dir(slice_dir, data_dir=data) == \
-            data / "runs" / "checkout-of-specs" / "012_the_slice"
-        # no data folder (the suite's), no records
-        assert run_loop.run_records_dir(slice_dir) is None
 
 
 def test_the_run_records_hold_the_state_whole_at_every_save():
@@ -33000,22 +30743,6 @@ def test_the_run_keeps_the_slices_card_title_and_plan_and_the_projects_rules_at_
             "repo", [{"class": "generated", "paths": ["gen/**"]}])
 
 
-def test_a_slices_card_is_its_front_matters_issue_line_and_its_title_its_first_heading():
-    with tempfile.TemporaryDirectory() as tmp:
-        folder = Path(tmp)
-        assert run_loop.slice_card_and_title(folder) == {}, "no slice.md, no facts"
-        md = folder / "slice.md"
-        md.write_text("---\nneeds: 044\nissue:  P-12, P-13 \n# not the title\n---\n"
-                      "## Asks\n\n# The title #1\n\n# A later heading\n")
-        assert run_loop.slice_card_and_title(folder) == {
-            "card": "P-12, P-13", "title": "The title #1"}, "as given, unchecked"
-        md.write_text("---\nissue: P-12\n# never closed\n")
-        assert run_loop.slice_card_and_title(folder) == {
-            "card": None, "title": "never closed"}, "no front matter: its lines are prose"
-        md.write_text("issue: P-12\n\nNo heading at all.\n")
-        assert run_loop.slice_card_and_title(folder) == {"card": None}
-
-
 def test_the_run_keeps_a_plan_size_the_planning_wrote_and_counts_no_appended_phase():
     with tempfile.TemporaryDirectory() as tmp, records_in(tmp) as rec:
         slice_dir, repo = make_slice(tmp)
@@ -33054,7 +30781,7 @@ def test_every_history_row_says_when_it_began_and_what_ran_it():
                   V["review_signoff"], *TAIL]
         r = SpawningGateLoop(slice_dir, script, repo_root=repo,
                              gate_rcs=[1, 1, 0])
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
         assert not r.script
         state = load_state(slice_dir)
@@ -33105,13 +30832,13 @@ def test_a_fix_phases_writer_rounds_are_review_fix_rounds():
                   ("code-writer", {"outcome": "question",
                                    "summary": "which mount point?"})]
         r = SpawningLoop(slice_dir, script, repo_root=repo)
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 4
         r2 = SpawningLoop(slice_dir, [
             ("code-writer", {"outcome": "done", "summary": "ruling applied"}),
             V["review_signoff"], *TAIL], resume=True, repo_root=repo)
         r2.fake_git.branches.add("phase/074-P2")
-        with patched(run_loop, run_kc_session=r2.run_kc_session):
+        with patched(kc_session, run_kc_session=r2.run_kc_session):
             assert run_to_exit(r2) == 0
         assert [(h["phase"], h["kind"], h["outcome"])
                 for h in rows_of(slice_dir, "code-writer")] == [
@@ -33123,11 +30850,11 @@ def test_a_fix_phases_writer_rounds_are_review_fix_rounds():
         r = SpawningLoop(slice_dir, [V["exec_done"],
                                      reviewed(BLOCKER, outcome="critical")],
                          repo_root=repo)
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 4
         r2 = SpawningLoop(slice_dir, [V["exec_done"], V["review_signoff"],
                                       *TAIL], resume=True, repo_root=repo)
-        with patched(run_loop, run_kc_session=r2.run_kc_session):
+        with patched(kc_session, run_kc_session=r2.run_kc_session):
             assert run_to_exit(r2) == 0
         assert [(h["phase"], h["kind"], h["outcome"])
                 for h in rows_of(slice_dir, "code-writer")] == [
@@ -33154,7 +30881,7 @@ def test_a_reattached_round_keeps_when_it_began_its_kind_and_its_model():
             V["review_signoff"], *TAIL],
             resume=True, repo_root=repo, gates=[False, True])
         r.fake_git.branches.add("phase/074-P1")
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
         assert r.session_resumes[0][:2] == ("code-writer", "sess-crashed")
         # the resumed round's in-flight record keeps them for a crash again
@@ -33188,7 +30915,7 @@ def test_an_old_state_resumes_and_its_salvaged_round_takes_todays_facts():
         r = SpawningLoop(slice_dir, [V["review_signoff"], *TAIL],
                          resume=True, repo_root=repo)
         r.fake_git.branches.add("phase/074-P1")
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
         state = load_state(slice_dir)
         assert state["plugin_version"] == "0.0.1"
@@ -33216,7 +30943,7 @@ def test_a_recovered_round_began_at_its_first_session_a_redispatch_at_its_own():
                    starts),
                   *TAIL]
         r = SpawningLoop(slice_dir, script, repo_root=repo)
-        with patched(run_loop, run_kc_session=r.run_kc_session):
+        with patched(kc_session, run_kc_session=r.run_kc_session):
             assert run_to_exit(r) == 0
         # the recovery resume is the same round: it began with the first
         assert seen[0] == seen[1]
@@ -33362,7 +31089,6 @@ def test_every_sweep_that_ran_is_kept_whole_by_its_run_number():
             == [f"r{sweep['run']}.json"]
         assert json.loads((rec.of(slice_dir) / "sweeps"
                            / f"r{sweep['run']}.json").read_text()) == sweep
-
 
 
 # -- the driver counts each suite's tests (D7) ---------------------------------
@@ -33539,7 +31265,6 @@ def test_a_reader_that_raises_leaves_no_count_and_every_outcome_recorded():
         assert entry["outcome"] == "green" and "test_counts" not in entry
 
 
-
 # -- Refactoring: what the run grew, split before the full test run ------------
 #
 # Once the plan's last phase has merged, the refactor check counts the files
@@ -33619,7 +31344,7 @@ def test_the_files_over_the_limit_get_a_split_phase_per_target():
     check = counting(found)
     with tempfile.TemporaryDirectory() as tmp, \
             patched(run_loop.refactor_check, check=check), \
-            patched(run_loop, load_project_dirs=split_components):
+            patched(kc_environment, load_project_dirs=split_components):
         slice_dir, repo = make_slice(
             tmp, phases=[("1", "First phase", "frontend")])
         r = ScriptedLoop(slice_dir, [V["exec_done"]] * 4
@@ -34040,8 +31765,8 @@ def dry_run_no_phases(tmp, check, components=None):
     # the suite's spec tree is no git repo: its root, as git would say it
     loop._spec_root = (Path(tmp) / "specs").resolve()
     with patched(run_loop.refactor_check, check=check), \
-            patched(run_loop, load_project_dirs=components
-                    or run_loop.load_project_dirs):
+            patched(kc_environment, load_project_dirs=components
+                    or kc_environment.load_project_dirs):
         return (*dry_run_from(loop, root), slice_dir)
 
 
@@ -34069,7 +31794,7 @@ def test_a_dry_run_of_a_plan_with_no_phases_lists_the_split_phases():
             "project test --project frontend",
             "  split  Split the files over 1,000 lines in ../specs",
             f"        target=../specs [sibling]  root={specs}  gate: python3 "
-            f"{run_loop.TOOLS_DIR / 'spec_check.py'} --base <the phase's "
+            f"{plugin_install.TOOLS_DIR / 'spec_check.py'} --base <the phase's "
             "base> <its worktree>"]
         assert (slice_dir / "plan.md").read_text() == NO_PHASES_PLAN
         assert sorted(p.name for p in slice_dir.iterdir()) == [

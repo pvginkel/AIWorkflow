@@ -34,6 +34,7 @@ def _load(name):
 refactor_slice = _load("refactor_slice")
 refactor_check = refactor_slice.refactor_check
 
+import run_records  # noqa: E402
 from testkit_driver import run_loop  # noqa: E402
 
 TOOL = _HERE / "refactor_slice.py"
@@ -302,7 +303,7 @@ def test_issue_opens_front_matter_the_run_loop_reads_the_card_from():
         assert (rc, err) == (0, ""), (rc, err)
         text = (folder / "slice.md").read_text()
         assert text == "---\nissue: AIWF-9\n---\n\n" + SLICE_MD
-        assert run_loop.slice_card_and_title(folder) == {
+        assert run_records.slice_card_and_title(folder) == {
             "card": "AIWF-9", "title": "Refactor: files over 20 lines"}
         assert run_loop.slice_intent(text).startswith(
             "Fix what the refactor check finds")
@@ -326,7 +327,7 @@ def test_issue_replaces_the_card_in_front_matter_and_keeps_the_rest():
         assert tool("issue", folder, "NEW-2", cwd=spec)[0] == 0
         assert (folder / "slice.md").read_text() == \
             "---\nissue: NEW-2\nneeds: 003\n---\n\n# T\n"
-        assert run_loop.slice_card_and_title(folder)["card"] == "NEW-2"
+        assert run_records.slice_card_and_title(folder)["card"] == "NEW-2"
         assert git(spec, "log", "-1", "--format=%s") == \
             "slice 007: its card NEW-2\n"
         assert git(spec, "status", "--porcelain").splitlines() == [
@@ -336,7 +337,7 @@ def test_issue_replaces_the_card_in_front_matter_and_keeps_the_rest():
         assert tool("issue", folder, "NEW-3", cwd=spec)[0] == 0
         assert (folder / "slice.md").read_text() == \
             "---\nissue: NEW-3\nneeds: 003\n---\n\n# T\n"
-        assert run_loop.slice_card_and_title(folder)["card"] == "NEW-3"
+        assert run_records.slice_card_and_title(folder)["card"] == "NEW-3"
 
 
 def test_issue_on_a_folder_with_no_slice_md_is_an_error():

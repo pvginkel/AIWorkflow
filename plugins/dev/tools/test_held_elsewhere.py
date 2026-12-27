@@ -22,6 +22,7 @@ if str(TOOLS) not in sys.path:
 import close_out_routes  # noqa: E402
 import delivery  # noqa: E402
 import held_elsewhere  # noqa: E402
+import kc_environment  # noqa: E402
 import preflight  # noqa: E402
 import red_run  # noqa: E402
 import testkit_fixes_delivery  # noqa: E402
@@ -77,7 +78,7 @@ def listed(manifest=False, client=True, **kw):
     """`door` whose App lists a component over Client's files, Client a repo of
     the run where `client`, and a full run made over the three as they stand."""
     kw.setdefault("ahead", ())
-    with patched(run_loop, load_project_dirs=lists), \
+    with patched(kc_environment, load_project_dirs=lists), \
             door(loop=ClientLoop, **kw) as d:
         d.client, d.client_far = client_of(d.app, manifest)
         if client:
@@ -150,7 +151,7 @@ def test_a_siblings_component_over_other_files_is_no_target_either():
         said = refused(lambda: d.r._resolve_target("client"))
         assert f"a component of {d.app}" in said and "`../Client`" in said
         both = {**lists(d.app)}
-        with patched(run_loop, load_project_dirs=lambda cwd: (
+        with patched(kc_environment, load_project_dirs=lambda cwd: (
                 {"client": Path(cwd)} if Path(cwd).name == "Client"
                 else both if Path(cwd).name == "App" else {})):
             d.r._sibling_owners = None
@@ -175,7 +176,7 @@ def test_the_dry_run_fails_on_such_a_target():
             ("1", "Client work", "client"), ("2", "Its own", "app")])
         loop = ScriptedLoop(slice_dir, [], repo_root=repo)
         out, err = io.StringIO(), io.StringIO()
-        with patched(run_loop, load_project_dirs=lambda cwd: {
+        with patched(kc_environment, load_project_dirs=lambda cwd: {
                 "app": Path(cwd), "client": Path(cwd).parent / "Client"}), \
                 contextlib.redirect_stdout(out), \
                 contextlib.redirect_stderr(err):
@@ -197,9 +198,9 @@ def test_a_phase_that_registered_it_is_not_what_is_wrong():
             ("1", "Lists it", "app", True, "Creates: client\n"),
             ("2", "Client work", "client")])
         r = ScriptedLoop(slice_dir, [], repo_root=repo)
-        with patched(run_loop, load_project_dirs=lambda cwd: {
+        with patched(kc_environment, load_project_dirs=lambda cwd: {
                 "app": Path(cwd), "client": Path(cwd).parent / "Client"}):
-            r.project_dirs = run_loop.load_project_dirs(repo)
+            r.project_dirs = kc_environment.load_project_dirs(repo)
             phases, _ = parse_plan(r.plan_path.read_text())
             _, [error], _ = r._plan_targets(phases)
         assert error.startswith("phase P2: Target `client` is a component of")
@@ -461,7 +462,7 @@ def fixing(in_client=True, reds=0, **kw):
             return 1 if red else 0
 
     Loop.reds = reds
-    with patched(run_loop, load_project_dirs=lists), \
+    with patched(kc_environment, load_project_dirs=lists), \
             patched(testkit_fixes_delivery, PassLoop=Loop), \
             testkit_fixes_delivery.fixing(**kw) as p:
         root, _ = client_of(p.repos[APP])

@@ -18,6 +18,7 @@ from pathlib import Path
 import asks
 import asks_checks
 import asks_document
+import run_records
 from close_out_edits import _strike, _strike_record
 from close_out_entry import (
     PILOT,
@@ -297,14 +298,12 @@ def _keep_fates(slice_dir: Path | str, store: dict) -> None:
         print(f"warning: {line}", file=sys.stderr)
 
     try:
-        import run_loop
-
         counts = fates(store)
-        folder = run_loop.run_records_dir(Path(slice_dir))
+        folder = run_records.run_records_dir(Path(slice_dir))
         if counts is None or folder is None:
             return
-        run_loop.keep_slice_facts(run_loop.RunRecords(folder, warn), slice_dir,
-                                  {"close_out": counts})
+        run_records.keep_slice_facts(run_records.RunRecords(folder, warn), slice_dir,
+                                     {"close_out": counts})
     except Exception as e:
         warn(f"the close-out's fates not kept in the run records ({type(e).__name__}: {e})")
 

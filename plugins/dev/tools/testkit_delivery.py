@@ -14,8 +14,9 @@ import time
 from pathlib import Path
 
 import delivery
+import loop_git
 from loop_errors import Bailout
-from testkit_driver import PROJECT, RunLoop, patched, run_loop
+from testkit_driver import PROJECT, RunLoop, patched
 from testkit_git import local_commit, plain_git, sh, with_origin
 from testkit_loop import FetchingLoop, run_to_exit
 from testkit_project_command import fence
@@ -251,7 +252,7 @@ def quiet(call):
 @contextlib.contextmanager
 def door(*args, **kw):
     with tempfile.TemporaryDirectory() as tmp, plain_git(), patched(
-            run_loop, WORKTREE_ROOT=Path(tmp) / "worktrees"), \
+            loop_git, WORKTREE_ROOT=Path(tmp) / "worktrees"), \
             fence(Path(tmp).resolve()):
         yield Door(tmp, *args, **kw)
 

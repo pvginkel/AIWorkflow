@@ -26,6 +26,9 @@ import close_out_edits  # noqa: E402
 import close_out_routes  # noqa: E402
 import close_out_store  # noqa: E402
 import delivery  # noqa: E402
+import kc_environment  # noqa: E402
+import loop_git  # noqa: E402
+import loop_halts  # noqa: E402
 import pilot_steps  # noqa: E402
 import project_command  # noqa: E402
 import red_run  # noqa: E402
@@ -1480,7 +1483,7 @@ def test_nothing_else_goes_out_over_a_failed_rollout_nobody_has_looked_at():
                 (*V["test_clean"], halts)]
             code = d.runs(script, commands={FOLLOW: [2]})
             assert code == (3 if stopped == "blocked"
-                            else run_loop.EXIT_HALTED)
+                            else loop_halts.EXIT_HALTED)
             assert d.r.did.count("push Deploy") == 0
             d.r.state = load_state(d.slice_dir)
             if stopped == "killed":
@@ -1643,7 +1646,7 @@ class Suites(BuildLoop):
 def build_rows(each, *tests, plan="", manifest=True):
     """What a build of App that listed `tests` comes to here."""
     with door(loop=Suites, ahead=("App",), plan=plan) as d, patched(
-            run_loop, load_project_dirs=lambda cwd: dict.fromkeys(
+            kc_environment, load_project_dirs=lambda cwd: dict.fromkeys(
                 each, Path(cwd))):
         d.r.each, d.r.project_dirs = each, dict.fromkeys(each, d.app)
         if not manifest:
@@ -2094,7 +2097,7 @@ def test_the_red_of_a_build_is_noted_as_a_builds():
 def test_a_ruling_on_one_suite_accepts_no_build_that_named_no_test():
     """Nobody knows what that build is red on. One on the whole repo does."""
     for ruled, goes_on in (("../Deploy:chart", False), ("../Deploy", True)):
-        with patched(run_loop,
+        with patched(kc_environment,
                      load_project_dirs=kc_lists(Deploy=["chart"])), door(
                 loop=BuildLoop, ahead=("Deploy",),
                 script=[fixer("issues", "unplaced")],
@@ -2756,7 +2759,7 @@ def red_suites(d):
 
 def test_a_second_suites_phase_outlives_a_stop_in_its_fixer():
     """The first one's was on record, and closed the round on the resume."""
-    two = patched(run_loop,
+    two = patched(kc_environment,
                   load_project_dirs=kc_lists(App=["app", "web"]))
 
     def halts(loop):
@@ -2775,7 +2778,7 @@ def test_a_second_suites_phase_outlives_a_stop_in_its_fixer():
 def test_a_suite_that_shows_red_in_a_second_build_has_its_own_road():
     """The question credited it with the first one's phase, and no fixer had
     looked at it."""
-    two = patched(run_loop,
+    two = patched(kc_environment,
                   load_project_dirs=kc_lists(App=["app", "web"]))
     with two, door(loop=BuildLoop, here=[[T1], [], [T1], [T2]], ahead=("App",),
                    script=[fixer("issues", "in_slice", target="app"),
@@ -4102,7 +4105,7 @@ def test_another_sessions_uncommitted_edit_in_a_shared_repo_buys_no_phase():
                   base_gates=[green]) as d:
             d.r._is_shared = lambda root, d=d: Path(root) == d.deploy
             (d.deploy / "half-done.yaml").write_text("x\n")
-            with patched(run_loop, WORKTREE_ROOT=d.r.worktree_root):
+            with patched(loop_git, WORKTREE_ROOT=d.r.worktree_root):
                 assert d.deliver() is not passes
             [(_, cwd)] = d.r.base_runs
             assert cwd != d.deploy
@@ -4177,7 +4180,7 @@ def test_the_gate_counts_its_runs_over_every_repo():
 def gating(suites=None, deploy=("chart",), **kw):
     """`door` over a GatingLoop, its Deploy with components of its own, `deploy`,
     that no other repo has."""
-    with patched(run_loop,
+    with patched(kc_environment,
                  load_project_dirs=kc_lists(Deploy=list(deploy))), \
             door(loop=GatingLoop, suites=suites, **kw) as d:
         yield d
@@ -4286,7 +4289,7 @@ def test_a_red_met_in_a_second_look_outlives_the_stop_on_the_first():
     it was dropped there. Not where they let that suite go on too."""
     for repo, first, both in (("App", "app", False), ("Deploy", "chart", False),
                               ("Deploy", "chart", True)):
-        with patched(run_loop, load_project_dirs=kc_lists(
+        with patched(kc_environment, load_project_dirs=kc_lists(
                 **{repo: [first, "web"]})), door(
                     loop=GatingLoop, ahead=(repo,),
                     suites={first: [[T1]], "web": [[T2]]},
@@ -4307,7 +4310,7 @@ def test_a_red_met_in_one_repo_waits_out_another_that_is_met_before_it():
     """Somebody committed in App over the stop, and a second look there ended on
     another suite's red too: that took the place of Deploy's, which then went
     out green and unsaid."""
-    with patched(run_loop, load_project_dirs=kc_lists(
+    with patched(kc_environment, load_project_dirs=kc_lists(
             App=["app", "ui"], Deploy=["chart", "web"])), door(
                 loop=GatingLoop, suites={"chart": [[T1]], "web": [[T2]]},
                 script=[fixer("blocked")]) as d:
@@ -4342,7 +4345,7 @@ def test_a_file_left_in_the_runs_own_repo_excuses_no_red():
     with door(delivery_gates=[False], ahead=("App",), base_gates=[True],
               script=[fixer("issues", "in_slice")]) as d:
         (d.app / "left.txt").write_text("x\n")
-        with patched(run_loop, WORKTREE_ROOT=d.r.worktree_root):
+        with patched(loop_git, WORKTREE_ROOT=d.r.worktree_root):
             d.stops("red_question")
         assert not d.rows
 

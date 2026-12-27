@@ -363,7 +363,7 @@ def for_pilot(data: dict) -> tuple[str | None, list[dict], str | None]:
 
 def slice_title(slice_dir: Path) -> str | None:
     """slice.md's `# ` title, its frontmatter skipped; None where the folder
-    has no slice.md to read, as `run_loop.slice_card_and_title` reads it, or
+    has no slice.md to read, as `run_records.slice_card_and_title` reads it, or
     it has no title."""
     try:
         lines = (Path(slice_dir) / "slice.md").read_text(

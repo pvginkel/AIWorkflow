@@ -12,9 +12,11 @@ from pathlib import Path
 import asks
 import close_out_store
 import fixes_delivery
+import kc_environment
+import loop_git
 import testkit_delivery
 from testkit_delivery import SCAN, BuildLoop, quiet
-from testkit_driver import patched, run_loop
+from testkit_driver import patched
 from testkit_fixes import (
     FIXES,
     doing,
@@ -62,13 +64,13 @@ class PassLoop(BuildLoop):
         self.installed = {}     # repo -> the tree it was last set up on
 
     def _setup_exec(self, argv, cwd, log_file):
-        self.installed[Path(cwd)] = run_loop.content_tree(cwd)
+        self.installed[Path(cwd)] = loop_git.content_tree(cwd)
         return super()._setup_exec(argv, cwd, log_file)
 
     def _is_set_up(self, root, what):
-        if (Path(root) / run_loop.MANIFEST_REL).is_file() \
+        if (Path(root) / kc_environment.MANIFEST_REL).is_file() \
                 and self.installed.get(Path(root).resolve()) \
-                != run_loop.content_tree(root):
+                != loop_git.content_tree(root):
             self.broken.append(f"{what} in {root}, set up on another tree")
 
     def _wrap_up_session(self, *args, **kw):
@@ -383,7 +385,7 @@ class Pass:
 @contextlib.contextmanager
 def fixing(*args, **kw):
     with tempfile.TemporaryDirectory() as tmp, plain_git(), patched(
-            run_loop, WORKTREE_ROOT=Path(tmp) / "worktrees"), \
+            loop_git, WORKTREE_ROOT=Path(tmp) / "worktrees"), \
             fence(Path(tmp).resolve()):
         yield Pass(tmp, *args, **kw)
 

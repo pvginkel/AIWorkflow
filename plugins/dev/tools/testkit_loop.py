@@ -11,6 +11,9 @@ import subprocess
 import types
 from pathlib import Path
 
+import kc_session
+import loop_git
+import loop_halts
 from testkit_driver import REAL_KC_SESSION, RunLoop, patched, run_loop
 from testkit_git import FakeGit, sh
 from testkit_slice import reported
@@ -66,7 +69,7 @@ class ScriptedLoop(RunLoop):
         self.sweep_reds = set(sweep_reds or [])   # (component, verb) → red
         self.sweep_calls = []                     # (root, component, verb)
         self.fake_git = FakeGit(
-            spec_root=str(run_loop.spec_root_for(self.slice_dir) or ""))
+            spec_root=str(loop_git.spec_root_for(self.slice_dir) or ""))
         # With `test_phase` off nobody but the driver pushes.
         with contextlib.suppress(run_loop.project_config.ConfigError):
             self.fake_git.counts_landings = not run_loop.project_config.load(
@@ -77,7 +80,7 @@ class ScriptedLoop(RunLoop):
         self.sleeps = []
         self.gate_cwds = []   # where each scripted gate ran
         # A shared repo's phase worktrees go under the test's own tmp dir.
-        spec_root = run_loop.spec_root_for(self.slice_dir)
+        spec_root = loop_git.spec_root_for(self.slice_dir)
         self.worktree_root = ((spec_root.parent if spec_root
                                else self.slice_dir) / "scratch" / "worktrees")
         # The wrap-up is dispatched through a path of its own, straight to
@@ -99,8 +102,9 @@ class ScriptedLoop(RunLoop):
         self.setup_rcs = list(setup_rcs or [])
         self.setup_runs = []                       # (argv, cwd, spawns so far)
 
+    @contextlib.contextmanager
     def _faked_sessions(self):
-        outer = run_loop.run_kc_session
+        outer = kc_session.run_kc_session
 
         def route(prompt, cwd, timeout, agent=None, **kw):
             if agent == "wrap-up":
@@ -113,8 +117,9 @@ class ScriptedLoop(RunLoop):
                 f"a test reached the real run_kc_session (agent {agent!r})")
             return outer(prompt, cwd, timeout, agent=agent, **kw)
 
-        return patched(run_loop, run_kc_session=route,
-                       WORKTREE_ROOT=self.worktree_root)
+        with patched(kc_session, run_kc_session=route), \
+                patched(loop_git, WORKTREE_ROOT=self.worktree_root):
+            yield
 
     def _stand(self, *args):
         """No row beside a repo whose git is scripted (RealGitLoop has it)."""
@@ -137,7 +142,7 @@ class ScriptedLoop(RunLoop):
             "prompt": prompt, "cwd": cwd, "timeout": timeout, "agent": agent,
             "model": model, "effort": effort, "flags": list(flags or ()),
             "resume": resume_session, "env": dict(extra_env or {})})
-        result = run_loop.SessionResult()
+        result = kc_session.SessionResult()
         result.session_id = f"sess-wrap-{len(self.wrap_up_sessions)}"
         if on_session:
             on_session(result.session_id)
@@ -358,7 +363,7 @@ class SpawningLoop(ScriptedLoop):
         self.session_flags.append((role, list(flags or ())))
         self.session_resumes.append((role, resume_session, timeout))
         self.session_envs.append((role, dict(extra_env or {})))
-        result = run_loop.SessionResult()
+        result = kc_session.SessionResult()
         result.session_id = f"sess-{len(self.sessions)}"
         if on_session:
             on_session(result.session_id)
@@ -498,5 +503,5 @@ def halt_file(tmp):
     """The halt file's path for this test, pointed at by the module — absent
     until the test (or a script step's effect) touches it."""
     path = Path(tmp) / "quota-limit-halt-requested"
-    with patched(run_loop, HALT_FILE=path):
+    with patched(loop_halts, HALT_FILE=path):
         yield path
