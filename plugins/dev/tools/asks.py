@@ -9,7 +9,7 @@ and the stage registers that document with Pilot. Once Pilot has written the
 answers back into the document, `absorb` reads its answer lines into the
 store, where the continuation finds each entry's ruling. Nobody writes a
 block by hand, and nobody edits either file by hand. Stdlib only; importable
-by the loops and by close_out.py, and a CLI for the skills and the
+by the loops and by close_out_store.py, and a CLI for the skills and the
 sub-agents:
 
   init     create `asks/<n>-<slug>.json` under a slice folder, numbered after

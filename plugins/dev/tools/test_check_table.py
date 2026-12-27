@@ -19,7 +19,7 @@ if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
 import check_table  # noqa: E402
-import close_out  # noqa: E402
+import close_out_routes  # noqa: E402
 import delivery  # noqa: E402
 from loop_errors import Bailout  # noqa: E402
 from testkit_check_table import (  # noqa: E402
@@ -808,7 +808,7 @@ def test_a_check_that_is_gone_or_another_one_is_told_once_it_is_out():
         d.r.commands[FOLLOW] = [2]      # and the round is over behind that push
         assert d.deliver() is False and not d.out(d.deploy)
         [entry] = changed(d)
-        assert not seen and close_out.route(entry)[0] == "operator:risk"
+        assert not seen and close_out_routes.route(entry)[0] == "operator:risk"
         assert entry["headline"] == (
             "From the next slice on, pushes of App, Deploy and a repo that the "
             "file has no entry for go out without a check they had, or with "
@@ -885,7 +885,7 @@ def test_a_retired_check_has_an_event_of_its_own():
         assert d.deliver() is False and d.out(d.app)
         assert not changed(d), "it has the one event"
         [entry] = entries(d, "was retired on an answer")
-        assert close_out.route(entry)[0] == "operator:risk"
+        assert close_out_routes.route(entry)[0] == "operator:risk"
         assert f"- the check: `{SCAN}`" in entry["body"]
         assert "- the answer: `Retire it`, by ada, 2026-12-24T09:00:00Z, in "\
             "asks/1-push-check.md" in entry["body"]

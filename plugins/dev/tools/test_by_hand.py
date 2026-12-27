@@ -22,7 +22,9 @@ if str(TOOLS) not in sys.path:
 
 import asks_checks  # noqa: E402
 import by_hand  # noqa: E402
-import close_out  # noqa: E402
+import close_out_edits  # noqa: E402
+import close_out_store  # noqa: E402
+import close_out_wrap_up  # noqa: E402
 import plan_loop  # noqa: E402
 from testkit_check_table import BARE, LICENCES, TWO, WAITING, edits  # noqa: E402
 from testkit_delivery import SCAN, SCANNED, conf, door, entries, quiet  # noqa: E402
@@ -118,7 +120,7 @@ def seeded(d, home=None):
     """The hold's action as planning enters it."""
     loop = ScriptedLoop(d.slice_dir, [])
     loop.repo_root = home or d.app
-    close_out.seed_action(d.slice_dir, **loop._push_action(
+    close_out_edits.seed_action(d.slice_dir, **loop._push_action(
         "Deploy", [("../Deploy", "its cluster is down")], []))
     return held(d)
 
@@ -147,7 +149,7 @@ def test_the_run_brings_the_seeded_checks_to_its_own():
             with door(SCANNED, plan=HOLD) as d:
                 eid, was = seeded(d)["id"], read(held(d))
                 if told_anew:
-                    close_out.restate_entry(
+                    close_out_wrap_up.restate_entry(
                         d.slice_dir, eid, "wrap-up", "Push Deploy, by hand",
                         {"kept": was, "dropped": "Its cluster is down.",
                          "reworded": was.replace(by_hand.LEAD, "First:")}[
@@ -182,7 +184,7 @@ def test_a_later_phases_table_is_in_the_action_too():
         # what the slice took off its own pushes stands beside it
         assert lines(read(held(d))) == [f"sh -c {SCAN} &&",
                                         f"sh -c {LICENCES} &&"]
-        close_out.strike_entry(d.slice_dir, held(d)["id"], "pushed by hand")
+        close_out_edits.strike_entry(d.slice_dir, held(d)["id"], "pushed by hand")
         was = held(d)
         edits(d.app, BARE)
         d.r._report_hold(d.deploy, "its cluster is down")
@@ -208,7 +210,7 @@ def test_a_commit_the_run_cannot_push_goes_out_by_hand_with_its_checks_named():
                            V["test_clean"]])
             assert code == 0 and not r.script
             assert str(lib) not in load_state(slice_dir)["bases"]
-            [action] = [e for e in close_out._read_store(slice_dir)["entries"]
+            [action] = [e for e in close_out_store._read_store(slice_dir)["entries"]
                         if e["headline"].startswith("Take P1's commit ")]
             text = read(action)
             assert opens in text and lines(text) == cmds
@@ -237,8 +239,9 @@ def test_the_module_reaches_the_driver_through_the_loop_alone():
                              if isinstance(n, ast.Import) else
                              [n.module] if isinstance(n, ast.ImportFrom)
                              else [])}
-    assert imported == {"check_table", "close_out", "delivery", "pathlib",
-                        "project_config", "shlex"}
+    assert imported == {"check_table", "close_out_edits", "close_out_entry",
+                        "close_out_store", "close_out_text", "close_out_wrap_up", "delivery",
+                        "pathlib", "project_config", "shlex"}
     assert plan_loop.by_hand is by_hand
 
 

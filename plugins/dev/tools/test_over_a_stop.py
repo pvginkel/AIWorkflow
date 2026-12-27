@@ -18,7 +18,7 @@ TOOLS = Path(__file__).resolve().parent
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
-import close_out  # noqa: E402
+import close_out_routes  # noqa: E402
 import slice_commits  # noqa: E402
 import testkit_delivery  # noqa: E402
 from loop_errors import Bailout  # noqa: E402
@@ -58,7 +58,7 @@ def is_aside_alone(d, root, text):
     assert row["repo"] == str(root)
     assert f"+{text}" in Path(row["patch"]).read_text()
     assert Path(row["patch"]).name in "\n".join(event["body"])
-    assert close_out.route(event)[0] == "operator:risk"
+    assert close_out_routes.route(event)[0] == "operator:risk"
     assert not sh(root, "log", "--all", f"-S{text}", "--format=%s")
     assert not sh(root, "status", "--porcelain")
 
@@ -506,7 +506,7 @@ def test_an_edit_during_a_phases_gate_is_not_the_fix_rounds_to_commit():
             assert (Path(row["untracked"]) / "mine.md").read_text() == "my notes\n"
             assert Path(row["patch"]).name in (body := "\n".join(event["body"]))
             assert "while a phase's gate" in body, body
-            assert close_out.route(event)[0] == "operator:risk"
+            assert close_out_routes.route(event)[0] == "operator:risk"
             assert sorted(sh(d.app, "ls-files", "src", "mine.md").split()) == [
                 "src/fix.py", "src/slice.py", "src/two.py"]
             assert not sh(d.app, "log", "--all", "-Sby hand", "--format=%s")
@@ -1000,7 +1000,7 @@ def test_a_commit_on_a_detached_head_over_a_stop_has_a_branch():
         [row], [event] = put_asides(d.slice_dir)
         assert d.head(d.app, row["branch"]) == sha
         assert row["branch"] in "\n".join(event["body"])
-        assert close_out.route(event)[0] == "operator:risk"
+        assert close_out_routes.route(event)[0] == "operator:risk"
 
 
 def test_what_puts_a_blocked_fixer_right_over_the_gates_second_run_stays():

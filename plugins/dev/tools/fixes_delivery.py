@@ -57,13 +57,9 @@ import push_ask
 import put_aside
 import red_run
 import slice_commits
-from close_out import (
-    ReportError,
-    _join,
-    _read_store,
-    find_by_headline,
-    strike_entry,
-)
+from close_out_edits import strike_entry
+from close_out_store import ReportError, _read_store, find_by_headline
+from close_out_text import _join
 from loop_errors import Bailout, FixesLeftOut
 from slice_commits import LIKELY, SURE, Commit, match
 
@@ -1580,7 +1576,7 @@ def _tell_found(loop, fx: dict) -> None:
     went out, by an exit other than 0, or by none where a stop fell while it
     ran: an entry for the operator, once a push. A run hands it to acceptance,
     and the pass has none. The pass names the entry at its end
-    (`close_out.unasked`), since nobody reads the report for it by then."""
+    (`close_out_fixes.unasked`), since nobody reads the report for it by then."""
     for row in _pushes(loop, fx):
         ran = row["push"]
         if not row["pushed"] or not ran or ran["exit"] == 0:
@@ -1613,7 +1609,7 @@ def _tell_found(loop, fx: dict) -> None:
             labels=FOUND_LABELS)
 
 
-# By which that entry comes to the operator (close_out.py's table).
+# By which that entry comes to the operator (close_out_routes.py's table).
 FOUND_LABELS = {"trigger": "fault", "impact": "severe", "signal": "silent"}
 
 

@@ -260,42 +260,41 @@ import refactor_check  # noqa: E402
 import run_tail  # noqa: E402
 import slice_commits  # noqa: E402
 import take_back  # noqa: E402
-from close_out import (  # noqa: E402
-    ReportError,
-    _join,
-    _prose,
-    add_note,
-    append_entry,
-    counts_line,
-    dispatch_line,
-    entry_counts,
-    find_by_headline,
+from close_out import dispatch_line, verb_usage  # noqa: E402
+from close_out_document import render_report, stamp_header  # noqa: E402
+from close_out_edits import add_note, strike_entry  # noqa: E402
+from close_out_fixes import (  # noqa: E402
     fix_carded,
     fixes_card,
     fixes_landed,
     fixes_view,
     fixes_worklist,
+    set_left_out,
+    unasked,
+)
+from close_out_labels import tool_labels  # noqa: E402
+from close_out_store import (  # noqa: E402
+    ReportError,
+    append_entry,
+    find_by_headline,
     has_live_entries,
     init_report,
     live_entries,
-    owed_before_push,
-    owed_before_test,
     prerun_actions,
     record_path,
-    render_report,
     report_path,
-    restore_wrap_up_writes,
-    set_left_out,
-    stamp_header,
     store_path,
-    strike_entry,
-    tool_labels,
-    unasked,
-    verb_usage,
+)
+from close_out_text import _join, _prose  # noqa: E402
+from close_out_worklist import (  # noqa: E402
+    counts_line,
+    entry_counts,
+    owed_before_push,
+    owed_before_test,
     worklist,
     worklist_view,
-    wrap_up_dropped,
 )
+from close_out_wrap_up import restore_wrap_up_writes, wrap_up_dropped  # noqa: E402
 from loop_errors import Bailout, FixesLeftOut, Halted  # noqa: E402
 from redact_secrets import RedactionError, is_examined, redact  # noqa: E402
 from run_prompts import (  # noqa: E402
@@ -3509,7 +3508,7 @@ SWEEP_PLACED_MARKS = {"phase": "the slice's",
 # the suite,
 # red at random on an ordinary condition and loud when it is, its fix not
 # known. The fix table closes that (row 10, loud), and the entry's `card:`
-# proposal makes it a card request instead (close_out._card_proposed).
+# proposal makes it a card request instead (close_out_routes._card_proposed).
 FLAKE_LABELS = {"trigger": "ordinary-condition", "impact": "degraded",
                 "signal": "loud", "fix": "unknown", "area": "plain"}
 
@@ -8153,7 +8152,7 @@ class RunLoop:
         them — replaced every load, never accumulated: a phase done since
         stands in `landed`, and one the plan dropped is no repo of the
         slice's. The close-out routes read them with the landed roots
-        (`close_out.touched_repos`), so an entry naming the repo a phase
+        (`close_out_slices.touched_repos`), so an entry naming the repo a phase
         still in its rounds targets is not elsewhere. Where each stands as the
         run first sees it is what a commit nobody reported is told by
         (`slice_commits.watch`)."""
@@ -20992,7 +20991,7 @@ class RunLoop:
         self._save_state()
 
     def _fixes_record(self, fx: dict) -> None:
-        """The record, the driver's, through close_out's functions: each
+        """The record, the driver's, through close_out_fixes's functions: each
         landed fix ruled done with what was fixed, the gate on record, how its
         push ended and the commit as the upstream holds it (`fixes_landed`);
         a left-out

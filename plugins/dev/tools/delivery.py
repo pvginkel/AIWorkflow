@@ -53,14 +53,8 @@ import push_ask
 import red_run
 import run_tail
 import slice_commits
-from close_out import (
-    ReportError,
-    _read_store,
-    add_note,
-    find_by_headline,
-    strike_entry,
-    unstrike_entry,
-)
+from close_out_edits import add_note, strike_entry, unstrike_entry
+from close_out_store import ReportError, _read_store, find_by_headline
 from loop_errors import Bailout
 from project_command import DIR_ENV
 from project_command import tail as _tail
@@ -1752,8 +1746,8 @@ def _say_unread(loop, rnd: dict, root: Path) -> None:
 # How a check says that an answer to an earlier stop let a hit of it out
 # (docs/project-contract.md § Delivery).
 LET_OUT = "ACCEPTED"
-# By which the entry comes to the operator (close_out.py's table): nothing else
-# would show an answer that is not theirs.
+# By which the entry comes to the operator (close_out_routes.py's table): nothing
+# else would show an answer that is not theirs.
 LET_OUT_LABELS = {"trigger": "fault", "impact": "severe", "signal": "silent"}
 
 

@@ -3,7 +3,7 @@
 
 Some close-out entries are owed before the push or before Acceptance: one
 that may describe something the push must not carry, one that says a criterion
-is worded wrong, a precondition the operator sets up (close_out.py picks them,
+is worded wrong, a precondition the operator sets up (close_out_worklist.py picks them,
 `owed_before_push` and `owed_before_test`). The wrap-up fixes each, which
 strikes it, or notes why it holds nothing up (`note --clears`). A wrap-up can
 be left out, though, and an entry can come after it, and nothing else reads
@@ -28,31 +28,23 @@ from pathlib import Path
 import asks_checks
 import let_out
 import slice_commits
-from close_out import (
+from close_out_document import _section
+from close_out_edits import add_note, strike_entry
+from close_out_entry import DROPPED, RUN_LOOP, _option_lines
+from close_out_labels import effective_labels, repo_key
+from close_out_slices import _verification
+from close_out_store import CLEARABLE, ReportError, _read_store, record_path
+from close_out_text import _join, _prose
+from close_out_worklist import (
     _WRAP_UP_BY_RE,
-    CLEARABLE,
-    DROPPED,
     OWED_ON,
-    RUN_LOOP,
-    ReportError,
-    _join,
-    _option_lines,
-    _prose,
-    _read_store,
-    _section,
-    _verification,
-    add_note,
-    effective_labels,
     names_file,
     operators_word,
     owed_before_push,
     owed_before_test,
     preconditions,
-    record_path,
-    repo_key,
     standing_clear,
     standing_unsettled,
-    strike_entry,
 )
 from loop_errors import Bailout
 from tail_prompts import TEST_MET_BLOCK, TEST_MET_ROW

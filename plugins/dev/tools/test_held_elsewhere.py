@@ -19,7 +19,7 @@ TOOLS = Path(__file__).resolve().parent
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
-import close_out  # noqa: E402
+import close_out_routes  # noqa: E402
 import delivery  # noqa: E402
 import held_elsewhere  # noqa: E402
 import preflight  # noqa: E402
@@ -507,7 +507,7 @@ def test_a_red_of_it_leaves_no_fix_of_another_repo_out():
         assert entry["headline"].startswith(f"{APP}/client's test is red")
         assert "its files are in Client, which they did not change" \
             in flat(" ".join(entry["body"]))
-        assert close_out.route(entry)[0] == "card:author"
+        assert close_out_routes.route(entry)[0] == "card:author"
 
 
 # -- preflight ----------------------------------------------------------------------

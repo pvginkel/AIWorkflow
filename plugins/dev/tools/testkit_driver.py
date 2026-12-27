@@ -14,6 +14,7 @@ import os
 import tempfile
 from pathlib import Path
 
+import close_out_store
 import pilot_client
 import run_loop
 
@@ -105,6 +106,11 @@ def _no_pilot(request, timeout=None):
 
 
 pilot_client.OPENER = _no_pilot
+
+# The day the close-out report dates what it writes is the one the suite was loaded on: a
+# test asks for it more than once, and midnight can fall between two of its calls.
+_DAY = close_out_store._today()
+close_out_store._today = lambda: _DAY
 
 
 class patched(contextlib.ContextDecorator):

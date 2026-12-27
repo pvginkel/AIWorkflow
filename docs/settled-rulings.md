@@ -87,7 +87,7 @@ one, the ruling is rewritten to the new decision, never kept beside it with an e
   self-report; batched page reads are the one open A/B, the operator's option.
 - **The close-out report is triaged at the source** (0.9.57–0.9.59, ruled 2026-09-29;
   `docs/research/close-out-triage-plan-2026-09-29.md` § 5 has every decision): the author of an
-  entry labels it and a table in `close_out.py` routes it — no author and no agent picks a
+  entry labels it and a table in `close_out_routes.py` routes it — no author and no agent picks a
   disposition, and the policy is one for every project. **No Focus lines, no Summary, no sheet
   or list over the entries** ("I don't read the summary"). The one-line `summary` in the front
   matter of the document Pilot reads (0.10.2) is not that Summary: it is the format's line that

@@ -484,7 +484,7 @@ WRAP_UP_LEFT_OUT_OWED = (
 # it asks to land them, and Agree is a `fix now` the fixes pass makes — the
 # commits cherry-picked onto its branch, gated once over them, landed, and
 # what the wrap-up wrote to the store brought back. Its Consequence does not
-# open with "none": the event comes to the operator (close_out's
+# open with "none": the event comes to the operator (close_out_routes's
 # LANDING_ROUTE, on its `left_out` record).
 WRAP_UP_LANDING_PROPOSAL = (
     "fix now: land the wrap-up's branches — {branches} — gated once over them")

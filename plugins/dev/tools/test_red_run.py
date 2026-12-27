@@ -20,7 +20,7 @@ TOOLS = Path(__file__).resolve().parent
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
-import close_out  # noqa: E402
+import close_out_routes  # noqa: E402
 import red_run  # noqa: E402
 from loop_errors import Bailout  # noqa: E402
 from testkit_driver import PROJECT, parse_plan, patched, run_loop  # noqa: E402
@@ -1402,7 +1402,7 @@ def test_a_fixer_blocked_on_a_red_that_passed_again_stops_nothing():
             "The test-fixer was blocked on repo/app's red in full test run r1, "
             "which then passed, and the run went on")
         assert "no browser here" in flat("\n".join(event["body"]))
-        assert close_out.route(event)[0] == "record"
+        assert close_out_routes.route(event)[0] == "record"
 
 
 def test_a_blocked_fixers_event_is_entered_once_and_never_for_a_red_again():
@@ -1882,7 +1882,7 @@ def test_it_never_imports_the_driver():
                              if isinstance(n, ast.Import) else
                              [n.module] if isinstance(n, ast.ImportFrom)
                              else [])}
-    assert imported == {"pathlib", "close_out", "loop_errors", "over_a_stop",
+    assert imported == {"pathlib", "close_out_store", "loop_errors", "over_a_stop",
                         "project_command", "sweep_prompts"}
 
 

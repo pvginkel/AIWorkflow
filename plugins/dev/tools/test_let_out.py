@@ -17,7 +17,8 @@ TOOLS = Path(__file__).resolve().parent
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
-import close_out  # noqa: E402
+import close_out_edits  # noqa: E402
+import close_out_store  # noqa: E402
 import let_out  # noqa: E402
 import owed  # noqa: E402
 from loop_errors import Bailout  # noqa: E402
@@ -30,7 +31,7 @@ from testkit_slice import append_phase  # noqa: E402
 
 def enter(x, headline="A race", body="In `src/app.py`.", by="code-reviewer R1",
           kind="defect", area="sensitive", repo="App", **kw):
-    return close_out.append_entry(
+    return close_out_store.append_entry(
         x.slice_dir, kind, headline, body, consequence="two writers lose one",
         provenance="read — code-reviewer", by=by, proposal="Take the lock.",
         labels={"trigger": "rare-condition", "impact": "broken",
@@ -67,8 +68,8 @@ def phase_in_deploy(x, path="src/app.py", text="changed = 'by P2'\n"):
 def cleared(x, *eids):
     """The wrap-up over and landed, with a clearing note on each entry."""
     for eid in eids:
-        close_out.add_note(x.slice_dir, eid, "wrap-up", "Nothing of it is new.",
-                           clears="push")
+        close_out_edits.add_note(x.slice_dir, eid, "wrap-up", "Nothing of it is new.",
+                                 clears="push")
     x.r.state["wrap_up"] = {"outcome": "landed", "store": "s",
                             "entries": list(eids)}
     quiet(lambda: owed.stamp(x.r))
@@ -76,7 +77,7 @@ def cleared(x, *eids):
 
 def to_come(x, eid):
     """Whether the hold takes the entry for one about a push still to come."""
-    [entry] = [e for e in close_out._read_store(x.slice_dir)["entries"]
+    [entry] = [e for e in close_out_store._read_store(x.slice_dir)["entries"]
                if e["id"] == eid]
     return let_out.to_come(x.r)(entry)
 
@@ -109,8 +110,8 @@ def test_what_a_push_took_out_is_not_asked_about_before_the_next():
         changes(x.app, text="changed = 'again'\n")
         assert asked(x) == [] and x.out(x.app)
             # an amendment makes it another fact
-        close_out.amend_entry(x.slice_dir, eid, amended_by="code-reviewer R2",
-                              note="another one", body="In `src/app.py`, twice.")
+        close_out_edits.amend_entry(x.slice_dir, eid, amended_by="code-reviewer R2",
+                                    note="another one", body="In `src/app.py`, twice.")
         assert asked(x) == [eid]
 
 
@@ -276,9 +277,9 @@ def test_an_amendment_that_went_out_with_one_repo_is_news_for_the_other():
         eid = enter(x, body=f"In `src/slice.py`, and in `Deploy/{KEYS}`.")
         cleared(x, eid)
         assert asked(x) == [] and x.out(x.app) and x.out(x.deploy)
-        close_out.amend_entry(x.slice_dir, eid, amended_by="code-reviewer R2",
-                              note="the live key", body="The live key, in "
-                              f"`src/slice.py` and in `Deploy/{KEYS}`.")
+        close_out_edits.amend_entry(x.slice_dir, eid, amended_by="code-reviewer R2",
+                                    note="the live key", body="The live key, in "
+                                    f"`src/slice.py` and in `Deploy/{KEYS}`.")
         cleared(x, eid)
         local_commit(x.app, "src/other.py")
         assert asked(x) == [] and x.out(x.app)
@@ -395,13 +396,13 @@ def test_what_another_role_says_on_an_acceptance_entry_holds_the_next_push():
 
     def enters(loop):
         held["id"] = enter(x, by="test-agent test r1", area="plain")
-        close_out.relabel_entry(x.slice_dir, held["id"], "test-agent test r1",
-                                "It is the token.", labels={"area": "sensitive"})
+        close_out_edits.relabel_entry(x.slice_dir, held["id"], "test-agent test r1",
+                                      "It is the token.", labels={"area": "sensitive"})
 
     def marks(loop):
         changes(x.app, text="token = 'live'\n")
-        close_out.add_note(x.slice_dir, held["id"], "code-writer P2 r1",
-                           "P2's first commit holds it.", unsettled="push")
+        close_out_edits.add_note(x.slice_dir, held["id"], "code-writer P2 r1",
+                                 "P2's first commit holds it.", unsettled="push")
 
     for says in (marks, lambda loop: changes(x.app)):
         with door(ahead=("App",)) as x:
@@ -438,8 +439,8 @@ def test_a_label_that_has_an_entry_owed_since_the_push_holds_the_next():
             eid = enter(x, area="plain")
             assert asked(x) == [] and x.out(x.app)
             changes(x.app, text="print(token)\n")
-            close_out.relabel_entry(x.slice_dir, eid, "code-reviewer R2",
-                                    "P2 has it print the token.", labels=labels)
+            close_out_edits.relabel_entry(x.slice_dir, eid, "code-reviewer R2",
+                                          "P2 has it print the token.", labels=labels)
             assert asked(x) == ([eid] if owes else [])
             if owes:        # and the operator reads why
                 stop = x.stops("owed_hold")
@@ -459,9 +460,9 @@ def test_what_a_phases_role_enters_after_a_push_holds_the_next():
             late = enter(x, by=by, headline="A token in the finding's phase")
             local_commit(x.app, "src/other.py")
             assert asked(x) == [late], by
-            close_out.strike_entry(x.slice_dir, late, "fixed", by=by)
-            close_out.add_note(x.slice_dir, old, by, "P2's commit holds one.",
-                               unsettled="push")
+            close_out_edits.strike_entry(x.slice_dir, late, "fixed", by=by)
+            close_out_edits.add_note(x.slice_dir, old, by, "P2's commit holds one.",
+                                     unsettled="push")
             assert asked(x) == [old], by
 
 
@@ -469,10 +470,10 @@ def test_an_entry_put_back_since_the_push_was_never_let_out():
     """It stood struck when the push went out, so the hold let nothing through."""
     with door(ahead=("App",)) as x:
         eid = enter(x)
-        close_out.strike_entry(x.slice_dir, eid, "fixed", by="code-writer P1")
+        close_out_edits.strike_entry(x.slice_dir, eid, "fixed", by="code-writer P1")
         assert asked(x) == []
-        close_out.unstrike_entry(x.slice_dir, eid, "code-reviewer R2",
-                                 "the commit is another's")
+        close_out_edits.unstrike_entry(x.slice_dir, eid, "code-reviewer R2",
+                                       "the commit is another's")
         local_commit(x.app, "src/other.py")
         assert asked(x) == [eid]
 
@@ -485,10 +486,10 @@ def test_a_strike_that_a_later_phase_made_and_its_reviewer_took_off_asks():
         cleared(x, eid)
         assert asked(x) == []
         changes(x.app)
-        close_out.strike_entry(x.slice_dir, eid, "it no longer prints it",
-                               by="code-writer P2 r1")
-        close_out.unstrike_entry(x.slice_dir, eid, "code-reviewer R2",
-                                 "it prints it twice now")
+        close_out_edits.strike_entry(x.slice_dir, eid, "it no longer prints it",
+                                     by="code-writer P2 r1")
+        close_out_edits.unstrike_entry(x.slice_dir, eid, "code-reviewer R2",
+                                       "it prints it twice now")
         assert asked(x) == [eid]
 
 
@@ -496,8 +497,8 @@ def test_what_is_owed_before_the_test_phase_is_asked_after_a_push_as_before():
     with door(ahead=("App",)) as x:
         changes(x.app)
         eid = enter(x, area="plain", due="test")
-        close_out.add_note(x.slice_dir, eid, "wrap-up", "Worded right.",
-                           clears="test")
+        close_out_edits.add_note(x.slice_dir, eid, "wrap-up", "Worded right.",
+                                 clears="test")
         quiet(lambda: owed.stamp(x.r))
         assert asked(x) == [] and x.out(x.app)
         changes(x.app, text="changed = 'again'\n")
@@ -616,8 +617,8 @@ def test_the_module_reaches_the_driver_through_the_loop_alone():
                              if isinstance(n, ast.Import) else
                              [n.module] if isinstance(n, ast.ImportFrom)
                              else [])}
-    assert imported == {"close_out", "collections.abc", "pathlib", "re",
-                        "slice_commits"}
+    assert imported == {"close_out_entry", "close_out_labels", "close_out_worklist",
+                        "collections.abc", "pathlib", "re", "slice_commits"}
 
 
 def test_commits_written_anew_with_nothing_pushed_let_nothing_out():

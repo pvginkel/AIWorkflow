@@ -26,14 +26,11 @@ from pathlib import Path
 import check_table
 import delivery
 import project_config
-from close_out import (
-    RUN_LOOP,
-    ReportError,
-    _lines,
-    _read_store,
-    amend_entry,
-    restate_entry,
-)
+from close_out_edits import amend_entry
+from close_out_entry import RUN_LOOP
+from close_out_store import ReportError, _read_store
+from close_out_text import _lines
+from close_out_wrap_up import restate_entry
 
 # Opens the paragraph, and is what an entry's own is known by.
 LEAD = "**Before you push.**"

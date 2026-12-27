@@ -7,7 +7,10 @@ import json
 import shutil
 from pathlib import Path
 
-import close_out
+import close_out_document
+import close_out_routes
+import close_out_slices
+import close_out_store
 from testkit_driver import PROJECT, Bailout
 from testkit_git import sh, with_origin
 
@@ -137,7 +140,7 @@ def entries_in_full(slice_dir):
     except FileNotFoundError:
         return ""
     ids = [e["id"] for e in data["entries"]]
-    return close_out.show_view(slice_dir, ids) if ids else ""
+    return close_out_document.show_view(slice_dir, ids) if ids else ""
 
 
 def make_sibling(tmp, name="Sibling", manifest=True):
@@ -175,7 +178,7 @@ def the_one_entry(slice_dir):
     entries = json.loads((slice_dir / "close-out.json").read_text())["entries"]
     assert len(entries) == 1, [e["headline"] for e in entries]
     entry = entries[0]
-    return entry, close_out.route(entry, close_out.touched_repos(slice_dir))[0]
+    return entry, close_out_routes.route(entry, close_out_slices.touched_repos(slice_dir))[0]
 
 
 DOC_SELECTING_RC = rc() + "\n[doc_gate]\nselection = true\n"
@@ -219,10 +222,10 @@ DOCS = "phase/074-docs"
 def plant_waiting(slice_dir):
     """An entry the table gives the wrap-up: an unlabelled defect, which it
     labels from its text."""
-    close_out.init_report(slice_dir)
-    close_out.append_entry(slice_dir, "Bugs", "a page reads wrong", "body",
-                           consequence="the page misleads a reader",
-                           provenance="read P1")
+    close_out_store.init_report(slice_dir)
+    close_out_store.append_entry(slice_dir, "Bugs", "a page reads wrong", "body",
+                                 consequence="the page misleads a reader",
+                                 provenance="read P1")
 
 
 def tail_world(tmp, config=None):

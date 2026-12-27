@@ -57,7 +57,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import close_out  # noqa: E402
+import close_out_rulings  # noqa: E402
+import close_out_store  # noqa: E402
 import plan_loop  # noqa: E402
 import run_loop  # noqa: E402
 from run_loop import run_records_dir, spec_repo_name  # noqa: E402
@@ -234,9 +235,9 @@ def slice_facts(slice_dir: Path, filing: dict | None = None) -> dict:
                        ("code_review_findings", code_review_findings(slice_dir))):
         if found:
             facts[key] = found
-    store = run_loop._read_json(slice_dir / close_out.STORE_NAME)
+    store = run_loop._read_json(slice_dir / close_out_store.STORE_NAME)
     if isinstance(store, dict) and isinstance(store.get("entries"), list):
-        counts = close_out.fates(store)
+        counts = close_out_rulings.fates(store)
         if counts is not None:
             facts["close_out"] = counts
     if filing:

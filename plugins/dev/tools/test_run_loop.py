@@ -36,6 +36,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import asks_checks  # noqa: E402
 import close_out  # noqa: E402
+import close_out_document  # noqa: E402
+import close_out_edits  # noqa: E402
+import close_out_entry  # noqa: E402
+import close_out_fixes  # noqa: E402
+import close_out_routes  # noqa: E402
+import close_out_slices  # noqa: E402
+import close_out_store  # noqa: E402
+import close_out_worklist  # noqa: E402
+import close_out_wrap_up  # noqa: E402
 import pilot_client  # noqa: E402
 import pilot_steps  # noqa: E402
 import testkit_fixes  # noqa: E402
@@ -5266,7 +5275,7 @@ def test_a_doc_gates_red_the_last_green_tree_has_not_is_the_commits():
                 [(1, [T_SORT]), (0, [])], component="frontend",
                 tree=[(1, [T_SORT])], base=[(1, None)],
                 whole_base=[(1, names)]))
-            close_out.init_report(r.slice_dir)
+            close_out_store.init_report(r.slice_dir)
             edit(repo, "frontend/App.tsx", "app, fixed\n")
             ds = gate_record(r)
             green, m = doc_measured(r, ds)
@@ -8576,7 +8585,7 @@ def test_report_is_rendered_before_the_doc_phase_and_at_completion():
                               severity="major")
         run_loop.append_entry(d, "Bugs", "a minor", "b3", consequence="c3",
                               provenance="read P1 r1", severity="minor")
-        close_out.strike_entry(d, "B1", "dup of B3")
+        close_out_edits.strike_entry(d, "B1", "dup of B3")
         plant["planted"] = load_report(d)
 
     def snapshot(loop):
@@ -8770,12 +8779,12 @@ def test_a_resume_that_dispatches_nothing_reports_the_stop_at_completion():
     nothing left to run behind it: the resume takes the verdict and completes
     without a session. It enters the stop as it takes it, and where that entry
     could not be written, once more when the run is over."""
-    refused = iter([close_out.ReportError("the store is locked")])
+    refused = iter([close_out_store.ReportError("the store is locked")])
 
     def busy(*args, **kw):
         for error in refused:
             raise error
-        return close_out.append_entry(*args, **kw)
+        return close_out_store.append_entry(*args, **kw)
     with tempfile.TemporaryDirectory() as tmp, patched(
             run_loop, append_entry=busy):
         slice_dir, repo = make_slice(
@@ -8877,8 +8886,8 @@ def test_the_drivers_entries_are_committed_before_the_next_dispatch():
                                == store.read_text(),
                                committed_entry_ids(loop))
             # the role's own entry, the store committed by name
-            close_out.append_entry(loop.slice_dir, "defect", "the writer's",
-                                   "body", consequence="c")
+            close_out_store.append_entry(loop.slice_dir, "defect", "the writer's",
+                                         "body", consequence="c")
             loop.specs_git("add", "--", str(store))
             loop.specs_git("commit", "-m", "slice 074: P1 built", "--",
                            str(store))
@@ -13940,7 +13949,7 @@ def test_a_lint_the_base_fails_too_is_passed_over_as_a_suite_is():
     base, and in the report as the lint it is."""
     with tempfile.TemporaryDirectory() as tmp, plain_git():
         r, repo = selecting_tail(tmp, reds=["backend lint"])
-        close_out.init_report(r.slice_dir)
+        close_out_store.init_report(r.slice_dir)
         wrap_up_branches(repo)
         wu = gate_record(r)
         noted_red(r, repo, "backend")
@@ -13974,7 +13983,7 @@ def test_the_gate_after_a_fix_covers_the_paths_it_was_red_over():
         for args in (["init", "-b", "main"],
                      ["commit", "--allow-empty", "-m", "init"]):
             sh(Path(tmp) / "specs", *args)
-        close_out.init_report(r.slice_dir)
+        close_out_store.init_report(r.slice_dir)
         r.state.update(bases={str(repo): "main"}, phases={})
         r.script.append(("test-fixer", {"outcome": "clean", "summary": "back"},
                          lambda _: edit(repo, "backend/api.py", API)))
@@ -14093,7 +14102,7 @@ def test_a_doc_gates_red_older_than_the_commits_is_a_card_request():
             [(1, [T_OLD]), (0, [])], component="frontend",
             tree=[(1, [T_OLD])], base=[(1, [T_OLD])]))
         slice_dir = r.slice_dir
-        close_out.init_report(slice_dir)
+        close_out_store.init_report(slice_dir)
         swept = sh(repo, "rev-parse", "HEAD")
         edit(repo, "frontend/App.tsx", "app, fixed\n")
         ds = gate_record(r)
@@ -14202,7 +14211,7 @@ def test_an_older_red_beside_another_or_red_again_is_the_commits():
              ["older"], "red")):
         with tempfile.TemporaryDirectory() as tmp, plain_git():
             r, repo = selecting_tail(tmp, suites=suites)
-            close_out.init_report(r.slice_dir)
+            close_out_store.init_report(r.slice_dir)
             edit(repo, "frontend/App.tsx", "app, fixed\n")
             ds = gate_record(r)
             green, m = doc_measured(r, ds)
@@ -14217,7 +14226,7 @@ def test_an_older_red_beside_another_or_red_again_is_the_commits():
         r, repo = selecting_tail(tmp, suites=one_suite(
             [(1, [T_OLD]), (0, [])] * 2, component="frontend",
             tree=[(1, [T_OLD])] * 2, base=[(1, [T_OLD])] * 2))
-        close_out.init_report(r.slice_dir)
+        close_out_store.init_report(r.slice_dir)
         ds = gate_record(r)
         for text in ("app, fixed\n", "app, fixed again\n"):
             edit(repo, "frontend/App.tsx", text)
@@ -14251,7 +14260,7 @@ def test_a_doc_gates_red_with_no_list_is_measured_by_its_selection_again():
                     tmp, base_setup_rcs=[setup], suites=one_suite(
                         [(1, names), (0, None)], component="backend",
                         whole_base=[base] if base else []))
-                close_out.init_report(r.slice_dir)
+                close_out_store.init_report(r.slice_dir)
                 edit(repo, "frontend/App.tsx", "app, fixed\n")
                 edit(repo, "backend/api.py", API.replace("x * 2", "x + x"))
                 ds = gate_record(r)
@@ -18532,8 +18541,8 @@ def wrap_up_fixes(repo=None, sib=None, then=None):
             loop.fake_git.commit_on(repo, WRAP, W1)
         if sib:
             loop.fake_git.commit_on(sib, WRAP, SW1)
-        close_out.strike_entry(loop.slice_dir, "B1", "fixed", by="wrap-up",
-                               commit=W1)
+        close_out_edits.strike_entry(loop.slice_dir, "B1", "fixed", by="wrap-up",
+                                     commit=W1)
         if then:
             then(loop)
     return effect
@@ -18550,15 +18559,15 @@ def test_the_wrap_up_is_skipped_when_nothing_waits():
     the table keeps from it is reason enough to dispatch it."""
     for plant, dispatched in ((lambda d: None, False),
                               (lambda d: (plant_waiting(d),
-                                          close_out.strike_entry(
+                                          close_out_edits.strike_entry(
                                               d, "B1", "resolved")), False),
-                              (lambda d: close_out.append_entry(
+                              (lambda d: close_out_store.append_entry(
                                   d, "Notable events", "a stop", "body",
                                   consequence="none", provenance="witnessed"),
                                True)):
         with tempfile.TemporaryDirectory() as tmp:
             slice_dir, repo = make_slice(tmp)
-            close_out.init_report(slice_dir)
+            close_out_store.init_report(slice_dir)
             plant(slice_dir)
             r = ScriptedLoop(slice_dir, wrap_script(repo), repo_root=repo)
             assert run_to_exit(r) == 0
@@ -18590,13 +18599,13 @@ def test_the_wrap_up_answers_for_its_work_list_and_for_what_is_owed():
         for headline, extra in (("V01 is worded wrong", {"due": "test"}),
                                 ("an address in the tests", {"due": "push"}),
                                 ("a slow page", {})):
-            close_out.append_entry(slice_dir, "Bugs", headline, "body",
-                                   consequence="c", provenance="read P1",
-                                   labels=closed, **extra)
-        assert [e["id"] for e, _ in close_out.worklist(slice_dir)] == ["B1"]
+            close_out_store.append_entry(slice_dir, "Bugs", headline, "body",
+                                         consequence="c", provenance="read P1",
+                                         labels=closed, **extra)
+        assert [e["id"] for e, _ in close_out_worklist.worklist(slice_dir)] == ["B1"]
         r = ScriptedLoop(slice_dir, wrap_script(repo), repo_root=repo)
         assert run_to_exit(r) == 4, "neither settled: the hold"
-        assert close_out.live_ids(slice_dir) == {"B1", "B2", "B3", "B4"}
+        assert close_out_store.live_ids(slice_dir) == {"B1", "B2", "B3", "B4"}
         assert load_state(slice_dir)["wrap_up"]["entries"] == [
             "B1", "B3", "B2"]
         prompt = flat(r.wrap_up_sessions[0]["prompt"])
@@ -18622,15 +18631,15 @@ def test_a_phase_added_while_the_wrap_up_or_the_docs_are_made_runs_first():
 
             def adds(loop, slice_dir=slice_dir):
                 append_phase("2", "Added")(loop)
-                close_out.append_entry(slice_dir, "Bugs", "an address goes out",
-                                       "b", consequence="it is public",
-                                       due="push")
+                close_out_store.append_entry(slice_dir, "Bugs", "an address goes out",
+                                             "b", consequence="it is public",
+                                             due="push")
 
             def settles(loop, slice_dir=slice_dir):
-                [eid] = [eid for eid, headline in close_out.live_entries(
+                [eid] = [eid for eid, headline in close_out_store.live_entries(
                     slice_dir, "Bugs") if headline == "an address goes out"]
-                close_out.strike_entry(slice_dir, eid, "taken out",
-                                       by="code-writer P2 r1")
+                close_out_edits.strike_entry(slice_dir, eid, "taken out",
+                                             by="code-writer P2 r1")
 
             script = [V["exec_done"], V["review_signoff"],
                       *([] if in_wrap_up else [(*V["doc_done"], adds)]),
@@ -18840,12 +18849,12 @@ def left_out_run(tmp, step, reason, outcome, **kw):
     store = json.loads((slice_dir / "close-out.json").read_text())
     [event] = left_out_event(slice_dir)
     [b1] = [e for e in store["entries"] if e["id"] == "B1"]
-    [note] = [n for n in b1["notes"] if n.get("history") == close_out.DROPPED]
+    [note] = [n for n in b1["notes"] if n.get("history") == close_out_entry.DROPPED]
     assert note["by"] == "the run loop"
     assert ("and was left out of the landing: " + reason) in note["text"][0]
     for e in store["entries"]:
         e["notes"] = [n for n in e["notes"]
-                      if n.get("history") != close_out.DROPPED]
+                      if n.get("history") != close_out_entry.DROPPED]
     assert [e for e in store["entries"] if e["id"] != event["id"]] \
         == r.store_at_dispatch["entries"]
     assert event["headline"].startswith(
@@ -18870,12 +18879,12 @@ def left_out_run(tmp, step, reason, outcome, **kw):
             "taken back", "slice 074: close-out report back to where it stood "
             f"before the wrap-up ({r.state['wrap_up']['store']})"]
         assert record["entries"] == ["B1"]
-        assert close_out.route(event)[0] == "operator:landing"
+        assert close_out_routes.route(event)[0] == "operator:landing"
     else:
         assert event["consequence"].startswith("none in this run")
         assert "left_out" not in event and not event["proposal"]
     # never on the wrap-up's own list
-    assert [e["id"] for e, _ in close_out.worklist(slice_dir)] == ["B1"]
+    assert [e["id"] for e, _ in close_out_worklist.worklist(slice_dir)] == ["B1"]
     report = load_report(slice_dir)
     assert f"{event['id']} — The wrap-up was left out" in report
     assert "wrap-up left out" in " ".join(report.split())
@@ -19142,7 +19151,7 @@ def test_a_red_the_base_has_too_is_a_card_request_and_the_wrap_up_lands():
             f"{name}/{PROJECT}'s test was red under the wrap-up's gate, and "
             "without the wrap-up's commits too" for name in logs]
         for entry, name in zip(defects, logs, strict=True):
-            assert close_out.route(entry, close_out.touched_repos(
+            assert close_out_routes.route(entry, close_out_slices.touched_repos(
                 slice_dir))[0] == "card:author"
             assert entry["proposal"].startswith(
                 f"card: make {name}/{PROJECT}'s test pass every time")
@@ -19335,7 +19344,7 @@ def test_a_red_no_test_had_twice_with_the_wrap_ups_commits_is_nobodys():
                         f"{red['logs'][-1]} is the run without them) — "
                         "nobody's red, and the wrap-up is not left out over it"
                         ) in log_of(r)
-                close_out.init_report(r.slice_dir)
+                close_out_store.init_report(r.slice_dir)
                 # a fix phase moved the base since: a flake is one all the same
                 r._wrap_up_decide(wu, "landed")
                 assert "red_since" not in r.state["gate_sweep"]
@@ -19429,7 +19438,7 @@ def test_a_test_the_full_run_noted_is_nobodys_under_the_wrap_ups_gate():
                     continue
                 [base] = wu["base_reds"]
                 assert base.get("noted", False) is (comes == "noted")
-                close_out.init_report(r.slice_dir)
+                close_out_store.init_report(r.slice_dir)
                 r._wrap_up_decide(wu, "landed")
                 # a fix phase moved the base since
                 owed = "red_since" in r.state["gate_sweep"]
@@ -19456,7 +19465,7 @@ def test_a_red_on_another_test_of_a_noted_suite_has_an_entry_of_its_own():
             assert reason is None, reason
             [red] = wu["base_reds"]
             assert "noted" not in red
-            close_out.init_report(r.slice_dir)
+            close_out_store.init_report(r.slice_dir)
             red.pop("moved", None)  # as on the commit that run was made on
             r._wrap_up_decide(wu, "landed")
             entry, route = the_one_entry(r.slice_dir)
@@ -19824,7 +19833,7 @@ def test_a_green_the_run_made_again_took_is_said_to_be_that_ones():
     with tempfile.TemporaryDirectory() as tmp, plain_git():
         r, repo = selecting_tail(tmp, suites={
             ("backend", "gate"): [(1, None)] * 3})
-        close_out.init_report(r.slice_dir)
+        close_out_store.init_report(r.slice_dir)
         wrap_up_branches(repo)
         r._note_greens(repo, r._tree_now(repo), [
             (component_argv("backend"), "green", "/p3.log")], "P3 gate r1")
@@ -19847,7 +19856,7 @@ def test_a_red_in_a_repo_the_full_run_never_covered_goes_to_that_run():
     with tempfile.TemporaryDirectory() as tmp, plain_git():
         r, repo = selecting_tail(tmp, suites={
             ("frontend", "gate"): [(1, None)] * 3})
-        close_out.init_report(r.slice_dir)
+        close_out_store.init_report(r.slice_dir)
         wrap_up_branches(repo)
         wu = gate_record(r)
         del r.state["gate_sweep"]["commits"][str(repo)]
@@ -19991,7 +20000,7 @@ def test_a_resume_into_the_wrap_up_starts_it_again_from_a_clean_slate():
         state = load_state(slice_dir)
         assert state["run_phase"] == "wrap-up" and "doc_phase" not in state
         assert state["wrap_up"]["store"] == "spec1"
-        assert not close_out.worklist(slice_dir), "the attempt struck B1"
+        assert not close_out_worklist.worklist(slice_dir), "the attempt struck B1"
 
         r2 = ScriptedLoop(slice_dir, r.script, resume=True, repo_root=repo,
                           wrap_ups=[(WRAP_DONE, wrap_up_fixes(repo, sib))])
@@ -20037,7 +20046,7 @@ def test_a_resume_past_the_wrap_up_never_dispatches_it():
                              resume=True, repo_root=repo)
             assert run_to_exit(r) == 0 and not r.script, run_phase
             assert not r.wrap_up_sessions, run_phase
-            assert close_out.worklist(slice_dir), "B1 still waits"
+            assert close_out_worklist.worklist(slice_dir), "B1 still waits"
             state = load_state(slice_dir)
             assert state["wrap_up"]["outcome"] == outcome
             assert state["doc_phase"]["stage"] == "done"
@@ -20104,7 +20113,7 @@ def wraps_up(repo, sib, *also):
     """The wrap-up's session in the world: B1 fixed in each repo and struck,
     the criterion reworded, then each of `also`."""
     def effect(loop):
-        close_out.strike_entry(loop.slice_dir, "B1", "fixed", by="wrap-up")
+        close_out_edits.strike_entry(loop.slice_dir, "B1", "fixed", by="wrap-up")
         reworded(loop.slice_dir)
         for step in also:
             step(loop)
@@ -20422,7 +20431,7 @@ def documented(tmp, leaves, before=None, shared=False):
     exit code and the nudges it sent, each of which only does `hears`."""
     slice_dir, repo, sib, _ = tail_world(tmp, config=rc(test=False,
                                                         push=False))
-    close_out.strike_entry(slice_dir, "B1", "fixed", by="the test")
+    close_out_edits.strike_entry(slice_dir, "B1", "fixed", by="the test")
     [*phases, review] = coded(repo, sib)
     if shared:   # its phase works in a worktree, not where `coded` commits
         phases = [step[:2] for step in phases]
@@ -20790,7 +20799,7 @@ def test_a_doc_writer_with_nothing_to_finish_leaves_nothing_to_a_phase():
             assert any("half" in "".join(
                 path.read_text() for path in (slice_dir / "set-aside").rglob("*")
                 if path.is_file()) for _ in rows)
-            assert close_out.route(event)[0] == "record"
+            assert close_out_routes.route(event)[0] == "record"
 
 
 def halted_before(tmp, slice_dir, repo, sib, over_the_halt, step="docs",
@@ -20801,7 +20810,7 @@ def halted_before(tmp, slice_dir, repo, sib, over_the_halt, step="docs",
     with halt_file(tmp) as halt:
         [*phases, review] = coded(repo, sib)
         if step == "docs":
-            close_out.strike_entry(slice_dir, "B1", "fixed", by="the test")
+            close_out_edits.strike_entry(slice_dir, "B1", "fixed", by="the test")
         r = SpawningRealLoop(slice_dir, [*phases, (
             *review, raises_the_halt(halt))], repo_root=repo)
         assert run_real(r) == 7
@@ -20882,7 +20891,7 @@ def test_what_was_committed_by_hand_over_a_stop_in_the_docs_is_kept():
         [row], [event] = put_asides(slice_dir)
         assert [c["subject"] for c in row["commits"]] == [
             "docs: the app", "by hand"]
-        assert close_out.route(event)[0] == "operator:risk"
+        assert close_out_routes.route(event)[0] == "operator:risk"
         said = "\n".join(event["body"])
         assert "`aside/074-docs`" in said and f"`{sha[:12]}` by hand" in said
         assert "aside/074-docs" in (slice_dir / "log.txt").read_text()
@@ -21004,7 +21013,7 @@ def test_what_was_done_by_hand_over_a_stop_in_the_wrap_up_is_kept():
         assert real_log(sib) == ["B1: the chart", "P2: the chart", "init"]
         assert real_log(repo, "aside/074-wrap-up")[0] == "by hand"
         rows, [event] = put_asides(slice_dir)
-        assert close_out.route(event)[0] == "operator:risk"
+        assert close_out_routes.route(event)[0] == "operator:risk"
         theirs = [row for row in rows if not row.get("cut")]
         assert {row["repo"] for row in theirs} == {str(repo)}
         [made] = [row["commits"] for row in theirs if "commits" in row]
@@ -21231,8 +21240,8 @@ def test_a_stopped_wrap_up_is_undone_before_a_phase_the_stop_added_runs():
         def enters(loop):
             assert criterion(slice_dir) == "The page says 5."
             assert (repo / "app.py").read_text() == "app = 2\n"
-            close_out.append_entry(slice_dir, "Bugs", "P3's own", "body",
-                                   consequence="c", provenance="read P3")
+            close_out_store.append_entry(slice_dir, "Bugs", "P3's own", "body",
+                                         consequence="c", provenance="read P3")
 
         seen = []
         r2 = RealGitLoop(slice_dir, [
@@ -21242,7 +21251,7 @@ def test_a_stopped_wrap_up_is_undone_before_a_phase_the_stop_added_runs():
             (*V["test_clean"], pushes_the_slice(repo, sib))],
             resume=True, repo_root=repo,
             wrap_ups=[wraps_up(repo, sib, lambda loop: seen.append(
-                close_out.live_ids(slice_dir)))])
+                close_out_store.live_ids(slice_dir)))])
         assert run_to_exit(r2) == 0 and not r2.script
         assert "B1 · label" in r2.wrap_up_sessions[0]["prompt"]
         assert "B2 · label" in r2.wrap_up_sessions[0]["prompt"]
@@ -21285,16 +21294,16 @@ def test_what_was_written_over_a_wrap_ups_stop_stays_when_it_starts_over():
                            {"description": "The chart is 1."},
                            {"description": "The door is shut."})
             for headline in ("struck by hand", "noted by hand"):
-                close_out.append_entry(slice_dir, "Bugs", headline, "body",
-                                       consequence="c", provenance="read P1")
+                close_out_store.append_entry(slice_dir, "Bugs", headline, "body",
+                                             consequence="c", provenance="read P1")
             sh(specs, "add", "-A")
             sh(specs, "commit", "-qm", "the criteria")
 
             def wrote(loop, slice_dir=slice_dir, ends=ends):
                 words(slice_dir, "V02", "The chart is 2.")
-                close_out.leave_entry(slice_dir, "B3", "wrap-up", "looked at it")
-                close_out.append_entry(slice_dir, "Bugs", "the wrap-up's own",
-                                       "b", consequence="c", by="wrap-up")
+                close_out_wrap_up.leave_entry(slice_dir, "B3", "wrap-up", "looked at it")
+                close_out_store.append_entry(slice_dir, "Bugs", "the wrap-up's own",
+                                             "b", consequence="c", by="wrap-up")
                 if ends == "interrupt":
                     raise KeyboardInterrupt
 
@@ -21314,16 +21323,16 @@ def test_what_was_written_over_a_wrap_ups_stop_stays_when_it_starts_over():
             words(slice_dir, "V02", "The chart is 7.")
             words(slice_dir, "V03", "The door is open.")
             sh(specs, "commit", "-qam", "plan: P3 and V04")
-            close_out.strike_entry(slice_dir, "B2", "not worth it")
-            close_out.add_note(slice_dir, "B3", "the operator", "seen on dev")
-            close_out.append_entry(slice_dir, "Bugs", "entered by hand", "b",
-                                   consequence="c", provenance="witnessed")
+            close_out_edits.strike_entry(slice_dir, "B2", "not worth it")
+            close_out_edits.add_note(slice_dir, "B3", "the operator", "seen on dev")
+            close_out_store.append_entry(slice_dir, "Bugs", "entered by hand", "b",
+                                         consequence="c", provenance="witnessed")
             theirs = {"V01": "The page says 5.", "V02": "The chart is 7.",
                       "V03": "The door is open.", "V04": "The gap is closed."}
 
             def finds(loop, slice_dir=slice_dir, theirs=theirs):
                 assert wording(slice_dir) == theirs
-                assert close_out.live_ids(slice_dir) == {"B1", "B3", "B5", "E1"}
+                assert close_out_store.live_ids(slice_dir) == {"B1", "B3", "B5", "E1"}
                 assert "had left in repo and Sibling as it was cut short" in \
                     entry_of_store(slice_dir, "E1")["headline"]
                 assert entry_of_store(slice_dir, "B2")["strike"]["reason"] \
@@ -21495,8 +21504,8 @@ def test_a_file_a_hand_edit_broke_over_a_wrap_ups_stop_stops_the_resume():
                             wrap_ups=[wraps_up(repo, sib, stops)])
             assert run_to_exit(r) == 130
             words(slice_dir, "V02", "The gap is closed.")
-            close_out.append_entry(slice_dir, "Bugs", "entered by hand", "b",
-                                   consequence="c")
+            close_out_store.append_entry(slice_dir, "Bugs", "entered by hand", "b",
+                                         consequence="c")
             path = slice_dir / name
             good = path.read_text()
             broken = good[:good.rindex("]")] + "," + good[good.rindex("]"):]
@@ -21609,10 +21618,10 @@ def test_a_wrap_up_is_taken_back_where_there_were_no_criteria():
             repo_root=repo, doc_gates=[False, False], wrap_ups=[(
                 WRAP_DONE, committing_in(
                     repo, "app.py", "app = 3\n", "B1: the page",
-                    lambda loop: close_out.strike_entry(
+                    lambda loop: close_out_edits.strike_entry(
                         slice_dir, "B1", "fixed", by="wrap-up")))])
         r._owed_hold = lambda: there.append(
-            (path.exists(), close_out.live_ids(slice_dir)))
+            (path.exists(), close_out_store.live_ids(slice_dir)))
         assert run_to_exit(r) == 0
         assert load_state(slice_dir)["wrap_up"]["outcome"] == "left_out"
         [(exists, live)] = there
@@ -21627,11 +21636,11 @@ def test_a_left_out_wrap_up_gives_back_the_criteria_and_what_it_reconciled():
     with a note of what it did."""
     with tempfile.TemporaryDirectory() as tmp, plain_git():
         slice_dir, repo, sib, specs = tail_world(tmp)
-        close_out.append_entry(slice_dir, "Notable events", "a stop", "body",
-                               consequence="none", provenance="witnessed")
+        close_out_store.append_entry(slice_dir, "Notable events", "a stop", "body",
+                                     consequence="none", provenance="witnessed")
 
         def reconciles(loop):
-            close_out.strike_entry(slice_dir, "E1", "resolved", by="wrap-up")
+            close_out_edits.strike_entry(slice_dir, "E1", "resolved", by="wrap-up")
 
         r = RealGitLoop(slice_dir, [
             *coded(repo, sib), V["doc_done"],
@@ -21646,12 +21655,12 @@ def test_a_left_out_wrap_up_gives_back_the_criteria_and_what_it_reconciled():
         wu = load_state(slice_dir)["wrap_up"]
         assert (wu["outcome"], wu["entries"]) == ("left_out", ["B1"])
         assert given == [("The page says 5.", "")]
-        assert {"B1", "E1"} <= close_out.live_ids(slice_dir)
+        assert {"B1", "E1"} <= close_out_store.live_ids(slice_dir)
         event = next(e for e in json.loads(
             (slice_dir / "close-out.json").read_text())["entries"]
             if e["id"] == "E1")
         [note] = [n for n in event["notes"]
-                  if n.get("history") == close_out.DROPPED]
+                  if n.get("history") == close_out_entry.DROPPED]
         assert "left out of the landing" in note["text"][0]
         assert real_log(repo) == ["P1: the app", "init"]
 
@@ -21663,15 +21672,15 @@ def test_an_entry_entered_while_a_left_out_wrap_up_worked_stays_once():
     with tempfile.TemporaryDirectory() as tmp, plain_git():
         slice_dir, repo, sib, specs = tail_world(tmp)
         left_out_for_a_red(slice_dir, repo, sib, lambda loop: (
-            close_out.append_entry(slice_dir, "Bugs", "another session's", "b",
-                                   consequence="c", by="the operator"),
-            close_out.add_note(slice_dir, "B1", "the operator", "seen on dev")))
+            close_out_store.append_entry(slice_dir, "Bugs", "another session's", "b",
+                                         consequence="c", by="the operator"),
+            close_out_edits.add_note(slice_dir, "B1", "the operator", "seen on dev")))
         [event] = left_out_event(slice_dir)
         rec = event["left_out"]
         before, left = (json.loads(sh(specs, "show", f"{rec[key]}:{rec['path']}"))
                         for key in ("before", "store"))
         assert entry_of_store(slice_dir, "B2")["headline"] == "another session's"
-        assert close_out.restore_wrap_up_writes(
+        assert close_out_wrap_up.restore_wrap_up_writes(
             slice_dir, before, left, {}, "it landed") == ["B1"]
         b1 = entry_of_store(slice_dir, "B1")
         assert b1["strike"]["reason"] == "fixed"
@@ -21691,8 +21700,8 @@ def test_a_left_out_wrap_ups_event_names_what_the_run_stops_on():
         with tempfile.TemporaryDirectory() as tmp:
             slice_dir, repo = make_slice(tmp)
             plant_waiting(slice_dir)
-            close_out.append_entry(slice_dir, "Bugs", "an address goes out", "b",
-                                   consequence="it is public", due=due)
+            close_out_store.append_entry(slice_dir, "Bugs", "an address goes out", "b",
+                                         consequence="it is public", due=due)
             r = ScriptedLoop(slice_dir, wrap_script(repo), repo_root=repo,
                              wrap_ups=[({"outcome": "blocked",
                                          "summary": "no gate"},
@@ -21705,7 +21714,7 @@ def test_a_left_out_wrap_ups_event_names_what_the_run_stops_on():
                 "that and unsettled without the wrap-up; what the table gave "
                 "the wrap-up comes to the operator in the close-out, said as "
                 "not reached" if ids else run_loop.WRAP_UP_LEFT_OUT_CONSEQUENCE)
-            assert close_out.route(event)[0] == "record"
+            assert close_out_routes.route(event)[0] == "record"
             if due:
                 bail = json.loads((slice_dir / "bailout.json").read_text())
                 assert bail["reason"] == "owed_hold" and ids in bail["details"]
@@ -24298,9 +24307,9 @@ AFTER_RUN = "Push HelmCharts by hand when its hold lifts"
 def report_with_actions(slice_dir, *headlines):
     """A close-out report whose actions hold `headlines` as A1, A2, … — live,
     as the plan loop leaves them."""
-    close_out.init_report(slice_dir)
+    close_out_store.init_report(slice_dir)
     for h in headlines:
-        close_out.append_entry(slice_dir, "action", h, "body", consequence="x")
+        close_out_store.append_entry(slice_dir, "action", h, "body", consequence="x")
 
 
 def test_an_open_pre_run_action_refuses_the_run_until_struck():
@@ -24334,7 +24343,7 @@ def test_an_open_pre_run_action_refuses_the_run_until_struck():
         assert json.loads((slice_dir / "bailout.json").read_text())[
             "reason"] == "prerun_action"
 
-        sys.modules["close_out"].strike_entry(
+        close_out_edits.strike_entry(
             slice_dir, "A2", "pushed and restarted", by="operator")
         r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
                                      *TAIL], resume=True, repo_root=repo)
@@ -24366,7 +24375,7 @@ def test_the_pre_run_match_takes_backticks_and_any_case():
     assert run_loop.prerun_actions(Path("/nonexistent")) == []
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, _ = make_slice(tmp, repo=False)
-        close_out.init_report(slice_dir)
+        close_out_store.init_report(slice_dir)
         assert run_loop.prerun_actions(slice_dir) == []
 
 
@@ -24391,9 +24400,9 @@ def test_a_dry_run_lists_open_pre_run_actions_without_failing():
 
 
 def _prerun_with_check(slice_dir, check, headline=PRERUN):
-    close_out.init_report(slice_dir)
-    return close_out.append_entry(slice_dir, "action", headline, "body",
-                                  consequence="x", check=check)
+    close_out_store.init_report(slice_dir)
+    return close_out_store.append_entry(slice_dir, "action", headline, "body",
+                                        consequence="x", check=check)
 
 
 def test_a_pre_run_action_whose_checks_hold_is_struck_by_the_driver():
@@ -24424,7 +24433,7 @@ def test_a_pre_run_check_that_fails_stops_the_run_struck_or_not():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         _prerun_with_check(slice_dir, "env PILOT_ABSENT_TOKEN")
-        close_out.strike_entry(slice_dir, "A1", "restarted", by="operator")
+        close_out_edits.strike_entry(slice_dir, "A1", "restarted", by="operator")
         env = {k: v for k, v in os.environ.items() if k != "PILOT_ABSENT_TOKEN"}
         r = ScriptedLoop(slice_dir, [], repo_root=repo)
         r.step = "T7"
@@ -24814,11 +24823,11 @@ def test_the_run_removes_a_scratch_clone_with_nothing_of_its_own():
             "its tree has changes"]
 
         slice_dir, repo = make_slice(tmp)
-        close_out.init_report(slice_dir)
+        close_out_store.init_report(slice_dir)
         loop = ScriptedLoop(slice_dir, [], repo_root=repo)
         loop.state = {"scratch_clones_reported": [str(c) for c in clones.values()]}
         for clone in clones.values():
-            close_out.append_entry(
+            close_out_store.append_entry(
                 slice_dir, "event", f"The driver left a scratch clone at {clone} "
                 f"(`Target: github:acme/{clone.name}`)", "b", consequence="none")
         loop._remove_scratch_clones()
@@ -31345,7 +31354,7 @@ def test_the_fixes_pass_with_nothing_ruled_fix_now_ends_at_once():
     if shutil.which("git") is None:
         return
     with tempfile.TemporaryDirectory() as tmp, plain_git():
-        w = fixes_world(tmp, plant=lambda w: close_out.append_entry(
+        w = fixes_world(tmp, plant=lambda w: close_out_store.append_entry(
             w.slice_dir, "event", "resumed", "b", consequence="none"))
         r = FixesLoop(w.slice_dir, [], repo_root=w.repo)
         assert fixes_to_exit(r) == 0
@@ -31482,7 +31491,7 @@ def test_two_fixes_gated_green_are_landed_pushed_and_ruled_with_upstream_hashes(
             f"fixed in the fixes pass: `{b1_sha[:12]}` in repo — the fixes "
             "pass's gate green over it (delivery_gate_r6.log), pushed, with no "
             "command that follows what it starts")
-        assert close_out.fixes_worklist(w.slice_dir) == []
+        assert close_out_fixes.fixes_worklist(w.slice_dir) == []
         state = load_state(w.slice_dir)
         fx = state["fixes"]
         assert (fx["stage"], fx["outcome"], fx["reason"]) == ("done", "landed", None)
@@ -31598,7 +31607,7 @@ def test_a_gate_red_twice_lands_nothing_and_every_entry_gets_the_drivers_card():
             entry = entry_in(w.slice_dir, eid)
             assert not entry["strike"] and not entry["ruling"].get("did")
             assert entry["wrap_up"]["outcome"] == "card"
-            assert entry["proposal"] == close_out.FIXES_CARD_PROPOSAL
+            assert entry["proposal"] == close_out_fixes.FIXES_CARD_PROPOSAL
             assert entry["restated"]["by"] == "the run loop"
             assert entry["restated"]["headline"] == headline
             sha = sh(w.repo, "rev-parse", f"{FIXES}~1" if eid == "B1" else FIXES)
@@ -31606,7 +31615,7 @@ def test_a_gate_red_twice_lands_nothing_and_every_entry_gets_the_drivers_card():
                 "The fix this entry was ruled for did not land in the fixes "
                 f"pass: {reason}. `{sha[:12]}` is on the branch `{FIXES}` in "
                 "repo.", "", f"The body of {headline}."]
-            card = close_out.card_view(w.slice_dir, [eid])
+            card = close_out_document.card_view(w.slice_dir, [eid])
             assert card.startswith(f"{headline}\n\nThe fix this entry was ruled")
         code, out, _ = wait(w.slice_dir)
         assert out.splitlines()[1] == \
@@ -31683,8 +31692,8 @@ def test_what_was_written_over_a_fixes_passs_stop_stays_when_it_starts_over():
             (FIXES_DONE, doing(takes_back("B1"), interrupted))])
         assert fixes_to_exit(r) == 130
         assert entry_in(w.slice_dir, "B1")["wrap_up"]["outcome"] == "card"
-        close_out.append_entry(w.slice_dir, "defect", "entered by hand", "b",
-                               consequence="c", labels=FIX_LABELS)
+        close_out_store.append_entry(w.slice_dir, "defect", "entered by hand", "b",
+                                     consequence="c", labels=FIX_LABELS)
         found = []
         r2 = FixesLoop(w.slice_dir, [], repo_root=w.repo, doc_gates=[True],
                        wrap_ups=[(FIXES_DONE, doing(
@@ -31710,7 +31719,7 @@ def test_what_an_interrupted_fixes_session_entered_as_owed_stays():
 
         def interrupted(loop):
             for due in ("push", None):
-                close_out.append_entry(
+                close_out_store.append_entry(
                     w.slice_dir, "defect", f"found, due {due}", "b", due=due,
                     by="wrap-up", consequence="c", labels=FIX_LABELS)
             raise KeyboardInterrupt
@@ -31849,8 +31858,8 @@ def test_a_shared_repos_fix_that_is_left_out_is_said_to_stand_there():
                     "stands on it, and goes out with the next push there") \
                 in b1["reason"]
             # it is a card by now: another pass makes it on a new mark alone
-            close_out.fix_now_entry(w.slice_dir, "B1", "run-slice",
-                                    change="once more")
+            close_out_fixes.fix_now_entry(w.slice_dir, "B1", "run-slice",
+                                          change="once more")
 
 
 def test_the_fixes_session_is_told_what_never_to_print():
@@ -32012,7 +32021,7 @@ def test_a_left_out_wrap_ups_branches_land_and_what_it_wrote_comes_back():
         return
     with tempfile.TemporaryDirectory() as tmp, plain_git():
         w = left_out_world(tmp)
-        assert close_out.route(entry_in(w.slice_dir, w.event))[0] \
+        assert close_out_routes.route(entry_in(w.slice_dir, w.event))[0] \
             == "operator:landing"
         r = FixesLoop(w.slice_dir, [], repo_root=w.repo, doc_gates=[True])
         assert fixes_to_exit(r) == 0
@@ -32041,7 +32050,7 @@ def test_a_left_out_wrap_ups_branches_land_and_what_it_wrote_comes_back():
         # B1, unruled: its strike back, remapped to the commit that landed
         b1 = entry_in(w.slice_dir, "B1")
         assert b1["strike"]["commit"] == p1 and b1["strike"]["by"] == "wrap-up"
-        assert b1["notes"][-1]["history"] == close_out.LANDED
+        assert b1["notes"][-1]["history"] == close_out_entry.LANDED
         # B2, ruled since: the ruling stands — no strike over it, a note
         b2 = entry_in(w.slice_dir, "B2")
         assert not b2["strike"] and b2["ruling"]["answer_lines"]["answer"] == "card"
@@ -32052,10 +32061,10 @@ def test_a_left_out_wrap_ups_branches_land_and_what_it_wrote_comes_back():
         t1 = entry_in(w.slice_dir, "T1")
         assert t1["restated"]["headline"] == "pin the page"
         assert not t1.get("wrap_up")
-        card = close_out.card_view(w.slice_dir, ["T1"])
+        card = close_out_document.card_view(w.slice_dir, ["T1"])
         assert card.startswith("pin the page\n\nA test that reads the page's status.")
         # no section opens with "not landed" any more
-        assert close_out._ask_lead(t1, "Comes to you", "operator:x", "") is None
+        assert close_out_document._ask_lead(t1, "Comes to you", "operator:x", "") is None
         code, out, _ = wait(w.slice_dir)
         assert out.splitlines() == ["ended: exit 0", f"landed: {w.event} {p2}"]
 
@@ -32184,17 +32193,17 @@ def test_a_fix_in_the_spec_repo_lands_with_its_commit_on_the_upstream():
         return
     with tempfile.TemporaryDirectory() as tmp, plain_git():
         def plant(w):
-            eid = close_out.append_entry(
+            eid = close_out_store.append_entry(
                 w.slice_dir, "prose", "the design record says on demand", "b",
                 consequence="a reader is misled", labels={**FIX_LABELS,
                                                           "repo": "specs"})
-            close_out.restate_entry(w.slice_dir, eid, "wrap-up",
-                                    "say it syncs on start",
-                                    "design.md: on demand → on start; the rule")
-            close_out.propose_entry(w.slice_dir, eid, "wrap-up",
-                                    "Edit design.md on your word.", mark="word")
+            close_out_wrap_up.restate_entry(w.slice_dir, eid, "wrap-up",
+                                            "say it syncs on start",
+                                            "design.md: on demand → on start; the rule")
+            close_out_wrap_up.propose_entry(w.slice_dir, eid, "wrap-up",
+                                            "Edit design.md on your word.", mark="word")
             testkit_fixes.ruled(w.slice_dir, eid)
-            close_out.fix_now_entry(w.slice_dir, eid, "run-slice")
+            close_out_fixes.fix_now_entry(w.slice_dir, eid, "run-slice")
 
         w = fixes_world(tmp, plant=plant)
 
@@ -32326,7 +32335,7 @@ def test_a_scratch_clone_the_runs_end_removed_is_cloned_again_and_its_fix_lands(
         fx = load_state(w.slice_dir)["fixes"]
         assert fx["outcome"] == "landed"
         assert fx["entries"]["B2"]["repo"] == str(w.widget)
-        assert close_out.fixes_worklist(w.slice_dir) == []
+        assert close_out_fixes.fixes_worklist(w.slice_dir) == []
 
 
 def test_a_repo_the_fixes_pass_cannot_set_up_bails_with_every_fix_now_mark_on():
@@ -32372,13 +32381,13 @@ def test_a_repo_the_fixes_pass_cannot_set_up_bails_with_every_fix_now_mark_on():
             "pass again"]
         # nothing carded, the store untouched, every mark on
         assert (w.slice_dir / "close-out.json").read_text() == store
-        assert [e["id"] for e, _ in close_out.fixes_worklist(w.slice_dir)] \
+        assert [e["id"] for e, _ in close_out_fixes.fixes_worklist(w.slice_dir)] \
             == ["B1", "B2"]
         for eid in ("B1", "B2"):
             entry = entry_in(w.slice_dir, eid)
             assert entry["fix_now"] and not entry.get("restated")
             assert (entry.get("wrap_up") or {}).get("outcome") != "card"
-            assert entry["proposal"] != close_out.FIXES_CARD_PROPOSAL
+            assert entry["proposal"] != close_out_fixes.FIXES_CARD_PROPOSAL
         state = load_state(w.slice_dir)
         fx = state["fixes"]
         assert [e["state"] for e in fx["entries"].values()] == ["pending"] * 2
@@ -32413,14 +32422,14 @@ def test_a_repo_the_fixes_pass_cannot_set_up_bails_with_every_fix_now_mark_on():
             == ["landed"] * 2
         assert [(s["code"], s["state"]) for s in state["close_out_progress"]] \
             == [("close-out", "active"), ("fixes", "done")]
-        assert close_out.fixes_worklist(w.slice_dir) == []
+        assert close_out_fixes.fixes_worklist(w.slice_dir) == []
 
 
 def test_a_stale_bailout_json_is_gone_once_a_fixes_pass_starts():
     if shutil.which("git") is None:
         return
     with tempfile.TemporaryDirectory() as tmp, plain_git():
-        w = fixes_world(tmp, plant=lambda w: close_out.append_entry(
+        w = fixes_world(tmp, plant=lambda w: close_out_store.append_entry(
             w.slice_dir, "event", "resumed", "b", consequence="none"))
         stale = w.slice_dir / "bailout.json"
         stale.write_text(json.dumps({"reason": "fixes_setup", "phase": None,
@@ -32674,7 +32683,7 @@ def test_a_fixes_pass_that_never_runs_finishes_its_listed_step_unrun():
         return
     with tempfile.TemporaryDirectory() as tmp, plain_git(), \
             fake_clock() as clock:
-        w = fixes_world(tmp, plant=lambda w: close_out.append_entry(
+        w = fixes_world(tmp, plant=lambda w: close_out_store.append_entry(
             w.slice_dir, "event", "resumed", "b", consequence="none"))
         with pilot():
             close_out_step(w.slice_dir, "pending")
@@ -33667,7 +33676,7 @@ def test_the_files_over_the_limit_get_a_split_phase_per_target():
             "P3 · Split the files over 1,000 lines in frontend",
             "code-writer")
         assert "4 phases (1 planned, P2, P3, P4 appended)" \
-            in close_out.run_header(state)
+            in close_out_document.run_header(state)
 
 
 def test_a_file_the_split_phases_left_over_is_a_decision_for_the_operator():
@@ -33721,7 +33730,7 @@ def test_a_file_the_split_phases_left_over_is_a_decision_for_the_operator():
         assert mine["evidence"] == "witnessed"
         assert mine["labels"] == {**run_loop.LEFT_OVER_LABELS,
                                   "repo": repo.name}
-        assert [close_out.route(e, close_out.touched_repos(slice_dir))[0]
+        assert [close_out_routes.route(e, close_out_slices.touched_repos(slice_dir))[0]
                 for e in entries] == ["operator:decision"] * 2
         assert "counted again after the split phases: 2 finding(s) left" \
             in (slice_dir / "log.txt").read_text()

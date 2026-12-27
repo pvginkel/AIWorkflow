@@ -24,6 +24,10 @@ if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
 import close_out  # noqa: E402
+import close_out_edits  # noqa: E402
+import close_out_fixes  # noqa: E402
+import close_out_routes  # noqa: E402
+import close_out_store  # noqa: E402
 import delivery  # noqa: E402
 import fixes_delivery  # noqa: E402
 import testkit_delivery  # noqa: E402
@@ -230,7 +234,7 @@ def test_what_the_push_command_found_comes_to_the_operator():
             assert f"{WRAP} {APP}" not in p.r.did
             [entry] = [e for e in p.entered() if not e.get("strike")]
             assert entry["headline"].endswith(ended)
-            assert close_out.route(entry)[0] == "operator:risk"
+            assert close_out_routes.route(entry)[0] == "operator:risk"
             assert "> site: down for 94 s" in entry["body"]
             assert f"asks: {entry['id']} — {entry['headline']}" in p.lines()
     # one that found nothing, or that made no push
@@ -586,8 +590,8 @@ def test_an_entry_the_passs_session_owes_before_the_push_stops_it():
             # it holds until somebody clears it
             p.stops(4, "owed_hold")
             assert not p.steps
-            close_out.add_note(p.slice_dir, entry["id"], "run-slice",
-                               "The operator: they are public.", clears="push")
+            close_out_edits.add_note(p.slice_dir, entry["id"], "run-slice",
+                                     "The operator: they are public.", clears="push")
             assert p.delivers() == {"B1": "landed"}
             assert p.out(APP) == [fix("B1")]
 
@@ -995,8 +999,8 @@ def test_going_on_is_refused_at_a_stop_that_no_push_is_behind():
         p.stops(4, "owed_hold", also=[enters(due="push")])
         p.refused(("go-on", "it is public"))
         [entry] = p.entered()
-        close_out.add_note(p.slice_dir, entry["id"], "run-slice", "Public.",
-                           clears="push")
+        close_out_edits.add_note(p.slice_dir, entry["id"], "run-slice", "Public.",
+                                 clears="push")
         p.stops(3, "blocked", prep=refuses)
         p.refused(("go-on", "push it"))
         assert p.delivers() == {"B1": "landed"}
@@ -1851,7 +1855,7 @@ def test_an_interrupt_behind_the_end_begins_no_other_pass():
             assert p.run(answer=("leave-out", "a password")) == 130
         assert p.delivers(wrap_ups=[p.session()]) == {"B1": "carded"}
         assert not p.r.wrap_up_sessions and p.out(APP) == []
-        close_out.fix_now_entry(p.slice_dir, "B1", "run-slice", change="do it")
+        close_out_fixes.fix_now_entry(p.slice_dir, "B1", "run-slice", change="do it")
         with patched(run_loop, load_project_dirs=raises(Killed())):
             p.killed(wrap_ups=[p.session()])
         assert p.delivers(wrap_ups=[p.session()]) == {"B1": "landed"}
@@ -1873,10 +1877,10 @@ def test_what_the_session_writes_on_an_entry_it_fixes_is_held_too():
     """It is a note on that entry, never one of its own. A note that asks for
     nothing holds nothing, nor does what stood there before the pass."""
     def plant(slice_dir):
-        with close_out._writing(slice_dir) as store:
+        with close_out_store._writing(slice_dir) as store:
             store["entries"][0]["labels"]["area"] = "sensitive"
-        close_out.add_note(slice_dir, "B1", "wrap-up", "It names a host.",
-                           unsettled="push")
+        close_out_edits.add_note(slice_dir, "B1", "wrap-up", "It names a host.",
+                                 unsettled="push")
 
     for effect, held in (
             (says("note", "B1", "--by", "wrap-up", "--unsettled", "push",
@@ -1890,8 +1894,8 @@ def test_what_the_session_writes_on_an_entry_it_fixes_is_held_too():
             assert p.ask["id"] == "B1" and SECRET in p.ask["body"]
             assert "It names a host" not in p.ask["body"].split("since:")[1]
             assert p.waits_on_its_branch(APP, fix("B1"))
-            close_out.add_note(p.slice_dir, "B1", "run-slice", "Public.",
-                               clears="push")
+            close_out_edits.add_note(p.slice_dir, "B1", "run-slice", "Public.",
+                                     clears="push")
             assert p.delivers() == {"B1": "landed"}
     with fixing() as p:
         p.stops(4, "owed_hold", also=[says(
@@ -2399,7 +2403,7 @@ def test_a_later_pass_leaves_the_branch_that_a_card_names():
         p.stops(4, "delivery_hold")
         assert p.delivers(answer=("leave-out", "no")) == {"B1": "carded"}
         kept = p.head(APP, FIXES)
-        close_out.fix_now_entry(p.slice_dir, "B1", "run-slice", change="do it")
+        close_out_fixes.fix_now_entry(p.slice_dir, "B1", "run-slice", change="do it")
         assert p.delivers(wrap_ups=[p.session()]) == {"B1": "landed"}
         assert p.head(APP, FIXES) == kept
         assert f"`{kept[:12]}` is on the branch `{FIXES}`" in flat(
@@ -2420,7 +2424,7 @@ def test_a_fix_that_was_left_out_is_made_again_on_a_new_mark_alone():
         assert p.run(wrap_ups=[p.session()]) == 0
         assert not p.r.wrap_up_sessions and p.out(APP) == []
         # and a pass for the one that the operator ruled on once more
-        close_out.fix_now_entry(p.slice_dir, "B2", "run-slice", change="do it")
+        close_out_fixes.fix_now_entry(p.slice_dir, "B2", "run-slice", change="do it")
         assert p.delivers(wrap_ups=[(FIXES_DONE, fix_in(
             p.repos[APP], "B2", "b.txt"))]) == {"B2": "landed"}
         assert p.out(APP) == [fix("B2")]
@@ -2435,7 +2439,7 @@ def test_an_entry_the_session_made_a_card_of_is_left_to_that_card():
             "B1": "carded"}
         assert p.run(wrap_ups=[p.session()]) == 0
         assert not p.r.wrap_up_sessions and p.out(APP) == []
-        close_out.fix_now_entry(p.slice_dir, "B1", "run-slice", change="do it")
+        close_out_fixes.fix_now_entry(p.slice_dir, "B1", "run-slice", change="do it")
         assert p.delivers(wrap_ups=[p.session()]) == {"B1": "landed"}
 
 
@@ -2639,7 +2643,7 @@ def test_a_kill_behind_the_end_begins_no_other_pass():
         assert p.delivers(wrap_ups=[p.session()]) == {"B1": "carded"}
         assert not p.r.wrap_up_sessions and p.out(APP) == []
         # the continuation's next pass is one all the same
-        close_out.fix_now_entry(p.slice_dir, "B1", "run-slice", change="do it")
+        close_out_fixes.fix_now_entry(p.slice_dir, "B1", "run-slice", change="do it")
         assert p.delivers(wrap_ups=[p.session()]) == {"B1": "landed"}
 
 

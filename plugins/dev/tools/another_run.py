@@ -33,7 +33,8 @@ from typing import NamedTuple
 
 import check_table
 import slice_commits
-from close_out import PILOT, _answered_by, _join
+from close_out_entry import PILOT, _answered_by
+from close_out_text import _join
 from loop_errors import Bailout
 
 REASON = "another_run"

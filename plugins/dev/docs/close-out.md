@@ -15,12 +15,12 @@ the document Pilot reads, and `close-out-record.md`, the record attached to it**
 whole life, from the plan loop's first append to the continuation's last ruling.
 `${CLAUDE_PLUGIN_ROOT}/tools/close_out.py` is the one pen, and no agent edits any of the three
 files by hand; its verbs are in [the template](close-out-template.md#the-verbs). Both loops import
-it, and every dispatch names it beside the report's path — which the tool takes as its positional,
-the slice directory or the report itself, so the first call works — with the labels each kind
-carries and how they pair, from the tables `append` refuses by, and the arguments of `append`,
-`note` and `strike`, rendered from the tool's own parser (`close_out.verb_usage`), so no `--help`
-turn or refused call is spent; `amend` is named with the flags of its own, the rest being
-`append`'s.
+the modules that do its work, `close_out_*.py` beside it, and every dispatch names the tool beside
+the report's path — which it takes as its positional, the slice directory or the report itself, so
+the first call works — with the labels each kind carries and how they pair, from the tables
+`append` refuses by, and the arguments of `append`, `note` and `strike`, rendered from the tool's
+own parser (`close_out.verb_usage`), so no `--help` turn or refused call is spent; `amend` is named
+with the flags of its own, the rest being `append`'s.
 
 **The write model.** Until the report is rendered at the run's end, the store is open to everyone
 with the pen — an entry's appender, the reviewers, the wrap-up. `amend` corrects any live entry,
@@ -282,8 +282,8 @@ named the plan loop's for the run's restart). One that asks for an answer back n
 ## The routes
 
 **The author labels, the tool routes.** The policy is the operator's and is one table in
-`close_out.py`, the same for every project. A routing can always be explained from the labels
-it rests on, and a readout can hold the labels against the rulings. The route is not stored:
+`close_out_routes.py`, the same for every project. A routing can always be explained from the
+labels it rests on, and a readout can hold the labels against the rulings. The route is not stored:
 `render` computes it, so a corrected label routes the entry again at the next render. Nothing
 that comes to the operator is decided by anyone else.
 

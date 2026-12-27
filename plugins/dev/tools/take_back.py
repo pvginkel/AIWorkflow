@@ -28,28 +28,21 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
-from close_out import (
-    _WRAP_UP_BY_RE,
-    CARRIES,
+import close_out_store
+from close_out_entry import DROPPED
+from close_out_labels import CARRIES, LABELS, REQUIRED
+from close_out_rulings import VERIFICATION_NAME, _dump_like, _verification_doc
+from close_out_store import (
     CLEARABLE,
-    DROPPED,
-    LABELS,
-    OWED_ON,
-    REQUIRED,
-    VERIFICATION_NAME,
     ReportError,
-    _collapse,
-    _dump_like,
     _load,
     _locked,
-    _save,
-    _verification_doc,
     _write_atomic,
-    owed_of,
     spend_ids,
-    standing_unsettled,
     store_path,
 )
+from close_out_text import _collapse
+from close_out_worklist import _WRAP_UP_BY_RE, OWED_ON, owed_of, standing_unsettled
 from tail_prompts import WRAP_UP_LEFT_OUT_HEADLINE
 
 # -- the store -----------------------------------------------------------------
@@ -101,7 +94,7 @@ def _changed_with(note: dict) -> list[str | tuple[str, str]]:
 
 def _has_it_owed(note: dict) -> bool:
     """Whether the note changed one of the facts an entry is owed on before
-    the push or Acceptance (`close_out._push_reasons`, `_test_reasons`)."""
+    the push or Acceptance (`close_out_worklist._push_reasons`, `_test_reasons`)."""
     return bool(OWED_ON & _labels_of(note).keys()
                 or "due" in _changed_with(note))
 
@@ -245,7 +238,7 @@ def take_store(slice_dir: Path | str, before: dict) -> list[str]:
             back = spend_ids(dict(before), _ID_IN_TEXT_RE.findall(
                 store_path(slice_dir).read_text(errors="replace")
                 if store_path(slice_dir).exists() else ""))
-        _save(slice_dir, back)
+        close_out_store._save(slice_dir, back)
     stood = {entry["id"]: entry for entry in before["entries"]}
     return [entry["id"] for entry in back["entries"]
             if entry != stood.get(entry["id"])]

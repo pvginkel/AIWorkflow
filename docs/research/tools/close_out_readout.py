@@ -32,7 +32,8 @@ its ``close-out.md`` otherwise. From a store the fate is the ruling's fields —
 it, else the operator's words — not the pattern classifier; a strike without a ruling (the
 consult, the doc phase, the wrap-up) is ``in-run``. Such a row carries the columns the other
 subcommands read, and ``kind``, ``labels``, ``notes``, ``strike``, ``ruling``, ``route`` (the
-plugin's ``close_out.route``, the entry taken as live) and ``wrap_up`` (its mark, or its strike).
+plugin's ``close_out_routes.route``, the entry taken as live) and ``wrap_up`` (its mark, or its
+strike).
 
 ``who``, ``labels``, ``improvements``, ``tables``, ``signal``, ``table-check`` and ``testgaps``
 read the committed data under ``docs/research/data/`` — whose ruling an entry is from the read's
@@ -40,7 +41,7 @@ session coding (``close-out-read-2026-09-28.json``), the three label passes of 2
 (``close-out-labels-``, ``close-out-improvement-labels-``, ``close-out-signal-labels-``) — beside
 the entries with their fates; ``focus`` the read's data file alone. Where they route an entry as
 the plugin does, the labels are mapped onto the tool's vocabulary and routed by
-``plugins/dev/tools/close_out.py`` itself: with the signal label, § 3.10's table as amended;
+``plugins/dev/tools/close_out_routes.py`` itself: with the signal label, § 3.10's table as amended;
 without, § 3.9's as ruled. The tables that were tried and not built — § 3.4's three, § 3.8's
 first treatment and simpler rules, § 3.10's "silent is not closed" and "both", severity first
 (note 26) — are this tool's own code. ``table-check`` holds the tool's routes against the plan's
@@ -91,6 +92,13 @@ import sys
 import tempfile
 from collections import Counter, defaultdict
 from pathlib import Path
+
+TOOLS = Path(__file__).resolve().parents[3] / "plugins" / "dev" / "tools"
+sys.path.insert(0, str(TOOLS))
+import close_out_labels  # noqa: E402
+import close_out_routes  # noqa: E402
+import close_out_slices  # noqa: E402
+import close_out_store  # noqa: E402
 
 SECTIONS = {
     "Outstanding actions": "A",
@@ -378,7 +386,6 @@ def _ruled_fate(ruling: dict, struck: bool, section: str) -> str:
 
 
 def _store_row(s: dict, project: str, slice_name: str, closed: dict, touched) -> dict:
-    co = _close_out()
     strike, ruling = s.get("strike"), s.get("ruling")
     words = (ruling or {}).get("words") or ""
     did = (ruling or {}).get("did") or ""
@@ -413,7 +420,7 @@ def _store_row(s: dict, project: str, slice_name: str, closed: dict, touched) ->
         "in_focus": False, "consequence_none": bool(re.match(r"^none\b", consequence, re.I)),
         "labels": s.get("labels"),
         # the route the entry stood on until it was struck: the tool's, with the wrap-up's mark
-        "route": co.route({**s, "strike": None}, touched)[0],
+        "route": close_out_routes.route({**s, "strike": None}, touched)[0],
         "wrap_up": wrap_up,
         "notes": [{"by": n.get("by"), "date": n.get("date"), "text": " ".join(n.get("text") or []),
                    **({"relabel": n["relabel"]} if n.get("relabel") else {})}
@@ -427,17 +434,16 @@ def _store_row(s: dict, project: str, slice_name: str, closed: dict, touched) ->
 def parse_store(folder: Path, project: str) -> dict:
     """A slice folder's ``close-out.json``, read into the rows ``parse_report`` gives, the fate
     taken from the ruling's fields instead of the pattern classifier."""
-    co = _close_out()
-    store = json.loads((folder / co.STORE_NAME).read_text(encoding="utf-8"))
-    md = folder / co.REPORT_NAME
+    store = json.loads((folder / close_out_store.STORE_NAME).read_text(encoding="utf-8"))
+    md = folder / close_out_store.REPORT_NAME
     text = md.read_text(encoding="utf-8", errors="replace") if md.exists() else ""
     run = next((ln[4:].strip() for ln in text.splitlines() if ln.startswith("Run:")), "")
-    touched = co.touched_repos(folder)
+    touched = close_out_slices.touched_repos(folder)
     closed = store.get("closed") or {}
     return {
         "project": project, "slice": folder.name, "path": str(md),
-        "store": str(folder / co.STORE_NAME), "closed": store.get("closed"), "run": run,
-        "summary_words": 0, "focus": {}, "words": len(text.split()),
+        "store": str(folder / close_out_store.STORE_NAME), "closed": store.get("closed"),
+        "run": run, "summary_words": 0, "focus": {}, "words": len(text.split()),
         "entries": [_store_row(s, project, folder.name, closed, touched)
                     for s in store["entries"]],
     }
@@ -983,7 +989,6 @@ def cmd_order(args) -> int:
 
 # --- the discussion of 2026-09-29: whose ruling, the labels, the routes ----------------------
 
-TOOLS = Path(__file__).resolve().parents[3] / "plugins" / "dev" / "tools"
 DATA = Path(__file__).resolve().parents[1] / "data"
 READ_DATA = DATA / "close-out-read-2026-09-28.json"
 LABELS_DATA = DATA / "close-out-labels-2026-09-29.json"
@@ -997,7 +1002,7 @@ _GRADE_RANK = {"major": 0, "minor": 1, "": 2, "nit": 3, "cosmetic": 4}
 
 @functools.cache
 def _close_out():
-    """The plugin's close_out.py in this checkout — the routes are its own."""
+    """The plugin's close_out.py in this checkout, the command that ``corpus-check`` runs."""
     spec = importlib.util.spec_from_file_location("close_out", TOOLS / "close_out.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -1146,9 +1151,8 @@ class Discussion:
         None for an improvement of the workflow, which the tool refuses (it is Fieldnotes').
         Without ``signal`` a fix-family entry carries none, which the table takes as `unknown`:
         row 8 as it stood before the amendment."""
-        co = _close_out()
         e = self.entries[k]
-        grade = e["severity"] if e["severity"] in co.SEVERITIES else None
+        grade = e["severity"] if e["severity"] in close_out_labels.SEVERITIES else None
         if k in self.improvement:
             il = self.improvement[k]
             if il["benefit"] == "workflow":
@@ -1182,7 +1186,7 @@ class Discussion:
             if entry is None:
                 name = "to Fieldnotes"
             else:
-                key, _ = _close_out().route(entry, None)
+                key, _ = close_out_routes.route(entry, None)
                 name = _ROUTE_NAME.get(key) or ("closed" if key.startswith("closed:") else key)
             self._routes[(k, signal)] = name
         return self._routes[(k, signal)]

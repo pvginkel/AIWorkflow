@@ -46,14 +46,10 @@ import asks_checks
 import asks_document
 import project_config
 import slice_commits
-from close_out import (
-    PILOT,
-    ReportError,
-    _answered_by,
-    _join,
-    _read_store,
-    _slices_root,
-)
+from close_out_entry import PILOT, _answered_by
+from close_out_slices import _slices_root
+from close_out_store import ReportError, _read_store
+from close_out_text import _join
 from loop_errors import Bailout
 from project_config import CONFIG_NAME, Checks, ConfigError
 
@@ -65,8 +61,8 @@ RETIRE = {"label": "Retire it",
 # What the stop's details say of it, for the session that takes the run up.
 READ_HERE = (" The driver reads a `Retire it` in the document itself, and takes "
              "it from a person alone.")
-# By which both events come to the operator (close_out.py's table): a check that
-# is gone says nothing of what it would have found.
+# By which both events come to the operator (close_out_routes.py's table): a check
+# that is gone says nothing of what it would have found.
 LABELS = {"trigger": "fault", "impact": "severe", "signal": "silent"}
 OTHERS = "a repo that the file has no entry for"
 # In a repo's git folder: per run that works there or left something, its slice's

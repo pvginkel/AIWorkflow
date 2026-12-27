@@ -30,14 +30,9 @@ from collections.abc import Callable
 from pathlib import Path
 
 import slice_commits
-from close_out import (
-    OWED_ON,
-    RUN_LOOP,
-    effective_labels,
-    names_file,
-    names_repo,
-    repo_key,
-)
+from close_out_entry import RUN_LOOP
+from close_out_labels import effective_labels, names_repo, repo_key
+from close_out_worklist import OWED_ON, names_file
 
 # How the acceptance session signs an entry: its role, or its step's name.
 TESTER_RE = re.compile(r"(the )?(test[- ](agent|phase)|acceptance)\b", re.I)

@@ -25,6 +25,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import asks_document  # noqa: E402
+import close_out_document  # noqa: E402
+import close_out_edits  # noqa: E402
+import close_out_rulings  # noqa: E402
+import close_out_store  # noqa: E402
+import close_out_worklist  # noqa: E402
 import pilot_client  # noqa: E402
 import pilot_steps  # noqa: E402
 import plan_loop  # noqa: E402
@@ -159,11 +164,11 @@ def test_the_loop_creates_and_commits_the_close_out_report_first():
             assert f"close-out report is {report}" in prompt, role
         # The rerun (fix pass) finds the store and neither recreates nor
         # recommits it; the writer's fix dispatch names it too.
-        close_out.append_entry(slice_dir, "decision", "planning asked", "b",
-                               consequence="the rollout waits on it")
+        close_out_store.append_entry(slice_dir, "decision", "planning asked", "b",
+                                     consequence="the rollout waits on it")
         rerun = ScriptedLoop(slice_dir, [W_DONE])
         assert run_to_exit(rerun) == 0
-        assert "D1 — planning asked" in close_out.list_view(slice_dir)
+        assert "D1 — planning asked" in close_out_worklist.list_view(slice_dir)
         assert not [c for c in rerun.git_calls if c[:1] == ("commit",)]
         assert f"close-out report is {report}" in rerun.prompts[0][1]
 
@@ -177,8 +182,8 @@ def test_the_loop_renders_no_report_at_any_exit():
         def effect(loop):
             write_phases(loop)
             asks_questions(QUESTION)(loop)
-            close_out.append_entry(loop.slice_dir, "event", what, "b",
-                                   consequence="none")
+            close_out_store.append_entry(loop.slice_dir, "event", what, "b",
+                                         consequence="none")
         return effect
 
     def nothing_rendered():
@@ -191,7 +196,7 @@ def test_the_loop_renders_no_report_at_any_exit():
                                                          "summary": "q"},
                                          appends("asked the operator"))])
         assert run_to_exit(loop) == 4
-        assert "E1 — asked the operator" in close_out.list_view(slice_dir)
+        assert "E1 — asked the operator" in close_out_worklist.list_view(slice_dir)
         assert nothing_rendered()
         assert commits(loop) == [("commit", "-m", "slice 099: close-out report")]
         assert "close-out rendered" not in (slice_dir / "plan_log.txt").read_text()
@@ -202,7 +207,7 @@ def test_the_loop_renders_no_report_at_any_exit():
 
         loop = ScriptedLoop(slice_dir, [("plan-writer", {"outcome": "done"}, fails)])
         assert run_to_exit(loop) == 3
-        assert "E2 — the run bailed" in close_out.list_view(slice_dir)
+        assert "E2 — the run bailed" in close_out_worklist.list_view(slice_dir)
         assert nothing_rendered()
         assert not commits(loop)
 
@@ -1005,8 +1010,6 @@ def test_no_design_philosophy_means_no_pointer_line():
 # report only when a completion consult happened to notice. The loop enters
 # them itself at exit 0 — once, however often it reruns.
 
-close_out = sys.modules[plan_loop.ReportError.__module__]
-
 HOLD_SECTION = """
 ## Push holds
 
@@ -1037,7 +1040,7 @@ def plans(holds, items):
 
 def outstanding(slice_dir):
     """The actions part of `close_out.py list`."""
-    view = close_out.list_view(slice_dir)
+    view = close_out_worklist.list_view(slice_dir)
     return view.split("## decision")[0]
 
 
@@ -1045,8 +1048,8 @@ def entries_in_full(slice_dir):
     """Every entry in full, as `close_out.py show` prints it — the rendered
     report carries the ask alone; the body and the Provenance are the
     store's."""
-    ids = [eid for eid, _ in close_out.live_entries(slice_dir, "action")]
-    return close_out.show_view(slice_dir, ids)
+    ids = [eid for eid, _ in close_out_store.live_entries(slice_dir, "action")]
+    return close_out_document.show_view(slice_dir, ids)
 
 
 def commits(loop):
@@ -1070,7 +1073,7 @@ def test_a_push_hold_is_seeded_once_naming_the_criteria_owed_after_it():
         report = slice_dir / "close-out.md"
         loop = ScriptedLoop(slice_dir, [writer, R_ISSUES])
         assert run_to_exit(loop) == 4
-        assert "Push HelmCharts" not in close_out.list_view(slice_dir), "exit 0 only"
+        assert "Push HelmCharts" not in close_out_worklist.list_view(slice_dir), "exit 0 only"
         assert commits(loop) == [("commit", "-m", "slice 099: close-out report")]
 
         fix = ScriptedLoop(slice_dir, [writer])
@@ -1080,7 +1083,7 @@ def test_a_push_hold_is_seeded_once_naming_the_criteria_owed_after_it():
             "A1 — Push HelmCharts by hand when its hold lifts\n"
             "    Consequence: until you push it, nothing HelmCharts deploys "
             "carries the slice, and V02, V13 stay unproven.\n")
-        close_out.render_report(slice_dir)   # the run's render, which shows it
+        close_out_document.render_report(slice_dir)   # the run's render, which shows it
         text = report.read_text()
         assert ("**Proposal:** Push it when the hold lifts, then say so: the "
                 "session settles V02, V13 after the push.") in " ".join(text.split())
@@ -1103,7 +1106,7 @@ def test_a_push_hold_is_seeded_once_naming_the_criteria_owed_after_it():
         # A rerun of the finished loop enters nothing twice, commits nothing.
         again = ScriptedLoop(slice_dir, [])
         assert run_to_exit(again) == 0
-        close_out.render_report(slice_dir)
+        close_out_document.render_report(slice_dir)
         assert report.read_text() == text
         assert not commits(again)
 
@@ -1155,7 +1158,7 @@ def test_a_criterion_that_words_no_act_is_headed_by_what_it_is_owed_after():
             "    Consequence: V05 stays unproven until then; acceptance "
             "does not settle it.\n"
             f"A3 — Settle V07 after {long_wait}\n"), view
-        close_out.render_report(slice_dir)   # the run's render, which shows it
+        close_out_document.render_report(slice_dir)   # the run's render, which shows it
         text = (slice_dir / "close-out.md").read_text()
         assert "**Proposal:** Push it when the hold lifts.\n" in text
         full = entries_in_full(slice_dir)
@@ -1177,7 +1180,7 @@ def test_a_criterion_that_words_no_act_is_headed_by_what_it_is_owed_after():
         again = ScriptedLoop(slice_dir, [])
         again.repo_root = loop.repo_root
         assert run_to_exit(again) == 0
-        close_out.render_report(slice_dir)
+        close_out_document.render_report(slice_dir)
         assert (slice_dir / "close-out.md").read_text() == text
 
 
@@ -1218,16 +1221,16 @@ def test_criteria_that_share_an_act_get_one_action_in_the_writers_words():
         assert entry["proposal"] == (
             "When that has happened, say so: the session settles V01, V03, V04 "
             "in verification.json.")
-        close_out.render_report(slice_dir)
+        close_out_document.render_report(slice_dir)
         text = (slice_dir / "close-out.md").read_text()
         assert f"## {PHONE_ACT}\n" in text and "**Settles:** V01, V03, V04\n" in text
         # what is the same on every such action stays off the page
         assert "say so: the session" not in text and "stay unproven" not in text
         for vid in ("V01", "V03"):
-            close_out.settle_criterion(slice_dir, vid, "pass", ["installed"])
-        assert close_out.live_ids(slice_dir) == {"A1"}
-        close_out.settle_criterion(slice_dir, "V04", "pass", ["installed"])
-        assert close_out.live_ids(slice_dir) == set()
+            close_out_rulings.settle_criterion(slice_dir, vid, "pass", ["installed"])
+        assert close_out_store.live_ids(slice_dir) == {"A1"}
+        close_out_rulings.settle_criterion(slice_dir, "V04", "pass", ["installed"])
+        assert close_out_store.live_ids(slice_dir) == set()
 
 
 def test_work_after_the_act_is_the_actions_proposal():
@@ -1254,7 +1257,7 @@ def test_work_after_the_act_is_the_actions_proposal():
             f"{trial}. Your word that it has happened settles V03: the session "
             "writes it into verification.json.")
         # it asks for something of its own, so the page carries it
-        close_out.render_report(slice_dir)
+        close_out_document.render_report(slice_dir)
         assert f"**Proposal:** {act['proposal']}\n" in (
             slice_dir / "close-out.md").read_text()
 
@@ -1302,7 +1305,7 @@ def test_an_act_nobody_worded_goes_back_to_the_writer_once_and_never_bails():
             assert "- V05, owed after `the DNS cutover`: no `owed_act`\n" in prompt
             assert str(plan_loop.PLAN_TEMPLATE_DOC) in prompt
             assert plan_loop.PLAN_TEMPLATE_DOC.is_file()
-            assert close_out.live_entries(slice_dir, "action") == [("A1", headline)]
+            assert close_out_store.live_entries(slice_dir, "action") == [("A1", headline)]
             log = (slice_dir / "plan_log.txt").read_text()
             assert ("not worded after a nudge: V05" in log) == (fixed is bare)
 
@@ -1336,12 +1339,12 @@ def test_a_replan_brings_a_seeded_action_to_the_plans_words():
         _, (a1,) = _reseed(slice_dir, [reworded, v06])
         assert a1["headline"] == "Move the zone to the new DNS server"
         # once somebody corrected it, their words stay while the criteria do
-        close_out.amend_entry(slice_dir, "A1", amended_by="operator", note="clearer",
-                              headline="Move the zone")
+        close_out_edits.amend_entry(slice_dir, "A1", amended_by="operator", note="clearer",
+                                    headline="Move the zone")
         again, (a1,) = _reseed(slice_dir, [v05, v06])
         assert a1["headline"] == "Move the zone" and not commits(again)
         # struck, it is not brought back; a criterion it does not settle is asked
-        close_out.strike_entry(slice_dir, "A1", "moved", by="operator")
+        close_out_edits.strike_entry(slice_dir, "A1", "moved", by="operator")
         again, entries = _reseed(slice_dir, [v05, v06])
         assert len(entries) == 1 and not commits(again)
         v07 = criterion("V07", "The TTL is an hour.", owed_after="the DNS cutover")
@@ -1362,7 +1365,7 @@ def test_actions_seeded_before_the_field_are_joined_not_doubled():
                                          plans("", [])), R_GO])
         assert run_to_exit(loop) == 0
         for vid in ("V05", "V06", "V07"):
-            close_out.append_entry(
+            close_out_store.append_entry(
                 slice_dir, "action", f"Settle {vid} after the DNS cutover", f"{vid} — d",
                 consequence=f"{vid} stays unproven until then; acceptance does not "
                             "settle it.",
@@ -1370,7 +1373,7 @@ def test_actions_seeded_before_the_field_are_joined_not_doubled():
                            "plan loop",
                 proposal=f"When that has happened, say so: the session settles {vid} in "
                          "verification.json.")
-        close_out.add_note(slice_dir, "A3", "plan-writer", "the TTL is what takes long")
+        close_out_edits.add_note(slice_dir, "A3", "plan-writer", "the TTL is what takes long")
         _, (a1, a2, a3) = _reseed(slice_dir, items)
         assert a1["headline"] == words["act"] and a1["settles"] == ["V05", "V06", "V07"]
         assert a2["strike"]["reason"] == "the same act as A1, which settles its criteria"
@@ -1419,13 +1422,13 @@ def test_a_struck_entry_with_the_seeded_headline_is_not_entered_again():
     a replan must not bring it back."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir = make_slice(tmp)
-        close_out.init_report(slice_dir)
-        close_out.append_entry(
+        close_out_store.init_report(slice_dir)
+        close_out_store.append_entry(
             slice_dir, "Outstanding actions",
             "Push HelmCharts by hand when its hold lifts", "pushed",
             consequence="none", provenance="read")
-        close_out.strike_entry(slice_dir, "A1", "pushed 2026-09-20",
-                               by="operator")
+        close_out_edits.strike_entry(slice_dir, "A1", "pushed 2026-09-20",
+                                     by="operator")
         before = (slice_dir / "close-out.json").read_text()
         loop = ScriptedLoop(slice_dir, [
             ("plan-writer", {"outcome": "done"},
@@ -1468,11 +1471,11 @@ def test_the_seed_commits_on_the_base_branch_only():
         bail = json.loads((slice_dir / "plan_bailout.json").read_text())
         assert bail["reason"] == "blocked"
         assert "is on phase/191-P3, not main" in bail["details"]
-        assert "Push HelmCharts" not in close_out.list_view(slice_dir)
+        assert "Push HelmCharts" not in close_out_worklist.list_view(slice_dir)
         # Back on base, the rerun (phase done) seeds it.
         rerun = ScriptedLoop(slice_dir, [])
         assert run_to_exit(rerun) == 0
-        assert "A1 — Push HelmCharts by hand" in close_out.list_view(slice_dir)
+        assert "A1 — Push HelmCharts by hand" in close_out_worklist.list_view(slice_dir)
         assert commits(rerun) == [SEED_COMMIT]
 
 

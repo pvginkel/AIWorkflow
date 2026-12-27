@@ -7,7 +7,11 @@ import shutil
 import types
 from pathlib import Path
 
-import close_out
+import close_out_edits
+import close_out_fixes
+import close_out_rulings
+import close_out_store
+import close_out_wrap_up
 from testkit_driver import PROJECT, RunLoop, run_loop
 from testkit_git import commit_file, sh, tracked_repo
 from testkit_loop import RealGitLoop
@@ -100,7 +104,7 @@ def fixes_world(tmp, plant=None, sibling=False, holds="", clone=False):
         "progress": [{"code": "wrap-up", "label": "Wrap-up", "state": "done"}],
         "wrap_up": NO_WRAP_UP,
         "doc_phase": doc_run("done", phases=list(phases))}, indent=2))
-    close_out.init_report(slice_dir)
+    close_out_store.init_report(slice_dir)
     tracked_repo(specs, {})
     world = types.SimpleNamespace(slice_dir=slice_dir, repo=repo, sib=sib,
                                   specs=specs, widget=widget,
@@ -117,20 +121,20 @@ def fixes_world(tmp, plant=None, sibling=False, holds="", clone=False):
 
 def ruled(slice_dir, eid, answer="Agree", by="pvginkel"):
     """Pilot's answer lines on `eid`, read back as `absorb` reads them."""
-    with close_out._writing(slice_dir) as data:
-        close_out._absorb(data, {eid: {"lines": {"answer": answer, "by": by}}},
-                          "2026-11-15")
+    with close_out_store._writing(slice_dir) as data:
+        close_out_rulings._absorb(data, {eid: {"lines": {"answer": answer, "by": by}}},
+                                  "2026-11-15")
 
 
 def ruled_fix(slice_dir, headline, change=None, repo="repo"):
     """A defect whose proposal the operator agreed to and the continuation
     marked `fix now`."""
-    eid = close_out.append_entry(
+    eid = close_out_store.append_entry(
         slice_dir, "defect", headline, f"The body of {headline}.",
         consequence="a reader is misled", provenance="read — code-reviewer, P1 r1",
         labels={**FIX_LABELS, "repo": repo}, proposal=f"fix now: {headline}")
     ruled(slice_dir, eid)
-    close_out.fix_now_entry(slice_dir, eid, "run-slice", change=change)
+    close_out_fixes.fix_now_entry(slice_dir, eid, "run-slice", change=change)
     return eid
 
 
@@ -158,12 +162,12 @@ def takes_back(eid):
     """The session takes the fix of `eid` back: the entry restated as a card
     request, and the card proposed."""
     def effect(loop):
-        close_out.restate_entry(
+        close_out_wrap_up.restate_entry(
             loop.slice_dir, eid, "wrap-up", f"{eid} needs a design",
             "Tried the ruled change; test_page went red on it.\n\nThe fix needs "
             "a choice of where the page reads its status from.")
-        close_out.propose_entry(loop.slice_dir, eid, "wrap-up",
-                                "Card it, as this section says.", mark="card")
+        close_out_wrap_up.propose_entry(loop.slice_dir, eid, "wrap-up",
+                                        "Card it, as this section says.", mark="card")
     return effect
 
 
@@ -197,42 +201,42 @@ def left_out_world(tmp, conflict=False):
                     "a, as the docs have it\n", "docs: the doc phase")
         sh(repo, "push", "-q")
         for headline in ("the page reads wrong", "the status line is stale"):
-            close_out.append_entry(slice_dir, "defect", headline, "b",
-                                   consequence="misleads", labels=FIX_LABELS)
-        close_out.append_entry(slice_dir, "test-gap", "no test pins the page",
-                               "the long story " * 40, consequence="drifts",
-                               labels=FIX_LABELS, proposal="card: pin it")
+            close_out_store.append_entry(slice_dir, "defect", headline, "b",
+                                         consequence="misleads", labels=FIX_LABELS)
+        close_out_store.append_entry(slice_dir, "test-gap", "no test pins the page",
+                                     "the long story " * 40, consequence="drifts",
+                                     labels=FIX_LABELS, proposal="card: pin it")
         sh(w.specs, "add", "-A")
         sh(w.specs, "commit", "-qm", "before the wrap-up")
         before_sha = sh(w.specs, "rev-parse", "HEAD")
         before = json.loads((slice_dir / "close-out.json").read_text())
         # the wrap-up's writes
-        close_out.strike_entry(slice_dir, "B1", "fixed", by="wrap-up", commit=w1)
-        close_out.strike_entry(slice_dir, "B2", "fixed", by="wrap-up", commit=w2)
-        close_out.restate_entry(slice_dir, "T1", "wrap-up", "pin the page",
-                                "A test that reads the page's status.")
-        close_out.propose_entry(slice_dir, "T1", "wrap-up", "Card it.", mark="card")
+        close_out_edits.strike_entry(slice_dir, "B1", "fixed", by="wrap-up", commit=w1)
+        close_out_edits.strike_entry(slice_dir, "B2", "fixed", by="wrap-up", commit=w2)
+        close_out_wrap_up.restate_entry(slice_dir, "T1", "wrap-up", "pin the page",
+                                        "A test that reads the page's status.")
+        close_out_wrap_up.propose_entry(slice_dir, "T1", "wrap-up", "Card it.", mark="card")
         sh(w.specs, "commit", "-qam", "as the wrap-up left it")
         left_sha = sh(w.specs, "rev-parse", "HEAD")
         left = json.loads((slice_dir / "close-out.json").read_text())
         # the leave-out: the store back, the entries noted, the event entered
         (slice_dir / "close-out.json").write_text(json.dumps(before, indent=2) + "\n")
-        close_out.wrap_up_dropped(slice_dir, ["B1", "B2", "T1"], left,
-                                  "the session timed out", "phase/074-wrap-up")
-        eid = close_out.append_entry(
+        close_out_wrap_up.wrap_up_dropped(slice_dir, ["B1", "B2", "T1"], left,
+                                          "the session timed out", "phase/074-wrap-up")
+        eid = close_out_store.append_entry(
             slice_dir, "event", "The wrap-up was left out of the landing: the "
             "session timed out", "What it committed stays on its branches.",
             consequence=run_loop.WRAP_UP_LANDING_CONSEQUENCE,
             proposal="fix now: land the wrap-up's branches — `phase/074-wrap-up` "
                      "in repo — gated once over them")
-        close_out.set_left_out(slice_dir, eid, {
+        close_out_fixes.set_left_out(slice_dir, eid, {
             "branches": [{"repo": str(repo), "branch": "phase/074-wrap-up",
                           "cut": cut, "head": w2}],
             "store": left_sha, "before": before_sha,
             "path": "slices/completed/074_test_slice/close-out.json",
             "entries": ["B1", "B2", "T1"]})
         ruled(slice_dir, eid)
-        close_out.fix_now_entry(slice_dir, eid, "run-slice")
+        close_out_fixes.fix_now_entry(slice_dir, eid, "run-slice")
         ruled(slice_dir, "B2", answer="card")
         ruled(slice_dir, "T1")
         w.w1, w.w2, w.event = w1, w2, eid

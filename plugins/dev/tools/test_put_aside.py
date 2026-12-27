@@ -21,7 +21,9 @@ TOOLS = Path(__file__).resolve().parent
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
-import close_out  # noqa: E402
+import close_out_routes  # noqa: E402
+import close_out_store  # noqa: E402
+import close_out_wrap_up  # noqa: E402
 import put_aside  # noqa: E402
 from testkit_delivery import fixer  # noqa: E402
 from testkit_driver import PROJECT, Bailout  # noqa: E402
@@ -78,7 +80,7 @@ def test_a_branch_goes_with_what_the_rounds_verdict_lists():
         assert asides(repo) == [row["branch"]]
         put_aside.report(r)
         [event] = events(r)
-        assert close_out.route(event)[0] == "operator:risk"
+        assert close_out_routes.route(event)[0] == "operator:risk"
 
 
 def test_what_a_round_that_was_cut_short_had_left_is_kept_and_asks_nobody():
@@ -98,7 +100,7 @@ def test_what_a_round_that_was_cut_short_had_left_is_kept_and_asks_nobody():
             assert "+half" in Path(tree["patch"]).read_text()
             assert [c["sha"] for c in branch["commits"]] == shas
             [event] = events(r)
-            assert (close_out.route(event)[0] == "operator:risk") is asks
+            assert (close_out_routes.route(event)[0] == "operator:risk") is asks
             assert "`aside/074-docs`" in "\n".join(event["body"])
 
 
@@ -190,7 +192,7 @@ def test_what_an_entry_or_a_stop_names_has_no_event_of_its_own():
         rows += put_aside.back(r, "test-fixer", repo, "main")
         (repo / "new.md").write_text("by hand\n")
         put_aside.tree(r, "docs", repo)
-        close_out.append_entry(
+        close_out_store.append_entry(
             r.slice_dir, "Bugs", "The suite is red now and then",
             put_aside.said(rows[:1]), consequence="c", provenance="read P1")
         r.state["bailouts"] = [{"ts": "today", "details":
@@ -260,7 +262,7 @@ def test_one_event_tells_the_operator_of_all_a_step_put_aside():
         put_aside.report(r)
         put_aside.report(r)
         [event] = events(r)
-        assert close_out.route(event)[0] == "operator:risk"
+        assert close_out_routes.route(event)[0] == "operator:risk"
         body = "\n".join(event["body"])
         assert body.count(f"- `{repo}`, as the doc phase started over") == 2
         assert "the slice folder's `set-aside/docs-repo.patch`" in body
@@ -278,7 +280,7 @@ def test_one_event_tells_the_operator_of_all_a_step_put_aside():
 def test_an_event_that_could_not_be_written_is_the_next_calls():
     with on_a_branch("by hand") as (r, repo, _):
         leave(r, repo, None)
-        store = close_out.store_path(r.slice_dir)
+        store = close_out_store.store_path(r.slice_dir)
         held = store.read_text()
         store.write_text("an agent's edit\n")
         put_aside.report(r)
@@ -298,7 +300,7 @@ def test_the_module_reaches_the_driver_through_the_loop_alone():
                              [n.module] if isinstance(n, ast.ImportFrom)
                              else [])}
     assert imported == {"contextlib", "json", "shutil", "collections.abc",
-                        "pathlib", "close_out", "loop_errors"}
+                        "pathlib", "close_out_store", "loop_errors"}
 
 
 # -- each round that is taken back, with somebody at work beside it --------------
@@ -377,7 +379,7 @@ def test_a_phase_gates_test_fixer_takes_nothing_of_somebody_elses_back():
             rows, told = kept(d.app, d.slice_dir)
             assert asides(d.app) == ["aside/074-test-fixer"]
             [event] = [entry(d.slice_dir, eid) for eid in told]
-            assert close_out.route(event)[0] == "operator:risk"
+            assert close_out_routes.route(event)[0] == "operator:risk"
             assert names("\n".join(event["body"]), rows)
             assert not sh(d.app, "log", "origin/main", "--format=%s",
                           "--", "theirs.txt", "idea.md")
@@ -482,10 +484,10 @@ def test_what_somebody_does_beside_the_fixes_passes_session_is_on_the_card():
 
             def asks(loop, p=p, own_card=own_card):
                 if own_card:
-                    close_out.restate_entry(p.slice_dir, "B1", "wrap-up",
-                                            "It wants a design", "More of it.")
-                    close_out.propose_entry(p.slice_dir, "B1", "wrap-up",
-                                            "Design it.", mark="card")
+                    close_out_wrap_up.restate_entry(p.slice_dir, "B1", "wrap-up",
+                                                    "It wants a design", "More of it.")
+                    close_out_wrap_up.propose_entry(p.slice_dir, "B1", "wrap-up",
+                                                    "Design it.", mark="card")
 
             assert p.run(also=(works(root), asks)) == 0
             rows, [by] = kept(root, p.slice_dir)
@@ -493,7 +495,7 @@ def test_what_somebody_does_beside_the_fixes_passes_session_is_on_the_card():
             said = "\n".join(p.entry("B1")["restated"]["body"])
             if own_card:
                 event = entry(p.slice_dir, by)
-                assert close_out.route(event)[0] == "operator:risk"
+                assert close_out_routes.route(event)[0] == "operator:risk"
                 assert by in [ask["id"] for ask in p.fx["asks"]]
                 said = "\n".join(event["body"])
             else:
@@ -541,7 +543,7 @@ def test_what_somebody_does_beside_a_doc_writer_that_asks_is_kept():
         assert "by hand" in said and "+# an idea" in said
         [row] = load_state(d.slice_dir)["put_aside"]
         event = entry(d.slice_dir, row["entry"])
-        assert close_out.route(event)[0] == "operator:risk"
+        assert close_out_routes.route(event)[0] == "operator:risk"
         assert "`aside/074-docs`" in "\n".join(event["body"])
         assert "docs: half" not in "\n".join(event["body"])
 

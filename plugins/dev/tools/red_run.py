@@ -26,7 +26,7 @@ from pathlib import Path
 
 import over_a_stop
 import project_command
-from close_out import ReportError, find_by_headline
+from close_out_store import ReportError, find_by_headline
 from loop_errors import Bailout
 from sweep_prompts import (
     EXECUTOR_RED_FIX_PROMPT,
@@ -443,7 +443,7 @@ def note(loop, sweep: dict, row: dict) -> None:
 def report_noted(loop, n: int, row: dict, where: str) -> str | None:
     """The close-out entry of a noted red: a defect of the suite, whose labels
     alone would close it, and whose `card:` proposal makes it a card request
-    instead (close_out.table_route)."""
+    instead (close_out_routes.table_route)."""
     build = "build" in row and not row["component"]
     headline, what = (NOTED_BUILD_PASSED if build and passed_again(row) else
                       NOTED_BUILD if build else

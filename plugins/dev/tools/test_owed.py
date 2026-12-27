@@ -24,6 +24,9 @@ if str(TOOLS) not in sys.path:
 import asks  # noqa: E402
 import asks_document  # noqa: E402
 import close_out  # noqa: E402
+import close_out_edits  # noqa: E402
+import close_out_store  # noqa: E402
+import close_out_wrap_up  # noqa: E402
 import owed  # noqa: E402
 from testkit_driver import patched  # noqa: E402
 from testkit_git import plain_git, sh  # noqa: E402
@@ -51,11 +54,11 @@ HEADLINE = "Production addresses stand in a public repository's tests"
 def enter(slice_dir, kind="defect", headline=HEADLINE, body="`src/app.py` "
           "holds two addresses of production.", area="plain", **kw):
     """An entry in the report, made where it is not there yet: its id."""
-    close_out.init_report(slice_dir)
+    close_out_store.init_report(slice_dir)
     kw.setdefault("consequence", "a stranger reads where production is")
     kw.setdefault("provenance", "read — code-writer")
     kw.setdefault("by", "code-writer")
-    return close_out.append_entry(
+    return close_out_store.append_entry(
         slice_dir, kind, headline, body,
         labels={"trigger": "ordinary-condition", "impact": "broken",
                 "signal": "silent", "fix": "design", "area": area,
@@ -69,7 +72,7 @@ def enters(**kw):
 
 def clear(slice_dir, eid, text="On origin since May.", before="push",
           by="wrap-up"):
-    close_out.add_note(slice_dir, eid, by, text, clears=before)
+    close_out_edits.add_note(slice_dir, eid, by, text, clears=before)
 
 
 def clears(eid, *args, **kw):
@@ -79,8 +82,8 @@ def clears(eid, *args, **kw):
 
 def unsettles(eid, text, before="push"):
     """A step's effect: the wrap-up notes that it is not one to fix first."""
-    return lambda loop: close_out.add_note(loop.slice_dir, eid, "wrap-up",
-                                           text, unsettled=before)
+    return lambda loop: close_out_edits.add_note(loop.slice_dir, eid, "wrap-up",
+                                                 text, unsettled=before)
 
 
 def entry(slice_dir, eid):
@@ -255,7 +258,7 @@ def test_a_struck_entry_and_a_cleared_one_hold_nothing():
         wording = enter(slice_dir, due="test")
         enter(slice_dir, severity="major")
         r = scripted(slice_dir, repo, tested=True, wrap=also(
-            lambda loop: close_out.strike_entry(
+            lambda loop: close_out_edits.strike_entry(
                 slice_dir, due, "fixed", by="wrap-up", commit="w1"),
             clears(area), clears(wording, before="test")))
         assert ran(r) == 0
@@ -322,8 +325,8 @@ def told(wrap=None, doc=None, verdict=WRAP_DONE, plant=True, **kw):
 
 def writes(text, **kw):
     """A step's effect: a plain note on B1, by the wrap-up."""
-    return lambda loop: close_out.add_note(loop.slice_dir, "B1", "wrap-up",
-                                           text, **kw)
+    return lambda loop: close_out_edits.add_note(loop.slice_dir, "B1", "wrap-up",
+                                                 text, **kw)
 
 
 def test_a_wrap_up_that_did_nothing_with_it_is_said():
@@ -355,7 +358,7 @@ def test_a_plain_note_in_place_of_a_clearing_one_is_quoted():
 
 
 def notes(text, eid="B1", by="code-writer P2 r1"):
-    return lambda loop: close_out.add_note(loop.slice_dir, eid, by, text)
+    return lambda loop: close_out_edits.add_note(loop.slice_dir, eid, by, text)
 
 
 def test_what_a_phase_wrote_on_it_last_is_quoted_and_the_wrap_up_not_blamed():
@@ -372,7 +375,7 @@ def test_what_a_phase_wrote_on_it_last_is_quoted_and_the_wrap_up_not_blamed():
         assert "wrap-up" not in ask["body"].split("**Provenance")[0]
     ask, _ = told(notes("PLAYER is set", "A1"), kind="action")
     assert "It is neither struck nor noted as met.\n\n" in ask["body"]
-    ask, _ = told(lambda loop: close_out.leave_entry(
+    ask, _ = told(lambda loop: close_out_wrap_up.leave_entry(
         loop.slice_dir, "B1", "wrap-up", "Beyond my bar."),
         notes("fixed in c2"))
     assert ("The wrap-up looked at it and left it as it was. It said:\n\n"
@@ -381,7 +384,7 @@ def test_what_a_phase_wrote_on_it_last_is_quoted_and_the_wrap_up_not_blamed():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         enter(slice_dir, due="push")
-        close_out.add_note(slice_dir, "B1", "code-writer P1 r1", "mine")
+        close_out_edits.add_note(slice_dir, "B1", "code-writer P1 r1", "mine")
         ask, _ = one(scripted(slice_dir, repo, verdict={
             "outcome": "blocked", "summary": "the tree is not mine."}))
         assert "was left out of the landing" in ask["body"]
@@ -391,15 +394,15 @@ def test_what_a_phase_wrote_on_it_last_is_quoted_and_the_wrap_up_not_blamed():
 def test_a_mark_in_place_of_a_clearing_note_is_said_for_what_it_is():
     """A look that changed nothing is quoted; a card, or an edit it asks a
     word on, is the entry's proposal, so it is not said twice."""
-    ask, _ = told(lambda loop: close_out.leave_entry(
+    ask, _ = told(lambda loop: close_out_wrap_up.leave_entry(
         loop.slice_dir, "B1", "wrap-up", "Real, and beyond my bar."))
     assert "It said:\n\n> Real, and beyond my bar.\n" in ask["body"]
     for mark, asked in (("card", "a card"), ("word", "your word on an edit")):
         def wants(loop, mark=mark):
-            close_out.restate_entry(loop.slice_dir, "B1", "wrap-up",
-                                    "Take the addresses out", "Two of them.")
-            close_out.propose_entry(loop.slice_dir, "B1", "wrap-up",
-                                    "File it for the next slice.", mark=mark)
+            close_out_wrap_up.restate_entry(loop.slice_dir, "B1", "wrap-up",
+                                            "Take the addresses out", "Two of them.")
+            close_out_wrap_up.propose_entry(loop.slice_dir, "B1", "wrap-up",
+                                            "File it for the next slice.", mark=mark)
         ask, line = told(wants)
         assert ask["headline"] == ("Fix before the push, or push with it: "
                                    "Take the addresses out")
@@ -420,7 +423,7 @@ def test_a_wrap_up_left_out_is_said_with_what_it_had_done():
     assert "; the wrap-up, which was to settle it, was left out of the " \
         "landing: " in line and "the tree is not mine" in line
     assert not line.endswith(".")
-    ask, _ = told(verdict=blocked, wrap=lambda loop: close_out.strike_entry(
+    ask, _ = told(verdict=blocked, wrap=lambda loop: close_out_edits.strike_entry(
         loop.slice_dir, "B1", "the addresses are out", by="wrap-up",
         commit="w1"))
     assert "The wrap-up reached this entry and fixed it in `w1`, and was " \
@@ -443,7 +446,7 @@ BLOCKED = {"outcome": "blocked", "summary": "the lint cannot run."}
 
 def relabels(eid, **labels):
     """A step's effect: the wrap-up corrects the entry's labels."""
-    return lambda loop: close_out.relabel_entry(
+    return lambda loop: close_out_edits.relabel_entry(
         loop.slice_dir, eid, "wrap-up", "The value is the live token.",
         labels=labels)
 
@@ -488,10 +491,10 @@ def test_an_entry_the_left_out_wrap_up_made_stays_while_it_is_owed():
             enter(loop.slice_dir, headline=name, by="wrap-up",
                   area="plain" if name == "plain" else "sensitive")
         unsettles("B2", "Unpushed commit c1 holds it.")(loop)
-        close_out.add_note(loop.slice_dir, "B3", "wrap-up", "It needs design.")
+        close_out_edits.add_note(loop.slice_dir, "B3", "wrap-up", "It needs design.")
         clear(loop.slice_dir, "B4")
-        close_out.strike_entry(loop.slice_dir, "B5", "the line is gone",
-                               by="wrap-up", commit="abc1234")
+        close_out_edits.strike_entry(loop.slice_dir, "B5", "the line is gone",
+                                     by="wrap-up", commit="abc1234")
 
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
@@ -522,8 +525,8 @@ def test_what_a_left_out_wrap_up_found_sensitive_and_fixed_is_asked():
         relabels("B1", area="sensitive")(loop)
 
     def strikes(loop):
-        close_out.strike_entry(loop.slice_dir, "B1", "it is not printed now",
-                               by="wrap-up", commit="abc1234")
+        close_out_edits.strike_entry(loop.slice_dir, "B1", "it is not printed now",
+                                     by="wrap-up", commit="abc1234")
 
     def says_so(loop):
         sha = sh(loop.repo_root, "rev-parse", "--short=12", "HEAD")
@@ -536,8 +539,8 @@ def test_what_a_left_out_wrap_up_found_sensitive_and_fixed_is_asked():
                                 (says_so, "Fix it first"),
                                 (not_its_own, "Go on")):
         with real() as (slice_dir, repo):
-            close_out.relabel_entry(slice_dir, "B1", "code-reviewer R1",
-                                    "It says nothing.", labels={"area": "plain"})
+            close_out_edits.relabel_entry(slice_dir, "B1", "code-reviewer R1",
+                                          "It says nothing.", labels={"area": "plain"})
             for args in (("add", "-A"), ("commit", "-qm", "the report")):
                 sh(slice_dir.parent.parent, *args)
             ask, _ = one(scripted(slice_dir, repo, cls=RealGitLoop,
@@ -551,14 +554,14 @@ def test_a_mark_outlives_a_stop_before_the_wrap_up_is_left_out():
     """It found the secret, was stopped, started over, and was left out before
     it read anything (advisory 11). The same for what it had struck."""
     def strikes(loop):
-        close_out.strike_entry(loop.slice_dir, "B1", "fixed", by="wrap-up")
+        close_out_edits.strike_entry(loop.slice_dir, "B1", "fixed", by="wrap-up")
 
     for settles, recommends in (
             (unsettles("B1", "Commit c1 holds it."), "Stop the slice"),
             (strikes, "Fix it first")):
         with real() as (slice_dir, repo):
-            close_out.relabel_entry(slice_dir, "B1", "code-reviewer R1",
-                                    "It says nothing.", labels={"area": "plain"})
+            close_out_edits.relabel_entry(slice_dir, "B1", "code-reviewer R1",
+                                          "It says nothing.", labels={"area": "plain"})
             for args in (("add", "-A"), ("commit", "-qm", "the report")):
                 sh(slice_dir.parent.parent, *args)
 
@@ -584,7 +587,7 @@ def test_what_a_left_out_wrap_up_had_cleared_is_put_to_go_on():
             (clears("B1", said), None, "Go on"),
             (also(fixed, clears("B1", said)), None, "Fix it first"),
             (clears("B1", said), fixed, "Fix it first"),
-            (also(clears("B1", said), lambda loop: close_out.amend_entry(
+            (also(clears("B1", said), lambda loop: close_out_edits.amend_entry(
                 loop.slice_dir, "B1", amended_by="wrap-up", note="three",
                 body="Three of them.")), None, "Fix it first")):
         with real() as (slice_dir, repo):
@@ -693,7 +696,7 @@ def test_an_entry_that_came_after_the_wrap_up_is_said_to():
 
 def test_an_amendment_after_a_clearing_note_ends_it():
     def amends(eid):
-        return lambda loop: close_out.amend_entry(
+        return lambda loop: close_out_edits.amend_entry(
             loop.slice_dir, eid, amended_by="doc-writer",
             note="there are three", body="Three addresses.")
     ask, line = told(clears("B1"), amends("B1"))
@@ -760,8 +763,8 @@ def test_a_precondition_noted_as_met_is_ended_by_no_changed_file():
         assert held(r) == []
         commit(repo, "src/app.py", "app = 2\n")
         assert held(r) == []
-        close_out.amend_entry(slice_dir, met, amended_by="code-writer P2",
-                              note="another one", body="Set two.")
+        close_out_edits.amend_entry(slice_dir, met, amended_by="code-writer P2",
+                                    note="another one", body="Set two.")
         assert held(r) == [met]
 
 
@@ -900,7 +903,7 @@ def test_the_stamp_is_taken_once_the_wrap_up_landed():
         r = scripted(slice_dir, repo, cls=RealGitLoop, tested=True,
                      wrap=also(
                          writes("read first"), commits("src/app.py"),
-                         clears("B1"), lambda loop: close_out.strike_entry(
+                         clears("B1"), lambda loop: close_out_edits.strike_entry(
                              slice_dir, "B2", "fixed", by="wrap-up")),
                      doc=commits("src/other.py"))
         assert ran(r) == 0
@@ -1001,14 +1004,14 @@ def test_the_operators_go_on_stands_over_the_phase_another_answer_funded():
         answered(slice_dir, "B2", "2", "Take them out")
         r = RealGitLoop(slice_dir, [
             (*V["exec_done"], also(
-                commits("src/app.py"), lambda loop: close_out.strike_entry(
+                commits("src/app.py"), lambda loop: close_out_edits.strike_entry(
                     slice_dir, "B1", "fixed", by="code-writer", commit="c2"))),
             V["review_signoff"], *TAIL], repo_root=repo, resume=True)
         assert ran(r) == 0
         assert not entry(slice_dir, "B2")["strike"]
         # an amendment is another entry than the one they answered on
-        close_out.amend_entry(slice_dir, "B2", amended_by="test-agent",
-                              note="two", body="Two races.")
+        close_out_edits.amend_entry(slice_dir, "B2", amended_by="test-agent",
+                                    note="two", body="Two races.")
         assert held(r) == ["B2"]
 
 
@@ -1084,8 +1087,8 @@ def test_what_the_push_waits_on_is_a_decision_with_its_three_courses():
     words where it has one and its author's Consequence where that gives
     none."""
     def restates(loop):
-        close_out.restate_entry(loop.slice_dir, "B1", "wrap-up",
-                                "Two addresses go out", "They are in a test.")
+        close_out_wrap_up.restate_entry(loop.slice_dir, "B1", "wrap-up",
+                                        "Two addresses go out", "They are in a test.")
     ask, _ = told(restates, area="sensitive",
                   proposal="Use the documentation range.")
     assert (ask["kind"], labels(ask), ask["recommend"]) == (
@@ -1172,8 +1175,8 @@ def test_an_ask_names_no_push_that_nobody_makes():
                 "Friday\n\n## Phases", 1))
         enter(slice_dir, **kw)
         if hold:
-            close_out.relabel_entry(slice_dir, "B1", "code-writer", "there",
-                                    labels={"repo": label})
+            close_out_edits.relabel_entry(slice_dir, "B1", "code-writer", "there",
+                                          labels={"repo": label})
         return one(scripted(slice_dir, repo, wrap=wrap))[0]
 
     for hold, why in ((False, local), (True, held_back)):
@@ -1214,7 +1217,7 @@ def test_an_unsettling_note_counts_while_it_is_the_last_word_on_the_entry():
                             wrap=also(note, clears("B1")))) == 0
     ask, _ = told(also(clears("B1"), note))
     assert ask["recommend"] == "Stop the slice"
-    amended = also(note, lambda loop: close_out.amend_entry(
+    amended = also(note, lambda loop: close_out_edits.amend_entry(
         loop.slice_dir, "B1", amended_by="wrap-up", note="another file",
         body="An address stands in the working tree alone."))
     ask, _ = told(amended)
@@ -1305,8 +1308,8 @@ def test_a_precondition_nobody_noted_as_met_is_an_action_with_its_check():
                     "before acceptance; `env PLAYER`: PLAYER is not set in "
                     "this pod; the wrap-up did not note it as met")
     ask, _ = told(kind="action", due="push", wrap=lambda loop:
-                  close_out.add_note(loop.slice_dir, "A1", "wrap-up",
-                                     "PLAYER is not set."))
+                  close_out_edits.add_note(loop.slice_dir, "A1", "wrap-up",
+                                           "PLAYER is not set."))
     assert ("its push waits for it. The wrap-up did not note it as met. It "
             "said:\n\n> PLAYER is not set.\n") in ask["body"]
 
@@ -1411,7 +1414,7 @@ def test_every_ask_renders_as_the_kind_it_was_given():
 
         def wrap(loop):
             for eid, body in zip(ids, [*bodies.values()] * 3, strict=True):
-                close_out.add_note(slice_dir, eid, "wrap-up", body)
+                close_out_edits.add_note(slice_dir, eid, "wrap-up", body)
         r = scripted(slice_dir, repo, wrap=wrap)
         asked = put(r)
         assert sorted(asked) == sorted(ids)
@@ -1436,7 +1439,7 @@ def test_what_was_written_while_it_stood_stopped_lets_it_go_on():
     for answer in (
             lambda slice_dir: clear(slice_dir, "B1", "the operator: 'go'",
                                     by="run-slice"),
-            lambda slice_dir: close_out.strike_entry(
+            lambda slice_dir: close_out_edits.strike_entry(
                 slice_dir, "B1", "done", by="run-slice")):
         with tempfile.TemporaryDirectory() as tmp:
             slice_dir, repo = make_slice(tmp)
@@ -1455,7 +1458,7 @@ def test_an_entry_left_as_it_was_is_asked_again():
         slice_dir, repo = make_slice(tmp)
         enter(slice_dir, due="push")
         stop(scripted(slice_dir, repo))
-        close_out.add_note(slice_dir, "B1", "run-slice", "he said go on")
+        close_out_edits.add_note(slice_dir, "B1", "run-slice", "he said go on")
         r = resumed(slice_dir, repo, [])
         assert list(put(r)) == ["B1"]
         assert len(documents(slice_dir)) == 2
@@ -1465,8 +1468,8 @@ def test_a_phase_added_as_the_answer_runs_before_the_hold():
     """Then the docs again. The phase's writer strikes the entry; left live,
     it is asked again, and nothing went out meanwhile."""
     def strikes(loop):
-        close_out.strike_entry(loop.slice_dir, "B1", "fixed in P2",
-                               by="code-writer", commit="c2")
+        close_out_edits.strike_entry(loop.slice_dir, "B1", "fixed in P2",
+                                     by="code-writer", commit="c2")
     for effect in (strikes, None):
         with tempfile.TemporaryDirectory() as tmp:
             slice_dir, repo = make_slice(tmp)
@@ -1519,10 +1522,10 @@ def test_an_entry_a_reviewer_put_back_is_owed_again():
         with open(slice_dir / "plan.md", "a") as plan:
             plan.write("\n" + phase_section("2", "Take them out"))
         ask, line = one(resumed(slice_dir, repo, [
-            (*V["exec_done"], lambda loop: close_out.strike_entry(
+            (*V["exec_done"], lambda loop: close_out_edits.strike_entry(
                 slice_dir, "B1", "fixed", by="code-writer P2 r1",
                 commit="c2")),
-            (*V["review_signoff"], lambda loop: close_out.unstrike_entry(
+            (*V["review_signoff"], lambda loop: close_out_edits.unstrike_entry(
                 slice_dir, "B1", "code-reviewer R2",
                 "c2 changes another file.")), V["doc_done"]]))
         assert ("It was struck, and code-reviewer R2 put it back. The note "
@@ -1679,10 +1682,10 @@ def test_a_later_test_round_reads_what_was_met_again():
         enter(slice_dir, "action", "Skip this one", due="test")
         double = enter(slice_dir, "action", "Put the player there",
                        due="test")
-        close_out.strike_entry(slice_dir, double, "a duplicate of A1",
-                               by="wrap-up")
+        close_out_edits.strike_entry(slice_dir, double, "a duplicate of A1",
+                                     by="wrap-up")
         later = enter(slice_dir, "action", "Promote it")
-        close_out.strike_entry(slice_dir, later, "done", by="run-slice")
+        close_out_edits.strike_entry(slice_dir, later, "done", by="run-slice")
         clear(slice_dir, "A3", "the operator: 'go on without it'", "test",
               by="run-slice")
         finds = ("test-agent", {"outcome": "findings", "summary": "off"}, also(
@@ -1723,7 +1726,9 @@ def test_the_module_reaches_the_driver_through_the_loop_alone():
                              if isinstance(n, ast.Import) else
                              [n.module] if isinstance(n, ast.ImportFrom)
                              else [])}
-    assert imported == {"pathlib", "asks_checks", "close_out", "let_out",
+    assert imported == {"pathlib", "asks_checks", "close_out_document", "close_out_edits",
+                        "close_out_entry", "close_out_labels", "close_out_slices",
+                        "close_out_store", "close_out_text", "close_out_worklist", "let_out",
                         "loop_errors", "slice_commits", "tail_prompts"}
 
 

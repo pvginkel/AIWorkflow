@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 
 import asks
-import close_out
+import close_out_store
 import fixes_delivery
 import testkit_delivery
 from testkit_delivery import SCAN, BuildLoop, quiet
@@ -403,7 +403,7 @@ def enters(headline="Production addresses stand in the commit", **kw):
         given = {"section": "defect", "body": "`a.txt` holds two of them.",
                  "consequence": "a stranger reads where production is",
                  "provenance": "read — wrap-up", "by": "wrap-up", **kw}
-        close_out.append_entry(
+        close_out_store.append_entry(
             loop if isinstance(loop, Path) else loop.slice_dir,
             headline=headline, labels={
                 "trigger": "ordinary-condition", "impact": "broken",

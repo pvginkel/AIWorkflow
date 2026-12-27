@@ -27,7 +27,7 @@ from pathlib import Path
 
 import check_table
 import slice_commits
-from close_out import _join
+from close_out_text import _join
 from loop_errors import Bailout
 
 

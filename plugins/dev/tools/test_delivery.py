@@ -22,7 +22,9 @@ TOOLS = Path(__file__).resolve().parent
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
-import close_out  # noqa: E402
+import close_out_edits  # noqa: E402
+import close_out_routes  # noqa: E402
+import close_out_store  # noqa: E402
 import delivery  # noqa: E402
 import pilot_steps  # noqa: E402
 import project_command  # noqa: E402
@@ -1000,17 +1002,17 @@ def test_a_fixers_commit_in_the_gate_leaves_what_was_cleared_for_the_push():
     test it mended (review of W3's fixes, blocking 7)."""
     with door(ahead=("App",), delivery_gates=[False], script=[fixer(
             "clean", "before_slice", fixes("tests/test_race.py"))]) as d:
-        eid = close_out.append_entry(
+        eid = close_out_store.append_entry(
             d.slice_dir, "defect", "A timing-dependent test went red once",
             "`tests/test_race.py` waits 50 ms.", by="code-reviewer R1",
             labels={"area": "sensitive", "repo": "App"})
-        close_out.add_note(d.slice_dir, eid, "wrap-up", "A flake.",
-                           clears="push")
+        close_out_edits.add_note(d.slice_dir, eid, "wrap-up", "A flake.",
+                                 clears="push")
         d.r.state["wrap_up"] = {"outcome": "landed", "store": "s",
                                 "entries": [eid]}
         assert d.deliver() is False and d.out(d.app)
         assert d.r.did[:2] == ["gate App", "test-fixer"]
-        [entry] = close_out._read_store(d.slice_dir)["entries"]
+        [entry] = close_out_store._read_store(d.slice_dir)["entries"]
         assert f"commit `{d.head(d.app)[:12]}` changed" in \
             entry["notes"][-1]["text"][0]
 
@@ -2487,7 +2489,7 @@ def test_a_rollout_that_stays_broken_is_the_operators_at_the_runs_end():
         with door(config, ahead=("App",)) as d:
             def finds(loop):
                 [entry] = entries(d, "the rollout of App")
-                close_out.amend_entry(
+                close_out_edits.amend_entry(
                     loop.slice_dir, entry["id"], amended_by="test-agent",
                     note="looked", body="The registry refuses the pull.")
             assert d.runs([(*V["test_clean"], finds)],
@@ -2703,10 +2705,10 @@ def test_what_the_session_of_an_acceptance_acts_on_is_in_its_dispatch():
         with door(config) as d:
             third(d)
             d.r.commands.update({WRAP: [pushes()], FOLLOW: [2]})
-            met = close_out.append_entry(
+            met = close_out_store.append_entry(
                 d.slice_dir, "action", "Put a player there", "At its last "
                 "track.", due="test")
-            close_out.strike_entry(d.slice_dir, met, "done", by="run-slice")
+            close_out_edits.strike_entry(d.slice_dir, met, "done", by="run-slice")
             assert d.deliver() is False
             by_hand(d.deploy)
             said = flat(d.r._test_prompt(2, d.slice_dir / "r2.json"))
@@ -3007,8 +3009,8 @@ def test_a_struck_entry_of_a_rollout_is_put_back_where_it_fails_again():
             assert d.deliver() is False
             delivery.tested(d.r)
             [entry] = live(d)
-            close_out.strike_entry(d.slice_dir, entry["id"], "P2 mends it",
-                                   by="code-writer")
+            close_out_edits.strike_entry(d.slice_dir, entry["id"], "P2 mends it",
+                                         by="code-writer")
             if by_operator:
                 with patched(delivery, unstrike_entry=refuses):
                     assert d.deliver() is False
@@ -3021,7 +3023,7 @@ def test_a_struck_entry_of_a_rollout_is_put_back_where_it_fails_again():
 
 
 def refuses(*args, **kw):
-    raise close_out.ReportError("struck on the operator's ruling, which stands")
+    raise close_out_store.ReportError("struck on the operator's ruling, which stands")
 
 
 def test_the_entry_of_a_rollout_is_known_whatever_its_headline_says():
@@ -3030,8 +3032,8 @@ def test_the_entry_of_a_rollout_is_known_whatever_its_headline_says():
         assert d.deliver() is False
         delivery.tested(d.r)
         [entry] = live(d)
-        close_out.amend_entry(d.slice_dir, entry["id"], amended_by="test-agent",
-                              note="looked", headline="The registry is full")
+        close_out_edits.amend_entry(d.slice_dir, entry["id"], amended_by="test-agent",
+                                    note="looked", headline="The registry is full")
         assert d.deliver() is False
         assert [e["id"] for e in entries(d)] == [entry["id"]]
 
@@ -3737,7 +3739,7 @@ def test_a_hit_that_an_answer_let_out_is_entered_for_the_operator():
         [entry] = entries(d, "went out on an answer")
         assert f"> {one}" in entry["body"]
         assert not any("2 commits read" in ln for ln in entry["body"])
-        assert close_out.route(entry)[0] == "operator:risk"
+        assert close_out_routes.route(entry)[0] == "operator:risk"
         # the same hit in the next range is no news, another one is
         delivery.tested(d.r)
         d.merges("2", d.app)
@@ -3826,14 +3828,14 @@ def test_a_fixer_blocked_on_a_gates_red_that_passes_again_holds_nothing_up():
             "which then passed, and the run went on")
         assert "port 5432 is taken" in flat("\n".join(event["body"]))
         # nobody works the report after the wrap-up: it is the operator's
-        assert close_out.route(event)[0] == "card:author"
+        assert close_out_routes.route(event)[0] == "card:author"
 
 
 def test_the_hold_is_read_again_behind_a_blocked_fixer_too():
     """The session entered what the push must not carry, and the gate passed
     without it: that push went out (L10 of the last review)."""
     def enters(loop):
-        close_out.append_entry(
+        close_out_store.append_entry(
             loop.slice_dir, "defect", "A password stands in a commit", "x",
             consequence="a stranger reads it", provenance="read — test-fixer",
             by="test-fixer", due="push", labels={
