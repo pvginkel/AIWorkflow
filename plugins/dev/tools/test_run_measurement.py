@@ -17,13 +17,15 @@ import gate_output  # noqa: E402
 import red_measurement  # noqa: E402
 from run_prompts import GATE_COPIED_LINE  # noqa: E402
 from testkit_driver import PROJECT  # noqa: E402
-from testkit_gate import (  # noqa: E402
+from testkit_gate import (  # noqa: E402  # noqa: E402
     APP_TEST,
     CEXEC_MISSING,
+    GOLDEN_EXIT,
     TREE,
     KcExitLoop,
     base_tree,
     fixer_prompt,
+    fixer_rows,
     gate_fix_prompts,
     gate_rows,
     outputs_of,
@@ -35,7 +37,14 @@ from testkit_gate import (  # noqa: E402
     tree_is,
 )
 from testkit_loop import TAIL, V, run_to_exit  # noqa: E402
-from testkit_measured import FIXED, ListingLoop, listing_run, measurement, one_suite  # noqa: E402
+from testkit_measured import (  # noqa: E402
+    FIXED,
+    ListingLoop,
+    PrintingLoop,  # noqa: E402
+    listing_run,
+    measurement,
+    one_suite,
+)
 from testkit_phase import spec_check_cmd  # noqa: E402
 from testkit_script import FIXER_FIXES, FIXER_ISSUES  # noqa: E402
 from testkit_slice import (  # noqa: E402
@@ -45,6 +54,7 @@ from testkit_slice import (  # noqa: E402
     component_argv,
     entries_in_full,
     flat,
+    kc_said,  # noqa: E402
     lint_argv,
     load_state,
     make_slice,
@@ -379,6 +389,26 @@ def test_a_red_the_failing_tests_cannot_measure_takes_the_full_runs():
         assert len(measurement(slice_dir)["reruns"][APP_TEST]["tests"]) == cap
 
 
+def test_a_crash_before_the_first_test_is_not_the_red_the_base_counts():
+    """The base's runner says how many of its tests failed, and names none.
+    Taken for the same red, the crash is entered as older than the phase and
+    goes out with it."""
+    exits = kc_said(PROJECT, "FAILED", *GOLDEN_EXIT)
+    green = kc_said(PROJECT, "  OK  ", "==== 88 passed in 80.1s ====")
+    counts = kc_said(PROJECT, "FAILED",
+                       "==== 1 failed, 87 passed in 80.1s ====")
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, r, code = listing_run(
+            tmp, FIXED, loop=PrintingLoop,
+            suites=one_suite([(1, None), (0, None)], whole_base=[(1, None)]),
+            prints={(PROJECT, "gate"): [exits, green],
+                    (PROJECT, "whole base"): [counts]})
+        assert code == 0 and not r.script
+        measured = measurement(slice_dir)
+        assert measured["base"] == {APP_TEST: "other_red"}
+        assert not measured["older"] and len(fixer_rows(slice_dir)) == 1
+
+
 def test_a_base_that_cannot_be_set_up_takes_the_full_runs():
     """The merge base's worktree not set up: no failing test ran there, so
     the red is measured whole, as before, its base run `not_run` where the
@@ -625,3 +655,4 @@ if __name__ == "__main__":
     print(f"\n{len(_tests) - failures} passed, {failures} failed")
     if failures:
         sys.exit(1)
+

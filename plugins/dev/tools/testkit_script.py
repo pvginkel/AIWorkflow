@@ -156,3 +156,11 @@ def pushes_the_slice(*roots):
             sh(root, "push", "-q")
         records_verdicts(loop)
     return effect
+
+
+def rewrites_rc(config):
+    """A script step's effect: the session rewrote the repo's
+    `.aiworkflowrc`."""
+    def effect(loop):
+        (loop.repo_root / ".aiworkflowrc").write_text(config)
+    return effect

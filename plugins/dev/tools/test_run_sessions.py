@@ -41,6 +41,7 @@ from testkit_script import (  # noqa: E402
     timed_out_after,
 )
 from testkit_slice import (  # noqa: E402
+    load_report,  # noqa: E402
     load_state,
     make_slice,
     plant_waiting,
@@ -720,6 +721,28 @@ def test_a_valid_verdict_counts_when_the_session_exits_nonzero():
             in (slice_dir / "log.txt").read_text()
 
 
+def test_a_cards_list_in_a_verdict_is_logged_and_dropped():
+    """A pre-0.5.0 register on an installed clone still emits `cards`; the
+    real _spawn takes the verdict, notes the list once, and moves on — no
+    protocol failure."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        script = [
+            ("code-writer", {"outcome": "done", "summary": "built",
+                             "cards": ["stale line pointer in D31"]}),
+            ("code-reviewer", {"outcome": "signoff", "summary": "ok"}),
+            ("doc-writer", {"outcome": "done", "summary": "docs"}),
+            ("test-agent", {"outcome": "clean", "summary": "ok"}),
+        ]
+        r = SpawningLoop(slice_dir, script, repo_root=repo)
+        with patched(kc_session, run_kc_session=r.run_kc_session):
+            assert run_to_exit(r) == 0
+        log = (slice_dir / "log.txt").read_text()
+        assert "verdict carried a `cards` list — ignored" in log
+        assert "cards" not in load_state(slice_dir)
+        assert "stale line pointer" not in load_report(slice_dir)
+
+
 def test_a_nudge_is_sent_with_no_agent_named():
     """A nudge resumes a session by its id and names no agent, the verdict's
     and the commit's in both loops alike, so its create carries no `--agent`:
@@ -832,3 +855,4 @@ if __name__ == "__main__":
     print(f"\n{len(_tests) - failures} passed, {failures} failed")
     if failures:
         sys.exit(1)
+

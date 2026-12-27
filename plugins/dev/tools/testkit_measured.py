@@ -12,7 +12,7 @@ from testkit_driver import PROJECT, patched
 from testkit_gate import TREE, KcExitLoop, tree_is
 from testkit_loop import TAIL, V, run_to_exit
 from testkit_script import DONE, FIXER_FIXES
-from testkit_slice import load_state, make_slice, rc
+from testkit_slice import T_SORT, load_state, make_slice, rc
 
 
 class ListingLoop(KcExitLoop):
@@ -208,3 +208,10 @@ class Printing:
 
 class PrintingLoop(Printing, ListingLoop):
     pass
+
+
+SWEEP_RED = {(PROJECT, "sweep"): [(1, [T_SORT])],
+             (PROJECT, "sweep alone"): [(1, [T_SORT])]}
+# its re-run's mark, once the commit before the slice placed it
+SWEEP_RED_MARK = ("reproduced, the failing tests alone: 1 of 1 red again; 1 "
+                  "the slice's")

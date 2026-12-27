@@ -374,6 +374,9 @@ DEBRIEF_ASK = ("Before you hand back, add a debrief: a few lines, in your own "
                "words, on how you feel this went for you.")
 
 
+GEN_BAR_OPENING = "What you append now is the first of at most"
+
+
 def debrief_rows(slice_dir):
     """The run's debrief entries, as (section, round, role, words, passed,
     why)."""
@@ -426,3 +429,4 @@ def landed_in(repo, base, head):
 
 def review_diff(slice_dir, n, name="repo"):
     return (slice_dir / "review" / f"diff_r{n}" / f"{name}.diff").read_text()
+

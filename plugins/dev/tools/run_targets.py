@@ -7,6 +7,7 @@ One of the classes `RunLoop` is made of (run_loop.py), which reaches the loop's 
 and its other parts through `self`.
 """
 
+import os
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -340,3 +341,13 @@ class RunTargets:
         state = self.state or _read_json(self.state_path)
         bases = state.get("bases") if isinstance(state, dict) else None
         return isinstance(bases, dict) and key in bases
+
+    def _spec_target(self) -> str:
+        """The spec repo as a plan's `Target:` names it."""
+        return self._path_target(self.spec_root)
+
+    def _path_target(self, root: Path) -> str:
+        """The repo at `root` as a plan's `Target:` names it: its path from
+        the stage repo, `../<Repo>`."""
+        rel = os.path.relpath(root, self.repo_root.resolve())
+        return rel if rel.startswith("../") else str(root)

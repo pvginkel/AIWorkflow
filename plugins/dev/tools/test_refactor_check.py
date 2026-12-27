@@ -9,7 +9,6 @@ Run: `python3 ${CLAUDE_PLUGIN_ROOT}/tools/test_refactor_check.py` or via pytest.
 """
 
 import contextlib
-import importlib.util
 import json
 import os
 import shutil
@@ -21,13 +20,9 @@ from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE))
-_spec = importlib.util.spec_from_file_location(
-    "refactor_check", _HERE / "refactor_check.py")
-refactor_check = importlib.util.module_from_spec(_spec)
-# Registered before exec: @dataclass resolves its annotations through
-# sys.modules[cls.__module__], which a bare spec-load leaves unset.
-sys.modules["refactor_check"] = refactor_check
-_spec.loader.exec_module(refactor_check)
+
+import refactor_check  # noqa: E402
+
 project_config = refactor_check.project_config
 
 

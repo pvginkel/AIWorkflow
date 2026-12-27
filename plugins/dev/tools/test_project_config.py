@@ -8,19 +8,13 @@ question, not this module's, so nothing here touches the targets.
 Run: `python3 ${CLAUDE_PLUGIN_ROOT}/tools/test_project_config.py` or via pytest.
 """
 
-import importlib.util
 import sys
 import tempfile
 from pathlib import Path
 
-_spec = importlib.util.spec_from_file_location(
-    "project_config", Path(__file__).resolve().parent / "project_config.py"
-)
-project_config = importlib.util.module_from_spec(_spec)
-# Registered before exec: @dataclass resolves its annotations through
-# sys.modules[cls.__module__], which a bare spec-load leaves unset.
-sys.modules["project_config"] = project_config
-_spec.loader.exec_module(project_config)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import project_config  # noqa: E402
 
 
 def write(tmp, text):

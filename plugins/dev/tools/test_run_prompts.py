@@ -1,5 +1,6 @@
 """Tests for run_prompts, sweep_prompts and tail_prompts — the run loop's text,
-apart from the driver. What a filled prompt says is test_run_loop.py's.
+apart from the driver. What a filled prompt says is for the suites of the
+steps that dispatch it.
 
 Stdlib only; runs standalone and under pytest.
 

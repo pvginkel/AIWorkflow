@@ -6,6 +6,8 @@ Stdlib only; runs standalone and under pytest.
 Run: `python3 ${CLAUDE_PLUGIN_ROOT}/tools/test_plan_phases.py` or via pytest.
 """
 
+import contextlib
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -14,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import plan_phases  # noqa: E402
 from plan_phases import parse_plan, stamp_phase  # noqa: E402
+from testkit_git import plain_git, sh  # noqa: E402
 
 # -- plan parsing -------------------------------------------------------------
 
@@ -115,6 +118,35 @@ def test_the_review_line_is_parsed_plain_or_bold():
     assert phases[1].target == "root"
 
 
+def test_a_never_print_path_that_leads_out_of_the_targets_repo_is_refused():
+    """Git takes no such path, and a diff that it refuses reads as no change:
+    the whole phase was missing from the review's files and the docs' (blocking
+    7 of the review of W6b). Every form that git takes is taken."""
+    def refused(path, done):
+        head = "### P1 — Keys" + " ✅ DONE 2026-12-24" * done
+        _, errors = parse_plan(f"{head}\n\nTarget: app\nNever print: {path}\n")
+        if errors:
+            assert f"P1's `Never print:` names `{path}`" in errors[0]
+        return bool(errors)
+
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        repo = Path(tmp) / "App"
+        repo.mkdir()
+        sh(repo, "init", "-q")
+        sh(repo, "commit", "-q", "--allow-empty", "-m", "init")
+        for path, out in (("../specs/golden/private.md", True), ("..", True),
+                          ("keys/../../specs/x.md", True), ("/etc/keys", True),
+                          ("./keys/x.pem", False), ("keys/", False),
+                          ("web/../keys/x.pem", False), ("*.pem", False),
+                          ("..keys/x.pem", False), ("keys..pem", False)):
+            assert [refused(path, done) for done in (False, True)] == [
+                out, out], path
+            with (contextlib.suppress(subprocess.CalledProcessError) if out
+                  else contextlib.nullcontext()):
+                sh(repo, "diff", "HEAD", "--", ".", f":(exclude){path}")
+                assert not out, f"git takes {path}"
+
+
 def test_slice_tree_paths_are_paths_under_the_spec_repos_slice_tree():
     plan = (
         "### P1 — Drop the clause from slices/074_x/slice.md\n\n"
@@ -160,3 +192,4 @@ if __name__ == "__main__":
     print(f"\n{len(_tests) - failures} passed, {failures} failed")
     if failures:
         sys.exit(1)
+
