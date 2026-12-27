@@ -152,3 +152,13 @@ class RunLanded:
         (`_doc_never_print`)."""
         return self._doc_never_print(self._landed()[0]).get(
             Path(root).resolve(), [])
+
+    def _in_landed(self, ranged: list[tuple[str, dict]], repo: str | Path,
+                   sha: str) -> bool:
+        """Whether one of the phases' landed ranges in `repo` carries
+        `sha`."""
+        root = Path(repo)
+        return any(Path(landed["root"]).resolve() == root.resolve()
+                   and self._work_is_in(landed["head"], sha, root)
+                   and not self._work_is_in(landed["base"], sha, root)
+                   for _, landed in ranged)

@@ -1,5 +1,6 @@
 """A gate after the full test run whose tests run over a selection: the loop that scripts it over
-real git, one run of it, and one measured where it goes red. Stdlib only.
+real git, one run of it, and one measured where it goes red. And such a gate whose container is
+lost. Stdlib only.
 """
 
 import contextlib
@@ -8,6 +9,7 @@ from pathlib import Path
 import kc_environment
 import loop_git
 from testkit_driver import RunLoop, patched
+from testkit_environment import LOST_LINE
 from testkit_gate import split_components
 from testkit_git import sh
 from testkit_loop import RealGitLoop
@@ -107,3 +109,12 @@ def suite_greens(r):
 
 
 OF_BOTH = ["backend/api.py", "frontend/App.tsx"]
+
+
+def lost_on_test(argv, log_file):
+    """A gate run after the full test run whose `kc project test` loses the
+    modern-app tool container; lint and build green."""
+    if argv[2] != "test":
+        return 0
+    log_file.write("> vitest run\n" + LOST_LINE)
+    return 1

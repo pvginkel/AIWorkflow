@@ -554,3 +554,8 @@ def run_real(r):
     with patched(kc_session, run_kc_session=r.run_kc_session), \
             contextlib.redirect_stderr(io.StringIO()):
         return run_to_exit(r)
+
+
+def agent_prompt(r, nth=0):
+    """The nth acceptance round's dispatch."""
+    return [p for role, p in r.prompts if role == "test-agent"][nth]

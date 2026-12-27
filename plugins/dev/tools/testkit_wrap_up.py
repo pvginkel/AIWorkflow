@@ -6,6 +6,7 @@ import json
 
 import close_out_edits
 from testkit_loop import V
+from testkit_script import committing_in
 from testkit_slice import DOCS
 
 WRAP = "phase/074-wrap-up"
@@ -67,3 +68,28 @@ def wrap_up_fixes(repo=None, sib=None, then=None):
         if then:
             then(loop)
     return effect
+
+
+def reworded(slice_dir):
+    """The wrap-up's: the criterion worded as the plan has it."""
+    path = slice_dir / "verification.json"
+    path.write_text(path.read_text().replace("says 5", "says 6"))
+
+
+def wraps_up(repo, sib, *also):
+    """The wrap-up's session in the world: B1 fixed in each repo and struck,
+    the criterion reworded, then each of `also`."""
+    def effect(loop):
+        close_out_edits.strike_entry(loop.slice_dir, "B1", "fixed", by="wrap-up")
+        reworded(loop.slice_dir)
+        for step in also:
+            step(loop)
+    return (WRAP_DONE, committing_in(
+        repo, "app.py", "app = 3\n", "B1: the page", committing_in(
+            sib, "chart.yaml", "chart: 3\n", "B1: the chart", effect)))
+
+
+def criterion(slice_dir):
+    [item] = json.loads(
+        (slice_dir / "verification.json").read_text())["items"]
+    return item["description"]

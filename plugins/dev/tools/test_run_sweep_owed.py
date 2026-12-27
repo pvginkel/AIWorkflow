@@ -3,6 +3,7 @@
 
 import contextlib
 import io
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -10,9 +11,18 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from testkit_driver import PROJECT  # noqa: E402
+from testkit_git import local_commit, plain_git, pushed, sh, with_origin  # noqa: E402
+from testkit_lease import LeasedLoop, leased_slice, origin_loop  # noqa: E402
 from testkit_loop import TAIL, ScriptedLoop, V, run_to_exit  # noqa: E402
 from testkit_script import fixes_the_suite, mends  # noqa: E402
-from testkit_slice import GEN_BAR_OPENING, append_phase, flat, load_state, make_slice  # noqa: E402
+from testkit_slice import (  # noqa: E402
+    GEN_BAR_OPENING,
+    append_phase,
+    component_argv,  # noqa: E402
+    flat,
+    load_state,
+    make_slice,
+)
 from testkit_sweep import sweep_fixer_records  # noqa: E402
 
 
@@ -165,6 +175,151 @@ def test_a_phase_added_while_the_resweep_was_stopped_merges_before_it():
         state = load_state(slice_dir)
         assert state["known_phases"] == ["1", "2"]
         assert state["generation"] == 0
+
+
+# -- a run made again for origin's commits ------------------------------------
+
+def green_run_over(r, *repos):
+    """A green full run on record over `repos` as they stand."""
+    r.state.update(history=[], sweep_runs=1, gate_sweep={
+        "run": 1, "outcome": "green", "green": True, "results": [],
+        "commits": {str(root): sh(root, "rev-parse", "HEAD")
+                    for root in repos}})
+
+
+def test_origin_taken_into_a_repo_the_full_run_never_had_has_it_made_again():
+    """A phase after the green run was the first to touch the sibling, so the
+    run has no commit of it. Origin's commits there reach the push through
+    the suites as they do anywhere."""
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        slice_dir, repo, _ = leased_slice(tmp)
+        sib = Path(tmp) / "Sibling"
+        (sib / ".kubecoder").mkdir(parents=True)
+        (sib / ".kubecoder" / "project.yaml").write_text("projects: {}\n")
+        sh(sib, "init", "-q", "-b", "main")
+        sh(sib, "add", "-A")
+        sh(sib, "commit", "-qm", "init")
+        other = with_origin(tmp, sib)
+        r = origin_loop(slice_dir, repo, sib, loop=LeasedLoop)
+        green_run_over(r, repo)
+        assert r._full_run_for_push() and not r.swept, "it stands"
+        local_commit(sib, "chart.yaml")
+        pushed(other, "theirs.yaml", "theirs\n")
+        assert r._take_test_origin() is True
+        assert r._full_run_for_push()
+        assert [(n, head) for n, head, _ in r.swept] == [
+            (2, sh(sib, "rev-parse", "HEAD"))], "the sibling alone"
+        assert set(r.state["gate_sweep"]["commits"]) == {str(repo), str(sib)}
+        # a repo with no manifest has nothing for a run to cover
+        shutil.rmtree(sib / ".kubecoder")
+        r.state["gate_sweep"]["origin_since"] = [str(sib)]
+        assert r._full_run_for_push() and len(r.swept) == 1
+
+
+def test_a_run_made_again_for_origin_covers_the_repos_it_came_into():
+    """Any other repo's rows, commit and trees stand as the run before had
+    them, a red one the driver noted among them; so do the greens a later gate
+    recorded there, which that repo's next gate takes. Of a run that held a
+    red still, nothing stands."""
+    if shutil.which("git") is None:
+        return
+    for red in (False, True):
+        with tempfile.TemporaryDirectory() as tmp, plain_git():
+            slice_dir, repo, _ = leased_slice(tmp)
+            sib = Path(tmp) / "Sibling"
+            (sib / ".kubecoder").mkdir(parents=True)
+            (sib / ".kubecoder" / "project.yaml").write_text("projects: {}\n")
+            sh(sib, "init", "-q", "-b", "main")
+            sh(sib, "add", "-A")
+            sh(sib, "commit", "-qm", "init")
+            other = with_origin(tmp, sib)
+            r = origin_loop(slice_dir, repo, sib, loop=LeasedLoop)
+            r.state.update(history=[], run_phase="delivery")
+            heads = r._sweep_heads([repo, sib])
+            with contextlib.redirect_stdout(io.StringIO()):
+                first = r._run_gate_sweep([repo, sib], heads)
+                # what a gate since had green, on a tree of its own
+                local_commit(repo, "src/fix.py")
+                tree, argv = r._tree_now(repo), component_argv(PROJECT)
+                r._note_greens(repo, tree, [(argv, "green", "log")],
+                               "delivery-gate r1")
+                if red:
+                    first["results"][0].update(outcome="red", verb="lint")
+                local_commit(sib, "chart.yaml")
+                pushed(other, "theirs.yaml", "theirs\n")
+                assert r._take_test_origin()
+                r.swept.clear()
+                assert r._full_run_for_push()
+            again = r.state["gate_sweep"]
+            ran = {str(sib), str(repo)} if red else {str(sib)}
+            assert {head for _, head, _ in r.swept} == {
+                sh(root, "rev-parse", "HEAD") for root in ran}
+            assert again["run"] == 2
+            assert r.state["run_phase"] == "delivery", "the wait's own"
+            if red:
+                assert "since" not in again
+                continue
+            assert again["commits"] == {
+                str(repo): heads[str(repo)],
+                str(sib): sh(sib, "rev-parse", "HEAD")}
+            assert again["since"] == {str(repo.resolve()): 1}
+            assert [row for row in again["results"]
+                    if row["repo"] == str(repo)] == [
+                row for row in first["results"] if row["repo"] == str(repo)]
+            found = next(r._since_sweep(
+                str(repo.resolve()), PROJECT, "test",
+                r._green_rows(str(repo.resolve()), PROJECT, "test")))
+            assert found[0] == tree and found[1]["run"] == "delivery-gate r1"
+
+
+def test_origins_mark_is_on_record_before_the_base_moves():
+    """Taken before the lease or at a phase's start, rebased or
+    fast-forwarded: the full run is owed again, over a stop the moment git is
+    done too, and is not where git left the base."""
+    if shutil.which("git") is None:
+        return
+    for own, take in (
+            (True, lambda r, repo: r._take_test_origin()),
+            (True, lambda r, repo: r._sync_base("2", repo, "main")),
+            (False, lambda r, repo: r._sync_base("2", repo, "main"))):
+        for stopped in (False, True):
+            with tempfile.TemporaryDirectory() as tmp, plain_git():
+                slice_dir, repo, other = leased_slice(tmp)
+                if own:
+                    local_commit(repo, "src/local.py")
+                tip = pushed(other, "src/one.py", "one = 1\n")
+                sh(repo, "fetch", "-q")
+                r = origin_loop(slice_dir, repo)
+                green_run_over(r, repo)
+                attempt = r._git_attempt
+
+                def killed(*args, attempt=attempt, **kw):
+                    attempt(*args, **kw)
+                    raise KeyboardInterrupt
+                if stopped:
+                    r._git_attempt = killed
+                with contextlib.suppress(KeyboardInterrupt):
+                    take(r, repo)
+                assert sh(repo, "rev-parse", "main~1" if own else "main") \
+                    == tip
+                assert load_state(slice_dir)["gate_sweep"]["origin_since"] \
+                    == [str(repo)], (own, stopped)
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        slice_dir, repo, other = leased_slice(tmp)
+        (repo / "docs" / "runbook.md").write_text("restart: locally\n")
+        sh(repo, "commit", "-qam", "local: runbook")
+        pushed(other, "docs/runbook.md", "restart: theirs\n")
+        r = origin_loop(slice_dir, repo)
+        green_run_over(r, repo)
+        assert r._take_test_origin() is False
+        assert "origin_since" not in load_state(slice_dir)["gate_sweep"]
+        # nor at a phase's start over a file the fast-forward would overwrite
+        sh(repo, "reset", "-q", "--hard", "main~1")
+        (repo / "docs" / "runbook.md").write_text("restart: uncommitted\n")
+        r._sync_base("2", repo, "main")
+        assert "origin_since" not in load_state(slice_dir)["gate_sweep"]
 
 
 if __name__ == "__main__":

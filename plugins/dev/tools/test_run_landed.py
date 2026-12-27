@@ -2,6 +2,7 @@
 slice.
 """
 
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -10,6 +11,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import close_out  # noqa: E402
 from tail_prompts import STARTS_LINE, STARTS_ROW  # noqa: E402
+from testkit_git import local_commit, plain_git, pushed, sh  # noqa: E402
+from testkit_lease import leased_slice, origin_loop  # noqa: E402
 from testkit_loop import TAIL, ScriptedLoop, V, run_to_exit  # noqa: E402
 from testkit_slice import doc_phase_resume, landed_in, load_state, make_slice  # noqa: E402
 
@@ -88,6 +91,40 @@ def test_the_test_and_doc_phases_name_where_each_repo_stood_before_the_slice():
         assert "Before this slice" not in prompt
         line = close_out.dispatch_line(slice_dir / "close-out.md")
         assert f"- {line}\n- Work on branch" in prompt
+
+
+def test_the_commit_before_the_slice_is_on_origins_side_once_it_is_taken():
+    """Held against the one its first phase was cut from, a red origin's
+    commits brought would be the slice's own (review of W2)."""
+    if shutil.which("git") is None:
+        return
+    for before, merged in ((False, False), (True, False), (False, True)):
+        with tempfile.TemporaryDirectory() as tmp, plain_git():
+            slice_dir, repo, other = leased_slice(tmp)
+            if before:          # one of the operator's own, never pushed
+                local_commit(repo, "src/older.py")
+            start = sh(repo, "rev-parse", "main")
+            mine = local_commit(repo, "src/slice.py")
+            r = origin_loop(slice_dir, repo)
+            r.state["phases"] = {"1": {"status": "merged", "landed": {
+                "root": str(repo), "base": start, "head": mine}}}
+            assert r._slice_start(repo) == start
+            tip = pushed(other, "src/one.py", "one = 1\n")
+            r._works_in_worktree = lambda root, merged=merged: merged
+            assert r._take_test_origin()
+            now = r._slice_start(repo)
+            assert now == (sh(repo, "rev-parse", "main~1") if before else tip)
+            names = sh(repo, "ls-tree", "-r", "--name-only", now).split()
+            assert "src/one.py" in names and "src/slice.py" not in names
+            assert ("src/older.py" in names) is before
+            assert r._starts_line().count(now) == 1
+            # once the slice is on origin, no later commit there is without it
+            sh(repo, "push", "-q", "origin", "main")
+            local_commit(repo, "src/more.py")
+            sh(other, "pull", "-q", "--rebase")
+            pushed(other, "src/two.py", "two = 2\n")
+            assert r._take_test_origin()
+            assert r._slice_start(repo) == now
 
 
 if __name__ == "__main__":

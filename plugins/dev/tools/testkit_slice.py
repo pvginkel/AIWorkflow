@@ -430,3 +430,9 @@ def landed_in(repo, base, head):
 def review_diff(slice_dir, n, name="repo"):
     return (slice_dir / "review" / f"diff_r{n}" / f"{name}.diff").read_text()
 
+
+def with_state(slice_dir, **extra):
+    """The resumed state `doc_phase_resume` wrote, with `extra` over it."""
+    state = load_state(slice_dir)
+    state.update(extra)
+    (slice_dir / "state.json").write_text(json.dumps(state))

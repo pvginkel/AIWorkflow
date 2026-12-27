@@ -182,3 +182,28 @@ class RunSweepOwed:
                    and self._covering(gates, row["repo"],
                                       row["component"]) is None
                    for row in sweep.get("results", []))
+
+    def _full_run_for_push(self) -> bool:
+        """The full test run as the push needs it: made again in each repo
+        origin's commits came into since (`_note_origin`), by the driver's
+        take or at the start of a phase, and for a repo with no manifest that
+        holds another's component, that component's suites. Every other repo's rows stand: what
+        the slice wrote there since has the gates it was merged through and
+        Delivery's, and PilotDeploy's origin moves with every green build of
+        PilotApp's, whose suites have nothing to say of it. True where the run
+        stands; False where it holds a red, which the loop's next pass routes
+        (`_full_test_run`), a resume's first one included: `run_phase` says
+        `sweep` until then."""
+        sweep = self._ensure_gate_sweep()
+        targets = self._sweep_targets()
+        heads = self._sweep_heads(targets) if sweep.get("origin_since") else {}
+        came = set(sweep.get("origin_since") or ()) & heads.keys()
+        if came:
+            at = self.state.get("run_phase")
+            self.state["run_phase"] = "sweep"
+            with self._step_aside():
+                sweep = self._run_gate_sweep(targets, heads, only=came)
+            if not self._sweep_reds(sweep):
+                self.state["run_phase"] = at
+                self._save_state()
+        return not self._sweep_reds(sweep)
