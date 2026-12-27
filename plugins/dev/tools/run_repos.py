@@ -433,3 +433,6 @@ class RunRepos:
         result = subprocess.run(["git", *args], cwd=root, capture_output=True,
                                 text=True)
         return result.returncode, (result.stdout + result.stderr).strip()
+
+    def _is_primary(self, root: Path) -> bool:
+        return Path(root).resolve() == self.repo_root.resolve()

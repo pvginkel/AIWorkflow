@@ -4,8 +4,10 @@ last full green.
 Run: `python3 ${CLAUDE_PLUGIN_ROOT}/tools/test_run_doc_gate_selection.py` or via pytest.
 """
 
+import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -31,8 +33,25 @@ from testkit_doc_gate import (  # noqa: E402
     suite_greens,
 )
 from testkit_driver import PROJECT, RunLoop, patched  # noqa: E402
-from testkit_gate import outputs_of, split_components  # noqa: E402
-from testkit_git import edit, plain_git, sh  # noqa: E402
+from testkit_fixes import (  # noqa: E402
+    FIXES_DONE,
+    FixesLoop,
+    fix_in,
+    fixes_to_exit,
+    fixes_world,
+    ruled_fix,
+)
+from testkit_gate import (  # noqa: E402
+    APP_TEST,  # noqa: E402
+    outputs_of,
+    split_components,
+)
+from testkit_git import (  # noqa: E402
+    commit_file,  # noqa: E402
+    edit,
+    plain_git,
+    sh,
+)
 from testkit_measured import (  # noqa: E402
     SELECTING_RC,
     SelectingLoop,
@@ -49,6 +68,7 @@ from testkit_slice import (  # noqa: E402
     rc,
     ruled_plan,
 )
+from testkit_step_lists import still_clock  # noqa: E402
 from testkit_sweep import API, EVERY, run_sweep, verbs  # noqa: E402
 from testkit_wrap_up import WRAP  # noqa: E402
 
@@ -467,6 +487,60 @@ def test_a_test_a_ruling_waives_is_said_to_run_neither_selected_nor_whole():
         assert "selection" not in r.state["history"][-1]
         assert ds["selected_greens"] == {} == ds["gate_selection"]
         assert "; frontend test → WAIVED; not run, " in log_of(r)
+
+
+@still_clock
+def test_the_fixes_passes_gate_selects():
+    if shutil.which("git") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        def plant(w):
+            ruled_fix(w.slice_dir, "the page reads wrong")
+            commit_file(w.repo, ".aiworkflowrc", DOC_SELECTING_RC, "selects")
+            sh(w.repo, "push", "-q")
+            # the run's last sweep, green on the tree the pass starts from
+            tree, repo = sh(w.repo, "rev-parse", "HEAD^{tree}"), str(w.repo)
+            state = load_state(w.slice_dir)
+            state.update(sweep_runs=1, gate_sweep={
+                "run": 1, "commits": {repo: sh(w.repo, "rev-parse", "HEAD")},
+                "outcome": "green", "green": True, "trees": {repo: tree},
+                "results": []}, gate_greens=[
+                {"repo": repo, "component": PROJECT, "verb": verb,
+                 "tree": tree, "outcome": "green", "run": "sweep r1",
+                 "log": "x.log", "sweep": 1} for verb in gate_commands.SWEEP_VERBS])
+            (w.slice_dir / "state.json").write_text(json.dumps(state))
+
+        w = fixes_world(tmp, plant=plant)
+        given = []
+
+        class Loop(FixesLoop):
+            _run_doc_gate = RunLoop._run_doc_gate
+
+            def _doc_gate_exec(self, argv, log_file, *env):
+                given.append((argv[2], *env))
+                return 0
+
+        r = Loop(w.slice_dir, [], repo_root=w.repo,
+                 wrap_ups=[(FIXES_DONE, fix_in(w.repo, "B1"))])
+        assert fixes_to_exit(r) == 0
+        out = w.slice_dir / "delivery_gate_r1"
+        changed = Path(f"{out}_{PROJECT}_changed-files.txt")
+        assert given == [("lint",), ("build",), ("test", {
+            "DEV_FAILED_TESTS": f"{out}_{PROJECT}_failed-tests.txt",
+            "DEV_CHANGED_FILES": str(changed),
+            "DEV_NAMED_TESTS": f"{out}_named-tests.txt"})]
+        assert changed.read_text() == "a.txt\n"
+        state = load_state(w.slice_dir)
+        row = next(h for h in state["history"] if h["role"] == "delivery-gate")
+        assert row["outcome"] == "green"
+        assert row["selection"]["by"][APP_TEST]["since"] == "sweep r1"
+        assert state["delivery"]["gates"][str(w.repo)]["selected_greens"][
+            APP_TEST]["run"] == "delivery-gate r1"
+        assert (f"[delivery] gate #1 → GREEN (0s) — {PROJECT} lint, {PROJECT} "
+                f"build, {PROJECT} test (a selection, by 1 path(s) changed "
+                "since sweep r1) → GREEN\n") in log_of(r)
+        assert sh(w.repo, "log", "-1", "--format=%s", "main") \
+            == "B1: the ruled change"
 
 
 if __name__ == "__main__":

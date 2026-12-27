@@ -13,7 +13,7 @@ import delivery
 import red_run
 import slice_commits
 from close_out_text import _join
-from gate_commands import sweep_row_outcome
+from gate_commands import gate_cmd_key, sweep_row_outcome
 
 
 class RunSweepOwed:
@@ -207,3 +207,28 @@ class RunSweepOwed:
                 self.state["run_phase"] = at
                 self._save_state()
         return not self._sweep_reds(sweep)
+
+    def _owe_full_run(self, red: dict) -> None:
+        """A red of the base's once a base has moved since the full test run,
+        the red's own or another's its suite reads: the slice's own later
+        phase can have made it, and nothing has run the
+        suites whole on those trees. So it goes on that run's record
+        (`red_since`), which has the run made again, on the base as the
+        wrap-up leaves it, before the docs are written, and what that run
+        finds is routed as any red of it is (red_run.py)."""
+        since = (self.state.get("gate_sweep") or {}).setdefault(
+            "red_since", [])
+        if red not in since:
+            since.append(red)
+            name, verb = self._base_red_name(red)
+            self.log(f"[wrap-up] {name}'s {verb} is red on {red['head'][:12]},"
+                     " with "
+                     + _join([Path(repo).name for repo in red["moved"]])
+                     + " not as the full test run had it — the run is made "
+                       "again before the docs")
+
+    @staticmethod
+    def _base_red_name(red: dict) -> tuple[str, str]:
+        """(`<Repo>/<component>`, the verb) of a `base_reds` record."""
+        component, verb = gate_cmd_key(red["cmd"].split())
+        return f"{Path(red['repo']).name}/{component}", verb

@@ -12,7 +12,8 @@ import close_out_fixes
 import close_out_rulings
 import close_out_store
 import close_out_wrap_up
-from testkit_driver import PROJECT, RunLoop, run_loop
+from tail_prompts import WRAP_UP_LANDING_CONSEQUENCE
+from testkit_driver import PROJECT, RunLoop
 from testkit_git import commit_file, sh, tracked_repo
 from testkit_loop import RealGitLoop
 from testkit_slice import GITHUB, NO_WRAP_UP, doc_run, phase_section, rc
@@ -226,7 +227,7 @@ def left_out_world(tmp, conflict=False):
         eid = close_out_store.append_entry(
             slice_dir, "event", "The wrap-up was left out of the landing: the "
             "session timed out", "What it committed stays on its branches.",
-            consequence=run_loop.WRAP_UP_LANDING_CONSEQUENCE,
+            consequence=WRAP_UP_LANDING_CONSEQUENCE,
             proposal="fix now: land the wrap-up's branches — `phase/074-wrap-up` "
                      "in repo — gated once over them")
         close_out_fixes.set_left_out(slice_dir, eid, {

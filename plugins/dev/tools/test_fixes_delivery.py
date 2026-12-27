@@ -2651,13 +2651,13 @@ def test_a_kill_behind_the_end_begins_no_other_pass():
 
 def test_a_kill_in_the_record_enters_each_fix_once():
     with fixing(fixes=TWO) as p:
-        real, done = run_loop.fixes_landed, []
+        real, done = close_out_fixes.fixes_landed, []
 
         def dies(slice_dir, eid, *args, **kw):
             done.append(eid)
             real(slice_dir, eid, *args, **kw)
             raise Killed
-        with patched(run_loop, fixes_landed=dies):
+        with patched(close_out_fixes, fixes_landed=dies):
             p.killed()
         did = p.did(done[0])
         assert p.delivers() == {"B1": "landed", "B2": "landed"}

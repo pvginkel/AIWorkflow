@@ -162,3 +162,29 @@ class RunLanded:
                    and self._work_is_in(landed["head"], sha, root)
                    and not self._work_is_in(landed["base"], sha, root)
                    for _, landed in ranged)
+
+    def _phase_roots(self) -> list[Path]:
+        """The repos the slice's merged phases landed in, each once, in the
+        order the phases merged, and those of the run's that one committed in
+        outside its Target. A phase merged with no range on record
+        names its repo through its Target."""
+        ranged, unranged = self._landed()
+        roots = [Path(landed["root"]) for _, landed in ranged]
+        roots += [root for root, _ in self._touched_roots()
+                  if root.resolve() in {at.root.resolve() for at in
+                                        slice_commits.made(self)}]
+        for pid in unranged:
+            target = (self.state["phases"].get(pid) or {}).get("target")
+            if not target:
+                continue
+            try:
+                roots.append(self._resolve_target(target).git_root)
+            except ValueError as e:
+                self.log(f"[wrap-up] P{pid}'s repo not resolved ({e})")
+        out: list[Path] = []
+        seen: set[Path] = set()
+        for root in roots:
+            if root.resolve() not in seen:
+                seen.add(root.resolve())
+                out.append(root)
+        return out
