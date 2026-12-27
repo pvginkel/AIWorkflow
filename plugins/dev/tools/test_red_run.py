@@ -1,7 +1,7 @@
 """Tests for red_run — the full test run after a slice's phases, and the road
 of each red in it, over the scripted loop of testkit_loop.py: no session, no
 git and no suite runs. What a test-fixer's round is told and what the driver
-makes of its commits is test_run_loop.py's.
+makes of its commits is test_run_sweep_fixer.py's.
 
 Stdlib only; runs standalone and under pytest.
 

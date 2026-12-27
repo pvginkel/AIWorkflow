@@ -9,6 +9,8 @@ and its other parts through `self`.
 from pathlib import Path
 
 import slice_commits
+from plugin_install import TOOLS_DIR
+from sweep_prompts import FIXES_WORK_LINE
 from tail_prompts import STARTS_LINE, STARTS_ROW
 
 
@@ -115,3 +117,38 @@ class RunLanded:
         return STARTS_LINE.format(rows="\n".join(
             STARTS_ROW.format(root=root, sha=sha)
             for root, sha in starts.items()))
+
+    def _landed_here(self, root: Path
+                     ) -> tuple[list[tuple[str, str]], list[str]]:
+        """The ranges of what the merged phases made in `root`, in merge order,
+        each commit outside a Target one of its own, and
+        the lines that name them, each phase's own and never the base branch
+        since the slice began, which in parallel lanes carries the other
+        lanes' merges. A merged phase with no range on record, whichever repo
+        it is in, is a line saying so."""
+        _, unranged = self._landed()
+        here = [(at.phase, at.base, at.head)
+                for at in slice_commits.made(self)
+                if at.root.resolve() == Path(root).resolve()]
+        lines = [f"- P{pid}: git diff {base}..{head}"
+                 for pid, base, head in here]
+        lines += [f"- P{pid}, on "
+                  f"`{self.state['phases'][pid].get('target') or '?'}`: "
+                  "merged with no range on record — find its commits in "
+                  "`git log`" for pid in unranged]
+        for key, info in (self._pass_repos or {}).items():
+            if Path(key).resolve() == Path(root).resolve():
+                head = self.git("rev-parse", self._line(root, info["base"]),
+                                root=root)
+                here.append((None, info["without"], head))
+                lines.append(FIXES_WORK_LINE.format(
+                    base=info["without"], head=head, slice_dir=self.slice_dir,
+                    tool=TOOLS_DIR / "close_out.py"))
+        return ([(base, head) for _, base, head in here],
+                lines or ["- (no phase of the slice landed in it)"])
+
+    def _never_print_here(self, root: Path) -> list[str]:
+        """The `Never print:` paths of the phases that landed in `root`
+        (`_doc_never_print`)."""
+        return self._doc_never_print(self._landed()[0]).get(
+            Path(root).resolve(), [])

@@ -695,7 +695,7 @@ forbidding a push needs its machine-readable half.
 
 **Incident.** Slice 152 reached the completion consult with a manual known-red ("owed to the doc
 phase"); the consult answered `complete`, the test phase pushed to confirm, and CI failed a build the
-tree could never pass (the comment above `_sweep_targets` in `run_loop.py`).
+tree could never pass (the comment above `_sweep_targets` in `run_sweep.py`).
 
 **Change.** After the last phase the driver runs lint + build + test per component across every repo
 in the run's `bases`, so the tree's whole gate state is a driver-run fact before the review and the

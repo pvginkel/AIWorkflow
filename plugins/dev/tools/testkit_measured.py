@@ -1,6 +1,6 @@
 """A phase gated over a project whose test command lists the tests that go red, and runs a
-list of them or a selection: the loops that script such a suite, and the measurement of a red.
-Stdlib only.
+list of them or a selection: the loops that script such a suite, the measurement of a red, and
+what the test-fixer on one of the full test run's is told. Stdlib only.
 """
 
 import os
@@ -12,7 +12,7 @@ from testkit_driver import PROJECT, patched
 from testkit_gate import TREE, KcExitLoop, tree_is
 from testkit_loop import TAIL, V, run_to_exit
 from testkit_script import DONE, FIXER_FIXES
-from testkit_slice import T_SORT, load_state, make_slice, rc
+from testkit_slice import T_SORT, flat, landed_in, load_state, make_slice, rc
 
 
 class ListingLoop(KcExitLoop):
@@ -215,3 +215,22 @@ SWEEP_RED = {(PROJECT, "sweep"): [(1, [T_SORT])],
 # its re-run's mark, once the commit before the slice placed it
 SWEEP_RED_MARK = ("reproduced, the failing tests alone: 1 of 1 red again; 1 "
                   "the slice's")
+
+
+def suite_steps(sweep, alone=(), base=(), again=(), component=PROJECT):
+    """SelectingLoop's `suites` for one suite of the sweep."""
+    return {(component, "sweep"): [sweep], (component, "sweep alone"): [*alone],
+            (component, "sweep base"): [*base],
+            (component, "sweep again"): [*again]}
+
+
+def told_of_a_sweep_row(tmp, row):
+    """What the test-fixer on sweep row `row` is told, flat, and the repo."""
+    slice_dir, repo = make_slice(tmp, config=SELECTING_RC)
+    row = {"repo": str(repo), "component": PROJECT, "verb": "test",
+           "outcome": "red", "log": "/s/t.log", **row}
+    r = SelectingLoop(slice_dir, [], repo_root=repo)
+    r.state = {"phases": {"1": {"status": "merged", "target": PROJECT,
+                                **landed_in(repo, "base123", "abc123")}}}
+    return flat(r._sweep_fixer_prompt(row, "main", None, [T_SORT], 1,
+                                      Path(tmp) / "v.json")), repo

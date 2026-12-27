@@ -158,3 +158,15 @@ class KcCountsLoop(SweepRunLoop):
         if text:
             log_file.write(text)
         return rc_
+
+
+def sweep_fixer_records(state):
+    return [rec for rec in state.get("base_dispatches") or []
+            if rec["role"] == "test-fixer"]
+
+
+def red_facts_of(r, sweep, component=PROJECT):
+    """What a red phase, the operator's question and a noted red's close-out
+    entry say of a red row: (the lines of its runs' files, the driver's
+    measurement)."""
+    return r._red_facts(sweep_row(sweep, component))

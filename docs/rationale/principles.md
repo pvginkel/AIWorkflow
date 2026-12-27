@@ -194,7 +194,7 @@ a gate over what changed. A red's road is a table (`red_run.py`), with the test-
 as its one judgment.
 *Origin:* slice 152 reached the completion consult with a known-red manual build "owed to the doc
 phase"; the consult answered `complete`, the test phase pushed, and CI failed a build the tree
-could never pass (comment above `_sweep_targets` in `run_loop.py`; **measured**). The
+could never pass (comment above `_sweep_targets` in `run_sweep.py`; **measured**). The
 per-phase gate stayed test-only by operator ruling from v0.7.5 — a per-phase lint taxes every
 phase to save the one that fixes it — until 0.9.145. PilotApp slices 008 and 020 showed the
 price of that: a frontend's type check and eslint were not in the gate while the plans said

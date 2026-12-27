@@ -351,3 +351,22 @@ class RunTargets:
         the stage repo, `../<Repo>`."""
         rel = os.path.relpath(root, self.repo_root.resolve())
         return rel if rel.startswith("../") else str(root)
+
+    @staticmethod
+    def _target_text(named) -> str:
+        """A Target as an agent wrote it, bare; "" for anything but text."""
+        return (named.strip().strip("`").strip() if isinstance(named, str)
+                else "")
+
+    def _known_target(self, named, ruled: bool = False) -> str | None:
+        """`named` as a plan's `Target:` line would carry it, or a ruling
+        (`ruled`), where it is one the driver resolves; None where it is
+        not."""
+        text = self._target_text(named)
+        if not text:
+            return None
+        try:
+            self._resolve_target(text, ruled=ruled)
+        except (ValueError, Bailout):
+            return None
+        return text
