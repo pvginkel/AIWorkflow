@@ -42,7 +42,7 @@ measurement (July 2026) had to infer a slice from the "slice NNN" a transcript h
 
 | Tool | Lives in | Reads | Answers |
 |---|---|---|---|
-| [`turn_profile.py`](../../plugins/dev/tools/turn_profile.py) | plugin (library, no `main`) | one transcript | the replay: ordered turns with usage, tool calls and results, each turn in exactly one class, and the first edit; per role, `turn_flags` (whether its reads are its work, whether a plan edit is an edit) |
+| [`turn_replay.py`](../../plugins/dev/tools/turn_replay.py), [`turn_profile.py`](../../plugins/dev/tools/turn_profile.py) | plugin (libraries, no `main`) | one transcript | the replay: ordered turns with usage, tool calls and results; by the second, each turn in exactly one class, and the first edit; per role, `turn_flags` (whether its reads are its work, whether a plan edit is an edit) |
 | [`risk_readout.py`](../research/tools/risk_readout.py) | research | spec-repo git, `state.json` telemetry, review markdown, processed close-outs | per phase what was touched, found, refuted and dispositioned, scored against a path-risk map |
 | [`plan_qa_readout.py`](../research/tools/plan_qa_readout.py) | research | plan-slice transcripts of both projects | every `AskUserQuestion` dialog: the recommendation, the answer, whether it deviated (the 2026-09-01 interview readout, [plan-refinement.md](plan-refinement.md)) |
 
@@ -343,7 +343,7 @@ Things that mislead a reader of the record, each learned once.
 - **Sessions `state.json` never saw.** A run read from its state files is exactly the sessions
   they name plus their `<session>/subagents/` transcripts; a session outside that list (a
   dispatch the driver never recorded) is invisible to that read and is replayed by hand with
-  `turn_profile.replay(path)`.
+  `turn_replay.replay(path)`.
 - **Vanished phase heads.** 114 of 300 `reviewed_head` shas in the 63-slice review corpus no
   longer exist — the test phase rebased the slice onto `origin/main` when lanes diverged and the
   branch heads went with it, as they do where the driver takes origin today. Author dates survive a

@@ -14,7 +14,7 @@ publish it (pilot_progress.py).
 A step's code is `[P<phase>.]<name>[-<round>]`: round 1 has no suffix, the
 phase id is the plan's (`P3.code`, `P3a.code-2`, `review-2`, `sweep`,
 `write-2`). The names are a fixed set (RUN_KINDS, PLAN_KINDS), which
-`debrief.py` and `labeller_records.py` read back out of the codes: the run
+`debrief.py` and `labeller_index.py` read back out of the codes: the run
 loop's `code`, `review` (the slice review, of no phase since 0.10.145; a
 run before it reviewed each phase, `P3.review`), `sweep` (the full test
 run), `wrap-up`, `docs`, `delivery` (the driver's own push and wait),
@@ -67,7 +67,7 @@ DONE = "done"
 STATES = (PENDING, ACTIVE, DONE)
 
 # The names a step's code is made of, which debrief.py and
-# labeller_records.py read back: unchanged, whatever the kinds become.
+# labeller_index.py read back: unchanged, whatever the kinds become.
 RUN_KINDS = ("code", "review", "sweep", "wrap-up", "docs", "delivery",
              "acceptance", "fixes", "close-out")
 # Those only a run on an older plugin took, which its list still carries: the

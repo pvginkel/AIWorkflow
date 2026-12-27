@@ -7,7 +7,7 @@ import ast
 import json
 from pathlib import Path
 
-import turn_profile as tp
+import turn_replay
 
 
 def code_closure(tools_dir) -> list[str]:
@@ -88,7 +88,8 @@ class Script:
             tids.append(f"toolu_{self.k:04d}")
             blocks.append({"type": "tool_use", "id": tids[-1], "name": name, "input": inp})
         for k, b in enumerate(blocks or [{"type": "text", "text": "…"}]):
-            self.lines.append(self._line(mid, b, tp.SYNTHETIC_MODEL if synthetic else OPUS, ts))
+            self.lines.append(self._line(
+                mid, b, turn_replay.SYNTHETIC_MODEL if synthetic else OPUS, ts))
             if k == 0 and self.deferred:
                 self.lines += self.deferred
                 self.deferred = []

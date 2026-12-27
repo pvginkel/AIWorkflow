@@ -13,8 +13,8 @@ turn is other (its op set, the programs and tools behind it, examples), the
 targets a shell edit was read from, what a fumble's failure text was, the
 tools by class, the user-text kinds counted as prompts. `report` prints them.
 
-Research tooling (AIWF-156), not plugin: it imports turn_profile from
-plugins/dev/tools.
+Research tooling (AIWF-156), not plugin: it imports turn_profile, and the
+modules that one stands on, from plugins/dev/tools.
 """
 
 import argparse
@@ -28,7 +28,10 @@ from pathlib import Path
 
 TOOLS = Path(__file__).resolve().parents[3] / "plugins" / "dev" / "tools"
 sys.path.insert(0, str(TOOLS))
-import turn_profile as tp  # noqa: E402
+import turn_profile  # noqa: E402
+import turn_replay  # noqa: E402
+import turn_shell  # noqa: E402
+import turn_steps  # noqa: E402
 
 EX = 4          # examples kept per key
 CUT = 220       # chars of an example
@@ -82,8 +85,8 @@ def scan_one(path: str) -> dict:
            "mixed_record_edit": 0, "think_stop": Counter(), "wait_ex": {},
            "gate_ex": {}, "gate_seg": Counter()}
     try:
-        turns = tp.replay(p)["turns"]
-        classes = tp.classify_turns(turns, tp.first_edit_turn(turns))
+        turns = turn_replay.replay(p)["turns"]
+        classes = turn_profile.classify_turns(turns, turn_profile.first_edit_turn(turns))
     except Exception as e:  # noqa: BLE001
         agg["err"] = f"{type(e).__name__}: {e}"[:200]
         return agg
@@ -97,7 +100,7 @@ def scan_one(path: str) -> dict:
         agg["models"][t["model"]] += 1
         if cls == "think":
             agg["think_stop"][str(t.get("stop"))] += 1
-        ops, targets, _ = tp.turn_ops(t)
+        ops, targets, _ = turn_steps.turn_ops(t)
         opset = set(ops)
         if "edit" in opset and "record" in opset:
             agg["mixed_record_edit"] += 1
@@ -107,8 +110,8 @@ def scan_one(path: str) -> dict:
             if nm.startswith("mcp__"):
                 key = "mcp__" + nm.split("__")[1] + "__" + nm.split("__")[-1]
             agg["tool_cls"][f"{key} -> {cls}"] += 1
-            if tp._failed(r) and cls in ("fumble", "retry"):
-                m = tp.FAIL_RE.search(r.get("res_head", ""))
+            if turn_profile._failed(r) and cls in ("fumble", "retry"):
+                m = turn_profile.FAIL_RE.search(r.get("res_head", ""))
                 mk = (m.group(0).strip()[:40] if m else "is_error")
                 agg["fail_match"][mk] += 1
                 agg["fail_cls"][f"{mk} -> {nm}"] += 1
@@ -122,26 +125,26 @@ def scan_one(path: str) -> dict:
                 _ex(agg["wait_ex"], "wait", (r.get("cmd") or r["name"])[:CUT])
         if cls == "gate":
             for r in t["tools"]:
-                for s in tp.bash_segments(r.get("cmd") or ""):
-                    if tp._seg_op(s) == "gate":
-                        m = tp.GATE_SEG_RE.search(s)
-                        agg["gate_seg"][m.group(0) if m else tp._seg_prog(s)] += 1
+                for s in turn_shell.bash_segments(r.get("cmd") or ""):
+                    if turn_steps._seg_op(s) == "gate":
+                        m = turn_steps.GATE_SEG_RE.search(s)
+                        agg["gate_seg"][m.group(0) if m else turn_shell._seg_prog(s)] += 1
         # shell edit read only from a redirection
         if cls == "edit":
             via = []
             for r in t["tools"]:
-                if r["name"] in tp.WRITE_TOOLS:
+                if r["name"] in turn_steps.WRITE_TOOLS:
                     via.append("tool")
                 elif r["name"] == "Bash":
                     cmd = r.get("cmd") or ""
-                    for s in tp.bash_segments(cmd):
-                        if tp._seg_op(s) != "edit":
+                    for s in turn_shell.bash_segments(cmd):
+                        if turn_steps._seg_op(s) != "edit":
                             continue
-                        if any(rx.search(s) for rx in tp.SHELL_EDIT_RES_BASE):
+                        if any(rx.search(s) for rx in turn_steps.SHELL_EDIT_RES_BASE):
                             via.append("shell")
                         else:
                             via.append("redirect")
-                            for m in tp.REDIRECT_RE.finditer(s):
+                            for m in turn_steps.REDIRECT_RE.finditer(s):
                                 tgt = m.group(1)
                                 kind = ("/tmp" if tgt.startswith(("/tmp", "$TMP", "${TMP"))
                                         else "log" if tgt.endswith((".log", ".txt", ".out"))
@@ -149,7 +152,7 @@ def scan_one(path: str) -> dict:
                                         else "other")
                                 agg["redir_only_edit"][kind] += 1
                                 _ex(agg["redir_ex"], kind, s)
-                    if any(rx.search(cmd) for rx in tp.BODY_EDIT_RES):
+                    if any(rx.search(cmd) for rx in turn_steps.BODY_EDIT_RES):
                         via.append("body")
             if via and set(via) == {"redirect"}:
                 agg["redir_edit_turns"] += 1
@@ -159,17 +162,17 @@ def scan_one(path: str) -> dict:
         for r in t["tools"]:
             nm = r["name"]
             if nm == "Bash":
-                for s in tp.bash_segments(r.get("cmd") or ""):
-                    op = tp._seg_op(s)
+                for s in turn_shell.bash_segments(r.get("cmd") or ""):
+                    op = turn_steps._seg_op(s)
                     if op == "other":
-                        prog = tp._seg_prog(s) or "?"
+                        prog = turn_shell._seg_prog(s) or "?"
                         if prog.startswith("python") or prog == "uv":
                             mm = re.search(r"([\w.-]+\.py)\b", s)
                             prog = f"{prog}:{mm.group(1) if mm else '-c/heredoc'}"
                         elif prog in ("kc", "cexec", "npx", "pnpm", "npm", "docker",
                                       "kubectl", "helm", "gh", "curl", "make"):
-                            mm = re.match(r"\S+\s+(\S+)(?:\s+(\S+))?", tp.WRAPPER_RE.sub(
-                                "", tp.ENV_PREFIX_RE.sub("", s)))
+                            mm = re.match(r"\S+\s+(\S+)(?:\s+(\S+))?", turn_shell.WRAPPER_RE.sub(
+                                "", turn_shell.ENV_PREFIX_RE.sub("", s)))
                             if mm:
                                 prog = f"{prog} {mm.group(1)}" + (
                                     f" {mm.group(2)}" if prog in ("kc", "cexec") and mm.group(2)
@@ -182,7 +185,7 @@ def scan_one(path: str) -> dict:
             elif nm.startswith("mcp__"):
                 parts.add("mcp:" + nm.split("__")[1])
             else:
-                parts.add(nm if nm not in tp.READ_TOOLS else "read")
+                parts.add(nm if nm not in turn_steps.READ_TOOLS else "read")
         sig = " + ".join(sorted(parts)) or "(none)"
         agg["other_sig"][sig] += 1
         _ex(agg["other_ex"], sig, " ;; ".join((r.get("cmd") or r["name"] + ":" + r["key"])[:120]

@@ -5,7 +5,7 @@ Part 4 of the labeller (`docs/labeller.md` § Modules and build parts). `labelle
 returns; `LabelError(code, message)` is an error line instead (§ Running it, the codes).
 
 The engine reads the transcript's lines from a byte, assembles its turns with
-`turn_profile.Replay` and classes them with `turn_profile.TurnClassifier`, so a Call's class is
+`turn_replay.Replay` and classes them with `turn_profile.TurnClassifier`, so a Call's class is
 `classify_turns`' for the file. It matches the collector's Calls by `message.id`, applies Part 3's
 rules (`labeller_tools`) to every Tool Call and Part 2's tie (`labeller_records`) to every
 Launch, and keeps what spans calls itself: the wait causes, the Segments, the background tasks
@@ -38,7 +38,9 @@ TOOLS_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS_DIR))
 
 import labeller_version  # noqa: E402
-import turn_profile as tp  # noqa: E402
+import turn_profile  # noqa: E402
+import turn_replay  # noqa: E402
+import turn_steps  # noqa: E402
 
 CONTRACT = 1
 CHECKPOINT_FORMAT = "1"
@@ -49,7 +51,7 @@ BG_WAIT_TOOLS = {"TaskOutput", "BashOutput", "Monitor"}
 CLS_KIND = {"orient-read": "start", "gate": "gate", "commit": "records", "record": "records",
             "wait": "wait"}
 OTHER_KIND = "work"
-READ_CLASSES = set(tp.READ_CLASSES)
+READ_CLASSES = set(turn_profile.READ_CLASSES)
 AVOIDABLE_CLASSES = {"retry", "fumble"}
 
 # The gap before a later Launch of a Pilot conversation (t17-labeller-2.md D6, ruled 2026-11-16),
@@ -137,8 +139,8 @@ def _restamped(item: dict, tie, records, path: Path):
     transcript = {k: v for k, v in item.items() if k not in TRANSCRIPT_EXTRAS}
     if needs is None or item.get("restamp") is None or not needs(conv, transcript):
         return stamp, tie
-    import labeller_records
-    named = list(records.named_from_facts(labeller_records.read_facts(path, item.get("size"))))
+    import labeller_facts
+    named = list(records.named_from_facts(labeller_facts.read_facts(path, item.get("size"))))
     if not named:
         return stamp, tie
     return item["restamp"](named)
@@ -159,7 +161,7 @@ class _Job:
         conv = item.get("conversation") or {}
         self.conv = conv
         role = getattr(tie, "role", None)
-        self.flags = tp.turn_flags(role) if role else {}
+        self.flags = turn_profile.turn_flags(role) if role else {}
         calls = [c for c in item.get("calls") or [] if isinstance(c, dict)]
         self.calls = sorted(calls, key=lambda c: c.get("position") or 0)
         self.launch_of = {c.get("id"): c.get("launch") for c in self.calls}
@@ -351,7 +353,7 @@ def _empty_wake() -> dict:
     return {"person": False, "note": False, "last": None, "digest": None}
 
 
-class _Run(tp.Replay):
+class _Run(turn_replay.Replay):
     """The lines from a byte, assembled as `replay` does, with what the labels need beside."""
 
     def __init__(self, job: _Job, ck: dict | None):
@@ -398,7 +400,7 @@ class _Run(tp.Replay):
         mid = msg.get("id") if isinstance(msg, dict) else None
         if not isinstance(mid, str) or not mid or mid in self.first_byte:
             return
-        if msg.get("model") != tp.SYNTHETIC_MODEL:
+        if msg.get("model") != turn_replay.SYNTHETIC_MODEL:
             self.snaps[mid] = self._snapshot()
         self.first_byte[mid] = self.byte
         self.calls_read.append(mid)
@@ -483,7 +485,7 @@ class _Run(tp.Replay):
             return "background_task"
         if prev_tools:
             last = w["last"] or prev_tools[-1]
-            return "sub_agent" if last in tp.DISPATCH_TOOLS else "command"
+            return "sub_agent" if last in turn_steps.DISPATCH_TOOLS else "command"
         return None
 
     def on_tool(self, rec: dict, inp: dict, turn: dict, o: dict) -> None:
@@ -602,9 +604,9 @@ class _Run(tp.Replay):
         b = self._boundary_index()
         job = self.job
         if self.ck:
-            c = tp.TurnClassifier(state=self.ck["classifier"])
+            c = turn_profile.TurnClassifier(state=self.ck["classifier"])
         else:
-            c = tp.TurnClassifier(**job.flags)
+            c = turn_profile.TurnClassifier(**job.flags)
         cls_state = None
         n = len(turns)
         for k, t in enumerate(turns):
@@ -722,7 +724,7 @@ def _line_call(fh, byte: int) -> str | None:
         return None
     msg = o.get("message") if isinstance(o, dict) else None
     if not isinstance(msg, dict) or o.get("type") != "assistant" \
-            or msg.get("model") == tp.SYNTHETIC_MODEL:
+            or msg.get("model") == turn_replay.SYNTHETIC_MODEL:
         return None
     mid = msg.get("id")
     return mid if isinstance(mid, str) else None

@@ -24,32 +24,25 @@ phases into `pre` (no `plugin_version` in state.json — run before 0.9.6 landed
 
 `--per-slice` prints the card's table only; `--dump` appends one line per reviewer
 session. Transcript facts are cached in `--cache` (default /tmp/r1_blocking_facts.json).
-Research tooling, not plugin: imports the plugin's turn_profile.py for its shell-op
+Research tooling, not plugin: imports the plugin's turn_steps.py for its shell-op
 classifier. The write-up is docs/research/r1-blocking-2026-09-01.md.
 """
 
 import argparse
 import glob
-import importlib.util
 import json
 import os
 import re
 import statistics as st
 import subprocess
+import sys
 from collections import Counter, defaultdict
 
 PLUGIN_TOOLS = "/work/AIWorkflow/plugins/dev/tools"
 SPECS = "/work/KubeCoderSpecs/slices"
 
-
-def _load(name):
-    spec = importlib.util.spec_from_file_location(name, f"{PLUGIN_TOOLS}/{name}.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-tp = _load("turn_profile")
+sys.path.insert(0, PLUGIN_TOOLS)
+import turn_steps  # noqa: E402
 
 TEST_RE = re.compile(r"(^|/)(test_[^/]*\.py|[^/]*_test\.go|[^/]*\.(test|spec)\.[jt]sx?|tests?/"
                      r"|__tests__/|conftest\.py|testing/)")
@@ -130,7 +123,7 @@ def session_facts(path):
             targets = []
             if name in ("Agent", "Task"):
                 f["dispatch"] += 1
-            if name in tp.WRITE_TOOLS:
+            if name in turn_steps.WRITE_TOOLS:
                 f["edits"] += 1
                 targets = [inp.get("file_path") or inp.get("path") or ""]
             elif name == "Read":
@@ -140,11 +133,11 @@ def session_facts(path):
             elif name == "Bash":
                 cmd = inp.get("command", "") or ""
                 f["bash"] += 1
-                ops = tp.bash_ops(cmd)
+                ops = turn_steps.bash_ops(cmd)
                 f["gates"] += ops.count("gate")
                 if "edit" in ops:
                     f["edits"] += 1
-                    targets = tp._bash_edit_targets(cmd) or ["?"]
+                    targets = turn_steps._bash_edit_targets(cmd) or ["?"]
                 f["reverts"] += bool(REVERT_RE.search(cmd))
                 if "verification.json" in cmd and re.search(r"\b(cat|sed|head|jq|python)", cmd):
                     f["verif_reads"] += 1

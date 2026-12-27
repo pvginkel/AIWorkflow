@@ -91,10 +91,10 @@ contract and tells a new repo exactly what is missing. See **[`docs/ADOPTING.md`
 
 ## The workshop
 
-- **`plugins/dev/tools/turn_profile.py`** — what a run's turns *did*: it replays a session
-  transcript turn by turn and classifies each turn, by role. It ships with the plugin rather than
-  living here because the labeller imports it; several readouts under `docs/research/tools/` build
-  on the same replay.
+- **`plugins/dev/tools/turn_profile.py`** — what a run's turns *did*: over a session transcript
+  that `turn_replay.py` replays turn by turn, it classifies each turn, by role. They ship with the
+  plugin rather than living here because the labeller imports them; several readouts under
+  `docs/research/tools/` build on the same replay.
 - **`workflow-improvements/`** — the R&D / evidence trail behind the workflow's design: the July
   2026 cost investigation and the plan it produced, frozen as written. It describes the task
   runner that preceded the plugin, not the loops that run today; the story since is

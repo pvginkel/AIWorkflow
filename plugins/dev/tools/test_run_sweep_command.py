@@ -15,7 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import gate_output  # noqa: E402
-import labeller_tools  # noqa: E402
+import labeller_summaries  # noqa: E402
 from sweep_prompts import SWEEP_STANCE_NONE  # noqa: E402
 from testkit_driver import PROJECT, RunLoop, patched  # noqa: E402
 from testkit_environment import KC_DOWN, LOST_LINE, describing, kc_time, oom_entry  # noqa: E402
@@ -469,7 +469,7 @@ def test_a_sweep_test_row_keeps_the_tests_its_log_counted():
 
 def test_a_reader_that_raises_leaves_no_count_and_every_outcome_recorded():
     with tempfile.TemporaryDirectory() as tmp, \
-            patched(labeller_tools, kc_test_counts=counts_raise):
+            patched(labeller_summaries, kc_test_counts=counts_raise):
         slice_dir, repo = make_slice(tmp)
         r = KcCountsLoop(slice_dir, [], repo_root=repo, outputs={
             (PROJECT, "test"): kc_pytest_out(PROJECT, 12)})
@@ -483,7 +483,7 @@ def test_a_reader_that_raises_leaves_no_count_and_every_outcome_recorded():
         assert green and r.state["history"][-1]["outcome"] == "green"
         assert "test_counts" not in r.state["history"][-1]
     with tempfile.TemporaryDirectory() as tmp, \
-            patched(labeller_tools, kc_test_counts=counts_raise):
+            patched(labeller_summaries, kc_test_counts=counts_raise):
         slice_dir, repo = make_slice(tmp)
         r = KcCountsLoop(slice_dir, [V["exec_done"], V["review_signoff"],
                                      *TAIL], repo_root=repo, outputs={

@@ -10,7 +10,7 @@ import stat
 from collections.abc import Sequence
 from pathlib import Path
 
-import labeller_tools
+import labeller_summaries
 from loop_basics import _log_from
 
 # What a sweep `test` row keeps of its run beside kc's lines (AIWF-94). A
@@ -139,7 +139,7 @@ def _test_counts(log_path: Path, start: int = 0, end: int | None = None,
                  component: str | None = None, repo: str = "?"
                  ) -> list[dict] | None:
     """The tests one `kc project test` counted, read from its own bytes
-    `[start, end)` of `log_path` (`labeller_tools.kc_test_counts`, D7):
+    `[start, end)` of `log_path` (`labeller_summaries.kc_test_counts`, D7):
     `[{"repo", "component", "tests", "passed"}]`, `component` the
     `--project` the command named. None where it counted none — and where
     the reading fails at all: a count never fails the run."""
@@ -147,7 +147,7 @@ def _test_counts(log_path: Path, start: int = 0, end: int | None = None,
         with open(log_path, "rb") as f:
             f.seek(start)
             data = f.read() if end is None else f.read(max(end - start, 0))
-        counts = labeller_tools.kc_test_counts(
+        counts = labeller_summaries.kc_test_counts(
             data.decode("utf-8", errors="replace"), component)
         return [{"repo": repo, **c} for c in counts] or None
     except Exception:
@@ -166,11 +166,11 @@ def tests_skipped(log_path: Path) -> int:
 def tests_named(log_path: Path, start: int = 0) -> set[str]:
     """The tests that went red, one that passed on a retry included, by the
     runner's own summary in a `kc project test`'s output, from byte `start`
-    of `log_path` on (`labeller_tools.parse_test_summaries`). Empty where the
-    summary names none, where no runner's is there, and where the reading
-    fails at all: it never fails the run."""
+    of `log_path` on (`labeller_summaries.parse_test_summaries`). Empty
+    where the summary names none, where no runner's is there, and where the
+    reading fails at all: it never fails the run."""
     try:
-        return {f["test"] for s in labeller_tools.parse_test_summaries(
+        return {f["test"] for s in labeller_summaries.parse_test_summaries(
                     _log_from(log_path, start) or "") for f in s.failures}
     except Exception:
         return set()

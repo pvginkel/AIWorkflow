@@ -121,7 +121,7 @@ MEASURE_COLUMNS = (
 
 # ---------------------------------------------------------------------------
 # The evidence's own code: sessions.py (the replay, pricing, Bash classes, files read) and
-# turn_profile (read_batching's reading calls). Imported lazily: the hook needs only the class.
+# turn_steps (read_batching's reading calls). Imported lazily: the hook needs only the class.
 # ---------------------------------------------------------------------------
 
 def _sessions():
@@ -577,11 +577,13 @@ def measure(path: Path) -> dict:
     """The measures of a transcript's main thread up to its first test run, by the evidence's
     definitions: calls (billed assistant messages), cost (Pilot's prices), output and thinking
     tokens, context at the stop and its peak (sessions.py); reading calls and files per reading
-    call (read_batching.py: a Read, or a Bash call turn_profile reads a path in); distinct files
+    call (read_batching.py: a Read, or a Bash call turn_steps reads a path in); distinct files
     read (sessions.py `files_read`: a Read or a Bash print of a file, by its last three parts).
     Without a test run, the whole transcript."""
     S = _sessions()
-    tp = S.tp
+    import turn_profile  # noqa: PLC0415
+    import turn_shell  # noqa: PLC0415
+    import turn_steps  # noqa: PLC0415
     r = S.replay(path)
     turns = r.turns
     stop_i = None
@@ -601,7 +603,7 @@ def measure(path: Path) -> dict:
     for c in calls:
         inp = c.get("inp") or {}
         if c["name"] == "Bash":
-            paths = tp.bash_read_paths(inp.get("command") or "")
+            paths = turn_steps.bash_read_paths(inp.get("command") or "")
             if paths:
                 read_calls += 1
                 files += len(set(paths))
@@ -615,11 +617,11 @@ def measure(path: Path) -> dict:
             continue
         cmd = (c.get("inp") or {}).get("command") or ""
         if S.bash_class(cmd, c.get("cwd"))[0] == "search_read" and \
-                S.FILE_READ_PROG_RE.search(tp._strip_heredocs(cmd)):
-            keys.update(S.key3(p) for p in S.FILE_ARG_RE.findall(tp._strip_heredocs(cmd)))
-    flags = tp.turn_flags("code-writer")
+                S.FILE_READ_PROG_RE.search(turn_shell._strip_heredocs(cmd)):
+            keys.update(S.key3(p) for p in S.FILE_ARG_RE.findall(turn_shell._strip_heredocs(cmd)))
+    flags = turn_profile.turn_flags("code-writer")
     edit_is = [t["i"] for t in cut
-               if "edit" in tp.turn_ops(t, plan_is_edit=flags["plan_is_edit"])[0]]
+               if "edit" in turn_steps.turn_ops(t, plan_is_edit=flags["plan_is_edit"])[0]]
     return {
         "calls": len(cut),
         "cost_usd": round(sum(t["usd"] for t in cut), 4),

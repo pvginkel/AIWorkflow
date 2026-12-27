@@ -116,4 +116,4 @@ with `close-out-record.md` beside it, from 0.10.2).
 `plugin_version` says which plugin ran it. A round whose session died
 without a verdict leaves no history row — `log.txt` shows `[result] Done` with no `→ verdict`
 line — so it is absent from the report; read it from the transcript with
-`turn_profile.replay`.
+`turn_replay.replay`.

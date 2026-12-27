@@ -58,7 +58,7 @@ _UNIT_OUTCOME = (
                              "answer."),
     # The history's other words, each a value of its own (t17-labeller-2.md D5, ruled
     # 2026-11-16); the words that mean one of the six above fold into it
-    # (labeller_records.FOLDED_OUTCOMES).
+    # (labeller_units.FOLDED_OUTCOMES).
     ("blocked", "Blocked", "A session that stopped on something it could not get past, and "
                            "said so."),
     ("session_limit", "Session limit", "A session the account's usage limit ended; the "

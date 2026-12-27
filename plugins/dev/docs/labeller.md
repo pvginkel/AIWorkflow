@@ -141,7 +141,7 @@ the boundary on. The labeller reads the file and matches each handed Call to its
 by `message.id`; Calls that differ are `calls_mismatch`. It labels every handed Call and no other.
 Pilot holds no Call for a `<synthetic>` line: its collector reads the line as an `api_error` Event,
 hands the line's `message.id` beside the Calls it holds, and publishes none of its labels.
-A *counted* Call is one `turn_profile.replay` counts as a turn. A Call it does not count, such as
+A *counted* Call is one `turn_replay.replay` counts as a turn. A Call it does not count, such as
 a `<synthetic>` one, takes the Segment of the Call before it (of the Call after it, where it is the
 first) and no other label, so the Segments still cover every Call (assertion 554).
 
@@ -382,7 +382,7 @@ whole only if that answer is `whole` as well (AIWF-265). `why` is one of:
 in the file, as a rule. What a rule below reads about Call *i* comes before that line:
 
 - its tool results;
-- the user line that says whether a task notification came next (`turn_profile`'s `notified`);
+- the user line that says whether a task notification came next (`turn_replay`'s `notified`);
 - the lines before it that woke the transcript;
 - the two turns before it that `retry` and `fumble` read;
 - the lagged context that `batchable` reads.
@@ -717,7 +717,7 @@ transcript served (§ Work Units, *The groups*), and none otherwise.
      answered its documents) or `resume` (a person's Resume); else `driver`. With no Turn handed
      that started it: none.
   5. A person's prompt came in between: a user line that is no tool result, no task notification
-     and not meta, as `turn_profile`'s `_user_text_kind` reads it: `person`.
+     and not meta, as `turn_replay`'s `_user_text_kind` reads it: `person`.
   6. A task notification came in between, or the Call before waited on a background task
      (`TaskOutput`, `BashOutput`, `Monitor`): `background_task`.
   7. The Call before ran tools: the one whose result arrived last decides, or with no result yet,
@@ -741,7 +741,7 @@ partition of the Transcript's Calls, and two stretches of one kind are two Segme
 554; decision 79.24). A settled Call's class is final, so its Segment keeps its position and its
 kind (§4.33).
 
-**Tool Call.** The rules read a `Bash` command through `turn_profile`'s shell reading
+**Tool Call.** The rules read a `Bash` command through `turn_shell`'s shell reading
 (`bash_segments`, `_unwrap`), so `cexec`, `timeout` and `cd … &&` wrappers do not hide the
 program.
 
@@ -1032,7 +1032,7 @@ kc's own per-component lines) with fixtures, one for each runner.
 
 **A Test Run of a Work Unit**, from the driver's records. The driver reads each suite's count of
 tests from its own gate log as the gate ends, with the reader above
-(`labeller_tools.kc_test_counts`), and keeps it as `test_counts` (t17-labeller-2.md D7;
+(`labeller_summaries.kc_test_counts`), and keeps it as `test_counts` (t17-labeller-2.md D7;
 [runner-state.md](runner-state.md)). A Test Run is one per count kept: on a `verb: test` result of a
 sweep (`sweeps/r<round>.json`'s `results`), run by the sweep's unit; on a `projects` entry of a phase
 gate's record (`gates/P<id>_gate_<n>.json`), and on a stage's gate's record
@@ -1206,9 +1206,9 @@ check as its reproduction.
 - **One engine, and labels the collector can join.** The prototype replayed each transcript whole
   through `turn_profile` once per flag set. The labeller classes each transcript once, under its
   role's flags, and labels by the collector's Call ids.
-- **Loop commands as `turn_profile` reads them.** The prototype's `LOOP_RE`
+- **Loop commands as `turn_steps` reads them.** The prototype's `LOOP_RE`
   (`run|wait|stop|status|resume`, with no quotes and no `long_run`) is not used. R2 reads the
-  loops with `turn_profile`'s `WORKFLOW_RE` and `_workflow_op`, which know `fixes`, `progress` and
+  loops with `turn_steps`' `WORKFLOW_RE` and `_workflow_op`, which know `fixes`, `progress` and
   a quoted path.
 - **R2 prefers `run_loop`.** The prototype sorted on the verb (`x[1] != "run"`), not on the loop.
 - **Completion consults by `site`.** Where a row has a `site`, every `completion` consult is one.
@@ -1232,16 +1232,24 @@ check as its reproduction.
 
 ## Modules and build parts
 
-`plugins/dev/tools/` is no package. The labeller is a script and its sibling modules, each with a
-`test_*.py` beside it under the repo's runner conventions:
+`plugins/dev/tools/` is no package. The labeller is a script and its sibling modules, each but
+`labeller_basics.py` with a `test_*.py` beside it under the repo's runner conventions:
 
 | Module | Holds |
 |---|---|
 | `labeller.py` | the verbs, the request and answer shapes, the contract check, the refusals, the stamp's text and its context inputs, the JSON Lines stream, the batch loop |
 | `labeller_version.py` | the labeller's version (§ Running it) and its major |
 | `labeller_vocab.py` | every declared list as data: § The vocabularies, the nestings, `declarations` |
-| `labeller_records.py` | the run records: the index and its blob, ties, Work Units and their keys, attributes, outcomes, measures and anchors, the driver's Test Runs, the groups and adoption, the stamp's record inputs |
-| `labeller_tools.py` | the rules of one Tool Call or prompt: command class, effects, rule breaches, the Test Run summaries, `track_build.py`'s summary, digest sections. Pure functions of the call, its result and a little context |
+| `labeller_records.py` | the run records: the groups and adoption, the stamp's record inputs, and through the five below the rest |
+| `labeller_index.py` | the index and its blob |
+| `labeller_units.py` | Work Units and their keys, attributes, outcomes, measures and anchors, the driver's Test Runs |
+| `labeller_ties.py` | ties |
+| `labeller_facts.py` | what a main transcript's own content holds for the adoption rules |
+| `labeller_basics.py` | the readings of a value and the digests that these share |
+| `labeller_tools.py` | the rules of one Tool Call or prompt: effects, rule breaches, Test Runs, CI Builds, digest sections, and through the three below the rest. Pure functions of the call, its result and a little context |
+| `labeller_commands.py` | command class |
+| `labeller_summaries.py` | the Test Run summaries |
+| `labeller_builds.py` | `track_build.py`'s summary |
 | `labeller_engine.py` | the transcript engine: reading from a byte, matching the handed Calls, the classifier steps, wait causes, Segments, open stretches, settledness, the boundary and the checkpoint |
 | `labeller_files.py` | § File classes: the grammar, the starting list, the spec repos, `file_rules` |
 | `labeller_check.py` | § The replay check's command: the transcripts as the collector finds them, the cuts, Pilot's merge, the comparison, the report |
@@ -1258,23 +1266,24 @@ check as its reproduction.
   `tie(conversation, transcript) -> Tie`; `unit_rows(keys)`; `stage_rows(stage_key)`;
   `test_runs(stage_key)` and `driver_test_runs(stage_key)`; `groups()`, as `vocabularies`
   declares them; `use_pilot(ids)`; `needs_facts(conversation, transcript)` and
-  `named_from_facts(facts)`, beside the module's `read_facts(path, size=None)`; the properties
+  `named_from_facts(facts)`, beside `labeller_facts.read_facts(path, size=None)`; the properties
   `spec_repos` and `spec_digest`; `filings_digest()`; `project_rules`; `stamp_inputs(tie,
   context)` and `stamp(tie, context)`, the context being `{"conversation", "transcript",
   "pilot"}` with `pilot` a frozenset.
 - **`labeller_tools`**: `tool_labels(name, input, result, ctx)`, `ctx` a `ToolCtx`, giving the
   labels and, for the engine, `ci_wait`, `ci_summaries`, `background` and `reads`;
-  `digest_sections(prompt_text)`; and `ci_builds`, `parse_track_summary`,
-  `parse_test_summaries`, `command_class`, `repo_of`, `result_text`, `deployed_at`,
-  `gate_red_event` and `kc_test_counts`, which the run loop also reads its gate logs with, as it
-  reads a red one's test names with `parse_test_summaries`. It
-  reads commands through `turn_profile`'s private shell helpers (`_bash`, `_split`, `_unwrap`,
-  `_blank`, `_word_end`, `_unquote`, `_verb`), so a change to them is a change to the labeller
-  and runs its suites.
+  `digest_sections(prompt_text)`; and `ci_builds`, `repo_of`, `result_text`, `deployed_at` and
+  `gate_red_event`. Beside it stand `labeller_builds.parse_track_summary`,
+  `labeller_commands.command_class`, `labeller_summaries.parse_test_summaries` and
+  `labeller_summaries.kc_test_counts`, which the run loop also reads its gate logs with, as it
+  reads a red one's test names with `parse_test_summaries`. Commands are read through the private
+  shell helpers of `turn_shell` (`_split`, `_unwrap`, `_blank`, `_word_end`, `_unquote`) and
+  `turn_steps` (`_bash`, `_verb`), so a change to them is a change to the labeller and runs its
+  suites.
 - **`labeller_engine`**: `label_one(item, tie, records)`, raising `LabelError(code, message)`. It
   steps `turn_profile.TurnClassifier(reads_are_work, plan_is_edit, first_edit_turn, state)` with
   `.step(turn, last)` and `.state()`, `first_edit_turn` being `"auto"`, a turn or none, and reads
-  through `turn_profile.Replay(first_i)` with `.feed(record)`; `classify_turns` and `replay` are
+  through `turn_replay.Replay(first_i)` with `.feed(record)`; `classify_turns` and `replay` are
   built on them and answer as before. An item's `size`, which no request carries, reads the file
   as it stood at that byte, for `check`.
 

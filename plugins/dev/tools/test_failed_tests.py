@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import failed_tests  # noqa: E402
 import gate_commands  # noqa: E402
 import gate_output  # noqa: E402
-import labeller_tools  # noqa: E402
+import labeller_summaries  # noqa: E402
 from testkit_driver import PROJECT, patched  # noqa: E402
 from testkit_gate import APP_TEST, COVERAGE_BAR, GOLDEN_EXIT  # noqa: E402
 from testkit_slice import T_OLD, T_SORT, component_argv, kc_said, lint_argv, pytest_red  # noqa: E402
@@ -122,7 +122,7 @@ def test_a_red_on_the_base_is_the_trees_only_where_the_tests_say_so():
         raise ValueError("no summary")
 
     with tempfile.TemporaryDirectory() as tmp, \
-            patched(labeller_tools, parse_test_summaries=raises):
+            patched(labeller_summaries, parse_test_summaries=raises):
         log = Path(tmp) / "gate.log"
         log.write_text(red)
         assert gate_output.tests_named(log) == set()
