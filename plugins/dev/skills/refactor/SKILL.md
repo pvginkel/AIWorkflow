@@ -16,7 +16,7 @@ where the run takes over.
 
 **The count is the plan.** The slice has no plan loop, and its `plan.md` has no phases. The run
 loop starts on such a plan where the check finds something, and its Refactoring step counts and
-appends the phases (`${CLAUDE_PLUGIN_ROOT}/docs/run-loop.md` § Refactoring). Nothing in this stage
+appends the phases (`${CLAUDE_PLUGIN_ROOT}/docs/run-tail.md` § Refactoring). Nothing in this stage
 counts, plans or splits, and nothing edits the slice the tool writes: its words are the same for
 every such run.
 

@@ -105,7 +105,7 @@ never parse the manifest directly — only `kc` reads it.
 
 A slice's record is its folder in the project's spec repo
 (`slices/completed/NNN_slug/`): `log.txt` is the driver's narration, `state.json` is per
-`runner-state.md`, `phases/P*/` holds each writer round's result files and `review/` the
+`state-json.md`, `phases/P*/` holds each writer round's result files and `review/` the
 slice review's (`code_review_r<N>.md`, `review_result_r<N>.json`, `diff_r<N>/`; per phase in
 `phases/P*/` before 0.10.145), `sweeps/r<N>/` each full test run's and `delivery/r<N>/` each round
 of Delivery's, beside `plan.md`,

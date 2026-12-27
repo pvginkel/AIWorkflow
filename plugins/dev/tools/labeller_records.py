@@ -1,7 +1,7 @@
 """labeller_records.py — the run records as the labeller reads them.
 
-Part 2 of the labeller (`docs/labeller.md` § Modules and build parts): `Records`, every slice of
-the data folder with what ties a conversation and a transcript to its Work Units, the groups and
+Part 2 of the labeller (`docs/labeller-rules.md` § Modules and build parts): `Records`, every slice
+of the data folder with what ties a conversation and a transcript to its Work Units, the groups and
 the adoption rules, and the stamp's record inputs. It reads the data folder alone
 (`runner-state.md` § The run records) and writes nothing anywhere.
 
@@ -312,7 +312,7 @@ class Records:
 
     def adopted(self, slice_key: str) -> bool:
         """A slice of a spec repo with a groups file, run by no task runner and by no Pilot
-        session (§ Work Units, *The groups*)."""
+        session (labeller-rules.md § Work Units, *The groups*)."""
         cache = self._cache.setdefault("adopted", {})
         if slice_key not in cache:
             sl = self.slices.get(slice_key)
@@ -385,9 +385,9 @@ class Records:
                 and not conversation.get("sessions") and sid not in self._pilot)
 
     def tie(self, conversation: dict, transcript: dict) -> Tie:
-        """A transcript's tie (§ Work Units, *How a session is tied to its unit*). For R2 to R5
-        the transcript carries `facts` (`read_facts`), or, for `stamps`, its `held` stamp,
-        whose `<named>` part stands for them."""
+        """A transcript's tie (labeller-rules.md § Work Units, *How a session is tied to its
+        unit*). For R2 to R5 the transcript carries `facts` (`read_facts`), or, for `stamps`, its
+        `held` stamp, whose `<named>` part stands for them."""
         sid = str(conversation.get("session_id"))
         agent_id = transcript.get("agent_id")
         sessions = conversation.get("sessions") or _NO_SESSIONS
@@ -663,8 +663,8 @@ class Records:
         return cache[slice_key]
 
     def stamp_inputs(self, tie: Tie, context: dict | None = None) -> dict:
-        """The run records' half of the stamp's inputs (§ The stamp): the rows of every unit
-        the tie's labels may name and every unit above them, for an anchor its stages' units
+        """The run records' half of the stamp's inputs (labeller.md § The stamp): the rows of every
+        unit the tie's labels may name and every unit above them, for an anchor its stages' units
         and their Test Runs, the role, the adopted group, each named slice's state, the Pilot
         bit and the spec repos (`spec_digest`). `context` is `{"conversation", "transcript",
         "pilot"}`; where its `pilot` set is not the one the tie was taken under, the tie is

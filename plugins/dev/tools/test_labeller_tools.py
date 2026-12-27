@@ -1,6 +1,6 @@
-"""labeller_tools.py — the labeller's rules of one Tool Call (labeller.md, Part 3): its effects,
-the host rules it breached, its background task and what it read, a red gate, and a digest's
-sections.
+"""labeller_tools.py — the labeller's rules of one Tool Call (labeller-rules.md, Part 3): its
+effects, the host rules it breached, its background task and what it read, a red gate, and a
+digest's sections.
 
 Every fixture is invented: the project `Orchard`, its deploy repo, its jobs and its tests exist
 nowhere.

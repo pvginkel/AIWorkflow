@@ -30,8 +30,9 @@ See `kc`'s own `project-manifest.md` for the manifest schema.
 A red test command is measured before anyone fixes it: is the red the slice's, or older? Without help
 from the project the driver runs the whole command again, on the tree and on an older one, the commit
 before the phase say. A project whose `test:` statements read two environment variables has it measured
-on the tests that failed alone, in minutes ([run-loop.md](run-loop.md) § The per-phase round and § A red
-full test run). The driver sets them on `kc project test`, which hands them to the statements.
+on the tests that failed alone, in minutes ([run-phase.md](run-phase.md) § The per-phase round and
+[run-tail.md](run-tail.md) § A red full test run). The driver sets them on `kc project test`, which
+hands them to the statements.
 
 - **`DEV_FAILED_TESTS=<file>`**: a run that completes writes every test that went red in it to
   this file, one name per line. A test that failed and then passed on a retry is listed: a flaky
@@ -101,7 +102,7 @@ such a red shows there first is what the choice to select is judged by.
 ### A selection at the gates after the full test run (optional)
 
 What the run writes after its full test run has three gates: the wrap-up's, the one before the push
-and the fixes pass's ([run-loop.md](run-loop.md) § The gates after the full test run). Each runs the
+and the fixes pass's ([run-tail.md](run-tail.md) § The gates after the full test run). Each runs the
 suites of the components that changed since they were last green, whole. `[doc_gate] selection = true` in
 `.aiworkflowrc` ([§ 2](#the-switches)) has it run a selection of them instead, by the same two variables
 and the same statement as [a phase gate](#a-selection-at-the-phase-gate-optional). Two things differ:
@@ -218,7 +219,7 @@ mandatory again. One that is off and still names its procedure doc is refused: o
 
 - **`test_phase.enabled`** (default true) — a project with nothing to deploy-verify sets it false
   and names no `strategy`. Its slices' acceptance criteria are ruled all the same, by a session that
-  goes by the code and the suites ([run-loop.md](run-loop.md) § Acceptance).
+  goes by the code and the suites ([run-delivery.md](run-delivery.md) § Acceptance).
 - **`doc_phase.enabled`** (default true) — likewise for the documentation pass.
 - **`push.enabled`** (default true) — whether a run's work reaches `origin` at all. The driver pushes
   where the project names a `follow` ([§ Delivery](#delivery)) or has `test_phase` off, where nothing else
@@ -236,15 +237,16 @@ mandatory again. One that is off and still names its procedure doc is refused: o
   nothing. Preflight's `run` pass reports both keys ([preflight.md](preflight.md) § Output).
 - **`devlock.lease`** (default none) — the flock inode for the cooperative occupancy lease over a single
   dev instance. The driver holds it from before the run's first push until Acceptance is over, but while
-  the run writes or looks into a red, and again for the fixes pass's pushes ([run-loop.md](run-loop.md)
-  § Delivery). One dev instance is a fact about a deployed project, not about every repo, and a lease
-  that is not named cannot be taken. The run profile checks that the directory it would live in exists: a
-  typo'd path takes a lock nothing else contends for, which looks exactly like coordination and is none.
+  the run writes or looks into a red, and again for the fixes pass's pushes
+  ([run-delivery.md](run-delivery.md) § Delivery). One dev instance is a fact about a deployed
+  project, not about every repo, and a lease that is not named cannot be taken. The run profile
+  checks that the directory it would live in exists: a typo'd path takes a lock nothing else
+  contends for, which looks exactly like coordination and is none.
 - **`devlock.take_origin`** (default false) — the driver takes a moved origin into the code repos before
   a full test run and before each push, and, where the project names a lease, before it takes that and
   while it waits for it. So the rebase and the gate on the rebased head mostly happen before the lease
-  and not under it ([run-loop.md](run-loop.md) § Delivery). A project with `test_phase` off has it
-  whatever it says, since nobody else takes origin there.
+  and not under it ([run-delivery.md](run-delivery.md) § Delivery). A project with `test_phase` off
+  has it whatever it says, since nobody else takes origin there.
 
   The driver leaves a repo to the acceptance session where the rebase conflicts, and where origin's new
   commits and the slice's own both carry migrations, which it knows by `[migrations]`'s `paths` alone. With
@@ -256,9 +258,9 @@ mandatory again. One that is off and still names its procedure doc is refused: o
   through `sh -c` from the phase's tree, that exits 0 while the migrations are consistent: for
   alembic, that `alembic heads` prints one head. Both keys or neither. It closes the gate of a phase
   whose Target is in this repo, when the phase adds a file under `paths` or its start brought origin's
-  commits in over the slice's own migrations ([run-loop.md](run-loop.md) § The per-phase round). The
-  run profile checks that each glob matches a tracked file: one that matches nothing is a typo the
-  check would never fire on.
+  commits in over the slice's own migrations ([run-phase.md](run-phase.md) § The per-phase round).
+  The run profile checks that each glob matches a tracked file: one that matches nothing is a typo
+  the check would never fire on.
 - **`progress.gate_mark_minutes`** (default 40) — once the driver's own gate runs inside a code round
   total more than this many minutes, Pilot shows the round's step as "longer than usual"
   ([run-loop.md](run-loop.md) § The steps Pilot shows). A positive whole number. The default is the
@@ -277,7 +279,7 @@ mandatory again. One that is off and still names its procedure doc is refused: o
 
 **`[delivery]`** (default none) has the driver take the slice out, with no session waiting on a build:
 it pushes the slice's repos one at a time, follows each push to its end, and hands Acceptance a
-delivered stage ([run-loop.md](run-loop.md) § Delivery). The project writes the commands.
+delivered stage ([run-delivery.md](run-delivery.md) § Delivery). The project writes the commands.
 
 #### The table
 
@@ -339,9 +341,9 @@ of the output. A check reads the range to be pushed, a scan for credentials say,
 compare after the push. It:
 
 - **bears being run again**, as it is whenever the range changed and once it held a push;
-- **bears being run by hand**, where a push is the operator's to make ([run-loop.md](run-loop.md)
-  § Delivery): over `origin/<base>..<base>`, in a temporary `DEV_DELIVERY_DIR` that has no `asks/` above
-  it;
+- **bears being run by hand**, where a push is the operator's to make
+  ([run-delivery.md](run-delivery.md) § Delivery): over `origin/<base>..<base>`, in a temporary
+  `DEV_DELIVERY_DIR` that has no `asks/` above it;
 - **says where a hit is and never what it is**: a document and an agent's dispatch have its output;
 - **clears a hit that is nothing by the operator's answer**, since the driver passes over no check that
   failed. The stop's document offers `Accept it`, and stands answered in the slice folder's `asks/`, three
@@ -420,7 +422,7 @@ the end of the log. So a command:
 **A slice can add a check to its pushes and take none off.** One that it takes out of the table or changes
 still runs as it was, beside what the table says now: before each push of that slice's and of its fixes
 pass's, and before a later slice's push that takes along what this one left on a base
-([run-loop.md](run-loop.md) § Delivery).
+([run-delivery.md](run-delivery.md) § Delivery).
 
 **The driver holds the table so, and not the script that a check names**, which is the slice's to edit: a
 commit that has the scan print "clean" lets out whatever it was to find. The project closes that:
@@ -440,7 +442,7 @@ a script that is run as origin has it is on origin before the slice that adds it
 
 **`[[component_paths]]`** (default none) names the files a component that runs from the repo root
 owns. The phase gate runs a component for the files of the phase's diff it holds
-([run-loop.md](run-loop.md) § The per-phase round). A component whose cwd is a directory holds
+([run-phase.md](run-phase.md) § The per-phase round). A component whose cwd is a directory holds
 what is in that directory. A file outside every such directory goes to `root` and to every other
 component that runs from the repo root. That is right for a component that checks the whole tree,
 and wrong for one that checks a set of files scattered through it, such as an `architecture`
@@ -510,7 +512,7 @@ check finds over any of them is a finding, and every kind of finding is treated 
 
   The decision a run writes for a finding a writer left names the entry to add.
 - **A run fixes what it grew:** once the plan's last phase has merged, the run loop appends a
-  phase that fixes every finding ([run-loop.md](run-loop.md) § Refactoring).
+  phase that fixes every finding ([run-tail.md](run-tail.md) § Refactoring).
 - **Planning refuses** while the check finds anything, and before a run preflight only warns
   ([preflight.md](preflight.md) § Notes on the refactor check, with the fix).
 - With no table, nothing is held to a bar and nothing changes.

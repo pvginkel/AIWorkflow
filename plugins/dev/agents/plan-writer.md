@@ -46,7 +46,7 @@ outcomes, not implementations.
 - **Order so producers land before consumers**; each phase assumes every earlier phase is merged.
   There is no other dependency mechanism.
 - **A phase's gate runs every component its committed files touch**, not its Target's alone
-  (`${CLAUDE_PLUGIN_ROOT}/docs/run-loop.md` § The per-phase round), generated and cached files
+  (`${CLAUDE_PLUGIN_ROOT}/docs/run-phase.md` § The per-phase round), generated and cached files
   included. So the first phase whose diff reaches a consumer after a wire change is the one that
   adapts it: no phase leaves a suite it touches red for a later phase to fix. Where all that
   reaches across is a generated or cached file kept in another component's directory, prefer

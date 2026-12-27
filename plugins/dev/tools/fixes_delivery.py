@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The fixes pass's delivery (${CLAUDE_PLUGIN_ROOT}/docs/run-loop.md § The
+"""The fixes pass's delivery (${CLAUDE_PLUGIN_ROOT}/docs/run-delivery.md § The
 fixes pass): what the operator ruled `fix now`, committed on branches of the
 pass's own, gated, checked, pushed and followed to the end of its build and its
 rollout, by the steps of a round of Delivery's (the modules `delivery_*.py`).

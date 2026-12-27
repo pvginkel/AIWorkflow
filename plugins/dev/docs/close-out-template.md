@@ -56,7 +56,7 @@ an entry's words are `/dev:writing`'s; this doc is the shape.
   `null` on an entry that has none, and on a decision, which carries its options in its place.
   **`proposal_by`** is who gave it with `propose`, absent on one the entry's author gave: the
   wrap-up's is not read for the files the entry names, which end a clearing note
-  ([run-loop.md](run-loop.md) § Delivery).
+  ([run-delivery.md](run-delivery.md) § Delivery).
 - **`options`**, **`recommend`**, **`check`** and **`due`** are there only where given: a
   decision's options (`{label, line?}`, two or more) and the label it recommends; an action's
   options, the answers it asks for, and its check; any entry's `due` — `merge`, `test`, `push`

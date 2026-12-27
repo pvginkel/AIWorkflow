@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """A transcript's tie: the Work Units, stages and slices it served, and which of them each of its
-Launches carried out (docs/labeller.md § Work Units, *How a session is tied to its unit*).
+Launches carried out (docs/labeller-rules.md § Work Units, *How a session is tied to its unit*).
 
 `labeller_records.Records.tie` makes one from the run records. Stdlib only.
 """
@@ -57,8 +57,8 @@ class Tie:
         return bool(self.anchors)
 
     def unit_for(self, started_at) -> str | None:
-        """The lowest Work Unit a Launch starting at `started_at` carried out (§ Work Units, *How
-        a session is tied to its unit*)."""
+        """The lowest Work Unit a Launch starting at `started_at` carried out (labeller-rules.md
+        § Work Units, *How a session is tied to its unit*)."""
         if self.agent_id is not None:
             return None
         if self._fixed is not None:

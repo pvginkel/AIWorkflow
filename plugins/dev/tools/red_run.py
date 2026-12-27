@@ -2,7 +2,7 @@
 """The full test run after a slice's phases, and the road of each red in it.
 
 A red is routed by the driver's own rules, with no session asked
-(${CLAUDE_PLUGIN_ROOT}/docs/run-loop.md § A red full test run): a suite goes to
+(${CLAUDE_PLUGIN_ROOT}/docs/run-tail.md § A red full test run): a suite goes to
 the test-fixer, whose measurement says whose the red is; what is the slice's
 own, and a red no fixer may take, becomes a red phase, which the driver appends
 to the plan as it appends a split phase; what is older than the slice, or

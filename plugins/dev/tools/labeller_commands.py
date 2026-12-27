@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The labeller's reading of a Bash command: the stages it ran, resolved, each with the directory
-it ran in, and the command class they give it (docs/labeller.md § The labels, by entity,
+it ran in, and the command class they give it (docs/labeller-rules.md § The labels, by entity,
 *Tool Call*).
 
 A command is read through `turn_shell`'s and `turn_steps`' shell reading, so `cexec`, `timeout`,
@@ -181,7 +181,7 @@ def _stage_rule(stage: _Stage) -> tuple[int, str, str] | None:
 
 
 def _command_class(cmd: str, stages: list[_Stage]) -> tuple[str | None, str | None]:
-    """(command class, detail): the first rule of labeller.md's list that any step meets."""
+    """(command class, detail): the first rule of labeller-rules.md's list that any step meets."""
     best: tuple[int, str, str] | None = None
     for st in stages:
         r = _stage_rule(st)

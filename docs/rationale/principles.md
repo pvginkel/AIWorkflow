@@ -51,7 +51,7 @@ after hand-typed entries drifted from the template and, on slice 154, 10 of the 
 struck but full-bodied ahead of the six the operator had to decide on (**measured**). Then the tail
 redesign took from sessions what an exit code decides there: a consult after every full run, and a
 test agent that sat out the build ([`improvements.md`](improvements.md) § 9).
-*Stated in:* [`architecture.md`](../architecture.md); `run-loop.md`; `close-out.md`.
+*Stated in:* [`architecture.md`](../architecture.md); `run-tail.md`; `close-out.md`.
 
 **The loops bail, they don't chat.** Exit 3 is an error, exit 4 a question only the operator can
 answer, rendered as a document the stage registers with Pilot; exit 7 a halt. Loop stdout never
@@ -80,7 +80,7 @@ blocking findings, none refuted, 10 of them a defect a user or the operator woul
 tail redesign's: "We need to be able to hand the slice reviewer a green suite before it starts"
 (**ruled**, `docs/research/tail-redesign-plan-2026-12-23.md` § 9, R4 and R5). Until then the
 completion consult's `complete` could have it run over a red.
-*Stated in:* [`run-loop.md`](../../plugins/dev/docs/run-loop.md) § Slice review,
+*Stated in:* [`run-tail.md`](../../plugins/dev/docs/run-tail.md) § Slice review,
 `agents/code-reviewer.md`, `agents/plan-writer.md`.
 
 **Fixes resolve blocking findings only; an advisory finding is reported once and never
@@ -89,7 +89,7 @@ relitigated.** A later round reads the fix phases alone and does not re-derive t
 its three phases on comment wording: the reviewer's advisory prose findings were pulled into the
 fix round, the comment fixes became the delta review's subject and bred new comment findings
 (v0.4.2; **measured**).
-*Stated in:* `run-loop.md` § Slice review; `agents/code-reviewer.md` rule 4.
+*Stated in:* `run-tail.md` § Slice review; `agents/code-reviewer.md` rule 4.
 
 **A `blocking` tag needs an anchor; no anchor is advisory by construction.** Five anchors —
 failing test, repro trace, analyzer output, requirement-to-code contradiction, coverage gap
@@ -108,7 +108,7 @@ claims) translated into a protocol — v0.4.3's C2. Slice 190's P1 shows it work
 wrote two tests that each fail under their own mutation, and the round-2 review "re-derived, not
 taken on the executor's word" ([`overview.md`](overview.md)). The phase the driver appends for a red
 of the full test run is held to the same.
-*Stated in:* `run-loop.md` § Slice review and § A red full test run.
+*Stated in:* `run-tail.md` § Slice review and § A red full test run.
 
 **Describe the problem, never the fix.** A review finding states what is wrong, the failure it
 produces and the evidence; a finding that carries its own fix is invalid output. The one place a
@@ -147,7 +147,7 @@ reviews, 0 of 16 in IntercomServer's. So that rule funded round 1 alone. Slice 0
 then shipped a defect its own fix phase had introduced, a Major/blocking finding with a failing
 test. 0.10.152 dropped the severity
 (`docs/research/epic16-first-slices-read-2026-12-12.md`; **measured**).
-*Stated in:* `run-loop.md` § Slice review.
+*Stated in:* `run-tail.md` § Slice review.
 
 **The generation bar.** The first follow-up generation of Acceptance's findings appends only work
 the plan owes and no phase delivered; the second, blocking work only; a third pending generation
@@ -157,7 +157,7 @@ word — not a phase. A phase the driver appends by a rule of its own spends no 
 re-priced in v0.5.1 after slice 146's consult appended a phase for a test nit, with the consult it
 forced, reasoning "cheaper to fix than to card" against a card cost that no longer existed
 (**measured**).
-*Stated in:* `run-loop.md` § The generation bar.
+*Stated in:* `run-delivery.md` § The generation bar.
 
 ## Reporting
 
@@ -203,8 +203,8 @@ the sweep (**measured**). Since 0.9.145 the gate lints what it tests. The one fu
 is the tail redesign's: before it any commit had the suites run whole again, some five times a slice,
 and a consult ruled on each red (**measured**, PilotApp's 78 slices;
 [`improvements.md`](improvements.md) § 9).
-*Stated in:* `run-loop.md` § The per-phase round, § Full test run, § A red full test run and § The
-gates after the full test run.
+*Stated in:* `run-phase.md` § The per-phase round, `run-tail.md` § Full test run, § A red full test
+run and § The gates after the full test run.
 
 **What writes comes first; then the slice goes out once.** The full test run, the review, the
 wrap-up and the docs are over before anything is pushed. The build that push starts is the second
@@ -215,7 +215,7 @@ build and rollout nothing read (PilotAppSpecs `research/post-coding-tail/finding
 **measured**). The operator ruled one push, behind the wrap-up and the docs (**ruled**,
 `docs/research/tail-redesign-plan-2026-12-23.md` § 9, R1 and R6). What it gives up: the docs are
 written before the slice is proven on the deployed stage.
-*Stated in:* `run-loop.md` § After the last phase.
+*Stated in:* `run-tail.md` § After the last phase.
 
 **The driver delivers; a plan can hold a repo's push.** The driver pushes each repo in the plan's
 order and follows its build and rollout to the end, with no session waiting. Where the project names
@@ -233,7 +233,7 @@ slice 135 held `../HelmCharts` by ruling (a push there deploys dev and prd toget
 the test agent honoured it, was nudged twice, the driver bailed `unpushed`, and the run session
 pushed 38 seconds later — `IaC/HelmCharts` #5668 deployed both stages and `kubecoder@prd`
 crash-looped (v0.8.0; **measured**).
-*Stated in:* `run-loop.md` § Delivery, `project-contract.md` § Delivery, `plan-template.md`,
+*Stated in:* `run-delivery.md` § Delivery, `project-contract.md` § Delivery, `plan-template.md`,
 `skills/run-slice/SKILL.md` § The continuation.
 
 **A ruling that bends a driver rule needs a machine-readable half.** The driver doesn't read
@@ -261,12 +261,12 @@ repo an agent reads holds refs as old as its clone. Origin's commits come into a
 driver's own points: a fresh phase's start, and, as `[devlock] take_origin` has it, before the full
 test run and before a push.
 *Origin:* one run's executor called a sibling-repo commit that had been on `origin/main` for a
-day "absent from origin" and raised a Blocker over it (`run-loop.md` § The per-phase round, *Fetch*).
-Preflight owning the pull is v0.9.13. Taking origin before the push is v0.10.167: PilotApp slice 094
-waited 69 minutes for the dev lease with another slice's push already on origin, and its own
-41-minute gate would have fitted inside that wait (AIWF-319; **measured**).
-*Stated in:* `run-loop.md` § The per-phase round and § Delivery, `agents/code-writer.md` rule 9,
-[`preflight.md`](../../plugins/dev/docs/preflight.md).
+day "absent from origin" and raised a Blocker over it (`run-phase.md` § The per-phase round,
+*Fetch*). Preflight owning the pull is v0.9.13. Taking origin before the push is v0.10.167: PilotApp
+slice 094 waited 69 minutes for the dev lease with another slice's push already on origin, and its
+own 41-minute gate would have fitted inside that wait (AIWF-319; **measured**).
+*Stated in:* `run-phase.md` § The per-phase round and `run-delivery.md` § Delivery,
+`agents/code-writer.md` rule 9, [`preflight.md`](../../plugins/dev/docs/preflight.md).
 
 **Never work around an environmental problem — report `blocked`.** A missing tool, a dead
 service, a broken harness is the operator's, and an agent that improvises past it hides the fault.
@@ -284,7 +284,7 @@ median 14 turns before the first edit re-deriving what the driver already held (
 **measured**). The digest is 30 KB at the median phase against a 45 KB plan. Doc-writer sessions
 round-tripped a 26 k-character diff through a file three times and spent turns on `--help`
 (v0.9.9; **measured**).
-*Stated in:* `run-loop.md` § The per-phase round and § Doc phase.
+*Stated in:* `run-phase.md` § The per-phase round and `run-tail.md` § Doc phase.
 
 **Delegate the reading, keep the judgment; receipts and conclusions, never evidence; delegate,
 then yield.** A sub-agent returns a conclusion, not the material; every verdict stays with the

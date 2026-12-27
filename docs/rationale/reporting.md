@@ -127,7 +127,7 @@ appends only work the plan *owes* and no phase delivered; generation 2 blocking 
 pending generation bails to the operator. The consult is retired and the bar is Acceptance's, whose
 price for a phase counts the docs and the delivery again too (`GENERATION_BARS` in
 `plugins/dev/tools/tail_prompts.py`;
-the rule in [`run-loop.md`](../../plugins/dev/docs/run-loop.md) § The generation bar). The
+the rule in [`run-delivery.md`](../../plugins/dev/docs/run-delivery.md) § The generation bar). The
 six-report read of 2026-08-17 counted zero generation-1 appended phases in six runs
 (`status.md` C7).
 

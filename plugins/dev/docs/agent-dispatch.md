@@ -122,7 +122,7 @@ session delivers). Plan-loop sessions:
 plan-writer 7200s, plan-reviewer 3600s. Both scripts give a protocol nudge 900s, and the gate
 subprocess 3600s. A timeout is a
 bail, not a retry — a stuck agent is a problem to surface, not to mask; the wrap-up's is the one
-that does not stop the run ([run-loop.md](run-loop.md) § Wrap-up). On timeout the dispatch
+that does not stop the run ([run-tail.md](run-tail.md) § Wrap-up). On timeout the dispatch
 interrupts the `send` (which posts a worker interrupt, so the turn is never stranded) and ends
 the session.
 
@@ -156,7 +156,7 @@ recovery of a lost wait name no cap: they are no limit a role can plan around.
 each dispatch, first round and fix rounds alike: a file it creates stays within the table's
 `max_lines`. It speaks of new files only, and it is guidance, not a gate: nothing fails a phase
 over it, and a file that lands over the limit, created or grown, is split in the run's Refactoring
-([run-loop.md](run-loop.md) § Refactoring). Of the 60 PilotApp files that crossed
+([run-tail.md](run-tail.md) § Refactoring). Of the 60 PilotApp files that crossed
 1,000 lines from 1 November, 37 were over it when they arrived
 (`docs/research/file-size-plan-2026-12-12.md` § The writer is told the limit): a writer that
 knows the limit writes two files where it would have written one, and the run spends no split

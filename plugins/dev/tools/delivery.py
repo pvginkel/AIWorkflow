@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Delivery: the slice's one push, by the driver, and what the push started
-followed to its end (${CLAUDE_PLUGIN_ROOT}/docs/run-loop.md § Delivery). No
+followed to its end (${CLAUDE_PLUGIN_ROOT}/docs/run-delivery.md § Delivery). No
 session waits on a build or a rollout.
 
 `deliver` is one round. It passes over the same steps until a pass changed

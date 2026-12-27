@@ -5,8 +5,8 @@ measure and what that found, the aggregate over today's corpus, and the method a
 follows from briefing to readout. The papers the research read are in [literature.md](literature.md);
 the close-out report's own numbers are in [reporting.md](reporting.md); what each finding changed
 in the plugin is catalogued in [improvements.md](improvements.md). The record formats themselves are
-the contract's — [runner-state.md](../../plugins/dev/docs/runner-state.md) — and are only named
-here.
+the contract's — [state-json.md](../../plugins/dev/docs/state-json.md) and
+[runner-state.md](../../plugins/dev/docs/runner-state.md) — and are only named here.
 
 ## What a run leaves behind
 
@@ -16,7 +16,7 @@ Every measurement below reads two kinds of file, and nothing else.
   gate, full test run (a sweep, by its role), gate after it and, in the runs that had one, consult,
   each with `role`, `phase`, `round`, `outcome`, a
   one-line `summary`, `duration_s`, the session id and the **path of that session's transcript**
-  ([runner-state.md § state.json](../../plugins/dev/docs/runner-state.md#statejson)). A
+  ([state-json.md](../../plugins/dev/docs/state-json.md)). A
   code-reviewer row also carries the verdict's per-finding `findings` list (id, severity, impact,
   category, anchor) and a fix-round writer row its `refuted` list. `plan_state.json` is the plan
   loop's equivalent. Beside them sit `phases/P<id>/` (verdict JSON, gate logs), `review/` (the slice

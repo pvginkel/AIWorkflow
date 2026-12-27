@@ -231,8 +231,8 @@ that the slice cannot push. It can push every repository the run has a base bran
 nothing: it says how bad the problem is, not that the push carries it (the operator's ruling on
 AIWF-329). **What is owed before Acceptance** is every live entry due before it: one that says a
 criterion is worded wrong, or an action, a precondition the operator sets up. The driver holds the
-delivery on what is still owed ([run-loop.md](run-loop.md) § Delivery). Three things can be written on
-such an entry:
+delivery on what is still owed ([run-delivery.md](run-delivery.md) § Delivery). Three things can be
+written on such an entry:
 
 - **A strike**, where it is resolved.
 - **A note that clears it** (`note --clears push`, `note --clears test`), where it holds nothing up:
@@ -441,55 +441,62 @@ only what the role wrote ([run-loop.md](run-loop.md) § Protocol invariants).
 **What the driver enters**, by where the table then sends it. It chooses no route either: an event
 it gives no labels describes no problem where its `Consequence:` opens with none, and else has its
 trigger and impact `unknown`; an action goes to the operator; the labels of the others are fixed in
-the driver. What each is about is [run-loop.md](run-loop.md)'s, in the section named.
+the driver. What each is about is in the section it names.
 
 - **To the record**, events that describe no problem:
   - every stop of the run on an error or a question, by the resume that follows it: Pilot's halt and an
-    interrupt are none (§ Protocol invariants);
+    interrupt are none ([run-loop.md](run-loop.md) § Protocol invariants);
   - a finding that a fix phase refuted, and one taken out of the history on the operator's ruling
-    (§ Slice review);
-  - a scratch clone it left for a `github:` Target (§ The plan is the queue);
+    ([run-tail.md](run-tail.md) § Slice review);
+  - a scratch clone it left for a `github:` Target ([run-loop.md](run-loop.md) § The plan is the queue);
   - a test-fixer that was `blocked` on a red of the full test run which then passed: the red has its
-    own entry, or its phase (§ A red full test run);
+    own entry, or its phase ([run-tail.md](run-tail.md) § A red full test run);
   - a wrap-up left out with nothing to land, and the criteria that went back to their old words
-    since the driver died with the wrap-up's session (§ Wrap-up);
+    since the driver died with the wrap-up's session ([run-tail.md](run-tail.md) § Wrap-up);
   - what stood in a repo as a round of the run's was cut short, and is put aside
     ([runner-state.md](runner-state.md) § What the driver takes out of a repo).
 - **To the wrap-up, to look**, events with trigger and impact `unknown`. One entered after the
   wrap-up reaches the operator, as one nobody looked at:
   - the findings a slice review leaves unresolved when the slice goes on, past its cycle's cap on
-    the operator's `proceed` ruling or unfunded beside the ones it funded (§ Slice review);
+    the operator's `proceed` ruling or unfunded beside the ones it funded ([run-tail.md](run-tail.md) §
+    Slice review);
   - a `gate`, `accept` or `prd` bullet of `## Driver rulings`, the first time it takes effect
-    (§ Driver rulings);
+    ([run-loop.md](run-loop.md) § Driver rulings);
   - a test-fixer that was `blocked` on a phase gate's red which then passed: the wrap-up looks
-    whether what blocked it has its card (§ The per-phase round).
+    whether what blocked it has its card ([run-phase.md](run-phase.md) § The per-phase round).
 - **To the operator, as an action**:
   - a held repo's push, as a note on the plan loop's action where that is there, whose text on the
-    project's checks it brings up to date (§ Delivery);
-  - a rollout of the slice's that failed (§ Delivery);
-  - a commit that a phase made outside its Target and that the run does not push (§ Delivery).
+    project's checks it brings up to date ([run-delivery.md](run-delivery.md) § Delivery);
+  - a rollout of the slice's that failed ([run-delivery.md](run-delivery.md) § Delivery);
+  - a commit that a phase made outside its Target and that the run does not push
+    ([run-delivery.md](run-delivery.md) § Delivery).
 - **To the operator, as a card request**, each with a `card:` proposal:
   - a defect of a suite, one entry each, for a red that is not the work's in hand: a phase gate's,
-    older than the phase (§ The per-phase round); the full test run's or a build's, older than the
-    slice or placed nowhere (§ A red full test run); the wrap-up's gate's, neither its commits' nor a
-    phase's (§ Wrap-up); Delivery's gate's, older than what it gates (§ Delivery); the fixes pass's
-    gate's, there without the fixes too (§ The fixes pass);
+    older than the phase ([run-phase.md](run-phase.md) § The per-phase round); the full test run's or a
+    build's, older than the slice or placed nowhere ([run-tail.md](run-tail.md) § A red full test run);
+    the wrap-up's gate's, neither its commits' nor a phase's ([run-tail.md](run-tail.md) § Wrap-up);
+    Delivery's gate's, older than what it gates ([run-delivery.md](run-delivery.md) § Delivery); the
+    fixes pass's gate's, there without the fixes too ([run-delivery.md](run-delivery.md) § The fixes
+    pass);
   - an event, a test-fixer that was `blocked` on a red of Delivery's gate which then passed, since
-    nobody is left to look (§ Delivery).
+    nobody is left to look ([run-delivery.md](run-delivery.md) § Delivery).
 - **To the operator, as a risk**, events labelled `severe`:
   - work found in a repo that the run cannot tell for its own, put aside, and named by nothing that
     reports the round it was found behind
     ([runner-state.md](runner-state.md) § What the driver takes out of a repo);
   - a hit of a check before a push that an answer let out, a check that an answer retired, and the
-    checks that the project's table lost or changed for the slices to come (§ Delivery);
+    checks that the project's table lost or changed for the slices to come
+    ([run-delivery.md](run-delivery.md) § Delivery);
   - in the fixes pass, what the project's push command found across a push that went out, and
-    commits on a base that did not go out with the fixes (§ The fixes pass).
+    commits on a base that did not go out with the fixes ([run-delivery.md](run-delivery.md) § The fixes
+    pass).
 - **To the operator, as a decision**: what the split phases left over a bar of the project's
-  `[refactor]` table, let stand by the table or done after all (§ Refactoring).
+  `[refactor]` table, let stand by the table or done after all ([run-tail.md](run-tail.md) §
+  Refactoring).
 - **To the operator, as a `fix now`**: a wrap-up left out over commits it had made. Their assent has
-  the fixes pass land them (§ Wrap-up).
+  the fixes pass land them ([run-tail.md](run-tail.md) § Wrap-up).
 - **Struck at the pass's end**: in the fixes pass, a rollout that failed, which the pass asks about
-  at once (§ The fixes pass).
+  at once ([run-delivery.md](run-delivery.md) § The fixes pass).
 
 **On an entry that is there** the driver strikes an action whose checks hold, a precondition noted
 as met once Acceptance has run on it, and a failed rollout's once that rollout came through; one of
@@ -544,17 +551,17 @@ wrap-up.
 
 **No reviewer reads what it fixes.** A review of its diff would write advisory findings, those
 are entries, and entries go to a wrap-up: the loop has no end, and fix rounds resolve blocking
-findings only ([run-loop.md](run-loop.md)). Its assurance is its bar, the gate, and one commit
+findings only ([run-tail.md](run-tail.md)). Its assurance is its bar, the gate, and one commit
 per entry — each can be read and taken back on its own.
 
 **Two dispatches.** The driver dispatches it once the slice review is over, before the docs are
 written and anything is pushed, and lands what it committed; it never fails a run
-([run-loop.md](run-loop.md) § Wrap-up). Where it is left out, what it wrote in the store is taken
+([run-tail.md](run-tail.md) § Wrap-up). Where it is left out, what it wrote in the store is taken
 back, but for what has an entry owed, and an entry it had comes to the operator opening on what it
 had done there. An entry for the wrap-up that the doc-writer or the test-agent makes after it, and
 one it did not reach, comes to the operator said as what it is — an entry nobody looked at. The
 second dispatch makes what the operator ruled `fix now`, after they answered: the fixes pass
-([§ The continuation](#the-continuation), [run-loop.md](run-loop.md) § The fixes pass).
+([§ The continuation](#the-continuation), [run-delivery.md](run-delivery.md) § The fixes pass).
 
 ## Writing an entry
 
@@ -585,7 +592,7 @@ the CLI enforces). Four rules are the store's own:
   operator reads in B1's section is the wrap-up's to bring up to date (`restate`).
 - **In doubt, add it.** Nobody pre-dedups: every agent runs `list` before it writes, the wrap-up
   strikes the duplicates it is sure of, and the operator merges the rest by reading. What is left
-  out on purpose is mechanical residue ([run-loop.md](run-loop.md) § The generation bar).
+  out on purpose is mechanical residue ([run-delivery.md](run-delivery.md) § The generation bar).
 
 ## The continuation
 
@@ -624,7 +631,7 @@ there is one), which closes the entry, and closes the report.
     block's `by` is a person's handle.
 
   Then `run_loop.py fixes` makes every marked entry, delivers it and records it
-  ([run-loop.md](run-loop.md) § The fixes pass). It can stop on a question of its own
+  ([run-delivery.md](run-delivery.md) § The fixes pass). It can stop on a question of its own
   (`/dev:run-slice` § A stop of the fixes pass). A fix that landed is ruled carried out, with its
   commit as the upstream holds it. One that did not, or of which a part did, is a card request, its
   section restated as the card and its proposal the line Agree files it on; file it as a `card`

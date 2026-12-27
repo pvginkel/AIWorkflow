@@ -7,7 +7,7 @@ no later commit takes back: a secret, or what the project's rule for a public
 repository forbids. No fix phase settles that. On the operator's answer the
 run-slice session takes it out of the commit that has it, in commits origin
 does not have, and writes the ruling `- rewrite R<n> <ids> — <why>`
-(${CLAUDE_PLUGIN_ROOT}/docs/run-loop.md § Slice review). The resume then funds
+(${CLAUDE_PLUGIN_ROOT}/docs/run-tail.md § Slice review). The resume then funds
 no fix phase for those findings.
 
 The driver names the slice's commits by their shas: each phase's landed range,

@@ -242,8 +242,12 @@ doc-writer 13 %; the interactive sessions the operator sits in are 7 %.
 | Want to know… | Read |
 |---|---|
 | How a stage runs as a Pilot work item: the brief, the turns, the documents, the continuation | [`pilot.md`](../../plugins/dev/docs/pilot.md) |
-| The phase loop, the steps after the last phase, the review's funding rule, the generation bar | [`run-loop.md`](../../plugins/dev/docs/run-loop.md) |
-| What `state.json` and `bailout.json` record | [`runner-state.md`](../../plugins/dev/docs/runner-state.md) |
+| The phase queue, the driver rulings, the steps Pilot shows, what every step keeps to | [`run-loop.md`](../../plugins/dev/docs/run-loop.md) |
+| A phase's round: its writer, its gate, its merge | [`run-phase.md`](../../plugins/dev/docs/run-phase.md) |
+| The steps after the last phase, the review's funding rule | [`run-tail.md`](../../plugins/dev/docs/run-tail.md) |
+| Delivery, Acceptance, the generation bar, the fixes pass | [`run-delivery.md`](../../plugins/dev/docs/run-delivery.md) |
+| What `state.json` records | [`state-json.md`](../../plugins/dev/docs/state-json.md) |
+| What `bailout.json` records, the exit codes, and how a stopped run is taken up | [`runner-state.md`](../../plugins/dev/docs/runner-state.md) |
 | The one write→review planning round | [`plan-loop.md`](../../plugins/dev/docs/plan-loop.md), [`plan-template.md`](../../plugins/dev/docs/plan-template.md) |
 | How sessions are spawned, models, timeouts, nested delegation | [`agent-dispatch.md`](../../plugins/dev/docs/agent-dispatch.md) |
 | The close-out report's contract and entry shape | [`close-out.md`](../../plugins/dev/docs/close-out.md), [`close-out-template.md`](../../plugins/dev/docs/close-out-template.md) |

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The test runners' summaries in a text: pytest, Playwright, vitest, `go test` and `node --test`,
-and those of a `kc project` output by its component (docs/labeller.md § Test Runs and CI Builds).
+and those of a `kc project` output by its component (docs/labeller-rules.md § Test Runs and CI
+Builds).
 
     parse_test_summaries(text)             -> every test runner summary in a text
     kc_test_counts(text, component)        -> a `kc project test` output's counts, per component

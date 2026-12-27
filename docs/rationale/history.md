@@ -356,7 +356,7 @@ slice 082, where a finding raised in the final round had its fix written but nev
 "4 of 11 tasks, every one a real defect". Thirteen days later v0.3.0 replaced it: round 1's fix automatic, every later `issues` verdict to a
 funding consult "that judges the findings against a bar that rises each round, and the old cap
 survives only as a backstop (5) at which funding is withheld". The rising bar is what the loop
-runs today (`plugins/dev/docs/run-loop.md`).
+runs today (`plugins/dev/docs/run-tail.md` § Slice review).
 
 ### The grounding ledger (v0.3.0 → v0.4.0)
 
@@ -427,8 +427,8 @@ not resumed when the command completes, diagnosed from slice 192's P3. The diagn
 corpus cases showed a session *is* resumed on completion; 192 P3's command had hung, and a
 backgrounded command has no deadline. The rule was reversed the same evening; the fix (an outer
 `timeout(1)` on anything that can hang) lives in KubeCoder's managed `CLAUDE.md`, not in the plugin.
-A one-slice read producing a wrong rule is the failure mode
-[`left-field.md`](../research/left-field.md) § 8 proposes process-behaviour charts against.
+A one-slice read producing a wrong rule is the failure mode `left-field.md` § 8
+(`git show f96ff03:docs/research/left-field.md`) proposes process-behaviour charts against.
 
 ### The two-stage doc phase (v0.9.14 → v0.9.29, 2026-09-01 → 09-05)
 

@@ -1,4 +1,5 @@
-"""Tests for labeller_commands — the command class of a Bash command, by docs/labeller.md's list.
+"""Tests for labeller_commands — the command class of a Bash command, by docs/labeller-rules.md's
+list.
 
 Run: `python3 ${CLAUDE_PLUGIN_ROOT}/tools/test_labeller_commands.py` or via pytest.
 """

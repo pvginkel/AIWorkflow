@@ -299,8 +299,8 @@ def stamps(request: dict, records, index=None, convs=None) -> dict:
     memo: dict = {}
     for conv in convs:
         conv_key = context_key(conv)
-        # A sub-agent is stamped from the conversation and its `agent_type` alone (§ The
-        # stamp), so the conversation's sub-agents of one type share a stamp.
+        # A sub-agent is stamped from the conversation and its `agent_type` alone
+        # (labeller.md § The stamp), so the conversation's sub-agents of one type share a stamp.
         agents: dict = {}
         for t in conv["transcripts"]:
             named = parse_stamp(t.get("held"))

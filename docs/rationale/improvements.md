@@ -29,16 +29,16 @@ deterministic, so a session spawned to learn the gate's colour was a model doing
 **Change.** Detecting green is deterministic and needs no model: the driver runs `kc project test`
 itself, spawns a `test-fixer` only on red, and confirms the fixer's `clean` by re-running the gate,
 never by trusting it. A red gate cannot merge (`gate_red`), and the gate-fix rounds are capped at 3
-(`GATE_FIX_CAP` in `driver_config.py`; [`run-loop.md`](../../plugins/dev/docs/run-loop.md) § The per-phase
-round). The same sync made the review cap a budget — 2 → 3, extendable by two grants to 5 — so
-`another_round` could buy the confirming review instead of merging a last-round fix unseen.
+(`GATE_FIX_CAP` in `driver_config.py`; [`run-phase.md`](../../plugins/dev/docs/run-phase.md) § The
+per-phase round). The same sync made the review cap a budget — 2 → 3, extendable by two grants to 5
+— so `another_round` could buy the confirming review instead of merging a last-round fix unseen.
 
 **Readout.** The shape held through every later version; the `code-tester` never came back. The
 gate stayed test-only by a later ruling (v0.7.5): the writer linted once itself, the
 loop-tail sweep ran lint + build + test per component, so a per-phase lint would tax every phase to
 save the one that fixes it. 0.9.145 put the lint back beside each test the gate runs, after a
 frontend's type check was missing from the gate of two PilotApp slices whose plans said it was
-green (`run-loop.md` § The per-phase round).
+green (`run-phase.md` § The per-phase round).
 
 ### The funding consult with a rising bar (v0.3.0, v0.4.0)
 
@@ -105,7 +105,7 @@ repro trace, analyzer output, requirement-to-code contradiction, coverage gap ag
 acceptance criterion; no anchor is advisory by construction. A fix witnesses each
 executable-anchor finding before changing code, the failing test rides the fix as its regression
 test, and a finding that cannot be made to fail is **refuted** with evidence, never relitigated
-([`code-reviewer.md`](../../plugins/dev/agents/code-reviewer.md); `run-loop.md` § Slice review).
+([`code-reviewer.md`](../../plugins/dev/agents/code-reviewer.md); `run-tail.md` § Slice review).
 
 **Readout.** 15 blocking findings on 155–170, every one anchored (contradiction, repro-trace,
 failing-test), 0 refuted, every one re-verified by the round-2 reviewer — blocking precision 15/15 by
@@ -123,7 +123,7 @@ manual classification" (`interventions.md` § I1).
 
 **Change.** The reviewer's verdict reports every finding machine-readably — id, severity, impact,
 category, anchor — and the driver persists the list on the history row, beside a fix round's
-`refuted` list ([`runner-state.md`](../../plugins/dev/docs/runner-state.md)).
+`refuted` list ([`state-json.md`](../../plugins/dev/docs/state-json.md)).
 
 **Readout.** The 155–170 closure read (sixteen slices) was one script over the I1/I2 fields, "no
 transcript archaeology" (`status.md` § I1, 2026-08-22). Anchors are recorded only for blocking
@@ -302,11 +302,11 @@ to a phase was a tracker card the operator had to open and relate to nine others
 
 **Change.** The first generation appends only work the plan owes and no phase delivered, priced
 plainly: a phase cost an executor round, a review round and the consult the generation forced; a
-close-out entry costs the operator one word (`GENERATION_BARS` in `tail_prompts.py`; `run-loop.md`
-§ The generation bar). The second generation appends blocking work only; a third pending generation
-bails to the operator (`GENERATION_CAP = 2`). With the consult retired the bar is Acceptance's
-alone, and the price it is told is the executor round, the review of its work, the docs and the
-delivery again, and another round of its own.
+close-out entry costs the operator one word (`GENERATION_BARS` in `tail_prompts.py`;
+`run-delivery.md` § The generation bar). The second generation appends blocking work only; a third
+pending generation bails to the operator (`GENERATION_CAP = 2`). With the consult retired the bar is
+Acceptance's alone, and the price it is told is the executor round, the review of its work, the docs
+and the delivery again, and another round of its own.
 
 **Readout.** 0 appended phases on 155–170 (`interventions.md` § 12); across the 44 slices
 144–196, 2 slices appended a phase (their `state.json`) — **measured**.
@@ -434,8 +434,8 @@ phase's section whole, earlier phases' done-records read from their `**Done (P<i
 their phase text, the near-miss distractor; since 0.9.17, below, their summaries alone), later
 phases' headings and targets, every acceptance
 criterion, and `git diff --stat` of what earlier phases changed (`build_phase_digest` in
-`plan_digest.py`; `run-loop.md` § The per-phase round). The done-record opener became a rule: it was
-universal already, 296 of 296 done phases.
+`plan_digest.py`; `run-phase.md` § The per-phase round). The done-record opener became a rule: it
+was universal already, 296 of 296 done phases.
 
 **Readout (preliminary, still validating).** Over 296 plan phases the digest is 30 KB ≈ 7.7 k
 tokens at the median (p90 57 KB) against a 45 KB median plan; done-records run 31 lines against
@@ -702,7 +702,7 @@ in the run's `bases`, so the tree's whole gate state is a driver-run fact before
 push, and what becomes of a red is decided where it costs nothing, never at push time. The consult
 decided it at first, and the sweep was reused only while every swept HEAD matched. It is the full
 test run now: the driver routes its red by rule, and one that holds none stands for the rest of the
-run (§ 9; `run-loop.md` § Full test run and § A red full test run).
+run (§ 9; `run-tail.md` § Full test run and § A red full test run).
 
 **Readout.** The generation rider then told the consult and the test agent that "the driver's later
 full-sweep gate covers" the mechanical residue they fix on the spot — false in one direction, since
@@ -774,7 +774,7 @@ instance data in every writer and reviewer dispatch instead of an ambient line
 **Readout.** Two repos onboarded on it, KubeCoder and Ansible. A project running no test phase was
 left with `verification.json` unverified, and `run-loop.md` said so rather than leaving it to be
 discovered. Since the tail redesign Acceptance runs in every project, and with `test_phase` off it
-rules the criteria from the code and the suites (`run-loop.md` § Acceptance).
+rules the criteria from the code and the suites (`run-delivery.md` § Acceptance).
 
 ### Switching off the test phase leaves nobody pushing (v0.9.0)
 
@@ -786,7 +786,7 @@ ask about this, and the loop could not survive it.
 `## Push holds` as the test agent does; `[push] enabled = false` switched the concern off entirely and
 had the doc branch rebased onto the local base rather than an `origin/<base>` behind by everything the
 slice did. Both are Delivery's now, in every project: it makes the push, and with `[push] enabled =
-false` it gates and checks and pushes nothing (`run-loop.md` § Delivery).
+false` it gates and checks and pushes nothing (`run-delivery.md` § Delivery).
 
 **Readout.** Not yet exercised on a slice in this corpus (every KubeCoder slice in it ran the test
 phase).
@@ -909,7 +909,7 @@ and nearly half at the mean, so each of its steps was read for what it costs and
 
 **Change.** What writes comes first, on a suite that was green before the review read it; then the
 driver delivers, and a short session rules the criteria on what went out
-([`run-loop.md`](../../plugins/dev/docs/run-loop.md) § After the last phase). The specification and
+([`run-tail.md`](../../plugins/dev/docs/run-tail.md) § After the last phase). The specification and
 the rulings, R1 to R14, are
 [`tail-redesign-plan-2026-12-23.md`](../research/tail-redesign-plan-2026-12-23.md) § 1 to § 7 and
 § 9. What went, and what took its place:

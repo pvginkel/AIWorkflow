@@ -58,7 +58,7 @@ requirement's meaning rests on it (`${CLAUDE_PLUGIN_ROOT}/docs/spec-tree.md` § 
    that corrects a doc the run itself works from, whatever the doc plan says of that doc
    (`${CLAUDE_PLUGIN_ROOT}/docs/plan-template.md`). A phase's gate runs
    every component its committed files touch, generated and cached files included
-   (`${CLAUDE_PLUGIN_ROOT}/docs/run-loop.md` § The per-phase round): an ordering note or a phase
+   (`${CLAUDE_PLUGIN_ROOT}/docs/run-phase.md` § The per-phase round): an ordering note or a phase
    that expects a suite the phase touches to stay red until a later phase is a blocking finding.
 5. **Attachment altitude.** Attachments exist only where the executor genuinely cannot derive
    the design, and sit at the smart-dev altitude — functional success descriptions. Prescribed

@@ -2,11 +2,11 @@
 transcript, which host rule it breached, the Test Runs its result shows, the CI Builds a
 `track_build.py` summary names, and the sections of a dispatch's orientation digest.
 
-The contract is `docs/labeller.md` (§ The labels, by entity, *Tool Call*, *Event* and *Context
-Part*; § Test Runs and CI Builds). This module is its Part 3, with the three below: pure functions
-of one call, its result and a little context (`ToolCtx`). It knows nothing of transcripts, Launches
-or the run records; the engine (`labeller_engine.py`) calls it once per Tool Call and keeps what
-spans calls — a background wait's stretch, the tasks still running — itself.
+The contract is `docs/labeller-rules.md` (§ The labels, by entity, *Tool Call*, *Event* and
+*Context Part*; § Test Runs and CI Builds). This module is its Part 3, with the three below: pure
+functions of one call, its result and a little context (`ToolCtx`). It knows nothing of
+transcripts, Launches or the run records; the engine (`labeller_engine.py`) calls it once per Tool
+Call and keeps what spans calls — a background wait's stretch, the tasks still running — itself.
 
     tool_labels(name, input, result, ctx)  -> the call's labels, a dict (below)
     digest_sections(prompt_text)           -> [{"name", "characters"}]

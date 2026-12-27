@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """One slice's Work Units, compiled from its run records: their keys, kinds, nesting, attributes,
 outcomes, rework, what occasioned them, measures and anchors, and the driver's Test Runs
-(docs/labeller.md § Work Units). Stdlib only.
+(docs/labeller-rules.md § Work Units). Stdlib only.
 """
 
 import json
@@ -30,9 +30,9 @@ TAIL = 2
 # What Delivery can leave between a test agent's round and the next: its gate, the full test run
 # it makes for origin's commits, and the test-fixers of either.
 DELIVERY_ROLES = ("delivery-gate", "sweep", "test-fixer")
-# § Work Units, `outcome` (t17-labeller-2.md D5, ruled 2026-11-16): a history word that means one
-# of the record's six takes it; every other word the driver writes is a Unit Outcome of its own,
-# declared in labeller_vocab (`UNIT_OUTCOMES`); a word in neither has none.
+# labeller-rules.md § Work Units, `outcome` (t17-labeller-2.md D5, ruled 2026-11-16): a history
+# word that means one of the record's six takes it; every other word the driver writes is a Unit
+# Outcome of its own, declared in labeller_vocab (`UNIT_OUTCOMES`); a word in neither has none.
 FOLDED_OUTCOMES: dict[str, str] = {
     "done": "done", "clean": "done",
     "signoff": "signoff", "go": "signoff",

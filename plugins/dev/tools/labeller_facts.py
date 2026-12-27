@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """What a main transcript's own content says of the slice it served: the facts that the adoption
-rules read (docs/labeller.md § Work Units, *The groups*, R2 to R5).
+rules read (docs/labeller-rules.md § Work Units, *The groups*, R2 to R5).
 
 `labeller_records.Records.named_from_facts` takes them. It stands apart from the run records, which
 `stamps` reads with no transcript opened. Stdlib only.

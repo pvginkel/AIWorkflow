@@ -10,7 +10,7 @@ be left out, though, and an entry can come after it, and nothing else reads
 the report before the push. So the driver looks once more, right before
 anything goes out, and stops the run on what is still owed: the operator's
 question, or the operator's action
-(${CLAUDE_PLUGIN_ROOT}/docs/run-loop.md § Delivery, *The hold*).
+(${CLAUDE_PLUGIN_ROOT}/docs/run-delivery.md § Delivery, *The hold*).
 
 An agent's clearing note is about the code as it stood. `owed_cleared` in
 state.json keeps, for each one, where every code repo's base was when the

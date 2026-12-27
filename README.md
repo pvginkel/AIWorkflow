@@ -124,12 +124,14 @@ contract and tells a new repo exactly what is missing. See **[`docs/ADOPTING.md`
   its documents.
 - **[`plugins/dev/docs/`](plugins/dev/docs/)** — the plugin's own contract: `pilot.md` (a stage
   as a Pilot work item: the turns, the brief, the documents, the continuation), `run-loop.md` (the
-  phase queue and the steps after its last phase) with `runner-state.md`, `plan-loop.md`,
+  phase queue, and the way in to `run-phase.md`, `run-tail.md`, the steps after its last phase, and
+  `run-delivery.md`) with `runner-state.md` and `state-json.md`, `plan-loop.md`,
   `plan-template.md`, `agent-dispatch.md`, and `close-out.md` / `close-out-template.md` (the
   per-slice report every agent writes its out-of-scope observations to) beside it, plus
   `project-contract.md`, `preflight.md`, `spec-tree.md` (the rule for every commit into the
   shared spec tree and for citing a line) and `labeller.md` (the command Pilot's analysis
-  dashboard runs for the workflow's labels of every transcript, and its replay check).
+  dashboard runs for the workflow's labels of every transcript, and its replay check) with
+  `labeller-rules.md`.
 - **[Fieldnotes](https://github.com/pvginkel/FieldnotesApp)** — a cross-project observation store
   beside the workflow, in a repo of its own: agents post what got in their way while working —
   what is about the work stays in the slice's close-out report — and a scheduled reconciler

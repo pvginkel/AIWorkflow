@@ -18,7 +18,7 @@ project setup` the run baseline runs before its build (§ Notes on the run basel
   - what the refactor check found (§ Notes on the refactor check);
   - each repo kc marks shared whose manifest declares a setup, which no phase worktree gets
     ([run-loop.md](run-loop.md) § The plan is the queue);
-  - that the run loop takes a moved origin ([run-loop.md](run-loop.md) § Delivery) and no
+  - that the run loop takes a moved origin ([run-delivery.md](run-delivery.md) § Delivery) and no
     `[migrations]` table says what a migration is, since it then takes one whatever migrations both
     sides carry;
   - a baseline setup that went red or timed out with its build green (§ Notes on the run baseline).
@@ -179,7 +179,7 @@ phase mandatory again. See [`project-contract.md`](project-contract.md) for the 
   `refactor_check.py` finds, the count the run loop's Refactoring acts on too. No table, nothing.
 - **When it runs.** After the sync, under `plan` and `run`, so it counts the tree as pulled and
   reads the table as the pull left it.
-- **Under `plan` it refuses** (exit 1). A run fixes what it grew ([run-loop.md](run-loop.md)
+- **Under `plan` it refuses** (exit 1). A run fixes what it grew ([run-tail.md](run-tail.md)
   § Refactoring); this is the catch-all for what grew outside its count: the fix phases, the wrap-up and
   the doc phase after it, the sessions between runs. The fact lists each finding with what was measured
   and its bar. The plan stage takes it as it takes any failure. The fix it names goes by what was found,
@@ -258,9 +258,10 @@ phase mandatory again. See [`project-contract.md`](project-contract.md) for the 
   session that ran preflight does not resolve it either. A repo on a phase branch is exit 1 too, but a
   live run's branch is waited out, not resolved.
 - **Mid-run, the loop brings a base onto its origin itself**: at a fresh phase's start
-  ([`run-loop.md`](run-loop.md) § The per-phase round, *Fetch*) and, where it takes a moved origin,
-  before a full test run and a push (§ Delivery there). Every other fetch of its own is refs-only. The
-  pull that rebases the operator's own local commits onto origin is their call, made once here.
+  ([`run-phase.md`](run-phase.md) § The per-phase round, *Fetch*) and, where it takes a moved
+  origin, before a full test run and a push ([run-delivery.md](run-delivery.md) § Delivery).
+  Every other fetch of its own is refs-only. The pull that rebases the operator's own local commits
+  onto origin is their call, made once here.
 
 ## Notes on the run baseline
 

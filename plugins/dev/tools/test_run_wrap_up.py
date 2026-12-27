@@ -58,7 +58,7 @@ from testkit_wrap_up import (  # noqa: E402
 #
 # One `dev:wrap-up` session between the slice review and the doc phase, on
 # branches of its own, landed in the bases or left out whole — and never
-# a reason to stop a run (run-loop.md § Wrap-up). The session is
+# a reason to stop a run (run-tail.md § Wrap-up). The session is
 # faked at `run_kc_session` (ScriptedLoop.run); from the hand-back before it on,
 # the repos run on FakeGit's ref model, so what reached which branch can be
 # read off the refs.

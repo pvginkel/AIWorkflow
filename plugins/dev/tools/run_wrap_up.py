@@ -44,7 +44,7 @@ class RunWrapUp:
         works through what it holds, its commits on branches of its own
         (`phase/<NNN>-wrap-up`) cut from each base; the driver gates them
         there and fast-forwards the bases, locally, or leaves them out whole.
-        run-loop.md § Wrap-up is the contract, and
+        run-tail.md § Wrap-up is the contract, and
         `_wrap_up_run` and `_wrap_up_land` its steps.
 
         **The wrap-up is never a reason to stop a run.** A soft failure — the

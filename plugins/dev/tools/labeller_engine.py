@@ -1,8 +1,9 @@
 """The labeller's transcript engine: one transcript's labels, whole or from its boundary on.
 
-Part 4 of the labeller (`docs/labeller.md` § Modules and build parts). `labeller.py`'s
+Part 4 of the labeller (`docs/labeller-rules.md` § Modules and build parts). `labeller.py`'s
 `label_batch` calls `label_one(item, tie, records)` once per transcript and writes the line it
-returns; `LabelError(code, message)` is an error line instead (§ Running it, the codes).
+returns; `LabelError(code, message)` is an error line instead (`docs/labeller.md` § Running it,
+the codes).
 
 The engine reads the transcript's lines from a byte, assembles its turns with
 `turn_replay.Replay` and classes them with `turn_profile.TurnClassifier`, so a Call's class is
@@ -47,7 +48,7 @@ CHECKPOINT_FORMAT = "1"
 CHECKPOINT_CAP = 256 * 1024        # past this the checkpoint is not handed back
 CI_UNREAD_BOUND = 20               # Calls after its notification a background CI wait stays open
 BG_WAIT_TOOLS = {"TaskOutput", "BashOutput", "Monitor"}
-# § The labels, by entity, *Segment*: a Call's class -> its Segment's kind.
+# labeller-rules.md § The labels, by entity, *Segment*: a Call's class -> its Segment's kind.
 CLS_KIND = {"orient-read": "start", "gate": "gate", "commit": "records", "record": "records",
             "wait": "wait"}
 OTHER_KIND = "work"
@@ -105,8 +106,8 @@ TRANSCRIPT_EXTRAS = ("session_id", "file", "stamp", "conversation", "pilot", "re
 
 
 def label_one(item: dict, tie, records) -> dict:
-    """One transcript's answer line (§ The label request and answer): its labels, whole or
-    from its boundary on, or the answer `whole` with its `why`."""
+    """One transcript's answer line (labeller.md § The label request and answer): its labels,
+    whole or from its boundary on, or the answer `whole` with its `why`."""
     path = Path(item["file"])
     try:
         fh = path.open("rb")
@@ -467,7 +468,8 @@ class _Run(turn_replay.Replay):
 
     def _wake_cause(self, first: bool, later: bool, prev_tools: list[str],
                     launch: int | None = None) -> str | None:
-        """What woke the transcript before a Call (§ The labels, by entity, `wait_cause`)."""
+        """What woke the transcript before a Call (labeller-rules.md § The labels, by entity,
+        `wait_cause`)."""
         job = self.job
         if first:
             return "startup"
@@ -557,7 +559,7 @@ class _Run(turn_replay.Replay):
     def _match(self, summary: dict, reads: dict, launch, at) -> None:
         """The open background wait a summary in a later call's result belongs to: the one whose
         output file the call read, or whose task it asked for, else the latest one on the same
-        job in the same Launch (§ Test Runs and CI Builds)."""
+        job in the same Launch (labeller-rules.md § Test Runs and CI Builds)."""
         paths = set(reads.get("paths") or ())
         tasks = set(reads.get("task_ids") or ())
         live = [s for s in self.stretches if s["open"]]
@@ -791,7 +793,8 @@ def _doc_re():
 
 def document_labels(conv: dict, tie) -> list[dict]:
     """Each Document's `ask_category`, from its source path and the Session that put it
-    (§ The labels, by entity, *Document*); the stage is the conversation's, its tie's."""
+    (labeller-rules.md § The labels, by entity, *Document*); the stage is the conversation's, its
+    tie's."""
     docs = [d for d in conv.get("documents") or [] if isinstance(d, dict)]
     if not docs:
         return []

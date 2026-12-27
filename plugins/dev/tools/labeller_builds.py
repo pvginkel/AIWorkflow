@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """`track_build.py` as the labeller reads it: the summary it prints, and the job and commit a step
-that runs it names (docs/labeller.md § Test Runs and CI Builds).
+that runs it names (docs/labeller-rules.md § Test Runs and CI Builds).
 
 The CI Build rows that a summary gives the wait it is matched to are `labeller_tools.py`'s.
 Stdlib only.

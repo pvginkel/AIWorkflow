@@ -94,7 +94,7 @@ The mechanical rules the parser holds every author to:
   ignores.
 - **A plan has phases,** but for `/dev:refactor`'s. That plan has none: the run's Refactoring
   appends them from its count, and the driver starts on a plan with no phases only where that
-  count finds something ([run-loop.md](run-loop.md) § Refactoring).
+  count finds something ([run-tail.md](run-tail.md) § Refactoring).
 - **Ids are free-form labels; document order is authoritative.** `P3a` inserted between `P3`
   and `P4` runs between them because of *where it sits*, not its name. Ids must be unique.
 - **No phase delivers a change under the spec repo's `slices/**`.** The slice tree is never a
@@ -113,7 +113,7 @@ The mechanical rules the parser holds every author to:
 - **`## Push order` is the order the slice's repos go out in**, where one has to be on `origin`, or
   its build over, before another: a deploy repo whose chart holds a key the app's build then pins, say.
   With no order the driver goes by path. It follows each push to its end before the next
-  ([run-loop.md](run-loop.md) § Delivery).
+  ([run-delivery.md](run-delivery.md) § Delivery).
   - One `- <target>` bullet each, in that order, with ` — <why>` after it where the reason is not plain.
     A repo's is any target in it; for the one the run starts from that is a component of its own (`root`
     where its manifest lists one).
@@ -130,7 +130,7 @@ The mechanical rules the parser holds every author to:
     comment left open, and a section of prose alone.
 - **`## Driver rulings` bends a fixed rule of the driver.** Each bullet has a fixed kind, then what it is
   about, then em-dash-separated fields. What each does in the run is [run-loop.md](run-loop.md) § Driver
-  rulings and, for the last two, § Slice review.
+  rulings and, for the last two, [run-tail.md](run-tail.md) § Slice review.
   - `- gate <target> — <substitute> — <why>` waives the driver's test gate for that target (`none` for
     no substitute);
   - `- accept <target> <verb> — <why>` has that red hold nothing up from the full test run on (verb
@@ -161,7 +161,7 @@ The mechanical rules the parser holds every author to:
   part of one, the record's line quoted whole, even where it wraps in its source. The plan-writer
   writes it and the plan review holds each quote against its source, with whitespace and line
   breaks collapsed ([spec-tree.md](spec-tree.md) § Citing a line). The digests carry it to every
-  executor and to the doc phase, beside the requirements/rulings ([run-loop.md](run-loop.md)
+  executor and to the doc phase, beside the requirements/rulings ([run-phase.md](run-phase.md)
   § The per-phase round); the parser ignores it. The section sits before the phases and is absent from most plans.
 - **`Target:` is the first line of every phase body** — a `kc project list` component name, a
   sibling repo path (`../SiblingRepo`), or `github:<owner>/<repo>` for a repo the environment
@@ -216,7 +216,7 @@ The mechanical rules the parser holds every author to:
   ambiguous, and the driver hands neither on — it shows the line to the reviewer to sort out (slice
   055's ledger named each bump's parent). The slice review's diff carries the commits the phase
   added or changed in the file, and the review is told that the full test run did not cover those
-  clones ([run-loop.md](run-loop.md) § Slice review). The name is the plan's; the driver knows no
+  clones ([run-tail.md](run-tail.md) § Slice review). The name is the plan's; the driver knows no
   ledger file of its own. A commit or two beside a phase's own work, an edit in the spec repo say,
   needs no such file: the writer's verdict reports them, and the review reads them the same way.
 - **`Never print: <paths>` marks material that never reaches a transcript** — an optional line under
@@ -230,7 +230,7 @@ The mechanical rules the parser holds every author to:
   which is handed no diff, give the command shape that prints none of them: the diff with those paths
   held out, piped through `tools/redact_secrets.py`. A fix phase or a red phase the run appends on that
   Target carries the line too. A `kind: Secret`'s data needs no line: the driver stubs it in every diff
-  it hands an agent ([run-loop.md](run-loop.md) § Slice review).
+  it hands an agent ([run-tail.md](run-tail.md) § Slice review).
 - **A skill the work keeps is named, never restated.** Where a convention a phase must keep is
   a skill's — a host style guide such as `kubecoder:jenkins-pipelines` — the phase names it as
   `` `<plugin>:<skill>` ``, or the requirements/rulings do for every phase. The roles have no
@@ -265,7 +265,7 @@ The mechanical rules the parser holds every author to:
   A find that affects a later phase is edited *into that phase*, where its reader will trip
   over it, not left in the done-record.
 - **A phase is the gate, merge and rollback unit** — one branch, one gate run over every
-  component the diff touches ([run-loop.md](run-loop.md) § The per-phase round), one merge,
+  component the diff touches ([run-phase.md](run-phase.md) § The per-phase round), one merge,
   roughly PR-sized, and its size is the plan-writer's call. The review reads the whole slice at
   the loop's tail, not each phase. A phase *section* outgrowing ~a page overflows into
   `attachments/` (referenced, never inlined). No end-to-end
@@ -380,10 +380,10 @@ The mechanical rules the parser holds every author to:
 - **No other keys.** Both loops bail on an item key outside this schema.
 - `verdict`/`rationale`/`evidence` stay empty at planning time — Acceptance checks items off
   (`pass`/`fail` with rationale and evidence), and the driver lets no slice past it with a criterion
-  left without its verdict ([run-loop.md](run-loop.md) § Acceptance). A criterion marked `owed_after`
-  whose offline half Acceptance has earned takes `owed` — never null, which reads as untested,
-  and never free text — until the action it waits on settles it `pass` or `fail`. One without it is
-  `owed` only between two acceptance rounds, while a push of the slice's is still to come.
+  left without its verdict ([run-delivery.md](run-delivery.md) § Acceptance). A criterion marked
+  `owed_after` whose offline half Acceptance has earned takes `owed` — never null, which reads as
+  untested, and never free text — until the action it waits on settles it `pass` or `fail`. One without
+  it is `owed` only between two acceptance rounds, while a push of the slice's is still to come.
 - **A settled criterion keeps its `owed_after`**: it is the record that the criterion was proven
   after the run, not in it. Its `rationale` keeps what Acceptance wrote of the half it earned
   and ends with the sentence that names the action and the date it was settled
