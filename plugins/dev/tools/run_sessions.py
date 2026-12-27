@@ -4,6 +4,11 @@ a verdict that can be ruled on, the nudges to one that ended short, the waits at
 and at Pilot's halt, and the history row that a round leaves. kc's part of a session is in
 kc_session.py, and a round that a stop cut short in run_reattach.py.
 
+Every session ends by writing the verdict file that its dispatch names, and leaves the
+worktree committed. One that misses either gets one nudge; after it a missing verdict counts
+as `blocked`, and an uncommitted tree bails. A session that the account's session limit killed
+has no outcome: the driver waits for the reset and dispatches the same round again.
+
 One of the classes `RunLoop` is made of (run_loop.py), which reaches the loop's state
 and its other parts through `self`.
 """

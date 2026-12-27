@@ -27,6 +27,8 @@ def test_every_copy_of_the_driver_catches_the_leafs_classes():
     one, other = _driver(), _driver()
     leaf = sys.modules["loop_errors"]
     assert one.RunLoop is not other.RunLoop
+    # the module that catches them, for each copy's class
+    one, other = (sys.modules[c.RunLoop._run.__module__] for c in (one, other))
     for name in ("Bailout", "Halted"):
         assert getattr(one, name) is getattr(leaf, name), name
         assert getattr(other, name) is getattr(leaf, name), name

@@ -63,3 +63,6 @@ class RunDelivery:
         return self.devlock.acquire(
             f"slice {self.slice_num} {purpose}", self.log, self._sleep,
             halt=halt_requested, work=work)
+
+    def _stand(self, *args) -> None:
+        delivery.stand(self, *args)

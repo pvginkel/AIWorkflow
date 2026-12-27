@@ -2,6 +2,9 @@
 """The phases that join the plan while the slice runs: the ids and the heads of those the driver
 appends, their sections put in the plan, and the generations of those an acceptance round adds.
 
+Each generation has a higher bar. The first appends only work that the plan owes and no phase
+delivered, the second only blocking work, and a third stops the run for the operator.
+
 One of the classes `RunLoop` is made of (run_loop.py), which reaches the loop's state
 and its other parts through `self`.
 """

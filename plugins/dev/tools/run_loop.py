@@ -6,101 +6,13 @@ ${CLAUDE_PLUGIN_ROOT}/docs/run-loop.md — the canonical contract). The plan
 (<slice>/plan.md) holds phases as `### P<id> — <title>` headings, each opening
 with a `Target:` line naming a `kc project list` component, a sibling repo, or
 a GitHub repo the driver clones into the scratch root (`github:<owner>/<repo>`).
-Document order is authoritative; ids are labels. Per unfinished phase, in
-order: fetch the target repo (an unfetched clone dates an agent's read of
-`origin/<base>` to the day it was cloned) and fast-forward a base with no
-commits of its own → branch → executor session (fresh code-writer) →
-deterministic gate (a red is measured — its failing tests alone where the
-project lists them, else the red commands whole, on the tree and on the merge
-base — then goes to the test-fixer and, where it hands the red back, to a
-fresh executor fix round, capped) → gate-checked merge → the
-driver stamps `✅ DONE <date>` on the phase heading. Only the driver stamps.
+Document order is authoritative; ids are labels.
 
-After the plan's last phase the driver splits what the run grew, once: the
-refactor check (refactor_check.py) counts the files the stage repo's
-`[refactor]` table holds, each Target holding one gets a split phase run like
-any phase, and a file the count after them still finds is a decision in the
-close-out report. Then it makes the full test run — `kc project lint` +
-`build` + `test`, per component, across every touched repo with a kc
-manifest — under one principle: a branch whose gates are red is not
-pushed. A red in it is routed by the driver's own rules (red_run.py): a suite's
-goes to the test-fixer, whose measurement says whose it is; what is the
-slice's own, a red lint or build, and a red in a shared repo becomes a red
-phase the driver appends; what is older than the slice is noted, its card asked
-for in the close-out report; and a row red again after its red phase is the
-operator's question. The run is made again until it holds no red, and from then
-on it stands: what merges after it has its own phase's gate, and only origin's
-commits taken in since have it made again, before the push and in the repos they
-came into. With `[devlock] take_origin` a moved origin is taken into the
-slice's repos before it (AIWF-319). Then the slice review (AIWF-290), which starts on that run: one
-code-reviewer over every phase no review has read — the whole slice the
-first time — whose funded findings become fix phases the driver appends,
-one per Target, run like any phase and read by the cycle's next round
-(round 1's findings tagged blocking fund them; from round 2 only a finding
-tagged blocking on an anchor does, and at the last round, or on a
-`critical`, the run asks the operator; a Major or a Blocker on a failing
-test or an uncovered criterion counts as tagged blocking, whatever its tag).
-Then everything that is still to be written, before anything goes out: the
-wrap-up, one `dev:wrap-up` session that reconciles the close-out report and
-works through what it holds, its commits on branches of its own, gated there
-and landed in the bases or left out whole, never a reason to stop the run; and
-the doc phase ("read the slice-doc-plan doc and execute", diff-based, single
-writer, merged locally), again for every phase that merges after it.
-Then Delivery, the driver's own (delivery.py): the hold on what the report
-still owes before the push or Acceptance, neither fixed nor cleared, which
-stops the run for the operator (owed.py); the gate over what was written since
-the full test run; the project's checks; origin taken in and the devlock; then
-one repo at a time pushed, and its build and rollout followed to their end by
-the project's own command, a red build routed as a red full test run is.
-Then Acceptance ("read the slice-testing-strategy doc and execute" on what
-was delivered, under the devlock, which is let go while a phase it appended is
-written; in a project with `test_phase` off, the criteria ruled from the code
-and the suites, since nothing else rules them;
-a clean pass is checked for a verdict on every acceptance criterion, then
-for none of them ruled `fail`, each one nudge then a bail; and where the
-project names no command that follows a build, that session makes the pushes,
-and one that left any repo the slice touched behind its origin is nudged,
-capped, then bails).
-Phases appended by Acceptance re-enter the loop
-through a generation bar: the first generation appends only work the plan owes
-and no phase delivered, the second blocking work only, a third pending
-generation bails to the operator.
-
-The driver's part in the slice's close-out report (<slice>/close-out.json,
-the store, and the close-out.md and close-out-record.md rendered from it —
-${CLAUDE_PLUGIN_ROOT}/docs/close-out.md): create it if the plan loop did
-not, name it and close_out.py (the only way to write to it) in every
-dispatch, enter refuted findings and the findings a slice review leaves
-unresolved through that tool, a red the full test run noted and a rollout that
-failed, dispatch the wrap-up, hold the push on what the report owes before it, render it after the
-wrap-up, before the doc phase, at every bail
-and at completion, stamp the run header at completion, and commit the store
-before every dispatch that finds it changed, so a role's commit of it holds
-only its own entries. A render or a write the tool refuses is logged, never
-a stop.
-
-The plan doc is writable by every agent in the loop — deliberately. The
-driver's job is keeping the shared doc parseable: a parse error, a vanished
-phase, or a missing/unknown Target is nudged back to the session that
-produced it ("fix the plan doc"), never treated as fatal while a session can
-fix it. Bails are errors (exit 3) and operator questions (exit 4) only.
-
-Every spawned agent must end by writing the verdict JSON file named in its
-dispatch prompt and leave the worktree committed; a session that misses
-either gets one resume-nudge, after which a missing verdict counts as
-`blocked` and an uncommitted tree bails. A session the account's
-session-limit window killed is not an agent outcome at all: the driver waits
-out the stated reset and redispatches the same round.
-
-Execution state lives in <slice>/state.json (written atomically; the driver
-is its only writer): known phase ids, per-phase rounds, the bail-out and
-appended-phase records, the slice review's record, per-session transcript
-paths. Session outputs land in <slice>/phases/P<id>/ (gate logs, verdicts)
-and the slice review's in <slice>/review/; executor inputs come from
-plan.md, never from copies. A phase whose Target is a repo kc
-marks `shared` — the specs repo, which holds that whole record, is one —
-works in a linked worktree of its own under the scratch root, and the shared
-checkout never leaves its base (`_ensure_worktree`, `_merge_shared`).
+This file is the command, with its dry run, and the class it starts, `RunLoop`,
+which is made of the classes it inherits. Each of those stands in a module of
+its own, `run_<subject>.py`, whose docstring says what is in it: run_course.py
+has the steps in their order. No module imports this one (loop_errors.py says
+why).
 
 All driver and session output goes to <slice>/log.txt (tail -f to watch);
 stdout carries the log-file line plus one terse timestamped line per major
@@ -108,77 +20,38 @@ transition (each job start, each phase merged, the close-out summary) so a
 watching caller can follow progress cheaply; -v/--verbose echoes the full
 log there too.
 
-`run --detach` takes the driver out of the launching shell — double fork,
-new session — because a caller's background task is killed at its own cap
-and a slice outlives it. The parent returns once the driver holds run.lock
-and is past its refusals (a refusal comes back as the parent's own exit 2,
-with the message), printing the driver's pid and the `wait` command that
-follows it — a fresh run's launcher first sending Pilot the seeded list with
-every step pending (`publish_pending_first`), a resume's the list as it stood
-before the driver went on (`publish_as_it_stood`); from then on
-the driver's stdout is gone and its stderr goes to log.txt. Its exit code
-goes to disk instead: every run that got that far records `exit: {code,
-ts}` in state.json as its last write, and a --resume clears it — so a run
-with no `exit` and no live driver was killed from outside. `wait` blocks
-while the driver runs (liveness is the run.lock flock, or, on this host, the
-pid state.json's `driver` records) for at most
---for seconds and prints a signal — running, ended with its exit, or gone —
-and meanwhile publishes the steps the driver keeps in state.json's
-`progress` — the fixes pass's, the close-out continuation's list — to Pilot
-(pilot_progress.py), which the driver never calls itself: each with its
-kind, the sessions of the rounds that did its work from each round's start,
-a done one's whole duration — a usage halt's sleep and the time the run
-stood stopped left out — and a code round's mark once its own gate runs
-pass the repo's `[progress] gate_mark_minutes`; `stop`
-SIGINTs the driver — its KeyboardInterrupt path, the same as Ctrl-C on an
-attached run. run.lock's note names the driver's KubeCoder environment, host
-and pid, with a heartbeat rewritten every minute while it holds the lock;
-state.json's `driver` records the same, and `status` prints it beside the
-lock's liveness — a pod's `ps` cannot see a driver in another environment.
-A lock a checkout, stash or pull put back under a live driver is a file that
-driver does not hold, so `run`, `--resume` and `fixes` also refuse while the
-driver state.json records still runs on this host (`recorded_driver_live`),
-and the driver has git ignore every slice's run.lock (`ignore_run_lock`).
+`run --detach` takes the driver out of the launching shell. The parent returns
+once the driver holds run.lock and is past its refusals (a refusal comes back
+as the parent's own exit 2, with the message), printing the driver's pid and
+the `wait` command that follows it; from then on the driver's stdout is gone
+and its stderr goes to log.txt. `wait` blocks while the driver runs, for at
+most --for seconds, and prints a signal — running, ended with its exit, or
+gone; `stop` SIGINTs the driver, the same as Ctrl-C on an attached run;
+`status` prints the state, the driver and whether it runs. detached_run.py has
+all three.
 
-The driver pushes the spec repo after each commit of its own there and after
-each session it dispatched returns, where `push.enabled` is on and the launch
-carries `--spec-push` (the brief's grant, this launch's alone); a push it
-could not make, or was not permitted to, is state.json's `spec_unpushed`
-until one lands, and `status` prints it.
+`--spec-push` is the brief's grant, for this launch alone, to push the spec
+repo (run_spec_push.py); `--ask-push` holds back a push that deploys until the
+operator agrees to it (push_ask.py).
 
-`fixes` is the run's continuation's: once the close-out is
-answered and the continuation has marked the rulings that are a `fix now`
-(`close_out.py fix-now`), one more `dev:wrap-up` session makes them on
-branches of its own (`phase/<NNN>-fixes`), the driver delivers them as it
-delivers a slice (fixes_delivery.py: the gate, the project's checks, the push,
-the build and the rollout), and records each — `rule` with the commit as the
-upstream holds it, or a card request where it did not go out — and it lands a
-left-out wrap-up's branches where its event was ruled so. First it clones
-again a scratch clone that the run's end removed, and each repo it works in is
-set up on what is checked out there before its session or its gate works in it.
-It takes run.lock and records its exit as `run` does,
-so `wait`, `status` and `stop` work on it; its record is state.json's
-`fixes`. It exits 0 whatever became of the fixes, 130 interrupted, 7 halted,
+`fixes` is the run's continuation's: once the close-out is answered and the
+continuation has marked the rulings that are a `fix now` (`close_out.py
+fix-now`), it makes, delivers and records them (run_fixes.py). It takes
+run.lock and records its exit as `run` does, so `wait`, `status` and `stop`
+work on it. It exits 0 whatever became of the fixes, 130 interrupted, 7 halted,
 2 or 3 refused at the start, and 3 or 4 where it stopped, bailout.json the
-reason: a repo it cannot set up (`fixes_setup`, nothing carded, every `fix
-now` mark left on), an error of its delivery, or a question of its delivery's.
-The same command takes it up again, `--go-on` or `--leave-out` carrying the
-operator's answer where it is one of those two.
+reason. The same command takes it up again, `--go-on` or `--leave-out` carrying
+the operator's answer where it is one of those two.
 
-The close-out's continuation is a work item of its own, and its steps are the
-close-out's alone, never the run's (D2): `close-out`, which the continuation's
-session publishes itself (`progress --close-out start`, which lists it and
-starts it, then `done`; `pending` and `active` each still take one of the
-two moves `start` makes), and `fixes` where a fixes pass runs, which its
-launcher lists pending and its `wait` carries on; the close-out's clock
-stands paused while `fixes` runs.
-They are state.json's `close_out_progress` (CLOSE_OUT_STEPS), beside the
-run's `progress`, which stays the run's record as the run left it.
+`progress` is the continuation's too: it publishes the close-out's own step to
+Pilot, beside the one of a fixes pass (step_lists.py).
 
 Usage:
     run_loop.py run <slice-dir> [--resume] [--detach] [--step ID] [--spec-push]
-                    [--verbose] [--dry-run]
+                    [--ask-push [REPO ...] | --no-ask-push] [--verbose]
+                    [--dry-run]
     run_loop.py fixes <slice-dir> [--detach] [--spec-push] [--verbose]
+                      [--ask-push [REPO ...] | --no-ask-push]
                       [--go-on WORDS | --leave-out WORDS]
     run_loop.py progress <slice-dir> --close-out start|done|pending|active
     run_loop.py wait <slice-dir> [--for SECONDS]
@@ -205,10 +78,8 @@ answered · 2 no slice dir or state.json, or a driver holding run.lock.
 
 import argparse
 import contextlib
-import json
 import os
 import sys
-from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -218,38 +89,17 @@ import delivery  # noqa: E402
 import fixes_delivery  # noqa: E402
 import held_elsewhere  # noqa: E402
 import kc_environment  # noqa: E402
-import kc_session  # noqa: E402
-import loop_basics  # noqa: E402
 import loop_git  # noqa: E402
-import loop_halts  # noqa: E402
-import over_a_stop  # noqa: E402
-import owed  # noqa: E402
 import pilot_steps  # noqa: E402
 import project_config  # noqa: E402
-import push_ask  # noqa: E402
-import put_aside  # noqa: E402
 import refactor_check  # noqa: E402
-import run_questions  # noqa: E402
 import run_tail  # noqa: E402
-import spec_repo_push  # noqa: E402
 import step_lists  # noqa: E402
-from close_out_document import render_report, stamp_header  # noqa: E402
-from close_out_store import (  # noqa: E402
-    ReportError,
-    init_report,
-    prerun_actions,
-    report_path,
-    store_path,
-)
+from close_out_store import prerun_actions, report_path  # noqa: E402
 from close_out_text import _join  # noqa: E402
-from close_out_worklist import (  # noqa: E402
-    counts_line,
-    entry_counts,
-)
 from detached_run import (  # noqa: E402
     WAIT_FOR_HELP,
     _ended_lines,
-    _exit_status,
     _wait_relaunch,
     cmd_status,
     cmd_stop,
@@ -257,41 +107,12 @@ from detached_run import (  # noqa: E402
     run_detached,
     wait_on_driver,
 )
-from driver_config import (  # noqa: E402
-    BAIL_DETAILS_CAP,
-    BAIL_STAGES,
-    PAST_REVIEW,
-    REQUIRED_AGENTS,
-)
-from gate_commands import (  # noqa: E402
-    REPO_GATE_ARGV,
-    ResolvedTarget,
-)
-from kc_session import (  # noqa: E402
-    _orchestrator_record,
-)
-from loop_basics import (  # noqa: E402
-    _clip,
-    _read_json,
-)
-from loop_errors import Bailout, Halted  # noqa: E402
-from loop_git import (  # noqa: E402
-    spec_root_for,
-)
-from loop_halts import (  # noqa: E402
-    EXIT_HALTED,
-    halt_cause,
-    halt_facts,
-    halt_requested,
-    halted_said,
-)
-from loop_locks import (  # noqa: E402
-    DevLock,
-    SliceLock,
-    ignore_run_lock,
-    note_fields,
-    recorded_driver_live,
-)
+from gate_commands import REPO_GATE_ARGV, ResolvedTarget  # noqa: E402
+from loop_basics import _read_json  # noqa: E402
+from loop_errors import Bailout  # noqa: E402
+from loop_git import spec_root_for  # noqa: E402
+from loop_halts import EXIT_HALTED, halted_said  # noqa: E402
+from loop_locks import DevLock, SliceLock  # noqa: E402
 from plan_phases import (  # noqa: E402
     Phase,
     creation_claim,
@@ -302,13 +123,11 @@ from plan_phases import (  # noqa: E402
     slice_tree_problem,
 )
 from plan_rulings import parse_push_holds, parse_rulings  # noqa: E402
-from plugin_install import (  # noqa: E402
-    TOOLS_DIR,
-    plugin_version,
-)
+from plugin_install import TOOLS_DIR, plugin_version  # noqa: E402
 from run_acceptance import RunAcceptance  # noqa: E402
 from run_appended_phases import RunAppendedPhases  # noqa: E402
 from run_branch import RunBranch  # noqa: E402
+from run_course import RunCourse  # noqa: E402
 from run_criteria import RunCriteria  # noqa: E402
 from run_delivery import RunDelivery  # noqa: E402
 from run_delivery_measurement import RunDeliveryMeasurement  # noqa: E402
@@ -341,12 +160,11 @@ from run_origin import RunOrigin  # noqa: E402
 from run_phase import RunPhase  # noqa: E402
 from run_plan import RunPlan  # noqa: E402
 from run_progress import RunProgress  # noqa: E402
+from run_project import RunProject  # noqa: E402
 from run_push_check import RunPushCheck  # noqa: E402
 from run_push_origin import RunPushOrigin  # noqa: E402
 from run_reattach import RunReattach  # noqa: E402
-from run_records import (  # noqa: E402
-    RunRecords,
-)
+from run_records import RunRecords  # noqa: E402
 from run_red_gate import RunRedGate  # noqa: E402
 from run_refactoring import RunRefactoring  # noqa: E402
 from run_report import RunReport  # noqa: E402
@@ -356,7 +174,10 @@ from run_review_question import RunReviewQuestion  # noqa: E402
 from run_rulings import RunRulings  # noqa: E402
 from run_sessions import RunSessions  # noqa: E402
 from run_slice_review import RunSliceReview  # noqa: E402
+from run_spec_push import RunSpecPush  # noqa: E402
+from run_start import RunStart  # noqa: E402
 from run_state import RunState  # noqa: E402
+from run_stops import RunStops  # noqa: E402
 from run_sweep import RunSweep  # noqa: E402
 from run_sweep_command import RunSweepCommand  # noqa: E402
 from run_sweep_fixer import RunSweepFixer  # noqa: E402
@@ -371,18 +192,12 @@ from run_wrap_up_gate import RunWrapUpGate  # noqa: E402
 from run_wrap_up_left_out import RunWrapUpLeftOut  # noqa: E402
 from run_wrap_up_red import RunWrapUpRed  # noqa: E402
 from run_wrap_up_session import RunWrapUpSession  # noqa: E402
-from spec_repo_push import (  # noqa: E402
-    SPEC_PUSH_HELP,
-    settle_spec_push,
-    spec_push_refusal,
-)
+from spec_repo_push import SPEC_PUSH_HELP  # noqa: E402
 from step_lists import (  # noqa: E402
-    BAIL_TRACKS,
     PROGRESS_START,
     fixes_launch_steps,
     publish_as_it_stood,
     publish_pending_first,
-    resume_why,
 )
 
 # ---------------------------------------------------------------------------
@@ -399,7 +214,7 @@ class RunLoop(RunState, RunRepos, RunOrigin, RunRulings, RunPlan, RunTargets, Ru
               RunCriteria, RunPushCheck, RunGithub, RunDocs, RunDocsLanding, RunDocDiffs,
               RunDiffSections, RunDocGate, RunWrapUp, RunWrapUpSession, RunWrapUpGate, RunWrapUpRed,
               RunWrapUpLeftOut, RunTakeBack, RunFixes, RunFixesRepos, RunFixesSession,
-              RunFixesRecord):
+              RunFixesRecord, RunProject, RunSpecPush, RunStart, RunCourse, RunStops):
     def __init__(self, slice_dir: Path, resume: bool, verbose: bool = False,
                  step: str | None = None, spec_push: bool = False,
                  ask_push: list[str] | bool | None = None):
@@ -504,745 +319,6 @@ class RunLoop(RunState, RunRepos, RunOrigin, RunRulings, RunPlan, RunTargets, Ru
         self._gate_named: dict[str, set[str]] = {}
         self._gate_kept: dict[str, list[str]] = {}
         self._gate_dirs: dict[str, Path] | None = None
-
-    def reroot(self, root: Path) -> None:
-        """Point the loop at another code repo — the dry run's, started from
-        a repo that is not the one the slice's Targets live in. What was
-        derived from the old root goes with it and is re-derived on use."""
-        self.repo_root = root
-        self._cfg = None
-        self._devlock = None
-        self.project_dirs = {}
-        self._sibling_owners = None
-
-    @property
-    def cfg(self) -> project_config.ProjectConfig:
-        """The project's own contract — which phases it runs, which procedure
-        docs they execute, whether it has a dev instance to lease. Read from
-        the repo rather than __init__'s argument list, so it resolves against
-        whatever `repo_root` ends up being; `run()` forces it before any work.
-        Preflight has already validated it for a run, so a config broken
-        between then and now is an environment fault (exit 2), not a bail the
-        loop could resume from."""
-        if self._cfg is None:
-            try:
-                self._cfg = project_config.load(self.repo_root)
-            except project_config.ConfigError as e:
-                print(f"Error: {e}", file=sys.stderr)
-                sys.exit(2)
-        return self._cfg
-
-    def _push_on(self) -> bool:
-        """`push.enabled`, read from the repo's `.aiworkflowrc` again at every
-        push point — a round of Delivery, and the push check behind an
-        acceptance session that pushes — rather than
-        taken from the cached `cfg`, as the plan's push holds and driver
-        rulings are re-read at their points of use. A phase that switches
-        push on (a project's first deploy slice does) takes effect in the
-        same run; every other setting stays as `cfg` read it at the start.
-        A config that no longer loads here is a resumable bail, not the
-        exit 2 `cfg` gives at the run's start: the slice's own phase may be
-        what broke it, and fixing the file and resuming is the way out."""
-        try:
-            return project_config.load(self.repo_root).push
-        except project_config.ConfigError as e:
-            raise Bailout(
-                "protocol_failure",
-                details=f"{e} — read again for `push.enabled` at the push "
-                        "check or the driver's own push; "
-                        "fix it, then resume",
-            ) from None
-
-    def _push_spec(self) -> None:
-        """Push the spec repo (`push_spec`) — after each commit of the
-        driver's there and after each session it dispatched returns — and
-        keep state.json's `spec_unpushed` as the answer leaves it, logged
-        when its story changes. Permitted only where `push.enabled`, read
-        afresh as `_push_on` reads it but never a bail, is on and the
-        launch carries `--spec-push`; refused, nothing is pushed and the
-        refusal is the record's error. What is pushed is the spec repo's
-        base as the run recorded it, never the branch the tree stands on (a
-        hand checkout's, where a dispatch bailed on it). Never raises, and a
-        dry run pushes nothing."""
-        if self.dry_run:
-            return
-        try:
-            refused = spec_push_refusal(self.repo_root, self.spec_push)
-            root = self.spec_root
-            bases = self.state.get("bases")
-            base = (bases.get(str(root)) if isinstance(bases, dict)
-                    else None) or None
-            previous = self.state.get("spec_unpushed")
-            record = spec_repo_push.push_spec(root, refused=refused,
-                                              previous=previous if isinstance(previous, dict)
-                                              else None, branch=base)
-            changed, line = settle_spec_push(self.state, record, root, base)
-            if changed:
-                self._save_state()
-            if line:
-                self.log(line)
-        except Exception as e:
-            why = (e.details if isinstance(e, Bailout)
-                   else f"{type(e).__name__}: {e}")
-            self.log(f"[spec-push] not attempted: {why}")
-
-    @property
-    def devlock(self) -> DevLock:
-        if self._devlock is None:
-            self._devlock = DevLock(self.cfg.devlock_lease)
-        return self._devlock
-
-    # -- top level -----------------------------------------------------------
-
-    def _assert_agents(self) -> None:
-        """`kc session create-headless --agent` does not validate names — a
-        typo'd role spawns a plain SDK session that answers anyway. Assert
-        every required definition resolves before dispatching anything."""
-        missing = [role for role in REQUIRED_AGENTS
-                   if not (kc_session.AGENTS_DIR / f"{role}.md").is_file()]
-        if missing:
-            print("Error: agent definition(s) not found: "
-                  + ", ".join(missing)
-                  + f" (searched {kc_session.AGENTS_DIR}) — reinstall the dev plugin",
-                  file=sys.stderr)
-            sys.exit(2)
-
-    def preflight(self) -> None:
-        if not self.plan_path.is_file():
-            print(f"Error: {self.plan_path} does not exist — run /dev:plan-slice "
-                  "first.", file=sys.stderr)
-            sys.exit(2)
-        if not self.verification_path.is_file():
-            print(f"Error: {self.verification_path} does not exist — the "
-                  "plan loop seeds it at GO.", file=sys.stderr)
-            sys.exit(2)
-        phases, errors = parse_plan(self.plan_path.read_text())
-        if errors:
-            print("Error: the plan doc does not parse:\n"
-                  + "\n".join(f"  - {e}" for e in errors), file=sys.stderr)
-            sys.exit(2)
-        if not phases:
-            # A plan with no phases is Refactoring's to plan (the
-            # /dev:refactor stage's): the run goes on where the check finds
-            # something, and the step plans it from its own count.
-            findings, failed = self._start_count()
-            none = (f"Error: {self.plan_path} has no `### P<id> — <title>` "
-                    "phases, and the refactor check")
-            if failed is not None:
-                print(f"{none}, whose findings the run's refactoring would "
-                      "plan, could not count: "
-                      + failed.replace("\n", "\n  "), file=sys.stderr)
-                sys.exit(2)
-            if not findings:
-                print(f"{none} finds nothing for the run's refactoring to "
-                      "plan.", file=sys.stderr)
-                sys.exit(2)
-            self.log(f"[refactor] the plan has no phases: the refactor check "
-                     f"finds {len(findings)} finding(s), which the refactoring "
-                     "plans")
-        if self._worktree_dirty(self.repo_root):
-            print("Error: the working tree has uncommitted changes; commit "
-                  "or stash before running a slice.", file=sys.stderr)
-            sys.exit(2)
-
-    def _live_driver_refusal(self, before: str) -> str | None:
-        """The refusal to start beside the driver state.json records, where
-        that driver still runs though this one took the lock
-        (`recorded_driver_live`); None where it does not. Read before
-        anything of the run is read in or written. `before` ends the last
-        sentence."""
-        state = _read_json(self.state_path)
-        driver = state.get("driver") if isinstance(state, dict) else None
-        found = recorded_driver_live(driver)
-        if found is None:
-            return None
-        lock = self._slice_lock.lock_path
-        return (f"Error: state.json records a driver that is still running "
-                f"this slice, though {lock} is free:\n"
-                f"  env {driver.get('environment') or '(unset)'}  "
-                f"host {driver.get('host')}  pid {driver.get('pid')}  "
-                f"started {driver.get('started') or '?'}\n"
-                f"  {found}\n"
-                f"A {lock.name} that a git checkout, stash or pull put back "
-                "under a live driver is a new file that driver does not hold, "
-                f"so it reads free. Wait for it (`run_loop.py wait "
-                f"{self.slice_dir}`), or stop it with `kill -INT "
-                f"{driver.get('pid')}`, {before}")
-
-    def _ignore_run_lock(self) -> None:
-        """`ignore_run_lock` on the slice's repo; what stops it is a warning
-        line, and the run goes on."""
-        reason = ignore_run_lock(self.slice_dir)
-        if reason is not None:
-            print(f"warning: git is not set to ignore "
-                  f"{self._slice_lock.lock_path.name}: {reason}",
-                  file=sys.stderr)
-
-    def run(self) -> None:
-        """The slice's run record takes one driver at a time; everything the
-        run does happens inside that hold."""
-        holder = self._slice_lock.acquire()
-        if holder is not None:
-            print(f"Error: {self._slice_lock.lock_path} is held — another "
-                  "driver is running this slice:\n"
-                  + "\n".join(f"  {line}" for line in holder.splitlines())
-                  + "\nThe run record is shared and the code repo is not, so "
-                    "a second driver rebuilds phase branches the first one is "
-                    "still working on. Stop that run, or wait for it.",
-                  file=sys.stderr)
-            sys.exit(2)
-        refusal = self._live_driver_refusal("before starting another.")
-        if refusal is not None:
-            self._slice_lock.release()
-            print(refusal, file=sys.stderr)
-            sys.exit(2)
-        self._ignore_run_lock()
-        try:
-            self._run()
-        except BaseException as e:
-            self._record_exit(_exit_status(e))
-            raise
-        finally:
-            self._slice_lock.release()
-
-    def _end_left_halted(self) -> None:
-        """What a driver killed alone left running, ended by a start that
-        Pilot's halt refuses: a wrapper pushes under the halt too, and nobody
-        starts again before it is lifted. Said on stderr, since such a start
-        writes nothing, its log line included: the next one counts the killed
-        driver's last step up to the log's last write."""
-        delivery.end_left(self, lambda line: print(line, file=sys.stderr))
-
-    def _run(self) -> None:
-        unasked = False
-        # Before anything is read or written: a halt at the start is not a
-        # run, so nothing records it, and the start after it is the same
-        # command again.
-        if halt_requested():
-            self._end_left_halted()
-            print(f"Halted: {loop_halts.HALT_FILE} is present — Pilot's halt holds, and "
-                  "the run does not start. Run the same command again once "
-                  "the file is gone.", file=sys.stderr)
-            sys.exit(EXIT_HALTED)
-        if self.state_path.exists():
-            if not self.resume:
-                print(f"Error: {self.state_path} exists. Pass --resume to "
-                      "continue, or delete state.json to restart.",
-                      file=sys.stderr)
-                sys.exit(2)
-            why = fixes_delivery.stands_open(_read_json(self.state_path))
-            if why is not None:
-                # before anything is written: the pass's stop stays on record
-                print(f"Error: {why}", file=sys.stderr)
-                sys.exit(2)
-            self._owns_state = True
-            # The old driver's last sign of life, before this one writes a
-            # line: what a killed driver's step ran is counted up to it.
-            last_seen = self._log_last_written()
-            self.state = _read_json(self.state_path) or {}
-            previous = note_fields(self._slice_lock.previous_note)
-            if self.state.get("exit") is None and previous:
-                self.log(f"the previous driver (pid {previous.get('pid', '?')}"
-                         f", started {previous.get('started', '?')}) left no "
-                         "exit record: killed from outside")
-            # Cleared on disk before anything else: a stale exit under a live
-            # run would read as the run's end. The same write
-            # puts this driver's record over the previous one's — the run is
-            # wherever this driver runs now. The step the run stopped in is
-            # timed from here on, the time it ran before kept: banked at the
-            # exit on record, or, for a driver killed with none, up to its
-            # last sign of life. The time it stood stopped is not its own.
-            killed = self.state.get("exit") is None
-            unasked = self._unasked()
-            self.state.pop("exit", None)
-            self.state["driver"] = dict(self._slice_lock.driver)
-            if isinstance(self.state.get("progress"), list):
-                self.state["progress"] = self._restart_clock(
-                    self.state["progress"], last_seen if killed else None)
-            self._save_state()
-            # It stays on disk until its round is taken up again or dropped
-            # on purpose, over any number of stops.
-            self._reattach = self.state.get("in_flight") or None
-            # A wrapper that outlived a driver killed alone pushes on its own,
-            # with nobody holding the lease, for as long as the checks and the
-            # installs below take.
-            delivery.end_left(self)
-            self._end_take()
-            self._read_test_rounds()
-        self._owns_state = True
-        if not self.state:
-            self.state = {
-                "slice": self.slice_name,
-                "created_at": loop_basics._now_iso(),
-                "plugin_version": plugin_version(),
-                "orchestrator": _orchestrator_record(),
-                # The driver as run.lock's note names it, on disk with the
-                # state's first save — before the start is reported.
-                "driver": dict(self._slice_lock.driver),
-                "run_phase": "phases",
-                "bases": {},
-                "known_phases": [],
-                "phases": {},
-                "generation": 0,
-                "test_rounds": 0,
-                "sweep_runs": 0,
-                "gate_sweep": None,
-                "rulings_reported": [],
-                "in_flight": None,
-                "bailouts": [],
-                "appended_phases": [],
-                "history": [],
-            }
-        if self.step:
-            self.state["step"] = self.step
-        push_ask.launched(self)
-        if not unasked:
-            (self.slice_dir / "bailout.json").unlink(missing_ok=True)
-
-        # A resume re-enters the stage the bail left off in rather than
-        # replaying the ladder after the phases from the top.
-        resume_at = self.state.get("run_phase") if self.resume else None
-
-        try:
-            began = run_tail.begun_before(self.state)
-            if began:
-                # Reported as started first, so that a `wait` tells the
-                # session of the stop as of any other.
-                if self.on_start is not None:
-                    self.on_start()
-                run_tail.refuse(self, began)
-            # Forced here, inside the try: everything downstream reads it, and
-            # a bail handler must never be the first thing to touch it.
-            self.log(f"project config: {self.cfg.path}")
-            self.project_dirs = kc_environment.load_project_dirs(self.repo_root)
-            self._assert_agents()
-            # Which repos are shared is asked here, before anything else
-            # needs it, and recorded with the state. The primary repo may
-            # not be one: its tree is where the gate, the dev services and
-            # the doc phase's branch live, and those are this environment's.
-            if self._is_shared(self.repo_root):
-                raise Bailout(
-                    "protocol_failure",
-                    details=f"{self.repo_root} is a shared repo (`kc env "
-                            "describe`), and a shared primary repo is not "
-                            "supported: the gate, the dev services and the "
-                            "doc phase's branch work in the primary's own "
-                            "tree, which must be this environment's checkout "
-                            "— run the slice from an unshared code repo")
-            if not self.resume:
-                self.preflight()
-            # On disk before the start is reported: the `wait` that follows
-            # a detached start at once must find the run, and the steps it
-            # publishes.
-            self._seed_progress_from_plan()
-            if not self.state_path.exists():
-                self._save_state()
-            self._keep_start_facts()
-            # The start point: every refusal is behind it. A detached driver
-            # reports here, and its parent hands the caller back the run.
-            if self.on_start is not None:
-                self.on_start()
-            if unasked:
-                row = self._last_question(self.state)
-                self.log(f"a question ({row['reason']}) is on record that nobody "
-                         "was asked, since its driver was cut short — "
-                         "bailout.json puts it now")
-                self._put_again(row)
-                sys.exit(4)
-            if not self.resume:
-                self._base_branch(self.repo_root)
-            # After preflight and the base, so the relaunch this bail asks
-            # for is an ordinary --resume.
-            self._assert_current()
-            self._ensure_report()
-            # The report exists from here, and nothing is dispatched yet —
-            # on a fresh run and on every resume alike. A resume enters the
-            # earlier stops at its first dispatch, not here, while the spec
-            # tree still stands on its base (`_report_bailouts`).
-            self._assert_prerun()
-            self._assert_own_checkouts()
-            if self.resume:
-                over_a_stop.look(self)
-            self._looked = True
-            self._stand()
-            # Before the first dispatch, fresh and resumed alike: a repo
-            # whose manifest calls a tool container this pod lacks, or a host
-            # whose environment config declares a service it does not run, is
-            # a restart only the operator can make.
-            self._assert_tools()
-            self._assert_services()
-            # Then those repos' installs, so a gate fails on the change, not
-            # on install state.
-            self._setup_targets()
-
-            self._review_state()
-            self._finish_sweep_fixer()
-            self._resume_wrap_up()
-            if self.resume:
-                # a wrap-up that landed as the run died cleared what it did on
-                # the code as it stands here, before a phase added since runs
-                owed.stamp(self)
-            over = self._finish_interrupted()
-            while not over:
-                self._assert_own_checkouts()
-                self._run_phases()
-                run_tail.mark(self)
-                # What the run grew is split before the full test run reads it,
-                # once: its split phases loop like any phase.
-                if self._split_step():
-                    resume_at = None
-                    continue
-                # The review starts on a full test run that holds no red. A
-                # resume past the review has had both, but for a phase that
-                # stop added.
-                if (resume_at not in PAST_REVIEW or self._unreviewed()) \
-                        and self._full_test_run():
-                    resume_at = None
-                    continue
-                resume_at = None
-                if self._slice_review():
-                    continue
-                # The plan is the queue: a phase added to it since the last
-                # one ran, by the operator as by an agent, runs now, and again
-                # after each step below that a session or a stop can add one
-                # in.
-                if self._has_unfinished_phase():
-                    continue
-                # They are behind the run: a seeded sweep or review it never
-                # took is done unrun (AIWF-199).
-                self._finish_unrun("sweep", "review")
-                # Everything that writes is over before anything goes out.
-                self._wrap_up()
-                delivery.note(self)
-                # `red_since`: its gate met a red no full test run has seen
-                if (self.state.get("gate_sweep") or {}).get("red_since") \
-                        or self._has_unfinished_phase():
-                    continue
-                self._doc_phase()
-                delivery.note(self)
-                if self._has_unfinished_phase():
-                    continue
-                if self._deliver() or self._acceptance():
-                    continue
-                over = self._all_out()
-            # Test-complete: the verification is over and so is the hold.
-            self.devlock.release(self.log)
-            owed.strike_met(self)
-            self._log_unread_commits()
-        except Bailout as bail:
-            self.devlock.release(self.log)
-            self._restore_bases()
-            self._bail(bail)
-        except KeyboardInterrupt:
-            # No branch restoring here: the in-flight session may be
-            # reattached on resume, and it needs the worktree it was left on.
-            self.devlock.release(self.log)
-            self.log("interrupted — state.json is current; resume with "
-                     "--resume")
-            print("Interrupted — resume with --resume (the in-flight session "
-                  "will be reattached).", file=sys.stderr)
-            sys.exit(130)
-        except Halted as halt:
-            # The interrupt's path, at a point where nothing is in flight or
-            # after a session a usage limit ended: no branch restored,
-            # `run_phase` left where the resume re-enters.
-            self.devlock.release(self.log)
-            self._halt(halt)
-
-        self.state["run_phase"] = "done"
-        self.state["in_flight"] = None      # one no round was left to take up
-        self._save_state()
-        self._stand_as_left()
-        self._progress_done()
-        # One the run had no use for, as the docs of a project that switched
-        # them off on the way.
-        self._finish_unrun(*run_tail.STEPS)
-        # A stop whose entry could not be written before is entered here, with
-        # the tree on its base and the run over, and so is what was put aside.
-        self._report_bailouts()
-        put_aside.report(self)
-        self._remove_scratch_clones()
-        self._stamp_report()
-        self._summary()
-        sys.exit(0)
-
-    def _ensure_report(self) -> None:
-        """The report exists from here on — its store, created and committed
-        by the driver when the plan loop left none (a slice planned before
-        the report existed). Idempotent, so a resume picks one up mid-run
-        rather than running without."""
-        # Asserted before the store is written, not before the commit: a
-        # report created onto the wrong branch and bailed on would be found
-        # by the resume and never committed at all.
-        self._assert_spec_on_base()
-        store = store_path(self.slice_dir)
-        try:
-            created = init_report(self.slice_dir)
-        except ReportError as e:
-            raise Bailout("protocol_failure", details=str(e)) from None
-        if created:
-            self.specs_git("add", str(store))
-            self.specs_git("commit", "-m",
-                           f"slice {self.slice_num}: close-out report")
-            self.log(f"created {store.name}")
-            self._push_spec()
-
-    def _report_bailouts(self) -> None:
-        """Every stop of this run becomes an event entry, written by the
-        resume that follows it, at its first dispatch (`_spawn`) — the
-        first moment the report exists and the stop is known to be over; it
-        is committed before that dispatch (`_commit_own_entries`). A resume
-        that dispatches nothing writes it at completion.
-
-        A stop the report did not carry left its Events saying the run
-        recorded no bail-out beneath a header counting one. Each `bailouts`
-        row is marked `reported` once its entry is in, so a stop is written
-        exactly once across any number of resumes and every later call
-        costs one list filter; a row whose entry could not be written is
-        tried again next time."""
-        rows = [row for row in self.state.get("bailouts") or []
-                if isinstance(row, dict) and not row.get("reported")]
-        for row in rows:
-            phase = row.get("phase")
-            where = (f"in P{phase}" if phase else
-                     BAIL_STAGES.get(row.get("run_phase"), "outside any phase"))
-            question = bool(row.get("question"))
-            # A run role's action (AIWF-266) is a question-class stop of its
-            # own words: the run paused on an act outside it.
-            action = question and row.get("reason") == "run_action"
-            headline = (f"Run paused for an action outside the run {where}"
-                        if action else
-                        f"Run paused for an operator question {where}"
-                        if question else
-                        f"Run stopped ({row.get('reason')}) {where}")
-            details = str(row.get("details") or "").strip()
-            if details:
-                quoted = "\n".join(f"> {line}" if line.strip() else ">"
-                                   for line in details.splitlines())
-                said = ("The action, as the driver recorded it:"
-                        if action else
-                        "The question, as the driver recorded it:"
-                        if question else
-                        f"The driver's bail (`{row.get('reason')}`), as it "
-                        "recorded it:") + "\n\n" + quoted
-            else:
-                said = ("The bail record predates the details it keeps now; "
-                        "the stop is in full in log.txt.")
-            stopped = str(row.get("ts") or "?")[:16].replace("T", " ")
-            resumed = loop_basics._now_iso()[:16].replace("T", " ")
-            eid = self._report(
-                "Notable events", headline,
-                f"{said}\n\nStopped {stopped}; resumed {resumed}.",
-                consequence=("none the loop acts on — the action was done "
-                             "and what was pasted back was in before the run "
-                             "resumed where it paused; recorded so the "
-                             "report accounts for every stop the run header "
-                             "counts." if action else
-                             "none the loop acts on — the answer was in "
-                             "before the run resumed where it paused; "
-                             "recorded so the report accounts for every stop "
-                             "the run header counts." if question else
-                             "none the loop acts on — what the stop needed "
-                             "was settled outside the run before it resumed "
-                             "where it stopped; recorded so the report "
-                             "accounts for every stop the run header "
-                             "counts."),
-                provenance="witnessed — the driver's bail record in "
-                           "state.json")
-            if eid is not None:
-                row["reported"] = True
-                self._save_state()
-
-    def _render_report(self) -> None:
-        """close-out.md and close-out-record.md rendered from the store —
-        before the doc phase, at every bail and at completion. Idempotent, and
-        never a failure: a report an agent broke is logged, the run goes on."""
-        try:
-            self.log("close-out rendered: " + render_report(
-                self.slice_dir, step=self.state.get("step")))
-        except ReportError as e:
-            self.log(f"close-out not rendered: {e}")
-
-    def _stamp_report(self) -> None:
-        """Render, then the run header from the completed state;
-        /dev:run-slice renders once more after it closes the slice. Never a
-        failure — the run is done whatever the report's state."""
-        self._render_report()
-        try:
-            self.log(stamp_header(self.slice_dir))
-        except ReportError as e:
-            self.log(f"close-out header not stamped: {e}")
-
-    def _all_out(self) -> bool:
-        """The last look before the run ends: the plan holds no phase to run,
-        one added in the push check's nudge included, and Delivery left
-        nothing to push."""
-        return not (self._has_unfinished_phase() or delivery.owes(self))
-
-    def _bail(self, bail: Bailout) -> None:
-        # `run_phase` is left at the stage the run stopped in — that is what
-        # `--resume` re-enters in `_run`, instead of replaying the ladder after
-        # the phases from the top. The stop itself is on record
-        # in `bailouts` and in bailout.json.
-        # bailout.json is unlinked on resume; the count lives here so the
-        # close-out header can say how often the run stopped, and the details
-        # with the stage so the resume can write the stop into the report
-        # (`_report_bailouts`).
-        # An operator question's document first, so that the records below
-        # name it: rendered into the slice's asks/ for the run-slice session
-        # to register. One that cannot be written is logged, and the stop
-        # stands without it — nothing here may mask the bail.
-        self._stand_as_left()
-        document = None
-        if bail.question:
-            try:
-                document = str(run_questions.render_question_document(
-                    self.slice_dir, bail, self.state.get("step")))
-                self.log(f"the question's document: {document}")
-            except Exception as e:
-                self.log(f"the question's document was not written: {e}")
-        payload = {
-            "reason": bail.reason,
-            "phase": bail.phase,
-            "details": bail.details,
-            "question": bail.question,
-            "document": document,
-            # slice-relative: the files the session attaches to the document
-            "attach": bail.attach,
-            "ts": loop_basics._now_iso(),
-        }
-        # Before the state's record: a resume that finds that, and no exit
-        # after it, puts the question from this file (`_unasked`).
-        with open(self.slice_dir / "bailout.json", "w") as f:
-            json.dump(payload, f, indent=2)
-            f.write("\n")
-        self.state.setdefault("bailouts", []).append(
-            {"reason": bail.reason, "phase": bail.phase,
-             "question": bail.question, "ts": payload["ts"],
-             "run_phase": self.state.get("run_phase"),
-             "details": _clip(bail.details, BAIL_DETAILS_CAP),
-             "document": document, "attach": bail.attach,
-             **({"about": bail.about} if bail.about else {})})
-        self._save_state()
-        # The round the resume starts follows this stop.
-        track = (f"P{bail.phase}" if bail.phase
-                 else BAIL_TRACKS.get(self.state.get("run_phase")))
-        if track is not None:
-            self._why_next(track, resume_why(bail))
-        # After bailout.json, so the header names the stage the run stopped
-        # in. The rendered files are left as they are — a bail commits
-        # nothing — and nothing here may mask the bail or change its code.
-        try:
-            self._render_report()
-        except Exception as e:
-            why = e.details if isinstance(e, Bailout) else str(e)
-            self.log(f"close-out not rendered: {why}")
-        kind = "OPERATOR QUESTION" if bail.question else "BAIL-OUT"
-        self.log(f"{kind} ({bail.reason}): {bail.details[:300]}")
-        self.log(f"wrote {self.slice_dir / 'bailout.json'}; "
-                 "resume with --resume after resolving")
-        print(f"{kind} ({bail.reason}) — see "
-              f"{self.slice_dir / 'bailout.json'}", file=sys.stderr)
-        sys.exit(4 if bail.question else 3)
-
-    def _stand(self, *args) -> None:
-        delivery.stand(self, *args)
-
-    def _stand_as_left(self) -> None:
-        """The run's rows beside its repos as it ends or stops
-        (`delivery.stand`): what a session committed behind the last step is in
-        them, and a run that is over leaves none but for what still waits. One
-        that ended before it had looked at its repos, as a refused one, leaves
-        what is there. Never a failure: it may not mask the end."""
-        try:
-            if self._looked:
-                self._stand()
-        except Exception as e:
-            self.log("what waits for a push was not noted beside the run's "
-                     f"repos ({getattr(e, 'details', None) or e})")
-
-    def _note_untold(self, stops: list[dict] | None) -> None:
-        """The last of `stops`, a question, marked `untold` where the driver
-        that put it was interrupted, or killed, before its exit said so: only an
-        exit 4 has the session register it. Read before the exit is cleared."""
-        last, started = (stops or [{}])[-1], (
-            self.state.get("driver") or {}).get("started")
-        if last.get("question") and started and (
-                self.state.get("exit") or {}).get("code") != 4 \
-                and datetime.fromisoformat(last["ts"]) \
-                >= datetime.fromisoformat(started):
-            last["untold"] = True
-
-    @staticmethod
-    def _last_question(state: dict) -> dict | None:
-        """The last question on record, whatever stops came behind it."""
-        return next((row for row in reversed(state.get("bailouts") or ())
-                     if row.get("question")), None)
-
-    def _unasked(self) -> bool:
-        """Whether a question is on record that nobody was asked: its driver was
-        killed, or interrupted, before an exit 4 put it, which alone has it
-        asked. A resume would take what it finds in the plan for the answer. It
-        is `untold` on record from here on, until an exit 4 puts it, over any
-        number of starts that end before they do."""
-        row = self._last_question(self.state)
-        if row is None:
-            return False
-        if row is self.state["bailouts"][-1]:
-            self._note_untold(self.state["bailouts"])
-        return bool(row.get("untold"))
-
-    def _put_again(self, row: dict) -> None:
-        """bailout.json with the question `row` as it was put, where a later
-        stop's is there by now."""
-        path = self.slice_dir / "bailout.json"
-        if (_read_json(path) or {}).get("ts") == row["ts"]:
-            return
-        path.write_text(json.dumps({
-            key: row.get(key) for key in ("reason", "phase", "details",
-                                          "question", "document", "attach",
-                                          "ts")}, indent=2) + "\n")
-
-    def _halt(self, halt: Halted) -> None:
-        """Pilot's halt, met at a safe point, or the account's usage limit,
-        met by a session (`UsageLimitHalt`): the stop on record in `halts`
-        — where, the limit where it was one, the stage, when — and exit
-        EXIT_HALTED. Not a bail: no bailout.json, no close-out render, nothing
-        for the report; the run is not over, and `--resume` carries on from
-        the stage it stopped in once the file is gone or the limit has
-        reset."""
-        self._stand_as_left()
-        self.state.setdefault("halts", []).append(
-            {**halt_facts(halt), "run_phase": self.state.get("run_phase"),
-             "ts": loop_basics._now_iso()})
-        self._save_state()
-        cause, lifts = halt_cause(halt)
-        self.log(f"HALTED {halt.where}: {cause} — state.json is current; "
-                 f"resume with --resume {lifts}")
-        print(f"Halted {halt.where}: {cause} — resume with --resume {lifts}.",
-              file=sys.stderr)
-        sys.exit(EXIT_HALTED)
-
-    def _summary(self) -> None:
-        phases = self.state["phases"]
-        try:
-            report = "close-out report: " + counts_line(
-                entry_counts(self.slice_dir))
-        except ReportError:
-            report = "close-out report missing"
-        lines = [f"slice {self.slice_name} complete: "
-                 f"{len(phases)} phase(s) merged, "
-                 f"{self.state.get('test_rounds', 0)} acceptance round(s), "
-                 + report]
-        for pid, ps in phases.items():
-            lines.append(
-                f"  P{pid}: executor×{ps['executor_rounds']} "
-                f"gate×{ps.get('gate_runs', 0)}")
-        reviews = (self.state.get("review") or {}).get("runs") or 0
-        lines.append(f"  slice review×{reviews}")
-        for line in lines:
-            self.log(line)
-        self.announce(lines[0])
 
 
 # ---------------------------------------------------------------------------

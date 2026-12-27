@@ -16,6 +16,9 @@ import driver_config
 import kc_session
 import loop_git
 import loop_halts
+import over_a_stop
+import project_config
+from loop_errors import Bailout
 from testkit_driver import REAL_KC_SESSION, RunLoop, patched, run_loop
 from testkit_git import FakeGit, sh
 from testkit_slice import reported
@@ -73,8 +76,8 @@ class ScriptedLoop(RunLoop):
         self.fake_git = FakeGit(
             spec_root=str(loop_git.spec_root_for(self.slice_dir) or ""))
         # With `test_phase` off nobody but the driver pushes.
-        with contextlib.suppress(run_loop.project_config.ConfigError):
-            self.fake_git.counts_landings = not run_loop.project_config.load(
+        with contextlib.suppress(project_config.ConfigError):
+            self.fake_git.counts_landings = not project_config.load(
                 self.repo_root).test_phase
         self.git = self.fake_git
         self.git_ok = self.fake_git.ok
@@ -266,9 +269,9 @@ class ScriptedLoop(RunLoop):
         log_path.write_text("doc gate output\n")
         if green == "timeout":
             # as the real `_doc_gate_cmd` stops on a command past the cap
-            raise run_loop.Bailout(
+            raise Bailout(
                 "timeout", details="doc gate `kc project test` exceeded "
-                                   f"{driver_config.GATE_TIMEOUT}s (output in {log_path})")
+                          f"{driver_config.GATE_TIMEOUT}s (output in {log_path})")
         self._record(None, role, ds["gate_runs"],
                      "green" if green else "red", "", None, 0)
         return green, log_path
@@ -476,7 +479,7 @@ def fixer_in(sib, slice_dir, works, rec=None):
                "gate_sweep": {"run": 1}, "test_fixer_rounds": 1}
     r._sweep_fixer_prompt = lambda *args: "fix it"
     if rec:
-        run_loop.over_a_stop.look(r)        # a resume's first work
+        over_a_stop.look(r)        # a resume's first work
     return r._fix_sweep_red(1, {
         "repo": str(sib), "component": "chart", "verb": "test",
         "outcome": "red", "log": str(slice_dir / "a.log")}, rec)

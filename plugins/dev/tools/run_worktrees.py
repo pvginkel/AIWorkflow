@@ -3,6 +3,9 @@
 locked, taken up again by a resume, and removed. The merge base's, which a red is measured
 in (run_on_base.py), is locked and removed by the same.
 
+kc marks a repo `shared`, and the spec repo, which holds the slice's whole record, is one. Its
+checkout never leaves its base.
+
 One of the classes `RunLoop` is made of (run_loop.py), which reaches the loop's state
 and its other parts through `self`.
 """

@@ -30,7 +30,7 @@ import step_lists  # noqa: E402
 from testkit_detached_run import RUNNING_STATE, exit_record, holding, run_record, stop  # noqa: E402
 from testkit_driver import environment_id, patched, run_loop  # noqa: E402
 from testkit_locks import driver_record, live_process  # noqa: E402
-from testkit_loop import TAIL, ScriptedLoop, V, call, wait  # noqa: E402
+from testkit_loop import TAIL, ScriptedLoop, V, call, run_to_exit, wait  # noqa: E402
 from testkit_slice import make_slice  # noqa: E402
 from testkit_step_lists import PILOT_URL, pilot, steps_of  # noqa: E402
 
@@ -102,6 +102,35 @@ def test_status_names_a_recorded_driver_still_running_on_a_free_lock():
             "running, started ")
 
 
+def test_status_says_a_run_bailed():
+    """bailout.json is unlinked at every run's start, so one present means
+    this run stopped in the stage run_phase names."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        script = [
+            V["exec_done"], V["review_signoff"], V["doc_done"],
+            ("test-agent", {"outcome": "blocked", "summary": "no cluster"}),
+        ]
+        r = ScriptedLoop(slice_dir, script, repo_root=repo)
+        assert run_to_exit(r) == 3
+
+        class Args:
+            pass
+
+        args = Args()
+        args.slice_dir = str(slice_dir)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            detached_run.cmd_status(args)
+        assert "run_phase=acceptance (bailed)" in out.getvalue()
+        (slice_dir / "bailout.json").unlink()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            detached_run.cmd_status(args)
+        assert "run_phase=acceptance  " in out.getvalue()
+        assert "(bailed)" not in out.getvalue()
+
+
 def test_wait_answers_2_when_there_is_no_run_to_wait_on():
     with tempfile.TemporaryDirectory() as tmp:
         code, _, err = wait(Path(tmp) / "nope")
@@ -157,6 +186,19 @@ def test_wait_answers_0_with_the_exit_and_the_document():
             tmp, state={"run_phase": "done", "exit": {"code": 0, "ts": "t"}})
         code, out, _ = wait(slice_dir)
         assert (code, out) == (0, "ended: exit 0\n")
+
+
+def test_wait_answers_0_with_the_halt_and_where_it_stopped():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir = run_record(
+            tmp, state={"run_phase": "phases", "exit": {"code": 7, "ts": "t"},
+                        "halts": [{"at": "before P1", "run_phase": "phases",
+                                   "ts": "t"},
+                                  {"at": "before P3", "run_phase": "phases",
+                                   "ts": "t"}]})
+        code, out, _ = wait(slice_dir)
+        assert code == 0
+        assert out.splitlines() == ["ended: exit 7", "halted: before P3"]
 
 
 def test_wait_answers_5_with_the_wait_to_re_arm_and_nothing_else():

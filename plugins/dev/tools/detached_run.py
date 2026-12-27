@@ -1,6 +1,16 @@
 #!/usr/bin/env python3
 """A loop's driver that runs detached, and the commands that follow it from outside: its
 start in a session of its own, `wait`, `stop` and `status`. Stdlib only.
+
+A caller's background task is killed at its own cap, and a slice outlives it. Nobody is left
+to take the driver's exit code, so it goes to disk: `exit` in the loop's state file, the
+driver's last write, which a resume clears. A run with no `exit` and no live driver was killed
+from outside. Whether one is live is told by the lock, or, on the host that the state file's
+`driver` names, by its pid. A pod's `ps` cannot see a driver in another environment, so
+`status` prints that record beside the lock.
+
+`wait` also publishes the steps that the driver keeps in its state file (pilot_progress.py).
+The driver never does.
 """
 
 import contextlib

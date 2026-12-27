@@ -14,18 +14,17 @@ told of it, Acceptance, and the fixes pass.
 Role contracts live in the agent definitions; prompts carry only instance
 data.
 
-run_loop.py fills most of these, and a step in a module of its own (red_run.py)
-takes its own from here and never imports the driver. A name in a comment
-of the three that none of them defines is the driver's: the method that fills
-the line, or what run_loop.py imports from a module beside it, a function that
-words the line or the cap it states. The plan loop's prompts are its own
-(plan_loop.py). What stands beside the code it is about: in review_funding.py,
-the sentences the review's funding rule is told in (`review_call`); in
-gate_commands.py, the hints that fill `{gate_hint}` (NOTHING_RAN_HINT,
-SELECTION_HINT, SPEC_CHECK_HINT); in kc_session.py, the line on waiting that
-opens every fresh session's prompt (HEADLESS_WAIT_LINE) and the two on its time
-limit (TIMEOUT_LINE, RESUMED_TIMEOUT_LINE). Each of the three is a leaf: stdlib
-only, and it imports nothing of the plugin's.
+The classes that `RunLoop` is made of (run_loop.py) fill most of these, and a
+step in a module that takes the loop (red_run.py) takes its own from here. A
+name in a comment of the three that none of them defines is the driver's: the
+method that fills the line, a function that words it, or the cap it states. The
+plan loop's prompts are its own (plan_loop.py). What stands beside the code it
+is about: in review_funding.py, the sentences the review's funding rule is told
+in (`review_call`); in gate_commands.py, the hints that fill `{gate_hint}`
+(NOTHING_RAN_HINT, SELECTION_HINT, SPEC_CHECK_HINT); in kc_session.py, the line
+on waiting that opens every fresh session's prompt (HEADLESS_WAIT_LINE) and the
+two on its time limit (TIMEOUT_LINE, RESUMED_TIMEOUT_LINE). Each of the three
+is a leaf: stdlib only, and it imports nothing of the plugin's.
 """
 
 from pathlib import Path

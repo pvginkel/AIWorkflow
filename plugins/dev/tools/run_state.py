@@ -2,6 +2,10 @@
 """What a run keeps on disk of itself: state.json and its history rows, the exit, the run
 records' copy of both, a dispatch's debrief, and the log.
 
+state.json is written atomically, and by the driver alone while one runs. A phase's gate logs
+and verdicts stand in the slice's `phases/P<id>/`, the slice review's in `review/`. A writer
+works from plan.md, never from a copy of it.
+
 One of the classes `RunLoop` is made of (run_loop.py), which reaches the loop's state
 and its other parts through `self`.
 """

@@ -3,6 +3,11 @@
 taken through its branch, the code-writer's round, the gate, the merge and the stamp. What
 each of these does stands in a module of its own.
 
+The target repo is fetched first, since an unfetched clone dates an agent's read of
+`origin/<base>` to the day it was cloned, and a base with no commits of its own is
+fast-forwarded. A red gate is measured, then goes to the test-fixer, and where that hands it
+back to a fresh writer's fix round, capped. Only the driver merges, and only it stamps.
+
 One of the classes `RunLoop` is made of (run_loop.py), which reaches the loop's state
 and its other parts through `self`.
 """

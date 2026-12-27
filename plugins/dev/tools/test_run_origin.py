@@ -289,6 +289,18 @@ def test_a_diverged_base_is_left_where_the_run_does_not_push_it_or_cannot_move_i
             assert prefix + why in log, why
 
 
+def test_the_spec_repo_s_diverged_base_is_left_for_the_run_to_push():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r = ScriptedLoop(slice_dir, [], repo_root=repo)
+        assert r._take_origin("1", r.spec_root, "main", "tip", "1",
+                              "2") is None
+        assert ("not moved: the run never rebases or merges the spec repo — "
+                "it pushes it after each commit, and a push it could not "
+                "make is state.json's spec_unpushed") in \
+            (slice_dir / "log.txt").read_text()
+
+
 def test_a_shared_repos_diverged_base_is_merged_with_origin_never_rebased():
     if shutil.which("git") is None:
         return

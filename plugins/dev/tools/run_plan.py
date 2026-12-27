@@ -3,6 +3,10 @@
 session that broke it, the phases and the repos the run knows from it, and the `✅ DONE` stamp.
 Its parse is plan_phases.py's, and what a phase's `Target:` stands for run_targets.py's.
 
+Every agent in the loop may write the plan, deliberately, and the driver keeps it readable: a
+parse error, a phase that vanished, or a Target that is missing or unknown goes back to the
+session that made it, and stops the run only where no session can fix it.
+
 One of the classes `RunLoop` is made of (run_loop.py), which reaches the loop's state
 and its other parts through `self`.
 """
