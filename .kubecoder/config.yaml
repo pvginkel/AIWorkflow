@@ -10,6 +10,13 @@
 # Without this file the controller writes a default one into the checkout,
 # untracked, with no tools at all.
 
+repos:
+  # Its spec repo: the plans and the slices, which .aiworkflowrc names. Shared:
+  # one clone per project, mounted into every environment of it, because
+  # parallel sessions read and append to the one working tree.
+  - url: https://github.com/pvginkel/AIWorkflowSpecs
+    shared: true
+
 capabilities:
   # What that default gives; a written file without it has no GitHub access.
   github: rw

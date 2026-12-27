@@ -9,7 +9,7 @@
 # `importlib.util.spec_from_file_location`, and the plugin's tools/ is not a
 # package.
 addopts = "--import-mode=importlib --tb=short"
-testpaths = ["plugins/dev/tools"]
+testpaths = ["plugins/dev/tools", "scripts"]
 # Python warns at a fork beside another thread, since a lock that one holds
 # stays held in the child. An xdist worker has such a thread at each fork of the
 # detach tests, and it holds none that a child needs: it waits in the read of a

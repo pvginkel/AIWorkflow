@@ -1,0 +1,40 @@
+# What the dev pipeline reads about this project, which is the pipeline's own
+# repo. A slice here is run by the installed plugin, never by this tree
+# (docs/change-discipline.md).
+# Schema: plugins/dev/docs/project-contract.md
+
+spec_repo = "../AIWorkflowSpecs"
+design_philosophy = "docs/change-discipline.md"
+
+# Nothing is deployed from here, so there is nothing live to check: a slice's
+# criteria are ruled from the code and the suites, and the driver makes the
+# push.
+[test_phase]
+enabled = false
+
+[doc_phase]
+plan = "docs/slice-doc-plan.md"
+
+# A push publishes and changes no running pipeline: a version runs once it is
+# installed on the shared home (CLAUDE.md § Releasing), which no slice does.
+[push]
+enabled = true
+deploys = false
+
+# No lease: there is no instance to contend over. [delivery] needs this key,
+# and with test_phase off the driver takes origin in whatever it says.
+[devlock]
+take_origin = true
+
+# The repo is public, so a scan for credentials reads what each push would
+# publish. It is run from origin's copy of the script and never from the
+# tree's, which has the slice's own commits: a slice clears no hit of its own.
+# There is no `follow`: a push starts no build.
+[delivery]
+before = [
+    'S=$(git -C "$DEV_PROJECT_ROOT" show origin/main:scripts/scan-credentials.py) && timeout 900 python3 -I -c "$S"',
+]
+# A push of any other repo that a slice reaches.
+others = [
+    'S=$(git -C "$DEV_PROJECT_ROOT" show origin/main:scripts/scan-credentials.py) && timeout 900 python3 -I -c "$S"',
+]
