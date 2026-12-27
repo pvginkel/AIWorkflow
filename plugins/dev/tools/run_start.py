@@ -10,7 +10,7 @@ and its other parts through `self`.
 
 import sys
 
-import delivery
+import delivery_commands
 import kc_session
 from driver_config import REQUIRED_AGENTS
 from loop_basics import _read_json
@@ -111,4 +111,4 @@ class RunStart:
         starts again before it is lifted. Said on stderr, since such a start
         writes nothing, its log line included: the next one counts the killed
         driver's last step up to the log's last write."""
-        delivery.end_left(self, lambda line: print(line, file=sys.stderr))
+        delivery_commands.end_left(self, lambda line: print(line, file=sys.stderr))

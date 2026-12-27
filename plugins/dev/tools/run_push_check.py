@@ -9,7 +9,7 @@ and its other parts through `self`.
 from pathlib import Path
 
 import by_hand
-import delivery
+import delivery_rounds
 from close_out_edits import add_note
 from close_out_store import ReportError, find_by_headline
 from driver_config import PUSH_NUDGE_CAP
@@ -140,7 +140,7 @@ class RunPushCheck:
         A nudge names the round's `verdict_path`: a commit the push makes
         the session take — a rebase's, a fix's — goes into its `commits`
         there, the only record the doc diff credits it from (AIWF-285)."""
-        if (delivery.by_driver(self) or not self.cfg.test_phase
+        if (delivery_rounds.by_driver(self) or not self.cfg.test_phase
                 or not self._push_on()):
             return
         nudges = 0

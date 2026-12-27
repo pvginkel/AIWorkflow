@@ -9,7 +9,7 @@ and its other parts through `self`.
 
 from pathlib import Path
 
-import delivery
+import delivery_repos
 import red_run
 import slice_commits
 from close_out_text import _join
@@ -112,9 +112,9 @@ class RunSweepOwed:
         record (`_note_origin`): somebody brought the base onto a moved origin
         by hand, an operator over a stop or a session that delivers. What
         origin has of the base is the slice's own by the driver's pushes, by
-        what the driver saw unpushed there (`delivery.note`), by what was pushed
-        out of this checkout and by what its phases and sessions reported
-        (slice_commits.py), and anything else is origin's.
+        what the driver saw unpushed there (`delivery_repos.note`), by what was
+        pushed out of this checkout and by what its phases and sessions
+        reported (slice_commits.py), and anything else is origin's.
 
         Not in a repo that sessions share, where other sessions' commits come
         and go the whole time: the gate takes what changed there."""
@@ -127,7 +127,7 @@ class RunSweepOwed:
         if not fork or self.git_ok("merge-base", "--is-ancestor", fork, ran_on,
                                    root=root):
             return
-        seen = [sha for sha in (ran_on, *delivery.seen(self, root))
+        seen = [sha for sha in (ran_on, *delivery_repos.seen(self, root))
                 if self.git_ok("cat-file", "-e", f"{sha}^{{commit}}",
                                root=root)]
         came = set(self.git("rev-list", "--no-merges", fork, "--not", *seen,

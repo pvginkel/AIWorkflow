@@ -85,7 +85,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import debrief  # noqa: E402
-import delivery  # noqa: E402
+import delivery_checks  # noqa: E402
+import delivery_order  # noqa: E402
 import fixes_delivery  # noqa: E402
 import held_elsewhere  # noqa: E402
 import kc_environment  # noqa: E402
@@ -646,7 +647,7 @@ def cmd_dry_run(loop: RunLoop) -> None:
             errors.append(f"push hold `{target}`: {e}")
             print(f"  hold  {target}  INVALID")
     text = loop.plan_path.read_text()
-    order = delivery.read_order(loop, text)
+    order = delivery_order.read_order(loop, text)
     for n, root in enumerate(order.roots, 1):
         print(f"  push {n}  root={root}")
     if order.by_hand:
@@ -654,10 +655,10 @@ def cmd_dry_run(loop: RunLoop) -> None:
               f"{order.by_hand}")
     targeted = [root for root in roots.values() if root is not None]
     # Said, and no plan problem: what checks a repo is the project's to name.
-    for root, why in delivery.unread(loop, targeted).items():
+    for root, why in delivery_checks.unread(loop, targeted).items():
         print(f"  unchecked  root={root}  {why}: its push goes out with no "
               "check read")
-    errors.extend(delivery.order_problems(loop, text, targeted))
+    errors.extend(delivery_order.order_problems(loop, text, targeted))
     # Reported, not a plan problem: a born-planned slice has no report, and
     # the dry run's verdict is on the plan alone.
     for action in prerun_actions(loop.slice_dir):

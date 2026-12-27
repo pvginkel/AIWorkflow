@@ -24,7 +24,7 @@ import shlex
 from pathlib import Path
 
 import check_table
-import delivery
+import delivery_record
 import project_config
 from close_out_edits import amend_entry
 from close_out_entry import RUN_LOOP
@@ -80,7 +80,7 @@ def at_planning(home: Path, root: Path) -> str:
 
 def in_run(loop, root: Path) -> str:
     """`told`, by what the run would have had read a push of its own there."""
-    delivery._record(loop)      # what the table is held against goes on it
+    delivery_record._record(loop)      # what the table is held against goes on it
     return told(root, loop.repo_root, check_table.by_hand(loop, root),
                 check_table.config(loop).unchecked(root))
 

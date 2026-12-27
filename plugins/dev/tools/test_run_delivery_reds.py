@@ -1,5 +1,5 @@
 """Tests for run_delivery_reds.py: a red of Delivery's gate held against the one that the full test
-run noted. What it makes of a red build is tested with Delivery's, in test_delivery.py.
+run noted, and what the tests that a build listed as red come to here.
 """
 
 import shutil
@@ -10,10 +10,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import failed_tests  # noqa: E402
-from testkit_driver import PROJECT  # noqa: E402
+import kc_environment  # noqa: E402
+import red_run  # noqa: E402
+from testkit_delivery import FOLLOW, T1, T2, BuildLoop, door, fixer, lists_red, quiet  # noqa: E402
+from testkit_driver import PROJECT, patched  # noqa: E402
 from testkit_fixes import FixesLoop, fixes_world, ruled_fix  # noqa: E402
 from testkit_gate import COVERAGE_BAR  # noqa: E402
-from testkit_git import plain_git  # noqa: E402
+from testkit_git import plain_git, sh  # noqa: E402
 from testkit_loop import ScriptedLoop  # noqa: E402
 from testkit_slice import T_SORT, kc_said, make_slice, pytest_red  # noqa: E402
 
@@ -75,6 +78,92 @@ def test_a_noted_red_is_read_where_the_closed_slices_folder_is_now():
             "repo": str(w.repo), "component": PROJECT, "sweep": 1,
             "logs": [str(was / log.relative_to(w.slice_dir))]}]}
         assert r._noted_red(w.repo, PROJECT)[0] == ["test_old"]
+
+
+class Suites(BuildLoop):
+    """BuildLoop whose components each have a run of their own: `each` is
+    {component: (outcome, the tests it lists as red, or None for one that
+    leaves no list, how many tests it counts, or its summary)}."""
+
+    each = {}
+
+    def _sweep_exec(self, argv, root, log_path, env=None):
+        name = argv[4]
+        self.did.append(f"tests {name}")
+        outcome, reds, count = self.each[name]
+        Path(log_path).write_text(
+            count if isinstance(count, str) else
+            f"{count} passed in 0.10s\n" if count else "ran\n")
+        if reds is not None:
+            Path(env["DEV_FAILED_TESTS"]).write_text(
+                "".join(f"{name}\n" for name in reds))
+        return outcome, None
+
+
+def build_rows(each, *tests, plan="", manifest=True):
+    """What a build of App that listed `tests` comes to here."""
+    with door(loop=Suites, ahead=("App",), plan=plan) as d, patched(
+            kc_environment, load_project_dirs=lambda cwd: dict.fromkeys(
+                each, Path(cwd))):
+        d.r.each, d.r.project_dirs = each, dict.fromkeys(each, d.app)
+        if not manifest:
+            (d.app / ".kubecoder" / "project.yaml").unlink()
+        own = d.slice_dir / "follow"
+        own.mkdir()
+        log = d.slice_dir / "follow.log"
+        log.write_text("red\n")
+        failed_tests.failed_tests_path(log, None).write_text(
+            "".join(f"{name}\n" for name in tests))
+        rows = quiet(lambda: d.r._build_rows(
+            d.app, d.head(d.app), {"log": str(log), "dir": str(own)}, "r1"))
+        return rows, d.r.did
+
+
+def test_a_component_that_reads_neither_variable_does_not_spoil_the_rerun():
+    [row], _ = build_rows({"app": ("green", [], 1),
+                           "collector": ("green", None, 0)}, T1)
+    assert red_run.passed_again(row) and row["build"]["why"] is None
+
+
+def test_a_listed_test_nothing_here_ran_did_not_pass():
+    for each, tests, why in (
+            ({"app": ("green", [], 0)}, (T1,),
+             "no run here shows that a component has them"),
+            ({"app": ("green", [], 1), "collector": ("green", None, 0)},
+             (T1, T2), "1 of the 2 it listed ran here, and passed"),
+            ({"app": ("green", [], 1), "web": ("red", None, 3)}, (T1, T2),
+             "1 of the 2 it listed ran here, and passed; web's run left no "
+             "DEV_FAILED_TESTS list"),
+            # what a run counts is not what it passed, nor each test's turn
+            ({"app": ("green", [], "2 skipped in 0.10s")}, (T1, T2),
+             "no run here shows that a component has them"),
+            ({"app": ("green", [], " Test Files  1 passed | 3 skipped (4)\n"
+                      "      Tests  1 passed | 240 skipped (241)")}, (T1, T2),
+             "1 of the 2 it listed ran here, and passed"),
+            ({"app": ("green", [], 5)}, (T1, T2),
+             "the runs here counted 5 passes for the 2 it listed, which does "
+             "not say that each ran")):
+        [row], _ = build_rows(each, *tests)
+        assert row["build"]["why"] == why and not red_run.passed_again(row)
+
+
+def test_a_suite_the_plan_waives_is_not_run_for_a_build():
+    waived = "## Driver rulings\n\n- gate web — none — its stage is gone"
+    [row], did = build_rows({"app": ("green", [], 1), "web": ("red", [T2], 1)},
+                            T1, T2, plan=waived)
+    assert did == ["tests app"] and row["component"] is None
+    assert "web's tests are waived by the plan" in row["build"]["why"]
+
+
+def test_a_red_build_of_a_repo_with_no_manifest_is_routed():
+    [row], did = build_rows({"app": ("green", [], 1)}, T1, manifest=False)
+    assert not did and "no kc manifest" in row["build"]["why"]
+    with door(loop=BuildLoop, ahead=("Deploy",),
+              script=[fixer("issues", "unplaced")],
+              commands={FOLLOW: [lists_red()]}) as d:
+        (d.deploy / ".kubecoder" / "project.yaml").unlink()
+        sh(d.deploy, "commit", "-qam", "no manifest")
+        d.stops("delivery_red")
 
 
 if __name__ == "__main__":

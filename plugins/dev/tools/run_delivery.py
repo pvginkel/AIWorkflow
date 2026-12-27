@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""What the run has of Delivery beside delivery.py, which takes the loop: the calls into it, the
-project's commands it runs, and the devlock, which Delivery takes and Acceptance keeps. What a
-red of Delivery comes to is run_delivery_reds.py's.
+"""What the run has of Delivery beside delivery.py and its modules, which take the loop: the calls
+into them, the project's commands they run, and the devlock, which Delivery takes and Acceptance
+keeps. What a red of Delivery comes to is run_delivery_reds.py's.
 
 One of the classes `RunLoop` is made of (run_loop.py), which reaches the loop's state
 and its other parts through `self`.
@@ -11,6 +11,9 @@ from collections.abc import Callable
 from pathlib import Path
 
 import delivery
+import delivery_commands
+import delivery_gate
+import delivery_repos
 import loop_basics
 import owed
 from failed_tests import failed_tests_env
@@ -29,7 +32,7 @@ class RunDelivery:
         return check_results(check, self.repo_root, self.spec_root)
 
     def _finish_delivery_fixer(self) -> None:
-        delivery.finish_open_round(self)
+        delivery_gate.finish_open_round(self)
 
     def _deliver(self) -> bool:
         return delivery.deliver(self)
@@ -38,7 +41,7 @@ class RunDelivery:
                        log_path: Path, halt_where: str | None) -> int | None:
         """One of the project's delivery commands: the seam its tests
         replace."""
-        return delivery.execute(self, cmd, cwd, env, log_path, halt_where)
+        return delivery_commands.execute(self, cmd, cwd, env, log_path, halt_where)
 
     @staticmethod
     def _delivery_tests(log_path: Path) -> dict[str, str]:
@@ -65,4 +68,4 @@ class RunDelivery:
             halt=halt_requested, work=work)
 
     def _stand(self, *args) -> None:
-        delivery.stand(self, *args)
+        delivery_repos.stand(self, *args)

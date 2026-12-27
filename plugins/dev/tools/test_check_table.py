@@ -20,7 +20,8 @@ if str(TOOLS) not in sys.path:
 
 import check_table  # noqa: E402
 import close_out_routes  # noqa: E402
-import delivery  # noqa: E402
+import delivery_rounds  # noqa: E402
+import delivery_told  # noqa: E402
 import run_questions  # noqa: E402
 from loop_errors import Bailout  # noqa: E402
 from testkit_check_table import (  # noqa: E402
@@ -123,7 +124,7 @@ def test_a_phase_that_lands_behind_a_delivery_moves_no_table_of_before():
         lands(d, "1", d.deploy, d.start[d.deploy])
         rewrites_the_table(d, BARE)
         assert d.deliver() is False and d.out(d.app)
-        delivery.tested(d.r)
+        delivery_rounds.tested(d.r)
         d.merges("2", d.app)
         assert holds(d)
 
@@ -145,7 +146,7 @@ def test_a_check_that_origin_retired_behind_the_slices_push_still_runs():
     """What the slice has out may be the very edit, so the table stays."""
     with door(SCANNED, ahead=("App",)) as d:
         assert d.deliver() is False and d.out(d.app)
-        delivery.tested(d.r)
+        delivery_rounds.tested(d.r)
         sh(d.app_far, "pull", "-q")
         pushed(d.app_far, ".aiworkflowrc", BARE)
         d.merges("2", d.app)
@@ -509,14 +510,14 @@ def test_a_repo_that_the_old_table_has_read_is_not_said_to_go_out_unread():
         assert d.deliver() is False and d.out(d.deploy)
         assert checks(d.r) == [f"{SCAN} App", f"{LICENCES} Deploy"]
         assert not log(d.slice_dir, "no check of the project's reads")
-        assert "NO CHECK" not in delivery.told(d.r)
+        assert "NO CHECK" not in delivery_told.told(d.r)
     with door(others) as d:
         rewrites_the_table(d, conf(app=("before", "follow"), deploy=()))
         d.r.commands[LICENCES] = [1]
         stopped(d, "Retire it")
         assert d.deliver() is False and d.out(d.deploy)
         assert log(d.slice_dir, "no check of the project's reads")
-        said = delivery.told(d.r)
+        said = delivery_told.told(d.r)
         assert "NO CHECK" in said and LICENCES not in said
 
 
@@ -631,9 +632,9 @@ def test_a_check_that_left_the_file_is_retired_by_a_persons_answer():
         assert [(Path(row["repo"]).name, row["cmd"], row["by"]) for row in
                 d.r.state["delivery"]["retired"]] == [
                     ("App", SCAN, "ada"), ("Deploy", SCAN, "ada")]
-        assert SCAN not in delivery.told(d.r), "its run found nothing it says"
+        assert SCAN not in delivery_told.told(d.r), "its run found nothing it says"
         # nor before a later push, whatever stops in between
-        delivery.tested(d.r)
+        delivery_rounds.tested(d.r)
         d.merges("2", d.app)
         d.again()
         assert d.deliver() is False and checks(d.r) == []
@@ -822,7 +823,7 @@ def test_a_check_that_is_gone_or_another_one_is_told_once_it_is_out():
         assert "- before a push of a repo that the file has no entry for: "\
             "`scan`, taken out" in body
         assert "Each is still run before this slice's own pushes" in body[-1]
-        delivery.tested(d.r)
+        delivery_rounds.tested(d.r)
         # killed behind the entry, before the record of it
         del d.r.state["delivery"]["table_told"]
         d.r._save_state()
@@ -867,7 +868,7 @@ def test_a_push_that_the_driver_did_not_make_is_told_of_too():
         assert not changed(d)
         for root in (d.app, d.deploy):
             sh(root, "push", "-q", "origin", "main")
-        delivery.tested(d.r)
+        delivery_rounds.tested(d.r)
         assert len(changed(d)) == 1
     with door(SCANNED, ahead=("App",)) as d:
         rewrites_the_table(d, BARE)
@@ -893,7 +894,7 @@ def test_a_retired_check_has_an_event_of_its_own():
         # killed behind the entry, before the record of it
         [row] = d.r.state["delivery"]["retired"]
         row["event"] = None
-        delivery.tested(d.r)
+        delivery_rounds.tested(d.r)
         assert row["event"] == entry["id"]
         assert len(entries(d, "was retired on an answer")) == 1
 
@@ -933,7 +934,7 @@ def test_a_check_that_a_later_phase_took_off_is_run_for_the_fixes_too():
     off: the fixes went out unread, as if nothing of the table had changed."""
     with door(SCANNED, ahead=("App",)) as x:
         assert x.deliver() is False and x.out(x.app)
-        delivery.tested(x.r)
+        delivery_rounds.tested(x.r)
         was = x.head(x.app)
         edits(x.app, BARE, "a finding's phase: no scan")
         lands(x, "2", x.app, was)

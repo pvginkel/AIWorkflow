@@ -63,7 +63,7 @@ the tree green as you commit.\
 """
 
 # And where it does not: the delivery is over, and a commit behind it starts
-# another (`delivery.owes`).
+# another (`delivery_rounds.owes`).
 GENERATION_RIDER_DELIVERED = f"""\
 Mechanical residue, at every generation —
 {MECHANICAL_RESIDUE} —
@@ -262,7 +262,7 @@ TEST_ORIGIN_LEFT = """\
 """
 
 # Acceptance's `{delivered_block}` where the driver delivered the slice
-# (delivery.py): `{first}` DELIVERED_FAILED where a rollout failed, else empty,
+# (delivery_told.py): `{first}` DELIVERED_FAILED where a rollout failed, else empty,
 # and `{rows}` a DELIVERED_ROW per repo pushed, a DELIVERED_BEFORE under it per
 # earlier push of that repo, a DELIVERED_WAITS per repo still to be, a
 # DELIVERED_UNFOLLOWED per one that is out with its end not known or red, a

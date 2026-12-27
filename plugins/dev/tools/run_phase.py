@@ -14,7 +14,7 @@ and its other parts through `self`.
 
 from pathlib import Path
 
-import delivery
+import delivery_repos
 import loop_basics
 import over_a_stop
 import pilot_steps
@@ -259,7 +259,7 @@ class RunPhase:
             ps.update(status="merged", stage=None, landed=ps.pop("landing"))
             slice_commits.find(self, phase_id, ps)
             put_aside.unseen(self, root, ps)
-            delivery.note(self)
+            delivery_repos.note(self)
             merged_at = loop_basics._now_iso()
             self._progress(lambda steps: pilot_steps.finish_phase(
                 steps, phase_id, merged_at))

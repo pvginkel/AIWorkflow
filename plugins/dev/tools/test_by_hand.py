@@ -240,7 +240,7 @@ def test_the_module_reaches_the_driver_through_the_loop_alone():
                              [n.module] if isinstance(n, ast.ImportFrom)
                              else [])}
     assert imported == {"check_table", "close_out_edits", "close_out_entry",
-                        "close_out_store", "close_out_text", "close_out_wrap_up", "delivery",
+                        "close_out_store", "close_out_text", "close_out_wrap_up", "delivery_record",
                         "pathlib", "project_config", "shlex"}
     assert plan_loop.by_hand is by_hand
 

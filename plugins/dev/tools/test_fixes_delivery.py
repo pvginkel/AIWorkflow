@@ -28,7 +28,7 @@ import close_out_edits  # noqa: E402
 import close_out_fixes  # noqa: E402
 import close_out_routes  # noqa: E402
 import close_out_store  # noqa: E402
-import delivery  # noqa: E402
+import delivery_checks  # noqa: E402
 import fixes_delivery  # noqa: E402
 import kc_environment  # noqa: E402
 import loop_halts  # noqa: E402
@@ -503,7 +503,7 @@ def test_a_check_that_holds_the_push_stops_the_pass_until_it_passes():
         p.stops(4, "delivery_hold")
         assert p.steps == [f"{SCAN} {APP}"] and p.out(APP) == []
         assert labels(p.ask) == ["Clear it", "Accept it", LEAVE]
-        assert p.ask["options"][:2] == [delivery.CLEAR, delivery.ACCEPT]
+        assert p.ask["options"][:2] == [delivery_checks.CLEAR, delivery_checks.ACCEPT]
         assert p.ask["recommend"] == "Clear it"
         # nobody but the check lets a push past it
         p.refused(("go-on", "it is nothing"))

@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import driver_config  # noqa: E402
 import kc_session  # noqa: E402
 from run_prompts import REATTACH_PROMPT, REATTACH_TREE  # noqa: E402
+from testkit_delivery import door  # noqa: E402
 from testkit_driver import PROJECT, Bailout, patched  # noqa: E402
 from testkit_loop import TAIL, ScriptedLoop, SpawningLoop, V, run_to_exit  # noqa: E402
 from testkit_slice import (  # noqa: E402
@@ -407,6 +408,18 @@ def test_the_reattach_prompt_says_the_stop_is_not_an_outcome():
     assert "is not an outcome of your work" in text
     assert "never report `blocked`" in text
     assert text.rstrip().endswith("write your verdict to /v.json.")
+
+
+def test_the_commits_of_a_round_whose_verdict_nobody_read_are_read_by_a_resume():
+    with door(ahead=("App",)) as d:
+        d.r.state["base_dispatches"] = [{"role": "test-agent", "round": 1}]
+        made = [{"repo": str(d.app), "sha": d.head(d.app)}]
+        (d.slice_dir / "test_phase_result_r1.json").write_text(
+            json.dumps({"outcome": "clean", "commits": made}))
+        d.r.state["test_rounds"] = 1
+        assert d.runs([V["test_clean"]]) == 0
+        assert load_state(d.slice_dir)["base_dispatches"][0][
+            "commits"] == made
 
 
 if __name__ == "__main__":

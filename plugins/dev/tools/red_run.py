@@ -72,7 +72,7 @@ def run_said(n: int | str) -> str:
 
 def suite(row: dict) -> str:
     """`PilotApp/frontend`; the repo alone for a red of its build that no
-    component's tests showed (`delivery.build_rows`)."""
+    component's tests showed (`RunLoop._build_rows`)."""
     repo = Path(row["repo"]).name
     return f"{repo}/{row['component']}" if row["component"] else repo
 
@@ -288,8 +288,8 @@ def finish_open_round(loop) -> None:
     record, since the next full run would not know what that round measured;
     any other red is routed when the loop gets there (`course`). A round on
     one of Delivery's reds is finished the same way, and its red is met again
-    in Delivery (`delivery.finish_open_round`). Then every phase on record is
-    put in the plan (`append`)."""
+    in Delivery (`delivery_gate.finish_open_round`). Then every phase on
+    record is put in the plan (`append`)."""
     loop._finish_delivery_fixer()
     sweep = loop.state.get("gate_sweep") or {}
     for row in sweep.get("results") or ():

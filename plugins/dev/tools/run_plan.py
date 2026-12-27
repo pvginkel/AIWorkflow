@@ -13,7 +13,7 @@ and its other parts through `self`.
 
 from pathlib import Path
 
-import delivery
+import delivery_order
 import kc_environment
 import slice_commits
 from loop_basics import _today
@@ -66,7 +66,7 @@ class RunPlan:
                             + "\n".join(f"- {e}" for e in not_cloned))
             errors.extend(target_errors)
             errors.extend(self._push_holds(text)[1])
-            errors.extend(delivery.read_order(self, text).errors)
+            errors.extend(delivery_order.read_order(self, text).errors)
             errors.extend(self._rulings(text)[1])
             if not errors:
                 self._track_phases(phases)

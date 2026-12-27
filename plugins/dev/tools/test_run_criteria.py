@@ -13,7 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import driver_config  # noqa: E402
 from tail_prompts import FAILED_CRITERIA_NUDGE_PROMPT, VERDICTS_NUDGE_PROMPT  # noqa: E402
-from testkit_driver import Bailout  # noqa: E402
+from testkit_delivery import FOLLOW, DoorLoop, door, prompts  # noqa: E402
+from testkit_driver import Bailout, patched  # noqa: E402
 from testkit_loop import TAIL, ScriptedLoop, V, run_to_exit  # noqa: E402
 from testkit_script import VERDICT_TAIL, records_verdicts  # noqa: E402
 from testkit_slice import (  # noqa: E402
@@ -317,6 +318,92 @@ def test_with_no_test_phase_a_criterion_holds_the_run_as_in_any_project():
         assert (state["generation"], state["test_rounds"]) == (1, 3)
         assert [role for role, *_ in r.spawned] == [
             "test-agent", "code-writer", "code-reviewer", "test-agent"]
+
+
+# -- a criterion that waits for a push ----------------------------------------
+
+def test_a_criterion_can_wait_for_a_push_that_is_still_to_come():
+    """`owed` with no `owed_after`, while a failed rollout keeps a repo back
+    that it needs, and no longer once that repo is out. The lease is kept
+    between the two rounds: nothing is left but a push."""
+    def rules(**verdict):
+        return (*V["test_clean"], lambda loop: write_criteria(
+            loop.slice_dir, PASSED, verdict))
+    waits = rules(verdict="owed", rationale="It needs Deploy's push.")
+    for second, code in ((rules(**PASSED), 0), (waits, 3)):
+        with door() as d, patched(DoorLoop, _nudge=lambda *a, **kw: None):
+            assert d.runs([waits, second], commands={FOLLOW: [2]}) == code
+            assert not d.r.script and d.out(d.deploy)
+            first, last = prompts(d.r, "test-agent")
+            assert "that needs them is `owed` here, its rationale naming" in \
+                flat(first)
+            assert "NOT PUSHED YET" not in last
+            assert (d.slice_dir / "log.txt").read_text().count(
+                "devlock ACQUIRED") == 1
+            if code:
+                bail = json.loads((d.slice_dir / "bailout.json").read_text())
+                assert bail["reason"] == "unverified"
+                assert "V02: `owed` with no `owed_after`" in bail["details"]
+
+
+def test_an_owed_verdict_to_a_push_that_is_out_is_ruled_by_the_next_round():
+    """One with an `owed_after` too, whose own `owed` it is not."""
+    waits = {"verdict": "owed", "owed_after": "the release",
+             "rationale": "It needs Deploy's push."}
+    release = {**waits, "rationale": "Shown but for the release."}
+    for second, code in ((waits, 3), (release, 0)):
+        with door() as d, patched(DoorLoop, _nudge=lambda *a, **kw: None):
+            def rules(verdict):
+                return (*V["test_clean"], lambda loop: write_criteria(
+                    loop.slice_dir, PASSED, verdict))
+            assert d.runs([rules(waits), rules(second)],
+                          commands={FOLLOW: [2]}) == code
+            if code:
+                bail = json.loads((d.slice_dir / "bailout.json").read_text())
+                assert "V02: `owed` still to a push that is out" in \
+                    bail["details"]
+    # and one that the nudge over a `fail` had corrected to it
+    fails = {"verdict": "fail", "owed_after": "the release",
+             "rationale": "Not there.", "evidence": ["a look"]}
+
+    def corrects(loop, *args, **kw):
+        write_criteria(loop.slice_dir, PASSED, waits)
+    with door() as d, patched(DoorLoop, _nudge=corrects):
+        script = [(*V["test_clean"], lambda loop, verdict=verdict:
+                   write_criteria(loop.slice_dir, PASSED, verdict))
+                  for verdict in (fails, waits)]
+        assert d.runs(script, commands={FOLLOW: [2]}) == 3
+
+
+def rules_v02(**verdict):
+    """A clean acceptance round that rules V02 so."""
+    return (*V["test_clean"], lambda loop: write_criteria(
+        loop.slice_dir, PASSED, verdict))
+
+
+WAITS = {"verdict": "owed", "rationale": "It needs Deploy's push."}
+
+
+def test_no_criterion_waits_for_a_push_where_nothing_is_left_to_push():
+    """The rollout failed, and no round comes after this one: the run would
+    end clean over a criterion that nobody ruled."""
+    with door(ahead=("App",)) as d, patched(DoorLoop,
+                                            _nudge=lambda *a, **kw: None):
+        assert d.runs([rules_v02(**WAITS)], commands={FOLLOW: [2]}) == 3
+        bail = json.loads((d.slice_dir / "bailout.json").read_text())
+        assert "V02: `owed` with no `owed_after`" in bail["details"]
+
+
+def test_a_nudge_can_have_a_criterion_wait_for_the_push_to_come():
+    """Ruled by nobody at first, or `fail` for what the push would bring."""
+    def corrects(loop, *args, **kw):
+        write_criteria(loop.slice_dir, PASSED, WAITS)
+    for first in ({}, {"verdict": "fail", "rationale": "It is not there.",
+                       "evidence": ["the stage"]}):
+        with door() as d, patched(DoorLoop, _nudge=corrects):
+            assert d.runs([rules_v02(**first), rules_v02(**PASSED)],
+                          commands={FOLLOW: [2]}) == 0
+            assert d.out(d.deploy) and not d.r.script
 
 
 if __name__ == "__main__":

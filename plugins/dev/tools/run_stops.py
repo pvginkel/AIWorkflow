@@ -92,7 +92,7 @@ class RunStops:
 
     def _stand_as_left(self) -> None:
         """The run's rows beside its repos as it ends or stops
-        (`delivery.stand`): what a session committed behind the last step is in
+        (`delivery_repos.stand`): what a session committed behind the last step is in
         them, and a run that is over leaves none but for what still waits. One
         that ended before it had looked at its repos, as a refused one, leaves
         what is there. Never a failure: it may not mask the end."""

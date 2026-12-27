@@ -16,7 +16,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import kc_environment  # noqa: E402
+from testkit_delivery import door, logged, quiet  # noqa: E402
 from testkit_driver import PROJECT, Bailout, patched  # noqa: E402
+from testkit_git import local_commit, sh  # noqa: E402
 from testkit_loop import TAIL, ScriptedLoop, V, run_to_exit  # noqa: E402
 from testkit_phase import (  # noqa: E402
     DEAD_ROUND_DIFF,
@@ -434,6 +436,58 @@ def test_the_stamp_refuses_a_spec_repo_off_its_base():
         else:
             raise AssertionError("the stamp must not commit off the base")
         assert not r.fake_git.specs_ops()
+
+
+# -- whose checkout it is ------------------------------------------------------
+
+def test_no_run_works_in_a_checkout_that_stands_on_another_runs_branch():
+    """The slice stood at a question, and another one's fixes pass was stopped in
+    its test-fixer's round: its branch is checked out with that round's edits.
+    The run was resumed there, had its own fixer commit on it, took its base to
+    the other's red fix and pushed it (blocking 2 of the review of W6's
+    fixes)."""
+    for branch, whose in (("phase/075-fixes", "the fixes pass of slice 075"),
+                          ("phase/075-P2", "the run of slice 075")):
+        with door(ahead=("App",)) as d:
+            base = d.head(d.app)
+            sh(d.app, "checkout", "-q", "-b", branch)
+            local_commit(d.app, "src/theirs.py")
+            (d.app / "src" / "half.py").write_text("half\n")
+            assert d.runs() == 3
+            bail = json.loads((d.slice_dir / "bailout.json").read_text())
+            assert bail["reason"] == "blocked" and whose in bail["details"]
+            assert not d.r.did and d.head(d.app) == base
+            assert (d.app / "src" / "half.py").exists()
+            assert sh(d.app, "rev-parse", "--abbrev-ref", "HEAD") == branch
+            # and goes on once the checkout is back
+            (d.app / "src" / "half.py").unlink()
+            sh(d.app, "checkout", "-q", "main")
+            assert d.runs([V["test_clean"]]) == 0, logged(d, "")[-20:]
+            assert d.out(d.app) and d.head(d.app) == base
+
+
+def test_a_run_under_way_stops_where_another_takes_its_checkout():
+    """Both drivers alive: a pass takes its branch while this run's docs are
+    written in the primary repo, or its phases elsewhere."""
+    def taken(loop):
+        sh(d.deploy, "checkout", "-q", "-b", "phase/075-fixes")
+
+    with door(ahead=("App",)) as d:
+        d.r.state["phases"]["2"] = {"status": "pending", "target": "../Deploy"}
+        plan = d.slice_dir / "plan.md"
+        plan.write_text(plan.read_text().rstrip() + "\n\n### P2 — the chart\n"
+                        "Target: ../Deploy\n\nThe chart has it.\n")
+        taken(d.r)
+        d.r._save_state()
+        d.r.resume = True
+        try:
+            quiet(lambda: d.r._run_phase(next(
+                p for p in d.r._load_plan() if p.id == "2")))
+        except Bailout as bail:
+            assert bail.reason == "blocked"
+            assert "the fixes pass of slice 075" in bail.details
+        else:
+            raise AssertionError("the phase ran on the other's branch")
 
 
 if __name__ == "__main__":

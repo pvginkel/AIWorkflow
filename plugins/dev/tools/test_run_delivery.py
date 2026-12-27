@@ -1,5 +1,6 @@
 """Tests for run_delivery.py: the driver's own push where the project has no test phase, and the
-devlock from the push to the end of Acceptance. What Delivery does is test_delivery.py's.
+devlock from the push to the end of Acceptance. What Delivery does is in the suites
+of delivery.py and its modules.
 
 Run: `python3 ${CLAUDE_PLUGIN_ROOT}/tools/test_run_delivery.py` or via pytest.
 """

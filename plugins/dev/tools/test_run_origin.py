@@ -7,6 +7,7 @@ Stdlib only; runs standalone and under pytest.
 Run: `python3 ${CLAUDE_PLUGIN_ROOT}/tools/test_run_origin.py` or via pytest.
 """
 
+import contextlib
 import shutil
 import sys
 import tempfile
@@ -16,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import close_out_store  # noqa: E402
 import kc_environment  # noqa: E402
+from testkit_delivery import by_hand, door, entries  # noqa: E402
 from testkit_driver import PROJECT, patched, run_loop  # noqa: E402
 from testkit_git import local_commit, plain_git, pushed, sh, with_origin  # noqa: E402
 from testkit_loop import TAIL, FetchingLoop, RealGitLoop, ScriptedLoop, V, run_to_exit  # noqa: E402
@@ -498,6 +500,37 @@ def test_no_origin_moves_nothing_and_tells_no_writer():
         for words in ("fast-forwarded", "diverged", "behind origin"):
             assert words not in log
         assert not any(AHEAD_WORDS in p for _, p in r.prompts)
+
+
+# -- a take that a stop cut short ---------------------------------------------
+
+def test_a_take_of_origin_that_a_kill_cut_short_is_taken_back():
+    """The rebase stood under way in the repo, and the next phase there could
+    not be begun. An edit made on top of it went with the abort."""
+    with door(ahead=("Deploy",)) as d:
+        pushed(d.deploy_far, "src/slice.py", "theirs\n")
+        real = d.r._git_attempt
+
+        def killed(*args, root):
+            done = real(*args, root=root)
+            if args[0] == "rebase":
+                raise KeyboardInterrupt
+            return done
+        d.r._git_attempt = killed
+        with contextlib.suppress(KeyboardInterrupt):
+            d.deliver()
+        assert d.r._merge_under_way(d.deploy)
+        (d.deploy / ".kubecoder" / "project.yaml").write_text("by hand\n")
+        seen = []
+        clean = (*V["test_clean"], lambda loop: (
+            seen.append(loop._merge_under_way(d.deploy)),
+            sh(d.deploy, "rebase", "-q", "-X", "theirs", "origin/main"),
+            by_hand(d.deploy)))
+        assert d.runs([clean]) == 0 and seen == [False]
+        assert "taking" not in load_state(d.slice_dir)
+        patch = d.slice_dir / "set-aside" / "stop-Deploy.patch"
+        assert "+by hand" in patch.read_text()
+        assert patch.name in str(entries(d, "was put aside"))
 
 
 if __name__ == "__main__":

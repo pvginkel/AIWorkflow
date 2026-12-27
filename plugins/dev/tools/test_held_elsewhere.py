@@ -21,6 +21,8 @@ if str(TOOLS) not in sys.path:
 
 import close_out_routes  # noqa: E402
 import delivery  # noqa: E402
+import delivery_gate  # noqa: E402
+import delivery_rounds  # noqa: E402
 import gate_commands  # noqa: E402
 import held_elsewhere  # noqa: E402
 import kc_environment  # noqa: E402
@@ -410,8 +412,8 @@ def test_its_tests_run_whole_where_the_gate_selects():
     with listed() as d:
         edit(d.app, ".aiworkflowrc", DOC_SELECTING_RC)
         local_commit(d.client, "src/screen.ts")
-        quiet(lambda: delivery._gate_run(
-            d.r, delivery._open_round(d.r), d.app))
+        quiet(lambda: delivery_gate._gate_run(
+            d.r, delivery_rounds._open_round(d.r), d.app))
         assert ("App", "client", "test") in d.r.ran
         assert CLIENT_TEST not in d.r.state["delivery"]["gates"][str(d.app)][
             "gate_selection"]
@@ -423,12 +425,12 @@ def test_a_round_of_the_sibling_alone_has_its_component_gated():
     with listed() as d:
         for root in (d.app, d.client):
             local_commit(root, "src/work.ts")
-        rnd = delivery._open_round(d.r)
+        rnd = delivery_rounds._open_round(d.r)
         rnd["only"] = [str(d.client)]
-        assert quiet(lambda: delivery._gate(d.r, rnd, delivery.RUN)) is None
+        assert quiet(lambda: delivery_gate._gate(d.r, rnd, delivery.RUN)) is None
         assert d.r.ran == all_of("App", "client")
         rnd["only"] = [str(d.deploy)]
-        assert delivery._gated(d.r, rnd) == [(d.deploy, None)]
+        assert delivery_gate._gated(d.r, rnd) == [(d.deploy, None)]
 
 
 def test_a_red_of_it_at_the_gate_is_a_phase_there_and_no_fixers():

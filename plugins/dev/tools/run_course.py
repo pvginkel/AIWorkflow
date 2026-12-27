@@ -15,7 +15,9 @@ and its other parts through `self`.
 
 import sys
 
-import delivery
+import delivery_commands
+import delivery_repos
+import delivery_rounds
 import fixes_delivery
 import kc_environment
 import loop_basics
@@ -120,7 +122,7 @@ class RunCourse:
             # A wrapper that outlived a driver killed alone pushes on its own,
             # with nobody holding the lease, for as long as the checks and the
             # installs below take.
-            delivery.end_left(self)
+            delivery_commands.end_left(self)
             self._end_take()
             self._read_test_rounds()
         self._owns_state = True
@@ -267,13 +269,13 @@ class RunCourse:
                 self._finish_unrun("sweep", "review")
                 # Everything that writes is over before anything goes out.
                 self._wrap_up()
-                delivery.note(self)
+                delivery_repos.note(self)
                 # `red_since`: its gate met a red no full test run has seen
                 if (self.state.get("gate_sweep") or {}).get("red_since") \
                         or self._has_unfinished_phase():
                     continue
                 self._doc_phase()
-                delivery.note(self)
+                delivery_repos.note(self)
                 if self._has_unfinished_phase():
                     continue
                 if self._deliver() or self._acceptance():
@@ -324,7 +326,7 @@ class RunCourse:
         """The last look before the run ends: the plan holds no phase to run,
         one added in the push check's nudge included, and Delivery left
         nothing to push."""
-        return not (self._has_unfinished_phase() or delivery.owes(self))
+        return not (self._has_unfinished_phase() or delivery_rounds.owes(self))
 
     def _summary(self) -> None:
         phases = self.state["phases"]

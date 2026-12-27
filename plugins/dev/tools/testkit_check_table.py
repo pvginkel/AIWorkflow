@@ -7,7 +7,7 @@ import json
 import re
 from pathlib import Path
 
-import delivery
+import delivery_rounds
 from testkit_delivery import SCAN, SCANNED, conf
 from testkit_driver import PROJECT
 from testkit_git import local_commit, sh
@@ -67,7 +67,7 @@ def makes(d, pid, root, path="src/another.py"):
 def delivers(d):
     """Delivery to its end, and the slice over: the checks it ran."""
     assert d.deliver() is False
-    delivery.tested(d.r)
+    delivery_rounds.tested(d.r)
     d.r.devlock.release(lambda *_: None)
     return checks(d.r)
 

@@ -135,7 +135,7 @@ FIXER_MINE_ASKED = ("The operator is asked what becomes\n  of it, with your "
                     "summary in front of them.")
 
 # In a red of Delivery's gate, the driver's run right before the push over what
-# the slice committed since its full test run (delivery.py).
+# the slice committed since its full test run (delivery_gate.py).
 FIXER_GATE_OPENING = """\
 The driver's gate right before slice {slice_name}'s push is red on one suite,
 and you take it first. It runs what the slice committed since its full test

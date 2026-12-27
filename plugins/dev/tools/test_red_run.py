@@ -1889,6 +1889,15 @@ def test_it_never_imports_the_driver():
                         "project_command", "sweep_prompts"}
 
 
+def test_no_text_of_a_run_is_read_as_a_full_test_run():
+    """A red of Delivery's is named by the run it is of, everywhere."""
+    assert red_run.run_said(3) == "full test run r3"
+    assert red_run.run_said("Delivery r2's gate") == "Delivery r2's gate"
+    row = {"repo": "/work/App", "component": None, "verb": "test"}
+    assert red_run.suite(row) == "App"
+    assert red_run.command(row) == "kc project test"
+
+
 if __name__ == "__main__":
     _tests = [v for k, v in sorted(globals().items())
               if k.startswith("test_") and callable(v)]

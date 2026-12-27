@@ -9,7 +9,9 @@ and its other parts through `self`.
 
 from pathlib import Path
 
-import delivery
+import delivery_rollouts
+import delivery_rounds
+import delivery_told
 import owed
 import pilot_steps
 import run_tail
@@ -121,7 +123,7 @@ class RunAcceptance:
         project has `test_phase` off, it has no procedure doc and touches no
         stage either."""
         strategy = self.cfg.test_strategy if self.cfg.test_phase else None
-        pushes = (bool(strategy) and not delivery.by_driver(self)
+        pushes = (bool(strategy) and not delivery_rounds.by_driver(self)
                   and self._push_on())
         base = self._base_branch(self.repo_root)
         stage = ""
@@ -147,7 +149,7 @@ class RunAcceptance:
             hold_block=self._hold_block() if pushes else "",
             push_line=(PUSH_CHECK_LINE.format(cap=PUSH_NUDGE_CAP)
                        if pushes else ""),
-            delivered_block=delivery.told(self),
+            delivered_block=delivery_told.told(self),
             rulings_block=self._rulings_block(pushes),
             sweep_block=self._sweep_block(
                 self.state["gate_sweep"], SWEEP_STANCE_TEST_GREEN if pushes
@@ -182,10 +184,10 @@ class RunAcceptance:
         can take an hour and more, and the next round of Delivery takes it
         before it pushes. Kept, where all that is left is a push."""
         if self.cfg.test_phase or (self.devlock.configured
-                                   and delivery.broken(self)):
+                                   and delivery_rollouts.broken(self)):
             self._acquire_devlock("acceptance")
         again = self._test_phase()
-        delivery.tested(self)
+        delivery_rounds.tested(self)
         if self._has_unfinished_phase():
             self.devlock.release(self.log)
         return again

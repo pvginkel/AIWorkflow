@@ -1,10 +1,12 @@
 """A slice at Delivery's door, in real git with a bare origin for each repo: the
 loop that takes it through, the project's `[delivery]` table and its commands,
-and what a test-fixer does there. Stdlib only.
+what a test-fixer does there, what another hand pushes, and what is read of a
+round behind it. Stdlib only.
 """
 
 import contextlib
 import io
+import itertools
 import json
 import os
 import shutil
@@ -13,7 +15,8 @@ import tempfile
 import time
 from pathlib import Path
 
-import delivery
+import delivery_record
+import delivery_told
 import loop_git
 from loop_errors import Bailout
 from testkit_driver import PROJECT, RunLoop, patched
@@ -378,7 +381,7 @@ def dies_unasked(mark="asks"):
         def save():
             real()
             if not loop.state.get("bailouts") and any(
-                    mark in row for rnd in delivery._rounds(loop)
+                    mark in row for rnd in delivery_record._rounds(loop)
                     for row in rnd["pushes"]):
                 raise KeyboardInterrupt
         loop._save_state = save
@@ -429,3 +432,59 @@ def left_running(slice_dir):
     finally:
         left.kill()
         left.wait()
+
+
+def told_of(d, root):
+    """The dispatch's lines on the pushes of `root`: the last one's, then
+    each earlier one's."""
+    lines = delivery_told.told(d.r).splitlines()
+    at = next(n for n, ln in enumerate(lines)
+              if ln.startswith(f"  - {root}: "))
+    return [lines[at], *itertools.takewhile(
+        lambda ln: ln.startswith("    - before it"), lines[at + 1:])]
+
+
+def by_hand(root):
+    """Somebody else's push of the repo's base as it stands."""
+    sh(root, "push", "-q", "origin", "main")
+
+
+def steps(d):
+    """What the driver did but for its gates, whose greens cost nothing."""
+    return [step for step in d.r.did if not step.startswith("gate ")]
+
+
+def third(d, name="Site"):
+    """One more repo of the run, with a commit of the slice's to push."""
+    root = d.app.parent / name
+    (root / ".kubecoder").mkdir(parents=True)
+    (root / ".kubecoder" / "project.yaml").write_text("projects: {}\n")
+    sh(root, "init", "-q", "-b", "main")
+    sh(root, "add", "-A")
+    sh(root, "commit", "-qm", "init")
+    with_origin(root.parent, root)
+    local_commit(root, "src/slice.py")
+    d.r.state["bases"][str(root)] = "main"
+    d.r._save_state()
+    return root
+
+
+def broken_by(*commits):
+    """The `follow` commands of a stage that `commits` broke: each says 2 of
+    one of those whenever it is asked, and 0 of any other, a page of docs'
+    among them."""
+    return {FOLLOW: [lambda loop, env, log: 2 if env["DEV_PUSH_COMMIT"]
+                     in commits else 0] * 12}
+
+
+def live(d, words="the rollout of"):
+    return [e for e in entries(d, words) if not e["strike"]]
+
+
+def red_app(**kw):
+    """App's build is red, by its own order ahead of Deploy's chart, and its
+    red phase is the test-fixer's to place: in Deploy, given `placed`."""
+    placed = kw.pop("placed", "in_slice")
+    return door(loop=BuildLoop, here=[[T1] if placed == "in_slice" else []] * 9,
+                script=[fixer("issues", placed, target="../Deploy")] * 3,
+                commands={FOLLOW: [lists_red(T1)]}, **kw)

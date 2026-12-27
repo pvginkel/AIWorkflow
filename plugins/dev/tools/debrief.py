@@ -442,7 +442,7 @@ def _between(state: dict) -> str | None:
     return span(seconds)
 
 
-# How a round of Delivery ended (delivery.py), as the figures say it.
+# How a round of Delivery ended (delivery_record.py), as the figures say it.
 DELIVERY_ENDS = {"delivered": "delivered", "rollout_failed": "a rollout failed",
                  "agent": "left to the session to push",
                  "kept": "nothing to push", "back": "back to the code"}

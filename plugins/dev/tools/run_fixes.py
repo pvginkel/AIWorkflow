@@ -11,7 +11,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-import delivery
+import delivery_commands
 import fixes_delivery
 import kc_environment
 import loop_basics
@@ -311,7 +311,7 @@ class RunFixes:
         the end follow whatever happened. A repo the pass cannot set up is no
         soft failure, nor is a stop of its delivery: both go through to
         `_fixes`, before the record and the end."""
-        delivery.end_left(self)     # before the installs, as at a run's start
+        delivery_commands.end_left(self)     # before the installs, as at a run's start
         fx = self.state.get("fixes")
         stage = fx.get("stage") if isinstance(fx, dict) else None
         # `landing` is the delivery of a pass an older plugin stopped in

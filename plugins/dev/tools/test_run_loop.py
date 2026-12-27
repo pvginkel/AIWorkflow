@@ -15,7 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import delivery  # noqa: E402
+import delivery_checks  # noqa: E402
 import detached_run  # noqa: E402
 import kc_environment  # noqa: E402
 import plugin_install  # noqa: E402
@@ -459,7 +459,7 @@ def test_dry_run_names_a_repo_whose_push_no_check_reads():
         for unread in ({root: "`[delivery]` has no entry for it"}, {}):
             out = io.StringIO()
             with contextlib.redirect_stdout(out), patched(
-                    delivery, unread=lambda *a, u=unread: u):
+                    delivery_checks, unread=lambda *a, u=unread: u):
                 run_loop.cmd_dry_run(loop)
             assert (f"  unchecked  root={root}  `[delivery]` has no entry for "
                     "it: its push goes out with no check read"

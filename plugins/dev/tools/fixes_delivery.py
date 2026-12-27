@@ -2,7 +2,7 @@
 """The fixes pass's delivery (${CLAUDE_PLUGIN_ROOT}/docs/run-loop.md § The
 fixes pass): what the operator ruled `fix now`, committed on branches of the
 pass's own, gated, checked, pushed and followed to the end of its build and its
-rollout, by the steps of a round of Delivery's (delivery.py).
+rollout, by the steps of a round of Delivery's (the modules `delivery_*.py`).
 
 **The fixes stand on their branch, and no base has them before origin does.** A
 stop can stand for days, and other work goes on in the same checkouts: on the
@@ -49,7 +49,17 @@ from pathlib import Path
 from typing import NamedTuple
 
 import check_table
-import delivery
+import delivery_checks
+import delivery_commands
+import delivery_gate
+import delivery_push
+import delivery_record
+import delivery_red_build
+import delivery_repos
+import delivery_road
+import delivery_rollouts
+import delivery_rounds
+import delivery_turns
 import let_out
 import over_a_stop
 import owed
@@ -61,6 +71,7 @@ from close_out_edits import strike_entry
 from close_out_store import ReportError, _read_store, find_by_headline
 from close_out_text import _join
 from loop_errors import Bailout, FixesLeftOut
+from project_command import tail as _tail
 from slice_commits import LIKELY, SURE, Commit, match
 
 # The stage of `fixes` the round is in, and the operator's two answers that the
@@ -70,8 +81,8 @@ GO_ON, LEAVE_OUT = "go-on", "leave-out"
 # The stops `--go-on` goes on over, each about a push that is out.
 RED, ROLLOUT = "delivery_red", "rollout_failed"
 GONE_OVER = (RED, ROLLOUT)
-# How a round of the pass's ends beside delivery.py's own ways: what was not on
-# origin left out.
+# How a round of the pass's ends beside Delivery's own ways (delivery_record.py):
+# what was not on origin left out.
 LEFT = "left_out"
 
 
@@ -316,7 +327,7 @@ def _owe_follow(loop, fx: dict, key: str, info: dict) -> None:
     """What of the pass is on origin and in no push of the driver's, on record
     as owed a follow: somebody else pushed it, over a stop or before the
     delivery first looked."""
-    unsettled = delivery._record(loop)["unsettled"]
+    unsettled = delivery_record._record(loop)["unsettled"]
     pushed = [row["commit"] for row in _pushes(loop, fx)
               if row["repo"] == key and row["pushed"]]
     late = [sha for sha in info["out"]
@@ -327,7 +338,7 @@ def _owe_follow(loop, fx: dict, key: str, info: dict) -> None:
 
 def _pushes(loop, fx: dict) -> list[dict]:
     """The pushes the pass made, in order."""
-    return [row for rnd in delivery._rounds(loop)[fx["rounds_before"]:]
+    return [row for rnd in delivery_record._rounds(loop)[fx["rounds_before"]:]
             for row in rnd["pushes"]] if "rounds_before" in fx else []
 
 
@@ -569,12 +580,12 @@ def went(loop, fx: dict, key: str) -> str:
         return ("pushed by another hand" if fx["repos"][key].get("out")
                 else "not pushed")
     return ("pushed by another hand, " if "by" in row else "pushed, ") + {
-        delivery.ALL: "its build and its rollout followed to their end",
-        delivery.PUSHED: "with no command that follows what it starts",
-        delivery.FAILED: "its build green and its rollout failed",
-        delivery.ACCEPTED: "its build red, and gone on over at the operator's "
+        delivery_record.ALL: "its build and its rollout followed to their end",
+        delivery_record.PUSHED: "with no command that follows what it starts",
+        delivery_record.FAILED: "its build green and its rollout failed",
+        delivery_record.ACCEPTED: "its build red, and gone on over at the operator's "
                            "word",
-        delivery.RED: "its build red",
+        delivery_record.RED: "its build red",
     }.get(row["outcome"], "and not followed to the end of its build")
 
 
@@ -617,14 +628,14 @@ def deliver(loop, fx: dict) -> None:
     not: the round goes on over what is out already, until that came to its
     end too."""
     if "rounds_before" not in fx:
-        fx["rounds_before"] = len(delivery._rounds(loop))
-        fx["gates_before"] = delivery._record(loop)["gate_runs"]
+        fx["rounds_before"] = len(delivery_record._rounds(loop))
+        fx["gates_before"] = delivery_record._record(loop)["gate_runs"]
         fx["run_pushed"] = push_ask.went_out(loop)
-        for rnd in delivery._rounds(loop)[-1:]:
+        for rnd in delivery_record._rounds(loop)[-1:]:
             if rnd["outcome"] is None:
-                delivery._over(loop, rnd, delivery.BACK, "the run ended")
+                delivery_rounds._over(loop, rnd, delivery_record.BACK, "the run ended")
     with _scoped(loop, fx):
-        delivery.end_left(loop)
+        delivery_commands.end_left(loop)
         try:
             _look(loop, fx)
             if not loop._pass_repos:
@@ -657,7 +668,7 @@ def _over_already(loop, fx: dict) -> bool:
     """Whether the pass's round had come to its end when a stop cut the stage
     short behind it: another round would look at what is out once more."""
     return any(rnd["outcome"] is not None
-               for rnd in delivery._rounds(loop)[fx["rounds_before"]:])
+               for rnd in delivery_record._rounds(loop)[fx["rounds_before"]:])
 
 
 def take(loop, answer: tuple[str, str] | None) -> None:
@@ -678,15 +689,15 @@ def take(loop, answer: tuple[str, str] | None) -> None:
     if stop in GONE_OVER:
         at = fx.pop("asked_on", None)
         rows = [row for row in rows if [row["repo"], row["commit"]] == at]
-        if rows and rows[-1]["outcome"] != delivery.ALL:
+        if rows and rows[-1]["outcome"] != delivery_record.ALL:
             for row in rows:
                 row["went_on"] = words
-            delivery._ended(loop, rows[-1], delivery.ACCEPTED if stop == RED
-                            else delivery.FAILED)
+            delivery_rollouts._ended(loop, rows[-1], delivery_record.ACCEPTED if stop == RED
+                                     else delivery_record.FAILED)
     elif what == LEAVE_OUT and rows and _untold(rows[-1]):
         rows[-1]["went_on"] = words
-        delivery._ended(loop, rows[-1], delivery.OVERTAKEN)
-        delivery._record(loop)["unsettled"].pop(rows[-1]["repo"], None)
+        delivery_rollouts._ended(loop, rows[-1], delivery_record.OVERTAKEN)
+        delivery_record._record(loop)["unsettled"].pop(rows[-1]["repo"], None)
     loop._save_state()
     loop.log(f"[fixes] the operator's answer: {what}, \"{words}\"")
 
@@ -695,7 +706,7 @@ def _untold(row: dict) -> bool:
     """Whether the command that follows the push `row` could not tell."""
     ran = row["follow"]
     return row["pushed"] and row["outcome"] is None and ran is not None \
-        and ran["exit"] not in delivery.FOLLOW_SAID
+        and ran["exit"] not in delivery_commands.FOLLOW_SAID
 
 
 # -- the branches, the bases, and who else is there ----------------------------
@@ -811,7 +822,7 @@ def _take_up(loop, fx: dict) -> None:
     _looked(loop)
     if _fixing(loop):       # a session goes back to its work there
         loop._fixes_setup()
-    delivery.finish_open_round(loop)
+    delivery_gate.finish_open_round(loop)
     for root, info in _own_branches(loop, fx):
         if info["commits"] and loop._worktree_dirty(root):
             raise _dirty(root)
@@ -882,7 +893,7 @@ def _let_go(loop, fx: dict) -> None:
     for row in _pushes(loop, fx):
         if row["outcome"] is not None or row["pushed"]:
             continue
-        out = delivery._on_origin(loop, Path(row["repo"]), row)
+        out = delivery_push._on_origin(loop, Path(row["repo"]), row)
         if out is None:
             raise Bailout(
                 "blocked",
@@ -892,12 +903,12 @@ def _let_go(loop, fx: dict) -> None:
                         "is left out once it can. Take the pass up then.")
         row["pushed"] = out
         if not out:
-            delivery._ended(loop, row, delivery.NOT_PUSHED)
+            delivery_rollouts._ended(loop, row, delivery_record.NOT_PUSHED)
     _read(loop, fx)
     for key, info in list(loop._pass_repos.items()):
         root = Path(key)
         rest = [row for row in info["commits"] if row[0] not in info["out"]]
-        if not rest and (info.get("shared") or not delivery._ahead(
+        if not rest and (info.get("shared") or not delivery_repos._ahead(
                 loop, root, info["base"])):
             continue
         if not info.get("shared"):
@@ -919,7 +930,7 @@ def _let_go(loop, fx: dict) -> None:
         info["left"] = held + [row for row in rest if row not in held]
         info["commits"] = [row for row in info["commits"] if row not in rest]
         if not info["out"] or _seen_through(loop, fx, key, info):
-            delivery._record(loop)["unsettled"].pop(key, None)
+            delivery_record._record(loop)["unsettled"].pop(key, None)
         # an empty commit that was to have a red build made again goes with the
         # rest, and that build is asked about anew
         anew = [row["commit"] for row in _pushes(loop, fx) if row["repo"] == key
@@ -942,7 +953,7 @@ def _let_go(loop, fx: dict) -> None:
 def _reported(loop, root: Path) -> set[str]:
     """The commits in `root` that test-fixers reported, and those by which the
     driver had a build made again."""
-    out = {row["again"] for rnd in delivery._rounds(loop)
+    out = {row["again"] for rnd in delivery_record._rounds(loop)
            for row in rnd["pushes"] if row.get("again")
            and row["repo"] == str(root)}
     for rec in loop.state.get("base_dispatches") or ():
@@ -959,7 +970,7 @@ def _seen_through(loop, fx: dict, key: str, info: dict) -> bool:
     """Whether the last push of what a repo has out came to its end."""
     row = next((row for row in reversed(_pushes(loop, fx))
                 if row["repo"] == key and row["pushed"]), None)
-    return row is not None and row["outcome"] in delivery.SETTLED \
+    return row is not None and row["outcome"] in delivery_record.SETTLED \
         and _in(loop, Path(key), info["out"][-1], row["commit"])
 
 
@@ -977,21 +988,21 @@ def _round(loop, fx: dict) -> None:
     With what is not on origin left out, it is the round of what is out alone:
     nothing is owed before a push any more, and there is none but the empty
     commit by which the operator has a red build made again."""
-    rnd = delivery._open_round(loop)
+    rnd = delivery_rounds._open_round(loop)
     if rnd.get("pass") is None:
         rnd["pass"] = "fixes"
-        for gate in delivery._record(loop)["gates"].values():
+        for gate in delivery_record._record(loop)["gates"].values():
             gate.pop("gate_red", None)      # the run's last, and answered
     _look_again(loop, rnd)
     if loop._push_on():     # a stop can stand for days: before the first gate
         _onto_origin(loop, fx)
     while True:
-        delivery._first_table(loop, rnd)
+        delivery_rounds._first_table(loop, rnd)
         _read(loop, fx)
         left = bool(fx.get("reason"))
         if loop._push_on():     # on record before a stop, over which another
-            delivery._anything_owed(loop)       # hand may push
-        going = not left or bool(delivery._going(loop))
+            delivery_repos._anything_owed(loop)       # hand may push
+        going = not left or bool(delivery_repos._going(loop))
         stood = {key: info["tip"] for key, info in loop._pass_repos.items()}
         read: dict[str, str] = {}
         if not left:
@@ -1002,37 +1013,37 @@ def _round(loop, fx: dict) -> None:
         loop._fixes_setup()     # what runs a suite from here on finds it so
         if going:
             try:
-                if delivery._gate(loop, rnd, PASS) == delivery.FIXED:
+                if delivery_gate._gate(loop, rnd, PASS) == delivery_road.FIXED:
                     continue
             except Bailout as late:
                 if late.reason != "timeout":
                     raise _or_left_out(loop, fx, late) from None
                 _late(loop, rnd, stood, late.details)
                 continue
-            read = delivery._checks(loop, rnd, PASS)
+            read = delivery_checks._checks(loop, rnd, PASS)
         if not loop._push_on():
             _land_here(loop, fx)
             loop.log("[fixes] the project does not push — the fixes stay local")
-            delivery._over(loop, rnd, delivery.KEPT)
+            delivery_rounds._over(loop, rnd, delivery_record.KEPT)
             return
         if _onto_origin(loop, fx):
             continue
-        if delivery._anything_owed(loop) and loop.devlock.configured \
+        if delivery_repos._anything_owed(loop) and loop.devlock.configured \
                 and not loop.devlock.held:
             loop._acquire_devlock("fixes delivery")
             continue            # origin may have moved up to here
-        owed_ = delivery._next(loop, rnd)
+        owed_ = delivery_turns._next(loop, rnd)
         if owed_ is None:
-            failed = any("went_on" in row and row["outcome"] == delivery.FAILED
+            failed = any("went_on" in row and row["outcome"] == delivery_record.FAILED
                          for row in rnd["pushes"])
-            delivery._over(loop, rnd, LEFT if left else
-                           delivery.FAILED if failed else delivery.ALL,
-                           fx.get("reason"))
+            delivery_rounds._over(loop, rnd, LEFT if left else
+                                  delivery_record.FAILED if failed else delivery_record.ALL,
+                                  fx.get("reason"))
             return
         root, base, row = owed_
-        if row is None and not delivery._as_read(loop, root, base, stood, read):
+        if row is None and not delivery_checks._as_read(loop, root, base, stood, read):
             continue            # the gate and the checks come first
-        if delivery._send(loop, rnd, root, base, row, PASS) == delivery.FAILED:
+        if delivery_push._send(loop, rnd, root, base, row, PASS) == delivery_record.FAILED:
             _ask_rollout(loop, fx, rnd["pushes"][-1])
 
 
@@ -1051,7 +1062,7 @@ def _onto_origin(loop, fx: dict) -> bool:
         _end_rebase(loop, root, info)
         _up_to_out(loop, root, info)
     loop._save_state()
-    if behind := delivery._left(loop):
+    if behind := delivery_repos._left(loop):
         raise FixesLeftOut("origin moved, and the driver could not take it "
                            "in: " + "; ".join(f"{root.name}, {why}"
                                               for root, why in behind))
@@ -1107,8 +1118,8 @@ def _look_again(loop, rnd: dict) -> None:
     unless the operator went on over it: a rollout that was late, or that was
     put right since, reads as delivered then."""
     for row in rnd["pushes"][-1:]:
-        if row["outcome"] == delivery.FAILED and "went_on" not in row:
-            delivery._record(loop)["unsettled"][row["repo"]] = {
+        if row["outcome"] == delivery_record.FAILED and "went_on" not in row:
+            delivery_record._record(loop)["unsettled"][row["repo"]] = {
                 "from": row["from"], "commit": row["commit"]}
             loop._save_state()
 
@@ -1131,7 +1142,7 @@ def _gate_red(loop, rnd: dict, root: Path, cmd: str, log: Path,
               start: int) -> str | None:
     """A red of the pass's gate. None where the gate goes on over it: run once
     more on the same tree first, then passed over where a run's gate would
-    (`delivery._passed_over`), or where the same command is red on the commit
+    (`delivery_gate._passed_over`), or where the same command is red on the commit
     the fixes stand on. Any other is theirs: the test-fixer has a round where
     it is a suite of the pass's own repo, and what stands after it leaves the
     fixes out. One of the suite that the full test run noted is on record
@@ -1145,11 +1156,11 @@ def _gate_red(loop, rnd: dict, root: Path, cmd: str, log: Path,
         loop.log(f"[fixes] `{cmd}` in {root.name} is red with the fixes — once "
                  "more on the same tree before anything is concluded")
         return None
-    row = delivery._gate_row(loop, rnd, root, cmd, log)
-    if delivery._passed_over(loop, rnd, root, row, cmd, log, start, True):
+    row = delivery_gate._gate_row(loop, rnd, root, cmd, log)
+    if delivery_gate._passed_over(loop, rnd, root, row, cmd, log, start, True):
         return None
-    run = delivery._keep_run(loop, rnd, f"the fixes pass's gate, round "
-                             f"{rnd['round']}", [row])
+    run = delivery_gate._keep_run(loop, rnd, f"the fixes pass's gate, round "
+                                  f"{rnd['round']}", [row])
     if "held" in row:
         return _held_red(loop, rnd, root, row, cmd, log)
     outcome, bare = loop._red_without(root, cmd, log, start)
@@ -1160,13 +1171,13 @@ def _gate_red(loop, rnd: dict, root: Path, cmd: str, log: Path,
                           "and once more on the commit they stand on, so it "
                           "is older than they are",
                           f"\n- the run without them: {bare}")
-        delivery._accept(loop, rnd, root, cmd, log,
-                         f"red without the fixes too ({bare})")
+        delivery_gate._accept(loop, rnd, root, cmd, log,
+                              f"red without the fixes too ({bare})")
         return None
     said = ""
-    if delivery._fixable(loop, row) and not loop.state["fixes"].get("reason"):
-        if delivery._fixer_settles(loop, run, row):
-            return delivery.FIXED
+    if delivery_gate._fixable(loop, row) and not loop.state["fixes"].get("reason"):
+        if delivery_gate._fixer_settles(loop, run, row):
+            return delivery_road.FIXED
         rec = loop._suite_fixer(row)
         said = (". " + red_run.fixer_said(rec, run["run"])) if rec else ""
     raise FixesLeftOut(
@@ -1195,8 +1206,8 @@ def _held_red(loop, rnd: dict, root: Path, row: dict, cmd: str,
             f"in {held}, is red with them on two runs ({log.name})")
     _report_older(loop, root, row, cmd,
                   f"and its files are in {held}, which they did not change")
-    delivery._accept(loop, rnd, root, cmd, log,
-                     f"its files are in {held}, which the fixes did not change")
+    delivery_gate._accept(loop, rnd, root, cmd, log,
+                          f"its files are in {held}, which the fixes did not change")
 
 
 def _report_older(loop, root: Path, row: dict, cmd: str, why: str,
@@ -1378,7 +1389,7 @@ def _ask_push(loop, fx: dict) -> None:
     in a repo that the operator agreed to no push of, and that the run did not
     push either: a push that deploys wants their word where no grant has it
     (push_ask.py)."""
-    new = [root for root, _ in push_ask.unasked(loop, delivery._going(loop))
+    new = [root for root, _ in push_ask.unasked(loop, delivery_repos._going(loop))
            if str(root) not in (fx.get("run_pushed") or ())]
     if not new:
         return
@@ -1408,7 +1419,7 @@ def _ask_push(loop, fx: dict) -> None:
 def _check_hold(loop, root: Path, base: str, ran: dict, over: str) -> None:
     """The stop on a check that holds the push. As in a run nothing passes one
     that the file names but the check itself."""
-    said = delivery._held_said(root, base, ran, over)
+    said = delivery_checks._held_said(root, base, ran, over)
     gone = check_table.dropped(loop, root, ran["cmd"])
     fx, key = loop.state["fixes"], str(root)
     waits = ("What waits there was committed since the fixes went out, by the "
@@ -1428,12 +1439,12 @@ def _check_hold(loop, root: Path, base: str, ran: dict, over: str) -> None:
                         "fixes out",
             "body": f"The project's check before a push did not pass: {said}. "
                     f"{waits} {_where(fx, [key])}\n\n"
-                    + (gone or delivery.HOLD_ADVICE)
-                    + f"The end of its output:\n\n{delivery._tail(ran['log'])}",
-            "options": [delivery.CLEAR,
-                        check_table.RETIRE if gone else delivery.ACCEPT,
+                    + (gone or delivery_checks.HOLD_ADVICE)
+                    + f"The end of its output:\n\n{_tail(ran['log'])}",
+            "options": [delivery_checks.CLEAR,
+                        check_table.RETIRE if gone else delivery_checks.ACCEPT,
                         _leave(loop, fx)],
-            "recommend": delivery.CLEAR["label"]}])
+            "recommend": delivery_checks.CLEAR["label"]}])
 
 
 def _behind(loop, fx: dict) -> str:
@@ -1464,13 +1475,13 @@ def _ask_build(loop, name: str, root: Path, row: dict, rows: list[dict],
     _read(loop, fx)
     fx["asked_on"] = [row["repo"], row["commit"]]
     here = [r for r in rows if r["component"]]
-    body, details, fixer = delivery._build_facts(loop, name, rows)
-    go_on, build = "Go on", delivery.BUILD_AGAIN["label"]
+    body, details, fixer = delivery_red_build._build_facts(loop, name, rows)
+    go_on, build = "Go on", delivery_red_build.BUILD_AGAIN["label"]
     why = ("I recommend a card for it: a second build of the same code was "
            "red, so a third would most likely be as well." if rebuilt else
            "I recommend a card for it: the tests are red in this environment "
            "too, so another build would most likely be red as well."
-           if here else delivery._why_again(rows[0]))
+           if here else delivery_red_build._why_again(rows[0]))
     raise Bailout(
         "delivery_red", question=True,
         details=f"{name} is red, and the fixes pass has no phase to send it "
@@ -1487,7 +1498,7 @@ def _ask_build(loop, name: str, root: Path, row: dict, rows: list[dict],
                 + (" The test-fixer did not settle it." if fixer else "")
                 + f" {why}", *_left_beside(fx, str(root)), *body]),
             "options": [
-                delivery.BUILD_AGAIN,
+                delivery_red_build.BUILD_AGAIN,
                 {"label": go_on,
                  "line": "The fixes stay on origin with their build red, and "
                          "the red is filed as a card." + _behind(loop, fx)},
@@ -1506,7 +1517,7 @@ def _ask_rollout(loop, fx: dict, row: dict) -> None:
         row["event"] = said
     fx["asked_on"] = [row["repo"], row["commit"]]
     name, ran = Path(row["repo"]).name, row["follow"]
-    delivery._rollout_entry(
+    delivery_rollouts._rollout_entry(
         loop, row, "Notable events",
         f"The rollout of {name} at {row['commit'][:12]} failed",
         "what the stage runs is not known. The fixes pass stopped on it and "
@@ -1515,7 +1526,7 @@ def _ask_rollout(loop, fx: dict, row: dict) -> None:
         ROLLOUT, question=True,
         details=f"{row['commit'][:12]} in {name} is on origin with its build "
                 f"green, and its rollout failed or did not come: "
-                f"`{ran['cmd']}`, {delivery._exited(ran)} (output: "
+                f"`{ran['cmd']}`, {delivery_commands._exited(ran)} (output: "
                 f"{ran['log']}).",
         asks=[{
             "kind": "decision",
@@ -1527,7 +1538,7 @@ def _ask_rollout(loop, fx: dict, row: dict) -> None:
                     "come. I recommend looking again, once you have put right "
                     "what stopped it if anything did: a rollout that was only "
                     "late reads as delivered then.\n\nThe end of its output:"
-                    f"\n\n{delivery._tail(ran['log'])}"
+                    f"\n\n{_tail(ran['log'])}"
                     + "".join(f"\n\n{part}" for part in
                               _left_beside(fx, row["repo"])),
             "options": [
@@ -1584,7 +1595,7 @@ def _tell_found(loop, fx: dict) -> None:
         name, commit = Path(row["repo"]).name, row["commit"][:12]
         cut = ran.get("cut")
         ended = ("was cut off by a stop" if cut else
-                 f"ended with {delivery._exited(ran)}")
+                 f"ended with {delivery_commands._exited(ran)}")
         headline = (f"The fixes went out to {name} at {commit}, and the command "
                     f"that pushed them {ended}")
         try:
@@ -1597,7 +1608,7 @@ def _tell_found(loop, fx: dict) -> None:
             f"The push is on origin. `{ran['cmd']}` looks at more than the "
             "push itself, and what it says of that is in its output alone: "
             "the fixes pass has no session that reads it.\n\nThe end of that "
-            f"output:\n\n{delivery._tail(ran['log'])}\n\nAll of it: "
+            f"output:\n\n{_tail(ran['log'])}\n\nAll of it: "
             f"{ran['log']}, its files in {ran['dir']}.",
             consequence="where it names something on the stage that is still "
                         "wrong, nobody is on it.",
@@ -1605,7 +1616,7 @@ def _tell_found(loop, fx: dict) -> None:
                      "something is, a card for that",
             provenance=f"witnessed — `{ran['cmd']}`, "
                        + ("cut off by a stop of the pass" if cut else
-                          delivery._exited(ran)),
+                          delivery_commands._exited(ran)),
             labels=FOUND_LABELS)
 
 
@@ -1621,7 +1632,7 @@ def _close_events(loop, fx: dict) -> None:
     for eid, row in {row["event"]: last[row["repo"], row["commit"]]
                      for row in _pushes(loop, fx) if row.get("event")}.items():
         why = ("the same push, followed again, is delivered"
-               if row["outcome"] == delivery.ALL else
+               if row["outcome"] == delivery_record.ALL else
                f"the operator went on over it: {row['went_on']}"
                if "went_on" in row else fx.get("reason") or "the pass is over")
         try:
@@ -1630,7 +1641,7 @@ def _close_events(loop, fx: dict) -> None:
             loop.log(f"[fixes] {eid} not struck ({e})")
 
 
-PASS = delivery.Road(_gate_red, _build_red, _check_hold, _ask_build)
+PASS = delivery_road.Road(_gate_red, _build_red, _check_hold, _ask_build)
 
 
 # -- the end ----------------------------------------------------------------------
@@ -1641,9 +1652,9 @@ def _settle(loop, fx: dict) -> None:
     nothing on it is kept there alone; and what was left out said to stand
     where a base holds it all the same. Run again after a stop it finds the
     same."""
-    for rnd in delivery._rounds(loop)[fx["rounds_before"]:]:
+    for rnd in delivery_record._rounds(loop)[fx["rounds_before"]:]:
         if rnd["outcome"] is None:
-            delivery._over(loop, rnd, LEFT, fx.get("reason"))
+            delivery_rounds._over(loop, rnd, LEFT, fx.get("reason"))
     for root, info in _own_branches(loop, fx):
         base, line = info["base"], info["branch"]
         if _is(loop, root, line):

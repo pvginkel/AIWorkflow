@@ -10,7 +10,7 @@ and its other parts through `self`.
 
 from pathlib import Path
 
-import delivery
+import delivery_repos
 import put_aside
 import slice_commits
 from loop_errors import Bailout
@@ -198,7 +198,7 @@ class RunBranch:
                 ps["landed"] = landing
             ps.update(status="merged", stage=None)
             slice_commits.find(self, phase_id, ps)
-            delivery.note(self)
+            delivery_repos.note(self)
         put_aside.unseen(self, root, ps)
         self._clear_merged_branch(phase_id, ps, root, base, branch)
         self.log(f"[P{phase_id}] already merged into {base} "

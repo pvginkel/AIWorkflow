@@ -9,7 +9,7 @@ and its other parts through `self`.
 import re
 from pathlib import Path
 
-import delivery
+import delivery_rounds
 from driver_config import TIMEOUTS
 from loop_basics import _read_json
 from loop_errors import Bailout
@@ -105,8 +105,8 @@ class RunCriteria:
         is held to a verdict on it, one with an `owed_after` too, whose `owed`
         as it stands is the round's before (`_keep_owed`)."""
         gaps = verdict_gaps(self.verification_path,
-                            to_come=delivery.waits(self))
-        if delivery.waits(self):
+                            to_come=delivery_rounds.waits(self))
+        if delivery_rounds.waits(self):
             return gaps
         was = self.state.get("owed_to_push") or {}
         return gaps + [
@@ -119,8 +119,8 @@ class RunCriteria:
         """The criteria an acceptance round leaves `owed` to a push still to
         come, by the repo their rationale names, for the round after it to rule
         (`_verdict_gaps`)."""
-        waiting = [root.name for root in delivery.left_over(self)] \
-            if delivery.waits(self) else []
+        waiting = [root.name for root in delivery_rounds.left_over(self)] \
+            if delivery_rounds.waits(self) else []
         kept = {vid: why for vid, why
                 in owed_verdicts(self.verification_path).items()
                 if any(re.search(rf"\b{re.escape(name)}\b", why)
