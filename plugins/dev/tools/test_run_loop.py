@@ -30918,7 +30918,9 @@ def test_the_gate_mark_minutes_are_the_repos_and_forty_where_it_sets_none():
 def launch(slice_dir, resume, driver_list, mode="ok"):
     """`run --detach` with a driver that has seeded `driver_list` and
     started on it by the time the launcher reads it: what the launcher
-    printed, and what reached Pilot."""
+    printed, and what reached Pilot. The repo it runs in is the record's own
+    temporary folder, which has no `.aiworkflowrc`: the one the suite is
+    started from may have one, whose steps the list would take."""
     def detach(body, log_path):
         state = _read_state(slice_dir)
         state["progress"] = driver_list
@@ -30930,7 +30932,9 @@ def launch(slice_dir, resume, driver_list, mode="ok"):
         "slice_dir": str(slice_dir), "resume": resume, "verbose": False,
         "dry_run": False, "detach": True, "step": None,
         "spec_push": False})()
-    with pilot(mode) as fake, patched(run_loop, detach=detach), \
+    with pilot(mode) as fake, \
+            patched(run_loop, detach=detach,
+                    _git_toplevel=lambda: slice_dir.parents[1]), \
             contextlib.redirect_stdout(out):
         run_loop.cmd_run(args)
     return out.getvalue(), fake.sent
