@@ -36,7 +36,7 @@ is a fresh context reading its inputs from the slice folder and leaving its outp
 slice 038 it re-entered repeatedly and carried 70 % of the slice's cost re-priming context
 (`workflow-improvements/ANALYSIS.md`; **measured**). The redesign's first validation cut its share
 to about 13 % (`workflow-improvements/PLAN.md`, slice 072).
-*Stated in:* the repo's `CLAUDE.md` § Architecture; `workflow-improvements/PLAN.md` is where the
+*Stated in:* [`architecture.md`](../architecture.md); `workflow-improvements/PLAN.md` is where the
 sentence was coined.
 
 **Scripts drive, agents judge.** Gates, git, caps, stamping, parsing, rendering, the push and the
@@ -51,7 +51,7 @@ after hand-typed entries drifted from the template and, on slice 154, 10 of the 
 struck but full-bodied ahead of the six the operator had to decide on (**measured**). Then the tail
 redesign took from sessions what an exit code decides there: a consult after every full run, and a
 test agent that sat out the build ([`improvements.md`](improvements.md) § 9).
-*Stated in:* `CLAUDE.md` § Architecture; `run-loop.md`; `close-out.md`.
+*Stated in:* [`architecture.md`](../architecture.md); `run-loop.md`; `close-out.md`.
 
 **The loops bail, they don't chat.** Exit 3 is an error, exit 4 a question only the operator can
 answer, rendered as a document the stage registers with Pilot; exit 7 a halt. Loop stdout never
@@ -345,7 +345,7 @@ preflight.
 constant of the template era became either a `kc` call or a line in the project's own contract.
 Onboarding a second project (Ansible) then showed the test, doc and devlock phases had to be
 switches, not KubeCoder-shaped defaults (v0.9.0).
-*Stated in:* `CLAUDE.md` § Architecture;
+*Stated in:* [`architecture.md`](../architecture.md);
 [`project-contract.md`](../../plugins/dev/docs/project-contract.md).
 
 **No item is ever closed by machine judgment alone; the operator's words are recorded verbatim.**

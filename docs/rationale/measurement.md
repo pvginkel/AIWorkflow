@@ -351,7 +351,7 @@ Things that mislead a reader of the record, each learned once.
   from commits authored inside that window
   ([risk-review-2026-08-27.md](../research/risk-review-2026-08-27.md)). A "vanished-round" trap of
   the same family — a round whose session died without a verdict leaves no history row — is in
-  `CLAUDE.md` § Commands, *Reading a run*.
+  [`architecture.md`](../architecture.md) § Reading a run.
 - **Two prefix-break percentages.** 1.3 % is of all 809 sessions; 0.7 % is of headless spend
   only. Both are correct; quote the scope.
 - **`orient` has two definitions.** `first_edit_turn` (any edit, shell included) is the measure;

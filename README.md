@@ -71,8 +71,8 @@ answers out.
 
 - **`plugins/dev/`** — the plugin: 8 skills, 9 agents, the contract docs ([below](#docs)), and the
   tools: the two drivers, `run_loop.py` and `plan_loop.py`, and the modules and commands beside
-  them, each with its suite. A file's docstring says what it does, and [`CLAUDE.md`](CLAUDE.md)
-  § Architecture maps the main ones.
+  them, each with its suite. A file's docstring says what it does, and
+  [`docs/architecture.md`](docs/architecture.md) maps the main ones.
 - **`.claude-plugin/marketplace.json`** — makes this repo installable.
 
 `kc project test` and `kc project lint` gate the plugin from this repo — the suites are the reason
@@ -108,6 +108,13 @@ contract and tells a new repo exactly what is missing. See **[`docs/ADOPTING.md`
 
 - **[`docs/ADOPTING.md`](docs/ADOPTING.md)** — install the plugin and make a repo adoptable
   (manifest + `.aiworkflowrc`), with a worked example.
+- **[`docs/architecture.md`](docs/architecture.md)** — the map of the plugin's tools, agents, skills
+  and docs, and the ideas that explain most design choices.
+- **[`docs/settled-rulings.md`](docs/settled-rulings.md)** — the operator's decisions that the code
+  cannot show, each with its grounds.
+- **[`docs/change-discipline.md`](docs/change-discipline.md)** and
+  **[`docs/slice-doc-plan.md`](docs/slice-doc-plan.md)** — what every change to the plugin obeys, and
+  which docs a slice of this repo brings up to date. Its `.aiworkflowrc` names both.
 - **[`docs/AUTHORING.md`](docs/AUTHORING.md)** — the durable rules for writing/maintaining agents,
   skills, and docs so they stay lean and drift-free.
 - **[`docs/rationale/`](docs/rationale/README.md)** — the explanation layer: why the pipeline is

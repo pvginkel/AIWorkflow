@@ -123,7 +123,8 @@ def unbumped_change(repo, base) -> str | None:
     return (f"the labeller's code changed since {short} ({', '.join(changed)}) and its "
             f"version is still {now or 'unreadable'}, not above that release's {released}: "
             "bump labeller_version.py's VERSION — a major where the labels already given are "
-            "no longer right, else a minor or a patch (CLAUDE.md § Changing the plugin)")
+            "no longer right, else a minor or a patch (docs/change-discipline.md "
+            "§ The labeller's version)")
 
 
 # ---------------------------------------------------------------------------
