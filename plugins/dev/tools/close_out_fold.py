@@ -13,7 +13,6 @@ from pathlib import Path
 from close_out_document import show_view
 from close_out_entry import _ruled, _struck_heading
 from close_out_slices import (
-    INCOMING_RULINGS,
     _folders_to_run,
     _for_width,
     _slice_number,
@@ -23,12 +22,13 @@ from close_out_slices import (
 )
 from close_out_store import REPORT_NAME, ReportError, _date, _find, _load, _locked, report_path
 from close_out_text import _collapse
+from planning_incoming import INCOMING_RULINGS
 
 FOLD_INTRO = ("Slice {own}'s close-out, entry {eid}, verbatim (`close_out.py show`, "
               "{date}; report `{report}`):")
 # A fold into incoming_rulings.md is a bullet that opens with the same words,
 # from the sender: the plan loop's log names the slice a ruling comes from by
-# them (plan_loop.RULING_FROM_RE).
+# them (planning_incoming.RULING_FROM_RE).
 FOLD_BULLET = "From s" + FOLD_INTRO[1:]
 FOLD_WIDTH = 100
 # How long staging the fold may take before it is reported as failed.

@@ -25,7 +25,7 @@ import by_hand  # noqa: E402
 import close_out_edits  # noqa: E402
 import close_out_store  # noqa: E402
 import close_out_wrap_up  # noqa: E402
-import plan_loop  # noqa: E402
+import planning_owed  # noqa: E402
 from testkit_check_table import BARE, LICENCES, TWO, WAITING, edits  # noqa: E402
 from testkit_delivery import SCAN, SCANNED, conf, door, entries, quiet  # noqa: E402
 from testkit_git import local_commit, sh  # noqa: E402
@@ -242,7 +242,7 @@ def test_the_module_reaches_the_driver_through_the_loop_alone():
     assert imported == {"check_table", "close_out_edits", "close_out_entry",
                         "close_out_store", "close_out_text", "close_out_wrap_up", "delivery_record",
                         "pathlib", "project_config", "shlex"}
-    assert plan_loop.by_hand is by_hand
+    assert planning_owed.by_hand is by_hand
 
 
 if __name__ == "__main__":

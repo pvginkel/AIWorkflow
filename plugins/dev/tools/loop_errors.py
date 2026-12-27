@@ -6,8 +6,8 @@ A leaf, so that whatever raises one of them raises the class the driver
 catches. No module imports run_loop.py: it runs as `__main__`, so an import
 would load a second copy, and a class defined there would be another one in
 that copy, which the running driver's `except Bailout` would miss. The plan
-loop's bail is a class of its own (plan_loop.py). Stdlib only, and it imports
-nothing of the plugin's.
+loop's bail is a class of its own (planning_basics.py). Stdlib only, and it
+imports nothing of the plugin's.
 """
 
 

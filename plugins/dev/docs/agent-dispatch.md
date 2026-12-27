@@ -93,9 +93,9 @@ validation.
 ## Models — one config, explicit flags, no grading
 
 **Everything runs Opus at `xhigh`**, set explicitly via `--model`/`--reasoning-effort` on every
-outer dispatch from a single config per script (`MODELS` in `driver_config.py` / `plan_loop.py`):
-code-writer, code-reviewer, doc-writer, wrap-up, plan-writer and plan-reviewer.
-Sub-agents
+outer dispatch from a single config per script (`MODELS` in `driver_config.py` /
+`planning_basics.py`): code-writer, code-reviewer, doc-writer, wrap-up, plan-writer and
+plan-reviewer. Sub-agents
 inherit from the dispatching session — the intended mechanism; ambient inheritance is the
 *absence* of the explicit flags.
 

@@ -28,7 +28,7 @@ import project_config
 from close_out_edits import _passage_texts, _replaced, add_note, amend_entry, replace_note
 from close_out_labels import FOR_CLEAR, LABELS, check_labels, effective_labels, normalise_for
 from close_out_rulings import _git_check
-from close_out_slices import PHASE_RE, _slices_root
+from close_out_slices import _slices_root
 from close_out_store import (
     ReportError,
     _find,
@@ -41,6 +41,7 @@ from close_out_store import (
 from close_out_text import _collapse, _join
 from close_out_worklist import operators_word
 from close_out_wrap_up import leave_entry, propose_entry, restate_entry
+from plan_phases import PHASE_RE
 
 
 def _labels_from(args) -> dict:

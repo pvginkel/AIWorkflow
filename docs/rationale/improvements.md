@@ -223,7 +223,7 @@ carry it in the implementing phase — and slices 142, 179 and 184 each rediscov
 
 **Change.** All three plan-loop prompt templates carry the same `PHILOSOPHY_LINE` the run loop
 formats, resolved from `.aiworkflowrc`; a config without the pointer degrades to no line
-(`plan_loop.py`). The project-side half: the standing rule moved into the doc the pointer names, and
+(`planning_prompts.py`). The project-side half: the standing rule moved into the doc the pointer names, and
 the doc phase's procedure gained a verify-never-own bullet so a contract claim the diff falsified
 becomes a finding instead of shipping silently (the v0.9.10 entry names the KubeCoder commit; it is
 not in this pod's KubeCoder checkout).

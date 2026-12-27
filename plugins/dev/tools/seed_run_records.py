@@ -60,7 +60,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import close_out_rulings  # noqa: E402
 import close_out_store  # noqa: E402
 import loop_basics  # noqa: E402
-import plan_loop  # noqa: E402
+import planning_handback  # noqa: E402
 import plugin_install  # noqa: E402
 import run_records  # noqa: E402
 from plan_phases import plan_size  # noqa: E402
@@ -150,7 +150,7 @@ def _by_round(found: dict) -> dict:
 
 def plan_review_findings(slice_dir: Path) -> dict:
     """round → the findings its plan_review_rN.json holds
-    (`plan_loop.review_findings`), each round whose plan-reviewer row in
+    (`planning_handback.review_findings`), each round whose plan-reviewer row in
     plan_state.json carries none; a round with no file, or none in it,
     is left out."""
     kept = {str(r.get("round")) for r in _rows(slice_dir, "plan_state.json")
@@ -159,7 +159,7 @@ def plan_review_findings(slice_dir: Path) -> dict:
     for path in slice_dir.iterdir():
         m = PLAN_REVIEW_RE.match(path.name)
         if m and str(int(m.group(1))) not in kept:
-            findings = plan_loop.review_findings(path)
+            findings = planning_handback.review_findings(path)
             if findings:
                 found[str(int(m.group(1)))] = findings
     return _by_round(found)

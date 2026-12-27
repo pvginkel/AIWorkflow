@@ -188,8 +188,8 @@ def run_detached(loop, slice_arg: Path,
     the loop's own file, whose `stop` and `wait` the lines name. `first`,
     where given, is called once the driver has started and before the lines
     hand the run back — a launch's first publication (`publish_pending_first`,
-    `publish_as_it_stood`, plan_loop's `publish_launch`); whatever it raises
-    is dropped, so it never fails the launch."""
+    `publish_as_it_stood`, planning_steps's `publish_launch`); whatever it
+    raises is dropped, so it never fails the launch."""
 
     def body(started) -> None:
         loop.on_start = started

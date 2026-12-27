@@ -11,7 +11,7 @@ tested the client's (AIWF-337). Every part of a run that goes by a repo then goe
   by those: in the full test run, in Delivery's gate and in the fixes pass
   (`RunLoop._held_elsewhere`).
 
-A leaf: the run loop and preflight.py both take it. Stdlib only.
+A leaf: the run loop and preflight_kc.py both take it. Stdlib only.
 """
 
 import os

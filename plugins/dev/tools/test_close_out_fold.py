@@ -6,7 +6,7 @@ Stdlib only; runs standalone and under pytest.
 Run: `python3 ${CLAUDE_PLUGIN_ROOT}/tools/test_close_out_fold.py` or via pytest.
 """
 
-import importlib.util
+
 import subprocess
 import sys
 import tempfile
@@ -20,6 +20,7 @@ import close_out_fold  # noqa: E402
 import close_out_rulings  # noqa: E402
 import close_out_slices  # noqa: E402
 import close_out_store  # noqa: E402
+import planning_incoming  # noqa: E402
 from testkit_close_out import (  # noqa: E402
     ACTION,
     DEFECT,
@@ -310,24 +311,14 @@ def _bullet(slice_dir, eid, day):
                                     close_out_document.show_view(slice_dir, [eid]).split("\n"))
 
 
-def _plan_loop():
-    """plan_loop, loaded as its own suite loads it, for the reader of the file."""
-    spec = importlib.util.spec_from_file_location(
-        "plan_loop", Path(__file__).resolve().parent / "plan_loop.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 def _plan_loop_folds(folder):
     """What the plan loop does with a committed incoming_rulings.md before a
     writer pass: its text into plan.md's rulings section, the file gone."""
-    pl = _plan_loop()
     incoming = folder / "incoming_rulings.md"
-    body, heading, _, _ = pl.incoming_rulings(incoming.read_text())
+    body, heading, _, _ = planning_incoming.incoming_rulings(incoming.read_text())
     assert heading is None
     plan_md = folder / "plan.md"
-    plan_md.write_text(pl.fold_into_rulings(plan_md.read_text(), body))
+    plan_md.write_text(planning_incoming.fold_into_rulings(plan_md.read_text(), body))
     spec = folder.parents[2]
     git(spec, "rm", "-q", "--", str(incoming))
     git(spec, "add", "--", str(plan_md))
@@ -401,14 +392,13 @@ def test_a_fold_into_incoming_rulings_reads_as_the_plan_loop_reads_it():
         run_cli("append", slice_dir, *with_flags(DEFECT, **{"for": "61"}))       # B1
         for eid in ("P1", "B1"):
             assert _fold(slice_dir, eid)[0] == 0
-        pl = _plan_loop()
-        body, heading, count, senders = pl.incoming_rulings(
+        body, heading, count, senders = planning_incoming.incoming_rulings(
             (folder / "incoming_rulings.md").read_text())
         assert (heading, count, senders) == (None, 2, ["018"])
-        folded = pl.fold_into_rulings(SEEDED_PLAN, body)
+        folded = planning_incoming.fold_into_rulings(SEEDED_PLAN, body)
         assert folded == SEEDED_PLAN.replace("\n\n## Task shape",
                                              "\n\n" + body + "\n\n## Task shape")
-        assert pl.rulings_said(count, senders) == "2 rulings from slice 018"
+        assert planning_incoming.rulings_said(count, senders) == "2 rulings from slice 018"
         # the plan it leaves is still one its preparer seeded, with no phase
         (folder / "plan.md").write_text(folded)
         assert close_out_slices._stage(folder) == "planning"

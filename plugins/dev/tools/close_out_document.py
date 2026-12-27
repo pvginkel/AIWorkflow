@@ -26,7 +26,7 @@ from close_out_entry import (
 )
 from close_out_labels import effective_labels
 from close_out_routes import ASKED, PLACES, report_section, route
-from close_out_slices import PHASE_RE, _verification, slice_stages, touched_repos
+from close_out_slices import _verification, slice_stages, touched_repos
 from close_out_store import (
     RECORD_NAME,
     REPORT_NAME,
@@ -42,6 +42,7 @@ from close_out_store import (
 )
 from close_out_text import _collapse, _join, _plural, _prose, _wrap
 from close_out_worklist import _WRAP_UP_BY_RE
+from plan_phases import PHASE_RE
 
 # The sections of close-out-record.md, in order: what was ruled, what is asked
 # and open, what the table closed, and the record.
@@ -115,7 +116,7 @@ def _placed(store: dict, slice_dir: Path | str, live_only: bool = False
 
 # -- the document: what Pilot reads (asks_document.py renders it) -----------------
 
-# What plan_loop.py writes into every owed-after action: true of each one,
+# What planning_owed.py writes into every owed-after action: true of each one,
 # so the document leaves it out (`show` keeps it). The proposal is matched
 # whole: one that goes on names work of its own (`owed_work`).
 _VIDS = r"V\w+(?:, V\w+)*"

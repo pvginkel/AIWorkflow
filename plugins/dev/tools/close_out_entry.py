@@ -99,7 +99,7 @@ def _fix_now_text(mark: dict) -> str:
     return said
 
 
-# A push hold's action, as plan_loop.py seeds it, lists the criteria owed
+# A push hold's action, as planning_owed.py seeds it, lists the criteria owed
 # after the push under this paragraph, one `- V01 — <description>` row each.
 _HOLD_CRITERIA = "Criteria owed after that push"
 _HOLD_ROW_RE = re.compile(r"^- (?P<vid>V\d+)\b")
@@ -271,7 +271,7 @@ def _tail(entry: dict, route_words: str | None) -> list[str]:
     return out
 
 
-# The headline plan_loop.py gives an owed-after action whose criterion holds
+# The headline planning_owed.py gives an owed-after action whose criterion holds
 # no `owed_act`, as every one had before 0.10.178, cut at 90 characters.
 _OWED_HEADLINE_RE = re.compile(r"^Settle (?P<vid>V\d+) after\b")
 

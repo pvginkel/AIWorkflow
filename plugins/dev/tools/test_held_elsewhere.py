@@ -26,7 +26,7 @@ import delivery_rounds  # noqa: E402
 import gate_commands  # noqa: E402
 import held_elsewhere  # noqa: E402
 import kc_environment  # noqa: E402
-import preflight  # noqa: E402
+import preflight_kc  # noqa: E402
 import red_run  # noqa: E402
 import testkit_fixes_delivery  # noqa: E402
 from plan_phases import parse_plan  # noqa: E402
@@ -526,9 +526,9 @@ def test_preflight_warns_of_it_and_passes():
         rows = [{"name": "app", "cwd": str(root / "sub"), "description": ""},
                 {"name": "client", "cwd": str(client), "description": ""}]
         out = io.StringIO()
-        with patched(preflight, list_components=lambda *_: rows), \
+        with patched(preflight_kc, list_components=lambda *_: rows), \
                 contextlib.redirect_stdout(out):
-            preflight.check_manifest(root)
+            preflight_kc.check_manifest(root)
         [line] = out.getvalue().splitlines()
         assert line.startswith("warning: the component `client` of")
         assert "No phase can target it" in line

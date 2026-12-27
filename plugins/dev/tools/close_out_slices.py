@@ -10,23 +10,13 @@ import re
 from pathlib import Path
 
 from close_out_text import _FENCE_LINE_RE
-
-# A phase heading as the run loop's parser reads one (a copy of
-# plan_phases.PHASE_RE).
-PHASE_RE = re.compile(r"^###\s+P([A-Za-z0-9]+)\s+—\s+(.+?)\s*$")
-# The heading of plan.md's `## Requirements / rulings` section as the plan
-# loop reads it (plan_loop.RULINGS_HEADING_RE; plan_loop imports close_out,
-# which imports this file, so it is not imported from there). The
-# plan-preparer seeds it.
-RULINGS_HEADING_RE = re.compile(r"^## +requirements\b", re.I)
-# The file a slice's plan loop folds into that section before every writer
-# pass (plan_loop.INCOMING_RULINGS).
-INCOMING_RULINGS = "incoming_rulings.md"
+from plan_phases import PHASE_RE
+from planning_incoming import RULINGS_HEADING_RE
 
 
 def _rulings_heading(plan: str) -> bool:
     """Whether `plan` holds the rulings section's heading outside a fenced
-    block — a fence opened and closed as plan_loop.unfenced reads one."""
+    block — a fence opened and closed as planning_incoming.unfenced reads one."""
     fence: str | None = None
     for line in plan.splitlines():
         m = _FENCE_LINE_RE.match(line)
