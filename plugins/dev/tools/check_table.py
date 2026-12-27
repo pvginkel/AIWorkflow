@@ -397,7 +397,7 @@ def _waiting(loop, root: Path) -> dict[str, list[str]]:
     also where anything waits that no session of this one reported: what was
     left can have been amended or squashed since, to clear a hold as a rule, and
     a session that was cut short can have committed what nobody wrote down. The
-    fixes pass takes nothing of a base along (fixes_delivery.py), but in such a
+    fixes pass takes nothing of a base along (fixes_branches.py), but in such a
     repo."""
     if loop._pass_repos is not None and not loop._is_shared(root):
         return {}

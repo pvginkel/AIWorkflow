@@ -377,7 +377,7 @@ run's record.
     and `headline` of each entry it leaves for them.
 
   **A repo** has the pass's `branch`, null in one that sessions share, which is `shared`; its `base`; the
-  `cut` sha; the `head` and `own` the session left; and what `tools/fixes_delivery.py` reads off git before
+  `cut` sha; the `head` and `own` the session left; and what `tools/fixes_commits.py` reads off git before
   it does anything:
   - `commits`, the pass's own as the branch or origin has them by now, a test-fixer's and a person's among
     them, each its sha and the subject it is known by; `out`, those origin has, and `pushed` where that is

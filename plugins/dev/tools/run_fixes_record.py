@@ -13,7 +13,9 @@ from collections.abc import Iterable
 from pathlib import Path
 
 import close_out_fixes
-import fixes_delivery
+import fixes_commits
+import fixes_fate
+import fixes_shared
 import loop_basics
 import put_aside
 import slice_commits
@@ -91,8 +93,8 @@ class RunFixesRecord:
         repos = list(dict.fromkeys(keys))
         return "; ".join(
             (f"{Path(key).name}: " if len(repos) > 1 else "")
-            + f"{fixes_delivery.gated(self, fx, key)}, "
-            + fixes_delivery.went(self, fx, key) for key in repos)
+            + f"{fixes_fate.gated(self, fx, key)}, "
+            + fixes_fate.went(self, fx, key) for key in repos)
 
     def _fixes_rule(self, eid: str, did: str, key: str, sha: str,
                     pushed: bool) -> None:
@@ -113,18 +115,18 @@ class RunFixesRecord:
     def _fixes_record_fix(self, fx: dict, eid: str, ent: dict) -> None:
         """An entry whose every commit is on origin, or on the base of a
         project that does not push, ruled carried out; any other carded, with
-        what became of each (`fixes_delivery.fate`), and one that a commit
-        names of which nobody can say whose it is (`fixes_delivery.unsure`)."""
-        at, beside = fixes_delivery.fate(fx, eid), fixes_delivery.unsure(fx, eid)
+        what became of each (`fixes_fate.fate`), and one that a commit
+        names of which nobody can say whose it is (`fixes_shared.unsure`)."""
+        at, beside = fixes_fate.fate(fx, eid), fixes_shared.unsure(fx, eid)
         spec = [(str(self.spec_root), sha)
                 for sha, subject in fx.get("spec_commits") or []
-                if fixes_delivery.names_entry(subject, eid)]
+                if fixes_commits.names_entry(subject, eid)]
         back = [(key, sha) for key, sha in spec if slice_commits.stands(
             self, self.spec_root, sha, self._base_branch(self.spec_root))
             is False]
         if at.left or at.gone or at.undone or back or beside:
             ent.update(state="carded", card="driver",
-                       reason=fixes_delivery.why_carded(
+                       reason=fixes_fate.why_carded(
                            self, fx, at, [row for row in spec if row not in back],
                            back, beside))
             return
@@ -169,14 +171,14 @@ class RunFixesRecord:
         rows = [(key, old, new) for key, pairs in
                 ((fx.get("picked") or {}).get(eid) or {}).items()
                 for old, new in pairs]
-        at = fixes_delivery.picks(fx, eid)
+        at = fixes_fate.picks(fx, eid)
         there = [*at.landed, *at.there]
         if not there or at.left:
             ent.update(state="carded", card="driver",
-                       reason=fixes_delivery.why_carded(self, fx, at)
+                       reason=fixes_fate.why_carded(self, fx, at)
                        if rows else "its branches were not picked")
             return
-        # the picks as their branch holds them now (`fixes_delivery._read`)
+        # the picks as their branch holds them now (`fixes_commits._read`)
         same = {(key, sha): by for key, info in fx["repos"].items()
                 for sha, _, by in info.get("there") or ()}
         rows = [(key, old, same.get((key, new), new)) for key, old, new in rows]

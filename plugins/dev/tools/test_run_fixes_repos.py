@@ -1,5 +1,6 @@
 """Tests for run_fixes_repos.py: each repo of the fixes pass set up, a gone scratch clone cloned
-again, a repo it cannot set up, and a left-out wrap-up's commits that do not pick.
+again, a repo it cannot set up, a person's work on a branch of the pass's name, and a left-out
+wrap-up's commits that do not pick.
 
 Run: `python3 ${CLAUDE_PLUGIN_ROOT}/tools/test_run_fixes_repos.py` or via pytest.
 """
@@ -17,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import close_out_fixes  # noqa: E402
 import github_target  # noqa: E402
+from testkit_delivery import SCAN, fixer, fixes  # noqa: E402
 from testkit_driver import patched, run_loop  # noqa: E402
 from testkit_fixes import (  # noqa: E402
     FIXES,
@@ -30,7 +32,23 @@ from testkit_fixes import (  # noqa: E402
     left_out_world,
     ruled_fix,
 )
-from testkit_git import plain_git, sh  # noqa: E402
+from testkit_fixes_delivery import (  # noqa: E402
+    APP,
+    CHECKED,
+    SIB,
+    TWO,
+    Killed,
+    PassLoop,
+    cut_short,
+    fix,
+    fixing,
+    raises,
+)
+from testkit_git import (  # noqa: E402
+    local_commit,  # noqa: E402
+    plain_git,
+    sh,
+)
 from testkit_loop import wait  # noqa: E402
 from testkit_slice import GITHUB, SETUP_ARGV, load_state  # noqa: E402
 from testkit_step_lists import close_out_step, pilot  # noqa: E402
@@ -59,6 +77,34 @@ def test_a_left_out_landing_that_does_not_pick_cleanly_is_carded():
         assert not entry_in(w.slice_dir, "B1")["strike"]
         code, out, _ = wait(w.slice_dir)
         assert out.splitlines() == ["ended: exit 0", f"carded: {w.event} — {reason}"]
+
+
+def test_what_a_person_did_there_before_the_delivery_never_goes_out():
+    """On the fixes branch of a pass that starts over, and on one of that name
+    from before any."""
+    with fixing() as p:
+        p.r = None
+        assert p.run(also=[raises(KeyboardInterrupt())]) == 130
+        with p.by_hand(APP) as root:
+            local_commit(root, "mine.txt")
+        assert p.delivers(wrap_ups=[p.session()]) == {"B1": "landed"}
+        assert p.out(APP) == [fix("B1")]
+        assert p.subjects(APP, "aside/074-fixes")[-1] == "local: mine.txt"
+    # where the session had made nothing yet, too
+    with fixing() as p:
+        assert p.run(wrap_ups=[
+            (FIXES_DONE, raises(KeyboardInterrupt()))]) == 130
+        with p.by_hand(APP) as root:
+            local_commit(root, "mine.txt")
+        assert p.delivers(wrap_ups=[p.session()]) == {"B1": "landed"}
+        assert p.out(APP) == [fix("B1")]
+        assert p.subjects(APP, "aside/074-fixes") == ["local: mine.txt"]
+    with fixing() as p:
+        sh(p.repos[APP], "branch", FIXES)
+        with p.by_hand(APP) as root:
+            local_commit(root, "mine.txt")
+        assert p.delivers() == {"B1": "landed"} and p.out(APP) == [fix("B1")]
+        assert p.subjects(APP, "aside/074-fixes") == ["local: mine.txt"]
 
 
 # -- the fixes pass's setup (AIWF-278) -----------------------------------------
@@ -240,6 +286,62 @@ def test_a_repo_the_fixes_pass_cannot_set_up_bails_with_every_fix_now_mark_on():
         assert [(s["code"], s["state"]) for s in state["close_out_progress"]] \
             == [("close-out", "active"), ("fixes", "done")]
         assert close_out_fixes.fixes_worklist(w.slice_dir) == []
+
+
+def setups(p):
+    """How often the last process ran `kc project setup`, per repo."""
+    ran = [cwd.name for _, cwd, _ in p.r.setup_runs]
+    return {name: ran.count(name) for name in (APP, SIB)}
+
+
+def test_a_session_and_a_gate_find_their_repo_set_up_on_what_is_checked_out():
+    """PassLoop holds each of these to it. An install of another tree reads as
+    a red of the fixes' (PilotApp's slices 057 and 069)."""
+    # origin has a new lock file since the run ended
+    with fixing() as p:
+        p.moves(APP, "lock")()
+        assert p.delivers() == {"B1": "landed"}
+        assert setups(p) == {APP: 2, SIB: 1}    # for the session, for the gate
+    # it comes while the session works, and the pass is taken up again
+    with fixing(CHECKED, commands={SCAN: [1]}) as p:
+        p.stops(4, "delivery_hold", also=[p.moves(APP, "lock")])
+        assert setups(p) == {APP: 2, SIB: 1}    # once for both, origin's and the fix
+        assert p.delivers() == {"B1": "landed"}
+        assert setups(p) == {APP: 1, SIB: 1}    # nothing changed there since
+    # in the middle of the test-fixer's round, whose session is taken up again
+    with fixing(delivery_gates=[False] * 2) as p:
+        p.ends_at(130, prep=cut_short())
+        assert p.delivers(script=[fixer("clean", effect=fixes())]) == {
+            "B1": "landed"}
+        assert setups(p) == {APP: 2, SIB: 1}    # for that session, for the gate
+
+
+def test_a_pass_cut_short_as_it_sets_a_repo_up_for_its_session_starts_over():
+    """Its branches are cut by then, and nothing is on them."""
+    for cut in (KeyboardInterrupt(), Killed()):
+        with fixing(fixes=TWO) as p:
+            given = {"wrap_ups": [], "setup_rcs": [0, cut]}
+            if isinstance(cut, Killed):
+                p.killed(**given)
+            else:
+                assert p.run(**given) == 130
+            assert p.fx["stage"] == "cut" and not p.r.wrap_up_sessions
+            assert p.delivers(wrap_ups=[p.session()]) == {
+                "B1": "landed", "B2": "landed"}
+
+
+def test_a_landings_commits_are_set_up_before_the_session():
+    """They are picked onto the branch first, and may change what a repo
+    installs."""
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        w = left_out_world(tmp)
+        eid = ruled_fix(w.slice_dir, "the footer")
+        r = PassLoop(w.slice_dir, [], repo_root=w.repo, wrap_ups=[
+            (FIXES_DONE, fix_in(w.repo, eid))])
+        assert fixes_to_exit(r) == 0
+        assert not r.broken and len(r.wrap_up_sessions) == 1
+        assert {ent["state"] for ent in load_state(w.slice_dir)["fixes"][
+            "entries"].values()} == {"landed"}
 
 
 if __name__ == "__main__":

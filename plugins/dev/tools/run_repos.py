@@ -256,7 +256,7 @@ class RunRepos:
     def _line(self, root: Path, base: str) -> str:
         """The branch of `root` that holds what goes out to `origin/<base>`:
         the base itself, or, while the fixes pass delivers, the pass's own
-        branch there (fixes_delivery.py)."""
+        branch there (fixes_branches.py)."""
         info = (self._pass_repos or {}).get(str(root)) or {}
         return info.get("branch") or base
 

@@ -16,11 +16,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import close_out_fixes  # noqa: E402
 import close_out_store  # noqa: E402
 import kc_environment  # noqa: E402
 import loop_halts  # noqa: E402
+from testkit_delivery import SCAN  # noqa: E402
 from testkit_doc_gate import lost_on_test  # noqa: E402
-from testkit_driver import Bailout, RunLoop, patched  # noqa: E402
+from testkit_driver import Bailout, RunLoop, patched, run_loop  # noqa: E402
 from testkit_fixes import (  # noqa: E402
     FIX_LABELS,
     FIXES,
@@ -33,6 +35,17 @@ from testkit_fixes import (  # noqa: E402
     fixes_world,
     ruled_fix,
     takes_back,
+)
+from testkit_fixes_delivery import (  # noqa: E402
+    APP,
+    CHECKED,
+    Killed,
+    PassLoop,
+    enters,
+    fix,
+    fixing,
+    holds_two,
+    raises,
 )
 from testkit_git import commit_file, plain_git, sh  # noqa: E402
 from testkit_locks import driver_record, live_process  # noqa: E402
@@ -481,6 +494,81 @@ def test_a_fixes_pass_relaunched_after_an_interrupt_keeps_one_fixes_step():
             close_out_step(w.slice_dir, "done")
         assert load_state(w.slice_dir)["close_out_progress"][0][
             "duration"] == 10 + 30
+
+
+# -- a pass that is over ------------------------------------------------------
+
+def test_an_interrupt_behind_the_end_begins_no_other_pass():
+    """The window between the pass's last word and its exit. One killed as it
+    starts is not over, though the pass before it was."""
+    with fixing() as p:
+        p.stops(4, "owed_hold", also=[enters(due="push")])
+        real = run_loop.RunLoop._fixes_end
+
+        def end(loop, fx):
+            real(loop, fx)
+            raise KeyboardInterrupt
+        with patched(PassLoop, _fixes_end=end):
+            assert p.run(answer=("leave-out", "a password")) == 130
+        assert p.delivers(wrap_ups=[p.session()]) == {"B1": "carded"}
+        assert not p.r.wrap_up_sessions and p.out(APP) == []
+        close_out_fixes.fix_now_entry(p.slice_dir, "B1", "run-slice", change="do it")
+        with patched(kc_environment, load_project_dirs=raises(Killed())):
+            p.killed(wrap_ups=[p.session()])
+        assert p.delivers(wrap_ups=[p.session()]) == {"B1": "landed"}
+
+
+def test_a_fix_that_was_left_out_is_made_again_on_a_new_mark_alone():
+    """Until its card is filed the entry stands there `fix now`. A pass that
+    began meanwhile made it once more and pushed it, past the answer that had
+    left it out."""
+    both = (("B1", APP), ("B2", APP))
+    with fixing(CHECKED, fixes=both, commands={SCAN: [1]}) as p:
+        holds_two(p, "a.txt", "b.txt")
+        assert p.delivers(answer=("leave-out", "a password")) == {
+            "B1": "carded", "B2": "carded"}
+        # the plain command, as one that was started twice
+        assert p.run(wrap_ups=[p.session()]) == 0
+        assert not p.r.wrap_up_sessions and p.out(APP) == []
+        # and a pass for the one that the operator ruled on once more
+        close_out_fixes.fix_now_entry(p.slice_dir, "B2", "run-slice", change="do it")
+        assert p.delivers(wrap_ups=[(FIXES_DONE, fix_in(
+            p.repos[APP], "B2", "b.txt"))]) == {"B2": "landed"}
+        assert p.out(APP) == [fix("B2")]
+        assert p.entry("B1")["wrap_up"]["outcome"] == "card"
+
+
+def test_an_entry_the_session_made_a_card_of_is_left_to_that_card():
+    """The next pass had a session make the very fix that this one had handed
+    back, and pushed it. A new mark has it made."""
+    with fixing() as p:
+        assert p.delivers(wrap_ups=[(FIXES_DONE, takes_back("B1"))]) == {
+            "B1": "carded"}
+        assert p.run(wrap_ups=[p.session()]) == 0
+        assert not p.r.wrap_up_sessions and p.out(APP) == []
+        close_out_fixes.fix_now_entry(p.slice_dir, "B1", "run-slice", change="do it")
+        assert p.delivers(wrap_ups=[p.session()]) == {"B1": "landed"}
+
+
+def test_a_kill_behind_the_end_begins_no_other_pass():
+    """What it had carded is marked `fix now` still, and a pass begun again
+    landed what they had just left out."""
+    def dies(loop):
+        real = loop._fixes_end
+
+        def end(fx):
+            real(fx)
+            raise Killed
+        loop._fixes_end = end
+
+    with fixing(CHECKED, commands={SCAN: [1]}) as p:
+        p.stops(4, "delivery_hold")
+        p.killed(answer=("leave-out", "no"), prep=dies)
+        assert p.delivers(wrap_ups=[p.session()]) == {"B1": "carded"}
+        assert not p.r.wrap_up_sessions and p.out(APP) == []
+        # the continuation's next pass is one all the same
+        close_out_fixes.fix_now_entry(p.slice_dir, "B1", "run-slice", change="do it")
+        assert p.delivers(wrap_ups=[p.session()]) == {"B1": "landed"}
 
 
 if __name__ == "__main__":

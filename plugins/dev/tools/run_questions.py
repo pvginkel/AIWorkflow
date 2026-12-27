@@ -150,7 +150,7 @@ QUESTION_DOCS = {
         "The run resumes in the environment once the container has the "
         "memory, and the gate it killed runs again."),
 }
-# The same for the fixes pass's own questions (fixes_delivery.py). Its slice is
+# The same for the fixes pass's own questions (fixes_questions.py). Its slice is
 # delivered and its close-out answered, so nothing here waits on them but the
 # fixes themselves.
 _PASS_GOES_ON = ("The slice itself is out, and only its fixes pass waits. Your "

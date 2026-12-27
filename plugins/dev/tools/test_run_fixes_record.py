@@ -21,6 +21,7 @@ import close_out_routes  # noqa: E402
 import close_out_store  # noqa: E402
 import close_out_wrap_up  # noqa: E402
 import fixes_delivery  # noqa: E402
+import fixes_round  # noqa: E402
 import kc_session  # noqa: E402
 import loop_basics  # noqa: E402
 import testkit_fixes  # noqa: E402
@@ -39,6 +40,7 @@ from testkit_fixes import (  # noqa: E402
     reports,
     ruled_fix,
 )
+from testkit_fixes_delivery import APP, SIB, TWO, Killed, fixing, raises  # noqa: E402
 from testkit_git import commit_file, plain_git, pushed, sh  # noqa: E402
 from testkit_loop import TIMED_OUT, wait  # noqa: E402
 from testkit_slice import flat, load_state, rows_of, with_state  # noqa: E402
@@ -356,6 +358,23 @@ def test_a_fix_in_the_spec_repo_lands_with_its_commit_on_the_upstream():
         assert not sh(w.repo, "branch", "--list", FIXES)
 
 
+def test_a_kill_in_the_record_enters_each_fix_once():
+    with fixing(fixes=TWO) as p:
+        real, done = close_out_fixes.fixes_landed, []
+
+        def dies(slice_dir, eid, *args, **kw):
+            done.append(eid)
+            real(slice_dir, eid, *args, **kw)
+            raise Killed
+        with patched(close_out_fixes, fixes_landed=dies):
+            p.killed()
+        did = p.did(done[0])
+        assert p.delivers() == {"B1": "landed", "B2": "landed"}
+        assert not p.r.did and p.did(done[0]) == did
+        assert p.fx["entries"]["B1"]["commit"] == p.head(SIB)
+        assert p.fx["entries"]["B2"]["commit"] == p.head(APP)
+
+
 # -- a left-out wrap-up's landing ---------------------------------------------
 
 def test_a_left_out_wrap_ups_branches_land_and_what_it_wrote_comes_back():
@@ -462,7 +481,7 @@ def dropped_over_a_stop(w, keep):
     but for those of `keep` taken off its branch by hand, and taken up."""
     def stops(*_):
         raise KeyboardInterrupt
-    with patched(fixes_delivery, _round=stops):
+    with patched(fixes_round, _round=stops):
         assert fixes_to_exit(FixesLoop(w.slice_dir, [], repo_root=w.repo)) == 130
     picks = [new for _, new in load_state(w.slice_dir)["fixes"]["picked"][
         w.event][str(w.repo)]]
@@ -500,6 +519,24 @@ def test_a_landing_whose_commit_was_taken_out_by_hand_says_so():
         assert ent["state"] == "carded"
         assert "were taken out by hand in repo" in ent["reason"]
         assert not entry_in(w.slice_dir, "B1")["strike"]
+
+
+def test_a_landing_with_one_of_its_commits_left_out_is_carded():
+    """Somebody pushed the first of the two over a stop, and the operator left
+    the rest out. Recorded as landed, nobody hears of the second again."""
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        w = left_out_world(tmp)
+        with patched(fixes_round, _round=raises(KeyboardInterrupt)):
+            assert fixes_to_exit(FixesLoop(
+                w.slice_dir, [], repo_root=w.repo)) == 130
+        left = sh(w.repo, "rev-parse", FIXES)
+        sh(w.repo, "push", "-q", "origin", f"{FIXES}~1:main")
+        r = FixesLoop(w.slice_dir, [], repo_root=w.repo)
+        r.fixes_answer = (fixes_delivery.LEAVE_OUT, "not the second one")
+        assert fixes_to_exit(r) == 0
+        ent = load_state(w.slice_dir)["fixes"]["entries"][w.event]
+        assert ent["state"] == "carded" and left[:12] in ent["reason"]
+        assert not entry_in(w.slice_dir, "B2")["strike"]
 
 
 if __name__ == "__main__":

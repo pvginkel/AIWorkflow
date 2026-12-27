@@ -16,7 +16,7 @@ brief has the grant by then lifts it (`--no-ask-push`). A run that was launched
 with the grant has no such record, and nothing here speaks.
 
 The slice's fixes pass goes by the same record and says the same as it is
-launched. It asks in words and with answers of its own (fixes_delivery.py,
+launched. It asks in words and with answers of its own (fixes_questions.py,
 `_ask_push`), and not about a repo that the run pushed (`went_out`).
 
 Everything here takes the `RunLoop` it works for as `loop`, and reaches the

@@ -13,6 +13,7 @@ from pathlib import Path
 
 import delivery_commands
 import fixes_delivery
+import fixes_shared
 import kc_environment
 import loop_basics
 import loop_halts
@@ -319,7 +320,7 @@ class RunFixes:
             fx["stage"] = ("record" if stage == "record"
                            else fixes_delivery.STAGE)
             self.log(f"[fixes] the pass is taken up at its {fx['stage']}")
-            fixes_delivery.of_an_older_plugin(self, fx)
+            fixes_shared.of_an_older_plugin(self, fx)
             self._fixes_step_start()
             if fx["stage"] == fixes_delivery.STAGE:
                 self._fixes_repos_there()

@@ -1,6 +1,6 @@
 """The fixes pass on its way through Delivery: a slice whose run is over, run one
-process at a time, and the loop that holds the driver to what is so of every
-pass. Stdlib only.
+process at a time, the loop that holds the driver to what is so of every pass,
+and what a session, a test-fixer and a person do in one. Stdlib only.
 """
 
 import contextlib
@@ -11,14 +11,15 @@ from pathlib import Path
 
 import asks
 import close_out_store
-import fixes_delivery
+import fixes_take_up
 import kc_environment
 import loop_git
 import testkit_delivery
-from testkit_delivery import SCAN, BuildLoop, quiet
+from testkit_delivery import SCAN, BuildLoop, fixer, fixes, quiet
 from testkit_driver import patched
 from testkit_fixes import (
     FIXES,
+    FIXES_DONE,
     doing,
     entry_in,
     fix_in,
@@ -27,7 +28,7 @@ from testkit_fixes import (
     reports,
     ruled_fix,
 )
-from testkit_git import plain_git, pushed, sh
+from testkit_git import commit_file, plain_git, pushed, sh
 from testkit_loop import wait
 from testkit_project_command import fence
 from testkit_slice import flat, load_state
@@ -306,8 +307,8 @@ class Pass:
             return lambda *args: (None if isinstance(sys.exception(), Killed)
                                   else real(*args))
         try:
-            with patched(fixes_delivery, **{
-                    name: unless(getattr(fixes_delivery, name))
+            with patched(fixes_take_up, **{
+                    name: unless(getattr(fixes_take_up, name))
                     for name in ("_stand_down",)}):
                 self.run(**kw)
         except Killed:
@@ -430,3 +431,64 @@ def cut_short(*effects, by=KeyboardInterrupt):
             raise by
         loop._spawn = spawn
     return prep
+
+
+# A fix in each, the sibling first in the order of their paths.
+TWO = (("B1", SIB), ("B2", APP))
+CHECKED = conf(app=("before", "follow"))
+
+
+def page(p, eid="B1", told=True, path="design.md"):
+    """A session's effect: a page of the spec repo for `eid`, which its verdict
+    reports where it is `told`."""
+    def effect(loop):
+        sha = commit_file(p.w.specs, path, f"{eid} says ready\n", fix(eid))
+        if told:
+            p.made.append((p.w.specs, sha))
+    return effect
+
+
+def raises(what):
+    def call(*_):
+        raise what
+    return call
+
+
+def refuses(loop):
+    real = loop._git_attempt
+    loop._git_attempt = lambda *args, root: (
+        (1, "remote: no") if args[0] == "push" else real(*args, root=root))
+
+
+def mending(digits=40):
+    """A test-fixer's round that commits, its verdict naming the commit by so
+    much of its sha."""
+    made = []
+
+    def mends(loop):
+        fixes()(loop)
+        made.append({"repo": str(loop.repo_root), "sha": sh(
+            loop.repo_root, "rev-parse", "HEAD")[:digits]})
+    return fixer("clean", "in_slice", mends, commits=made)
+
+
+def shares(p):
+    """The sibling is a repo that sessions share: the pass commits on its base,
+    and another session does too. What the pass's session does."""
+    state = p.state
+    state["shared_repos"] = [str(p.repos[SIB])]
+    (p.slice_dir / "state.json").write_text(json.dumps(state))
+
+    def session(loop):
+        fix_in(p.repos[APP], "B2")(loop)
+        p.made.append((p.repos[SIB], commit_file(
+            p.repos[SIB], "chart.yaml", "new\n", fix("B1"))))
+        commit_file(p.repos[SIB], "other.yaml", "o\n", "another session's")
+    return [(reports(p.made), session)]
+
+
+def holds_two(p, *files):
+    """The pass at its hold with a fix of B1 and one of B2 in the one repo."""
+    p.stops(4, "delivery_hold", wrap_ups=[(FIXES_DONE, doing(*(
+        fix_in(p.repos[APP], eid, rel)
+        for eid, rel in zip(("B1", "B2"), files, strict=True))))])

@@ -9,7 +9,10 @@ and its other parts through `self`.
 import textwrap
 from pathlib import Path
 
+import fixes_commits
 import fixes_delivery
+import fixes_fate
+import fixes_shared
 import put_aside
 from close_out import dispatch_line, verb_usage
 from close_out_fixes import fixes_view
@@ -45,7 +48,7 @@ class RunFixesSession:
             # where an earlier attempt of the pass found it, if one did
             fx["since"].setdefault(str(root), self.git("rev-parse", base,
                                                        root=root))
-        made = {str(root): fixes_delivery.naming(self, fx, root)
+        made = {str(root): fixes_shared.naming(self, fx, root)
                 for root in (self.spec_root, *(root for root, _ in shared))}
         self._save_state()
         before = _read_json(store_path(self.slice_dir)) or {}
@@ -135,9 +138,9 @@ class RunFixesSession:
         for eid in ids:
             ent = fx["entries"][eid]
             if ent["state"] == "pending" and not self._fixes_entry_commits(fx, eid):
-                beside = fixes_delivery.unsure(fx, eid)
+                beside = fixes_shared.unsure(fx, eid)
                 ent.update(state="carded", card="driver", reason=(
-                    f"{fixes_delivery.UNSAID}. {beside}" if beside else
+                    f"{fixes_fate.UNSAID}. {beside}" if beside else
                     "the wrap-up left it with no fix and no card request"))
         self._save_state()
         # 8. The rest is the pass's delivery (fixes_delivery.py).
@@ -150,7 +153,7 @@ class RunFixesSession:
                       verdict_path: Path) -> str:
         """FIXES_PROMPT. `made` is, by the root, what in the `shared` repos and
         the spec repo may be of an attempt that a stop ended
-        (`fixes_delivery.naming`): the session says which is."""
+        (`fixes_shared.naming`): the session says which is."""
         rows = [f"  - {root} — branch {branch} — check: "
                 f"{self._wrap_up_gate_text(root, fixes=True)}"
                 for root, _ in repos]
@@ -210,7 +213,7 @@ class RunFixesSession:
         """What each fixes branch carries over its cut, `[sha, subject]` in
         order, and what the pass made in the repos that other sessions share,
         by the `verdict` of a session that ended well
-        (`fixes_delivery.read_shared`)."""
+        (`fixes_shared.read_shared`)."""
         for key, info in fx["repos"].items():
             root = Path(key)
             if info.get("shared"):
@@ -223,7 +226,7 @@ class RunFixesSession:
                            f"{info['cut']}..{branch}", root=root)
             info["commits"] = [line.split("\x1f", 1) for line in out.splitlines()
                                if "\x1f" in line]
-        fixes_delivery.read_shared(self, fx, verdict)
+        fixes_shared.read_shared(self, fx, verdict)
 
     def _fixes_entry_commits(self, fx: dict,
                              eid: str) -> list[tuple[str, str]]:
@@ -234,10 +237,10 @@ class RunFixesSession:
                   for rows in repos.values() for old_new in rows}
         out = [(key, sha) for key, info in fx["repos"].items()
                for sha, subject in info.get("commits") or []
-               if sha not in picked and fixes_delivery.names_entry(subject, eid)]
+               if sha not in picked and fixes_commits.names_entry(subject, eid)]
         out += [(str(self.spec_root), sha)
                 for sha, subject in fx.get("spec_commits") or []
-                if fixes_delivery.names_entry(subject, eid)]
+                if fixes_commits.names_entry(subject, eid)]
         return out
 
     def _fixes_leave_out(self, fx: dict, ctx: dict, reason: str) -> None:

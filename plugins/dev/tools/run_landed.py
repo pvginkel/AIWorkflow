@@ -78,7 +78,7 @@ class RunLanded:
         the commit under that. Left where
         it was for a repo no phase landed in, and once origin has commits of
         the slice's own, since then no commit of origin's is without them. The
-        fixes pass keeps its own (`fixes_delivery._read`)."""
+        fixes pass keeps its own (`fixes_commits._read`)."""
         if self._pass_repos is not None:
             return
         start = self._slice_start(root) if self.state.get("phases") else None
