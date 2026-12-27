@@ -1,6 +1,6 @@
 """Tests for owed — the driver's hold on the close-out entries a slice owes
 before its push or its Acceptance, over the scripted loop of
-test_run_loop.py: no session and no suite runs. Where a clearing note is held
+testkit_loop.py: no session and no suite runs. Where a clearing note is held
 against what the code did since, the repositories are real ones.
 
 Stdlib only; runs standalone and under pytest.
@@ -24,9 +24,20 @@ if str(TOOLS) not in sys.path:
 import asks  # noqa: E402
 import close_out  # noqa: E402
 import owed  # noqa: E402
-import test_run_loop as t  # noqa: E402
+from testkit_driver import patched  # noqa: E402
+from testkit_git import plain_git, sh  # noqa: E402
+from testkit_loop import TAIL, RealGitLoop, ScriptedLoop, V, run_to_exit  # noqa: E402
+from testkit_slice import (  # noqa: E402
+    append_phase,
+    green_sweep,
+    load_state,
+    make_sibling,
+    make_slice,
+    merged_state,
+    phase_section,
+    rc,
+)
 
-V = t.V
 CODE = [V["exec_done"], V["review_signoff"]]
 WRAP_DONE = {"outcome": "done", "summary": "reconciled", "fixed": [],
              "commits": []}
@@ -89,7 +100,7 @@ def ran(loop):
     """The run to its end, its announcements kept off the suite's output."""
     with contextlib.redirect_stdout(io.StringIO()), \
             contextlib.redirect_stderr(io.StringIO()):
-        return t.run_to_exit(loop)
+        return run_to_exit(loop)
 
 
 def roles(loop):
@@ -101,14 +112,14 @@ def scripted(slice_dir, repo, wrap=None, doc=None, tested=False, cls=None,
     """The run up to its hold, and past it where `tested`: what the wrap-up
     and the doc-writer do is `wrap` and `doc`. A session after the script is
     spent fails the test, so a run that is held has dispatched nothing."""
-    return (cls or t.ScriptedLoop)(
+    return (cls or ScriptedLoop)(
         slice_dir, [*CODE, (*V["doc_done"], *([doc] if doc else [])),
                     *([V["test_clean"]] if tested else [])],
         repo_root=repo, wrap_ups=[(verdict, *([wrap] if wrap else []))], **kw)
 
 
 def resumed(slice_dir, repo, script):
-    return t.ScriptedLoop(slice_dir, script, repo_root=repo, resume=True)
+    return ScriptedLoop(slice_dir, script, repo_root=repo, resume=True)
 
 
 def stop(loop):
@@ -117,7 +128,7 @@ def stop(loop):
     bail = json.loads((loop.slice_dir / "bailout.json").read_text())
     assert (bail["reason"], bail["question"], bail["phase"]) == (
         "owed_hold", True, None)
-    assert t.load_state(loop.slice_dir)["run_phase"] == "delivery"
+    assert load_state(loop.slice_dir)["run_phase"] == "delivery"
     return bail
 
 
@@ -157,25 +168,25 @@ def labels(ask):
 def real():
     """A slice over real git: the code repo with src/app.py, which B1 names,
     and src/other.py, which it does not, and the specs."""
-    with tempfile.TemporaryDirectory() as tmp, t.plain_git():
-        slice_dir, repo = t.make_slice(tmp, config=t.rc(push=False))
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        slice_dir, repo = make_slice(tmp, config=rc(push=False))
         (repo / "src").mkdir()
         for name in ("app", "other"):
             (repo / "src" / f"{name}.py").write_text(f"{name} = 1\n")
         specs = slice_dir.parent.parent
         (specs / ".git").rmdir()
         for where in (specs, repo):
-            t.sh(where, "init", "-q", "-b", "main")
-            t.sh(where, "add", "-A")
-            t.sh(where, "commit", "-qm", "init")
+            sh(where, "init", "-q", "-b", "main")
+            sh(where, "add", "-A")
+            sh(where, "commit", "-qm", "init")
         enter(slice_dir, area="sensitive")
         yield slice_dir, repo
 
 
 def commit(repo, path, text):
     (repo / path).write_text(text)
-    t.sh(repo, "add", path)
-    t.sh(repo, "commit", "-qm", f"touch {path}")
+    sh(repo, "add", path)
+    sh(repo, "commit", "-qm", f"touch {path}")
 
 
 def commits(path, text="x = 2\n"):
@@ -192,7 +203,7 @@ def also(*steps):
 
 def at_hold(slice_dir, repo, **state):
     """A loop over real git that stands where the wrap-up is over."""
-    loop = t.RealGitLoop(slice_dir, [], repo_root=repo)
+    loop = RealGitLoop(slice_dir, [], repo_root=repo)
     loop.state.update({"bases": {str(repo): "main"}, "phases": {},
                        "wrap_up": {"outcome": "landed", "store": "s",
                                    "entries": ["B1"]}, **state})
@@ -216,10 +227,10 @@ def test_an_entry_owed_before_the_push_stops_the_run_before_anything_goes_out():
     """One due before it and one in a sensitive area alike, where the
     acceptance session pushes under a lease and where the driver itself
     does."""
-    for config in (t.rc(devlock=True), t.rc(test=False)):
+    for config in (rc(devlock=True), rc(test=False)):
         for kw in ({"due": "push"}, {"area": "sensitive"}):
             with tempfile.TemporaryDirectory() as tmp:
-                slice_dir, repo = t.make_slice(tmp, config=config)
+                slice_dir, repo = make_slice(tmp, config=config)
                 (slice_dir.parent.parent / "scripts").mkdir()
                 eid = enter(slice_dir, **kw)
                 r = scripted(slice_dir, repo)
@@ -237,7 +248,7 @@ def test_an_entry_owed_before_the_push_stops_the_run_before_anything_goes_out():
 def test_a_struck_entry_and_a_cleared_one_hold_nothing():
     """Nor does a severe one that is neither due nor in a sensitive area."""
     with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = t.make_slice(tmp)
+        slice_dir, repo = make_slice(tmp)
         due = enter(slice_dir, due="push")
         area = enter(slice_dir, area="sensitive")
         wording = enter(slice_dir, due="test")
@@ -253,7 +264,7 @@ def test_a_struck_entry_and_a_cleared_one_hold_nothing():
 
 def test_a_note_clears_the_step_it_names_and_no_other():
     with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = t.make_slice(tmp)
+        slice_dir, repo = make_slice(tmp)
         eid = enter(slice_dir, area="sensitive", due="test")
         ask, line = one(scripted(slice_dir, repo, wrap=clears(eid)))
         assert ask["headline"].startswith("Reword a criterion")
@@ -263,7 +274,7 @@ def test_a_note_clears_the_step_it_names_and_no_other():
 
 def test_what_is_owed_before_the_push_is_asked_first():
     with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = t.make_slice(tmp)
+        slice_dir, repo = make_slice(tmp)
         action = enter(slice_dir, "action", due="test", check="manual")
         first = enter(slice_dir, due="test")
         second = enter(slice_dir, due="push")
@@ -281,10 +292,10 @@ def test_every_push_is_held_and_the_record_goes_with_the_question():
     step rendered the report until then: the wrap-up had nothing to do, and
     the project writes no docs."""
     with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = t.make_slice(tmp, config=t.rc(doc=False))
-        r = t.ScriptedLoop(slice_dir, [
+        slice_dir, repo = make_slice(tmp, config=rc(doc=False))
+        r = ScriptedLoop(slice_dir, [
             *CODE, ("test-agent", {"outcome": "findings", "summary": "one"},
-                    also(t.append_phase("2", "The finding"),
+                    also(append_phase("2", "The finding"),
                          enters(due="push"))), *CODE], repo_root=repo)
         bail = stop(r)
         assert roles(r) == ["code-writer", "code-reviewer", "test-agent",
@@ -299,7 +310,7 @@ def told(wrap=None, doc=None, verdict=WRAP_DONE, plant=True, **kw):
     """A run held on one entry: the ask, and the line of the details."""
     kw = {"due": "push", **kw}
     with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = t.make_slice(tmp)
+        slice_dir, repo = make_slice(tmp)
         if plant:
             enter(slice_dir, **kw)
         ask, line = one(scripted(slice_dir, repo, wrap=wrap, doc=doc,
@@ -367,7 +378,7 @@ def test_what_a_phase_wrote_on_it_last_is_quoted_and_the_wrap_up_not_blamed():
             "> Beyond my bar." + said) in ask["body"]
     # where the wrap-up was left out, the run loop's note is the last on it
     with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = t.make_slice(tmp)
+        slice_dir, repo = make_slice(tmp)
         enter(slice_dir, due="push")
         close_out.add_note(slice_dir, "B1", "code-writer P1 r1", "mine")
         ask, _ = one(scripted(slice_dir, repo, verdict={
@@ -442,7 +453,7 @@ def test_what_has_an_entry_owed_outlives_a_wrap_up_that_is_left_out():
     the slice's commits, which stand; what else it wrote on the entry goes."""
     held = unsettles("B1", "Unpushed commit c1 holds the live token.")
     with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = t.make_slice(tmp)
+        slice_dir, repo = make_slice(tmp)
         enter(slice_dir, headline="A long string in a fixture")
         ask, line = one(scripted(slice_dir, repo, verdict=BLOCKED, wrap=also(
             relabels("B1", fix="one-edit"), relabels("B1", area="sensitive"),
@@ -482,7 +493,7 @@ def test_an_entry_the_left_out_wrap_up_made_stays_while_it_is_owed():
                                by="wrap-up", commit="abc1234")
 
     with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = t.make_slice(tmp)
+        slice_dir, repo = make_slice(tmp)
         enter(slice_dir, headline="Another, plain entry")
         asked = put(scripted(slice_dir, repo, verdict=BLOCKED, wrap=its_own))
         assert {eid: ask["recommend"] for eid, ask in asked.items()} == {
@@ -514,7 +525,7 @@ def test_what_a_left_out_wrap_up_found_sensitive_and_fixed_is_asked():
                                by="wrap-up", commit="abc1234")
 
     def says_so(loop):
-        sha = t.sh(loop.repo_root, "rev-parse", "--short=12", "HEAD")
+        sha = sh(loop.repo_root, "rev-parse", "--short=12", "HEAD")
         clear(loop.slice_dir, "B1", f"The push does not carry it: {sha}.")
 
     def not_its_own(loop):
@@ -527,8 +538,8 @@ def test_what_a_left_out_wrap_up_found_sensitive_and_fixed_is_asked():
             close_out.relabel_entry(slice_dir, "B1", "code-reviewer R1",
                                     "It says nothing.", labels={"area": "plain"})
             for args in (("add", "-A"), ("commit", "-qm", "the report")):
-                t.sh(slice_dir.parent.parent, *args)
-            ask, _ = one(scripted(slice_dir, repo, cls=t.RealGitLoop,
+                sh(slice_dir.parent.parent, *args)
+            ask, _ = one(scripted(slice_dir, repo, cls=RealGitLoop,
                                   wrap=also(fixes, settles), verdict=BLOCKED))
             assert ask["recommend"] == recommends, settles.__name__
             got = entry(slice_dir, "B1")
@@ -548,16 +559,16 @@ def test_a_mark_outlives_a_stop_before_the_wrap_up_is_left_out():
             close_out.relabel_entry(slice_dir, "B1", "code-reviewer R1",
                                     "It says nothing.", labels={"area": "plain"})
             for args in (("add", "-A"), ("commit", "-qm", "the report")):
-                t.sh(slice_dir.parent.parent, *args)
+                sh(slice_dir.parent.parent, *args)
 
             def stopped(loop):
                 raise KeyboardInterrupt
 
-            r = scripted(slice_dir, repo, cls=t.RealGitLoop, wrap=also(
+            r = scripted(slice_dir, repo, cls=RealGitLoop, wrap=also(
                 relabels("B1", area="sensitive"), settles, stopped))
             assert ran(r) == 130
-            r = t.RealGitLoop(slice_dir, [V["doc_done"]], repo_root=repo,
-                              resume=True, wrap_ups=[(BLOCKED,)])
+            r = RealGitLoop(slice_dir, [V["doc_done"]], repo_root=repo,
+                            resume=True, wrap_ups=[(BLOCKED,)])
             ask, _ = one(r)
             assert ask["recommend"] == recommends
 
@@ -576,7 +587,7 @@ def test_what_a_left_out_wrap_up_had_cleared_is_put_to_go_on():
                 loop.slice_dir, "B1", amended_by="wrap-up", note="three",
                 body="Three of them.")), None, "Fix it first")):
         with real() as (slice_dir, repo):
-            ask, _ = one(scripted(slice_dir, repo, cls=t.RealGitLoop,
+            ask, _ = one(scripted(slice_dir, repo, cls=RealGitLoop,
                                   wrap=wrap, doc=doc, verdict=BLOCKED))
             assert (labels(ask), ask["recommend"]) == (OPTIONS, recommends)
             assert ask["body"].startswith(
@@ -607,7 +618,7 @@ def test_the_left_out_event_names_only_what_the_hold_stops_on():
         for check, holds in (("env OWED_PLAYER", True),
                              ("env OWED_PLAYER; env NOT_SET", False)):
             with tempfile.TemporaryDirectory() as tmp:
-                slice_dir, repo = t.make_slice(tmp)
+                slice_dir, repo = make_slice(tmp)
                 enter(slice_dir, "action", "Set the player", due="test",
                       check=check, proposal="Set it.")
                 r = scripted(slice_dir, repo, verdict=BLOCKED, tested=holds)
@@ -632,7 +643,7 @@ def test_a_left_out_wrap_ups_reason_makes_a_sentence_however_it_is_written():
         for record in ({"entries": ["B1"], "store": "s"},
                        {"entries": [], "store": None}):
             with tempfile.TemporaryDirectory() as tmp:
-                slice_dir, repo = t.make_slice(tmp)
+                slice_dir, repo = make_slice(tmp)
                 enter(slice_dir, due="push")
                 r = scripted(slice_dir, repo)
                 r.state["wrap_up"] = {"outcome": "left_out", "reason": reason,
@@ -650,7 +661,7 @@ def test_an_entry_that_came_after_the_wrap_up_is_said_to():
             "settled it")
     for before in (False, True):
         with tempfile.TemporaryDirectory() as tmp:
-            slice_dir, repo = t.make_slice(tmp)
+            slice_dir, repo = make_slice(tmp)
             if before:
                 enter(slice_dir, headline="Another", due="close")
             r = scripted(slice_dir, repo, doc=enters(due="push"))
@@ -661,13 +672,13 @@ def test_an_entry_that_came_after_the_wrap_up_is_said_to():
             # the report since
             assert HEADLINE in (slice_dir / "close-out-record.md").read_text()
     with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = t.make_slice(tmp)
+        slice_dir, repo = make_slice(tmp)
         enter(slice_dir, headline="Another", due="close")
         ask, _ = one(scripted(slice_dir, repo, wrap=enters(due="push")))
         assert late in ask["body"]
     # which it settles as it enters it, one way or the other
     with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = t.make_slice(tmp)
+        slice_dir, repo = make_slice(tmp)
         enter(slice_dir, headline="Another", due="close")
         assert ran(scripted(slice_dir, repo, tested=True, wrap=also(
             enters(due="push"), clears("B2")))) == 0
@@ -708,7 +719,7 @@ def test_a_change_to_a_file_the_entry_names_ends_its_clearing_note():
     for path, ends in (("src/app.py", True), ("src/other.py", False)):
         with real() as (slice_dir, repo):
             r = scripted(
-                slice_dir, repo, cls=t.RealGitLoop, tested=not ends,
+                slice_dir, repo, cls=RealGitLoop, tested=not ends,
                 wrap=also(commits("src/app.py", "app = 'the wrap-up'\n"),
                           clears("B1", "`src/app.py` holds none any more.")),
                 doc=commits(path))
@@ -758,11 +769,11 @@ def test_a_precondition_noted_as_met_is_ended_by_no_changed_file():
 def rounds(repo, *paths):
     """A test-fixer's round on `repo`: a commit per path. (Its commits as a
     verdict reports them, the commit the round began on.)"""
-    start = t.sh(repo, "rev-parse", "main")
+    start = sh(repo, "rev-parse", "main")
     made = []
     for path in paths:
         commit(repo, path, f"fixed = {len(made)}\n")
-        made.append({"repo": str(repo), "sha": t.sh(repo, "rev-parse", "main")})
+        made.append({"repo": str(repo), "sha": sh(repo, "rev-parse", "main")})
     return made, start
 
 
@@ -801,7 +812,7 @@ def test_a_note_that_another_change_had_ended_a_fixer_does_not_bring_back():
         r = at_hold(slice_dir, repo)
         assert held(r) == []
         commit(repo, "src/app.py", "app = 'a phase'\n")
-        phases = {"repo": str(repo), "sha": t.sh(repo, "rev-parse", "main")}
+        phases = {"repo": str(repo), "sha": sh(repo, "rev-parse", "main")}
         made, start = rounds(repo, "src/app.py")
         owed.fixed(r, made, repo, start)
         assert held(r) == ["B1"]
@@ -827,15 +838,15 @@ def test_a_test_fixer_behind_a_phases_gate_ends_no_clearing_note_either():
     ever."""
     for writes_to, code in (("src/other.py", 0), ("src/app.py", 4)):
         with real() as (slice_dir, repo):
-            r = t.RealGitLoop(
+            r = RealGitLoop(
                 slice_dir, [
                     *CODE, V["doc_done"],
                     ("test-agent", {"outcome": "findings", "summary": "one"},
-                     t.append_phase("2", "The finding")),
+                     append_phase("2", "The finding")),
                     (*V["exec_done"], commits(writes_to, "written = 1\n")),
                     ("test-fixer", {"outcome": "clean", "summary": "mended"},
                      commits("src/app.py", "app = 'mended'\n")),
-                    V["review_signoff"], *t.TAIL],
+                    V["review_signoff"], *TAIL],
                 repo_root=repo, wrap_ups=[(WRAP_DONE, clears("B1"))],
                 gates=[True, False, True])
             assert ran(r) == code, writes_to
@@ -851,26 +862,26 @@ def test_a_mended_test_is_known_again_once_its_phase_was_rebased():
         clear(slice_dir, "B1")
         r = at_hold(slice_dir, repo)
         assert held(r) == []
-        t.sh(repo, "checkout", "-qb", "phase/2")
+        sh(repo, "checkout", "-qb", "phase/2")
         rounds(repo, "src/app.py")
-        mended = t.sh(repo, "rev-parse", "phase/2")
-        t.sh(repo, "checkout", "-q", "main")
+        mended = sh(repo, "rev-parse", "phase/2")
+        sh(repo, "checkout", "-q", "main")
         commit(repo, "src/other.py", "other = 'meanwhile'\n")
-        base = t.sh(repo, "rev-parse", "main")
-        t.sh(repo, "checkout", "-q", "phase/2")
-        t.sh(repo, "rebase", "-q", "main")
-        t.sh(repo, "checkout", "-q", "main")
+        base = sh(repo, "rev-parse", "main")
+        sh(repo, "checkout", "-q", "phase/2")
+        sh(repo, "rebase", "-q", "main")
+        sh(repo, "checkout", "-q", "main")
         phase = r.state["phases"]["2"] = {"status": "review",
                                           "mended": [mended]}
         assert held(r) == []
-        t.sh(repo, "merge", "-q", "--ff-only", "phase/2")
+        sh(repo, "merge", "-q", "--ff-only", "phase/2")
         assert held(r) == ["B1"]
         phase.update(status="merged", landed={
             "root": str(repo), "base": base,
-            "head": t.sh(repo, "rev-parse", "main")})
+            "head": sh(repo, "rev-parse", "main")})
         # and a round on the base behind it, before the hold is read again
         commit(repo, "src/app.py", "app = 'mended again'\n")
-        again = t.sh(repo, "rev-parse", "main")
+        again = sh(repo, "rev-parse", "main")
         owed.fixed(r, None, repo, phase["landed"]["head"])
         assert held(r) == [] == held(r)
         for note, sha in zip(entry(slice_dir, "B1")["notes"][1:],
@@ -885,16 +896,16 @@ def test_the_stamp_is_taken_once_the_wrap_up_landed():
     place among the entry's notes and where each code repo's base stood."""
     with real() as (slice_dir, repo):
         enter(slice_dir, due="push", headline="One the wrap-up strikes")
-        r = scripted(slice_dir, repo, cls=t.RealGitLoop, tested=True,
+        r = scripted(slice_dir, repo, cls=RealGitLoop, tested=True,
                      wrap=also(
                          writes("read first"), commits("src/app.py"),
                          clears("B1"), lambda loop: close_out.strike_entry(
                              slice_dir, "B2", "fixed", by="wrap-up")),
                      doc=commits("src/other.py"))
         assert ran(r) == 0
-        assert t.load_state(slice_dir)["owed_cleared"] == {
+        assert load_state(slice_dir)["owed_cleared"] == {
             "B1": {"push": {"note": 1, "bases": {
-                str(repo): t.sh(repo, "rev-parse", "main~1")}}}}
+                str(repo): sh(repo, "rev-parse", "main~1")}}}}
 
 
 def test_a_rename_of_the_file_ends_the_note_too():
@@ -902,8 +913,8 @@ def test_a_rename_of_the_file_ends_the_note_too():
         clear(slice_dir, "B1")
         r = at_hold(slice_dir, repo)
         owed.stamp(r)
-        t.sh(repo, "mv", "src/app.py", "src/addresses.py")
-        t.sh(repo, "commit", "-qm", "rename it")
+        sh(repo, "mv", "src/app.py", "src/addresses.py")
+        sh(repo, "commit", "-qm", "rename it")
         assert held(r) == ["B1"]
 
 
@@ -912,17 +923,17 @@ def test_a_rebase_onto_origin_ends_only_what_origin_touched():
     tree."""
     for path, ends in (("src/other.py", False), ("src/app.py", True)):
         with real() as (slice_dir, repo):
-            t.sh(repo, "branch", "origins")
+            sh(repo, "branch", "origins")
             commit(repo, "src/app.py", "app = 1\n\n\nthe = 'slice'\n")
             clear(slice_dir, "B1")
             r = at_hold(slice_dir, repo)
             owed.stamp(r)
-            was = t.sh(repo, "rev-parse", "main")
-            t.sh(repo, "checkout", "-q", "origins")
+            was = sh(repo, "rev-parse", "main")
+            sh(repo, "checkout", "-q", "origins")
             commit(repo, path, "origin = 1\n" + (repo / path).read_text())
-            t.sh(repo, "checkout", "-q", "main")
-            t.sh(repo, "rebase", "-q", "-X", "theirs", "origins")
-            assert t.sh(repo, "rev-parse", "main") != was
+            sh(repo, "checkout", "-q", "main")
+            sh(repo, "rebase", "-q", "-X", "theirs", "origins")
+            assert sh(repo, "rev-parse", "main") != was
             assert held(r) == (["B1"] if ends else []), path
 
 
@@ -932,22 +943,22 @@ def test_a_repo_the_slice_came_to_later_is_held_from_before_the_slice():
     with real() as (slice_dir, repo):
         other = repo.parent / "other"
         other.mkdir()
-        t.sh(other, "init", "-q", "-b", "main")
+        sh(other, "init", "-q", "-b", "main")
         (other / "src").mkdir()
         commit(other, "src/lib.py", "lib = 1\n")
-        start = t.sh(other, "rev-parse", "main")
+        start = sh(other, "rev-parse", "main")
         clear(slice_dir, "B1")
         r = at_hold(slice_dir, repo, phases={"1": {
             "status": "merged", "landed": {
-                "root": str(repo), "base": t.sh(repo, "rev-parse", "main"),
-                "head": t.sh(repo, "rev-parse", "main")}}})
+                "root": str(repo), "base": sh(repo, "rev-parse", "main"),
+                "head": sh(repo, "rev-parse", "main")}}})
         assert held(r) == []
         for path, holds in (("src/lib.py", []), ("src/app.py", ["B1"])):
             commit(other, path, "x = 2\n")
             r.state["bases"][str(other)] = "main"
             r.state["phases"]["2"] = {"status": "merged", "landed": {
                 "root": str(other), "base": start,
-                "head": t.sh(other, "rev-parse", "main")}}
+                "head": sh(other, "rev-parse", "main")}}
             assert held(r) == holds, path
 
 
@@ -963,7 +974,7 @@ def test_a_note_written_again_clears_it_again_in_the_same_words_too():
         clear(slice_dir, "B1", "It is on origin.")
         assert held(r) == []
         assert r.state["owed_cleared"]["B1"]["push"] == {
-            "note": 1, "bases": {str(repo): t.sh(repo, "rev-parse", "main")}}
+            "note": 1, "bases": {str(repo): sh(repo, "rev-parse", "main")}}
         commit(repo, "src/app.py", "app = 3\n")
         assert held(r) == ["B1"]
 
@@ -974,24 +985,24 @@ def answered(slice_dir, eid, *phase):
     clear(slice_dir, eid, "the operator: 'push it as it is'", by="run-slice")
     if phase:
         with open(slice_dir / "plan.md", "a") as plan:
-            plan.write("\n" + t.phase_section(*phase))
+            plan.write("\n" + phase_section(*phase))
     specs = slice_dir.parent.parent
-    t.sh(specs, "add", "-A")
-    t.sh(specs, "commit", "-qm", "the answers")
+    sh(specs, "add", "-A")
+    sh(specs, "commit", "-qm", "the answers")
 
 
 def test_the_operators_go_on_stands_over_the_phase_another_answer_funded():
     """Two entries on one file, one answered `Fix it first`."""
     with real() as (slice_dir, repo):
         enter(slice_dir, area="sensitive", headline="A race in that file")
-        assert list(put(scripted(slice_dir, repo, cls=t.RealGitLoop))) == [
+        assert list(put(scripted(slice_dir, repo, cls=RealGitLoop))) == [
             "B1", "B2"]
         answered(slice_dir, "B2", "2", "Take them out")
-        r = t.RealGitLoop(slice_dir, [
+        r = RealGitLoop(slice_dir, [
             (*V["exec_done"], also(
                 commits("src/app.py"), lambda loop: close_out.strike_entry(
                     slice_dir, "B1", "fixed", by="code-writer", commit="c2"))),
-            V["review_signoff"], *t.TAIL], repo_root=repo, resume=True)
+            V["review_signoff"], *TAIL], repo_root=repo, resume=True)
         assert ran(r) == 0
         assert not entry(slice_dir, "B2")["strike"]
         # an amendment is another entry than the one they answered on
@@ -1004,13 +1015,13 @@ def test_the_operators_go_on_stands_after_the_push_too():
     """A finding's phase changes the file: what they let go out is on origin
     by then."""
     with real() as (slice_dir, repo):
-        stop(scripted(slice_dir, repo, cls=t.RealGitLoop))
+        stop(scripted(slice_dir, repo, cls=RealGitLoop))
         answered(slice_dir, "B1")
-        r = t.RealGitLoop(slice_dir, [
+        r = RealGitLoop(slice_dir, [
             ("test-agent", {"outcome": "findings", "summary": "one"},
-             t.append_phase("2", "The finding")),
+             append_phase("2", "The finding")),
             (*V["exec_done"], commits("src/app.py")), V["review_signoff"],
-            *t.TAIL], repo_root=repo, resume=True)
+            *TAIL], repo_root=repo, resume=True)
         assert ran(r) == 0
         assert len(documents(slice_dir)) == 1
 
@@ -1022,14 +1033,14 @@ def test_a_run_that_died_before_the_stamp_takes_it_as_it_resumes():
         raise KeyboardInterrupt
 
     with real() as (slice_dir, repo):
-        r = scripted(slice_dir, repo, cls=t.RealGitLoop, wrap=clears("B1"))
-        with t.patched(owed, stamp=dies):
+        r = scripted(slice_dir, repo, cls=RealGitLoop, wrap=clears("B1"))
+        with patched(owed, stamp=dies):
             ran(r)
-        state = t.load_state(slice_dir)
+        state = load_state(slice_dir)
         assert state["wrap_up"]["outcome"] == "landed"
         assert "owed_cleared" not in state
-        t.append_phase("2", "Another thing")(r)
-        r = t.RealGitLoop(slice_dir, [
+        append_phase("2", "Another thing")(r)
+        r = RealGitLoop(slice_dir, [
             (*V["exec_done"], commits("src/app.py")), V["review_signoff"],
             V["doc_done"]], repo_root=repo, resume=True)
         assert list(put(r)) == ["B1"]
@@ -1051,7 +1062,7 @@ def test_several_files_that_changed_are_a_list():
 
 def test_a_stamp_that_cannot_be_taken_stops_nothing():
     with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = t.make_slice(tmp)
+        slice_dir, repo = make_slice(tmp)
         enter(slice_dir, due="push")
         r = scripted(slice_dir, repo)
         (slice_dir / "close-out.json").write_text("{")
@@ -1122,11 +1133,11 @@ def test_a_phases_own_role_marks_what_its_commit_does_not_take_out():
     first again (review of W3's fixes, advisory 8)."""
     said = "Out of the tree in c2. The unpushed commit c1 still holds it."
     with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = t.make_slice(tmp)
+        slice_dir, repo = make_slice(tmp)
         r = scripted(slice_dir, repo, doc=enters(area="sensitive"))
         assert one(r)[0]["recommend"] == "Fix it first"
         with open(slice_dir / "plan.md", "a") as plan:
-            plan.write("\n" + t.phase_section("2", "Take the token out"))
+            plan.write("\n" + phase_section("2", "Take the token out"))
 
         def marks(loop):
             assert close_out.main(["note", str(slice_dir), "B1", "--by",
@@ -1150,10 +1161,10 @@ def test_an_ask_names_no_push_that_nobody_makes():
     mark = unsettles("B1", "P1's commit holds it.")
 
     def asked(tmp, wrap=None, hold=False, label="../sibling", **kw):
-        slice_dir, repo = t.make_slice(
-            tmp, config=None if hold else t.rc(push=False))
+        slice_dir, repo = make_slice(
+            tmp, config=None if hold else rc(push=False))
         if hold:
-            t.make_sibling(tmp)
+            make_sibling(tmp)
             plan = slice_dir / "plan.md"
             plan.write_text(plan.read_text().replace(
                 "## Phases", "## Push holds\n\n- ../Sibling — not before "
@@ -1185,7 +1196,7 @@ def test_an_ask_names_no_push_that_nobody_makes():
                 "your word.")
             assert "ush goes out" not in json.dumps(ask)
     with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = t.make_slice(tmp, config=t.rc(push=False))
+        slice_dir, repo = make_slice(tmp, config=rc(push=False))
         enter(slice_dir, "action", due="push", check="manual")
         [ask] = put(scripted(slice_dir, repo)).values()
         assert ask["body"].startswith(
@@ -1196,7 +1207,7 @@ def test_an_ask_names_no_push_that_nobody_makes():
 def test_an_unsettling_note_counts_while_it_is_the_last_word_on_the_entry():
     note = unsettles("B1", "The first commit holds it.")
     with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = t.make_slice(tmp)
+        slice_dir, repo = make_slice(tmp)
         enter(slice_dir, due="push")
         assert ran(scripted(slice_dir, repo, tested=True,
                             wrap=also(note, clears("B1")))) == 0
@@ -1233,7 +1244,7 @@ def test_a_criterion_worded_wrong_is_a_decision_that_quotes_it():
     (wrap-up.md), so the recommendation yields to that."""
     def run(wrap=None, body="Ruling D2 has it lock."):
         with tempfile.TemporaryDirectory() as tmp:
-            slice_dir, repo = t.make_slice(tmp)
+            slice_dir, repo = make_slice(tmp)
             criteria(slice_dir, V03="Two writers\nnever lock.", V04="It logs.")
             enter(slice_dir, headline="V3 contradicts D2", body=body,
                   due="test")
@@ -1272,7 +1283,7 @@ def test_a_precondition_nobody_noted_as_met_is_an_action_with_its_check():
     options = [{"label": "Room", "line": "The one downstairs."},
                {"label": "Garage"}]
     with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = t.make_slice(tmp)
+        slice_dir, repo = make_slice(tmp)
         criteria(slice_dir, V03="The last track ends.")
         eid = enter(slice_dir, "action", "Put a player at its last track",
                     "V03 is read on it.", due="test", check="env PLAYER",
@@ -1307,7 +1318,7 @@ def test_an_action_whose_checks_hold_is_struck_and_asks_nothing():
         return entry(slice_dir, "A1")["strike"]
 
     with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = t.make_slice(tmp)
+        slice_dir, repo = make_slice(tmp)
         check = f"env OWED_PLAYER; file {repo}:plan-b.md"
         enter(slice_dir, "action", "Set the player", due="test", check=check,
               proposal="Set it.")
@@ -1331,7 +1342,7 @@ def test_an_action_whose_checks_hold_is_struck_and_asks_nothing():
 
 def test_an_action_due_before_the_push_has_its_checks_run_too():
     with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = t.make_slice(tmp)
+        slice_dir, repo = make_slice(tmp)
         enter(slice_dir, "action", "Put the plan there", due="push",
               check=f"file {repo}:plan-b.md", proposal="Put it.")
         ask, _ = one(scripted(slice_dir, repo))
@@ -1388,7 +1399,7 @@ def test_every_ask_renders_as_the_kind_it_was_given():
         "quotes": 'It says "a \\"b\\" c" and <script>.'}
     long = " ".join(["An address of production stands in the tests"] * 12)
     with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = t.make_slice(tmp)
+        slice_dir, repo = make_slice(tmp)
         for body in bodies.values():
             enter(slice_dir, headline=long, body=body, due="push",
                   proposal="Take it out.")
@@ -1427,7 +1438,7 @@ def test_what_was_written_while_it_stood_stopped_lets_it_go_on():
             lambda slice_dir: close_out.strike_entry(
                 slice_dir, "B1", "done", by="run-slice")):
         with tempfile.TemporaryDirectory() as tmp:
-            slice_dir, repo = t.make_slice(tmp)
+            slice_dir, repo = make_slice(tmp)
             enter(slice_dir, due="push")
             stop(scripted(slice_dir, repo))
             answer(slice_dir)
@@ -1440,7 +1451,7 @@ def test_what_was_written_while_it_stood_stopped_lets_it_go_on():
 def test_an_entry_left_as_it_was_is_asked_again():
     """A plain note settles nothing, whoever writes it."""
     with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = t.make_slice(tmp)
+        slice_dir, repo = make_slice(tmp)
         enter(slice_dir, due="push")
         stop(scripted(slice_dir, repo))
         close_out.add_note(slice_dir, "B1", "run-slice", "he said go on")
@@ -1457,11 +1468,11 @@ def test_a_phase_added_as_the_answer_runs_before_the_hold():
                                by="code-writer", commit="c2")
     for effect in (strikes, None):
         with tempfile.TemporaryDirectory() as tmp:
-            slice_dir, repo = t.make_slice(tmp)
+            slice_dir, repo = make_slice(tmp)
             enter(slice_dir, due="push")
             stop(scripted(slice_dir, repo))
             with open(slice_dir / "plan.md", "a") as plan:
-                plan.write("\n" + t.phase_section("2", "Take them out"))
+                plan.write("\n" + phase_section("2", "Take them out"))
             r = resumed(slice_dir, repo, [
                 (*V["exec_done"], *([effect] if effect else [])),
                 V["review_signoff"], V["doc_done"],
@@ -1479,12 +1490,12 @@ def test_a_second_ask_names_the_phase_that_merged_since_the_first():
     read as the first one did. One that wrote is quoted instead."""
     for wrote in (False, True):
         with tempfile.TemporaryDirectory() as tmp:
-            slice_dir, repo = t.make_slice(tmp)
+            slice_dir, repo = make_slice(tmp)
             enter(slice_dir, due="push")
             ask, line = one(scripted(slice_dir, repo))
             assert "merged since" not in ask["body"] + line
             with open(slice_dir / "plan.md", "a") as plan:
-                plan.write("\n" + t.phase_section("2", "Take them out"))
+                plan.write("\n" + phase_section("2", "Take them out"))
             ask, line = one(resumed(slice_dir, repo, [
                 (*V["exec_done"], *([notes("one is left")] if wrote else [])),
                 V["review_signoff"], V["doc_done"]]))
@@ -1501,11 +1512,11 @@ def test_an_entry_a_reviewer_put_back_is_owed_again():
     """The strike of a phase after the wrap-up let it out, whatever the commit
     it named had done: nobody read it (review of W3's fixes, advisory 10)."""
     with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = t.make_slice(tmp)
+        slice_dir, repo = make_slice(tmp)
         enter(slice_dir, due="push")
         one(scripted(slice_dir, repo))
         with open(slice_dir / "plan.md", "a") as plan:
-            plan.write("\n" + t.phase_section("2", "Take them out"))
+            plan.write("\n" + phase_section("2", "Take them out"))
         ask, line = one(resumed(slice_dir, repo, [
             (*V["exec_done"], lambda loop: close_out.strike_entry(
                 slice_dir, "B1", "fixed", by="code-writer P2 r1",
@@ -1525,11 +1536,11 @@ def test_a_phase_after_the_wrap_up_is_told_that_its_own_roles_strike():
     said = ("The slice's wrap-up is over: an entry a phase resolves is struck "
             "by that phase's own")
     with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = t.make_slice(tmp)
-        r = t.ScriptedLoop(slice_dir, [
+        slice_dir, repo = make_slice(tmp)
+        r = ScriptedLoop(slice_dir, [
             *CODE, V["doc_done"],
             ("test-agent", {"outcome": "findings", "summary": "one"},
-             t.append_phase("2", "The finding")), *CODE, *t.TAIL],
+             append_phase("2", "The finding")), *CODE, *TAIL],
             repo_root=repo)
         assert ran(r) == 0
         told_so = [(role, said in prompt) for role, prompt in r.prompts
@@ -1541,8 +1552,8 @@ def test_a_phase_after_the_wrap_up_is_told_that_its_own_roles_strike():
 def interrupted(slice_dir, repo, session):
     """A run whose driver died in Acceptance, with an entry owed."""
     enter(slice_dir, due="push")
-    (slice_dir / "state.json").write_text(json.dumps(t.merged_state(
-        repo, "acceptance", test_rounds=1, **t.green_sweep(repo), in_flight={
+    (slice_dir / "state.json").write_text(json.dumps(merged_state(
+        repo, "acceptance", test_rounds=1, **green_sweep(repo), in_flight={
             "phase": None, "role": "test-agent", "round": 1,
             "verdict_path": str(slice_dir / "test_phase_result_r1.json"),
             "session": session, "started_at": "t"})))
@@ -1560,11 +1571,11 @@ def test_an_interrupted_test_session_is_finished_and_what_follows_it_held():
     for session, added in (("sess-crashed", False), ("sess-crashed", True),
                            (None, False)):
         with tempfile.TemporaryDirectory() as tmp:
-            slice_dir, repo = t.make_slice(tmp)
+            slice_dir, repo = make_slice(tmp)
             interrupted(slice_dir, repo, session)
             if added:
                 with open(slice_dir / "plan.md", "a") as plan:
-                    plan.write("\n" + t.phase_section("2", "Another thing"))
+                    plan.write("\n" + phase_section("2", "Another thing"))
             r = resumed(slice_dir, repo, [
                 *([V["test_clean"]] if session else []),
                 *([(*V["exec_done"], enters(due="push")),
@@ -1585,7 +1596,7 @@ def test_an_interrupted_test_session_is_finished_and_what_follows_it_held():
 def test_a_report_that_cannot_be_read_stops_the_run():
     """Nobody could say what it owes."""
     with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = t.make_slice(tmp)
+        slice_dir, repo = make_slice(tmp)
         enter(slice_dir, due="push")
         r = scripted(slice_dir, repo, doc=lambda loop: (
             slice_dir / "close-out.json").write_text("{"))
@@ -1606,11 +1617,11 @@ def test_a_precondition_noted_as_met_is_struck_once_the_test_phase_ran_on_it():
     after the hold; not a criterion's entry; and not before Acceptance is
     clean."""
     with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = t.make_slice(tmp)
+        slice_dir, repo = make_slice(tmp)
         met = enter(slice_dir, "action", "Put a player there", due="test")
         wording = enter(slice_dir, due="test")
         seen = []
-        r = t.ScriptedLoop(
+        r = ScriptedLoop(
             slice_dir, [*CODE, V["doc_done"], (*V["test_clean"], also(
                 lambda loop: seen.append(entry(slice_dir, met)["strike"]),
                 enters(kind="action", headline="Another", due="test")))],
@@ -1632,7 +1643,7 @@ def test_a_precondition_noted_as_met_is_struck_once_the_test_phase_ran_on_it():
 def test_an_action_the_operator_went_on_without_stays_open():
     """Nobody did it, so it comes back to them in the close-out."""
     with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = t.make_slice(tmp)
+        slice_dir, repo = make_slice(tmp)
         enter(slice_dir, "action", "Put a player there", due="test")
         stop(scripted(slice_dir, repo))
         clear(slice_dir, "A1", "the operator: 'not today, go on without it'",
@@ -1644,9 +1655,9 @@ def test_an_action_the_operator_went_on_without_stays_open():
 def test_a_precondition_is_struck_in_a_project_that_runs_no_test_phase():
     """Its criteria are ruled all the same, by a session with no procedure."""
     with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = t.make_slice(tmp, config=t.rc(test=False))
+        slice_dir, repo = make_slice(tmp, config=rc(test=False))
         met = enter(slice_dir, "action", "Put a player there", due="test")
-        r = t.ScriptedLoop(
+        r = ScriptedLoop(
             slice_dir, [*CODE, V["doc_done"], V["test_clean"]],
             repo_root=repo,
             wrap_ups=[(WRAP_DONE, clears(met, "It is.", "test"))])
@@ -1660,7 +1671,7 @@ def test_a_later_test_round_reads_what_was_met_again():
     of each how it was met and what its check shows now. Not of one the
     operator went on without, or one no acceptance round waits for."""
     with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = t.make_slice(tmp)
+        slice_dir, repo = make_slice(tmp)
         noted = enter(slice_dir, "action", "Put a player there", due="test")
         checked = enter(slice_dir, "action", "Set the player", due="test",
                         check="env PLAYER")
@@ -1674,9 +1685,9 @@ def test_a_later_test_round_reads_what_was_met_again():
         clear(slice_dir, "A3", "the operator: 'go on without it'", "test",
               by="run-slice")
         finds = ("test-agent", {"outcome": "findings", "summary": "off"}, also(
-            t.append_phase("2", "Mend it"),
+            append_phase("2", "Mend it"),
             lambda loop: os.environ.pop("PLAYER")))
-        r = t.ScriptedLoop(
+        r = ScriptedLoop(
             slice_dir, [*CODE, V["doc_done"], finds,
                         *CODE, V["doc_done"], V["test_clean"]],
             repo_root=repo, wrap_ups=[(WRAP_DONE, clears(

@@ -39,9 +39,14 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import types
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import testkit_driver  # noqa: E402, F401 — preflight takes names of the driver's
 
 _spec = importlib.util.spec_from_file_location(
     "preflight", Path(__file__).resolve().parent / "preflight.py"

@@ -1,6 +1,6 @@
 """Tests for history_rewrite — a finding of the slice review taken out of the
 commit that has it, on the operator's answer, and the run that goes on over
-the rewritten history. Git is real; the sessions are test_run_loop.py's.
+the rewritten history. Git is real; the sessions are testkit_loop.py's.
 
 Stdlib only; runs standalone and under pytest.
 
@@ -21,28 +21,23 @@ import asks  # noqa: E402
 import history_rewrite  # noqa: E402
 import owed  # noqa: E402
 import slice_commits  # noqa: E402
-import test_run_loop as t  # noqa: E402
-from test_delivery import (  # noqa: E402
-    conf,
-    door,
-    entries,
-    fixer,
-    logged,
-    prompts,
+from testkit_delivery import conf, door, entries, fixer, logged, prompts  # noqa: E402
+from testkit_driver import PROJECT, parse_rulings, run_loop  # noqa: E402
+from testkit_git import local_commit, pushed, real_log, sh  # noqa: E402
+from testkit_loop import V  # noqa: E402
+from testkit_over_a_stop import CONF, at_work, cut, gone, resumed, stopped_at, the_run  # noqa: E402
+from testkit_slice import (  # noqa: E402
+    MIGRATIONS_RC,
+    append_phase,
+    entries_in_full,
+    flat,
+    load_state,
+    plant_waiting,
+    reviewed,
 )
-from test_over_a_stop import (  # noqa: E402
-    CONF,
-    at_work,
-    cut,
-    gone,
-    resumed,
-    stopped_at,
-    the_run,
-)
-from test_run_loop import V, sh  # noqa: E402
 
 PRIVATE = "what the invented customer wrote"
-LEAK = {"id": "F1", "target": t.PROJECT, "severity": "Blocker",
+LEAK = {"id": "F1", "target": PROJECT, "severity": "Blocker",
         "impact": "blocking", "category": "functional",
         "anchor": "contradiction", "summary": "notes.md quotes a private chat"}
 BUG = dict(LEAK, id="F2", anchor="failing-test", summary="the row is lost")
@@ -100,7 +95,7 @@ def rules(d, *rulings):
 def asked(d, *findings):
     """The run up to the review's question, and its bail."""
     leaks(d)
-    assert d.runs([t.reviewed(*findings, outcome="critical")],
+    assert d.runs([reviewed(*findings, outcome="critical")],
                   at="review") == 4
     bail = json.loads((d.slice_dir / "bailout.json").read_text())
     assert bail["reason"] == "review_question"
@@ -130,7 +125,7 @@ def test_what_was_taken_out_of_its_commit_gets_no_fix_phase():
         assert not d.r.script and not prompts(d.r, "code-writer")
         assert "Resolve slice review" not in (
             d.slice_dir / "plan.md").read_text()
-        state = t.load_state(d.slice_dir)
+        state = load_state(d.slice_dir)
         assert state["review"]["question"] is None
         # it went out without the text, and nobody is handed the old commits
         assert d.out(d.app)
@@ -140,7 +135,7 @@ def test_what_was_taken_out_of_its_commit_gets_no_fix_phase():
         assert sh(d.app, "rev-list", "--count",
                   f"{landed['base']}..{landed['head']}") == "2"
         assert "ONE = 1" in handed(d, d.r) and PRIVATE not in handed(d, d.r)
-        report = t.flat(t.entries_in_full(d.slice_dir))
+        report = flat(entries_in_full(d.slice_dir))
         assert "Slice review 1's F1 was taken out of the history" in report
         assert "`- rewrite R1 F1 — take it out`" in report
         assert "findings unresolved" not in report
@@ -151,11 +146,11 @@ def test_what_else_the_review_asked_for_still_gets_its_fix_phase():
         asked(d, LEAK, BUG)
         take_out(d)
         rules(d, TAKEN)
-        code = d.runs([(*V["exec_done"], lambda loop: t.local_commit(
+        code = d.runs([(*V["exec_done"], lambda loop: local_commit(
             loop.repo_root, "src/fix.py")), V["review_signoff"],
             V["test_clean"]], at="review")
         assert code == 0 and not d.r.script
-        [(_, fix)] = t.load_state(
+        [(_, fix)] = load_state(
             d.slice_dir)["review"]["fix_phases"].items()
         assert fix["ids"] == ["F2"]
 
@@ -197,15 +192,15 @@ def test_a_phase_that_comes_with_the_answer_is_reviewed_before_it_goes_out():
         with door(conf()) as d:
             asked(d, LEAK)
             take_out(d)
-            t.append_phase("2", "Read it from the environment")(d.r)
+            append_phase("2", "Read it from the environment")(d.r)
             rules(d, ruling)
             assert d.runs([
-                (*V["exec_done"], lambda loop: t.local_commit(
+                (*V["exec_done"], lambda loop: local_commit(
                     loop.repo_root, "src/env.py")),
                 V["review_signoff"], V["test_clean"]], at="review") == 0
             assert not d.r.script and d.out(d.app)
             assert d.r.did.index("code-reviewer") < d.r.did.index("push App")
-            assert t.load_state(d.slice_dir)["review"]["reviewed"] == ["1", "2"]
+            assert load_state(d.slice_dir)["review"]["reviewed"] == ["1", "2"]
 
 
 def test_a_commit_outside_a_target_follows_the_rewrite_too():
@@ -232,10 +227,10 @@ def test_a_ruling_over_a_history_nobody_rewrote_stops_the_run():
     rebased with all it says, and one in another repo than the finding's
     (blocking 1 and advisory 1 of the review of the driver's fixes)."""
     def adds(d):
-        t.local_commit(d.app, "src/more.py")
+        local_commit(d.app, "src/more.py")
 
     def rebases(d):
-        t.pushed(d.app_far, "src/theirs.py", "x = 1\n")
+        pushed(d.app_far, "src/theirs.py", "x = 1\n")
         sh(d.app, "pull", "-q", "--rebase", "origin", "main")
 
     def amends_another(d):
@@ -291,24 +286,24 @@ def test_a_ruling_on_a_finding_the_review_did_not_make_stops_the_run():
 
 
 def test_the_stop_offers_it_for_a_critical_alone():
-    call = t.run_loop.review_call
+    call = run_loop.review_call
     for verdict, n, offered in (
             ({"outcome": "critical", "findings": [LEAK]}, 1, True),
             ({"outcome": "issues", "findings": [LEAK]}, 3, False)):
-        ask = t.run_loop.review_question_ask(
+        ask = run_loop.review_question_ask(
             1, n, call(n, verdict), "review/code_review_r1.md",
             critical=verdict["outcome"] == "critical")
         labels = [option["label"] for option in ask["options"]]
         assert labels == ["Fix once more", *(["Take it out"] if offered
                                              else []), "Go on",
                           "Stop the slice"]
-        assert t.run_loop.asks.entry_problems(dict(ask, id="1")) == []
+        assert run_loop.asks.entry_problems(dict(ask, id="1")) == []
 
 
 def test_a_rewrite_ruling_names_its_review_and_the_findings():
     text = ("## Driver rulings\n\n- rewrite R1 F1, `F3` — take both out\n"
             "- proceed R1 — the rest is fine\n- rewrite R2 — no finding\n")
-    rulings, errors = t.parse_rulings(text)
+    rulings, errors = parse_rulings(text)
     assert [(r.key, r.review, r.findings, r.why) for r in rulings] == [
         ("rewrite R1", 1, ("F1", "F3"), "take both out"),
         ("proceed R1", 1, (), "the rest is fine")]
@@ -351,10 +346,10 @@ def test_a_history_rewritten_over_any_stop_has_the_record_follow():
     fixes)."""
     with door(conf()) as d:
         leaks(d)
-        t.append_phase("2", "The chart has it", "../Deploy")(d.r)
+        append_phase("2", "The chart has it", "../Deploy")(d.r)
         assert d.runs([ASKS], at="phases") == 4
         take_out(d)
-        assert d.runs([(*V["exec_done"], lambda loop: t.local_commit(
+        assert d.runs([(*V["exec_done"], lambda loop: local_commit(
             d.deploy, "values.yaml")), V["review_signoff"], V["test_clean"]],
             at="phases") == 0
         read = "".join(path.read_text() for path in
@@ -366,7 +361,7 @@ def test_a_history_rewritten_over_any_stop_has_the_record_follow():
 def stands(d):
     """Phase 2's writer has asked something, behind what `leaks` landed."""
     leaks(d)
-    t.append_phase("2", "The rest of it")(d.r)
+    append_phase("2", "The rest of it")(d.r)
     assert d.runs([ASKS], at="phases") == 4
 
 
@@ -382,7 +377,7 @@ def test_an_open_phases_branch_brings_no_commit_back_that_was_taken_out():
             assert (bail["reason"], bail["phase"]) == ("blocked", "2")
         [said] = re.findall(r"`git (rebase [^`]+)`", bail["details"])
         sh(d.app, *said.split())
-        assert d.runs([(*V["exec_done"], lambda loop: t.local_commit(
+        assert d.runs([(*V["exec_done"], lambda loop: local_commit(
             d.app, "src/rest.py")), V["review_signoff"], V["test_clean"]],
             at="phases") == 0 and d.out(d.app)
         assert "More of it" not in sh(d.app, "log", "--format=%s", "origin/main")
@@ -398,7 +393,7 @@ def test_nor_does_the_branch_of_the_docs_or_of_the_wrap_up():
             ("wrap-up", 130, [], [(done, gone())])):
         with door(CONF) as d:
             leaks(d)
-            t.plant_waiting(d.slice_dir)
+            plant_waiting(d.slice_dir)
             assert d.runs([V["review_signoff"], *script], at="review",
                           wrap_ups=wrap_ups or [(done,)]) == code, step
             assert sh(d.app, "branch", "--list", f"phase/074-{step}")
@@ -415,7 +410,7 @@ def test_a_base_rebased_onto_its_origin_stops_no_open_phase():
     """Every commit of it is another by then, and none was taken out."""
     with door(conf()) as d:
         stands(d)
-        t.pushed(d.app_far, "src/theirs.py", "x = 1\n")
+        pushed(d.app_far, "src/theirs.py", "x = 1\n")
         sh(d.app, "pull", "-q", "--rebase", "origin", "main")
         assert d.runs([ASKS], at="phases") == 4 and not d.r.script
 
@@ -431,12 +426,12 @@ def test_a_history_rewritten_over_a_kill_is_seen_as_over_any_stop():
             leaks(d)
             writes = role == "code-writer"
             if writes:
-                t.append_phase("2", "The rest of it")(d.r)
+                append_phase("2", "The rest of it")(d.r)
             if moved:
-                t.pushed(d.app_far, "src/theirs.py", "x = 1\n")
+                pushed(d.app_far, "src/theirs.py", "x = 1\n")
             at = "phases" if writes else "review"
             assert d.runs([at_work(role, killed=True)], at=at) == 130
-            assert "stood" not in t.load_state(d.slice_dir)
+            assert "stood" not in load_state(d.slice_dir)
             sh(d.app, "checkout", "-q", "main")
             take_out(d)
             if writes:
@@ -447,7 +442,7 @@ def test_a_history_rewritten_over_a_kill_is_seen_as_over_any_stop():
                 [said] = re.findall(r"`git (rebase [^`]+)`", bail["details"])
                 sh(d.app, *said.split())
             assert resumed(d, [*([(*V["exec_done"], lambda loop, d=d:
-                                   t.local_commit(d.app, "src/rest.py"))]
+                                   local_commit(d.app, "src/rest.py"))]
                                  if writes else []),
                                V["review_signoff"], V["doc_done"],
                                V["test_clean"]]) == 0 and not d.r.script
@@ -471,13 +466,13 @@ def tidies(loop):
 def tidied(d, by, script=(), **kw):
     """The run from its full test run on, `by` the wrap-up or a test-fixer, whose
     commits `tidies` makes, killed in `script` or in `prep`."""
-    t.plant_waiting(d.slice_dir)
+    plant_waiting(d.slice_dir)
     first = [] if by == "wrap-up" else [fixer("clean", "in_slice", tidies)]
     kw |= {"sweep_reds": set(), "wrap_ups": [
         ({"outcome": "done", "summary": "tidied"}, tidies)]} if not first else {}
     assert stopped_at(d, "sweep", [*first, *script], **kw) == 130
-    assert "stood" not in t.load_state(d.slice_dir)
-    assert t.real_log(d.app, "main")[:2] == ["B2: more of it", "B1: tidied"]
+    assert "stood" not in load_state(d.slice_dir)
+    assert real_log(d.app, "main")[:2] == ["B2: more of it", "B1: tidied"]
     sh(d.app, "checkout", "-q", "main")
 
 
@@ -500,7 +495,7 @@ def test_so_is_what_came_into_the_base_behind_the_last_phase():
     for by in ("wrap-up", "test-fixer"):
         with the_run() as d:
             tidied(d, by, [at_work("doc-writer", page, killed=True)])
-            seen = t.load_state(d.slice_dir)["base_seen"][str(d.app)]
+            seen = load_state(d.slice_dir)["base_seen"][str(d.app)]
             sh(d.app, "rebase", "-q", "--onto", "main~2", "main~1", "main")
             stops_until_taken_along()
             # killed once more, and what the rewrite made of the second goes too
@@ -510,10 +505,10 @@ def test_so_is_what_came_into_the_base_behind_the_last_phase():
             stops_until_taken_along()
             assert resumed(d, [V["doc_done"], V["test_clean"]]) == 0 \
                 and not d.r.script
-            assert t.real_log(d.app, "origin/main") == [
+            assert real_log(d.app, "origin/main") == [
                 "docs: the page", "local: src/slice.py", "init"]
             # what no session reported is told by where the last phase left it
-            assert t.load_state(d.slice_dir)["base_seen"][str(d.app)] == seen
+            assert load_state(d.slice_dir)["base_seen"][str(d.app)] == seen
 
 
 def test_the_docs_are_not_handed_what_was_taken_out_before_they_began():
@@ -531,11 +526,11 @@ def test_a_phases_landing_is_where_a_kill_right_behind_it_is_held_against():
     """Before the run comes to the next step, which can be a session's: the split
     of what the slice grew."""
     with the_run() as d:
-        t.append_phase("2", "The rest of it")(d.r)
-        assert d.runs([(*V["exec_done"], lambda loop: t.local_commit(
+        append_phase("2", "The rest of it")(d.r)
+        assert d.runs([(*V["exec_done"], lambda loop: local_commit(
             d.app, "src/rest.py"))], at="phases",
             prep=cut("_split_step", killed=True)) == 130
-        assert t.load_state(d.slice_dir)["base_left"][str(d.app)] \
+        assert load_state(d.slice_dir)["base_left"][str(d.app)] \
             == d.head(d.app, "main")
 
 
@@ -549,22 +544,22 @@ def test_the_drivers_own_rebase_before_a_kill_is_no_rewrite():
             leaks(d)
             landed = d.r.state["phases"]["1"]["landed"]
             landed["origin"] = d.start[d.app]
-            t.append_phase("2", "The rest of it")(d.r)
+            append_phase("2", "The rest of it")(d.r)
             was = d.head(d.app)
-            t.pushed(d.app_far, "src/theirs.py", "x = 1\n")
+            pushed(d.app_far, "src/theirs.py", "x = 1\n")
             assert d.runs([at_work("code-writer", killed=True)],
                           at="phases") == 130
-            state = t.load_state(d.slice_dir)
+            state = load_state(d.slice_dir)
             assert state["base_seen"][str(d.app)] == ["main", was]
             assert state["base_left"][str(d.app)] == d.head(d.app, "main") != was
             assert state["phases"]["2"]["origin_taken"]
             if older:
                 del state["base_left"]
                 (d.slice_dir / "state.json").write_text(json.dumps(state))
-            assert resumed(d, [(*V["exec_done"], lambda loop, d=d: t.local_commit(
+            assert resumed(d, [(*V["exec_done"], lambda loop, d=d: local_commit(
                 d.app, "src/rest.py")), V["review_signoff"], V["doc_done"],
                 V["test_clean"]]) == 0 and not d.r.script
-            assert t.load_state(d.slice_dir)["phases"]["1"]["landed"] == landed
+            assert load_state(d.slice_dir)["phases"]["1"]["landed"] == landed
             assert not logged(d, "[rewrite]")
 
 
@@ -576,7 +571,7 @@ def test_a_picture_replaced_in_its_commit_is_a_rewrite_and_a_rebased_one_is_not(
         sh(d.app, "add", "shot.png")
         sh(d.app, "commit", "-qm", "The picture")
         was = history_rewrite.heads(d.r)
-        t.pushed(d.app_far, "src/theirs.py", "x = 1\n")
+        pushed(d.app_far, "src/theirs.py", "x = 1\n")
         sh(d.app, "pull", "-q", "--rebase", "origin", "main")
         assert history_rewrite.happened(d.r, was) == []
         picture.write_bytes(b"\0no name")
@@ -590,16 +585,16 @@ def test_a_never_print_path_is_held_out_though_its_phases_range_is_gone():
     with door(conf()) as d:
         plan = d.slice_dir / "plan.md"
         plan.write_text(plan.read_text().replace(
-            f"Target: {t.PROJECT}\n",
-            f"Target: {t.PROJECT}\nNever print: conf/keys.env\n"))
+            f"Target: {PROJECT}\n",
+            f"Target: {PROJECT}\nNever print: conf/keys.env\n"))
         leaks(d)
-        t.append_phase("2", "The keys")(d.r)
+        append_phase("2", "The keys")(d.r)
         was, gone = d.head(d.app), d.head(d.app, "main~1")
         write(d.app, "conf/keys.env", f"{PRIVATE}\n")
         write(d.app, "src/keys.py", "THREE = 3\n")
         sh(d.app, "commit", "-qm", "The keys")
         d.r.state["phases"]["2"] = {
-            "status": "merged", "target": t.PROJECT, "landed": {
+            "status": "merged", "target": PROJECT, "landed": {
                 "root": str(d.app), "base": was, "head": d.head(d.app)}}
         stood = history_rewrite.heads(d.r)
         sh(d.app, "rebase", "-q", "--onto", f"{gone}~1", gone)
@@ -642,10 +637,10 @@ def test_a_range_that_is_on_origin_by_now_is_found_too():
     a later round put it off the record, though nobody had touched it."""
     with door(conf()) as d:
         leaks(d)
-        t.pushed(d.app_far, "src/theirs.py", "x = 1\n")
+        pushed(d.app_far, "src/theirs.py", "x = 1\n")
         sh(d.app, "pull", "-q", "--rebase", "origin", "main")
         sh(d.app, "push", "-q", "origin", "main")
-        t.local_commit(d.app, "src/late.py")
+        local_commit(d.app, "src/late.py")
         was, out = history_rewrite.heads(d.r), d.head(d.app, "origin/main")
         sh(d.app, "commit", "-q", "--amend", "-m", "said another way")
         history_rewrite.follow(d.r, was)
@@ -678,7 +673,7 @@ def test_a_range_behind_the_rewritten_commit_starts_on_the_new_one():
         leaks(x)
         phases, last = x.r.state["phases"], x.head(x.app)
         phases["1"]["landed"]["head"] = first = x.head(x.app, "main~1")
-        phases["2"] = {"status": "merged", "target": t.PROJECT, "landed": {
+        phases["2"] = {"status": "merged", "target": PROJECT, "landed": {
             "root": str(x.app), "base": first, "head": last}}
         was = history_rewrite.heads(x.r)
         take_out(x)
@@ -692,7 +687,7 @@ def test_a_range_behind_the_rewritten_commit_starts_on_the_new_one():
 
 # -- a phase whose commits are not found again (L18 of the last review) ------------
 
-def lands(d, pid, *files, root=None, target=t.PROJECT, theirs=False):
+def lands(d, pid, *files, root=None, target=PROJECT, theirs=False):
     """Phase `pid` merged in `root`, a commit a file, `{path: text}`, each a
     second of its own long ago. With `theirs` its branch took a commit of
     origin's in between."""
@@ -705,11 +700,11 @@ def lands(d, pid, *files, root=None, target=t.PROJECT, theirs=False):
         if theirs and not n:
             far = {d.app: d.app_far, d.deploy: d.deploy_far}[root]
             sh(far, "pull", "-q", "--rebase", "origin", "main")
-            origin = t.pushed(far, f"src/theirs{pid}.py", "x = 1\n")
+            origin = pushed(far, f"src/theirs{pid}.py", "x = 1\n")
             sh(root, "fetch", "-q", "origin")
             sh(root, "merge", "-q", "--no-edit", "origin/main")
     if pid not in held:
-        t.append_phase(pid, f"Phase {pid}", target)(d.r)
+        append_phase(pid, f"Phase {pid}", target)(d.r)
     held[pid] = {"status": "merged", "target": target, "landed": {
         "root": str(root), "base": base, "head": d.head(root),
         **({"origin": origin} if origin else {})}}
@@ -718,7 +713,7 @@ def lands(d, pid, *files, root=None, target=t.PROJECT, theirs=False):
 def pulls(d, root):
     far = {d.app: d.app_far, d.deploy: d.deploy_far}[root]
     sh(far, "pull", "-q", "--rebase", "origin", "main")
-    t.pushed(far, "src/over_the_stop.py", "x = 2\n")
+    pushed(far, "src/over_the_stop.py", "x = 2\n")
     sh(root, "pull", "-q", "--rebase", "origin", "main")
 
 
@@ -772,7 +767,7 @@ def given(d, *subject):
 
 FIRST, SECOND, THIRD = (
     (f"src/{name}.py", f"{name.upper()} = 1\n") for name in ("a", "b", "c"))
-MIGRATES = conf() + t.MIGRATIONS_RC
+MIGRATES = conf() + MIGRATIONS_RC
 
 
 def test_no_rewrite_takes_a_phase_off_the_record():
@@ -816,10 +811,10 @@ def test_a_phase_whose_history_was_pulled_over_a_stop_is_reviewed():
         d.r.state["review"] = {
             "runs": 0, "cycle": 0, "round": 0, "fix_phases": {}, "reviewed": [],
             "unfunded": [], "question": None}
-        t.append_phase("2", "The chart has it", "../Deploy")(d.r)
+        append_phase("2", "The chart has it", "../Deploy")(d.r)
         assert d.runs([ASKS], at="phases") == 4
         pulls(d, d.app)
-        assert d.runs([(*V["exec_done"], lambda loop: t.local_commit(
+        assert d.runs([(*V["exec_done"], lambda loop: local_commit(
             d.deploy, "values.yaml")), V["review_signoff"], V["test_clean"]],
             at="phases") == 0
         [read] = (d.slice_dir / "review").rglob("App.diff")
@@ -854,8 +849,8 @@ def test_one_commit_made_of_two_phases_is_the_later_ones():
         with door(conf(), ahead=()) as d:
             plan = d.slice_dir / "plan.md"
             plan.write_text(plan.read_text().replace(
-                f"Target: {t.PROJECT}\n",
-                f"Target: {t.PROJECT}\nNever print: conf/keys.env\n"))
+                f"Target: {PROJECT}\n",
+                f"Target: {PROJECT}\nNever print: conf/keys.env\n"))
             root = d.deploy if outside else d.app
             lands(d, "1", secret, root=root)
             phases = d.r.state["phases"]
@@ -864,7 +859,7 @@ def test_one_commit_made_of_two_phases_is_the_later_ones():
                 phases["1"]["outside_commits"] = [
                     {"repo": str(root), "sha": made["head"]}]
             lands(d, "2", SECOND, root=root,
-                  target="../Deploy" if outside else t.PROJECT)
+                  target="../Deploy" if outside else PROJECT)
             follows(d, squashes, root)
             assert not phases["1"].get("outside_commits")
             assert phases["2"]["outside_commits"] == [
@@ -937,7 +932,7 @@ def test_with_nothing_lost_a_commit_made_by_hand_waits_for_the_next_phase():
 
         def rewords(d, root):
             sh(root, "commit", "-q", "--amend", "-m", "in other words")
-            t.local_commit(root, "src/by_hand.py")
+            local_commit(root, "src/by_hand.py")
 
         follows(d, rewords, d.app)
         assert "outside_commits" not in d.r.state["phases"]["1"]

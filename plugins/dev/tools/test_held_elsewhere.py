@@ -24,11 +24,14 @@ import delivery  # noqa: E402
 import held_elsewhere  # noqa: E402
 import preflight  # noqa: E402
 import red_run  # noqa: E402
-import test_delivery as d_  # noqa: E402
-import test_fixes_delivery as f_  # noqa: E402
-import test_run_loop as t  # noqa: E402
-from test_delivery import door, quiet  # noqa: E402
-from test_run_loop import patched, sh  # noqa: E402
+import testkit_fixes_delivery  # noqa: E402
+from testkit_delivery import T1, GatingLoop, door, quiet  # noqa: E402
+from testkit_driver import parse_plan, patched, run_loop  # noqa: E402
+from testkit_fixes import FIXES_DONE, doing, fix_in  # noqa: E402
+from testkit_fixes_delivery import APP, PassLoop, fix  # noqa: E402
+from testkit_git import edit, local_commit, pushed, sh, with_origin  # noqa: E402
+from testkit_loop import ScriptedLoop  # noqa: E402
+from testkit_slice import DOC_SELECTING_RC, component_argv, flat, make_slice  # noqa: E402
 
 CLIENT_TEST = "kc project test --project client"
 
@@ -37,7 +40,7 @@ def lists(cwd):
     """`kc project list`: App has its own `app` and a `client` over Client's
     files; every other repo has its own `app`."""
     cwd = Path(cwd)
-    if cwd.name in ("App", f_.APP):
+    if cwd.name in ("App", APP):
         return {"app": cwd, "client": cwd.parent / "Client"}
     return {"app": cwd}
 
@@ -54,10 +57,10 @@ def client_of(app, manifest=False):
     sh(root, "init", "-q", "-b", "main")
     sh(root, "add", "-A")
     sh(root, "commit", "-qm", "init")
-    return root, t.with_origin(app.parent, root)
+    return root, with_origin(app.parent, root)
 
 
-class ClientLoop(d_.GatingLoop):
+class ClientLoop(GatingLoop):
     """GatingLoop that keeps each command of a full run too, in `swept`."""
 
     def __init__(self, *args, **kw):
@@ -74,7 +77,7 @@ def listed(manifest=False, client=True, **kw):
     """`door` whose App lists a component over Client's files, Client a repo of
     the run where `client`, and a full run made over the three as they stand."""
     kw.setdefault("ahead", ())
-    with patched(t.run_loop, load_project_dirs=lists), \
+    with patched(run_loop, load_project_dirs=lists), \
             door(loop=ClientLoop, **kw) as d:
         d.client, d.client_far = client_of(d.app, manifest)
         if client:
@@ -96,7 +99,7 @@ def full_run(d, only=None):
 
 
 def all_of(repo, component):
-    return [(repo, component, verb) for verb in t.run_loop.SWEEP_VERBS]
+    return [(repo, component, verb) for verb in run_loop.SWEEP_VERBS]
 
 
 def row_of(d, component="client", verb="test"):
@@ -112,7 +115,7 @@ def refused(call):
     try:
         call()
     except ValueError as e:
-        return t.flat(str(e))
+        return flat(str(e))
     raise AssertionError("it is a Target")
 
 
@@ -147,7 +150,7 @@ def test_a_siblings_component_over_other_files_is_no_target_either():
         said = refused(lambda: d.r._resolve_target("client"))
         assert f"a component of {d.app}" in said and "`../Client`" in said
         both = {**lists(d.app)}
-        with patched(t.run_loop, load_project_dirs=lambda cwd: (
+        with patched(run_loop, load_project_dirs=lambda cwd: (
                 {"client": Path(cwd)} if Path(cwd).name == "Client"
                 else both if Path(cwd).name == "App" else {})):
             d.r._sibling_owners = None
@@ -168,21 +171,21 @@ def test_a_directory_no_checkout_holds_has_no_repo_to_target():
 
 def test_the_dry_run_fails_on_such_a_target():
     with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = t.make_slice(tmp, phases=[
+        slice_dir, repo = make_slice(tmp, phases=[
             ("1", "Client work", "client"), ("2", "Its own", "app")])
-        loop = t.ScriptedLoop(slice_dir, [], repo_root=repo)
+        loop = ScriptedLoop(slice_dir, [], repo_root=repo)
         out, err = io.StringIO(), io.StringIO()
-        with patched(t.run_loop, load_project_dirs=lambda cwd: {
+        with patched(run_loop, load_project_dirs=lambda cwd: {
                 "app": Path(cwd), "client": Path(cwd).parent / "Client"}), \
                 contextlib.redirect_stdout(out), \
                 contextlib.redirect_stderr(err):
             try:
-                t.run_loop.cmd_dry_run(loop)
+                run_loop.cmd_dry_run(loop)
             except SystemExit as e:
                 assert e.code == 2
             else:
                 raise AssertionError("the plan is drivable")
-        said = t.flat(out.getvalue() + err.getvalue())
+        said = flat(out.getvalue() + err.getvalue())
         assert "phase P1: Target `client` is a component of" in said
         assert "phase P2" not in said
 
@@ -190,14 +193,14 @@ def test_the_dry_run_fails_on_such_a_target():
 def test_a_phase_that_registered_it_is_not_what_is_wrong():
     """The refusal is the message, not that the name never appeared."""
     with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = t.make_slice(tmp, phases=[
+        slice_dir, repo = make_slice(tmp, phases=[
             ("1", "Lists it", "app", True, "Creates: client\n"),
             ("2", "Client work", "client")])
-        r = t.ScriptedLoop(slice_dir, [], repo_root=repo)
-        with patched(t.run_loop, load_project_dirs=lambda cwd: {
+        r = ScriptedLoop(slice_dir, [], repo_root=repo)
+        with patched(run_loop, load_project_dirs=lambda cwd: {
                 "app": Path(cwd), "client": Path(cwd).parent / "Client"}):
-            r.project_dirs = t.run_loop.load_project_dirs(repo)
-            phases, _ = t.parse_plan(r.plan_path.read_text())
+            r.project_dirs = run_loop.load_project_dirs(repo)
+            phases, _ = parse_plan(r.plan_path.read_text())
             _, [error], _ = r._plan_targets(phases)
         assert error.startswith("phase P2: Target `client` is a component of")
 
@@ -221,9 +224,9 @@ def test_its_green_goes_with_the_repo_that_holds_its_files():
     with listed() as d:
         assert full_run(d) == [], "nothing moved"
         assert row_of(d)["reused"] == "sweep r1"
-        t.local_commit(d.client, "src/screen.ts")
+        local_commit(d.client, "src/screen.ts")
         assert full_run(d) == all_of("App", "client")
-        t.local_commit(d.app, "src/server.py")
+        local_commit(d.app, "src/server.py")
         assert full_run(d) == all_of("App", "app")
         # an uncommitted edit there is a tree of its own, as anywhere
         (d.client / "a.txt").write_text("edited\n")
@@ -235,14 +238,14 @@ def test_its_green_goes_with_the_repo_that_holds_its_files():
 
 def test_only_a_test_stands_across_markdown_there():
     with listed() as d:
-        t.local_commit(d.client, "README.md")
+        local_commit(d.client, "README.md")
         assert full_run(d) == [("App", "client", "lint"),
                                ("App", "client", "build")]
 
 
 def test_a_suite_that_changed_the_tree_it_ran_on_leaves_no_green():
     with listed() as d:
-        t.local_commit(d.client, "src/screen.ts")
+        local_commit(d.client, "src/screen.ts")
         real = d.r._run_sweep_cmd
 
         def writes(root, component, verb, *args, **kw):
@@ -266,7 +269,7 @@ def test_the_record_has_the_commit_its_suites_ran_on():
         head = d.head(d.client)[:12]
         assert f"client test → GREEN, its files in Client @ {head}" in said
         assert "- Client @" not in said
-        t.local_commit(d.client, "src/screen.ts")
+        local_commit(d.client, "src/screen.ts")
         assert "Client" in d.r._sweep_block(sweep, "{every_row}")
         assert d.r._moved_since_sweep(
             d.r._sweep_heads(d.r._sweep_targets())) == [str(d.client)]
@@ -277,10 +280,10 @@ def test_a_run_for_origins_commits_in_the_sibling_takes_the_component():
     the commit they ran on, stand."""
     for manifest in (False, True):
         with listed(manifest) as d:
-            t.local_commit(d.app, "src/server.py")
+            local_commit(d.app, "src/server.py")
             before = dict(d.r.state["gate_sweep"]["commits"])
-            t.local_commit(d.client, "src/screen.ts")
-            t.pushed(d.client_far, "theirs.txt", "x\n")
+            local_commit(d.client, "src/screen.ts")
+            pushed(d.client_far, "theirs.txt", "x\n")
             d.r.swept.clear()
             assert quiet(d.r._take_test_origin)
             assert quiet(d.r._full_run_for_push)
@@ -298,9 +301,9 @@ def test_a_run_for_origins_commits_in_the_sibling_takes_the_component():
 
 def test_origins_commits_a_hand_brought_into_the_sibling_have_it_run_again():
     with listed() as d:
-        t.pushed(d.client_far, "theirs.txt", "x\n")
+        pushed(d.client_far, "theirs.txt", "x\n")
         sh(d.client, "pull", "-q", "origin", "main")
-        t.local_commit(d.client, "src/screen.ts")
+        local_commit(d.client, "src/screen.ts")
         d.r.swept.clear()
         assert d.deliver() is False and d.out(d.client)
         assert d.r.swept == all_of("App", "client")
@@ -308,7 +311,7 @@ def test_origins_commits_a_hand_brought_into_the_sibling_have_it_run_again():
 
 def red_client(d, **facts):
     """The full run again, red on the client's suite."""
-    t.local_commit(d.client, "src/screen.ts")
+    local_commit(d.client, "src/screen.ts")
     d.r.sweep_reds.add(("client", "test"))
     real = d.r._run_sweep_cmd
 
@@ -351,12 +354,12 @@ def test_its_failing_tests_are_not_run_on_the_commit_before_the_slice():
     there came to would place them all the same."""
     with listed(ahead=("App",)) as d:
         listing = d.slice_dir / "listed.txt"
-        listing.write_text(f"{d_.T1}\n")
+        listing.write_text(f"{T1}\n")
         for component, ran in (("client", False), ("app", True)):
             rerun = {"outcome": "red", "list": str(listing),
-                     "tests": [{"test": d_.T1, "tree": "red"}]}
+                     "tests": [{"test": T1, "tree": "red"}]}
             quiet(lambda d=d, c=component, rerun=rerun: d.r._place_sweep_red(
-                t.component_argv(c), d.app, c, d.slice_dir, rerun))
+                component_argv(c), d.app, c, d.slice_dir, rerun))
             assert bool(d.r.ran) is ran, component
 
 
@@ -365,7 +368,7 @@ def test_a_red_of_it_that_a_hand_fixed_there_is_run_again():
     with listed() as d:
         red_client(d)
         assert not d.r._full_run_owed()
-        t.local_commit(d.client, "src/fixed.ts")
+        local_commit(d.client, "src/fixed.ts")
         assert d.r._full_run_owed()
         d.r.sweep_reds.clear()
         d.r.swept.clear()
@@ -381,10 +384,10 @@ def test_a_noted_red_of_it_stands_on_that_repos_commit():
         [noted] = d.r.state["noted_reds"]
         assert noted["head"] == d.head(d.client)
         assert d.r._sweep_reds(sweep) == []
-        t.local_commit(d.app, "src/server.py")
+        local_commit(d.app, "src/server.py")
         full_run(d)
         assert d.r._sweep_reds(d.r.state["gate_sweep"]) == []
-        t.local_commit(d.client, "src/more.ts")
+        local_commit(d.client, "src/more.ts")
         full_run(d)
         assert len(d.r._sweep_reds(d.r.state["gate_sweep"])) == 1
 
@@ -394,7 +397,7 @@ def test_a_noted_red_of_it_stands_on_that_repos_commit():
 def test_deliverys_gate_runs_it_on_what_was_written_there_since():
     """A phase, the docs or the wrap-up in Client, which has no gate."""
     with listed() as d:
-        t.local_commit(d.client, "src/screen.ts")
+        local_commit(d.client, "src/screen.ts")
         assert d.deliver() is False and d.out(d.client)
         assert d.r.ran == all_of("App", "client")
 
@@ -402,8 +405,8 @@ def test_deliverys_gate_runs_it_on_what_was_written_there_since():
 def test_its_tests_run_whole_where_the_gate_selects():
     """App's paths say nothing of Client's: a selection by them is of none."""
     with listed() as d:
-        t.edit(d.app, ".aiworkflowrc", t.DOC_SELECTING_RC)
-        t.local_commit(d.client, "src/screen.ts")
+        edit(d.app, ".aiworkflowrc", DOC_SELECTING_RC)
+        local_commit(d.client, "src/screen.ts")
         quiet(lambda: delivery._gate_run(
             d.r, delivery._open_round(d.r), d.app))
         assert ("App", "client", "test") in d.r.ran
@@ -416,7 +419,7 @@ def test_its_tests_run_whole_where_the_gate_selects():
 def test_a_round_of_the_sibling_alone_has_its_component_gated():
     with listed() as d:
         for root in (d.app, d.client):
-            t.local_commit(root, "src/work.ts")
+            local_commit(root, "src/work.ts")
         rnd = delivery._open_round(d.r)
         rnd["only"] = [str(d.client)]
         assert quiet(lambda: delivery._gate(d.r, rnd, delivery.RUN)) is None
@@ -426,8 +429,8 @@ def test_a_round_of_the_sibling_alone_has_its_component_gated():
 
 
 def test_a_red_of_it_at_the_gate_is_a_phase_there_and_no_fixers():
-    with listed(suites={"client": [[d_.T1]]}) as d:
-        t.local_commit(d.client, "src/screen.ts")
+    with listed(suites={"client": [[T1]]}) as d:
+        local_commit(d.client, "src/screen.ts")
         assert d.deliver() is True and not d.r.spawned
         [rec] = d.r.state["red_phases"].values()
         assert rec["target"] == "../Client"
@@ -437,13 +440,13 @@ def test_a_red_of_it_at_the_gate_is_a_phase_there_and_no_fixers():
 def fixing(in_client=True, reds=0, **kw):
     """The fixes pass of a slice that had Client among its repos, its one fix
     in Client or in App, whose suite over Client's files is red `reds` times."""
-    class Loop(f_.PassLoop):
-        _doc_gate_exec = d_.GatingLoop._doc_gate_exec
+    class Loop(PassLoop):
+        _doc_gate_exec = GatingLoop._doc_gate_exec
         ran = []
 
         def _run_doc_gate(self, ds, *args, root=None, **kw):
-            green, log = d_.GatingLoop._run_doc_gate(self, ds, *args,
-                                                     root=root, **kw)
+            green, log = GatingLoop._run_doc_gate(self, ds, *args,
+                                                  root=root, **kw)
             # the gate of App's `client` is the one Client has
             over = [root, *(self._held_elsewhere(root).values())]
             self.gated |= {(str(repo), sh(repo, "rev-parse", "HEAD"))
@@ -458,10 +461,11 @@ def fixing(in_client=True, reds=0, **kw):
             return 1 if red else 0
 
     Loop.reds = reds
-    with patched(t.run_loop, load_project_dirs=lists), \
-            patched(f_, PassLoop=Loop), f_.fixing(**kw) as p:
-        root, _ = client_of(p.repos[f_.APP])
-        name = "Client" if in_client else f_.APP
+    with patched(run_loop, load_project_dirs=lists), \
+            patched(testkit_fixes_delivery, PassLoop=Loop), \
+            testkit_fixes_delivery.fixing(**kw) as p:
+        root, _ = client_of(p.repos[APP])
+        name = "Client" if in_client else APP
         p.repos["Client"], p.fixes = root, {"B1": name}
         p.start["Client"] = p.head("Client")
         state = p.state
@@ -477,15 +481,15 @@ def fixing(in_client=True, reds=0, **kw):
 
 def fix_there(p):
     name = p.fixes["B1"]
-    return [(t.FIXES_DONE, t.doing(t.fix_in(p.repos[name], "B1", "a.txt")))]
+    return [(FIXES_DONE, doing(fix_in(p.repos[name], "B1", "a.txt")))]
 
 
 def test_a_fix_in_the_sibling_is_gated_by_the_component_over_it():
     with fixing() as p:
         assert p.delivers(wrap_ups=fix_there(p)) == {"B1": "landed"}
-        assert [ran for ran in p.ran if ran[0] == f_.APP] \
-            == all_of(f_.APP, "client")
-        assert p.out("Client") == [f_.fix("B1")]
+        assert [ran for ran in p.ran if ran[0] == APP] \
+            == all_of(APP, "client")
+        assert p.out("Client") == [fix("B1")]
 
 
 def test_a_fix_its_suite_is_red_with_is_left_out():
@@ -500,9 +504,9 @@ def test_a_red_of_it_leaves_no_fix_of_another_repo_out():
     with fixing(in_client=False, reds=9) as p:
         assert p.delivers(wrap_ups=fix_there(p)) == {"B1": "landed"}
         [entry] = [e for e in p.entered() if e["kind"] == "defect"]
-        assert entry["headline"].startswith(f"{f_.APP}/client's test is red")
+        assert entry["headline"].startswith(f"{APP}/client's test is red")
         assert "its files are in Client, which they did not change" \
-            in t.flat(" ".join(entry["body"]))
+            in flat(" ".join(entry["body"]))
         assert close_out.route(entry)[0] == "card:author"
 
 

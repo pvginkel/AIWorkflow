@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for by_hand — what the operator is told of the project's checks where a
-push is theirs to make. Over Delivery's own world (test_delivery.py) and the
-whole runs of test_slice_commits.py, in real git; no session runs, and of the
+push is theirs to make. Over Delivery's own world (testkit_delivery.py) and the
+whole runs of testkit_slice_commits.py, in real git; no session runs, and of the
 commands only those that a test pastes as the operator would.
 
 Stdlib only; runs standalone and under pytest.
@@ -24,24 +24,25 @@ import asks  # noqa: E402
 import by_hand  # noqa: E402
 import close_out  # noqa: E402
 import plan_loop  # noqa: E402
-import test_delivery as td  # noqa: E402
-import test_plan_loop as tp  # noqa: E402
-import test_run_loop as t  # noqa: E402
-import test_slice_commits as ts  # noqa: E402
-from test_check_table import BARE, LICENCES, TWO, WAITING, edits  # noqa: E402
-from test_run_loop import V, sh  # noqa: E402
+from testkit_check_table import BARE, LICENCES, TWO, WAITING, edits  # noqa: E402
+from testkit_delivery import SCAN, SCANNED, conf, door, entries, quiet  # noqa: E402
+from testkit_git import local_commit, sh  # noqa: E402
+from testkit_loop import V  # noqa: E402
+from testkit_plan_loop import ScriptedLoop, make_slice  # noqa: E402
+from testkit_slice import load_state  # noqa: E402
+from testkit_slice_commits import world, writes  # noqa: E402
 
 HOLD = "## Push holds\n\n- ../Deploy — its cluster is down"
 PUSH = "Push Deploy by hand when its hold lifts"
 NONE = ("**Before you push.** Nothing has read these commits for what must not "
         "go out: the project names no check ")
 SOME = "**Before you push.** The project's checks have not read these commits"
-NO_TABLE = td.conf(app=(), deploy=(), lease=False, table=False)
+NO_TABLE = conf(app=(), deploy=(), lease=False, table=False)
 
 
 def held(d):
     """The one action on the held repo."""
-    [entry] = td.entries(d, PUSH)
+    [entry] = entries(d, PUSH)
     return entry
 
 
@@ -72,9 +73,9 @@ def test_the_lines_run_each_check_as_the_driver_would():
             """echo "$DEV_PUSH_BRANCH $DEV_PUSH_COMMIT" && """
             """basename "$DEV_PROJECT_ROOT"; exit 0""")
     finds = 'git log -p "$DEV_PUSH_RANGE" | grep -q live && exit 1; exit 0'
-    with td.door(ahead=("App",)) as d:
+    with door(ahead=("App",)) as d:
         root = d.deploy.rename(d.deploy.with_name("The Deploy"))
-        tip = t.local_commit(root, "chart/keys.yaml")
+        tip = local_commit(root, "chart/keys.yaml")
         said = by_hand.told(root, d.app, [seen, finds], None)
         assert said.startswith(SOME) and str(root) in said
         assert pasted(said) == ["local: chart/keys.yaml", f"main {tip}", "App",
@@ -85,9 +86,9 @@ def test_the_lines_run_each_check_as_the_driver_would():
 
 
 def test_a_project_with_no_check_for_the_repo_is_said_to_have_none():
-    with td.door(NO_TABLE) as d:
+    with door(NO_TABLE) as d:
         assert by_hand.at_planning(d.app, d.deploy) == f"{NONE}before a push."
-        (d.app / ".aiworkflowrc").write_text(td.conf(app=("before",)))
+        (d.app / ".aiworkflowrc").write_text(conf(app=("before",)))
         assert by_hand.at_planning(d.app, d.deploy) == (
             f"{NONE}for a push of Deploy (`[delivery]` has an entry for it that "
             "names no `before`).")
@@ -101,13 +102,13 @@ def test_a_project_with_no_check_for_the_repo_is_said_to_have_none():
 def test_a_held_repos_action_names_the_checks_that_have_not_read_it():
     """The project scans, and the action sent the operator to push what nothing
     had read, with no word of it."""
-    for config, opens, cmds in ((td.SCANNED, SOME, [f"sh -c {td.SCAN} &&"]),
+    for config, opens, cmds in ((SCANNED, SOME, [f"sh -c {SCAN} &&"]),
                                 (NO_TABLE, NONE, [])):
-        with td.door(config, plan=HOLD) as d:
+        with door(config, plan=HOLD) as d:
             assert d.deliver() is False and not d.out(d.deploy)
             if config is NO_TABLE:      # its session pushes, and hands back
                 sh(d.app, "push", "-q", "origin", "main")
-                td.quiet(lambda d=d: d.r._assert_pushed("s", Path("v.json")))
+                quiet(lambda d=d: d.r._assert_pushed("s", Path("v.json")))
             text = read(held(d))
             assert opens in text and lines(text) == cmds
             assert not asks._markdown_problems(text, "the text")
@@ -115,7 +116,7 @@ def test_a_held_repos_action_names_the_checks_that_have_not_read_it():
 
 def seeded(d, home=None):
     """The hold's action as planning enters it."""
-    loop = tp.ScriptedLoop(d.slice_dir, [])
+    loop = ScriptedLoop(d.slice_dir, [])
     loop.repo_root = home or d.app
     close_out.seed_action(d.slice_dir, **loop._push_action(
         "Deploy", [("../Deploy", "its cluster is down")], []))
@@ -123,10 +124,10 @@ def seeded(d, home=None):
 
 
 def test_the_action_that_planning_seeds_names_them_too():
-    with td.door(td.SCANNED, plan=HOLD) as d:
-        assert lines(read(seeded(d))) == [f"sh -c {td.SCAN} &&"]
+    with door(SCANNED, plan=HOLD) as d:
+        assert lines(read(seeded(d))) == [f"sh -c {SCAN} &&"]
     with tempfile.TemporaryDirectory() as tmp:      # no file, no word of any
-        loop = tp.ScriptedLoop(tp.make_slice(tmp), [])
+        loop = ScriptedLoop(make_slice(tmp), [])
         loop.repo_root = Path(tmp)
         for target in ("../Deploy", "github:acme/Widget", "github:no"):
             assert by_hand.LEAD not in loop._push_action(
@@ -140,10 +141,10 @@ def test_the_run_brings_the_seeded_checks_to_its_own():
     for now, cmds in ((TWO.replace('path = "../Deploy"\nbefore = ["scan"]',
                                    'path = "../Deploy"\nbefore = ["scan", '
                                    f'"{LICENCES}"]'),
-                       [f"sh -c {td.SCAN} &&", f"sh -c {LICENCES} &&"]),
-                      (td.SCANNED + "# a comment\n", [f"sh -c {td.SCAN} &&"])):
+                       [f"sh -c {SCAN} &&", f"sh -c {LICENCES} &&"]),
+                      (SCANNED + "# a comment\n", [f"sh -c {SCAN} &&"])):
         for told_anew in (None, "kept", "reworded", "dropped"):
-            with td.door(td.SCANNED, plan=HOLD) as d:
+            with door(SCANNED, plan=HOLD) as d:
                 eid, was = seeded(d)["id"], read(held(d))
                 if told_anew:
                     close_out.restate_entry(
@@ -167,19 +168,19 @@ def test_the_run_brings_the_seeded_checks_to_its_own():
 def test_a_later_phases_table_is_in_the_action_too():
     """The action was entered once, by the first delivery. A finding's phase
     adds a check, and the next one has it."""
-    with td.door(td.SCANNED, plan=HOLD) as d:
+    with door(SCANNED, plan=HOLD) as d:
         assert d.deliver() is False
-        assert lines(read(held(d))) == [f"sh -c {td.SCAN} &&"]
+        assert lines(read(held(d))) == [f"sh -c {SCAN} &&"]
         notes = len(held(d)["notes"])
         d.r._report_hold(d.deploy, "its cluster is down")
         assert len(held(d)["notes"]) == notes, "nothing changed"
-        edits(d.app, td.SCANNED.replace(
-            f'"../Deploy"\nbefore = ["{td.SCAN}"]',
+        edits(d.app, SCANNED.replace(
+            f'"../Deploy"\nbefore = ["{SCAN}"]',
             f'"../Deploy"\nbefore = ["{LICENCES}"]'))
         d.again()
         assert d.deliver() is False
         # what the slice took off its own pushes stands beside it
-        assert lines(read(held(d))) == [f"sh -c {td.SCAN} &&",
+        assert lines(read(held(d))) == [f"sh -c {SCAN} &&",
                                         f"sh -c {LICENCES} &&"]
         close_out.strike_entry(d.slice_dir, held(d)["id"], "pushed by hand")
         was = held(d)
@@ -191,22 +192,22 @@ def test_a_later_phases_table_is_in_the_action_too():
 # -- a commit that the run cannot push -----------------------------------------
 
 def test_a_commit_the_run_cannot_push_goes_out_by_hand_with_its_checks_named():
-    others = f'others = ["{td.SCAN}"]'
+    others = f'others = ["{SCAN}"]'
     for table, opens, cmds in (
-            (others, SOME, [f"sh -c {td.SCAN} &&"]),
+            (others, SOME, [f"sh -c {SCAN} &&"]),
             ("", f"{NONE}for a push of Lib (`[delivery]` has no entry for it "
                  "and names no `others`).", [])):
-        with ts.world(origins=False, app=("before", "follow")) as (
+        with world(origins=False, app=("before", "follow")) as (
                 run, repo, lib, slice_dir):
             config = repo / ".aiworkflowrc"
             config.write_text(config.read_text().replace(
                 "[delivery]", f"[delivery]\n{table}"))
             sh(repo, "commit", "-qam", "the table")
             sh(repo, "push", "-q", "origin", "main")
-            r, code = run([ts.writes(repo, lib), V["review_signoff"],
+            r, code = run([writes(repo, lib), V["review_signoff"],
                            V["test_clean"]])
             assert code == 0 and not r.script
-            assert str(lib) not in t.load_state(slice_dir)["bases"]
+            assert str(lib) not in load_state(slice_dir)["bases"]
             [action] = [e for e in close_out._read_store(slice_dir)["entries"]
                         if e["headline"].startswith("Take P1's commit ")]
             text = read(action)
@@ -216,7 +217,7 @@ def test_a_commit_the_run_cannot_push_goes_out_by_hand_with_its_checks_named():
 def test_what_another_slice_left_there_has_its_checks_named_with_it():
     """The push takes it along. A file of theirs that does not read holds no
     push of the run's there, and stops nothing."""
-    with td.door(td.SCANNED) as d:
+    with door(SCANNED) as d:
         lib = d.deploy.rename(d.deploy.with_name("Lib"))
         del d.r.state["bases"][str(d.deploy)]
         (lib / WAITING).write_text(json.dumps({

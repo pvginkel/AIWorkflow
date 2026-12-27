@@ -19,17 +19,20 @@ import importlib.util
 import json
 import random
 import re
+import sys
 import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(_HERE))
+
+from testkit_labeller import Script, bash, bg_started, read, s_subagent, s_waits, s_work, tool  # noqa: E402
+
 _spec = importlib.util.spec_from_file_location("labeller_engine", _HERE / "labeller_engine.py")
 E = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(E)
 tp = E.tp
-
-OPUS = "claude-opus-5"
 
 
 # -- stand-ins for Part 2 and Part 3 ------------------------------------------
@@ -146,112 +149,6 @@ E.TOOLS = StubTools
 
 
 # -- the fixture builder -----------------------------------------------------
-
-def bash(cmd, res="", err=False, bg=False):
-    return ("Bash", {"command": cmd, **({"run_in_background": True} if bg else {})}, res, err)
-
-
-def read(path, res="text"):
-    return ("Read", {"file_path": path}, res, False)
-
-
-def tool(name, inp, res="", err=False):
-    return (name, inp, res, err)
-
-
-class Script:
-    """An invented transcript, written as Claude Code writes one."""
-
-    def __init__(self, agent=False):
-        self.lines: list[dict] = []
-        self.agent = agent
-        self.launch = 1
-        self.launch_of: dict[str, int] = {}
-        self.starts = {1: "2026-11-15T10:00:00Z"}
-        self.n = self.k = self.clock = 0
-        self.deferred: list[dict] = []
-        self.mids: list[str] = []
-
-    def ts(self):
-        self.clock += 7
-        c = self.clock
-        return f"2026-11-15T{10 + c // 3600:02d}:{c // 60 % 60:02d}:{c % 60:02d}Z"
-
-    def _line(self, mid, block, model, ts):
-        return {"type": "assistant", "timestamp": ts, "cwd": "/work/Repo",
-                "message": {"id": mid, "model": model, "content": [block],
-                            "usage": {"input_tokens": 1, "output_tokens": 1}}}
-
-    def turn(self, *tools, text=None, synthetic=False, late=False, results=True):
-        """One message, a line per block, then its tools' results (`late`: only after the next
-        Call's first line). Returns its tool-use ids."""
-        self.n += 1
-        mid = f"msg_{self.n:04d}"
-        self.mids.append(mid)
-        ts = self.ts()
-        blocks = [{"type": "text", "text": text}] if text else []
-        tids = []
-        for name, inp, _, _ in tools:
-            self.k += 1
-            tids.append(f"toolu_{self.k:04d}")
-            blocks.append({"type": "tool_use", "id": tids[-1], "name": name, "input": inp})
-        for k, b in enumerate(blocks or [{"type": "text", "text": "…"}]):
-            self.lines.append(self._line(mid, b, tp.SYNTHETIC_MODEL if synthetic else OPUS, ts))
-            if k == 0 and self.deferred:
-                self.lines += self.deferred
-                self.deferred = []
-        self.launch_of[mid] = self.launch
-        out = [self.result(tid, res, err) for tid, (_, _, res, err) in zip(tids, tools,
-                                                                         strict=True)]
-        if results:
-            (self.deferred if late else self.lines).extend(out)
-        return tids
-
-    def result(self, tid, text, err=False):
-        return {"type": "user", "timestamp": self.ts(),
-                "message": {"content": [{"type": "tool_result", "tool_use_id": tid,
-                                         "content": text, "is_error": err}]}}
-
-    def again(self, mid, *tools, results=True):
-        """An assistant line of an earlier message, adding a call to it."""
-        tids = []
-        for name, inp, res, err in tools:
-            self.k += 1
-            tids.append(f"toolu_{self.k:04d}")
-            self.lines.append(self._line(mid, {"type": "tool_use", "id": tids[-1],
-                                               "name": name, "input": inp}, OPUS, self.ts()))
-            if results:
-                self.lines.append(self.result(tids[-1], res, err))
-        return tids
-
-    def unbilled(self, mid):
-        """An assistant line of a new message with no usage, which `replay` skips."""
-        line = self._line(mid, {"type": "text", "text": "…"}, OPUS, self.ts())
-        del line["message"]["usage"]
-        self.lines.append(line)
-
-    def prompt(self, text):
-        self.lines.append({"type": "user", "timestamp": self.ts(),
-                           "message": {"content": text}})
-
-    def note(self, task, tool_use, output):
-        self.prompt(f"<task-notification>\n<task-id>{task}</task-id>\n"
-                    f"<tool-use-id>{tool_use}</tool-use-id>\n<output-file>{output}</output-file>\n"
-                    "<status>completed</status>\n</task-notification>")
-
-    def relaunch(self):
-        self.launch += 1
-        self.starts[self.launch] = self.ts()
-
-    def data(self) -> bytes:
-        lines = self.lines + self.deferred
-        return "".join(json.dumps(x, separators=(",", ":")) + "\n" for x in lines).encode()
-
-
-def bg_started(task):
-    return (f"Command running in background with ID: {task}. Output is being written to: "
-            f"/tmp/tasks/{task}.output. You will be notified when it completes.")
-
 
 SUMMARY = "=== Build tracking summary ===\n{job} #{n} SUCCESS\n{job}-deploy #{m} SUCCESS\n"
 
@@ -409,36 +306,6 @@ def _col(ans, field="call_class"):
 
 # -- the invented corpus ------------------------------------------------------
 
-def s_work():
-    """Reads, an edit, a gate, a fumble, its retry, a commit and the hand-back."""
-    s = Script()
-    s.prompt("Do the phase.")
-    s.turn(read("/work/Repo/plan.md"))
-    s.turn(bash("cat run_loop.py", "code"), bash("cat x.py", "code"))
-    s.turn(tool("Edit", {"file_path": "run_loop.py"}, "ok"))
-    s.turn(bash("uv run pytest -q", "3 passed in 0.1s"))
-    s.turn(bash("close_out.py rep.md list", "usage: close_out.py [-h] slice_dir"))
-    s.turn(bash("close_out.py /s/170 list", "B1"))
-    s.turn(bash("git commit -am x", "1 file changed"))
-    s.turn(text="Done.")
-    return s
-
-
-def s_waits():
-    """A person's prompt, a sub-agent, a background task and its notification."""
-    s = Script()
-    s.prompt("Start.")
-    s.turn(tool("Agent", {"subagent_type": "Explore", "description": "find"}, "found it"))
-    s.turn(bash("uv run pytest -q", bg_started("b1"), bg=True))
-    s.turn(text="Waiting.")
-    s.note("b1", "toolu_0002", "/tmp/tasks/b1.output")
-    s.turn(tool("TaskOutput", {"task_id": "b1"}, "4 passed in 1s"))
-    s.turn(text="Anything else?")
-    s.prompt("Yes, the docs.")
-    s.turn(read("/work/Repo/README.md"))
-    return s
-
-
 def s_ci():
     """Background CI waits: one read through TaskOutput, one through its output file, one
     by its job alone, one left past its 20 Calls, one cut off by a later Launch."""
@@ -512,15 +379,6 @@ def s_tail():
     s.note("b9", t, "/tmp/tasks/b9.output")
     s.turn(bash("tail -3 /tmp/build.log", "done"))
     s.turn(text="Built.")
-    return s
-
-
-def s_subagent():
-    s = Script(agent=True)
-    s.prompt("Find the callers of run().")
-    s.turn(tool("Grep", {"pattern": "run(", "path": "."}, "a.py:3:run()"))
-    s.turn(read("/work/Repo/a.py"))
-    s.turn(text="They are in a.py.")
     return s
 
 

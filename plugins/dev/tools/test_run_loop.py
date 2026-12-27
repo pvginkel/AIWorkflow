@@ -12,7 +12,6 @@ Run: `python3 ${CLAUDE_PLUGIN_ROOT}/tools/test_run_loop.py` or via pytest.
 import contextlib
 import copy
 import fcntl
-import importlib.util
 import io
 import itertools
 import json
@@ -33,894 +32,111 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-_spec = importlib.util.spec_from_file_location(
-    "run_loop", Path(__file__).resolve().parent / "run_loop.py"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import close_out  # noqa: E402
+import testkit_fixes  # noqa: E402
+from testkit_driver import (  # noqa: E402
+    PROJECT,
+    REAL_DECLARED_REPO_DIRS,
+    REAL_OOM_KILLED_SERVICES,
+    REAL_PLUGIN_DATA_DIR,
+    REAL_RUNNING_SERVICES,
+    REAL_RUNNING_TOOLS,
+    REAL_SHARED_REPO_DIRS,
+    RUNNING_SERVICES,
+    Bailout,
+    RunLoop,
+    environ,
+    parse_plan,
+    parse_rulings,
+    patched,
+    run_loop,
 )
-run_loop = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(run_loop)
-# What `run_loop.run_kc_session` is before any test patches it
-# (`ScriptedLoop.run` refuses to call it).
-REAL_KC_SESSION = run_loop.run_kc_session
-RunLoop = run_loop.RunLoop
-Bailout = run_loop.Bailout
-parse_plan = run_loop.parse_plan
+from testkit_fixes import (  # noqa: E402
+    FIX_LABELS,
+    FIXES,
+    FIXES_DONE,
+    FixesLoop,
+    doing,
+    entry_in,
+    fix_in,
+    fixes_to_exit,
+    fixes_world,
+    left_out_world,
+    reports,
+    ruled_fix,
+    takes_back,
+)
+from testkit_git import (  # noqa: E402
+    commit_file,
+    edit,
+    local_commit,
+    plain_git,
+    pushed,
+    real_log,
+    sh,
+    with_origin,
+)
+from testkit_loop import (  # noqa: E402
+    EXITED,
+    SESSION_LIMIT_TEXT,
+    TAIL,
+    TIMED_OUT,
+    WEEKLY_LIMIT_TEXT,
+    FetchingLoop,
+    RealGitLoop,
+    ScriptedLoop,
+    SpawningLoop,
+    V,
+    call,
+    fixer_in,
+    halt_file,
+    run_to_exit,
+    wait,
+)
+from testkit_slice import (  # noqa: E402
+    DOC_SELECTING_RC,
+    DOCS,
+    GITHUB,
+    KC_FULL_NAME,
+    MIGRATIONS_RC,
+    NO_WRAP_UP,
+    PASSED,
+    T_OLD,
+    T_RACE,
+    T_SORT,
+    append_phase,
+    component_argv,
+    doc_run,
+    entries_in_full,
+    entry_of_store,
+    flat,
+    green_sweep,
+    kc_lists,
+    kc_said,
+    load_state,
+    make_sibling,
+    make_slice,
+    merged_state,
+    phase_section,
+    plant_waiting,
+    pushes,
+    put_asides,
+    pytest_red,
+    rc,
+    reported,
+    reviewed,
+    reviews_of,
+    rows_of,
+    sibling_phase_slice,
+    tail_world,
+    the_one_entry,
+    write_criteria,
+)
+
 parse_push_holds = run_loop.parse_push_holds
 stamp_phase = run_loop.stamp_phase
-
-# The driver reads the component set from `kc project list` in run(). The
-# suite has no kc, so that seam is stubbed with a single component whose cwd
-# is the repo root — every session the loop would spawn is faked anyway.
-PROJECT = "app"
-run_loop.load_project_dirs = lambda cwd: {PROJECT: Path(cwd)}
-
-# The tool check reads the pod's running tool containers from `kc env
-# describe`. The suite's pod is stubbed as running `python` alone; the tests
-# of the check script their own (`running`).
-RUNNING = {"python"}
-REAL_RUNNING_TOOLS = run_loop.running_tools
-run_loop.running_tools = lambda: set(RUNNING)
-# The service check reads the pod's services from the same describe; the
-# suite's pod runs none (as this environment's does), and no fixture's config
-# declares one but the service tests' own.
-RUNNING_SERVICES: set[str] = set()
-REAL_RUNNING_SERVICES = run_loop.running_services
-run_loop.running_services = lambda: set(RUNNING_SERVICES)
-# A red gate asks the same describe whether a service was OOM-killed while it
-# ran (AIWF-139); the suite's pod has killed none, and the tests of the check
-# script their kills (`describing`).
-REAL_OOM_KILLED_SERVICES = run_loop.oom_killed_services
-run_loop.oom_killed_services = lambda since: []
-# Which repos kc marks shared comes from the same describe; the suite's
-# environment shares none, and the tests of a shared repo's phase say which
-# of theirs is.
-REAL_SHARED_REPO_DIRS = run_loop.shared_repo_dirs
-run_loop.shared_repo_dirs = lambda: set()
-# So do the repos config.yaml declares, asked when a repo-path Target is
-# missing; the suite's environment declares none, so a missing Target reads
-# as a wrong path, and the tests of one not cloned yet say which it is.
-REAL_DECLARED_REPO_DIRS = run_loop.declared_repo_dirs
-run_loop.declared_repo_dirs = lambda: {}
-# A shared repo's phase works in a worktree under WORKTREE_ROOT. Never the
-# pod's own scratch root from the suite: the scripted loops point it into
-# their test's tmp dir for the run (`ScriptedLoop.run`), and this is the
-# floor under any call that goes round them.
-run_loop.WORKTREE_ROOT = (Path(tempfile.gettempdir())
-                          / "aiworkflow-suite-worktrees")
-
-# spawn_flags copies the promoted MCP servers out of the user-level
-# ~/.claude.json. That seam is stubbed with a home that does not exist, so no
-# test reads or writes the operator's own files; nothing is promoted and the
-# flags are the bare trim. The tests that exercise the promotion point the
-# seam at a throwaway home of their own (`promoted_home`).
-NO_HOME = Path(tempfile.gettempdir()) / "aiworkflow-suite-no-home"
-run_loop._user_home = lambda: NO_HOME
-
-# The version guard reads Claude Code's installed_plugins.json, which on the
-# machine running the suite names whatever is installed there — not this
-# tree's version. Pointed at a file that does not exist, the guard fails open;
-# the tests that exercise it write their own (`installed`).
-run_loop.INSTALLED_PLUGINS = NO_HOME / "installed_plugins.json"
-# The suite's loops run from this checkout, which the guard lets pass as a
-# --plugin-dir run's (runs_from_checkout). Stood in for an install here, so
-# the guard's tests see it bail; the tests of a checkout point it elsewhere.
-run_loop.PLUGINS_HOME = run_loop.TOOLS_DIR.parent.parent
-# The run records go under the installed plugin's data folder, which is in
-# the plugin home: this checkout's `plugins/` above, the operator's own on a
-# test that points it back. Stubbed as a folder that cannot be told, so no
-# loop of the suite keeps records; the tests of the records give theirs a
-# folder in their own tmp dir (`records_in`).
-REAL_PLUGIN_DATA_DIR = run_loop.plugin_data_dir
-run_loop.plugin_data_dir = lambda tools_dir=None: None
-
-# Pilot's halt file is the host's (`/work/...`): a pod running the suite while
-# a halt holds would halt every run in it. Pointed at a file that does not
-# exist; the tests of the halt make one of their own (`halt_file`).
-run_loop.HALT_FILE = NO_HOME / "quota-limit-halt-requested"
-
-
-# `wait` publishes a run's steps to the Pilot its session's environment names
-# (`PILOT_MCP_URL`), and a pod running the suite inside a Pilot session has
-# one. The opener seam is pointed at a refusal, so no test reaches it; the
-# tests of the publishing put a fake of their own there (`pilot`).
-def _no_pilot(request, timeout=None):
-    raise AssertionError(f"a test reached Pilot at {request.full_url}")
-
-
-run_loop.pilot_progress.OPENER = _no_pilot
-
-
-class FakeGit:
-    """Answers the git queries the driver makes; records mutations. The
-    driver roots calls per target repo via the `root=` kwarg; the fake
-    records it so cross-repo tests can assert where a mutation landed."""
-
-    def __init__(self, spec_root=""):
-        self.calls = []          # (root, args)
-        self.branches = set()
-        self.head = "abc123"
-        self.revs = {}           # ref → its sha, overriding `head`
-        # `rev-parse <ref>^{tree}`: ref → its tree. A ref not in it has a
-        # tree of its own, so a phase's range is not empty unless a test
-        # gives its base and HEAD the same tree.
-        self.trees = {}
-        self.spec_root = spec_root   # what `rev-parse --show-toplevel` says
-        # str(root) → what `rev-parse --show-toplevel` says there instead —
-        # a ledger's clone ("" for a directory that is no checkout).
-        self.toplevels = {}
-        self.branch = "main"     # the branch every root is checked out on
-        self.branch_at = {}      # str(root) → its branch, overriding `branch`
-        self.diff_files = ""     # what `diff --name-only` reports
-        # pathspec → what a `diff --name-only … -- <pathspecs>` naming it
-        # reports instead of `diff_files` (the answers of every pathspec it
-        # names, joined) — a `[[component_paths]]` glob's matches
-        self.pathspec_files = {}
-        self.stat = ""           # what `diff --stat` reports
-        self.stats = {}          # "<base>..<head>" → its stat, over `stat`
-        self.diff = ""           # what a plain `diff <range>` reports
-        self.diffs = []          # plain-diff answers, consumed in order first
-        # What `git_raw("show", "<rev>:<path>")` reads — (rev, path) → the
-        # blob's text; a pair not in it is refused, as git refuses a path
-        # its commit does not have.
-        self.blobs = {}
-        self.merge_bases = []    # `merge-base` answers, consumed in order
-        self.merge_base = "base123"   # the answer once `merge_bases` is spent
-        # The commit of `origin/<base>` a phase's branch has, as `merge-base`
-        # answers it: none, a repo with no such ref.
-        self.origin_merged = ""
-        # What `merge_base` becomes once `rebase` ran, when set: the branch
-        # rebased onto its moved base has a merge base of its own.
-        self.rebased_merge_base = None
-        self.dirty = ""          # what `status --porcelain` reports
-        self.dirty_roots = {}    # str(root) → porcelain, overriding `dirty`
-        self.branch_files = ""   # what `log --name-only` and `ls-tree` report
-        self.unpushed = {}       # str(root) → `rev-list --count` answer
-        # Whether a merge into a base leaves it a commit ahead of its origin
-        # until it is pushed. Off, the test agent of the script is taken to
-        # have pushed what the run merged.
-        self.counts_landings = False
-        self.no_origin = set()   # roots where `origin/<base>` does not exist
-        # What `rev-parse --verify` answers for a fully qualified
-        # `refs/remotes/…` ref — the one the base sync and the origin-ahead
-        # line read. Absent is no such ref: no base moves and no dispatch
-        # says origin is ahead (the real-git tests cover both).
-        self.remote_refs = {}
-        self.ahead = {}          # "<base>..<branch>" → commits it is ahead by
-        # shas with a second parent: what `rev-parse --verify <sha>^2`
-        # answers a merge by (none: not a merge)
-        self.merges = set()
-        self.lost = set()        # shas no ref in this repo reaches any more
-        self.merged = set()      # shas the base branch carries
-        self.rebased_head = None  # sha `rebase` moves HEAD to, when set
-        self.fails = set()       # argv tuples this git refuses, as git does
-        self.not_in = set()      # (sha-or-ref, ref) ancestry answered no
-        self.commits = 0         # pathspec commits made through `root=`
-        # A per-repo ref model, opt-in per root (the wrap-up's tests): the
-        # branches of that repo with their shas, and a commit graph that
-        # `rev-list --count` walks. A root not in `refs` answers as above.
-        self.refs = {}           # str(root) → {ref: sha}
-        # sha → its parent; in any repo, also what `rev-parse --verify
-        # <sha>^` answers (none: a root commit).
-        self.parents = {}
-        # The spec repo as `git -C <slice dir>` sees it: its HEAD, the text
-        # each path had at the last commit through it, and the store as it
-        # stood each time HEAD was read, the criteria beside it — what
-        # `show <sha>:` and `ls-tree <sha>` answer.
-        self.spec_head = "spec0"
-        self.specs_committed = {}
-        self.spec_snapshots = {}
-        self.specs_commits = []   # the messages, in order
-        # A shared repo's phase worktrees, and the merge base's measurement
-        # worktree: path → branch (the commit, for one added `--detach`),
-        # made on disk by `worktree add` (a `.git` file, so the driver finds
-        # one there, and the repo's kc manifest, as a checkout of its base
-        # carries it — the gate reads it in the phase's tree) and gone at
-        # `worktree remove`; the lock reason of each add; what
-        # `worktree list --porcelain` answers; and the answers of the git
-        # commands the driver reads rather than bails on (`_git_attempt`),
-        # consumed in order — (0, "Fast-forward") once spent.
-        self.worktrees = {}
-        self.lock_reasons = []
-        self.worktree_list = ""
-        self.attempts = []
-        # What a resume sets aside from a dirty tree: str(root) → the text
-        # `diff --output=<file>` writes there, and → the paths `ls-files
-        # --others` lists (the files themselves are the test's to make).
-        self.uncommitted = {}
-        self.untracked = {}
-
-    def __call__(self, *args, root=None, check=True):
-        self.calls.append((root, args))
-        if args in self.fails:
-            if check:
-                raise Bailout("protocol_failure",
-                              details=f"git {' '.join(args)} failed")
-            return ""
-        if args and args[0] == "-C":
-            answer = self._spec(args[1], args[2:])
-            if answer is not None:
-                return answer
-        refs = self.refs.get(str(root))
-        if refs is not None:
-            answer = self._modelled(refs, args, str(root))
-            if answer is not None:
-                return answer
-        if args[:3] == ("rev-parse", "--abbrev-ref", "HEAD"):
-            return self.branch_at.get(str(root), self.branch)
-        if args[:2] == ("rev-parse", "--show-toplevel"):
-            return self.toplevels.get(str(root), self.spec_root)
-        if args[0] == "diff" and any(a.startswith("--output=") for a in args):
-            out = next(a for a in args if a.startswith("--output="))
-            Path(out.removeprefix("--output=")).write_text(
-                self.uncommitted.get(str(root), ""))
-            return ""
-        if args[:2] == ("ls-files", "--others"):
-            return "".join(f"{p}\0" for p in self.untracked.get(str(root), ()))
-        if args[0] == "diff" and "--name-only" in args:
-            specs = args[args.index("--") + 1:] if "--" in args else ()
-            if any(spec in self.pathspec_files for spec in specs):
-                return "\n".join(self.pathspec_files[spec] for spec in specs
-                                 if spec in self.pathspec_files)
-            return (self.diff_files.replace("\n", "\0") if "-z" in args
-                    else self.diff_files)
-        if args[0] == "diff" and any(a.startswith("--stat") for a in args):
-            rng = next((a for a in args if ".." in a), None)
-            return self.stats.get(rng, self.stat)
-        if args[0] == "diff":
-            return self.diffs.pop(0) if self.diffs else self.diff
-        if args[0] == "rev-list" and "--count" not in args:
-            return ""       # no commit there; a modelled repo lists its own
-        if args[0] == "rev-list":
-            if args[-1].startswith("origin/"):
-                return self.unpushed.get(str(root), "0")
-            return self.ahead.get(args[-1], "0")
-        if args[:2] == ("rev-parse", "--verify") \
-                and args[-1].startswith("refs/remotes/"):
-            return self.remote_refs.get(args[-1], "")
-        if args[:2] == ("rev-parse", "--verify") \
-                and args[-1].endswith("^{commit}"):
-            rev = args[-1].removesuffix("^{commit}")
-            return self.revs.get(rev, rev)
-        if args[:2] == ("rev-parse", "--verify") and args[-1].endswith("^"):
-            return self.parents.get(args[-1].removesuffix("^"), "")
-        if args[:2] == ("rev-parse", "--verify") and args[-1].endswith("^2"):
-            return ("f2" * 20 if args[-1].removesuffix("^2") in self.merges
-                    else "")
-        if args[:2] == ("rev-parse", "--verify"):
-            return "" if str(root) in self.no_origin else self.head
-        if args[0] == "rev-parse" and args[-1].endswith("^{tree}"):
-            ref = args[-1].removesuffix("^{tree}")
-            return self.trees.get(ref, f"tree-{ref}")
-        if args[0] == "rev-parse":
-            return self.revs.get(args[-1], self.head)
-        if args[0] == "merge-base" and args[1].startswith("refs/remotes/"):
-            return self.origin_merged
-        if args[0] == "merge-base":
-            return (self.merge_bases.pop(0) if self.merge_bases
-                    else self.merge_base)
-        if args[0] in ("log", "ls-tree"):
-            return self.branch_files
-        if args[0] == "status":
-            return self._status(args, root)
-        if args[0] == "branch" and args[1] == "--list":
-            return args[2] if args[2] in self.branches else ""
-        if args[0] == "checkout" and args[1] == "-b":
-            self.branches.add(args[2])
-            self.branch_at[str(root)] = args[2]
-            return ""
-        if args[0] == "checkout":
-            self.branch_at[str(root)] = args[1]
-            return ""
-        if args[0] == "branch" and args[1] == "-D":
-            self.branches.discard(args[2])
-            return ""
-        if args[0] == "rebase" and args[1] != "--abort" and self.rebased_head:
-            self.head = self.rebased_head
-            if self.rebased_merge_base:
-                self.merge_base = self.rebased_merge_base
-            return ""
-        if args[0] == "commit" and "--" in args:
-            self._commit_paths(args, root)
-            return ""
-        if args[:2] == ("merge", "--ff-only") and self.counts_landings:
-            key = str(root)
-            self.unpushed[key] = str(int(self.unpushed.get(key, "0")) + 1)
-            return ""
-        if args[:2] == ("push", "origin") and self.counts_landings:
-            self.unpushed.pop(str(root), None)
-            return ""
-        if args[:2] == ("worktree", "add"):
-            return self._worktree_add(args[2:], root)
-        if args[:2] == ("worktree", "list"):
-            return self.worktree_list
-        return ""
-
-    def _worktree_add(self, rest, root=None):
-        detached = "--detach" in rest
-        rest = [a for a in rest if a not in ("--lock", "--detach")]
-        if "--reason" in rest:
-            i = rest.index("--reason")
-            self.lock_reasons.append(rest[i + 1])
-            del rest[i:i + 2]
-        path = Path(rest[0])
-        branch = rest[2] if rest[1] == "-b" else rest[1]
-        if rest[1] == "-b":
-            self.branches.add(branch)
-        path.mkdir(parents=True, exist_ok=True)
-        (path / ".git").write_text("gitdir: a fake's\n")
-        manifest = Path(root or "") / run_loop.MANIFEST_REL
-        if root is not None and manifest.is_file():
-            (path / run_loop.MANIFEST_REL).parent.mkdir(exist_ok=True)
-            shutil.copyfile(manifest, path / run_loop.MANIFEST_REL)
-        self.branch_at[str(path)] = "HEAD" if detached else branch
-        self.worktrees[str(path)] = branch
-        return ""
-
-    def _spec(self, where, args):
-        if args[:2] == ("rev-parse", "HEAD"):
-            self.spec_snapshots[self.spec_head] = {
-                name: (Path(where) / name).read_text()
-                for name in ("close-out.json", "verification.json")
-                if (Path(where) / name).exists()}
-            return self.spec_head
-        if args[0] == "show":
-            sha, _, path = args[1].partition(":")
-            return self.spec_snapshots.get(sha, {}).get(
-                path.removeprefix("./"), "").strip()
-        if args[:2] == ("ls-tree", "--name-only"):
-            stood = self.spec_snapshots.get(args[2], {})
-            return "\n".join(name for name in args[args.index("--") + 1:]
-                             if name in stood)
-        if args[0] == "status" and "--" in args:
-            paths = args[args.index("--") + 1:]
-            return "\n".join(
-                f" M {path}" for path in paths if Path(path).exists()
-                and Path(path).read_text() != self.specs_committed.get(path))
-        if args[0] == "commit" and "--" in args:
-            for path in args[args.index("--") + 1:]:
-                if Path(path).exists():
-                    self.specs_committed[path] = Path(path).read_text()
-            self.specs_commits.append(args[args.index("-m") + 1])
-            # numbered on from the head a resumed run's fake was given
-            self.spec_head = f"spec{int(self.spec_head[4:]) + 1}"
-            return ""
-        return None
-
-    def _ancestors(self, sha):
-        seen = set()
-        while sha and sha not in seen:
-            seen.add(sha)
-            sha = self.parents.get(sha)
-        return seen
-
-    def _modelled(self, refs, args, key):
-        cur = self.branch_at.get(key, self.branch)
-
-        def resolve(name):
-            return refs.get(cur if name == "HEAD" else name, name)
-
-        if args[0] == "rev-parse" and len(args) == 2 \
-                and not args[1].startswith("-"):
-            return resolve(args[1])
-        if args[:2] == ("branch", "--list"):
-            return args[2] if args[2] in refs else ""
-        if args[:2] == ("checkout", "-b"):
-            refs[args[2]] = resolve(args[3] if len(args) > 3 else "HEAD")
-            self.branch_at[key] = args[2]
-            return ""
-        if args[0] == "checkout" and len(args) == 2:
-            self.branch_at[key] = args[1]
-            return ""
-        if args[:2] == ("branch", "-D"):
-            refs.pop(args[2], None)
-            return ""
-        if args[:2] == ("branch", "-f"):
-            refs[args[2]] = resolve(args[3])
-            return ""
-        if args[:2] == ("merge", "--ff-only"):
-            refs[cur] = resolve(args[2])
-            return ""
-        if args[:2] == ("reset", "--hard"):
-            if len(args) > 2 and args[2] != "HEAD":
-                refs[cur] = resolve(args[2])
-            self.dirty_roots[key] = ""
-            return ""
-        if args[0] in ("clean", "restore"):
-            self.dirty_roots[key] = ""
-            return ""
-        if args[:2] == ("rev-list", "--count"):
-            low, _, high = args[2].partition("..")
-            return str(len(self._ancestors(resolve(high))
-                           - self._ancestors(resolve(low))))
-        if args[:2] == ("rev-list", "--reverse"):
-            low, _, high = args[2].partition("..")
-            older, sha, listed = self._ancestors(resolve(low)), None, []
-            sha = resolve(high)
-            while sha and sha not in older:
-                listed.append(sha)
-                sha = self.parents.get(sha)
-            return "\n".join(reversed(listed))
-        if args[:2] == ("push", "origin"):
-            what, _, to = args[2].rpartition(":refs/heads/")
-            refs[f"origin/{to}"] = resolve(
-                what.removeprefix("refs/heads/") or to)
-            return ""
-        if args[0] in ("rebase", "fetch"):
-            return ""
-        return None
-
-    def commit_on(self, root, ref, sha):
-        """A commit `sha` on `ref` in a modelled repo."""
-        refs = self.refs[str(root)]
-        self.parents[sha] = refs[ref]
-        refs[ref] = sha
-
-    @staticmethod
-    def _under(path, spec):
-        return path == spec or path.startswith(spec + "/")
-
-    def _status(self, args, root):
-        """Porcelain, honouring `:(exclude)<dir>` — the pathspec the driver
-        holds its own bookkeeping out with when the target repo holds the
-        slice folder — a plain `<dir>` pathspec, and `--untracked-files=no`."""
-        text = self.dirty_roots.get(str(root), self.dirty)
-        excluded = [a[len(":(exclude)"):] for a in args
-                    if a.startswith(":(exclude)")]
-        tail = args[args.index("--") + 1:] if "--" in args else ()
-        included = [a for a in tail if not a.startswith(":(") and a != "."]
-        return "\n".join(
-            line for line in text.splitlines()
-            if not any(self._under(line[3:], x) for x in excluded)
-            and (not included
-                 or any(self._under(line[3:], x) for x in included))
-            and not ("--untracked-files=no" in args
-                     and line.startswith("??")))
-
-    def _commit_paths(self, args, root):
-        """`commit … -- <dir> [:(exclude)<path>…]`: the tracked changes the
-        pathspec matches are committed — the untracked stay dirty, and so
-        does everything outside it — and HEAD moves to a new commit."""
-        tail = args[args.index("--") + 1:]
-        excluded = [a[len(":(exclude)"):] for a in tail
-                    if a.startswith(":(exclude)")]
-        included = [a for a in tail if not a.startswith(":(")]
-
-        def committed(path):
-            return (any(self._under(path, x) for x in included)
-                    and not any(self._under(path, x) for x in excluded))
-
-        key = str(root)
-        text = self.dirty_roots.get(key, self.dirty)
-        kept = "\n".join(line for line in text.splitlines()
-                         if line.startswith("??") or not committed(line[3:]))
-        if key in self.dirty_roots:
-            self.dirty_roots[key] = kept
-        else:
-            self.dirty = kept
-        self.commits += 1
-        self.head = f"slicecommit{self.commits}"
-
-    def ok(self, *args, root=None):
-        """`git_ok` — the queries answered by an exit status. A recorded
-        commit is on its phase branch unless the test says it was lost, and
-        in the base branch only when the test says it merged."""
-        self.calls.append((root, args))
-        if args[:2] == ("merge-base", "--is-ancestor"):
-            sha, ref = args[2], args[3]
-            if (sha, ref) in self.not_in:
-                return False
-            if ref.startswith("phase/"):
-                return sha not in self.lost
-            return sha in self.merged
-        if args[:2] == ("cat-file", "-e"):
-            rev, _, path = args[2].partition(":")
-            return not path or (rev, path) in self.blobs
-        if args[:2] == ("worktree", "remove"):
-            shutil.rmtree(args[-1], ignore_errors=True)
-            self.worktrees.pop(args[-1], None)
-        return True
-
-    def raw(self, *args, root=None, check=True):
-        """`git_raw` — a blob from `blobs` for `show <rev>:<path>`; anything
-        else (the diffs the redactor reads) as `__call__` answers it."""
-        if args and args[0] == "show":
-            self.calls.append((root, args))
-            rev, _, path = args[1].partition(":")
-            if (rev, path) not in self.blobs or args in self.fails:
-                raise Bailout("protocol_failure",
-                              details=f"git {' '.join(args)} failed:\n"
-                                      f"fatal: path '{path}' does not exist "
-                                      f"in '{rev}'")
-            return self.blobs[(rev, path)]
-        return self(*args, root=root, check=check)
-
-    def mutations(self, verb):
-        return [(root, c) for root, c in self.calls if c[0] == verb]
-
-    def specs_ops(self):
-        """The `git -C <specs>` calls (the driver's own stamp commits)."""
-        return [c for _, c in self.calls if c and c[0] == "-C"]
-
-
-class ScriptedLoop(RunLoop):
-    """RunLoop with _spawn replaced by a script of (role, verdict[, effect])
-    steps and the test gate replaced by a scripted green/red sequence
-    (default green once the sequence is exhausted). `effect` is called with
-    the loop and stands in for what the session would have done on disk.
-
-    A red gate's measurement re-gates the tree and runs the red commands on
-    the merge base: the re-gate answers from `regates` (red once spent: the
-    red reproduces), the base worktree's `kc project setup` from
-    `base_setup_rcs` (0 once spent), each command on the base from
-    `base_gates` (green once spent: the red is the phase's), so a red goes
-    to the test-fixer unless a test says otherwise."""
-
-    def __init__(self, slice_dir, script, resume=False, gates=None,
-                 doc_gates=None, repo_root=None, sweep_reds=None,
-                 wrap_ups=None, wrap_gates=None, setup_rcs=None,
-                 regates=None, base_gates=None, base_setup_rcs=None,
-                 bare_gates=None, delivery_gates=None, commands=None,
-                 ask_push=None):
-        super().__init__(Path(slice_dir), resume=resume, ask_push=ask_push)
-        if repo_root is not None:
-            self.repo_root = Path(repo_root)
-        # Delivery's gate, green once spent: red or green per run, over the
-        # repos in turn. And the project's delivery commands: what each run
-        # of one comes to, an exit code, None for one past the driver's cap,
-        # or a call given (loop, env, log path) that returns either; 0 once
-        # its list is spent. Keyed by the command.
-        self.delivery_gates = list(delivery_gates or [])
-        self.delivery_gate_calls = []              # (repo, green)
-        self.commands = {cmd: list(ends) for cmd, ends in
-                         (commands or {}).items()}
-        self.command_calls = []                    # (cmd, cwd, env)
-        self.script = list(script)
-        self.spawned = []    # (role, phase, round, outcome)
-        self.prompts = []    # (role, prompt)
-        self.gates = list(gates or [])
-        self.regates = list(regates or [])
-        self.base_gates = list(base_gates or [])
-        self.base_runs = []   # (argv, cwd) of each command run on the base
-        # The merge base worktree's `kc project setup`: an exit code or an
-        # exception to raise per measurement, in order (0 once spent).
-        self.base_setup_rcs = list(base_setup_rcs or [])
-        self.base_setups = []   # (argv, cwd) of each
-        self.gate_calls = []
-        self.gate_merge_bases = []   # the review range's base each gate took
-        self.doc_gates = list(doc_gates or [])
-        self.doc_gate_calls = []
-        self.sweep_reds = set(sweep_reds or [])   # (component, verb) → red
-        self.sweep_calls = []                     # (root, component, verb)
-        self.fake_git = FakeGit(
-            spec_root=str(run_loop.spec_root_for(self.slice_dir) or ""))
-        # With `test_phase` off nobody but the driver pushes.
-        with contextlib.suppress(run_loop.project_config.ConfigError):
-            self.fake_git.counts_landings = not run_loop.project_config.load(
-                self.repo_root).test_phase
-        self.git = self.fake_git
-        self.git_ok = self.fake_git.ok
-        self.git_raw = self.fake_git.raw
-        self.sleeps = []
-        self.gate_cwds = []   # where each scripted gate ran
-        # A shared repo's phase worktrees go under the test's own tmp dir.
-        spec_root = run_loop.spec_root_for(self.slice_dir)
-        self.worktree_root = ((spec_root.parent if spec_root
-                               else self.slice_dir) / "scratch" / "worktrees")
-        # The wrap-up is dispatched through a path of its own, straight to
-        # `run_kc_session` — never `_spawn` — so its sessions are faked at
-        # that seam (`run`): a script of (payload[, effect]) steps, and a
-        # wrap-up nobody scripted answers `done` having done nothing.
-        self.wrap_ups = list(wrap_ups or [])
-        self.wrap_up_sessions = []
-        # The wrap-up's gate in a sibling: each `test` green, or red; its lint
-        # and its build are green, and not among the calls.
-        self.wrap_gates = list(wrap_gates or [])
-        self.wrap_gate_calls = []                  # (argv, cwd)
-        # The wrap-up's run of a red command on the primary's base, without
-        # its commits: green (once spent), red, or "timeout".
-        self.bare_gates = list(bare_gates or [])
-        self.bare_gate_calls = []                  # argv
-        # The run-start `kc project setup`: an exit code or an exception to
-        # raise per run, in order (0 once spent).
-        self.setup_rcs = list(setup_rcs or [])
-        self.setup_runs = []                       # (argv, cwd, spawns so far)
-
-    def _faked_sessions(self):
-        outer = run_loop.run_kc_session
-
-        def route(prompt, cwd, timeout, agent=None, **kw):
-            if agent == "wrap-up":
-                return self._wrap_up_session(prompt, cwd, timeout,
-                                             agent=agent, **kw)
-            # No loop under test reaches the real thing: a dispatch path
-            # that goes round `_spawn` and that no test faked would start an
-            # agent from the suite.
-            assert outer is not REAL_KC_SESSION, (
-                f"a test reached the real run_kc_session (agent {agent!r})")
-            return outer(prompt, cwd, timeout, agent=agent, **kw)
-
-        return patched(run_loop, run_kc_session=route,
-                       WORKTREE_ROOT=self.worktree_root)
-
-    def _stand(self, *args):
-        """No row beside a repo whose git is scripted (RealGitLoop has it)."""
-
-    def run(self):
-        with self._faked_sessions():
-            return super().run()
-
-    def fixes(self):
-        with self._faked_sessions():
-            return super().fixes()
-
-    def _wrap_up_session(self, prompt, cwd, timeout, agent=None, model=None,
-                         effort=None, resume_session=None, extra_env=None,
-                         flags=None, progress=None, on_session=None):
-        step = (self.wrap_ups.pop(0) if self.wrap_ups
-                else ({"outcome": "done", "summary": "nothing to do"},))
-        payload = step[0]
-        self.wrap_up_sessions.append({
-            "prompt": prompt, "cwd": cwd, "timeout": timeout, "agent": agent,
-            "model": model, "effort": effort, "flags": list(flags or ()),
-            "resume": resume_session, "env": dict(extra_env or {})})
-        result = run_loop.SessionResult()
-        result.session_id = f"sess-wrap-{len(self.wrap_up_sessions)}"
-        if on_session:
-            on_session(result.session_id)
-        # what the session did on disk, whatever it answered after
-        if len(step) > 1:
-            step[1](self)
-        if callable(payload):       # a verdict that says what it did
-            payload = payload()
-        # the verdict file the dispatch names: the first wrap-up's, or the
-        # fixes pass's
-        named = re.search(r"Write your verdict to (\S+\.json)", prompt)
-        verdict_path = (Path(named.group(1)) if named
-                        else self.slice_dir / "wrap_up_result.json")
-        if payload is TIMED_OUT:
-            raise subprocess.TimeoutExpired("kc", timeout)
-        if isinstance(payload, tuple) and payload[0] is TIMED_OUT:
-            verdict_path.write_text(json.dumps(payload[1]))
-            raise subprocess.TimeoutExpired("kc", timeout)
-        if payload in (SESSION_LIMIT_TEXT, WEEKLY_LIMIT_TEXT):
-            result.error_text = payload   # a failed turn's, and no reply
-            return 1, result
-        if isinstance(payload, str):
-            result.result_text = payload
-            return 1, result
-        verdict_path.write_text(json.dumps(payload))
-        result.result_text = payload.get("summary") or "verdict written"
-        return 0, result
-
-    def _wrap_up_gate_exec(self, argv, cwd, log_file, env=None):
-        if argv[2] != "test":
-            return 0
-        green = self.wrap_gates.pop(0) if self.wrap_gates else True
-        self.wrap_gate_calls.append((list(argv), str(cwd)))
-        log_file.write("wrap-up gate output\n")
-        return 0 if green else 1
-
-    def _delivery_exec(self, cmd, cwd, env, log_path, halt_where):
-        self.command_calls.append((cmd, Path(cwd), dict(env)))
-        log_path.write_text(f"{cmd}: its output\n")
-        ends = self.commands.get(cmd)
-        end = ends.pop(0) if ends else 0
-        return end(self, env, log_path) if callable(end) else end
-
-    def _doc_gate_exec(self, argv, log_file, env=None, root=None):
-        green = self.bare_gates.pop(0) if self.bare_gates else True
-        self.bare_gate_calls.append(list(argv))
-        if green == "timeout":
-            raise subprocess.TimeoutExpired(argv, run_loop.GATE_TIMEOUT)
-        log_file.write("on the base\n")
-        return 0 if green else 1
-
-    def _setup_exec(self, argv, cwd, log_file):
-        self.setup_runs.append((list(argv), Path(cwd), len(self.spawned)))
-        rc_ = self.setup_rcs.pop(0) if self.setup_rcs else 0
-        if isinstance(rc_, BaseException):
-            raise rc_
-        log_file.write(f"{' '.join(argv)}: exit {rc_}\n")
-        return rc_
-
-    def _sleep(self, seconds):
-        self.sleeps.append(seconds)
-
-    def _assert_agents(self):
-        pass  # the real assertion has its own unit test
-
-    def _git_attempt(self, *args, root):
-        self.git(*args, root=root, check=False)
-        return (self.fake_git.attempts.pop(0) if self.fake_git.attempts
-                else (0, "Fast-forward"))
-
-    def _run_gate(self, phase_id, ps, outputs, target, merge_base,
-                  rerun=None):
-        if target.gate_argv is None:
-            return True, None
-        self.gate_merge_bases.append(merge_base)
-        ps["gate_runs"] += 1
-        if rerun is not None:
-            green = self.regates.pop(0) if self.regates else False
-        else:
-            green = self.gates.pop(0) if self.gates else True
-        self.gate_calls.append((phase_id, green))
-        self.gate_cwds.append(Path(target.gate_cwd))
-        log_path = outputs / f"gate_r{ps['gate_runs']}.log"
-        log_path.write_text("gate output\n")
-        if green:
-            ps["gate_green_commit"] = self.git("rev-parse", "HEAD",
-                                               root=target.work_root)
-            ps["gate_green_log"] = str(log_path)
-        self._record(phase_id, "gate", ps["gate_runs"],
-                     "green" if green else "red", "", None, 0)
-        return green, log_path
-
-    def _base_setup_exec(self, argv, cwd, log_file):
-        self.base_setups.append((list(argv), Path(cwd)))
-        rc_ = self.base_setup_rcs.pop(0) if self.base_setup_rcs else 0
-        if isinstance(rc_, BaseException):
-            raise rc_
-        log_file.write(f"{' '.join(argv)}: exit {rc_}\n")
-        return rc_
-
-    def _base_exec(self, argv, cwd, log_file, env=None):
-        green = self.base_gates.pop(0) if self.base_gates else True
-        self.base_runs.append((list(argv), Path(cwd)))
-        log_file.write(f"{' '.join(argv)} on the base\n")
-        return 0 if green is True else 1 if green is False else green
-
-    def _run_doc_gate(self, ds, stem="doc_gate", role="doc-gate", label=None,
-                      also=None, older=None, at=None, root=None):
-        ds["gate_runs"] += 1
-        if at is not None:
-            at["cmd"] = "kc project test --project app"
-        if role == "delivery-gate":
-            green = self.delivery_gates.pop(0) if self.delivery_gates else True
-            self.delivery_gate_calls.append((Path(root).name, green))
-        else:
-            green = self.doc_gates.pop(0) if self.doc_gates else True
-            self.doc_gate_calls.append(green)
-        log_path = self.slice_dir / f"{stem}_r{ds['gate_runs']}.log"
-        log_path.write_text("doc gate output\n")
-        if green == "timeout":
-            # as the real `_doc_gate_cmd` stops on a command past the cap
-            raise run_loop.Bailout(
-                "timeout", details="doc gate `kc project test` exceeded "
-                                   f"{run_loop.GATE_TIMEOUT}s (output in {log_path})")
-        self._record(None, role, ds["gate_runs"],
-                     "green" if green else "red", "", None, 0)
-        return green, log_path
-
-    def _run_sweep_cmd(self, root, component, verb, out_dir,
-                       component_dir=None):
-        green = (component, verb) not in self.sweep_reds
-        self.sweep_calls.append((str(root), component, verb))
-        log_path = out_dir / f"{root.name}_{component}_{verb}.log"
-        log_path.write_text("sweep output\n")
-        return {"repo": str(root), "component": component, "verb": verb,
-                "outcome": "green" if green else "red", "green": green,
-                "log": str(log_path), "duration_s": 0}
-
-    def _spawn(self, role, prompt, cwd, verdict_path, phase_id, round_,
-               agent=None, display=None, kind=None, cycle=None):
-        # The real _spawn's preamble, kept in step so the scripted loop
-        # exercises the resume's stop entries, the salvage of an interrupted
-        # round, and the spec tree's base assertion.
-        self._report_bailouts()
-        verdict_path = Path(verdict_path)
-        salvaged = self._salvage_reattach(role, phase_id, verdict_path, "[t]")
-        if salvaged is not None:
-            verdict, session = salvaged
-            self.state["in_flight"] = self._reattach
-            self._record(phase_id, role, round_, verdict["outcome"],
-                         verdict.get("summary", ""), session, 0)
-            return verdict, session
-        self._assert_spec_on_base()
-        self._assert_current()
-        prompt, resume_session = self._resolve_reattach(
-            role, phase_id, prompt, verdict_path, "[t]")
-        self.state["in_flight"] = self._reattach    # nothing dies in here
-        assert self.script, f"unexpected extra spawn: {role} (P{phase_id})"
-        step = self.script.pop(0)
-        want_role, verdict = step[0], step[1]
-        self.prompts.append((role, prompt))
-        assert role == want_role, (
-            f"expected spawn of {want_role}, driver asked for {role} "
-            f"(P{phase_id}, round {round_})"
-        )
-        self.spawned.append((role, phase_id, round_, verdict["outcome"],
-                             resume_session))
-        self._record(phase_id, role, round_, verdict["outcome"],
-                     verdict.get("summary", ""), "sess-test", 1,
-                     extra={**{k: verdict[k] for k in ("findings", "refuted")
-                               if verdict.get(k)},
-                            **({"cycle_round": cycle} if cycle else {})})
-        if len(step) > 2:
-            step[2](self)
-        return verdict, "sess-test"
-
-
-class SpawningLoop(ScriptedLoop):
-    """ScriptedLoop with the REAL _spawn — `run_kc_session` is faked instead,
-    so everything inside _spawn (verdict reading, nudges, the session-limit
-    wait) is exercised. A script step is the usual (role, verdict dict), or
-    (role, text) for a session that produced only that text and no verdict.
-    A nudge consumes a step of its own; answer it with SWALLOWED (or "") for
-    a send the harness ate for its stopped-task recovery — which, for a
-    verdict nudge, buys a mid-wait recovery resume of the same session."""
-
-    def __init__(self, slice_dir, script, **kw):
-        super().__init__(slice_dir, script, **kw)
-        self.sessions = []
-        self.session_prompts = []
-        self.session_flags = []
-        self.session_resumes = []   # (role, resume_session, timeout)
-        self.session_envs = []      # (role, extra_env)
-        self._pending = None
-
-    def _spawn(self, role, prompt, cwd, verdict_path, phase_id, round_,
-               agent=None, display=None, kind=None, cycle=None):
-        self._pending = (role, Path(verdict_path))
-        verdict, session = RunLoop._spawn(
-            self, role, prompt, cwd, Path(verdict_path), phase_id, round_,
-            agent=agent, display=display, kind=kind, cycle=cycle)
-        self.prompts.append((role, prompt))
-        self.spawned.append((role, phase_id, round_, verdict["outcome"],
-                             None))
-        return verdict, session
-
-    def run_kc_session(self, prompt, cwd, timeout, agent=None, model=None,
-                       effort=None, resume_session=None, extra_env=None,
-                       flags=None, progress=None, on_session=None):
-        role, verdict_path = self._pending
-        assert self.script, f"unexpected extra session: {role}"
-        step = self.script.pop(0)
-        want_role, payload = step[0], step[1]
-        assert role == want_role, (
-            f"expected a {want_role} session, driver ran {role}")
-        self.sessions.append((role, payload, model, effort))
-        self.session_prompts.append((role, prompt))
-        self.session_flags.append((role, list(flags or ())))
-        self.session_resumes.append((role, resume_session, timeout))
-        self.session_envs.append((role, dict(extra_env or {})))
-        result = run_loop.SessionResult()
-        result.session_id = f"sess-{len(self.sessions)}"
-        if on_session:
-            on_session(result.session_id)
-        if payload is TIMED_OUT:
-            raise subprocess.TimeoutExpired("kc", timeout)
-        if isinstance(payload, tuple) and payload[0] is TIMED_OUT:
-            verdict_path.write_text(json.dumps(payload[1]))
-            raise subprocess.TimeoutExpired("kc", timeout)
-        if isinstance(payload, tuple) and payload[0] is EXITED:
-            _, returncode, verdict = payload
-            verdict_path.write_text(json.dumps(verdict))
-            result.result_text = verdict.get("summary") or "verdict written"
-        elif payload in (SESSION_LIMIT_TEXT, WEEKLY_LIMIT_TEXT):
-            result.error_text = payload   # a failed turn's, and no reply
-            returncode = 1
-        elif isinstance(payload, str):
-            result.result_text = payload
-            returncode = 1
-        else:
-            verdict_path.write_text(json.dumps(payload))
-            # A real turn always answers with something; an empty response is
-            # the harness's no-op, so the default here is never empty.
-            result.result_text = payload.get("summary") or "verdict written"
-            returncode = 0
-        # The effect runs either way: what a session left on disk is as much
-        # a fact about one that wrote no verdict as about one that did.
-        if len(step) > 2:
-            step[2](self)
-        return returncode, result
-
-
-SESSION_LIMIT_TEXT = ("You've hit your session limit · resets 10:10pm "
-                      "(Europe/Amsterdam)")
-WEEKLY_LIMIT_TEXT = ("You've hit your weekly limit · resets 11am "
-                     "(Europe/Amsterdam)")
-TIMED_OUT = object()   # a script step whose session never returns
-EXITED = object()      # a script step whose session returns a chosen rc
 # The CLI's stopped-task recovery answering a resume in the model's place.
 SWALLOWED = "No response requested."
 
@@ -950,110 +166,12 @@ def commits(loop):
     loop.fake_git.dirty = ""
 
 
-def phase_section(pid, title, target=PROJECT, done=False, body=""):
-    stamp = " ✅ DONE 2026-07-30" if done else ""
-    return (f"### P{pid} — {title}{stamp}\n\n"
-            f"Target: {target}\n\n{body}")
-
-
-def rc(test=True, doc=True, push=True, devlock=False, take_origin=False):
-    """What a fake target repo says about itself: the `.aiworkflowrc` the
-    driver reads. The default is a project that runs everything and leases no
-    dev instance; `make_slice(rc=rc(...))` builds the rest."""
-    parts = ['spec_repo = "../specs"',
-             'design_philosophy = "philosophy.md"', "",
-             "[test_phase]",
-             'strategy = "test-plan.md"' if test else "enabled = false", "",
-             "[doc_phase]",
-             'plan = "doc-plan.md"' if doc else "enabled = false", ""]
-    if devlock or take_origin:
-        parts += ["[devlock]",
-                  *(['lease = "scripts/.devlock.lock"'] if devlock else []),
-                  *(["take_origin = true"] if take_origin else []), ""]
-    if not push:
-        parts += ["[push]", "enabled = false", ""]
-    return "\n".join(parts)
-
-
-def make_slice(tmp, phases=None, repo=True, config=None):
-    """A slice folder inside a specs-shaped tree, plus a fake target repo
-    carrying the `.aiworkflowrc` the driver reads."""
-    root = Path(tmp)
-    slice_dir = root / "specs" / "slices" / "074_test_slice"
-    slice_dir.mkdir(parents=True)
-    # The spec tree's lease lives in its git dir, so the real lock runs in
-    # the suite — over tmp files, with real flock.
-    (root / "specs" / ".git").mkdir(exist_ok=True)
-    if phases is None:
-        phases = [("1", "First phase")]
-    sections = [phase_section(*p) if isinstance(p, tuple) else p
-                for p in phases]
-    (slice_dir / "plan.md").write_text(
-        "# Test slice — plan\n\n## Phases\n\n" + "\n".join(sections))
-    (slice_dir / "verification.json").write_text('{"items": []}\n')
-    if repo:
-        repo_root = root / "repo"
-        repo_root.mkdir()
-        (repo_root / "test-plan.md").write_text("test procedure\n")
-        (repo_root / "doc-plan.md").write_text("doc procedure\n")
-        (repo_root / "philosophy.md").write_text("change discipline\n")
-        (repo_root / ".aiworkflowrc").write_text(
-            rc() if config is None else config)
-        # The manifest makes the repo a full test run target, as the real
-        # invoking repo always is.
-        (repo_root / ".kubecoder").mkdir()
-        (repo_root / ".kubecoder" / "project.yaml").write_text(
-            "projects: {}\n")
-        return slice_dir, repo_root
-    return slice_dir, None
-
-
-def append_phase(pid, title, target=PROJECT):
-    def effect(loop):
-        with open(loop.plan_path, "a") as f:
-            f.write("\n" + phase_section(pid, title, target))
-    return effect
-
-
-def run_to_exit(loop):
-    try:
-        loop.run()
-    except SystemExit as e:
-        return e.code
-    raise AssertionError("run() did not exit")
-
-
-def load_state(slice_dir):
-    return json.loads((slice_dir / "state.json").read_text())
-
-
 def load_report(slice_dir):
     """What the run's render wrote: the document Pilot reads, where there is
     an ask, then the record."""
     return "".join((slice_dir / name).read_text()
                    for name in ("close-out.md", "close-out-record.md")
                    if (slice_dir / name).exists())
-
-
-class patched(contextlib.ContextDecorator):
-    """Swap module attributes for the duration of a `with` block — the tests
-    run under pytest and standalone, so no fixtures."""
-
-    def __init__(self, module, **attrs):
-        self.module = module
-        self.attrs = attrs
-        self.saved = {}
-
-    def __enter__(self):
-        for name, value in self.attrs.items():
-            self.saved[name] = getattr(self.module, name)
-            setattr(self.module, name, value)
-        return self
-
-    def __exit__(self, *exc):
-        for name, value in self.saved.items():
-            setattr(self.module, name, value)
-        return False
 
 
 # For a test that says a step took `0s`: on a busy node a faked one can take
@@ -1103,32 +221,6 @@ FAKE_CLAUDE_JSON = json.dumps({
     },
     "projects": {"/work/app": {"mcpServers": {"fieldnotes": {"type": "sse"}}}},
 })
-
-
-V = {
-    "exec_done": ("code-writer", {"outcome": "done", "summary": "built"}),
-    "review_signoff": ("code-reviewer", {"outcome": "signoff",
-                                         "summary": "ok"}),
-    "review_issues": ("code-reviewer", {"outcome": "issues",
-                                        "summary": "gaps"}),
-    "test_clean": ("test-agent", {"outcome": "clean",
-                                  "summary": "all verified"}),
-    "doc_done": ("doc-writer", {"outcome": "done", "summary": "docs done"}),
-}
-
-# The tail every completed slice runs after its review: docs → test. The
-# wrap-up before them is not scripted here (`ScriptedLoop.wrap_ups`).
-TAIL = [V["doc_done"], V["test_clean"]]
-
-
-def doc_run(stage="writer", **extra):
-    """state.json's `doc_phase` in the slice's first run of it."""
-    return {"run": 1, "stage": stage, "session": None, "phases": [],
-            "rounds": 0, "commits": [], "earlier": [], **extra}
-
-
-# The wrap-up's record where the report held nothing for it.
-NO_WRAP_UP = {"outcome": "skipped"}
 
 
 def records_verdicts(loop):
@@ -1747,10 +839,6 @@ def writes(path, text):
     def effect(loop):
         Path(path).write_text(text)
     return effect
-
-
-def reviews_of(r):
-    return [p for role, p in r.prompts if role == "code-reviewer"]
 
 
 def test_the_slice_review_reads_a_phases_ledger_commits_beside_its_range():
@@ -2591,10 +1679,6 @@ def split_components(cwd):
     cwd = Path(cwd)
     return {"root": cwd, "frontend": cwd / "frontend",
             "backend": cwd / "backend", "worker": cwd / "backend" / "worker"}
-
-
-def component_argv(name):
-    return ["kc", "project", "test", "--project", name]
 
 
 def lint_argv(name):
@@ -4102,8 +3186,6 @@ def test_a_dry_run_lists_a_spec_repo_phase_that_names_the_slice_tree():
 # head in `.aiworkflowrc`; a phase whose diff adds one closes its gate with
 # it.
 
-MIGRATIONS_RC = ('[migrations]\npaths = ["db/versions/*.py"]\n'
-                 'check = "heads-are-one"\n')
 MIGRATION_ARGV = ["sh", "-c", "heads-are-one"]
 
 
@@ -5457,9 +4539,6 @@ class ListingLoop(KcExitLoop):
 
 
 APP_TEST = f"kc project test --project {PROJECT}"
-T_SORT, T_RACE, T_OLD = ("tests/test_list.py::test_sort[a b]",
-                         "e2e/chat.spec.ts › sends a message  twice",
-                         "tests/test_old.py::test_clock")
 
 
 def listing_run(tmp, script, touched=(), target=PROJECT, components=None,
@@ -5968,19 +5047,6 @@ def test_a_project_that_reads_neither_variable_is_measured_as_before():
 # golden suite reads a checkout beside its repo, which the base's worktree has
 # not got: it exited before its first test, and slices 003 and 004 each had an
 # entry in the close-out report calling a fresh defect older than the phase.
-
-def kc_said(component, mark, *lines):
-    """What `kc project test` prints for one component."""
-    said = "".join(f"    {line}\n" for line in lines)
-    return (f"{component}: cexec modern-app uv run pytest    [{mark}]\n{said}"
-            f"full output: /tmp/kc/project/{KC_FULL_NAME}\n")
-
-
-def pytest_red(*names, passed=87):
-    """The end of a pytest run red on `names`."""
-    return (*(f"FAILED {n} - assert 0" for n in names),
-            f"==== {len(names)} failed, {passed} passed in 83.74s ====")
-
 
 GOLDEN_EXIT = ("Exit: /wt/RecipeImportServerSpecs/golden holds no kept card.",
                "! _pytest.outcomes.Exit: /wt/golden holds no kept card. !")
@@ -7800,11 +6866,6 @@ MINOR = {"id": "F3", "severity": "Minor", "impact": "advisory",
          "summary": "stale comment"}
 
 
-def reviewed(*findings, outcome="issues"):
-    return ("code-reviewer", {"outcome": outcome, "summary": "gaps",
-                              "findings": [dict(f) for f in findings]})
-
-
 def test_review_call_decides_from_the_round_and_the_findings():
     call = run_loop.review_call
     cap = run_loop.REVIEW_ROUND_CAP
@@ -9406,7 +8467,6 @@ def test_the_gates_fixer_is_told_how_to_run_a_list_where_the_driver_ran_one():
 # run completes.
 
 CLOSE_OUT_TOOL = str(Path(__file__).resolve().parent / "close_out.py")
-close_out = sys.modules[run_loop.ReportError.__module__]
 
 def test_run_start_creates_and_commits_the_report_once():
     with tempfile.TemporaryDirectory() as tmp:
@@ -9636,19 +8696,6 @@ def test_a_bail_renders_the_report_and_commits_nothing():
                          repo_root=repo)
         assert run_to_exit(r) == 4
         assert "close-out not rendered: " in (slice_dir / "log.txt").read_text()
-
-
-def entries_in_full(slice_dir):
-    """Every entry of the report, struck ones too, in full as `close_out.py
-    show` prints it: the rendered report carries the ask alone, so what the
-    driver wrote under an entry — body, notes, Provenance — is read from
-    the store. Empty before the store holds an entry."""
-    try:
-        data = json.loads((slice_dir / "close-out.json").read_text())
-    except FileNotFoundError:
-        return ""
-    ids = [e["id"] for e in data["entries"]]
-    return close_out.show_view(slice_dir, ids) if ids else ""
 
 
 def test_every_stop_becomes_one_notable_event_written_by_the_resume():
@@ -10392,17 +9439,6 @@ def test_a_phase_creates_the_component_the_next_phase_targets():
 
 # -- sibling-repo targets -----------------------------------------------------
 
-def make_sibling(tmp, name="Sibling", manifest=True):
-    """A sibling repo next to the fake target repo (make_slice's tmp/repo),
-    so a `../Sibling` Target resolves from it."""
-    sib = Path(tmp) / name
-    (sib / ".git").mkdir(parents=True)
-    if manifest:
-        (sib / ".kubecoder").mkdir()
-        (sib / ".kubecoder" / "project.yaml").write_text("projects: []\n")
-    return sib
-
-
 def test_sibling_target_roots_git_and_gate_in_the_sibling():
     with tempfile.TemporaryDirectory() as tmp:
         sib = make_sibling(tmp)
@@ -10662,25 +9698,6 @@ def test_a_dry_run_names_a_declared_uncloned_target():
 # `Target: aac-tools` — a component of ../ArgoCDTools — failed the plan check
 # as neither a component nor a sibling path (AIWF-8). A bare name the invoking
 # repo does not have is now looked up in the sibling repos' own lists.
-
-def kc_lists(**by_repo):
-    """A `load_project_dirs` answering per repo, keyed by the repo's
-    directory name: its component names (`[PROJECT]` for a repo not named),
-    or a string for a repo whose `kc project list` fails with that message.
-    `.asked` records every repo it was asked about, in order."""
-    asked = []
-
-    def load(cwd):
-        cwd = Path(cwd)
-        asked.append(cwd.name)
-        names = by_repo.get(cwd.name, [PROJECT])
-        if isinstance(names, str):
-            raise Bailout("protocol_failure", details=names)
-        return dict.fromkeys(names, cwd)
-
-    load.asked = asked
-    return load
-
 
 def test_a_sibling_repos_component_resolves_in_that_repo():
     with tempfile.TemporaryDirectory() as tmp:
@@ -11395,53 +10412,6 @@ def test_a_resume_reads_the_shared_repos_the_run_recorded():
 # The worktree and the merge are git's own behaviour — a locked registration,
 # a refused fast-forward, a conflict — so these run it for real: sessions,
 # gates and kc stay scripted, every git call is git's.
-
-@contextlib.contextmanager
-def plain_git():
-    """Real git, isolated from the machine's config and with an identity to
-    commit as — set in os.environ, since the driver's git and the tests'
-    run as subprocesses that inherit it."""
-    env = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
-           "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "t@example.invalid",
-           "GIT_COMMITTER_NAME": "Test",
-           "GIT_COMMITTER_EMAIL": "t@example.invalid"}
-    saved = {k: os.environ.get(k) for k in env}
-    os.environ.update(env)
-    try:
-        yield
-    finally:
-        for k, v in saved.items():
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v
-
-
-def sh(cwd, *args):
-    """git in `cwd`, checked; its stdout."""
-    return subprocess.run(["git", *args], cwd=cwd, check=True,
-                          capture_output=True, text=True).stdout.strip()
-
-
-class RealGitLoop(ScriptedLoop):
-    """ScriptedLoop over real git. Nothing is fetched: the repos have no
-    origin."""
-
-    def __init__(self, slice_dir, script, **kw):
-        super().__init__(slice_dir, script, **kw)
-        self.git = types.MethodType(RunLoop.git, self)
-        self.git_ok = types.MethodType(RunLoop.git_ok, self)
-        self.git_raw = types.MethodType(RunLoop.git_raw, self)
-
-    def _fetch_origin(self, root):
-        pass
-
-    def _stand(self, *args):
-        RunLoop._stand(self, *args)
-
-    def _git_attempt(self, *args, root):
-        return RunLoop._git_attempt(self, *args, root=root)
-
 
 class SpawningRealLoop(SpawningLoop, RealGitLoop):
     """RealGitLoop with the real `_spawn`, its sessions faked."""
@@ -12772,14 +11742,6 @@ def fixes_the_suite(loop):
     loop.sweep_reds.discard((PROJECT, "test"))
 
 
-def the_one_entry(slice_dir):
-    """The store's one entry, with its route."""
-    entries = json.loads((slice_dir / "close-out.json").read_text())["entries"]
-    assert len(entries) == 1, [e["headline"] for e in entries]
-    entry = entries[0]
-    return entry, close_out.route(entry, close_out.touched_repos(slice_dir))[0]
-
-
 def test_a_red_the_fixer_places_elsewhere_and_cannot_settle_is_a_card_request():
     """Before the slice, or nowhere: noted, its card asked for, no phase and
     no second full test run, and the review and Acceptance go on over it."""
@@ -14096,13 +13058,6 @@ def tail_repo(tmp, config=None, files=None, loop=None, **kw):
     return r, repo
 
 
-def edit(repo, rel, text):
-    (repo / rel).parent.mkdir(parents=True, exist_ok=True)
-    (repo / rel).write_text(text)
-    sh(repo, "add", "-A")
-    sh(repo, "commit", "-qm", f"edit {rel}")
-
-
 def tail_gate(r, ds, components=split_components, red=()):
     """One run of a gate after the full test run, the driver's own: (green, the
     commands it ran as `<component> <verb>`), the ones in `red` red."""
@@ -14484,7 +13439,6 @@ def test_the_gate_of_another_repo_is_that_repos_own():
 # command selects; the project's CI is the next full run. A red over a selection
 # is measured before its fix round, as a phase gate's is.
 
-DOC_SELECTING_RC = rc() + "\n[doc_gate]\nselection = true\n"
 BOTH_SELECTING_RC = SELECTING_RC + "\n[doc_gate]\nselection = true\n"
 FRONT, BACK = (f"kc project test --project {c}" for c in ("frontend",
                                                           "backend"))
@@ -15573,38 +14527,6 @@ def test_test_phase_fetches_every_touched_repo_before_dispatch():
 # lacks, every code-writer dispatch of the phase says so. Real git, with a
 # real origin.
 
-class FetchingLoop(RealGitLoop):
-    """RealGitLoop that fetches every repo with an origin, as the driver
-    does."""
-
-    def _fetch_origin(self, root):
-        if sh(root, "remote"):
-            RunLoop._fetch_origin(self, root)
-
-
-def with_origin(tmp, repo):
-    """A bare origin for `repo`, its main pushed there, and another clone of
-    it — another environment's — to push from."""
-    bare = Path(tmp) / f"{repo.name}-origin.git"
-    sh(tmp, "init", "-q", "--bare", "-b", "main", str(bare))
-    sh(repo, "remote", "add", "origin", str(bare))
-    sh(repo, "push", "-q", "-u", "origin", "main")
-    other = Path(tmp) / f"{repo.name}-elsewhere"
-    sh(tmp, "clone", "-q", str(bare), str(other))
-    return other
-
-
-def pushed(clone, path, text):
-    """A commit of `path` in `clone`, pushed to origin; its sha."""
-    file = clone / path
-    file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(text)
-    sh(clone, "add", path)
-    sh(clone, "commit", "-qm", f"elsewhere: {path}")
-    sh(clone, "push", "-q", "origin", "main")
-    return sh(clone, "rev-parse", "HEAD")
-
-
 def real_code_slice(tmp, push=False):
     """A slice whose one phase works on the code repo in place and names
     `docs/runbook.md`, over real git: the specs and the code repo committed
@@ -15627,16 +14549,6 @@ def real_code_slice(tmp, push=False):
     return slice_dir, repo, with_origin(tmp, repo)
 
 
-def local_commit(repo, path):
-    """A commit on the code repo's main that origin has not got; its sha."""
-    file = repo / path
-    file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text("local\n")
-    sh(repo, "add", path)
-    sh(repo, "commit", "-qm", f"local: {path}")
-    return sh(repo, "rev-parse", "HEAD")
-
-
 def cuts_and_commits(seen):
     """A script step's effect: the writer notes the commit its branch was
     cut from, then commits its work on the branch."""
@@ -15648,10 +14560,6 @@ def cuts_and_commits(seen):
         sh(repo, "add", "-A")
         sh(repo, "commit", "-qm", "P1: the work")
     return effect
-
-
-def flat(text):
-    return " ".join(text.split())
 
 
 AHEAD_WORDS = "commit(s) ahead of the local"
@@ -17151,19 +16059,6 @@ def test_the_agent_is_told_nothing_a_hand_has_changed_since():
 # every criterion (`_assert_verdicts`), after the acceptance round that goes on
 # to it. One nudge to that session, then the run stops `unverified`.
 
-PASSED = {"verdict": "pass", "rationale": "Shown.",
-          "evidence": ["src/app.py: `ok = True`"]}
-
-
-def write_criteria(slice_dir, *items):
-    """verification.json with one criterion per item, each over the
-    planning-time item: no verdict, rationale or evidence."""
-    (slice_dir / "verification.json").write_text(json.dumps({"items": [
-        {"id": f"V{i:02d}", "area": "core", "description": "It ships.",
-         "verdict": None, "rationale": "", "evidence": [], **item}
-        for i, item in enumerate(items, 1)]}))
-
-
 def test_verdict_gaps_names_each_criterion_without_a_verdict_the_driver_accepts():
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "verification.json"
@@ -17483,16 +16378,6 @@ def test_the_test_phase_is_told_a_criterion_it_fails_becomes_a_phase():
 # its procedure doc. A reviewed-but-unpushed sibling commit never reaches the
 # deploy it was meant for (one run's dev roll crash-looped that way), so the
 # driver checks once Acceptance is over.
-
-def sibling_phase_slice(tmp):
-    """A slice whose one phase targets a sibling repo, so `state["bases"]`
-    carries two roots for the push check to walk."""
-    sib = make_sibling(tmp)
-    slice_dir, repo = make_slice(tmp)
-    (slice_dir / "plan.md").write_text(
-        "# plan\n\n" + phase_section("1", "Chart change", "../Sibling"))
-    return slice_dir, repo, sib
-
 
 def test_unpushed_sibling_is_nudged_back_to_the_test_session():
     with tempfile.TemporaryDirectory() as tmp:
@@ -18516,11 +17401,6 @@ def with_state(slice_dir, **extra):
     state = load_state(slice_dir)
     state.update(extra)
     (slice_dir / "state.json").write_text(json.dumps(state))
-
-
-def reported(root, *shas):
-    """A verdict's `commits`: each sha, made in `root`."""
-    return [{"repo": str(root), "sha": sha} for sha in shas]
 
 
 def own_commits(repo, *blocks):
@@ -19578,22 +18458,12 @@ def test_a_siblings_doc_commits_go_out_with_the_slices_own_push():
 # read off the refs.
 
 WRAP = "phase/074-wrap-up"
-DOCS = "phase/074-docs"
 WRAP_DONE = {"outcome": "done", "summary": "fixed B1", "fixed": ["B1"],
              "words": ["P2"], "left": [], "unknown_key": "ignored"}
 
 
 # The commit of `wrap_up_fixes` in the primary repo, and the one in a sibling.
 W1, SW1 = "a1" * 20, "5a" * 20
-
-
-def plant_waiting(slice_dir):
-    """An entry the table gives the wrap-up: an unlabelled defect, which it
-    labels from its text."""
-    close_out.init_report(slice_dir)
-    close_out.append_entry(slice_dir, "Bugs", "a page reads wrong", "body",
-                           consequence="the page misleads a reader",
-                           provenance="read P1")
 
 
 def model_repos(loop, repo, *siblings):
@@ -21176,27 +20046,6 @@ def test_a_resume_past_the_wrap_up_never_dispatches_it():
 # is handed of it, and what a stop leaves: the code repo and a sibling, each
 # with an origin.
 
-def tail_world(tmp, config=None):
-    """A slice of two phases, one on the code repo and one on ../Sibling, its
-    report holding B1 and verification.json one criterion, over real git: (the
-    slice, the code repo, the sibling, the spec repo)."""
-    slice_dir, repo = make_slice(tmp, config=config, phases=[
-        ("1", "The app"), ("2", "The chart", "../Sibling")])
-    sib, specs = make_sibling(tmp), (Path(tmp) / "specs").resolve()
-    (repo / "app.py").write_text("app = 1\n")
-    (sib / "chart.yaml").write_text("chart: 1\n")
-    write_criteria(slice_dir, {"description": "The page says 5."})
-    plant_waiting(slice_dir)
-    for where in (specs, repo, sib):
-        shutil.rmtree(where / ".git", ignore_errors=True)
-        sh(where, "init", "-q", "-b", "main")
-        sh(where, "add", "-A")
-        sh(where, "commit", "-qm", "init")
-    for where in (repo, sib):
-        with_origin(tmp, where)
-    return slice_dir, repo, sib, specs
-
-
 def committing_in(root, rel, text, subject, *also):
     """A step's effect: a commit in `root`, on the branch checked out there,
     then each of `also`, called with the loop."""
@@ -21215,7 +20064,7 @@ def documents(*edits, also=()):
     verdict = {**V["doc_done"][1], "commits": []}
 
     def effect(loop):
-        for root, *edit in edits:
+        for root, *edit in edits:  # noqa: F402
             committing_in(root, *edit)(loop)
             verdict["commits"] += reported(root, sh(root, "rev-parse", "HEAD"))
         for step in also:
@@ -21259,10 +20108,6 @@ def wraps_up(repo, sib, *also):
     return (WRAP_DONE, committing_in(
         repo, "app.py", "app = 3\n", "B1: the page", committing_in(
             sib, "chart.yaml", "chart: 3\n", "B1: the chart", effect)))
-
-
-def real_log(root, ref="main"):
-    return sh(root, "log", "--format=%s", ref).splitlines()
 
 
 def criterion(slice_dir):
@@ -21945,13 +20790,6 @@ def test_a_doc_writer_with_nothing_to_finish_leaves_nothing_to_a_phase():
             assert close_out.route(event)[0] == "record"
 
 
-def put_asides(slice_dir):
-    """state.json's `put_aside`, and the entries they were told in."""
-    rows = load_state(slice_dir).get("put_aside") or []
-    return rows, [entry_of_store(slice_dir, eid) for eid in
-                  dict.fromkeys(row["entry"] for row in rows)]
-
-
 def halted_before(tmp, slice_dir, repo, sib, over_the_halt, step="docs",
                   **resumed):
     """The world run up to Pilot's halt, which stands before the doc-writer's
@@ -22207,30 +21045,6 @@ def test_a_commit_the_wrap_up_is_taken_off_a_base_with_is_kept():
         assert "kept on `aside/074-wrap-up`" in event["headline"]
 
 
-def fixer_in(sib, slice_dir, works, rec=None):
-    """The test-fixer's round on a red of the full run's in the sibling, over
-    real git, taken up from `rec` where a stop left it open: the session does
-    `works`, a call given the loop, and answers `issues` with the commits that
-    returns. Returns the round's record."""
-    verdict = {"outcome": "issues", "placed": "in_slice", "commits": [],
-               "summary": "the slice's"}
-
-    def session(loop):
-        verdict["commits"] = reported(sib, *works(loop))
-
-    r = RealGitLoop(slice_dir, [("test-fixer", verdict, session)],
-                    repo_root=sib.parent / "repo")
-    r.state = {"history": [], "bases": {str(sib): "main"}, "phases": {},
-               "base_dispatches": [rec] if rec else [],
-               "gate_sweep": {"run": 1}, "test_fixer_rounds": 1}
-    r._sweep_fixer_prompt = lambda *args: "fix it"
-    if rec:
-        run_loop.over_a_stop.look(r)        # a resume's first work
-    return r._fix_sweep_red(1, {
-        "repo": str(sib), "component": "chart", "verb": "test",
-        "outcome": "red", "log": str(slice_dir / "a.log")}, rec)
-
-
 def test_an_edit_by_hand_is_not_put_to_a_doc_writer_that_is_taken_up_again():
     """The stop found the sibling clean, so what is there at the resume is not
     its session's: nobody nudges it to commit that. What the session left
@@ -22435,12 +21249,6 @@ def test_a_stopped_wrap_up_is_undone_before_a_phase_the_stop_added_runs():
         assert real_log(sib) == ["B1: the chart", "P2: the chart", "init"]
         assert "P3's own" in load_report(slice_dir)
         assert load_state(slice_dir)["doc_phase"]["phases"] == ["1", "2", "3"]
-
-
-def entry_of_store(slice_dir, eid):
-    return next((e for e in json.loads(
-        (slice_dir / "close-out.json").read_text())["entries"]
-        if e["id"] == eid), None)
 
 
 def wording(slice_dir):
@@ -22925,13 +21733,6 @@ def test_the_wrap_up_is_a_required_agent_refused_when_missing():
 
 
 # -- optional phases (.aiworkflowrc) -----------------------------------------
-
-def pushes(loop):
-    """Every `git push` the driver made, as (root, branch)."""
-    return [(str(root), args[2].rpartition("refs/heads/")[2])
-            for root, args in loop.fake_git.calls
-            if args and args[0] == "push"]
-
 
 def test_a_project_that_runs_no_test_phase_is_pushed_and_its_criteria_ruled():
     """The driver owes the push, since no procedure doc makes it. Then nothing
@@ -24124,37 +22925,6 @@ def test_resume_reattaches_the_in_flight_session():
         assert round_ == 1
         prompt = next(p for role, p in r.prompts if role == "code-writer")
         assert "executor_result_r1.json" in prompt
-
-
-def merged_state(repo, run_phase, **extra):
-    """A crashed run whose only phase has landed, stopped in `run_phase`:
-    past the docs, with them and the wrap-up behind it."""
-    state = {
-        "slice": "074_test_slice", "created_at": "t", "orchestrator": None,
-        "run_phase": run_phase, "tail": 2, "bases": {str(repo): "main"},
-        "known_phases": ["1"],
-        "phases": {"1": {"status": "merged", "stage": None, "branch": None,
-                         "target": PROJECT, "executor_rounds": 1,
-                         "gate_fix_rounds": 0, "review_rounds": 1,
-                         "gate_runs": 1, "gate_green_commit": "abc123",
-                         "gate_green_log": "x", "reviewed_head": "abc123"}},
-        "generation": 0, "test_rounds": 0,
-        "in_flight": None, "history": [],
-    }
-    if run_phase in ("delivery", "acceptance"):
-        state.update(wrap_up=NO_WRAP_UP,
-                     doc_phase=doc_run("done", phases=["1"]))
-    state.update(extra)
-    return state
-
-
-def green_sweep(repo):
-    """What the full test run left in the state of a run past it."""
-    return {"sweep_runs": 1, "gate_sweep": {
-        "run": 1, "commits": {str(repo): "abc123"}, "outcome": "green",
-        "green": True, "results": [
-            {"repo": str(repo), "component": PROJECT, "verb": "test",
-             "outcome": "green", "green": True, "log": "t.log"}]}}
 
 
 def test_resume_salvages_a_test_phase_verdict_the_hung_round_had_written():
@@ -26536,8 +25306,6 @@ def test_the_full_verification_schema_proceeds():
 # cap and bailed `gate_red` at every phase, and the operator's only lever was
 # hand-editing state.json.
 
-parse_rulings = run_loop.parse_rulings
-
 GATE_RULING = "gate app — Jenkins validation build — suites need Postgres"
 
 
@@ -27043,9 +25811,6 @@ def test_dry_run_prints_a_proceed_ruling_and_refuses_a_merge_ruling():
 # `Target: github:<owner>/<repo>` is cloned into the scratch root and is a
 # sibling repo path from then on. The clone itself is github_target's (its own
 # suite runs real git); here `ensure_clone` is faked onto a sibling-shaped dir.
-
-GITHUB = "github:acme/Widget"
-
 
 def fake_clone(tmp, manifest=True):
     """(the clone, the `ensure_clone` calls as (target, owned), the patch)
@@ -29577,24 +28342,6 @@ def holding(slice_dir, note=None):
         os.close(fd)
 
 
-def call(cmd, **args):
-    out, err = io.StringIO(), io.StringIO()
-    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-        try:
-            cmd(type("Args", (), args)())
-        except SystemExit as e:
-            return e.code, out.getvalue(), err.getvalue()
-    raise AssertionError(f"{cmd.__name__} did not exit")
-
-
-def wait(slice_dir, for_seconds=0):
-    """`wait` with no floor under its `--for`, so a test on a live driver
-    need not wait one out."""
-    with patched(run_loop, wait_floor=lambda: 0):
-        return call(run_loop.cmd_wait, slice_dir=str(slice_dir),
-                    for_seconds=for_seconds)
-
-
 RUNNING_STATE = {
     "run_phase": "phases",
     "phases": {"2": {"stage": "review"}},
@@ -31352,15 +30099,6 @@ def test_the_test_and_doc_phases_name_where_each_repo_stood_before_the_slice():
 # point — nothing in flight — with state.json current, exits 7, and the
 # resume carries on from where it stood once the file is gone.
 
-@contextlib.contextmanager
-def halt_file(tmp):
-    """The halt file's path for this test, pointed at by the module — absent
-    until the test (or a script step's effect) touches it."""
-    path = Path(tmp) / "quota-limit-halt-requested"
-    with patched(run_loop, HALT_FILE=path):
-        yield path
-
-
 def raises_the_halt(path):
     """A script step's effect: Pilot's halt begins while the session works."""
     def effect(loop):
@@ -32290,7 +31028,7 @@ def test_a_nudge_and_the_wrap_up_dispatch_push_the_spec_repo_after():
 
 
 def test_the_push_after_a_round_runs_on_a_return_a_bail_and_a_halt_not_on_an_interrupt():
-    for exc, pushed in ((None, 1), (Bailout("blocked"), 1),
+    for exc, pushed in ((None, 1), (Bailout("blocked"), 1),  # noqa: F402
                         (run_loop.Halted("before P2"), 1),
                         (KeyboardInterrupt(), 0)):
         calls = []
@@ -32599,203 +31337,6 @@ def test_a_sweeps_entry_is_its_result_and_a_test_fixer_is_the_checks():
 # with real origins, since what it records is a commit as the upstream holds
 # it, which `rule --commit` checks for real; the session and the gates stay
 # scripted.
-
-FIXES = "phase/074-fixes"
-FIXES_DONE = {"outcome": "done", "summary": "fixed", "fixed": ["B1"]}
-FIX_LABELS = {"trigger": "normal-use", "impact": "degraded", "signal": "silent",
-              "fix": "one-edit", "area": "plain", "repo": "repo"}
-
-
-def reports(made, verdict=None):
-    """The verdict of a session of the pass, with the commits that its effect
-    put in `made`, each (repo, sha): all that says whose they are in a repo that
-    sessions share."""
-    return lambda: {**(verdict or FIXES_DONE), "commits": [
-        {"repo": str(root), "sha": sha} for root, sha in made]}
-
-
-class FixesLoop(RealGitLoop):
-    """The scripted loop over real git whose repos have origins: the pass
-    fetches them and pushes to them."""
-
-    def _fetch_origin(self, root):
-        RunLoop._fetch_origin(self, root)
-
-
-def bare_origin(root, name):
-    path = Path(root) / "origins" / f"{name}.git"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    sh(root, "init", "-q", "--bare", "-b", "main", str(path))
-    return path
-
-
-def tracked_repo(path, files):
-    """A repo at `path` holding `files`, committed on main and pushed to a
-    bare origin of its own that main tracks."""
-    path.mkdir(parents=True, exist_ok=True)
-    for rel, text in files.items():
-        (path / rel).parent.mkdir(parents=True, exist_ok=True)
-        (path / rel).write_text(text)
-    origin = bare_origin(path.parent, path.name)
-    sh(path, "init", "-q", "-b", "main")
-    sh(path, "add", "-A")
-    sh(path, "commit", "-qm", "init")
-    sh(path, "remote", "add", "origin", str(origin))
-    sh(path, "push", "-q", "-u", "origin", "main")
-    return path
-
-
-def commit_file(root, rel, text, subject):
-    path = Path(root) / rel
-    path.write_text(text)
-    sh(root, "add", "--", rel)
-    sh(root, "commit", "-qm", subject)
-    return sh(root, "rev-parse", "HEAD")
-
-
-def fixes_world(tmp, plant=None, sibling=False, holds="", clone=False):
-    """A slice whose run is over and whose close-out is answered, in
-    `slices/completed/`: the code repo (and a sibling), the spec repo, each
-    tracking an origin; state.json as a completed run leaves it; `plant`,
-    called with the world, writes the entries and the rulings, which are
-    committed and pushed after it. With `clone`, a last phase landed on
-    `develop` in the scratch clone of `Target: github:acme/Widget`, which
-    the run's end then removed: its origin stays, under the scratch root
-    (`recloning`)."""
-    root = Path(tmp).resolve()
-    repo = tracked_repo(root / "repo", {
-        ".aiworkflowrc": rc(), ".kubecoder/project.yaml": "projects: {}\n",
-        "test-plan.md": "t\n", "doc-plan.md": "d\n", "philosophy.md": "p\n",
-        "a.txt": "a\n", "b.txt": "b\n"})
-    sib = (tracked_repo(root / "Sibling", {
-        ".kubecoder/project.yaml": "projects: []\n", "chart.yaml": "chart\n"})
-        if sibling else None)
-    widget = (tracked_repo(root / "scratch" / "Widget", {
-        ".kubecoder/project.yaml": "projects: []\n", "widget.yaml": "widget\n"})
-        if clone else None)
-    clone_pid = "3" if sib else "2"
-    if widget:
-        sh(widget, "checkout", "-qb", "develop")
-        commit_file(widget, "widget.yaml", "widget, the slice's\n",
-                    "the slice's widget phase")
-        sh(widget, "push", "-q", "-u", "origin", "develop")
-    specs = root / "specs"
-    slice_dir = specs / "slices" / "completed" / "074_test_slice"
-    slice_dir.mkdir(parents=True)
-    (slice_dir / "plan.md").write_text(
-        "# Slice 074 — the test slice\n\n## Phases\n\n"
-        + phase_section("1", "First phase", done=True)
-        + (phase_section("2", "Chart", "../Sibling", done=True) if sib else "")
-        + (phase_section(clone_pid, "Widget", GITHUB, done=True)
-           if widget else "")
-        + holds)
-    (slice_dir / "verification.json").write_text('{"items": []}\n')
-    (specs / "design.md").write_text("the design record\n")
-    head = sh(repo, "rev-parse", "HEAD")
-    rounds = {"stage": None, "executor_rounds": 1, "review_rounds": 1,
-              "gate_runs": 1}
-    phases = {"1": {"status": "merged", "target": PROJECT, **rounds,
-                    "landed": {"root": str(repo), "base": head, "head": head}}}
-    bases = {str(repo): "main", str(specs): "main"}
-    if sib:
-        sib_head = sh(sib, "rev-parse", "HEAD")
-        phases["2"] = {"status": "merged", "target": "../Sibling", **rounds,
-                       "landed": {"root": str(sib), "base": sib_head,
-                                  "head": sib_head}}
-        bases[str(sib)] = "main"
-    if widget:
-        widget_head = sh(widget, "rev-parse", "HEAD")
-        phases[clone_pid] = {
-            "status": "merged", "target": GITHUB, **rounds,
-            "landed": {"root": str(widget), "base": widget_head,
-                       "head": widget_head}}
-        bases[str(widget)] = "develop"
-    (slice_dir / "state.json").write_text(json.dumps({
-        "slice": "074_test_slice", "run_phase": "done", "bases": bases,
-        "phases": phases, "known_phases": list(phases), "history": [],
-        "shared_repos": [], "bailouts": [], "generation": 0,
-        "test_rounds": 1, "exit": {"code": 0, "ts": "2026-11-15T10:00:00+00:00"},
-        "progress": [{"code": "wrap-up", "label": "Wrap-up", "state": "done"}],
-        "wrap_up": NO_WRAP_UP,
-        "doc_phase": doc_run("done", phases=list(phases))}, indent=2))
-    close_out.init_report(slice_dir)
-    tracked_repo(specs, {})
-    world = types.SimpleNamespace(slice_dir=slice_dir, repo=repo, sib=sib,
-                                  specs=specs, widget=widget,
-                                  scratch=root / "scratch")
-    if plant is not None:
-        plant(world)
-        sh(specs, "add", "-A")
-        sh(specs, "commit", "-qm", "the answers, read back")
-        sh(specs, "push", "-q")
-    if widget:
-        shutil.rmtree(widget)       # the run's end: clean, all on origin
-    return world
-
-
-def ruled(slice_dir, eid, answer="Agree", by="pvginkel"):
-    """Pilot's answer lines on `eid`, read back as `absorb` reads them."""
-    with close_out._writing(slice_dir) as data:
-        close_out._absorb(data, {eid: {"lines": {"answer": answer, "by": by}}},
-                          "2026-11-15")
-
-
-def ruled_fix(slice_dir, headline, change=None, repo="repo"):
-    """A defect whose proposal the operator agreed to and the continuation
-    marked `fix now`."""
-    eid = close_out.append_entry(
-        slice_dir, "defect", headline, f"The body of {headline}.",
-        consequence="a reader is misled", provenance="read — code-reviewer, P1 r1",
-        labels={**FIX_LABELS, "repo": repo}, proposal=f"fix now: {headline}")
-    ruled(slice_dir, eid)
-    close_out.fix_now_entry(slice_dir, eid, "run-slice", change=change)
-    return eid
-
-
-def fixes_to_exit(loop):
-    try:
-        loop.fixes()
-    except SystemExit as e:
-        return e.code
-    raise AssertionError("fixes() did not exit")
-
-
-def fix_in(root, eid, rel="a.txt"):
-    """The session's fix of `eid`: one commit on the fixes branch, its id
-    in the subject."""
-    def effect(loop):
-        on = sh(root, "rev-parse", "--abbrev-ref", "HEAD")
-        assert on.startswith(FIXES)
-        path = Path(root) / rel
-        commit_file(root, rel, path.read_text() + f"fixed for {eid}\n",
-                    f"{eid}: the ruled change")
-    return effect
-
-
-def takes_back(eid):
-    """The session takes the fix of `eid` back: the entry restated as a card
-    request, and the card proposed."""
-    def effect(loop):
-        close_out.restate_entry(
-            loop.slice_dir, eid, "wrap-up", f"{eid} needs a design",
-            "Tried the ruled change; test_page went red on it.\n\nThe fix needs "
-            "a choice of where the page reads its status from.")
-        close_out.propose_entry(loop.slice_dir, eid, "wrap-up",
-                                "Card it, as this section says.", mark="card")
-    return effect
-
-
-def doing(*effects):
-    def effect(loop):
-        for one in effects:
-            one(loop)
-    return effect
-
-
-def entry_in(slice_dir, eid):
-    return next(e for e in json.loads((slice_dir / "close-out.json").read_text())
-                ["entries"] if e["id"] == eid)
-
 
 def test_the_fixes_pass_with_nothing_ruled_fix_now_ends_at_once():
     if shutil.which("git") is None:
@@ -33463,67 +32004,6 @@ def test_a_repo_the_plan_holds_gets_no_fixes_branch():
         assert fx["entries"]["B1"]["state"] == "landed"
 
 
-def left_out_world(tmp, conflict=False):
-    """A slice whose first wrap-up was left out with two commits on its
-    branch in the code repo: B1 and B2 fixed (struck naming them), T1
-    restated as a card request — then the store taken back, its entries
-    noted, the event entered asking to land the branch. Since: the operator
-    ruled the event `fix now` (marked), B2 a card, T1 Agree. `conflict`:
-    the doc phase's landing on main edited the line B1's commit edits."""
-    def plant(w):
-        repo, slice_dir = w.repo, w.slice_dir
-        cut = sh(repo, "rev-parse", "main")
-        sh(repo, "checkout", "-q", "-b", "phase/074-wrap-up")
-        w1 = commit_file(repo, "a.txt", "a, fixed for B1\n", "B1: the page")
-        w2 = commit_file(repo, "b.txt", "b, fixed for B2\n", "B2: the status")
-        sh(repo, "checkout", "-q", "main")
-        commit_file(repo, "a.txt" if conflict else "docs.md",
-                    "a, as the docs have it\n", "docs: the doc phase")
-        sh(repo, "push", "-q")
-        for headline in ("the page reads wrong", "the status line is stale"):
-            close_out.append_entry(slice_dir, "defect", headline, "b",
-                                   consequence="misleads", labels=FIX_LABELS)
-        close_out.append_entry(slice_dir, "test-gap", "no test pins the page",
-                               "the long story " * 40, consequence="drifts",
-                               labels=FIX_LABELS, proposal="card: pin it")
-        sh(w.specs, "add", "-A")
-        sh(w.specs, "commit", "-qm", "before the wrap-up")
-        before_sha = sh(w.specs, "rev-parse", "HEAD")
-        before = json.loads((slice_dir / "close-out.json").read_text())
-        # the wrap-up's writes
-        close_out.strike_entry(slice_dir, "B1", "fixed", by="wrap-up", commit=w1)
-        close_out.strike_entry(slice_dir, "B2", "fixed", by="wrap-up", commit=w2)
-        close_out.restate_entry(slice_dir, "T1", "wrap-up", "pin the page",
-                                "A test that reads the page's status.")
-        close_out.propose_entry(slice_dir, "T1", "wrap-up", "Card it.", mark="card")
-        sh(w.specs, "commit", "-qam", "as the wrap-up left it")
-        left_sha = sh(w.specs, "rev-parse", "HEAD")
-        left = json.loads((slice_dir / "close-out.json").read_text())
-        # the leave-out: the store back, the entries noted, the event entered
-        (slice_dir / "close-out.json").write_text(json.dumps(before, indent=2) + "\n")
-        close_out.wrap_up_dropped(slice_dir, ["B1", "B2", "T1"], left,
-                                  "the session timed out", "phase/074-wrap-up")
-        eid = close_out.append_entry(
-            slice_dir, "event", "The wrap-up was left out of the landing: the "
-            "session timed out", "What it committed stays on its branches.",
-            consequence=run_loop.WRAP_UP_LANDING_CONSEQUENCE,
-            proposal="fix now: land the wrap-up's branches — `phase/074-wrap-up` "
-                     "in repo — gated once over them")
-        close_out.set_left_out(slice_dir, eid, {
-            "branches": [{"repo": str(repo), "branch": "phase/074-wrap-up",
-                          "cut": cut, "head": w2}],
-            "store": left_sha, "before": before_sha,
-            "path": "slices/completed/074_test_slice/close-out.json",
-            "entries": ["B1", "B2", "T1"]})
-        ruled(slice_dir, eid)
-        close_out.fix_now_entry(slice_dir, eid, "run-slice")
-        ruled(slice_dir, "B2", answer="card")
-        ruled(slice_dir, "T1")
-        w.w1, w.w2, w.event = w1, w2, eid
-
-    return fixes_world(tmp, plant=plant)
-
-
 def test_a_left_out_wrap_ups_branches_land_and_what_it_wrote_comes_back():
     if shutil.which("git") is None:
         return
@@ -33710,7 +32190,7 @@ def test_a_fix_in_the_spec_repo_lands_with_its_commit_on_the_upstream():
                                     "design.md: on demand → on start; the rule")
             close_out.propose_entry(w.slice_dir, eid, "wrap-up",
                                     "Edit design.md on your word.", mark="word")
-            ruled(w.slice_dir, eid)
+            testkit_fixes.ruled(w.slice_dir, eid)
             close_out.fix_now_entry(w.slice_dir, eid, "run-slice")
 
         w = fixes_world(tmp, plant=plant)
@@ -34350,20 +32830,6 @@ class records_in(patched):
         return run_loop.run_records_dir(slice_dir, data_dir=self.data)
 
 
-@contextlib.contextmanager
-def environ(**values):
-    saved = {k: os.environ.get(k) for k in values}
-    os.environ.update(values)
-    try:
-        yield
-    finally:
-        for k, v in saved.items():
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v
-
-
 def iso(stamp):
     return datetime.fromisoformat(stamp)
 
@@ -34563,10 +33029,6 @@ def test_the_run_keeps_a_plan_size_the_planning_wrote_and_counts_no_appended_pha
 class SpawningGateLoop(SpawningLoop, KcExitLoop):
     """SpawningLoop running the driver's own phase gate and sweep, as
     KcExitLoop does: every row of a phase is the driver's own."""
-
-
-def rows_of(slice_dir, role):
-    return [h for h in load_state(slice_dir)["history"] if h["role"] == role]
 
 
 def test_every_history_row_says_when_it_began_and_what_ran_it():
@@ -34896,9 +33358,6 @@ def test_every_sweep_that_ran_is_kept_whole_by_its_run_number():
 # The operator ruled (2026-11-16) that the driver reads each suite's test count
 # from its own gate log as the gate ends, and keeps it in the gate's record and
 # in each sweep row: `test_counts`, only where a count was read.
-
-KC_FULL_NAME = "test-20261101T000000Z-1.log"
-
 
 def kc_pytest_out(component, tests, full="/tmp/kc/project/" + KC_FULL_NAME):
     """What `kc project test` prints for one component whose pytest ran

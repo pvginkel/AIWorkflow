@@ -33,9 +33,8 @@ def _load(name):
 
 refactor_slice = _load("refactor_slice")
 refactor_check = refactor_slice.refactor_check
-# The shared copy, never a second one in sys.modules: other suites patch
-# it (test_close_out.py keeps the run records out of the plugin's data).
-import run_loop  # noqa: E402
+
+from testkit_driver import run_loop  # noqa: E402
 
 TOOL = _HERE / "refactor_slice.py"
 CHECK = _HERE / "refactor_check.py"

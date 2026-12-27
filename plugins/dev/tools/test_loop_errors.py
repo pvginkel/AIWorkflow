@@ -15,7 +15,7 @@ TOOLS = Path(__file__).resolve().parent
 
 
 def _driver():
-    """A fresh copy of run_loop, loaded by path as its own suite loads it."""
+    """A fresh copy of run_loop, loaded by path."""
     spec = importlib.util.spec_from_file_location(
         "run_loop", TOOLS / "run_loop.py")
     module = importlib.util.module_from_spec(spec)

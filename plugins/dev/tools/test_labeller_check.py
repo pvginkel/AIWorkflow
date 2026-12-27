@@ -1,9 +1,9 @@
 """The labeller end to end: the replay check over an invented home, and every verb run as the
 collector runs it (docs/labeller.md § The replay check).
 
-The home is invented: transcripts written by the engine suite's `Script` (a dispatch with a
+The home is invented: transcripts written by `Script` (testkit_labeller.py: a dispatch with a
 sub-agent, a stage's own session, an old session adopted by what its first prompt names, a
-session nobody knows) and run records built by the run records' suite (a slice's plan and run,
+session nobody knows) and run records built with its helpers (a slice's plan and run,
 its gates and sweeps, `slice.json`, a groups file, a project's file rules). Nothing is read from
 or written to the real home. The engine's own suite (`test_labeller_engine.py`) holds the parts
 against the whole on its corpus with stand-ins for the records and the tool rules; here the same
@@ -37,12 +37,29 @@ def _load(name):
 
 
 labeller = _load("labeller")
-eng = _load("test_labeller_engine")        # the fixture builder: Script and its corpus
-recs = _load("test_labeller_records")      # the run records' builders
 import labeller_check  # noqa: E402
+from testkit_labeller import (  # noqa: E402
+    GROUPS,
+    PLAN_HISTORY,
+    RUN_HISTORY,
+    SLICE_JSON,
+    SPEC,
+    K,
+    Script,
+    bash,
+    bg_started,
+    build,
+    plan_state,
+    read,
+    run_state,
+    s_subagent,
+    s_waits,
+    s_work,
+    tool,
+    write,
+)
 
 SCRIPT = str(_HERE / "labeller.py")
-SPEC, K = recs.SPEC, recs.K
 GROUP = K
 
 
@@ -74,46 +91,46 @@ Result: all 2 tracked build(s) succeeded.
 def _dispatch():
     """P1's first code-writer round, `cw-1`, whose row ends at 09:05 (10:05+01:00): reads, an
     edit, a test suite red and green, a background CI wait read through TaskOutput, a commit."""
-    s = eng.Script()
+    s = Script()
     s.prompt("Run the phase.\n\n# Orientation digest — P1\n## Plan (p)\nx\n## Files\ny\n")
-    s.turn(eng.read("/work/Foo/plan.md"))
-    s.turn(eng.tool("Agent", {"subagent_type": "Explore", "description": "find"}, "found"))
-    s.turn(eng.tool("Edit", {"file_path": "/work/Foo/app.py"}, "ok"))
-    s.turn(eng.bash("cd /work/Foo && pytest -q", "Exit code 1\n1 failed, 2 passed in 0.5s",
-                    err=True))
-    s.turn(eng.bash("cd /work/Foo && pytest -q", "3 passed in 0.5s"))
-    (a,) = s.turn(eng.bash("track_build.py Foo/Build --hash c0ffee1", eng.bg_started("ta"),
-                           bg=True))
-    s.turn(eng.bash("git -C /work/Foo status", "clean"))
+    s.turn(read("/work/Foo/plan.md"))
+    s.turn(tool("Agent", {"subagent_type": "Explore", "description": "find"}, "found"))
+    s.turn(tool("Edit", {"file_path": "/work/Foo/app.py"}, "ok"))
+    s.turn(bash("cd /work/Foo && pytest -q", "Exit code 1\n1 failed, 2 passed in 0.5s",
+                err=True))
+    s.turn(bash("cd /work/Foo && pytest -q", "3 passed in 0.5s"))
+    (a,) = s.turn(bash("track_build.py Foo/Build --hash c0ffee1", bg_started("ta"),
+                       bg=True))
+    s.turn(bash("git -C /work/Foo status", "clean"))
     s.note("ta", a, "/tmp/tasks/ta.output")
-    s.turn(eng.tool("TaskOutput", {"task_id": "ta"},
-                    TRACK_SUMMARY))
-    s.turn(eng.bash("while true; do curl -s x && break; sleep 5; done", ""))
-    s.turn(eng.bash("git commit -m x -- app.py", "1 file changed"))
+    s.turn(tool("TaskOutput", {"task_id": "ta"},
+                TRACK_SUMMARY))
+    s.turn(bash("while true; do curl -s x && break; sleep 5; done", ""))
+    s.turn(bash("git commit -m x -- app.py", "1 file changed"))
     s.turn(text="Done.")
     return _rebased(s, "2026-11-01T09:04:05+00:00")
 
 
 def _subagent():
-    s = eng.s_subagent()
+    s = s_subagent()
     return _rebased(s, "2026-11-01T09:04:20+00:00")
 
 
 def _orchestrator():
     """The run stage's own session, `orch-run`: the loop launched and waited on in chunks."""
-    s = eng.Script()
+    s = Script()
     s.prompt("/dev:run-slice 001_one")
-    s.turn(eng.bash("python3 /x/tools/run_loop.py run /work/FooSpecs/slices/001_one --detach",
-                    "started"))
+    s.turn(bash("python3 /x/tools/run_loop.py run /work/FooSpecs/slices/001_one --detach",
+                "started"))
     for _ in range(3):
-        s.turn(eng.bash("python3 /x/tools/run_loop.py wait --slice 001_one", "still running"))
+        s.turn(bash("python3 /x/tools/run_loop.py wait --slice 001_one", "still running"))
     s.turn(text="The run is done.")
     return _rebased(s, "2026-11-01T09:00:30+00:00")
 
 
 def _adopted():
     """An old interactive session that ran `/dev:run-slice 001` by hand: R2."""
-    s = eng.s_work()
+    s = s_work()
     s.lines.insert(0, {"type": "user", "timestamp": "2026-11-15T10:00:01Z", "cwd": "/work/Foo",
                        "entrypoint": "cli",
                        "message": {"content": "<command-message>dev:run-slice</command-message>"
@@ -123,7 +140,7 @@ def _adopted():
 
 
 def _stranger():
-    return _rebased(eng.s_waits(), "2026-11-02T08:00:00+00:00")
+    return _rebased(s_waits(), "2026-11-02T08:00:00+00:00")
 
 
 TRANSCRIPTS = {
@@ -149,13 +166,13 @@ def invented_home():
             json.dumps({"agentType": "Explore"}))
         plugins.mkdir()
         data.mkdir()
-        recs.build(data, run=recs.run_state(copy.deepcopy(recs.RUN_HISTORY)),
-                   plan=recs.plan_state(copy.deepcopy(recs.PLAN_HISTORY)),
-                   facts=recs.SLICE_JSON)
-        recs.write(data / "groups" / f"{SPEC}.toml", recs.GROUPS)
-        recs.write(data / "projects" / "Foo.json",
-                   {"repo": "Foo", "file_classes": [{"class": "generated",
-                                                     "paths": ["schema/*.sql"]}]})
+        build(data, run=run_state(copy.deepcopy(RUN_HISTORY)),
+              plan=plan_state(copy.deepcopy(PLAN_HISTORY)),
+              facts=SLICE_JSON)
+        write(data / "groups" / f"{SPEC}.toml", GROUPS)
+        write(data / "projects" / "Foo.json",
+              {"repo": "Foo", "file_classes": [{"class": "generated",
+                                                "paths": ["schema/*.sql"]}]})
         yield base, {"projects": str(projects), "plugins": str(plugins), "data": str(data)}
 
 

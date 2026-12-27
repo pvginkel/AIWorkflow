@@ -18,96 +18,31 @@ import sys
 import tempfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from testkit_labeller import (  # noqa: E402
+    GROUPS,
+    PLAN_HISTORY,
+    RUN_HISTORY,
+    SLICE_JSON,
+    SPEC,
+    K,
+    build,
+    plan_state,
+    row,
+    run_state,
+    slice_dir,
+    ts,
+    write,
+)
+
 _spec = importlib.util.spec_from_file_location(
     "labeller_records", Path(__file__).resolve().parent / "labeller_records.py"
 )
 lr = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(lr)
 
-SPEC = "FooSpecs"
-GROUPS = """# hand-edited
-spec_repo = "FooSpecs"
-repo = "Foo"
-environment = "someone-foo"
-
-[[project]]
-name = "First"
-summary = "the first group"
-slices = ["002_two", "001_one"]
-"""
-
-
-def ts(minute: int, second: int = 0) -> str:
-    return f"2026-11-01T10:{minute:02d}:{second:02d}+01:00"
-
-
-def row(minute, role, rnd=1, outcome="done", phase=None, session=None, **kw) -> dict:
-    out = {"ts": ts(minute), "phase": phase, "role": role, "round": rnd, "outcome": outcome,
-           "summary": "invented", "session": session,
-           "transcript": f"/home/x/.claude/projects/-work-Foo/{session}.jsonl" if session
-           else None, "duration_s": 60}
-    out.update(kw)
-    return out
-
-
-def run_state(history, **kw) -> dict:
-    out = {"slice": "001_one", "created_at": ts(0), "updated_at": ts(59),
-           "plugin_version": "0.10.80", "orchestrator": {"session": "orch-run", "transcript": "x"},
-           "run_phase": "done", "known_phases": ["1", "2"], "appended_phases": [],
-           "phases": {"1": {"status": "merged", "target": "backend",
-                            "landed": {"root": "/work/Foo", "base": "a", "head": "b"}},
-                      "2": {"status": "merged", "target": "backend"}},
-           "progress": [{"code": "P1.code", "label": "P1 · The first thing", "state": "done"}],
-           "in_flight": None, "exit": {"code": 0, "ts": ts(58)}, "history": history}
-    out.update(kw)
-    return out
-
-
-def plan_state(history, **kw) -> dict:
-    out = {"slice": "001_one", "created_at": "2026-11-01T09:00:00+01:00", "phase": "done",
-           "orchestrator": {"session": "orch-plan", "transcript": "x"},
-           "exit": {"code": 0, "ts": "2026-11-01T09:40:00+01:00"}, "history": history}
-    out.update(kw)
-    return out
-
-
-PLAN_HISTORY = [
-    {"ts": "2026-11-01T09:10:00+01:00", "role": "plan-writer", "round": 1, "outcome": "done",
-     "session": "pw-1", "duration_s": 300},
-    {"ts": "2026-11-01T09:20:00+01:00", "role": "plan-reviewer", "round": 1,
-     "outcome": "issues", "session": "pr-1", "duration_s": 300},
-    {"ts": "2026-11-01T09:30:00+01:00", "role": "plan-writer", "round": 2, "outcome": "done",
-     "session": "pw-2", "duration_s": 300, "kind": "review-fix"},
-    {"ts": "2026-11-01T09:35:00+01:00", "role": "plan-reviewer", "round": 2, "outcome": "go",
-     "session": "pr-2", "duration_s": 120},
-]
-
-RUN_HISTORY = [
-    row(5, "code-writer", 1, "done", "1", "cw-1", kind="first"),
-    row(6, "gate", 1, "red", "1"),
-    row(8, "test-fixer", 1, "clean", "1", "tf-1"),
-    row(10, "code-writer", 2, "done", "1", "cw-2", kind="gate-fix"),
-    row(11, "gate", 2, "green", "1"),
-    row(13, "code-reviewer", 1, "issues", "1", "cr-1",
-        findings=[{"id": "F1"}, {"id": "F2"}]),
-    row(15, "code-writer", 3, "done", "1", "cw-3", kind="review-fix"),
-    row(16, "gate", 3, "green", "1"),
-    row(18, "code-reviewer", 2, "signoff", "1", "cr-2", findings=[]),
-    row(20, "code-writer", 1, "question", "2", "cw-4", kind="first"),
-    row(22, "code-writer", 1, "done", "2", "cw-5", kind="first"),
-    row(23, "gate", 1, "green", "2"),
-    row(25, "code-reviewer", 1, "signoff", "2", "cr-3"),
-    row(27, "sweep", 1, "red", None),
-    row(29, "test-fixer", 1, "clean", None, "tf-2"),
-    row(31, "sweep", 2, "green", None),
-    row(33, "consult", 1, "complete", None, "co-1", site="completion"),
-    row(36, "test-agent", 1, "clean", None, "ta-1"),
-    row(40, "doc-writer", 1, "done", None, "dw-1"),
-    row(45, "wrap-up", 1, "done", None, "wu-1", kind="first"),
-    row(46, "doc-gate", 1, "green", None),
-]
-
-# The same for a run whose steps after the phases are today's: P3 to P5 are red phases, of full
+# RUN_HISTORY of a run whose steps after the phases are today's: P3 to P5 are red phases, of full
 # test run 2 (run 1 timed out and left no row), of Delivery's gate and of a build, P6 another
 # that merged with P5; the last four rows are the fixes pass's.
 TAIL_HISTORY = [
@@ -183,33 +118,6 @@ def tail_state(history=None, **kw) -> dict:
     return out
 
 
-SLICE_JSON = {"slice": "001_one", "card": "FOO-7", "title": "001 — The one",
-              "plan": {"phases": 2, "acceptance_criteria": 5},
-              "close_out": {"entries": 4, "fixed": 1, "carded": 1, "closed": 2},
-              "code_review_findings": {"2": {"1": [{"id": "F1"}, {"id": "F2"}, {"id": "F3"}]}},
-              "updated_at": ts(0), "plugin_version": "0.10.80"}
-
-
-def write(path: Path, doc) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(doc if isinstance(doc, str) else json.dumps(doc))
-
-
-def slice_dir(data: Path, slug: str = "001_one", spec: str = SPEC) -> Path:
-    return data / "runs" / spec / slug
-
-
-def build(data: Path, slug="001_one", run=None, plan=None, facts=None, spec=SPEC) -> Path:
-    d = slice_dir(data, slug, spec)
-    if run is not None:
-        write(d / "state.json", run)
-    if plan is not None:
-        write(d / "plan_state.json", plan)
-    if facts is not None:
-        write(d / "slice.json", facts)
-    return d
-
-
 @contextlib.contextmanager
 def data_folder(full=True):
     with tempfile.TemporaryDirectory() as tmp:
@@ -232,7 +140,6 @@ def conv(sid, sessions=(), documents=()) -> dict:
 
 
 MAIN = {"agent_id": None}
-K = f"{SPEC}/001_one"
 
 
 # ---------------------------------------------------------------- the index and its blob

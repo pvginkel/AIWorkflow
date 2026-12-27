@@ -3,7 +3,6 @@ the steps Pilot is shown ahead: a state read as it is on disk, and a run whose
 state an older plugin left, resumed by this driver. Runs under pytest or
 standalone: python3 test_run_tail.py"""
 
-import importlib.util
 import json
 import sys
 import tempfile
@@ -13,13 +12,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import pilot_progress  # noqa: E402
 import run_tail  # noqa: E402
-
-_spec = importlib.util.spec_from_file_location("test_run_loop",
-                                               HERE / "test_run_loop.py")
-t = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(t)
-V, TAIL, patched, run_to_exit, load_state = (
-    t.V, t.TAIL, t.patched, t.run_to_exit, t.load_state)
+from testkit_driver import PROJECT, patched, run_loop  # noqa: E402
+from testkit_loop import TAIL, ScriptedLoop, V, run_to_exit  # noqa: E402
+from testkit_slice import flat, load_state, make_slice, rc  # noqa: E402
 
 
 def step(code, state="pending", label=None):
@@ -35,7 +30,7 @@ CLOSING = ["sweep", "review", "wrap-up", "docs", "delivery", "acceptance"]
 
 
 MERGED = {"status": "merged", "stage": None, "branch": None,
-          "target": t.PROJECT, "executor_rounds": 1, "gate_fix_rounds": 0,
+          "target": PROJECT, "executor_rounds": 1, "gate_fix_rounds": 0,
           "gate_runs": 1, "gate_green_commit": "abc123", "gate_green_log": "x",
           "reviewed_head": None}
 
@@ -152,8 +147,8 @@ def test_a_tail_an_older_plugin_began_is_refused_before_anything_is_touched():
     repo is looked at, the session stays on record, and the stop says which
     plugin finishes the run."""
     with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = t.make_slice(tmp, phases=[
-            ("1", "First", t.PROJECT, True), ("2", "Second", t.PROJECT, True)])
+        slice_dir, repo = make_slice(tmp, phases=[
+            ("1", "First", PROJECT, True), ("2", "Second", PROJECT, True)])
         flight = {"phase": None, "role": "doc-writer", "round": 1,
                   "verdict_path": "x", "session": "sess-old",
                   "started_at": "2026-12-20T09:00:00+01:00"}
@@ -168,7 +163,7 @@ def test_a_tail_an_older_plugin_began_is_refused_before_anything_is_touched():
                            {"role": "sweep", "phase": None,
                             "plugin_version": "0.10.186"}]}
         left_by_the_old(slice_dir, **old)
-        r = t.ScriptedLoop(slice_dir, [], resume=True, repo_root=repo)
+        r = ScriptedLoop(slice_dir, [], resume=True, repo_root=repo)
         started = []
         r.on_start = lambda: started.append(True)
         assert run_to_exit(r) == 3
@@ -182,7 +177,7 @@ def test_a_tail_an_older_plugin_began_is_refused_before_anything_is_touched():
                 "phase, the doc phase.") in bail["details"]
         # neither way out goes through a door that is shut by then: the home is
         # every run's, and the old plugin cannot read a file with the table
-        said = t.flat(bail["details"])
+        said = flat(bail["details"])
         assert "Do not install plugin 0.10.186 again" in said
         assert "has no `[delivery]` table, with a copy of plugin 0.10.186" in said
         assert "Where it has one, which plugin 0.10.186 cannot read, by hand" \
@@ -199,7 +194,7 @@ def test_a_tail_an_older_plugin_began_is_refused_before_anything_is_touched():
         assert (stop["reason"], stop["run_phase"]) == ("protocol_failure",
                                                        "docs")
         # and again, as often as it is tried
-        r = t.ScriptedLoop(slice_dir, [], resume=True, repo_root=repo)
+        r = ScriptedLoop(slice_dir, [], resume=True, repo_root=repo)
         assert run_to_exit(r) == 3 and not r.fake_git.calls
 
 
@@ -227,11 +222,11 @@ def test_a_run_begun_on_an_older_plugin_goes_on_from_its_coding_phases():
     reported, its tail is marked before the first of them, and every step is
     done at the end, under its own kind."""
     with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = t.make_slice(tmp, phases=[
-            ("1", "First", t.PROJECT, True), ("2", "Second")])
+        slice_dir, repo = make_slice(tmp, phases=[
+            ("1", "First", PROJECT, True), ("2", "Second")])
         left_by_the_old(slice_dir, bases={str(repo): "main"})
-        r = t.ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
-                                       *TAIL], resume=True, repo_root=repo)
+        r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
+                                     *TAIL], resume=True, repo_root=repo)
         seen = []
         r.on_start = lambda: seen.append(load_state(slice_dir))
         marked = []
@@ -260,14 +255,14 @@ def test_a_run_stopped_in_its_refactoring_on_an_older_plugin_goes_on_here():
         counted.append(1)
         return []
     with tempfile.TemporaryDirectory() as tmp, \
-            patched(t.run_loop.refactor_check, check=check):
-        slice_dir, repo = t.make_slice(tmp, phases=[
-            ("1", "First", t.PROJECT, True), ("2", "Split the files")])
+            patched(run_loop.refactor_check, check=check):
+        slice_dir, repo = make_slice(tmp, phases=[
+            ("1", "First", PROJECT, True), ("2", "Split the files")])
         left_by_the_old(slice_dir, bases={str(repo): "main"}, refactor={
-            "phases": {"2": {"target": t.PROJECT, "appended": True,
+            "phases": {"2": {"target": PROJECT, "appended": True,
                              "findings": []}}, "left": None})
-        r = t.ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
-                                       *TAIL], resume=True, repo_root=repo)
+        r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
+                                     *TAIL], resume=True, repo_root=repo)
         assert run_to_exit(r) == 0 and not r.script
         assert counted == [1]
         assert load_state(slice_dir)["refactor"]["left"] == []
@@ -278,11 +273,11 @@ def test_the_launcher_publishes_the_list_the_driver_is_about_to_make():
     before, has the steps after the phases on it, so that Pilot sees each
     listed ahead. A list that is past them goes out as it stood."""
     with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = t.make_slice(tmp)
-        loop = t.ScriptedLoop(slice_dir, [], resume=True, repo_root=repo)
+        slice_dir, repo = make_slice(tmp)
+        loop = ScriptedLoop(slice_dir, [], resume=True, repo_root=repo)
 
         def codes(state):
-            return [s["code"] for s in t.run_loop.steps_as_they_stood(
+            return [s["code"] for s in run_loop.steps_as_they_stood(
                 loop, state)]
         assert codes(coding()) == ["P1.code", "P2.code", *CLOSING]
         old = ["P1.code", "P2.code", *(s["code"] for s in OLD_CLOSING)]
@@ -291,8 +286,8 @@ def test_the_launcher_publishes_the_list_the_driver_is_about_to_make():
                 step("review", "active"), step("delivery")]
         assert codes(coding(tail=2, progress=ours)) == [
             s["code"] for s in ours]
-        assert t.run_loop.steps_as_they_stood(loop, None) is None
-        assert t.run_loop.steps_as_they_stood(loop, {"slice": "x"}) is None
+        assert run_loop.steps_as_they_stood(loop, None) is None
+        assert run_loop.steps_as_they_stood(loop, {"slice": "x"}) is None
         # a file that does not read is the driver's to refuse
         (repo / ".aiworkflowrc").write_text("[")
         assert codes(coding()) == old
@@ -302,14 +297,14 @@ def test_a_step_the_run_had_no_use_for_is_done_at_its_end():
     """The docs of a project that switched them off while the run stood
     stopped, listed at its start."""
     with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = t.make_slice(tmp)
-        r = t.ScriptedLoop(slice_dir, [V["exec_done"], (
+        slice_dir, repo = make_slice(tmp)
+        r = ScriptedLoop(slice_dir, [V["exec_done"], (
             "code-reviewer", {"outcome": "blocked", "summary": "stop"})],
             repo_root=repo)
         assert run_to_exit(r) == 3
-        (repo / ".aiworkflowrc").write_text(t.rc(doc=False))
-        r = t.ScriptedLoop(slice_dir, [V["review_signoff"], V["test_clean"]],
-                           resume=True, repo_root=repo)
+        (repo / ".aiworkflowrc").write_text(rc(doc=False))
+        r = ScriptedLoop(slice_dir, [V["review_signoff"], V["test_clean"]],
+                         resume=True, repo_root=repo)
         assert run_to_exit(r) == 0 and not r.script
         steps = {s["code"]: s for s in load_state(slice_dir)["progress"]}
         assert all(s["state"] == "done" for s in steps.values())

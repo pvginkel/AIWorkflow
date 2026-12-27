@@ -10,7 +10,6 @@ Run: `python3 ${CLAUDE_PLUGIN_ROOT}/tools/test_plan_loop.py` or via pytest.
 
 import contextlib
 import fcntl
-import importlib.util
 import io
 import json
 import os
@@ -23,172 +22,15 @@ import urllib.error
 from datetime import datetime, timedelta
 from pathlib import Path
 
-_spec = importlib.util.spec_from_file_location(
-    "plan_loop", Path(__file__).resolve().parent / "plan_loop.py"
-)
-plan_loop = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(plan_loop)
-PlanLoop = plan_loop.PlanLoop
-VERDICTS = plan_loop.VERDICTS
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import plan_loop  # noqa: E402
+from testkit_driver import run_loop  # noqa: E402
+from testkit_plan_loop import PHASE_BLOCK, PLAN_HEADER, PlanLoop, ScriptedLoop, make_slice  # noqa: E402
+
 # What `plan_loop.run_kc_session` is before any test patches it
 # (`SessionLoop._spawn` refuses to reach it).
 REAL_KC_SESSION = plan_loop.run_kc_session
-# The run loop's module, as the plan loop imported it: the seams below and
-# the guards' globals are read there.
-run_loop = plan_loop.run_loop
-
-# spawn_flags (the run loop's, shared) copies the promoted MCP servers out of
-# the user-level ~/.claude.json. That seam is stubbed with a home that does
-# not exist, so no test reads or writes the operator's own files; the one test
-# that asserts the flags points it at a throwaway home of its own.
-run_loop._user_home = lambda: Path(tempfile.gettempdir()) / "planloop-no-home"
-
-# The version guard reads Claude Code's installed_plugins.json, which on the
-# machine running the suite names whatever is installed there — not this
-# tree's version. Pointed at a file that does not exist, the guard fails open;
-# the tests that exercise it write their own (`installed`).
-run_loop.INSTALLED_PLUGINS = (Path(tempfile.gettempdir()) / "planloop-no-home"
-                              / "installed_plugins.json")
-# The suite's loops run from this checkout, which the guard lets pass as a
-# --plugin-dir run's (run_loop.runs_from_checkout). Stood in for an install
-# here, so the guard's tests see it bail; the test of a checkout moves it.
-run_loop.PLUGINS_HOME = run_loop.TOOLS_DIR.parent.parent
-# The run records go under the installed plugin's data folder, which is in
-# the plugin home: this checkout's `plugins/` above. Stubbed as a folder that
-# cannot be told, so no loop of the suite keeps records; the tests of the
-# records give theirs a folder in their own tmp dir.
-REAL_PLUGIN_DATA_DIR = run_loop.plugin_data_dir
-run_loop.plugin_data_dir = lambda tools_dir=None: None
-
-# Pilot's halt file is the host's (`/work/...`): a pod running the suite while
-# a halt holds would halt every loop in it. Pointed at a file that does not
-# exist; the tests of the halt make one of their own (`halt_file`).
-run_loop.HALT_FILE = (Path(tempfile.gettempdir()) / "planloop-no-home"
-                      / "quota-limit-halt-requested")
-
-# The GO check's tool scan reads the pod's tool containers from `kc env
-# describe`; stubbed as running `python` alone. Its service scan reads the
-# pod's services from the same describe; stubbed as running none.
-run_loop.running_tools = lambda: {"python"}
-run_loop.running_services = lambda: set()
-
-
-# `wait` publishes a loop's steps to the Pilot its session's environment names
-# (`PILOT_MCP_URL`), and a pod running the suite inside a Pilot session has
-# one. The opener seam is pointed at a refusal, so no test reaches it; the
-# test of the publishing puts a fake of its own there.
-def _no_pilot(request, timeout=None):
-    raise AssertionError(f"a test reached Pilot at {request.full_url}")
-
-
-run_loop.pilot_progress.OPENER = _no_pilot
-
-PLAN_HEADER = """\
-# Test slice — plan
-
-Slice 099 in one line.
-
-## Requirements / rulings
-
-1. The operator's first requirement, verbatim.
-
-## Ordering constraints
-
-None.
-"""
-
-PHASE_BLOCK = """
-## Phases
-
-### P1 — First phase
-
-Target: app
-
-Outcome: the thing works.
-"""
-
-
-class ScriptedLoop(PlanLoop):
-    """PlanLoop with _spawn replaced by a script of steps.
-
-    A step is `(role, verdict)` or `(role, verdict, effect)`, where `effect`
-    is called with the loop and stands in for what the session would have
-    written to the slice folder. The scripted spawn writes the verdict file
-    like a real session would — the GO gate re-reads it from disk.
-    """
-
-    def __init__(self, slice_dir, script, step=None, spec_top="/specs",
-                 nudge_effect=None):
-        super().__init__(Path(slice_dir), step=step)
-        self.script = list(script)
-        self.spawned = []   # (role, round, outcome)
-        self.prompts = []   # (role, prompt)
-        self.nudges = []    # (role, prompt), each a resume of the session
-        # What a nudged session does, given the loop: a hand-back fixed, or
-        # nothing.
-        self.nudge_effect = nudge_effect
-        self.git_calls = []  # every git invocation, as its argv tuple
-        self.branch = "main"  # what the spec repo is checked out on
-        # What `rev-parse --show-toplevel` answers.
-        self.spec_top = spec_top
-
-    def _assert_agents(self):
-        pass
-
-    def git(self, *args):
-        self.git_calls.append(args)
-        if args[0] == "status":
-            return ""
-        if args == ("rev-parse", "--show-toplevel"):
-            return self.spec_top
-        if args == ("rev-parse", "--abbrev-ref", "HEAD"):
-            return self.branch
-        if args[0] == "rev-parse":
-            return "sha123"
-        return ""
-
-    def git_raw(self, *args):
-        # The scripted git answers both, so a subclass's scripted porcelain
-        # reaches the real parse.
-        return self.git(*args)
-
-    def _spawn(self, role, prompt, verdict_path, round_, kind=None):
-        # The real _spawn's preamble, kept in step: the spec tree is shared,
-        # and a dispatch onto someone else's branch commits the plan there.
-        self._assert_on_base()
-        self._assert_current()
-        assert self.script, f"unexpected extra spawn: {role} r{round_}"
-        step = self.script.pop(0)
-        want_role, verdict = step[0], step[1]
-        assert role == want_role, (
-            f"expected spawn of {want_role}, loop asked for {role} "
-            f"r{round_}"
-        )
-        assert verdict["outcome"] in VERDICTS[role]
-        Path(verdict_path).write_text(json.dumps(verdict))
-        self.prompts.append((role, prompt))
-        self.spawned.append((role, round_, verdict["outcome"]))
-        self._session = "sess-test"
-        self._record(role, round_, verdict["outcome"],
-                     verdict.get("summary", ""), "sess-test", 1)
-        if len(step) > 2:
-            step[2](self)
-        return verdict
-
-    def _nudge(self, prompt, session_id, label, role):
-        assert session_id == "sess-test"
-        self.nudges.append((role, prompt))
-        if self.nudge_effect is not None:
-            self.nudge_effect(self)
-
-
-def make_slice(tmp, phases=False):
-    slice_dir = Path(tmp) / "099_test_slice"
-    slice_dir.mkdir(parents=True)
-    (slice_dir / "slice.md").write_text("# test slice\n")
-    (slice_dir / "plan.md").write_text(
-        PLAN_HEADER + (PHASE_BLOCK if phases else ""))
-    return slice_dir
 
 
 def write_phases(loop):
@@ -3123,7 +2965,7 @@ def call(cmd, **args):
 
 
 def wait(slice_dir, for_seconds=0):
-    """`wait` with no floor under its `--for`, as test_run_loop's."""
+    """`wait` with no floor under its `--for`, as testkit_loop's."""
     with patched(run_loop, wait_floor=lambda: 0):
         return call(plan_loop.cmd_wait, slice_dir=str(slice_dir),
                     for_seconds=for_seconds)

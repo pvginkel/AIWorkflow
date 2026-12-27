@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for push_ask — with no grant for a push that deploys, no repo goes out
 that the operator was not asked about. Over Delivery's own world
-(test_delivery.py), in real git; no session and none of a project's commands
+(testkit_delivery.py), in real git; no session and none of a project's commands
 runs.
 
 Stdlib only; runs standalone and under pytest.
@@ -20,10 +20,13 @@ if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
 import push_ask  # noqa: E402
-import test_fixes_delivery as tf  # noqa: E402
-import test_run_loop as t  # noqa: E402
-from test_delivery import conf, door  # noqa: E402
-from test_run_loop import V, sh  # noqa: E402
+import testkit_fixes_delivery  # noqa: E402
+from testkit_delivery import conf, door  # noqa: E402
+from testkit_driver import PROJECT, patched, run_loop  # noqa: E402
+from testkit_fixes_delivery import APP, LEAVE, SIB, fix, fixing, labels  # noqa: E402
+from testkit_git import commit_file, sh  # noqa: E402
+from testkit_loop import V  # noqa: E402
+from testkit_slice import load_state  # noqa: E402
 
 BY_HAND = "## Push order\n\n- by hand — the stage's first deploy"
 
@@ -47,7 +50,7 @@ def test_a_repo_that_nobody_was_asked_about_stops_the_run_before_its_push():
     """A phase had committed in it outside its Target, or a finding's phase had
     it: with auto pilot off it went out as any other (L6 of the last review)."""
     with door() as d:
-        ask = asks(launched(d, [t.PROJECT]))
+        ask = asks(launched(d, [PROJECT]))
         assert "Deploy, which you were not asked about" in ask["headline"]
         assert "you were asked about App" in ask["body"]
         assert "- Deploy: local: src/slice.py" in ask["body"], ask["body"]
@@ -56,16 +59,16 @@ def test_a_repo_that_nobody_was_asked_about_stops_the_run_before_its_push():
                                   "deploy it"
         # a launch that says nothing opens nothing
         asks(launched(d))
-        assert d.r.state["push_ask"] == [t.PROJECT]
+        assert d.r.state["push_ask"] == [PROJECT]
         # agreed to, beside what the start had
         launched(d, ["../Deploy"])
-        assert d.r.state["push_ask"] == [t.PROJECT, "../Deploy"]
+        assert d.r.state["push_ask"] == [PROJECT, "../Deploy"]
         assert d.deliver() is False and d.out(d.app) and d.out(d.deploy)
 
 
 def test_one_that_they_hold_is_passed_over_and_the_rest_goes_out():
     with door() as d:
-        asks(launched(d, [t.PROJECT]))
+        asks(launched(d, [PROJECT]))
         path = d.slice_dir / "plan.md"
         path.write_text(path.read_text().replace(
             "## Phases\n", "## Push holds\n\n- ../Deploy — 'not yet'\n\n"
@@ -81,7 +84,7 @@ def test_with_the_grant_nothing_is_asked_and_nothing_is_on_record():
         assert d.deliver() is False and d.out(d.app) and d.out(d.deploy)
         assert "push_ask" not in d.r.state
     with door() as d:       # a brief that has it by now lifts an earlier one
-        asks(launched(d, [t.PROJECT]))
+        asks(launched(d, [PROJECT]))
         launched(d, False)
         assert "push_ask" not in d.r.state
         assert d.deliver() is False and d.out(d.deploy)
@@ -111,14 +114,14 @@ def test_a_phase_that_switches_the_pushes_on_has_them_asked_first():
 
 def test_it_comes_before_a_session_pushes_too():
     with door(plan=BY_HAND) as d:
-        asks(launched(d, [t.PROJECT]))
+        asks(launched(d, [PROJECT]))
 
 
 def test_the_answer_reaches_the_run_over_its_launch():
     """The whole of the real `run()`: launched, stopped, and taken up again."""
     with door() as d:
-        assert d.runs(ask_push=[t.PROJECT]) == 4
-        assert "push" in Path(t.load_state(d.slice_dir)["bailouts"][-1][
+        assert d.runs(ask_push=[PROJECT]) == 4
+        assert "push" in Path(load_state(d.slice_dir)["bailouts"][-1][
             "document"]).name
         assert d.runs() == 4
         assert d.runs([V["test_clean"]], ask_push=["../Deploy"]) == 0
@@ -127,7 +130,7 @@ def test_the_answer_reaches_the_run_over_its_launch():
 
 # -- the fixes pass ------------------------------------------------------------
 
-BOTH = (("B1", tf.APP), ("B2", tf.SIB))
+BOTH = (("B1", APP), ("B2", SIB))
 
 
 def said(what):
@@ -141,28 +144,28 @@ def test_the_pass_asks_before_its_first_push_of_a_repo_nobody_was_asked_about():
     """Auto pilot was off, or was switched off since the run: a fix in a repo that
     the run had pushed nothing in went out, and deployed, with no question (left of
     L6)."""
-    with tf.fixing(fixes=BOTH) as p:
+    with fixing(fixes=BOTH) as p:
         # agreed to in the run, by the name that its launch gave
-        p.stops(4, "push_ask", prep=said([t.PROJECT]))
-        assert not p.steps and p.out(tf.APP) == p.out(tf.SIB) == []
+        p.stops(4, "push_ask", prep=said([PROJECT]))
+        assert not p.steps and p.out(APP) == p.out(SIB) == []
         assert "Sibling, which deploys" in p.ask["headline"]
         assert '"B2 reads wrong" (B2) `fix now`' in p.ask["body"]
         assert "B1" not in p.ask["body"]
-        assert tf.labels(p.ask) == ["Push them", tf.LEAVE]
+        assert labels(p.ask) == ["Push them", LEAVE]
         assert p.ask["recommend"] == "Push them"
         # a launch that says nothing opens nothing
         p.stops(4, "push_ask")
         assert p.delivers(prep=said(["../Sibling"])) == {
             "B1": "landed", "B2": "landed"}
-        assert p.state["push_ask"] == [t.PROJECT, "../Sibling"]
+        assert p.state["push_ask"] == [PROJECT, "../Sibling"]
 
 
 def test_the_pass_takes_a_no_as_the_fixes_left_out():
-    with tf.fixing() as p:
+    with fixing() as p:
         p.stops(4, "push_ask", prep=said([]))
         assert p.delivers(answer=("leave-out", "not now")) == {"B1": "carded"}
-        assert p.out(tf.APP) == [] and "not now" in p.card("B1")
-        assert p.kept_on_its_branch(tf.APP, tf.fix("B1"))
+        assert p.out(APP) == [] and "not now" in p.card("B1")
+        assert p.kept_on_its_branch(APP, fix("B1"))
 
 
 def test_the_pass_does_not_ask_about_a_repo_that_the_run_pushed():
@@ -171,20 +174,20 @@ def test_the_pass_does_not_ask_about_a_repo_that_the_run_pushed():
     made there is none of the run's."""
     def pushed(by_the_run):
         def plant(slice_dir):
-            state = t.load_state(slice_dir)
+            state = load_state(slice_dir)
             landed = state["phases"]["1"]["landed"]
             root = Path(landed["root"])
-            sha = t.commit_file(root, "p1.py", "ONE = 1\n", "P1: the code")
+            sha = commit_file(root, "p1.py", "ONE = 1\n", "P1: the code")
             sh(root, "push", "-q")
             if by_the_run:
                 landed["head"] = sha
             (slice_dir / "state.json").write_text(json.dumps(state))
         return plant
 
-    with tf.fixing(plant=pushed(True)) as p:
+    with fixing(plant=pushed(True)) as p:
         assert p.delivers(prep=said([])) == {"B1": "landed"}
         assert "push_ask" in p.state
-    with tf.fixing(plant=pushed(False)) as p:
+    with fixing(plant=pushed(False)) as p:
         p.stops(4, "push_ask", prep=said([]))
 
 
@@ -198,17 +201,17 @@ def test_what_the_driver_pushed_is_known_by_its_own_record_too():
 
 
 def test_a_pass_with_the_grant_is_asked_nothing():
-    with tf.fixing(fixes=BOTH) as p:
+    with fixing(fixes=BOTH) as p:
         assert p.delivers() == {"B1": "landed", "B2": "landed"}
         assert "push_ask" not in p.state
-    with tf.fixing(fixes=BOTH) as p:        # its brief has it by now
-        p.stops(4, "push_ask", prep=said([t.PROJECT]))
+    with fixing(fixes=BOTH) as p:        # its brief has it by now
+        p.stops(4, "push_ask", prep=said([PROJECT]))
         assert p.delivers(prep=said(False)) == {"B1": "landed", "B2": "landed"}
         assert "push_ask" not in p.state
 
 
 def test_a_pass_of_a_project_that_does_not_push_is_asked_nothing():
-    with tf.fixing(tf.conf(push=False)) as p:
+    with fixing(testkit_fixes_delivery.conf(push=False)) as p:
         assert p.delivers(prep=said([])) == {"B1": "landed"}
 
 
@@ -220,16 +223,16 @@ def test_the_launch_names_the_repos_on_its_command_line():
                        (["--no-ask-push"], False)):
         for command, more in (("run", ["--resume"]), ("fixes", ["--detach"])):
             given = []
-            with t.patched(t.run_loop, **{f"cmd_{command}": given.append}), \
-                    t.patched(sys, argv=["run_loop.py", command, "slices/074_x",
-                                         *more, "--spec-push", *argv]):
-                t.run_loop.main()
+            with patched(run_loop, **{f"cmd_{command}": given.append}), \
+                    patched(sys, argv=["run_loop.py", command, "slices/074_x",
+                                       *more, "--spec-push", *argv]):
+                run_loop.main()
             assert given[0].ask_push == what, command
             assert given[0].slice_dir == "slices/074_x"
-    with contextlib.redirect_stderr(io.StringIO()), t.patched(
+    with contextlib.redirect_stderr(io.StringIO()), patched(
             sys, argv=["run_loop.py", "run", "x", "--ask-push", "--no-ask-push"]):
         try:
-            t.run_loop.main()
+            run_loop.main()
         except SystemExit as e:
             assert e.code == 2
         else:

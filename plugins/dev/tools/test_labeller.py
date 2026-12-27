@@ -23,16 +23,15 @@ import types
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(_HERE))
+
+from testkit_labeller import code_closure  # noqa: E402
+
 _spec = importlib.util.spec_from_file_location("labeller", _HERE / "labeller.py")
 labeller = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(labeller)
 
 VERSION = labeller.labeller_version.VERSION
-
-_vspec = importlib.util.spec_from_file_location("test_labeller_version",
-                                                _HERE / "test_labeller_version.py")
-_version_check = importlib.util.module_from_spec(_vspec)
-_vspec.loader.exec_module(_version_check)
 
 
 # ---------------------------------------------------------------------------
@@ -179,7 +178,7 @@ def test_the_labeller_answers_its_own_version_and_a_plugin_release_leaves_it_alo
         base = Path(tmp)
         (base / "tools").mkdir()
         (base / ".claude-plugin").mkdir()
-        for name in _version_check.code_closure(_HERE):
+        for name in code_closure(_HERE):
             shutil.copy2(_HERE / name, base / "tools" / name)
         for d in ("projects", "plugins", "data"):
             (base / d).mkdir()

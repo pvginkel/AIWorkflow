@@ -25,11 +25,10 @@ _spec = importlib.util.spec_from_file_location(
 )
 seed = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(seed)
-run_loop = seed.run_loop
 
-# No test reaches the operator's own data folder: without --data-dir the
-# script finds none.
-run_loop.plugin_data_dir = lambda tools_dir=None: None
+# The driver as the script imported it, with its stubs: no test reaches the
+# operator's own data folder, since without --data-dir the script finds none.
+from testkit_driver import run_loop  # noqa: E402
 
 GROUPS = b"""# hand-edited
 spec_repo = "FooSpecs"

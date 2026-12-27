@@ -25,6 +25,7 @@ if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
 import project_command as pc  # noqa: E402
+from testkit_project_command import a_folder, left  # noqa: E402
 
 # What a wrapper left behind does: it says that it runs, and a second later it
 # has pushed.
@@ -36,54 +37,6 @@ UNTIL_READY = "while [ ! -e ready ]; do sleep 0.02; done"
 
 class Stop(Exception):
     """What a test's `look` ends a wait with."""
-
-
-def left(folder):
-    """The live processes that were started in `folder` or under it."""
-    found = []
-    for entry in Path("/proc").iterdir():
-        # a zombie has no working directory to read
-        with contextlib.suppress(OSError):
-            if entry.name.isdigit() and Path(
-                    os.readlink(entry / "cwd")).is_relative_to(folder):
-                found.append(int(entry.name))
-    return sorted(found)
-
-
-@contextlib.contextmanager
-def fence(folder):
-    """Nothing outside `folder` is signalled, and a test in which the module
-    wants to fails. The containers of a pod share its /proc, so a module that
-    matches too much would end all of it, the test's own session first. Every
-    suite that has the module end something for real runs inside one."""
-    strays, send = [], pc._send
-
-    def fenced(proc, sig):
-        # one that is gone has no working directory to read
-        with contextlib.suppress(OSError):
-            if Path(os.readlink(f"/proc/{proc.pid}/cwd")).is_relative_to(folder):
-                send(proc, sig)
-            else:
-                strays.append(proc.pid)
-
-    with mock.patch.object(pc, "_send", fenced):
-        yield
-    assert strays == [], "it would have ended what it did not start"
-
-
-@contextlib.contextmanager
-def a_folder():
-    """A folder for one command, and nothing left of the command after the
-    test, one that failed too."""
-    with tempfile.TemporaryDirectory() as tmp:
-        folder = Path(tmp).resolve()
-        try:
-            with fence(folder):
-                yield folder
-        finally:
-            for pid in left(folder):
-                with contextlib.suppress(ProcessLookupError):
-                    os.kill(pid, signal.SIGKILL)
 
 
 @contextlib.contextmanager
@@ -394,7 +347,7 @@ def test_the_caller_and_its_ancestors_are_never_ended():
     """A driver started from a command of the folder it looks under."""
     with a_folder() as folder:
         code = ("import sys; sys.path.insert(0, sys.argv[1])\n"
-                "import test_project_command as t\n"
+                "import testkit_project_command as t\n"
                 "with t.fence(sys.argv[2]):\n"
                 "    print(t.pc.end_left(t.pc.DIR_ENV, sys.argv[2]) "
                 "== ([int(sys.argv[3])], []))")

@@ -13,7 +13,6 @@ has no `origin/main` to stand on.
 Run: `python3 ${CLAUDE_PLUGIN_ROOT}/tools/test_labeller_version.py` or via pytest.
 """
 
-import ast
 import importlib.util
 import re
 import subprocess
@@ -23,6 +22,10 @@ import unittest
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(_HERE))
+
+from testkit_labeller import code_closure  # noqa: E402
+
 _spec = importlib.util.spec_from_file_location("labeller_version", _HERE / "labeller_version.py")
 lv = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(lv)
@@ -35,32 +38,6 @@ _VERSION_RE = re.compile(r'^VERSION = "(\d+\.\d+\.\d+)"$', re.M)
 
 # ---------------------------------------------------------------------------
 # The check
-
-
-def code_closure(tools_dir) -> list[str]:
-    """The file names of the labeller's code: `labeller.py` and every module of `tools_dir`
-    it imports, at any depth and wherever in a module the import stands; no test file."""
-    tools_dir = Path(tools_dir)
-    seen: set[str] = set()
-    todo = ["labeller.py"]
-    while todo:
-        name = todo.pop()
-        if name in seen:
-            continue
-        seen.add(name)
-        tree = ast.parse((tools_dir / name).read_text(), filename=name)
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                modules = [alias.name for alias in node.names]
-            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-                modules = [node.module]
-            else:
-                continue
-            for module in modules:
-                file = module.split(".")[0] + ".py"
-                if not file.startswith("test_") and (tools_dir / file).is_file():
-                    todo.append(file)
-    return sorted(seen)
 
 
 def _git(repo, *args) -> subprocess.CompletedProcess | None:

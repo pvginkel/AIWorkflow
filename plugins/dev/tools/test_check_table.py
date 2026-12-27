@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Tests for check_table — which of the project's checks run before a push of the
 slice's and of its fixes', what an answer retires, and what the operator is told
-of a table that changed. Over Delivery's own world (test_delivery.py) and the
-fixes pass's (test_fixes_delivery.py), in real git, each repo with a bare
+of a table that changed. Over Delivery's own world (testkit_delivery.py) and the
+fixes pass's (testkit_fixes_delivery.py), in real git, each repo with a bare
 origin; no session and none of a project's commands runs.
 
 Stdlib only; runs standalone and under pytest.
@@ -10,9 +10,7 @@ Stdlib only; runs standalone and under pytest.
 Run: `python3 ${CLAUDE_PLUGIN_ROOT}/tools/test_check_table.py` or via pytest.
 """
 
-import copy
 import json
-import re
 import sys
 from pathlib import Path
 
@@ -23,100 +21,37 @@ if str(TOOLS) not in sys.path:
 import check_table  # noqa: E402
 import close_out  # noqa: E402
 import delivery  # noqa: E402
-import test_fixes_delivery as f  # noqa: E402
-import test_run_loop as t  # noqa: E402
 from loop_errors import Bailout  # noqa: E402
-from test_delivery import (  # noqa: E402
-    FOLLOW,
-    SCAN,
-    SCANNED,
-    conf,
-    door,
-    entries,
-    quiet,
-    rewrites_the_table,
+from testkit_check_table import (  # noqa: E402
+    BARE,
+    HOLD,
+    LICENCES,
+    TWO,
+    WAITING,
+    answers,
+    beside,
+    checks,
+    delivers,
+    document,
+    edits,
+    lands,
+    makes,
 )
-from test_fixes_delivery import APP, LEAVE, SIB, Killed, fix, fixing, labels  # noqa: E402
-from test_run_loop import V, sh  # noqa: E402
+from testkit_delivery import FOLLOW, SCAN, SCANNED, conf, door, entries, quiet, rewrites_the_table  # noqa: E402
+from testkit_driver import PROJECT, run_loop  # noqa: E402
+from testkit_fixes import FIXES, FIXES_DONE, doing, fix_in, fixes_to_exit, ruled_fix  # noqa: E402
+from testkit_fixes_delivery import APP, LEAVE, SIB, Killed, PassLoop, fix, fixing, labels  # noqa: E402
+from testkit_git import local_commit, pushed, sh  # noqa: E402
+from testkit_loop import V  # noqa: E402
+from testkit_slice import append_phase, flat  # noqa: E402
 
-LICENCES = "licences"
-TWO = SCANNED.replace(f'["{SCAN}"]', f'["{SCAN}", "{LICENCES}"]')
-BARE = conf()
 GONE = "This check is no longer in `.aiworkflowrc`"
 BROKEN = SCANNED + "\n[delivery\n"
-HOLD = "## Push holds\n\n- app — waits for a word"
-WAITING = ".git/aiworkflow-checks.json"
-
-
-def checks(loop):
-    """The project's checks the loop ran, in order."""
-    return [step for step in loop.did
-            if step.split()[0] in (SCAN, LICENCES)]
 
 
 def log(slice_dir, words=""):
     return [line for line in (slice_dir / "log.txt").read_text().splitlines()
             if words in line]
-
-
-def edits(root, config, subject="the table, edited"):
-    """The project's file as `config`, committed on the base of `root`."""
-    (root / ".aiworkflowrc").write_text(config)
-    sh(root, "commit", "-qam", subject)
-    return sh(root, "rev-parse", "HEAD")
-
-
-def lands(d, pid, root, base):
-    """What `root` has since `base` is phase `pid`'s."""
-    d.r.state["phases"][pid] = {
-        "status": "merged", "target": t.PROJECT,
-        "landed": {"root": str(root), "base": base, "head": d.head(root)}}
-    d.r._save_state()
-
-
-def beside(d):
-    """Another slice in the clones of `d`, with a record of its own and nothing
-    made yet."""
-    two = copy.copy(d)
-    two.slice_dir = d.slice_dir.with_name("075_another_slice")
-    two.slice_dir.mkdir()
-    for name in ("plan.md", "verification.json"):
-        (two.slice_dir / name).write_text((d.slice_dir / name).read_text())
-    two.r = two.loop()
-    two.r.state = {**copy.deepcopy(d.r.state), "slice": two.slice_dir.name,
-                   "phases": {}}
-    two.r._owned = two.r._owns_state = True
-    two.r._ensure_report()
-    return two
-
-
-def makes(d, pid, root, path="src/another.py"):
-    """Phase `pid`'s one commit in `root`, landed there."""
-    was = d.head(root)
-    t.local_commit(root, path)
-    lands(d, pid, root, was)
-
-
-def delivers(d):
-    """Delivery to its end, and the slice over: the checks it ran."""
-    assert d.deliver() is False
-    delivery.tested(d.r)
-    d.r.devlock.release(lambda *_: None)
-    return checks(d.r)
-
-
-def document(d):
-    return Path(json.loads((d.slice_dir / "bailout.json").read_text())
-                ["document"])
-
-
-def answers(path, label, by="ada", at="2026-12-24T09:00:00Z"):
-    """The one ask of the document at `path` answered, as Pilot writes it."""
-    text = path.read_text()
-    [block] = re.findall(r"^```decision id=\S+\n.*?^```$", text, re.M | re.S)
-    lines = [f"answer: {label}", *([f"by: {by}"] if by else []), f"at: {at}"]
-    path.write_text(text.replace(block, "\n".join(
-        [block.removesuffix("```").rstrip("\n"), *lines, "```"])))
 
 
 def stopped(d, label=None, by="ada", **kw):
@@ -162,7 +97,7 @@ def test_what_an_earlier_slice_left_unpushed_is_no_table_of_before():
             path = d.slice_dir / "plan.md"
             path.write_text(path.read_text().replace(HOLD, ""))
             was = d.head(d.app)
-            t.local_commit(d.app, "src/another.py")
+            local_commit(d.app, "src/another.py")
             del d.r.state["delivery"]
             lands(d, "1", d.app, was)
             assert holds(d)
@@ -174,7 +109,7 @@ def test_an_edit_made_ahead_of_the_first_phase_there_is_the_slices_own():
     with door(SCANNED, ahead=("Deploy",)) as d:
         lands(d, "1", d.deploy, d.start[d.deploy])
         was = edits(d.app, BARE)
-        t.local_commit(d.app, "src/key.py")
+        local_commit(d.app, "src/key.py")
         lands(d, "2", d.app, was)
         assert holds(d)
         assert d.r.state["delivery"]["table_at"] == d.start[d.app]
@@ -197,7 +132,7 @@ def test_a_check_that_origin_retired_is_retired_here_too():
     driver takes it in between two looks at the checks, so that its own reading
     of the file, made as it started, is behind by then."""
     with door(SCANNED, commands={SCAN: [0, 0, 1, 1, 1]}) as d:
-        tip = t.pushed(d.app_far, ".aiworkflowrc", BARE)
+        tip = pushed(d.app_far, ".aiworkflowrc", BARE)
         assert d.deliver() is False and d.out(d.app) and d.out(d.deploy)
         assert checks(d.r) == [f"{SCAN} App", f"{SCAN} Deploy"], (
             "over what stood there before origin was taken in")
@@ -211,7 +146,7 @@ def test_a_check_that_origin_retired_behind_the_slices_push_still_runs():
         assert d.deliver() is False and d.out(d.app)
         delivery.tested(d.r)
         sh(d.app_far, "pull", "-q")
-        t.pushed(d.app_far, ".aiworkflowrc", BARE)
+        pushed(d.app_far, ".aiworkflowrc", BARE)
         d.merges("2", d.app)
         d.again(commands={SCAN: [0, 1]})
         [ask] = d.stops("delivery_hold").asks
@@ -225,7 +160,7 @@ def test_a_phases_start_that_brings_the_base_up_to_origin_moves_it_too():
         with door(SCANNED, ahead=ahead) as d:
             assert d.deliver() is False
             sh(d.app_far, "pull", "-q")
-            tip = t.pushed(d.app_far, ".aiworkflowrc", BARE)
+            tip = pushed(d.app_far, ".aiworkflowrc", BARE)
             sh(d.app, "fetch", "-q")
             quiet(lambda d=d: d.r._sync_base("2", d.app, "main"))
             assert d.head(d.app) == tip
@@ -238,11 +173,11 @@ def test_another_slices_push_takes_no_check_off_the_one_that_goes_on():
     of another slice took that edit to origin before it ever delivered. What it
     committed then went out unread, in either repo (blocking 9 of the review of
     W6's fixes)."""
-    for target, name in ((t.PROJECT, "App"), ("../Deploy", "Deploy")):
+    for target, name in ((PROJECT, "App"), ("../Deploy", "Deploy")):
         with door(SCANNED, ahead=()) as d:
             two, root = beside(d), d.app.with_name(name)
-            t.append_phase("2", "The table")(d.r)
-            t.append_phase("3", "The key", target)(d.r)
+            append_phase("2", "The table")(d.r)
+            append_phase("3", "The key", target)(d.r)
             assert d.runs([
                 (*V["exec_done"], lambda loop, d=d: edits(d.app, BARE)),
                 ("code-writer", {"outcome": "question", "summary": "Which?"})],
@@ -252,7 +187,7 @@ def test_another_slices_push_takes_no_check_off_the_one_that_goes_on():
             assert delivers(two) == [f"{SCAN} App"] and d.out(d.app)
             assert SCAN not in sh(d.app, "show", "origin/main:.aiworkflowrc")
             assert d.runs([
-                (*V["exec_done"], lambda loop, root=root: t.local_commit(
+                (*V["exec_done"], lambda loop, root=root: local_commit(
                     root, "src/key.py")), V["review_signoff"],
                 V["test_clean"]], at="phases", commands={SCAN: [1]}) == 4
             assert checks(d.r) == [f"{SCAN} {name}"] and not d.out(root)
@@ -292,12 +227,12 @@ def test_the_table_of_before_is_origins_up_to_the_first_of_the_slices_own():
         was = d.head(d.app)
         edits(d.app, SCANNED + "# the slice's\n")
         lands(d, "1", d.app, was)
-        under = t.pushed(d.app_far, ".aiworkflowrc", "# theirs\n" + TWO)
+        under = pushed(d.app_far, ".aiworkflowrc", "# theirs\n" + TWO)
         sh(d.app, "pull", "-q", "--rebase", "origin", "main")
         edits(d.app, BARE, "the slice's, by hand")
         sh(d.app, "push", "-q", "origin", "main")
         sh(d.app_far, "pull", "-q")
-        t.pushed(d.app_far, "src/behind.py", "x = 1\n")
+        pushed(d.app_far, "src/behind.py", "x = 1\n")
         sh(d.app, "pull", "-q", "--rebase", "origin", "main")
         makes(d, "2", d.app)
         d.again(commands={LICENCES: [1]})
@@ -321,7 +256,7 @@ def test_what_somebody_brought_in_of_origins_table_by_hand_holds():
             lands(d, "1", d.app, at)
             d.again(commands={LICENCES: [1]})
             d.stops("delivery_hold")
-            t.pushed(d.app_far, ".aiworkflowrc", theirs)
+            pushed(d.app_far, ".aiworkflowrc", theirs)
             sh(d.app, "fetch", "-q")
             sh(d.app, "rebase", "-q", "-X", "theirs", "origin/main")
             d.again(commands={SCAN: [1]})
@@ -355,7 +290,7 @@ def test_what_a_slice_left_behind_is_read_by_its_checks_before_the_next_push():
     the scan which held it (blocking 10 of the review of W6's fixes). A rebase
     since makes it no other."""
     def rebased():
-        t.pushed(d.deploy_far, "pins.yaml", "dev-7\n")
+        pushed(d.deploy_far, "pins.yaml", "dev-7\n")
         sh(d.deploy, "pull", "-q", "--rebase", "origin", "main")
 
     with door(SCANNED, ahead=("App",)) as d:
@@ -424,7 +359,7 @@ def test_the_fixes_pass_runs_no_check_for_what_waits_on_the_base():
     """It pushes its own branch, and takes nothing of the base along."""
     with fixing(of(SCANNED), commands={SCAN: [1]}) as p:
         p.stops(4, "delivery_hold")
-        waits = t.local_commit(p.repos[APP], "src/waits.py")
+        waits = local_commit(p.repos[APP], "src/waits.py")
         (p.repos[APP] / WAITING).write_text(json.dumps(
             {"073_left": {"commits": [waits], "checks": [LICENCES]}}))
         assert p.delivers() == {"B1": "landed"}
@@ -467,7 +402,7 @@ def test_a_broken_table_of_origins_ends_no_run_for_good():
         edits(d.app, BARE, "the table put right")
 
     def there(d):
-        t.pushed(d.app_far, ".aiworkflowrc", BARE)
+        pushed(d.app_far, ".aiworkflowrc", BARE)
 
     def pulled(d):
         there(d)
@@ -475,7 +410,7 @@ def test_a_broken_table_of_origins_ends_no_run_for_good():
 
     for mends in ((here,), (here, there), (pulled,)):
         with door(SCANNED) as d:
-            tip = t.pushed(d.app_far, ".aiworkflowrc", BROKEN)
+            tip = pushed(d.app_far, ".aiworkflowrc", BROKEN)
             d.stops("protocol_failure", question=False)
             for mend in mends:
                 mend(d)
@@ -497,7 +432,7 @@ def test_the_last_table_that_read_is_taken_and_that_is_said_once():
                 sh(d.app_far, "commit", "-qm", "the file, deleted")
                 sh(d.app_far, "push", "-q", "origin", "main")
             else:
-                t.pushed(d.app_far, ".aiworkflowrc", broken)
+                pushed(d.app_far, ".aiworkflowrc", broken)
             sh(d.app, "pull", "-q", "--rebase", "origin", "main")
             tip = d.head(d.app_far)
             (d.app / ".aiworkflowrc").write_text(BARE)
@@ -590,13 +525,13 @@ def fixes_of(d, *also, **kw):
     """The fixes pass over `d`'s slice, whose run is over, its session's fix in
     App and what it does beside it: its loop, run, with its exit code."""
     d.r._slice_lock.release()
-    eid = t.ruled_fix(d.slice_dir, "It reads wrong", repo="App")
+    eid = ruled_fix(d.slice_dir, "It reads wrong", repo="App")
     sh(d.slice_dir, "add", "-A", ".")
     sh(d.slice_dir, "commit", "-qm", "the close-out, answered")
-    r = f.PassLoop(d.slice_dir, (), repo_root=d.app, wrap_ups=[
-        (t.FIXES_DONE, t.doing(t.fix_in(d.app, eid, "src/slice.py"), *also))],
+    r = PassLoop(d.slice_dir, (), repo_root=d.app, wrap_ups=[
+        (FIXES_DONE, doing(fix_in(d.app, eid, "src/slice.py"), *also))],
         **kw)
-    return r, quiet(lambda: t.fixes_to_exit(r))
+    return r, quiet(lambda: fixes_to_exit(r))
 
 
 def test_the_fixes_of_a_slice_that_took_a_check_off_are_read_by_it():
@@ -653,15 +588,15 @@ def test_the_pass_has_a_table_of_its_own_and_its_stop_says_whose():
 
     with fixing(of(SCANNED), commands={SCAN: [1]}) as p:
         at = p.head(APP)
-        p.stops(4, "delivery_hold", wrap_ups=[(t.FIXES_DONE, t.doing(
-            unchecks, t.fix_in(p.repos[APP], "B1")))])
+        p.stops(4, "delivery_hold", wrap_ups=[(FIXES_DONE, doing(
+            unchecks, fix_in(p.repos[APP], "B1")))])
         assert p.fx["table_at"] == at
         assert "table_at" not in p.state["delivery"]
         assert GONE in p.ask["body"]
         assert "as the delivery of these fixes began" in p.ask["body"]
         assert labels(p.ask) == ["Clear it", "Retire it", LEAVE]
         assert p.ask["recommend"] == "Clear it"
-        sh(p.repos[APP], "push", "-q", "origin", f"{t.FIXES}~1:main")
+        sh(p.repos[APP], "push", "-q", "origin", f"{FIXES}~1:main")
         p.stops(4, "delivery_hold", commands={SCAN: [1]})
         assert p.fx["table_at"] == at and p.out(APP) == ["B1: the table"]
 
@@ -682,7 +617,7 @@ def test_a_check_that_left_the_file_is_retired_by_a_persons_answer():
         assert ask["options"][1]["line"] == (
             "It was taken out on purpose. This slice goes out without it, and "
             "nothing it would have found is looked for.")
-        body = t.flat(ask["body"])
+        body = flat(ask["body"])
         assert GONE in body and "accept it" not in body
         assert "It could not run, or found nothing that has to stay back, and "\
             "it was meant to go.** Retire it" in body
@@ -792,7 +727,7 @@ def test_a_driver_killed_before_the_stop_is_on_record_has_asked_nobody():
         try:
             d.deliver()
         except Bailout as bail:
-            answers(t.run_loop.render_question_document(
+            answers(run_loop.render_question_document(
                 d.slice_dir, bail, None), "Retire it")
         d.again(commands={SCAN: [127]})
         d.stops("delivery_hold")
@@ -800,7 +735,7 @@ def test_a_driver_killed_before_the_stop_is_on_record_has_asked_nobody():
 
     def dies(p):
         def stop(bail, then):
-            answers(t.run_loop.render_question_document(
+            answers(run_loop.render_question_document(
                 p.slice_dir, bail, None, fixes=True), "Retire it")
             raise Killed
         return lambda loop: setattr(loop, "_fixes_stop", stop)

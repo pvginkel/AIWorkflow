@@ -1,5 +1,5 @@
 """Tests for let_out — what the slice's pushes took out, which the hold asks
-nothing about again, over the slice at Delivery's door of test_delivery.py:
+nothing about again, over the slice at Delivery's door of testkit_delivery.py:
 real git, each repo with an origin of its own, no session and no suite.
 
 Stdlib only; runs standalone and under pytest.
@@ -20,9 +20,12 @@ if str(TOOLS) not in sys.path:
 import close_out  # noqa: E402
 import let_out  # noqa: E402
 import owed  # noqa: E402
-import test_delivery as d  # noqa: E402
-import test_run_loop as t  # noqa: E402
 from loop_errors import Bailout  # noqa: E402
+from testkit_delivery import FOLLOW, conf, door, quiet  # noqa: E402
+from testkit_driver import patched, run_loop  # noqa: E402
+from testkit_git import local_commit, pushed, sh  # noqa: E402
+from testkit_loop import V  # noqa: E402
+from testkit_slice import append_phase  # noqa: E402
 
 
 def enter(x, headline="A race", body="In `src/app.py`.", by="code-reviewer R1",
@@ -39,14 +42,14 @@ def changes(root, path="src/app.py", text="changed = 'by the finding'\n",
             subject=None):
     (root / path).parent.mkdir(exist_ok=True)
     (root / path).write_text(text)
-    t.sh(root, "add", "-A")
-    t.sh(root, "commit", "-qm", subject or f"touch {path}")
+    sh(root, "add", "-A")
+    sh(root, "commit", "-qm", subject or f"touch {path}")
 
 
 def phase_in_deploy(x, path="src/app.py", text="changed = 'by P2'\n"):
     """P2 of the slice, run and merged before its delivery: its commit in
     Deploy."""
-    t.append_phase("2", "Deploy's part", "../Deploy")(x.r)
+    append_phase("2", "Deploy's part", "../Deploy")(x.r)
     x.merges("2")
     was = x.head(x.deploy)
     changes(x.deploy, path, text)
@@ -68,7 +71,7 @@ def cleared(x, *eids):
                            clears="push")
     x.r.state["wrap_up"] = {"outcome": "landed", "store": "s",
                             "entries": list(eids)}
-    d.quiet(lambda: owed.stamp(x.r))
+    quiet(lambda: owed.stamp(x.r))
 
 
 def to_come(x, eid):
@@ -98,7 +101,7 @@ def test_what_a_push_took_out_is_not_asked_about_before_the_next():
     """A finding's phase changes the file it names, once the first push has it
     on origin: `Fix it first` over what had gone out (review of W3's fixes,
     blocking 6)."""
-    with d.door(ahead=("App",)) as x:
+    with door(ahead=("App",)) as x:
         changes(x.app)
         eid = enter(x)
         cleared(x, eid)
@@ -116,15 +119,15 @@ def test_a_push_lets_out_no_entry_about_a_repo_that_is_still_to_go_out():
     live password into the file of Deploy's that a cleared entry names, and it
     went out with no question (review of the driver's fixes, blocking 8)."""
     said = "`chart/values.yaml` sets the password by hand."
-    with d.door() as x:
+    with door() as x:
         phase_in_deploy(x, "chart/values.yaml", "password: placeholder\n")
         eid = enter(x, body=said, repo="Deploy")
         cleared(x, eid)
         assert x.runs(
-            [finds(t.append_phase("3", "The password", "../Deploy")),
-             (*t.V["exec_done"], lambda loop: changes(
+            [finds(append_phase("3", "The password", "../Deploy")),
+             (*V["exec_done"], lambda loop: changes(
                  x.deploy, "chart/values.yaml", "password: the-live-one\n")),
-             t.V["review_signoff"]], commands={d.FOLLOW: [2]}) == 4
+             V["review_signoff"]], commands={FOLLOW: [2]}) == 4
         assert x.out(x.app) and not x.out(x.deploy)
         [stop] = x.r.state["bailouts"]
         assert stop["reason"] == "owed_hold" and eid in stop["details"]
@@ -143,17 +146,17 @@ def test_what_an_entry_can_be_about_is_what_its_label_and_its_files_say():
             ("Elsewhere", "The token is printed.", True),
             ("none", "In `src/app.py`.", False),
             ("none", "The token is printed.", True)):
-        with d.door() as x:
+        with door() as x:
             changes(x.app)
             phase_in_deploy(x, "only/there.py")
             eid = enter(x, body=body, repo=repo, due="push")
             cleared(x, eid)
-            d.quiet(x.r._owed_hold)
-            t.sh(x.app, "push", "-q", "origin", "main")
-            d.quiet(x.r._owed_hold)
+            quiet(x.r._owed_hold)
+            sh(x.app, "push", "-q", "origin", "main")
+            quiet(x.r._owed_hold)
             assert to_come(x, eid) is waits, (repo, body)
-            t.sh(x.deploy, "push", "-q", "origin", "main")
-            d.quiet(x.r._owed_hold)
+            sh(x.deploy, "push", "-q", "origin", "main")
+            quiet(x.r._owed_hold)
             # one about a repo with nothing to go out stays what it was
             assert to_come(x, eid) is (repo == "Elsewhere" and waits), (
                 repo, body)
@@ -166,7 +169,7 @@ def test_a_sensitive_entry_holds_a_repo_however_the_run_came_to_it():
     for landed, repo, holds in (("app", "Deploy", True), ("app", "../Deploy", True),
                                 ("app", "deploy", True), ("deploy", "App", True),
                                 ("app", "Elsewhere", False)):
-        with d.door() as x:
+        with door() as x:
             root = getattr(x, landed)
             x.r.state["phases"]["1"]["landed"].update(
                 root=str(root), base=x.start[root], head=x.head(root))
@@ -192,8 +195,8 @@ def keys_in_deploy(x, *texts):
     was = x.head(x.deploy)
     for text in texts:
         if text is None:
-            t.sh(x.deploy, "rm", "-q", KEYS)
-            t.sh(x.deploy, "commit", "-qm", "take it away")
+            sh(x.deploy, "rm", "-q", KEYS)
+            sh(x.deploy, "commit", "-qm", "take it away")
         else:
             changes(x.deploy, KEYS, text)
     x.r.state["phases"]["3"] = {
@@ -210,12 +213,12 @@ def test_one_repos_push_lets_out_nothing_of_a_repo_that_did_not_go_out():
     it away, and it went out with no question."""
     for held in (True, False):
         for texts in (("key: it does now\n",), ("key: it did\n", None)):
-            with d.door(plan=HOLD if held else "", ahead=("App",)) as x:
+            with door(plan=HOLD if held else "", ahead=("App",)) as x:
                 if held:
                     phase_in_deploy(x, KEYS, "key: none\n")
                 else:       # it stands on origin since long
                     changes(x.deploy, KEYS, "key: none\n")
-                    t.sh(x.deploy, "push", "-q", "origin", "main")
+                    sh(x.deploy, "push", "-q", "origin", "main")
                 eid = enter(x, body=f"`Deploy/{KEYS}` is where it would stand.",
                             repo="unknown")
                 cleared(x, eid)
@@ -232,13 +235,13 @@ def test_an_entry_on_two_repos_goes_out_with_each_by_itself():
     has nothing to go out, or nobody may push it. Deploy's own push is asked
     about, and once that is out too nothing is."""
     for held in (True, False):
-        with d.door(plan=HOLD if held else "", ahead=("App",)) as x:
+        with door(plan=HOLD if held else "", ahead=("App",)) as x:
             changes(x.app)
             if held:
                 phase_in_deploy(x, KEYS, "key: none\n")
             else:
                 changes(x.deploy, KEYS, "key: none\n")
-                t.sh(x.deploy, "push", "-q", "origin", "main")
+                sh(x.deploy, "push", "-q", "origin", "main")
             eid = enter(x, body=f"In `src/app.py`, and in `Deploy/{KEYS}`.")
             cleared(x, eid)
             assert asked(x) == [] and x.out(x.app), held
@@ -255,12 +258,12 @@ def test_an_entry_on_two_repos_goes_out_with_each_by_itself():
 
 
 def test_what_a_hand_pushed_of_a_held_repo_went_out_with_its_entries():
-    with d.door(plan=HOLD, ahead=("App",)) as x:
+    with door(plan=HOLD, ahead=("App",)) as x:
         phase_in_deploy(x, KEYS, "key: none\n")
         eid = enter(x, body=f"In `Deploy/{KEYS}`.", repo="Deploy")
         cleared(x, eid)
         assert asked(x) == [] and x.out(x.app)
-        t.sh(x.deploy, "push", "-q", "origin", "main")
+        sh(x.deploy, "push", "-q", "origin", "main")
         lifts(x)
         keys_in_deploy(x, "key: another\n")
         x.again()
@@ -268,7 +271,7 @@ def test_what_a_hand_pushed_of_a_held_repo_went_out_with_its_entries():
 
 
 def test_an_amendment_that_went_out_with_one_repo_is_news_for_the_other():
-    with d.door(ahead=("App",)) as x:
+    with door(ahead=("App",)) as x:
         phase_in_deploy(x, KEYS, "key: none\n")
         eid = enter(x, body=f"In `src/slice.py`, and in `Deploy/{KEYS}`.")
         cleared(x, eid)
@@ -277,7 +280,7 @@ def test_an_amendment_that_went_out_with_one_repo_is_news_for_the_other():
                               note="the live key", body="The live key, in "
                               f"`src/slice.py` and in `Deploy/{KEYS}`.")
         cleared(x, eid)
-        t.local_commit(x.app, "src/other.py")
+        local_commit(x.app, "src/other.py")
         assert asked(x) == [] and x.out(x.app)
         changes(x.app, "src/slice.py", "again = 1\n")
         assert asked(x) == [] and x.out(x.app)
@@ -287,12 +290,12 @@ def test_an_amendment_that_went_out_with_one_repo_is_news_for_the_other():
 
 def test_an_acceptance_entry_on_a_repo_the_plan_held_waits_for_its_push():
     """The stage had none of that repo's commits when the session wrote it."""
-    with d.door(plan=HOLD, ahead=("App",)) as x:
+    with door(plan=HOLD, ahead=("App",)) as x:
         phase_in_deploy(x, KEYS, "key: the live one\n")
         assert asked(x) == [] and x.out(x.app)
         eid = enter(x, by="test-agent test r1", repo="Deploy", due="push",
                     body="The live key.")
-        t.local_commit(x.app, "src/other.py")
+        local_commit(x.app, "src/other.py")
         assert asked(x) == [] and x.out(x.app)
         lifts(x)
         x.again()
@@ -301,13 +304,13 @@ def test_an_acceptance_entry_on_a_repo_the_plan_held_waits_for_its_push():
 
 def test_a_repo_whose_push_the_plan_holds_keeps_no_entry_from_going_out():
     """Nothing of it goes out in this run, whatever is committed there."""
-    with d.door(plan="## Push holds\n\n- ../Deploy — once the stage is up"
-                ) as x:
+    with door(plan="## Push holds\n\n- ../Deploy — once the stage is up"
+              ) as x:
         phase_in_deploy(x)
         eid = enter(x, body="The token is printed.", repo="none")
         cleared(x, eid)
         assert asked(x) == [] and x.out(x.app) and not x.out(x.deploy)
-        d.quiet(x.r._owed_hold)
+        quiet(x.r._owed_hold)
         assert not to_come(x, eid)
 
 
@@ -315,14 +318,14 @@ def test_a_repo_behind_its_origin_is_no_push_of_the_slices():
     """Every commit of it is in Deploy, and another slice moved App's origin:
     every entry was let out, with nothing pushed (blocking 9)."""
     for moved in (True, False):
-        with d.door(ahead=("Deploy",)) as x:
+        with door(ahead=("Deploy",)) as x:
             phase_in_deploy(x)
             eid = enter(x, repo="Deploy")
             cleared(x, eid)
             if moved:
-                t.pushed(x.app_far, "theirs.py", "x = 1\n")
-                t.sh(x.app, "fetch", "-q")
-            d.quiet(x.r._owed_hold)
+                pushed(x.app_far, "theirs.py", "x = 1\n")
+                sh(x.app, "fetch", "-q")
+            quiet(x.r._owed_hold)
             changes(x.deploy, text="changed = 'by a red phase'\n")
             assert asked(x) == [eid], moved
             assert not x.out(x.deploy)
@@ -331,11 +334,11 @@ def test_a_repo_behind_its_origin_is_no_push_of_the_slices():
 
 def test_a_push_that_did_not_go_out_lets_nothing_out():
     """Refused three times, and the file changed over that stop."""
-    with d.door(ahead=("App",)) as x:
+    with door(ahead=("App",)) as x:
         changes(x.app)
         eid = enter(x)
         cleared(x, eid)
-        hook = Path(t.sh(x.app, "remote", "get-url", "origin")
+        hook = Path(sh(x.app, "remote", "get-url", "origin")
                     ) / "hooks" / "pre-receive"
         hook.write_text("#!/bin/sh\nexit 1\n")
         hook.chmod(0o755)
@@ -349,21 +352,21 @@ def test_a_push_that_did_not_go_out_lets_nothing_out():
 
 def test_a_file_that_origin_brought_a_change_to_asks_nothing_once_it_is_out():
     """Taken in behind the hold of the first round, by the round's own step."""
-    with d.door(ahead=("App",)) as x:
-        t.pushed(x.app_far, "src/app.py", "app = 'another slice'\n")
+    with door(ahead=("App",)) as x:
+        pushed(x.app_far, "src/app.py", "app = 'another slice'\n")
         cleared(x, enter(x))
         assert asked(x) == [] and x.out(x.app)
-        t.local_commit(x.app, "src/other.py")
+        local_commit(x.app, "src/other.py")
         assert asked(x) == [] and x.out(x.app)
 
 
 def test_while_no_push_is_out_a_changed_file_asks_as_ever():
     """A stop between the hold and the push, over which the file changed."""
-    with d.door(ahead=("App",)) as x:
+    with door(ahead=("App",)) as x:
         changes(x.app)
         eid = enter(x)
         cleared(x, eid)
-        d.quiet(x.r._owed_hold)
+        quiet(x.r._owed_hold)
         assert x.r.state["owed_passed"]["notes"] == {eid: 1}
         changes(x.app, text="changed = 'over the stop'\n")
         assert asked(x) == [eid]
@@ -374,10 +377,10 @@ def test_an_entry_of_the_test_phases_holds_no_push():
     """It is written on what is deployed, and reaches the operator as written.
     One of its preconditions is asked about all the same."""
     for by in ("test-agent test r1", "test-agent, test r1", "the test agent"):
-        with d.door(ahead=("App",)) as x:
+        with door(ahead=("App",)) as x:
             assert asked(x) == []
             enter(x, by=by)
-            t.local_commit(x.app, "src/other.py")
+            local_commit(x.app, "src/other.py")
             assert asked(x) == [], by
             due = enter(x, by=by, kind="action", area="plain", due="test")
             assert asked(x) == [due], by
@@ -401,11 +404,11 @@ def test_what_another_role_says_on_an_acceptance_entry_holds_the_next_push():
                            "P2's first commit holds it.", unsettled="push")
 
     for says in (marks, lambda loop: changes(x.app)):
-        with d.door(ahead=("App",)) as x:
+        with door(ahead=("App",)) as x:
             code = x.runs([
-                finds(enters, t.append_phase("2", "The token")),
-                (*t.V["exec_done"], says), t.V["review_signoff"],
-                t.V["test_clean"]])
+                finds(enters, append_phase("2", "The token")),
+                (*V["exec_done"], says), V["review_signoff"],
+                V["test_clean"]])
             assert code == (4 if says is marks else 0)
             assert x.out(x.app) is (says is not marks)
 
@@ -415,12 +418,12 @@ def test_an_acceptance_entry_on_a_repo_that_is_not_out_holds_its_push():
     commits on it, and found in them what must not go out (advisory 12). One on
     what is out is no question, whatever else is still to go."""
     for repo, waits in (("Deploy", True), ("App", False)):
-        with d.door() as x:
+        with door() as x:
             code = x.runs([
-                (*t.V["test_clean"], lambda loop, repo=repo: enter(
+                (*V["test_clean"], lambda loop, repo=repo: enter(
                     x, by="test-agent test r1", repo=repo, due="push",
                     body="The live password.")),
-                t.V["test_clean"]], commands={d.FOLLOW: [2]})
+                V["test_clean"]], commands={FOLLOW: [2]})
             assert code == (4 if waits else 0), repo
             assert x.out(x.app) and x.out(x.deploy) is not waits
 
@@ -430,7 +433,7 @@ def test_a_label_that_has_an_entry_owed_since_the_push_holds_the_next():
     reviewer calls it (blocking 10). Another label says nothing of that."""
     for labels, owes in (({"area": "sensitive"}, True),
                          ({"impact": "severe"}, False)):
-        with d.door(ahead=("App",)) as x:
+        with door(ahead=("App",)) as x:
             changes(x.app)
             eid = enter(x, area="plain")
             assert asked(x) == [] and x.out(x.app)
@@ -449,12 +452,12 @@ def test_what_a_phases_role_enters_after_a_push_holds_the_next():
     """It is about commits still to go out. So is a mark that one of them
     holds what an entry already out describes."""
     for by in ("code-writer P2 r1", "code-reviewer R2", "test-fixer r1"):
-        with d.door(ahead=("App",)) as x:
+        with door(ahead=("App",)) as x:
             old = enter(x)
             cleared(x, old)
             assert asked(x) == []
             late = enter(x, by=by, headline="A token in the finding's phase")
-            t.local_commit(x.app, "src/other.py")
+            local_commit(x.app, "src/other.py")
             assert asked(x) == [late], by
             close_out.strike_entry(x.slice_dir, late, "fixed", by=by)
             close_out.add_note(x.slice_dir, old, by, "P2's commit holds one.",
@@ -464,20 +467,20 @@ def test_what_a_phases_role_enters_after_a_push_holds_the_next():
 
 def test_an_entry_put_back_since_the_push_was_never_let_out():
     """It stood struck when the push went out, so the hold let nothing through."""
-    with d.door(ahead=("App",)) as x:
+    with door(ahead=("App",)) as x:
         eid = enter(x)
         close_out.strike_entry(x.slice_dir, eid, "fixed", by="code-writer P1")
         assert asked(x) == []
         close_out.unstrike_entry(x.slice_dir, eid, "code-reviewer R2",
                                  "the commit is another's")
-        t.local_commit(x.app, "src/other.py")
+        local_commit(x.app, "src/other.py")
         assert asked(x) == [eid]
 
 
 def test_a_strike_that_a_later_phase_made_and_its_reviewer_took_off_asks():
     """The entry was live when it went out. Its strike was about a commit that
     is still to go, and so is what its reviewer says of it (advisory 9)."""
-    with d.door(ahead=("App",)) as x:
+    with door(ahead=("App",)) as x:
         eid = enter(x)
         cleared(x, eid)
         assert asked(x) == []
@@ -490,12 +493,12 @@ def test_a_strike_that_a_later_phase_made_and_its_reviewer_took_off_asks():
 
 
 def test_what_is_owed_before_the_test_phase_is_asked_after_a_push_as_before():
-    with d.door(ahead=("App",)) as x:
+    with door(ahead=("App",)) as x:
         changes(x.app)
         eid = enter(x, area="plain", due="test")
         close_out.add_note(x.slice_dir, eid, "wrap-up", "Worded right.",
                            clears="test")
-        d.quiet(lambda: owed.stamp(x.r))
+        quiet(lambda: owed.stamp(x.r))
         assert asked(x) == [] and x.out(x.app)
         changes(x.app, text="changed = 'again'\n")
         assert asked(x) == [eid]
@@ -506,8 +509,8 @@ def test_a_push_of_the_sessions_counts_by_what_origin_holds():
     that its push went out. It may have rebased the commits first, and what
     it has not pushed is not out."""
     for how in ("as they stood", "rebased", "not at all"):
-        with d.door(d.conf(app=(), deploy=(), lease=False, table=False),
-                    ahead=("App",)) as x:
+        with door(conf(app=(), deploy=(), lease=False, table=False),
+                  ahead=("App",)) as x:
             changes(x.app)
             eid = enter(x)
             cleared(x, eid)
@@ -515,9 +518,9 @@ def test_a_push_of_the_sessions_counts_by_what_origin_holds():
             assert x.rounds[-1]["outcome"] == "agent" and not x.rows
             if how != "not at all":
                 if how == "rebased":
-                    t.pushed(x.app_far, "theirs.py", "x = 1\n")
-                    t.sh(x.app, "pull", "-q", "--rebase", "origin", "main")
-                t.sh(x.app, "push", "-q", "origin", "main")
+                    pushed(x.app_far, "theirs.py", "x = 1\n")
+                    sh(x.app, "pull", "-q", "--rebase", "origin", "main")
+                sh(x.app, "push", "-q", "origin", "main")
             changes(x.app, text="changed = 'again'\n")
             assert asked(x) == ([eid] if how == "not at all" else []), how
 
@@ -528,43 +531,43 @@ def test_a_push_counts_whatever_became_of_the_commits_on_the_way():
     made one commit of two (advisory 13). A commit that somebody picked onto
     origin takes no other with it."""
     def as_it_stands(x):
-        t.sh(x.app, "push", "-q", "origin", "main")
+        sh(x.app, "push", "-q", "origin", "main")
 
     def resolved(x):
-        t.pushed(x.app_far, "src/app.py", "app = 'theirs'\n")
-        t.sh(x.app, "fetch", "-q")
+        pushed(x.app_far, "src/app.py", "app = 'theirs'\n")
+        sh(x.app, "fetch", "-q")
         with contextlib.suppress(subprocess.CalledProcessError):
-            t.sh(x.app, "rebase", "origin/main")
+            sh(x.app, "rebase", "origin/main")
         (x.app / "src/app.py").write_text("app = 'both'\n")
-        t.sh(x.app, "add", "-A")
-        t.sh(x.app, "-c", "core.editor=true", "rebase", "--continue")
+        sh(x.app, "add", "-A")
+        sh(x.app, "-c", "core.editor=true", "rebase", "--continue")
         as_it_stands(x)
 
     def squashed(x):
-        t.sh(x.app, "reset", "-q", "--soft", "origin/main")
-        t.sh(x.app, "commit", "-qm", "all of it")
+        sh(x.app, "reset", "-q", "--soft", "origin/main")
+        sh(x.app, "commit", "-qm", "all of it")
         as_it_stands(x)
 
     def picked(x):
-        t.sh(x.app, "push", "-q", "origin", "main~1:refs/heads/side")
+        sh(x.app, "push", "-q", "origin", "main~1:refs/heads/side")
         for args in (("fetch", "-q"), ("checkout", "-q", "main"),
                      ("cherry-pick", "origin/side"), ("push", "-q")):
-            t.sh(x.app_far, *args)
-        t.sh(x.app, "fetch", "-q")
+            sh(x.app_far, *args)
+        sh(x.app, "fetch", "-q")
 
     def by_anothers_clone(x):
-        t.sh(x.app, "push", "-q", "origin", "main:refs/heads/side")
-        t.sh(x.app_far, "fetch", "-q")
-        t.sh(x.app_far, "push", "-q", "origin", "origin/side:main")
-        t.sh(x.app, "fetch", "-q")
+        sh(x.app, "push", "-q", "origin", "main:refs/heads/side")
+        sh(x.app_far, "fetch", "-q")
+        sh(x.app_far, "push", "-q", "origin", "origin/side:main")
+        sh(x.app, "fetch", "-q")
 
     for goes, shared, out in (
             (as_it_stands, False, True), (as_it_stands, True, True),
             (resolved, False, True), (squashed, False, True),
             (by_anothers_clone, False, True), (picked, False, False)):
-        with d.door(d.conf(app=(), deploy=(), lease=False, table=False),
-                    ahead=()) as x, t.patched(
-                        t.run_loop, shared_repo_dirs=lambda x=x, shared=shared:
+        with door(conf(app=(), deploy=(), lease=False, table=False),
+                  ahead=()) as x, patched(
+                        run_loop, shared_repo_dirs=lambda x=x, shared=shared:
                         {x.app} if shared else set()):
             changes(x.app, "src/other.py")
             changes(x.app)
@@ -582,9 +585,9 @@ def test_in_a_shared_repo_the_slices_own_commits_alone_count():
     another session's commit on top of them, still to go, holds nothing
     back."""
     for theirs_first in (True, False):
-        with d.door(d.conf(app=(), deploy=(), lease=False, table=False),
-                    ahead=()) as x, t.patched(
-                        t.run_loop, shared_repo_dirs=lambda x=x: {x.app}):
+        with door(conf(app=(), deploy=(), lease=False, table=False),
+                  ahead=()) as x, patched(
+                        run_loop, shared_repo_dirs=lambda x=x: {x.app}):
             made = {}
             for whose in ("theirs", "ours") if theirs_first else (
                     "ours", "theirs"):
@@ -592,7 +595,7 @@ def test_in_a_shared_repo_the_slices_own_commits_alone_count():
                 if whose == "ours":
                     changes(x.app)
                 else:
-                    t.local_commit(x.app, "src/theirs.py")
+                    local_commit(x.app, "src/theirs.py")
                 made[whose] = {"root": str(x.app), "base": was,
                                "head": x.head(x.app)}
             x.r.state["phases"]["1"]["landed"] = made["ours"]
@@ -600,7 +603,7 @@ def test_in_a_shared_repo_the_slices_own_commits_alone_count():
             cleared(x, eid)
             assert asked(x) == []
             first = made["theirs" if theirs_first else "ours"]["head"]
-            t.sh(x.app, "push", "-q", "origin", f"{first}:main")
+            sh(x.app, "push", "-q", "origin", f"{first}:main")
             changes(x.app, text="changed = 'again'\n")
             assert asked(x) == ([eid] if theirs_first else [])
 
@@ -620,14 +623,14 @@ def test_the_module_reaches_the_driver_through_the_loop_alone():
 def test_commits_written_anew_with_nothing_pushed_let_nothing_out():
     """Somebody made one commit of the slice's two over a stop. Origin has
     neither, and the entry that a change since is about is still asked about."""
-    with d.door(ahead=()) as x:
+    with door(ahead=()) as x:
         changes(x.app, "src/other.py")
         changes(x.app)
         x.r.state["phases"]["1"]["landed"]["head"] = x.head(x.app)
         eid = enter(x)
         cleared(x, eid)
-        d.quiet(x.r._owed_hold)
-        t.sh(x.app, "reset", "-q", "--soft", "origin/main")
+        quiet(x.r._owed_hold)
+        sh(x.app, "reset", "-q", "--soft", "origin/main")
         changes(x.app, text="changed = 'again'\n", subject="all of it")
         assert asked(x) == [eid] and not x.out(x.app)
 

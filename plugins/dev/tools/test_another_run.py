@@ -2,7 +2,7 @@
 """Tests for another_run — what another run left on a base that this one is
 about to push, asked of a person before it goes out — and for the row that each
 run has beside its repos (check_table.py), by which that is known. Over
-Delivery's own world (test_delivery.py), in real git, each repo with a bare
+Delivery's own world (testkit_delivery.py), in real git, each repo with a bare
 origin; no session and none of a project's commands runs.
 
 Stdlib only; runs standalone and under pytest.
@@ -21,21 +21,13 @@ if str(TOOLS) not in sys.path:
 
 import another_run  # noqa: E402
 import check_table  # noqa: E402
-import test_run_loop as t  # noqa: E402
 from loop_errors import Halted  # noqa: E402
-from test_check_table import (  # noqa: E402
-    HOLD,
-    WAITING,
-    answers,
-    beside,
-    checks,
-    delivers,
-    document,
-    makes,
-)
-from test_delivery import SCAN, conf, door, logged, quiet  # noqa: E402
-from test_fixes_delivery import labels  # noqa: E402
-from test_run_loop import V, sh  # noqa: E402
+from testkit_check_table import HOLD, WAITING, answers, beside, checks, delivers, document, makes  # noqa: E402
+from testkit_delivery import SCAN, conf, door, logged, quiet  # noqa: E402
+from testkit_fixes_delivery import labels  # noqa: E402
+from testkit_git import local_commit, sh  # noqa: E402
+from testkit_loop import V  # noqa: E402
+from testkit_slice import append_phase  # noqa: E402
 
 PLAIN = conf()                      # no check before a push
 READ = conf(app=("before", "follow"))
@@ -178,7 +170,7 @@ def test_what_a_person_committed_by_hand_goes_out_as_before():
     """Over the other run's stop, and before it began."""
     with door(PLAIN, ahead=()) as d:
         stopped(d)
-        t.local_commit(d.app, "src/by_hand.py")
+        local_commit(d.app, "src/by_hand.py")
         two = next_slice(d)
         delivers(two)
         assert two.out(two.app)
@@ -230,7 +222,7 @@ def test_a_row_stands_from_a_runs_start_until_it_is_over():
     the acceptance session had pushed all of it (L4 of the last review)."""
     with door(READ, ahead=()) as d:
         assert d.runs([("test-agent", {"outcome": "blocked", "summary": "x"},
-                        lambda loop: t.local_commit(d.app, "src/late.py"))],
+                        lambda loop: local_commit(d.app, "src/late.py"))],
                       at="acceptance") == 3
         [row] = rows(d.app).values()
         assert row == {"slice": str(d.slice_dir), "checks": [SCAN],
@@ -242,7 +234,7 @@ def test_a_row_stands_from_a_runs_start_until_it_is_over():
 def test_a_commit_of_a_session_that_the_run_stopped_behind_is_in_the_row():
     with door(READ, ahead=()) as d:
         def commits(loop):
-            made.append(t.local_commit(d.app, "src/late.py"))
+            made.append(local_commit(d.app, "src/late.py"))
             verdict["commits"] = [{"repo": str(d.app), "sha": made[0]}]
 
         made, verdict = [], {"outcome": "blocked", "summary": "x"}
@@ -257,7 +249,7 @@ def test_a_halt_behind_a_session_has_its_commit_in_the_row_too():
     with door(PLAIN, ahead=()) as d:
         d.r._stand()
         d.r._looked = True
-        made = t.local_commit(d.app, "src/late.py")
+        made = local_commit(d.app, "src/late.py")
         d.r.state["base_dispatches"] = [{
             "role": "test-agent", "round": 1, "outcome": "clean",
             "repo": str(d.app), "commits": [{"repo": str(d.app), "sha": made}]}]
@@ -270,7 +262,7 @@ def test_a_kill_behind_a_merge_leaves_the_merged_commits_in_the_row():
     with door(PLAIN, ahead=()) as d:
         base = d.head(d.app)
         sh(d.app, "checkout", "-q", "-b", "phase/074-P2")
-        made = t.local_commit(d.app, "src/two.py")
+        made = local_commit(d.app, "src/two.py")
         d.r.state["phases"]["2"] = ps = {"status": "in_progress"}
         d.r._about_to_land(ps, d.app, base, made, None)
         sh(d.app, "checkout", "-q", "main")
@@ -290,7 +282,7 @@ def test_what_a_session_that_was_cut_short_left_is_read_by_that_runs_checks():
             d.r._save_state()
             two = beside(d)
             two.r.state["in_flight"] = None
-            t.local_commit(d.app, "src/cut_short.py")
+            local_commit(d.app, "src/cut_short.py")
             makes(two, "1", d.app)
             # what the next slice goes by names no check any more
             path = d.app / ".aiworkflowrc"
@@ -310,7 +302,7 @@ def test_a_run_that_an_older_plugin_began_has_its_row_as_it_is_taken_up():
     with door(PLAIN, ahead=("App",)) as d:
         assert not rows(d.app)
         d.r.state.pop("delivery", None)
-        t.append_phase("2", "More")(d.r)
+        append_phase("2", "More")(d.r)
         assert d.runs([("code-writer", {"outcome": "question", "summary": "?"})],
                       at="phases") == 4
         assert rows(d.app)["074_test_slice"]["commits"] == [d.head(d.app)]

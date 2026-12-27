@@ -30,10 +30,8 @@ _spec.loader.exec_module(close_out)
 ReportError = close_out.ReportError
 
 # The run loop a closed report keeps its fates through (`_keep_fates`, which
-# imports it): no test reaches the operator's own data folder.
-import run_loop  # noqa: E402
-
-run_loop.plugin_data_dir = lambda tools_dir=None: None
+# imports it): its stubs keep every test off the operator's own data folder.
+from testkit_driver import run_loop  # noqa: E402
 
 # The suite's day is the one it was loaded on: a test asks for it more than
 # once, and midnight can fall between two of its calls.
