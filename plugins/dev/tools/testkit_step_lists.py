@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import os
+import time
 import urllib.error
 from datetime import datetime, timedelta
 
@@ -120,3 +121,8 @@ def advancing(clock, seconds, then=None):
         if then is not None:
             then(loop)
     return effect
+
+
+# For a test that says a step took `0s`: on a busy node a faked one can take
+# a second.
+still_clock = patched(time, monotonic=lambda: 0.0)

@@ -7,6 +7,7 @@ import json
 
 from testkit_driver import PROJECT
 from testkit_loop import EXITED, TAIL, TIMED_OUT, V
+from testkit_slice import reported
 
 # The CLI's stopped-task recovery answering a resume in the model's place.
 SWALLOWED = "No response requested."
@@ -108,3 +109,18 @@ def fixes_the_suite(loop):
 DONE, SIGNOFF, CLEAN = (
     {"outcome": outcome, "summary": "ok"}
     for outcome in ("done", "signoff", "clean"))
+
+
+def sweep_fix(sha="f1" * 20, head="fixer1", repo=None):
+    """The test-fixer's `clean` on a sweep's red: it committed its fix, and
+    its verdict reports the commit, made in `repo`, else in the loop's own
+    (which a verdict written before the effect runs cannot take)."""
+    verdict = {"outcome": "clean", "summary": "the new order",
+               "placed": "in_slice", "target": PROJECT,
+               "commits": reported(repo, sha) if repo else []}
+
+    def effect(loop):
+        if repo is None:
+            verdict["commits"] = reported(loop.repo_root, sha)
+        loop.fake_git.head = head
+    return ("test-fixer", verdict, effect)

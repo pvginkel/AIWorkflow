@@ -16,7 +16,7 @@ import kc_environment
 import put_aside
 import slice_commits
 from loop_errors import Bailout
-from loop_git import spec_root_for
+from loop_git import put_tree, spec_root_for
 from redact_secrets import RedactionError, redact
 
 
@@ -413,3 +413,15 @@ class RunRepos:
                          f"out ({why})"
                          + (f" — the tree stays on {cur}; check {base} out "
                             "there by hand" if cur else ""))
+
+    def _put_tree(self, root: Path, now: str, left: str) -> None:
+        """`put_tree`, whose failure stops the run: what is not to stay in the
+        tree is kept by then, and nothing may run over the two together."""
+        try:
+            put_tree(root, now, left)
+        except ValueError as e:
+            raise Bailout("protocol_failure", details=(
+                f"{e}. What came into {root} over the stop is kept in the slice "
+                "folder's set-aside/, and is in the tree still, beside what the "
+                "stopped session had left there: take it out, then resume")
+            ) from None

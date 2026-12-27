@@ -1,11 +1,12 @@
 """One phase in the repo it works in: the specs repo, which is worked on in a worktree, faked
-or over real git, and the code repo over real git; with what its writer does there, and what
-a round that died left uncommitted. Stdlib only.
+or over real git, and the code repo over real git; with what its writer does there, what a
+round that died left uncommitted, and a base that moved meanwhile. Stdlib only.
 """
 
 import shutil
 from pathlib import Path
 
+import gate_commands
 import kc_environment
 from testkit_driver import PROJECT, patched
 from testkit_git import sh, with_origin
@@ -151,3 +152,21 @@ def cuts_and_commits(seen):
         sh(repo, "add", "-A")
         sh(repo, "commit", "-qm", "P1: the work")
     return effect
+
+
+def spec_check_cmd(work, base="base123"):
+    """The spec check a spec-repo phase's gate opens with (AIWF-68), as a
+    command line: the plugin's own tool, against the review's base."""
+    return " ".join(gate_commands.spec_check_argv(base, Path(work)))
+
+
+def spec_check_hint(work, base="base123"):
+    return gate_commands.SPEC_CHECK_HINT.format(argv=spec_check_cmd(work, base))
+
+
+def moved_base(loop, count, rebased_to="new222", branch="phase/074-P1"):
+    """A base branch that gained `count` commits while the phase ran, and the
+    sha the phase branch takes when it rebases onto it."""
+    loop.fake_git.ahead[f"{branch}..main"] = count
+    loop.fake_git.revs[branch] = "old111"
+    loop.fake_git.rebased_head = rebased_to

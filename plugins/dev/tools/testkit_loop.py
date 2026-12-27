@@ -528,3 +528,18 @@ def dry_run_from(loop, repo_root):
         except SystemExit as e:
             return e.code, out.getvalue(), err.getvalue()
     return 0, out.getvalue(), err.getvalue()
+
+
+def same_repos(loop, before):
+    """The repos a stopped loop, `before`, left, for the one that resumes
+    it."""
+    for name in ("refs", "parents", "branch_at", "dirty_roots", "toplevels",
+                 "spec_head", "specs_committed", "spec_snapshots"):
+        setattr(loop.fake_git, name, getattr(before.fake_git, name))
+
+
+def raises_the_halt(path):
+    """A script step's effect: Pilot's halt begins while the session works."""
+    def effect(loop):
+        path.touch()
+    return effect
