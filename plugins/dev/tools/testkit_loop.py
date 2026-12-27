@@ -559,6 +559,10 @@ def run_real(r):
         return run_to_exit(r)
 
 
+def roles(loop):
+    return [role for role, *_ in loop.spawned]
+
+
 def agent_prompt(r, nth=0):
     """The nth acceptance round's dispatch."""
     return [p for role, p in r.prompts if role == "test-agent"][nth]

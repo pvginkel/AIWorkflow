@@ -1,15 +1,19 @@
 """A slice's whole run at Delivery's door, stopped in one of its rounds and taken
-up again, over real git. Stdlib only.
+up again, over real git, and what became of an edit that somebody made there.
+Stdlib only.
 """
 
 import contextlib
 from pathlib import Path
 
+import close_out_routes
 import kc_session
+import loop_git
 from testkit_delivery import DoorLoop, conf, door, quiet
 from testkit_driver import PROJECT, patched
 from testkit_git import sh
 from testkit_loop import SpawningLoop, V, run_to_exit
+from testkit_slice import append_phase, put_asides
 
 CHART = ".kubecoder/project.yaml"      # what Deploy has of its own
 
@@ -17,6 +21,7 @@ SUITE = (PROJECT, "test")
 # A project with a doc phase beside its delivery.
 CONF = conf().replace("[doc_phase]\nenabled = false",
                       '[doc_phase]\nplan = "doc-plan.md"')
+AS_LEFT = "The working tree is exactly as you left it."
 
 
 class Loop(SpawningLoop, DoorLoop):
@@ -108,3 +113,30 @@ def stopped_at(d, at, script=(), **kw):
     code = d.runs(script, at=at, **kw)
     assert not d.r.script
     return code
+
+
+def stands(root):
+    """What is uncommitted in `root`, what of it is staged, and all it holds."""
+    return (sh(root, "status", "--porcelain"), sh(root, "diff", "--cached"),
+            loop_git.content_tree(root))
+
+
+def is_aside_alone(d, root, text):
+    """What was edited by hand in `root`, `text`, is in one patch that the
+    report asks the operator about, and in no commit and no tree."""
+    [row], [event] = put_asides(d.slice_dir)
+    assert row["repo"] == str(root)
+    assert f"+{text}" in Path(row["patch"]).read_text()
+    assert Path(row["patch"]).name in "\n".join(event["body"])
+    assert close_out_routes.route(event)[0] == "operator:risk"
+    assert not sh(root, "log", "--all", f"-S{text}", "--format=%s")
+    assert not sh(root, "status", "--porcelain")
+
+
+def rest(at):
+    """The sessions of the run behind a test-fixer's round there."""
+    return [*([V["doc_done"]] if at == "sweep" else []), V["test_clean"]]
+
+
+def phase_two(d):
+    append_phase("2", "More")(d.r)
