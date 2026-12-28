@@ -53,6 +53,21 @@ def test_results_attach_to_their_call_and_reveal_their_paths():
     assert "tools/run_loop.py" in {str(p) for p in turn["res_paths"]}
 
 
+def test_a_turns_results_give_it_so_many_paths_and_no_more():
+    """The cap is the turn's: a long listing fills it, and what comes after it
+    in the listing or in the turn's next result is not kept."""
+    cap = turn_replay.RESULT_PATH_CAP
+    listed = [f"src/f{i}.py" for i in range(cap + 5)]
+    rep = _replay([
+        _assistant("m1", [_use("Bash", "t1", command="git ls-files"),
+                          _use("Bash", "t2", command="ls")], input_tokens=5),
+        _result("t1", "\n".join(listed)),
+        _result("t2", "late.py\n"),
+    ])
+    (turn,) = rep["turns"]
+    assert turn["res_paths"] == set(listed[:cap])
+
+
 def test_an_error_result_is_flagged_on_the_call():
     rep = _replay([
         _assistant("m1", [_use("Bash", "t1", command="close_out.py report.md list")]),
