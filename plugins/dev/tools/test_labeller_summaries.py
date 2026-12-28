@@ -22,6 +22,7 @@ from testkit_labeller_tools import (  # noqa: E402
     T0,
     T1,
     _bash,
+    kc_apps,
 )
 
 # -- test runner summaries ------------------------------------------------------
@@ -328,6 +329,56 @@ def test_kc_test_counts_are_the_driver_s_reading_of_its_gate_log():
     assert labeller_summaries.kc_test_counts(coloured) == [{"component": "backend", "tests": 75,
                                                             "passed": True}]
     assert labeller_summaries.kc_test_counts("nothing to see\n", "backend") == []
+
+
+def test_kc_a_component_of_an_app_is_a_suite_of_its_own():
+    """Its tests are its own, and never go to the component above it that has no colon."""
+    out = _bash("cd /work/Orchard && kc project test", kc_apps(), is_error=True)
+    assert [(r["suite"], r["passed"], r["tests"], r["started_at"], r["ended_at"])
+            for r in out["test_runs"]] == [
+        ("Orchard/rows/test", True, 2, T0, T1),
+        ("Orchard/core:backend/test", True, 12, T0, T1),
+        ("Orchard/core:web/test", False, 15, T0, T1)]
+    assert out["test_suites"][1] == {"code": "Orchard/core:backend/test",
+                                     "name": "Orchard core:backend test"}
+    # and with none above it: the same two
+    alone = kc_apps("core:backend", "core:web")
+    assert [(r["suite"], r["tests"]) for r in _runs("kc project test", alone)] == [
+        ("Orchard/core:backend/test", 12), ("Orchard/core:web/test", 15)]
+    assert labeller_summaries.kc_test_counts(kc_apps()) == [
+        {"component": "rows", "tests": 2, "passed": True},
+        {"component": "core:backend", "tests": 12, "passed": True},
+        {"component": "core:web", "tests": 15, "passed": False}]
+    # the name is whole, whatever number of colons it has
+    unit = kc_apps("core:web").replace("core:web: ", "core:web:unit: ")
+    assert labeller_summaries.kc_test_counts(unit) == [
+        {"component": "core:web:unit", "tests": 15, "passed": False}]
+
+
+def test_kc_s_mark_reds_a_component_of_an_app_that_the_command_names():
+    for component, tests, passed in (("core:web", 15, False), ("core:backend", 12, True)):
+        text = kc_apps(component)
+        out = _bash(f"kc project test --project {component}", text, is_error=not passed)
+        (run,) = out["test_runs"]
+        assert (run["suite"], run["tests"], run["passed"]) == (
+            f"Orchard/{component}/test", tests, passed)
+        assert labeller_summaries.kc_test_counts(text, component) == [
+            {"component": component, "tests": tests, "passed": passed}]
+
+
+def test_kc_a_line_that_names_a_place_in_a_file_is_no_component():
+    """As mypy ends one: in a red command's output it stands at the line's start, as a head does."""
+    text = kc_apps("core:web").replace(
+        "15 passed", 'web.py:3: error: Name "y" is not defined  [name-defined]\n15 passed')
+    assert labeller_summaries.kc_test_counts(text) == [
+        {"component": "core:web", "tests": 15, "passed": False}]
+
+
+def test_kc_a_line_numbered_by_grep_names_no_component():
+    """`2:backend: …` is no part `backend` of an app `2`."""
+    for text in (KC_TWO, kc_apps()):
+        lines = [f"{n}:{ln}\n" for n, ln in enumerate(text.splitlines(), 1)]
+        assert _runs("kc project test > /tmp/t.log; grep -n '' /tmp/t.log", "".join(lines)) == []
 
 
 if __name__ == "__main__":

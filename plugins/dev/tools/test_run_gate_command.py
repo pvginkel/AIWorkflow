@@ -40,6 +40,7 @@ from testkit_gate import (  # noqa: E402
     suite_writes,
     tree_is,
 )
+from testkit_labeller_tools import kc_apps  # noqa: E402
 from testkit_loop import TAIL, ScriptedLoop, V, run_to_exit  # noqa: E402
 from testkit_script import FIXER_FIXES, FIXER_ISSUES  # noqa: E402
 from testkit_slice import (  # noqa: E402
@@ -47,6 +48,7 @@ from testkit_slice import (  # noqa: E402
     component_argv,
     lint_argv,
     load_state,
+    make_sibling,
     make_slice,
     records_in,
     resume_state,
@@ -603,6 +605,24 @@ def test_a_phase_gate_entry_keeps_its_own_tests_count_not_the_inlined_repeat():
                           .read_text())
         assert kept["projects"][0]["test_counts"] == [
             counted(repo, PROJECT, 12)]
+
+
+def test_a_whole_repo_gates_entry_counts_each_apps_component_by_itself():
+    """The one `kc project test` of the repository holds them all, a library
+    at the top level above the two of an app."""
+    with tempfile.TemporaryDirectory() as tmp:
+        sib = make_sibling(tmp)
+        slice_dir, repo = make_slice(
+            tmp, phases=[("1", "First phase", "../Sibling")])
+        green = kc_apps().replace("[FAILED]", "[  OK  ]")
+        r = KcCountsLoop(slice_dir, [V["exec_done"], V["review_signoff"],
+                                     *TAIL], repo_root=repo,
+                         outputs={(None, "test"): green})
+        assert run_to_exit(r) == 0
+        [entry] = load_state(slice_dir)["phases"]["1"]["gate_projects"]
+        assert entry["test_counts"] == [
+            counted(sib, "rows", 2), counted(sib, "core:backend", 12),
+            counted(sib, "core:web", 15)]
 
 
 if __name__ == "__main__":

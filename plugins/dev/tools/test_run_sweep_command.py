@@ -21,6 +21,7 @@ from testkit_driver import PROJECT, RunLoop, patched  # noqa: E402
 from testkit_environment import KC_DOWN, LOST_LINE, describing, kc_time, oom_entry  # noqa: E402
 from testkit_gate import APP_TEST, LONG_AGO, MissingToolLoop, suite_writes  # noqa: E402
 from testkit_git import sh  # noqa: E402
+from testkit_labeller_tools import kc_apps  # noqa: E402
 from testkit_loop import TAIL, V, run_to_exit  # noqa: E402
 from testkit_slice import load_state, make_slice, records_in, reviews_of  # noqa: E402
 from testkit_sweep import (  # noqa: E402
@@ -465,6 +466,24 @@ def test_a_sweep_test_row_keeps_the_tests_its_log_counted():
                           .read_text())
         assert sweep_row(kept, "backend")["test_counts"] == [
             counted(repo, "backend", 12)]
+
+
+def test_a_sweep_test_row_of_an_apps_component_counts_as_red_what_kc_marks_so():
+    """The component's name has a colon, and its suite passed every test."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r = KcCountsLoop(slice_dir, [], repo_root=repo, sweep_steps={
+            ("core:web", "test"): [1, 1]}, outputs={
+            (component, "test"): kc_apps(component)
+            for component in ("rows", "core:backend", "core:web")})
+        sweep, _ = run_sweep(r, repo, {
+            "rows": repo / "rows", "core:backend": repo / "core" / "backend",
+            "core:web": repo / "core" / "web"})
+        assert sweep_row(sweep, "core:web")["outcome"] == "red"
+        assert [row["test_counts"] for row in sweep["results"]
+                if row["verb"] == "test"] == [
+            [counted(repo, "rows", 2)], [counted(repo, "core:backend", 12)],
+            [counted(repo, "core:web", 15, passed=False)]]
 
 
 def test_a_reader_that_raises_leaves_no_count_and_every_outcome_recorded():

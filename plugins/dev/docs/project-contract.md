@@ -62,7 +62,8 @@ projects:
 - **All else is the root app's**: a file that no app's folder holds, and `.kubecoder/project.yaml` with
   every app's commands in it.
 - **No app can be called `github`**, since a plan names a repository on GitHub as
-  `github:<owner>/<name>`. Preflight refuses one.
+  `github:<owner>/<name>`. Preflight refuses one. Nor by a number alone: where a run's tests are
+  counted, `2:backend` is read as line 2 of a `grep -n`, and its count goes to the component above it.
 
 **The name decides which components a gate runs for a changed file**
 ([run-phase.md](run-phase.md) § The per-phase round). One in a component runs that component. One of an

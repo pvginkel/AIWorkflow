@@ -338,12 +338,15 @@ a test runner's summary is one Test Run per suite. A `kc project test` that runs
 components is one per component. A background run, a result saved to disk with no summary in what
 the model saw, and a result with no summary give none. So does a `kc` component whose output
 holds no runner's count. A summary whose component head a `tail` cut off is `--project`'s
-component where the command names one, else it is dropped. Each Test Run takes these fields:
+component where the command names one, else it is dropped. A line that opens with a number and a
+colon, as `grep -n` gives it, is no component's head. Each Test Run takes these fields:
 
 - `suite` is the Test Suite's code: `<repo>/<component>/<verb>` for `kc project`
-  (`PilotApp/backend/test`), else `<repo>/<runner>`. `<repo>` is the checkout the command ran in.
-  The suite's name in `test_suites` is the same words with spaces, `PilotApp backend test`.
-- `passed` is whether the suite's summary has no failure.
+  (`PilotApp/core:backend/test`), else `<repo>/<runner>`. `<repo>` is the checkout the command ran
+  in, and `<component>` the component's whole name, its app with it. The suite's name in
+  `test_suites` is the same words with spaces, `PilotApp core:backend test`.
+- `passed` is whether the suite's summary has no failure, and for a `kc` component also whether kc
+  marked every command of it `OK`: a command can fail with no failed test in its summary.
 - `tests` is the summary's count. A plain `go test` prints no count of tests, so without `-v` it
   counts the packages.
 - `retries_allowed` is the retries the command's flag shows (Playwright's `--retries=<n>`,

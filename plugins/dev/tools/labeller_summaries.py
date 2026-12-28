@@ -277,7 +277,10 @@ def _node(lines: list[str]) -> list[Summary]:
     return out
 
 
-KC_HEAD_RE = re.compile(r"^(?P<comp>[\w.-]+): (?P<cmd>.+?)\s{2,}\[\s*(?P<mark>[A-Z]+)\s*\]\s*$")
+# kc's line of a component's command. The name is `<app>:<part>`, or has no colon. A number before
+# the first colon is a `grep -n`'s, and no app.
+KC_HEAD_RE = re.compile(r"^(?!\d+:)(?P<comp>[\w.-]+(?::[\w.-]+)*): (?P<cmd>.+?)\s{2,}"
+                        r"\[\s*(?P<mark>[A-Z]+)\s*\]\s*$")
 KC_FULL_RE = re.compile(r"^full output: \S*?/(?P<verb>test|lint|build|setup)-\d{8}T")
 
 
