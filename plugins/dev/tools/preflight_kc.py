@@ -16,7 +16,7 @@ from pathlib import Path
 
 import held_elsewhere
 import kc_environment
-from gate_commands import GATE_OUTCOME_LABELS, kc_outcome
+from gate_commands import GATE_OUTCOME_LABELS, KC_NOTHING_RAN, kc_outcome
 from preflight_answer import CONTRACT_DOC, fail, note
 
 
@@ -112,10 +112,6 @@ def check_shared_setup() -> None:
                  f"what setup installs goes red on code that is fine. Keep "
                  f"that repo's gate free of setup")
 
-
-# kc's exit code for "nothing ran" (KC-81; gate_commands.KC_NOTHING_RAN): a project
-# whose manifest has no build statement has no baseline to break — it passes.
-KC_NOTHING_RAN = 3
 
 # How much of each command's output a red baseline's message carries.
 SETUP_TAIL = 20
